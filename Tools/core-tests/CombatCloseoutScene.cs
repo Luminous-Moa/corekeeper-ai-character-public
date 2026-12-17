@@ -212,7 +212,7 @@ namespace CombatCloseoutScene
     {
         public sealed class KindInfo
         {
-            public bool Boss, Jump, Known = true, Melee = true, Range;
+            public bool Boss, Jump, Known = true, Melee = true, Range, Beam, Mortar;
             public RangeProfile RangeP;
             public float RangeMax, Chase, Reach;
         }
@@ -224,6 +224,8 @@ namespace CombatCloseoutScene
             public float3 Pos;
             public float Dist;
             public bool TargetsMe;
+            public bool RangedAttackingMe;
+            public float RangedAttackAt = -999f;
             public float HitMeAt = -999f;
             public int OneHitDamage = 25;
             public bool Blocked, RangeStraight, RangeRead;
@@ -363,9 +365,9 @@ namespace CombatCloseoutScene
             return false;
         }
 
-        public static bool Engage(World server, Entity player, float now, CombatScriptState st, Entity held, bool noMelee, out string passWhy, out bool flee, out bool fleeHealth)
+        public static bool Engage(World server, Entity player, float now, CombatScriptState st, Entity held, bool noMelee, out string passWhy, out bool flee, out bool fleeHealth, out bool fleeUnwinnable, out string fleeFoeName)
         {
-            passWhy = ""; flee = false; fleeHealth = false;
+            passWhy = ""; flee = false; fleeHealth = false; fleeUnwinnable = false; fleeFoeName = "";
             return false;
         }
 
@@ -605,7 +607,8 @@ namespace CombatCloseoutScene
         internal static List<CombatEntityKey> CombatScriptEngageClockKeys() => ActiveRun != null ? CombatScriptMineKeys(ActiveRun) : new List<CombatEntityKey>();
         private static Entity CombatScriptNearestMine(CombatScriptRun run) => run.MineFoes.Count > 0 ? run.MineFoes[0] : run.MineEntity;
         private static void CombatScriptRangedTake(World server, Entity player, float now, CombatScriptRun run) { }
-        private static void CombatScriptManyEngage(World server, Entity player, float now, CombatScriptRun run, ref bool pass, ref string passWhy, ref bool flee, ref bool fleeHealth) { }
+        private static void CombatScriptManyEngage(World server, Entity player, float now, CombatScriptRun run, ref bool pass, ref string passWhy, ref bool flee, ref bool fleeHealth, ref bool fleeUnwinnable, ref string fleeFoeName) { }
+        private static void CombatScriptManyPromoteUnwinnable(World server, Entity player, float now, CombatScriptRun run, ref bool fleeUnwinnable, ref string fleeFoeName) { }
 
         public static GuardBreachCooldowns CombatScriptGuardBreachCooldowns => ActiveRun != null ? ActiveRun.GuardBreachCooldowns : new GuardBreachCooldowns();
         internal static void SuppressNextGuardEndCall(object skill, Entity? failedFoe = null) { }
@@ -710,13 +713,15 @@ namespace CombatCloseoutScene
             return BodyInput.Idle;
         }
 
-        private BodyInput Leave(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, string why, float now, bool health = false, bool fightOn = false)
+        private BodyInput Leave(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, string why, float now, bool health = false, bool fightOn = false, bool unwinnable = false, string unwinnableFoe = "")
         {
             LeaveCalls++;
             LastLeaveWhy = why ?? "";
             LastLeaveHealth = health;
             _st.FleeOrder = true;
             _st.FleeHealth = health;
+            _st.FleeUnwinnable = !_st.BossFlee && unwinnable;
+            _st.FleeFoeName = _st.FleeUnwinnable ? (unwinnableFoe ?? "") : "";
             _st.FleeWhy = why ?? "";
             if (health) AIBrain.SetCombatRecoveryWait(true, "health-flee-start");
             return BodyInput.Idle;
@@ -859,7 +864,7 @@ namespace CombatGuardScene
     {
         public sealed class KindInfo
         {
-            public bool Known = true, Melee = true, Range;
+            public bool Known = true, Melee = true, Range, Beam, Mortar;
             public RangeProfile RangeP;
             public float RangeMax = 10f;
         }
@@ -871,6 +876,8 @@ namespace CombatGuardScene
             public float3 Pos;
             public float Dist;
             public bool TargetsMe;
+            public bool RangedAttackingMe;
+            public float RangedAttackAt = -999f;
             public float HitMeAt = -999f;
             public bool Blocked, RangeStraight, RangeRead;
             public KindInfo Kind = new KindInfo();

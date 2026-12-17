@@ -3,7 +3,6 @@
 //   fail      a question was sent and nothing usable came back because the calls failed (HTTP, network, exception),
 //             or TimeoutsInRow questions one after another got nothing back within their limit (a server that hangs;
 //             questions out at the same moment count once, and one held back by the calls-in-flight cap not at all)
-//   no-key    the key variable is missing: nothing is sent
 //   cost-cap  the month's cost cap is reached: nothing is sent
 // A kind is told when it first happens and again only after RepeatSeconds while it goes on. When a call works again
 // after a failure line was shown, one "works again" line. A default given again while a failure is held, a reused
@@ -15,7 +14,6 @@ public sealed class AIYesNoNotice
 {
     public double RepeatSeconds = 300;
     public int TimeoutsInRow = 3;
-    public Func<string> KeyVariable = () => "CELERIS_API_KEY";
     public Func<double> CapUsd = () => 0;
 
     private readonly Dictionary<string, double> _said = new Dictionary<string, double>();   // kind → when last told
@@ -23,7 +21,7 @@ public sealed class AIYesNoNotice
     private int _timeouts;      // questions in a row that got nothing back within their limit (overlapping ones count once)
     private double _countedUntil = double.NegativeInfinity;   // the limit of the last counted one: a question asked before it overlapped it
 
-    public const string Fail = "fail", NoKey = "no-key", Cap = "cost-cap";
+    public const string Fail = "fail", Cap = "cost-cap";
     private const int CauseMax = 40;
 
     // A decided result of the engine (a question sent and decided, or an answer given without sending). The line to say, or null.
@@ -32,7 +30,7 @@ public sealed class AIYesNoNotice
         if (r == null || r.Reused || r.Held) return null;
         if (r.Requested == 0)
         {
-            if (r.Source == AIYesNoSource.Error && r.Detail == "no-key") return Trouble(NoKey, "", now);
+            if (r.Source == AIYesNoSource.Error && r.Detail == "no-key") return null;
             if (r.Source == AIYesNoSource.Limit && r.Detail == "cost-cap") return Trouble(Cap, "", now);
             return null;
         }
@@ -69,7 +67,6 @@ public sealed class AIYesNoNotice
         _said[kind] = now; _shown = true;
         switch (kind)
         {
-            case NoKey: return $"AI: {KeyVariable()} 가 없어 Celeris 예/아니오 판단을 쉬고 기본값으로 진행합니다.";
             case Cap: return $"AI: 이달 Celeris 비용 상한(${CapUsd():F0})에 닿아 예/아니오 판단을 쉬고 기본값으로 진행합니다.";
             default: return $"AI: Celeris 예/아니오 판단 호출이 실패해({Short(cause)}) 기본값으로 진행합니다.";
         }

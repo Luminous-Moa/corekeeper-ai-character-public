@@ -457,7 +457,7 @@ namespace GuardApproachScene
             return BodyInput.Idle;
         }
 
-        private BodyInput Leave(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Reads s, AICombatSense.Foe t, string why, float now, bool health = false, bool fightOn = false)
+        private BodyInput Leave(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Reads s, AICombatSense.Foe t, string why, float now, bool health = false, bool fightOn = false, bool unwinnable = false, string unwinnableFoe = "")
         {
             LeaveCalls++;
             _st.FleeOrder = true;

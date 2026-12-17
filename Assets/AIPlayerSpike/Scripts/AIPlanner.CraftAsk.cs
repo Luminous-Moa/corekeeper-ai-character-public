@@ -141,6 +141,7 @@ public static partial class AIPlanner
         {
             Bag = bag, Output = output, Station = f.Station, MeX = me.x, MeY = me.z,
             Recipe = (item, n) => K1Recipe(server, player, item, n),
+            Mines = id => Enum.TryParse(id, out ObjectID o) && AIMiningData.IsMiningItem(o),
             Base = sb0.host ? ((int, int)?)(sb0.x, sb0.y) : null,
             // 손 규칙: a gather's nearest known source — the ore walls seen or remembered (AIMemory keeps both); other items: none yet
             // (→ wait). The straight distance stays for the words; the guess goes by Way below.
@@ -219,8 +220,8 @@ public static partial class AIPlanner
             if (v != null) { var t = AIBody.TileOf(v.pos); r.Station = v.id.ToString(); r.X = t.x; r.Y = t.y; return r; }
             var mem = AICraft.RememberedStationFor(server, player, id);
             if (mem.HasValue) { r.Station = mem.Value.id.ToString(); r.X = mem.Value.tile.x; r.Y = mem.Value.tile.y; return r; }
-            var sid = AICraft.StationFor(server, player, id);
-            r.Station = sid != ObjectID.None ? sid.ToString() : "제작대";
+            var bag = AICraft.BagStationFor(server, player, id);
+            r.Station = bag != ObjectID.None ? bag.ToString() : "제작대";
             return r;
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: K1 recipe failed", e); return null; }

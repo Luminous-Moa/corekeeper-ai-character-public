@@ -22,6 +22,71 @@ public static class ExpeditionFlowTests
 
     public static void Run(Action<bool, string> check)
     {
+        var previousInfo = AIReportRelevance.Info;
+        AIReportRelevance.Info = item => item switch
+        {
+            "CopperOre" => new AIReportRelevance.ItemFacts { IsOre = true, OreToolLevel = 2 },
+            "TinOre" => new AIReportRelevance.ItemFacts { IsOre = true, OreToolLevel = 4 },
+            "IronOre" => new AIReportRelevance.ItemFacts { IsOre = true, OreToolLevel = 6, Rarity = 1 },
+            "GoldOre" => new AIReportRelevance.ItemFacts { IsOre = true, OreToolLevel = 6, Rarity = 2 },
+            _ => null
+        };
+        try { RunFlow(check); OreTravel(check); }
+        finally
+        {
+            AIReportRelevance.Info = previousInfo;
+            AIMiningData.OwnedLevel = 0;
+            AIExpedition.ExtraGoalItems.Clear();
+            Harness.Reset();
+        }
+    }
+
+    static void OreTravel(Action<bool, string> check)
+    {
+        foreach (int level in new[] { 0, 1, 2, 3, 4, 5, 6, 7, 9 })
+        {
+            Harness.Reset();
+            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Explore, ObjectID.None, "탐험", 1, "ore-test");
+            var reasons = AIExpedition.TravelSightings(1, new[] { ("CopperOre", 1, 1), ("TinOre", 2, 1), ("IronOre", 3, 1), ("GoldOre", 4, 1) }, level);
+            check(reasons.Count == (level <= 2 ? 4 : level <= 4 ? 3 : level <= 6 ? 2 : 1)
+                && reasons.Exists(x => x.Contains("GoldOre")), "travel ore notices at tool level " + level);
+        }
+        Harness.Reset();
+        var w = Harness.World; var p = Harness.Player;
+        AIGoals.SetGoal(w, p, GoalKind.Explore, ObjectID.None, "탐험", 1, "extra-test");
+        AIMiningData.OwnedLevel = 9;
+        var ore = new AICandidate { kind = "mine", key = "mine:2,2", tile = new int2(2, 2), itemId = ObjectID.CopperOre, gives = new List<ObjectID> { ObjectID.Wood } };
+        var source = new AICandidate { kind = "break", key = "break:3,2", tile = new int2(3, 2), itemId = ObjectID.Wood, gives = new List<ObjectID> { ObjectID.CopperOre } };
+        List<AICandidate> Moving() => AIExpedition.Compose(w, p, new AIObservation(), new List<AICandidate> { ore, source }, null, true);
+        var visible = new[] { ("CopperOre", 2, 2) };
+        check(Moving().Count == 0 && AIExpedition.TravelSightings(1, visible, 9).Count == 0, "lower ore starts on cooldown");
+        AIExpedition.ExtraGoalItems.Add("CopperOre");
+        var direct = Moving();
+        check(direct.Contains(ore) && direct.Contains(source) && AIPlanner.Replans == 0 && !AIPlanner.Pending,
+            "unfilled extra protects item and yield without a leaving replan");
+        bool NearPriority(int level)
+        {
+            var near = AIExpedition.PeekUpperObs(new HashSet<string>(), null, level).Near;
+            return near.Count == 2 && near[0].IsPriority && near[1].IsPriority;
+        }
+        check(NearPriority(2) && !NearPriority(3), "prepared tool level filters both observed ore and ore yields");
+        AIExpedition.SetValuable(new Dictionary<string, bool> { ["CopperOre"] = false });
+        var wake = AIExpedition.TravelSightings(2, visible, 9, AIExpedition.ExtraGoalItems);
+        check(wake.Count == 1 && wake[0].Contains("보조 목표"), "direct extra sighting wakes travel despite valuable=false");
+        direct = Moving();
+        check(direct.Contains(ore) && direct.Contains(source) && AIPlanner.Replans == 0 && !AIPlanner.Pending,
+            "valuable=false preserves direct extra targets without a leaving replan");
+        AIExpedition.ExtraGoalItems.Clear();
+        check(Moving().Count == 0 && AIExpedition.TravelSightings(3, new[] { ("CopperOre", 50, 2) }, 9).Count == 0,
+            "a filled extra no longer wakes travel or bypasses cooldown");
+        AIExpedition.SetValuable(new Dictionary<string, bool> { ["CopperOre"] = true });
+        Moving();
+        check(NearPriority(9) && AIExpedition.TravelSightings(4, new[] { ("CopperOre", 60, 2) }, 9).Count == 1 && AIPlanner.Replans == 0 && !AIPlanner.Pending,
+            "explicit valuable=true restores lower-ore priority and travel sighting without firing a leaving replan");
+    }
+
+    static void RunFlow(Action<bool, string> check)
+    {
         Harness.Reset(); var w = Harness.World; var p = Harness.Player;
         AIPlanner.Orders.Add(new HostOrder { Id = 1, Text = "구리 갑옷 만들어줘", State = "따름", Source = "llm:gemini#1" }, null);
         AIPlanner.Cur.Plan.Set("llm:gemini#1", new List<PlanStep> { new PlanStep("gather", "CopperOre", 200), new PlanStep("home", null, 1), new PlanStep("store", "CopperOre", 200), new PlanStep("craft", "CopperBreastArmor", 1) });
@@ -56,15 +121,12 @@ public static class ExpeditionFlowTests
         check(AIExpedition.Gathered(original,220) >= 200 && AIBody.Current.Status == SkillStatus.Running, "200+ actual acquisition is recorded by the expedition ledger without a return");
         var returnWalk = new AICandidate { kind = "retreat", key = "return", tile = new int2(40,0) };
         AIExpedition.Compose(w,p,o,new List<AICandidate> { mine, wood }); AIBrain.ApplyCandidate(returnWalk,9);
-        check(AIPlanner.Replans == 1 && AIBody.Current.Key == "return", "leaving unreviewed opportunity reports while selected movement continues");
-        AIBrain.ApplyCandidate(wood,10); AIBrain.ApplyCandidate(returnWalk,11);
-        check(AIPlanner.Replans == 1 && !AIPlanner.Pending, "identical leaving opportunity does not enqueue duplicate replan");
-        AIExpedition.Sent(1); AIExpedition.Accepted(1);
-        AIBrain.ApplyCandidate(wood,12); AIBrain.ApplyCandidate(returnWalk,13);
-        check(AIPlanner.Replans == 1 && !AIPlanner.Pending, "accepted report marks reported opportunity facts reviewed");
+        check(AIPlanner.Replans == 0 && !AIPlanner.Pending && AIBody.Current.Key == "return", "leaving past unreviewed resources continues movement without firing a RareOpportunity replan");
         var fresh = new AICandidate {kind="pickup",key="new-opportunity",itemId=ObjectID.TinOre,itemCount=2};
         AIExpedition.Compose(w,p,o,new List<AICandidate>{fresh}); AIBrain.ApplyCandidate(returnWalk,13.5f);
-        check(AIPlanner.Pending && AIPlanner.Replans==1 && AIBody.Current.Key=="return", "new observed opportunity queues followup while first report and body remain in flight");
+        check(AIPlanner.Replans == 0 && !AIPlanner.Pending && AIBody.Current.Key == "return", "leaving past new observed resource still does not enqueue a RareOpportunity replan");
+        // Verify 4-zone HTTP report serialization still includes structured state.work.expedition.near when a real replan fires.
+        AIPlanner.RequestReplan(w, p, EventRecord.ExecObserved("테스트 재계획", AIGoals.GoalRevision, false, 0), aboutGoal: true);
         AIPlanner.CompleteTransport(); AIPlanner.TickPending(w,p,14);
         using (var sent=System.Text.Json.JsonDocument.Parse(AIPlanner.LastRequestBody))
         {
@@ -74,10 +136,9 @@ public static class ExpeditionFlowTests
             bool hasTinPickup = false;
             foreach (var nearEl in work.GetProperty("expedition").GetProperty("near").EnumerateArray())
                 if ((nearEl.GetString() ?? "").Contains("TinOre(바닥)")) hasTinPickup = true;
-            check(AIPlanner.Replans==2 && !AIPlanner.Pending && evTexts.Count>0
-                && evTexts[0].Contains("TinOre@")
+            check(AIPlanner.Replans==1 && !AIPlanner.Pending && evTexts.Count>0
                 && hasTinPickup,
-                "production AddEvent pending dispatch Report serialization retain the new fact and structured state.work.expedition in 4-zone HTTP payload");
+                "production RequestReplan Report serialization retains structured state.work.expedition in 4-zone HTTP payload");
         }
         AIBody.Bag[ObjectID.CopperOre] = 0; AIExpedition.Observe(w,p);
         check(AIExpedition.Gathered(original,0) == 220, "deposit does not erase accumulated gathering progress");
@@ -332,7 +393,7 @@ public static class ExpeditionFlowTests
         AIGoals.CheckAfterBuild(w, p, 0, new GoalBuildFacts { GatherFacts = "아직 경로 미평가", InventorySelectionPending = true });
         check(AIPlanner.Replans == 0, "unprepared browser catalog is not reported as proven absence of goal alternatives");
         AIBrain.ApplyCandidate(new AICandidate { kind = "retreat", key = "leave-catalog", tile = new int2(40, 0) }, 1);
-        check(AIPlanner.Replans == 1 && SeenNear("CopperOre", 12, 13), "leaving still reports unreviewed observed resources whose routes were deferred");
+        check(AIPlanner.Replans == 0 && SeenNear("CopperOre", 12, 13), "leaving keeps unreviewed observed resources whose routes were deferred without firing a RareOpportunity replan");
         // The upper observation keeps every member of a group and the deferred resources.
         Harness.Reset();
         AIGoals.SetGoal(w, p, GoalKind.Gather, ObjectID.CopperOre, "구리", 10, "prompt-report");
@@ -474,15 +535,15 @@ public static class ExpeditionFlowTests
         Harness.Reset();
     }
 
-    // 2026-11-08 이동·전달 개선 1/4: same-exploration choices are not leaving; only plan items (with recipe
-    // ingredients) and valuable kinds are reported automatically, each opportunity once until reviewed.
+    // Departing past visible plan/valuable resources does not emit RareOpportunity replans; valuable preferences persist on disk.
     private static void LeaveReportRelevance(Action<bool, string> check)
     {
         Harness.Reset(); AIPlanner.ResetTransport();
         var w = Harness.World; var p = Harness.Player; var o = new AIObservation();
+        var oreInfo = AIReportRelevance.Info;
         AIReportRelevance.Info = item => item == "CopperBreastArmor" ? new AIReportRelevance.ItemFacts { Type = "BreastArmor", Rarity = 1, Requires = new[] { "CopperBar" } }
             : item == "CopperBar" ? new AIReportRelevance.ItemFacts { Type = "NonUsable", Requires = new[] { "CopperOre" } }
-            : item == "Wood" || item == "WallDirtBlock" ? new AIReportRelevance.ItemFacts { Type = "NonUsable" } : null;
+            : item == "Wood" || item == "WallDirtBlock" ? new AIReportRelevance.ItemFacts { Type = "NonUsable" } : oreInfo(item);
         try
         {
             AIGoals.SetGoal(w, p, GoalKind.Explore, ObjectID.None, "탐험", 1, "relevance-test");
@@ -491,53 +552,12 @@ public static class ExpeditionFlowTests
             var dirt = new AICandidate { kind = "mine", key = "mine:1,1", tile = new int2(1, 1), itemId = ObjectID.WallDirtBlock };
             var wood = new AICandidate { kind = "root", key = "root:3,3", tile = new int2(3, 3), itemId = ObjectID.Wood };
             var ore = new AICandidate { kind = "mine", key = "mine:2,2", tile = new int2(2, 2), itemId = ObjectID.CopperOre };
-            var tin = new AICandidate { kind = "pickup", key = "pickup:4,4", tile = new int2(4, 4), itemId = ObjectID.TinOre, itemCount = 2 };
             AIExpedition.Compose(w, p, o, new List<AICandidate> { dirt, wood, ore });
-            foreach (var inRun in new[] {
-                new AICandidate { kind = "travel_turn", key = "travel:turn:1:j:(0,1)", tile = new int2(0, 1) },
-                new AICandidate { kind = "continue", key = "travel:explore:0,0" },
-                new AICandidate { kind = "explore", key = "travel:restart:1:(0,1)", tile = new int2(0, 1) },
-                new AICandidate { kind = "explore", key = "travel:reverse:1", tile = new int2(-1, 0) } })
-                AIExpedition.Choosing(w, p, inRun);
-            check(AIPlanner.Replans == 0, "same-exploration turn, continue, restart and reverse are not reported as leaving the site");
             var depart = new AICandidate { kind = "explore", key = "travel:explore:0,0:(1,0)", tile = new int2(1, 0) };
-            AIExpedition.Choosing(w, p, depart);
-            string Events()
-            {
-                using (var sent = System.Text.Json.JsonDocument.Parse(AIPlanner.LastRequestBody))
-                {
-                    var all = TestExecInputs.TimelineEventTexts(sent.RootElement.GetProperty("report"));
-                    return string.Join(" / ", all);
-                }
-            }
-            string first = AIPlanner.Replans == 1 ? Events() : "";
-            check(first.Contains("CopperOre@2,2") && first.Contains("CopperOre=계획 품목") && !first.Contains("WallDirtBlock") && !first.Contains("Wood"),
-                "a new departure reports the plan-material ore only, not common dirt or an unrelated root");
-            AIPlanner.CompleteTransport();
-            AIExpedition.Compose(w, p, o, new List<AICandidate> { dirt, wood, ore, tin });
-            AIExpedition.Choosing(w, p, depart);
-            AIPlanner.TickPending(w, p, 5);
-            string second = AIPlanner.Replans == 2 ? Events() : "";
-            check(second.Contains("TinOre@4,4") && second.Contains("TinOre=광석") && !second.Contains("CopperOre@2,2"),
-                "a changed opportunity set reports only the newly seen valuable item, not the already reported ore again");
-            // 검수 F4: one fact per resource — a group over a reported tile, a changed pile count, the same tile as a member
-            AIPlanner.CompleteTransport();
-            var group = new AICandidate { kind = "gather_group", key = "gather:mine:2,2|mine:2,3", tile = new int2(2, 2), itemId = ObjectID.CopperOre,
-                resources = new[] { "CopperOre@2,2", "CopperOre@2,3" }, gather = new AIGatherSelection() };
-            var tinMore = new AICandidate { kind = "pickup", key = "pickup:4,4", tile = new int2(4, 4), itemId = ObjectID.TinOre, itemCount = 5 };
-            AIExpedition.Compose(w, p, o, new List<AICandidate> { ore, group, tinMore });
-            AIExpedition.Choosing(w, p, depart);
-            AIPlanner.TickPending(w, p, 6);
-            string third = AIPlanner.Replans == 3 ? Events() : "";
-            check(third.Contains("CopperOre@2,3") && !third.Contains("CopperOre@2,2") && !third.Contains("TinOre@4,4"),
-                "a group over an already reported tile and a changed pile count report only the new tile");
-            // user decision: the upper LLM can remove a kind from the valuable set (kept until changed)
-            AIPlanner.CompleteTransport();
+            AIExpedition.Starting(w, p, depart, new TravelSkill { Name = "탐험" }, 4f);
+            check(AIPlanner.Replans == 0 && !AIPlanner.Pending,
+                "departing past visible plan/valuable resources no longer emits a RareOpportunity replan");
             check(AIExpedition.SetValuable(new Dictionary<string, bool> { ["TinOre"] = false, ["NoSuchItem"] = true }) == "TinOre-", "valuable-kind change applies known items only");
-            var tinFar = new AICandidate { kind = "pickup", key = "pickup:9,9", tile = new int2(9, 9), itemId = ObjectID.TinOre, itemCount = 1 };
-            AIExpedition.Compose(w, p, o, new List<AICandidate> { tinFar });
-            int before = AIPlanner.Replans; AIExpedition.Choosing(w, p, depart); AIPlanner.TickPending(w, p, 7);
-            check(AIPlanner.Replans == before, "a kind the upper LLM removed is no longer reported");
             AIExpedition.SetValuable(new Dictionary<string, bool> { ["TinOre"] = true });
             // the change is kept on disk per character/world and read back after a reconnect (new expedition state)
             string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "valuable-" + Guid.NewGuid().ToString("N") + ".json");
@@ -549,17 +569,20 @@ public static class ExpeditionFlowTests
                 bool kept = AIExpedition.SetValuable(new Dictionary<string, bool>()) == "" && System.IO.File.ReadAllText(file).Contains("\"CopperOre\":false");
                 var after = new AICandidate { kind = "mine", key = "mine:50,50", tile = new int2(50, 50), itemId = ObjectID.CopperOre };
                 AIGoals.SetGoal(w, p, GoalKind.Explore, ObjectID.None, "탐험", 1, "reload-test"); AIPlanner.Cur.Plan.Set("reload-test", new List<PlanStep> { new PlanStep("explore", null, 1) });
-                AIPlanner.CompleteTransport(); int r0 = AIPlanner.Replans;
-                AIExpedition.Compose(w, p, o, new List<AICandidate> { after }); AIExpedition.Choosing(w, p, depart); AIPlanner.TickPending(w, p, 8);
-                check(kept && AIPlanner.Replans == r0, "a removed kind stays removed after a reconnect (read back from the character's file)");
+                AIPlanner.CompleteTransport();
+                AIExpedition.Compose(w, p, o, new List<AICandidate> { after });
+                bool HasCopperPriority() { foreach (var x in AIExpedition.PeekUpperObs(new HashSet<string>(), null, 0).Near) if (x.Item == "CopperOre" && x.IsPriority) return true; return false; }
+                bool hiddenAfterReload = !HasCopperPriority();
+                check(kept && hiddenAfterReload, "a removed kind stays removed after a reconnect (read back from the character's file)");
                 System.IO.File.WriteAllText(file, "{broken");
                 AIPlayerSpikeMod.WorldId = "other"; AIExpedition.Observe(w, p); AIPlayerSpikeMod.WorldId = "test"; AIExpedition.Observe(w, p);
-                AIExpedition.Compose(w, p, o, new List<AICandidate> { after }); AIExpedition.Choosing(w, p, depart); AIPlanner.TickPending(w, p, 9);
-                check(AIPlanner.Replans == r0 + 1, "a broken file falls back to the default kinds (copper ore valuable again)");
+                AIExpedition.Compose(w, p, o, new List<AICandidate> { after });
+                bool restoredOnBroken = HasCopperPriority();
+                check(restoredOnBroken && AIPlanner.Replans == 0, "a broken file falls back to the default kinds without firing a leaving replan");
             }
             finally { AIExpedition.ValuablePath = () => null; try { System.IO.File.Delete(file); } catch { } }
         }
-        finally { AIReportRelevance.Info = _ => null; AIPlanner.ResetTransport(); }
+        finally { AIReportRelevance.Info = oreInfo; AIPlanner.ResetTransport(); }
 
         // Goal A -> Goal B transition BuildReport render freshness: all six observation/prep fields reflect Goal B on the first BuildReport.
         Harness.Reset();
@@ -680,7 +703,7 @@ public static class ExpeditionFlowTests
             AIExpedition.Compose(w, p, new AIObservation { pos = new float3(6, 0, 7) },
                 new List<AICandidate> { new AICandidate { kind = "mine", key = "mine:8,7", itemId = ObjectID.CopperOre, tile = new int2(8, 7) } });
             AIBrain.ObserveExecution("클로드 실행 관측");
-            var claudePrep = CraftPrepEntry.NoStationInView("CopperPick", new[] { new CraftPrepMaterialFact("CopperBar", 4, 1) });
+            var claudePrep = CraftPrepEntry.NoMakePlace("CopperPick", "목표 품목", "CopperPick은(는) CopperWorkbench에서 만듦(재료 CopperBar 1/4 모자람 3)");
             AIBrain.SeedPrepForTest(AIReportObs.RenderCraftPrepEntry(claudePrep), new List<CraftPrepEntry> { claudePrep }, AIGoals.GoalRevision);
         }
         var claudeSlotsBefore = (object[])claude.Slots.Clone();
@@ -758,75 +781,6 @@ public static class ExpeditionFlowTests
             if (direct != frozen || descProp != sum) wtextParity = false;
         }
         check(wtextParity, "C2b AIWText: immediate and frozen paths emit identical JSON and desc equals AIBrain.Summary");
-
-        // 2) The tool-short rebuild, decided by the product's own build tail (AIBrain.BlocksWantToolRebuild — the one call
-        //    BuildCandidateSteps makes once the left-out goal ways are in its blocks): a tool-short mine target left out asks for the
-        //    rebuild once; the build run inside it and the builds after it ask for none; with a tool that is enough, none at all.
-        int RunToolShortScene(bool toolShort, out bool flagAfter, out string noteAfter, out int laterRebuilds)
-        {
-            Harness.Reset();
-            var w = Harness.World; var p = Harness.Player;
-            Time.realtimeSinceStartup = 10f;
-            AIGoals.SetGoal(w, p, GoalKind.Gather, ObjectID.CopperOre, "구리", 10, "llm:test#1");
-            AIWayLayer.Memory.Mem.NotePlanNone(AIWayLayer.Memory.Here(), 3, 4, "길 없음", "mine:3,4", null, true, 1);
-            Time.realtimeSinceStartup = 12f;
-
-            int rebuilds = 0;
-            // one build's tail as the product runs it: the query with its left-out target, the blocks, the product's decision — and,
-            // as the product does on 'yes', the whole build once more with the rebuild mark set round it
-            void BuildPass()
-            {
-                var q = AIExpedition.BeginBuild();
-                var mine = new AICandidate { kind = "mine", key = "mine:3,4", itemId = ObjectID.CopperOre, tile = new int2(3, 4), targetLabel = "", toolShort = toolShort };
-                q.Add(mine.key, "gather", mine.itemId.ToString(), mine.tile.x, mine.tile.y, AIExpedition.TargetLabelOf(mine), mine, "wall", null, mine.toolShort);
-                q.SetGoal(new Dictionary<string, string> { ["CopperOre"] = "목표 품목" });
-                var blocks = new List<string>();
-                string xn = AIExpedition.ExcludedGoalNote(q);
-                if (xn != "") blocks.Add(xn);
-                if (!AIBrain.BlocksWantToolRebuild(q, blocks)) return;
-                rebuilds++;
-                AIBrain.RebuildingForToolForTest = true;
-                try { BuildPass(); } finally { AIBrain.RebuildingForToolForTest = false; }
-            }
-            BuildPass();
-            flagAfter = AIBrain.BlockToolShortNow;
-            noteAfter = AIBrain.BlockNoteNow;
-            int firstBuild = rebuilds;
-            BuildPass(); BuildPass();   // the builds after it: the same block is no longer new
-            laterRebuilds = rebuilds - firstBuild;
-            return firstBuild;
-        }
-
-        int shortRebuilds = RunToolShortScene(toolShort: true, out bool shortFlag, out string shortNote, out int shortLater);
-        int okRebuilds = RunToolShortScene(toolShort: false, out bool okFlag, out string okNote, out int okLater);
-        check(shortFlag && shortRebuilds == 1 && shortLater == 0 && shortNote.Contains("CopperOre (3,4) 도구 부족")
-            && !okFlag && okRebuilds == 0 && okLater == 0 && okNote.Contains("CopperOre (3,4)") && !okNote.Contains("도구 부족"),
-            $"C2b tool-short rebuild (the product's build tail): short(flag={shortFlag}, rebuilds={shortRebuilds}, later={shortLater}), enough(flag={okFlag}, rebuilds={okRebuilds}, later={okLater})");
-        // the same new tool-short block met inside a rebuild, or under a goal that is no gathering: no rebuild
-        {
-            Harness.Reset();
-            Time.realtimeSinceStartup = 10f;
-            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Gather, ObjectID.CopperOre, "구리", 10, "llm:test#1b");
-            ExpeditionQuery ShortQuery()
-            {
-                var q = AIExpedition.BeginBuild();
-                var mine = new AICandidate { kind = "mine", key = "mine:3,4", itemId = ObjectID.CopperOre, tile = new int2(3, 4), targetLabel = "", toolShort = true };
-                q.Add(mine.key, "gather", mine.itemId.ToString(), mine.tile.x, mine.tile.y, AIExpedition.TargetLabelOf(mine), mine, "wall", null, mine.toolShort);
-                return q;
-            }
-            const string words = "CopperOre (3,4) 도구 부족";
-            AIBrain.RebuildingForToolForTest = true;
-            bool insideRebuild;
-            try { insideRebuild = AIBrain.BlocksWantToolRebuild(ShortQuery(), new List<string> { words }); } finally { AIBrain.RebuildingForToolForTest = false; }
-            bool markedInside = AIBrain.BlockToolShortNow && AIBrain.BlockNoteNow == words;
-            AIBrain.SetBlockNote("", false);
-            bool newBlock = AIBrain.BlocksWantToolRebuild(ShortQuery(), new List<string> { words });
-            AIBrain.SetBlockNote("", false);
-            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Explore, ObjectID.None, "", 0, "llm:test#1c");
-            bool otherGoal = AIBrain.BlocksWantToolRebuild(ShortQuery(), new List<string> { words });
-            check(!insideRebuild && markedInside && newBlock && !otherGoal && AIBrain.BlockToolShortNow,
-                $"C2b tool-short rebuild gate: inside a rebuild none (the note and mark are still set), a new block under a gather goal one, under another goal none (inside={insideRebuild}, new={newBlock}, other={otherGoal})");
-        }
 
         // 3) Empty targetLabel structural label + Visible/Remembered prefix preservation in HiddenVisible.
         Harness.Reset();

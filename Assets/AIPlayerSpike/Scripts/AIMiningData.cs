@@ -1,11 +1,16 @@
-// Reads mining item stats (MiningIncrease, CooldownCD, ConsumesManaCD) and known craftable mining tiers from game data.
+// Reads mining item stats (MiningIncrease, CooldownCD, ConsumesManaCD) from game data.
 using System;
 using System.Collections.Generic;
 using Unity.Entities;
 
 public static class AIMiningData
 {
+    // The game's base mining damage of one hit; the only place that reads it from the game.
+    public const int Bare = Constants.playerBaseMiningDamage;
+
     private static World _miningDataWorld;
+    private static readonly Dictionary<ObjectID, int> _oreToolTierLevels = new Dictionary<ObjectID, int>();
+    private static bool _oreToolTierReady;
     private static readonly Dictionary<(ObjectID id, int variation), (int bonus, float cooldown, bool consumesMana)> _miningDataCache
         = new Dictionary<(ObjectID, int), (int, float, bool)>();
 
@@ -14,6 +19,77 @@ public static class AIMiningData
         if (ReferenceEquals(_miningDataWorld, server)) return;
         _miningDataWorld = server;
         _miningDataCache.Clear();
+        _oreToolTierLevels.Clear();
+        _oreToolTierReady = false;
+    }
+
+    public static void EnsureOreToolTierCatalog(World server)
+    {
+        if (server == null || !server.IsCreated) return;
+        ResetMiningCacheIfWorldChanged(server);
+        if (_oreToolTierReady) return;
+        var em = server.EntityManager;
+        BlobAssetReference<PugDatabase.PugDatabaseBank> bank;
+        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))
+        {
+            if (q.CalculateEntityCount() != 1) return;
+            bank = q.GetSingleton<PugDatabase.DatabaseBankCD>().databaseBankBlob;
+        }
+        if (!bank.IsCreated) return;
+
+        // Resolve tool materials after the scan because tools may precede their ingredients.
+        var oreByMat = new Dictionary<ObjectID, ObjectID>();
+        var tools = new List<(ObjectID Material, int Level)>();
+        ref var infos = ref bank.Value.objectInfos;
+        for (int i = 0; i < infos.Length; i++)
+        {
+            ref var info = ref infos[i];
+            if (info.variation != 0) continue;
+            ref var recipe = ref info.requiredObjectsToCraft;
+            if (info.tileType == PugTilemap.TileType.ore) oreByMat[info.objectID] = info.objectID;
+            else if (recipe.Length == 1)
+            {
+                var material = recipe[0].objectID;
+                if (PugDatabase.GetObjectInfo(material)?.tileType == PugTilemap.TileType.ore)
+                    oreByMat[info.objectID] = material;
+            }
+            if (recipe.Length == 0 || !AIHandCapabilities.IsMiningTool(info.objectType.ToString())) continue;
+            var prefab = PugDatabase.GetPrimaryPrefabEntity(info.objectID, bank, 0);
+            AIGameData.LevelEntity(em, prefab, 0, out int lv);
+            if (lv <= 0) continue;
+            for (int r = 0; r < recipe.Length; r++) tools.Add((recipe[r].objectID, lv));
+        }
+        foreach (var tool in tools)
+            if (oreByMat.TryGetValue(tool.Material, out var ore)
+                && (!_oreToolTierLevels.TryGetValue(ore, out int old) || tool.Level < old))
+                _oreToolTierLevels[ore] = tool.Level;
+        _oreToolTierReady = _oreToolTierLevels.Count > 0;
+    }
+
+    public static int TryGetCachedOreToolTierLevel(World server, ObjectID oreId)
+    {
+        if (server == null || !ReferenceEquals(_miningDataWorld, server) || !_oreToolTierReady) return 0;
+        return _oreToolTierLevels.TryGetValue(oreId, out int lv) ? lv : 0;
+    }
+
+    public static int BestOwnedMiningToolLevel(World server, Entity player)
+    {
+        if (server == null || !server.IsCreated) return 0;
+        var em = server.EntityManager;
+        if (!em.HasBuffer<ContainedObjectsBuffer>(player)) return 0;
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+        int best = 0;
+        for (int i = 0; i < buf.Length; i++)
+        {
+            var it = buf[i];
+            if (it.objectID == ObjectID.None || PlayerController.ItemIsBroken(it.objectData) || AIShare.SortCarried(buf, it.objectID)) continue;
+            var info = PugDatabase.GetObjectInfo(it.objectID, it.variation);
+            if (info == null || !AIHandCapabilities.Mines(info.objectType.ToString(), it.objectID.ToString())) continue;
+            var prefab = AIInventory.Prefab(server, it);
+            AIGameData.LevelEntity(em, prefab, it.variation, out int level);
+            best = Math.Max(best, level);
+        }
+        return best;
     }
 
     // Reads game data for (id, variation). Returns true only when the prefab was actually resolved and read;
@@ -96,6 +172,15 @@ public static class AIMiningData
         return AIHandCapabilities.IsMiningWeaponData(type, bonus, consumesMana);
     }
 
+    // True when the game data types this item as a mining tool (pick, sledge, drill) or a mining beam weapon.
+    public static bool IsMiningItem(ObjectID id)
+    {
+        if (id == ObjectID.None) return false;
+        ObjectInfo info = null;
+        try { info = PugDatabase.GetObjectInfo(id, 0); } catch { return false; }
+        return info != null && AIHandCapabilities.Mines(info.objectType.ToString(), id.ToString());
+    }
+
     public static int? DataMiningBonus(World server, ObjectID id, int variation)
     {
         if (server == null || !server.IsCreated || id == ObjectID.None) return null;
@@ -103,65 +188,5 @@ public static class AIMiningData
         try { info = PugDatabase.GetObjectInfo(id, variation); } catch { return null; }
         if (info == null || !AIHandCapabilities.Mines(info.objectType.ToString(), id.ToString())) return null;
         return ItemMiningData(server, id, variation, out int bonus, out _, out _) && bonus > 0 ? bonus : (int?)null;
-    }
-
-    // Collects craftable mining tools reachable by this character via hand recipes, visible/remembered/base manual stations,
-    // bag stations, and stations buildable from hand or WoodenWorkBench.
-    public static List<PickTierCandidate> CraftableMiningTiers(World server, Entity player)
-    {
-        var result = new List<PickTierCandidate>();
-        if (server == null || !server.IsCreated) return result;
-        var seenItems = new HashSet<ObjectID>();
-        var seenStations = new HashSet<ObjectID>();
-        var remembered = AITunnel.ToolBonus;
-
-        void ConsiderItem(ObjectID itemId)
-        {
-            if (itemId == ObjectID.None || !seenItems.Add(itemId)) return;
-            ObjectInfo info = null;
-            try { info = PugDatabase.GetObjectInfo(itemId, 0); } catch { return; }
-            if (info == null || !AIHandCapabilities.IsMiningTool(info.objectType.ToString())) return;
-            int dataBonus = ItemMiningData(server, itemId, 0, out int db, out _, out _) && db > 0 ? db : 0;
-            bool hasRem = remembered.TryGetValue(itemId, out int remBonus);
-            result.Add(new PickTierCandidate
-            {
-                Id = itemId.ToString(),
-                DataBonus = dataBonus,
-                RememberedBonus = hasRem ? remBonus : 0,
-                HasRemembered = hasRem,
-            });
-        }
-
-        void ConsiderStation(ObjectID stationId)
-        {
-            if (stationId == ObjectID.None || !seenStations.Add(stationId)) return;
-            if (!AICraft.PrefabManual(server, stationId)) return;
-            foreach (var r in AICraft.PrefabRecipes(server, stationId)) ConsiderItem(r);
-        }
-
-        try
-        {
-            var hand = AICraft.HandRecipes(server, player);
-            foreach (var r in hand)
-            {
-                ConsiderItem(r);
-                ConsiderStation(r);
-            }
-            foreach (var st in AICraft.StationsInView(server, player))
-            {
-                if (!AICraft.PrefabManual(server, st.id)) continue;
-                seenStations.Add(st.id);
-                foreach (var r in st.recipes) ConsiderItem(r);
-            }
-            foreach (var st in AICraft.KnownMemoryAndBaseStations(AIBody.Pos(server, player)))
-                ConsiderStation(st.id);
-            foreach (var r in AICraft.PrefabRecipes(server, ObjectID.WoodenWorkBench))
-                ConsiderStation(r);
-            foreach (var kv in AIBody.InventoryCounts(server, player))
-                if (kv.Value > 0) ConsiderStation(kv.Key);
-        }
-        catch { }
-
-        return result;
     }
 }

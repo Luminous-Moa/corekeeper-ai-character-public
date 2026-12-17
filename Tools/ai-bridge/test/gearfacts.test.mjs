@@ -1,7 +1,11 @@
 // gearfacts.test.mjs — tests body.gear_facts (v1), sidefacts no-fallback rules, wants() host-speech preservation,
 // R2/R7/R13/R14 value switches in select-retrieve.mjs, b.do.maintain + hints in select-brief.mjs, and R21/R24 in front.mjs.
 // Run: node test/gearfacts.test.mjs   (needs KG_DATA or Tools/knowledge/data)
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { readGearFacts } from '../gearfacts.mjs';
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 import { findGame } from '../memory.mjs';
 import { stateOf, STATES, wants, maintainGoal, currentShortages, salvageable, hostKnowledge, retrieve, viewForCall, loadTable } from '../select-retrieve.mjs';
 import { dropRules, splitBrief, composeBrief } from '../select-brief.mjs';
@@ -239,8 +243,10 @@ const briefRaw = briefRawOf();
   ok(dNull === dOmit && !dKeep.has('b.do.maintain') && dDrop.has('b.do.maintain'),
     'dropRules hints = null matches default; hints.keep/drop hook works');
 
-  // composeBrief forwards hints
-  const S = splitBrief(briefRaw);
+  // composeBrief forwards hints (test with fixed stripped since b.do.maintain is fixed in production)
+  const mapNf = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'brief-sections.json'), 'utf8'));
+  for (const c of mapNf.chunks) delete c.fixed;
+  const S = splitBrief(briefRaw, mapNf);
   const c1 = composeBrief(S, { report: base, name: 'Claude', gearFacts: GF(), goalFacts: GL() });
   const c2 = composeBrief(S, { report: base, name: 'Claude', gearFacts: GF(), goalFacts: GL(), hints: { keep: ['b.do.maintain'] } });
   ok(c1.dropped.includes('b.do.maintain') && c2.sections.includes('b.do.maintain'),

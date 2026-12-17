@@ -1270,6 +1270,9 @@ public static class AITunnel
         public void Release() { if (released) DoubleReleases++; released = true; Releases++; }
     }
     public static PlanBatch BeginBatch(World world, Entity player, int2 pos) => new PlanBatch { Changed = AIBrain.ChangeTerrainAtCapture };
+    public static PlanBatch BeginSyncBatch(World world, Entity player) => new PlanBatch();
+    public static TunnelPlan PlanInBatch(ref PlanBatch batch, World world, Entity player, int2 target, out string why, bool walkOnly = false, string callerFile = "", int callerLine = 0)
+        => Plan(world, player, target, out why, walkOnly: walkOnly, callerFile: callerFile, callerLine: callerLine);
     // 검수 F1 checks: the route a target gets (dig plan or walk-only plan); default an open route
     public static Func<int2, bool, TunnelPlan> Planner;
     public static Func<int2, bool> UnseenByTarget;

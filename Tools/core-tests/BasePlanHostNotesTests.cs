@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 
 public static class BasePlanHostNotesTests
 {
-    public static void Run() { Prompts(); Wired(); }
+    public static void Run() { Prompts(); Hashes(); BasePlanFlowTests.OnlyClaude(Reread); Wired(); }
 
     static AreaRecord WithNotes()
     {
@@ -41,8 +41,63 @@ public static class BasePlanHostNotesTests
             $"BASEPLANHOSTNOTES with notes: the farm_plan and base_plan prompts carry the range judge's notes on their '호스트 말:' line — {want}");
         Program.Check(none.Count == 0 && HostLine(fp0) == "호스트 말: 없음" && HostLine(pp0) == "호스트 말: 없음",
             "BASEPLANHOSTNOTES none: both prompts say '호스트 말: 없음'");
-        Program.Check(AIFarmPlanRules.InputHash(farm) == AIFarmPlanRules.InputHash(farm0) && AIBasePlanMap.InputHash(AIBasePlanMap.Build(bp)) == AIBasePlanMap.InputHash(AIBasePlanMap.Build(bp0)),
-            "BASEPLANHOSTNOTES: the host's words are not in either input hash (as before)");
+        Program.Check(AIFarmPlanRules.InputHash(farm) != AIFarmPlanRules.InputHash(farm0) && AIBasePlanMap.InputHash(AIBasePlanMap.Build(bp)) != AIBasePlanMap.InputHash(AIBasePlanMap.Build(bp0)),
+            "BASEPLANHOSTNOTES: visible host notes change both hashes");
+    }
+
+    static void Hashes()
+    {
+        (string farm, string layout, string fp, string bp) Inputs(params string[] notes)
+        {
+            var farm = new FarmPlanInput();
+            farm.HostNotes.AddRange(notes);
+            var input = BasePlanMapTests.Room();
+            input.HostNotes.AddRange(notes);
+            var grid = AIBasePlanMap.Build(input);
+            return (AIFarmPlanRules.InputHash(farm), AIBasePlanMap.InputHash(grid), AIFarmPlanRules.Prompt(farm), AIBasePlanMap.Prompt(grid));
+        }
+        var pair = Inputs("a", "b");
+        var changed = Inputs("a", "c");
+        var joined = Inputs("aÿb");
+        Program.Check(pair == Inputs("a", "b") && pair == Inputs("a / b")
+            && changed.farm != pair.farm && changed.layout != pair.layout
+            && joined.farm != pair.farm && joined.layout != pair.layout,
+            "BASEPLANHOSTNOTES both hashes follow displayed text including separators and ÿ");
+        string last = new string('x', 599);
+        Program.Check(Inputs("old", "1", "2", "3", "4", "5", "6") == Inputs("new", "1", "2", "3", "4", "5", "6")
+            && Inputs("ab", last) == Inputs("ac", last) && HostLine(Inputs("ab", last).fp) == "호스트 말: a / " + last,
+            "BASEPLANHOSTNOTES both prompts and hashes ignore text outside six entries and 600 characters");
+    }
+
+    static void Reread()
+    {
+        foreach (var kind in new[] { AIBasePlanFlow.BasePlan, AIBasePlanFlow.FarmPlan })
+        {
+            var w = new BasePlanFlowTests.W();
+            var farm = new FarmPlanInput { FarmRoom = 40, Members = 2 };
+            farm.Seeds.Add(new FarmSeedFact { Seed = "HeartBerrySeed", Crop = "HeartBerry", Bag = 9 });
+            var notes = kind == AIBasePlanFlow.BasePlan ? w.In.HostNotes : farm.HostNotes;
+            JudgeMap Read() => kind == AIBasePlanFlow.BasePlan ? AIBasePlanFlow.MapOf(w.In, w.Look, w.Ask) : AIBasePlanFlow.MapOf(farm);
+            notes.Add("남쪽");
+            w.F.Trigger(kind, "base", 0, 0, JudgeWhy.First, w.Now);
+            var job = w.Until(30_000).Job;
+            if (job == null) { Program.Check(false, $"BASEPLANHOSTNOTES {kind.Name} initial read missing"); continue; }
+            w.F.MapRead(job, Read(), w.Now);
+            string first = job.MapHash;
+            job.Asked = 1;
+            job.Retry = "다시";
+            foreach (bool change in new[] { false, true })
+            {
+                if (change) notes[0] = "북쪽";
+                w.F.Trigger(kind, "base", 0, 0, JudgeWhy.HostAnswer, w.Now, minR: job.R + 1);
+                var read = w.Until(30_000);
+                w.F.MapRead(read.Job, Read(), w.Now);
+                Program.Check(read.Act == JudgeAct.Read && read.Job == job && job.State == JudgeState.Ready
+                    && (change ? job.MapHash != first && job.Asked == 0 && job.Retry == ""
+                               : job.MapHash == first && job.Asked == 1 && job.Retry == "다시"),
+                    $"BASEPLANHOSTNOTES {kind.Name} reread resets Asked/Retry only for changed notes (changed={change})");
+            }
+        }
     }
 
     static string Src(string rel) => Regex.Replace(File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", rel)).Replace("\r\n", "\n"), @"//[^\n]*", "");

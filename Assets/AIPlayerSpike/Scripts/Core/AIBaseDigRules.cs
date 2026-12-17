@@ -248,7 +248,7 @@ public static class AIBaseDigRules
         {
             int hits = 1;
             var wd = c.F.WallData?.Invoke(c.A.Tileset(t.x, t.y));
-            if (wd != null && c.F.BestDamage > wd.Value.reduction) hits = (int)Math.Ceiling(wd.Value.health / (double)(c.F.BestDamage - wd.Value.reduction));
+            if (wd != null && c.F.BestDamage > wd.Value.reduction) hits = AIPathBreak.Hits(true, wd.Value.health, wd.Value.reduction, c.F.BestDamage);
             float s = AIMoveEstimate.Seconds(1f, hits);
             // 3판 D7: past the size kept and counted (Check warns)
             if (c.NoCap) { if (keep.Count >= c.F.MaxTiles || secs + s > c.F.MaxSeconds) c.Over++; keep.Add(t); secs += s; continue; }

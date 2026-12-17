@@ -1,5 +1,5 @@
 // Farm script boundary verification on real verbatim-extracted production code:
-// CompletePreparationSteps -> StepScriptPickSafe -> FarmScriptPickSafe/Pick/Apply, AnnotateExistingPrepRows,
+// CompletePreparationSteps -> StepScriptPickSafe -> FarmScriptPickSafe/Pick/Apply,
 // FarmScriptOnStarting/OnGoalEnded/CombatAway, TrackFarmWalkForward/IsFarmWalkingForward,
 // AIFarm.SeederPatchPredicate, AIFarm.ScriptPlantSeedFor, and RecordAreaVerdictForScript -> AreaVerdictFor.
 using System;
@@ -240,37 +240,42 @@ public static class FarmBoundaryTests
         check(budOk && AIBrain.RetryAtForTest > 40.1f && AIGoals.Goal.IsReal,
             "farm partial load (BudgetExhausted) schedules a retry and preserves the goal");
 
-        // 5. Same-population filter wipeout: real AnnotateExistingPrepRows + real FarmScriptPick.
-        //    Mode="plant" supplies 1 plant key in SuppliedFarmKeys; an out-of-mode NeedToolCraft row is annotated but not in SuppliedFarmKeys.
-        //    After filter removes the plant row, only NeedToolCraft survives -> survivingFarmRows==0 -> FilteredAllFarmRows=true -> StandRetry, 0 EndReports.
-        Harness.Reset();
-        AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Farm, ObjectID.None, "씨앗 심기", 0, "llm:g#4", null, -1, -1, "plant");
-        var wipeBox = new AIBrain.FarmBuildBox
+        // 5b. Auto farm (mode "") whose field work waits for a missing hoe / water can: the real pick → FarmEndRule.Resolve → EndBlocked
+        //     path ends the step blocked (NoItem) with the tool facts in its words and the chosen tools as its related items, one tool
+        //     read a missing tool; a tool whose work the field does not have is not named.
+        foreach (var (noHoe, noCan, name) in new[] { (true, false, "no hoe"), (false, true, "no water can"), (true, true, "neither") })
         {
-            HasHoe = true,
-            HasCan = true,
-            Snap = new AIFarm.Snap(),
-            SelectedPlantSeed = "HeartBerrySeed",
-        };
-        var craftOutOfMode = new AICandidate { kind = "craft", key = "craft:WoodHoe", itemId = ObjectID.WoodHoe };
-        var preFilterCands = new List<AICandidate> { craftOutOfMode };
-        AIBrain.RunFarmAnnotatePrepForTest(preFilterCands, wipeBox, "plant");
-        wipeBox.MetaByKey["farm:plant:1,1"] = new AIBrain.FarmRowMeta { Role = FarmRole.Plant, SeedId = "HeartBerrySeed" };
-        wipeBox.SuppliedActionCount++;
-        wipeBox.SuppliedFarmKeys.Add("farm:plant:1,1");
-        // Filter drops farm:plant:1,1; only craft:WoodHoe (Role=NeedToolCraft, outside mode="plant") survives.
-        var postFilterCands = new List<AICandidate>
+            Harness.Reset();
+            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Farm, ObjectID.None, "농사", 0, "llm:g#tool", null, -1, -1, "");
+            AIToolFacts.MissingFor = k => k == ToolKind.Hoe ? ("지금 만들 수 있는 가장 좋은 괭이: CopperHoe(만드는 곳 손) 재료 CopperBar 0/4 모자람 4", "CopperHoe")
+                : ("지금 만들 수 있는 가장 좋은 물뿌리개: WaterCan(만드는 곳 손) 재료 CopperBar 1/5 모자람 4", "WaterCan");
+            AIFarm.StallNoteResult = "할 수 있는 밭 일이 없음";
+            var snapT = new AIFarm.Snap { Want = 3, SeedsAvail = true };
+            var toolBox = new AIBrain.FarmBuildBox { HasHoe = !noHoe, HasCan = !noCan, Snap = snapT };
+            AIBrain.RunCompletePrepForTest(Harness.World, Harness.Player, 70f, MakePrep(new List<AICandidate>(), toolBox, 70f));
+            AIBrain.RunFarmApplyForTest(Harness.World, Harness.Player, 70.1f);
+            var end = AIPlanner.LastEndForTest;
+            string why = end?.EndWhy ?? "";
+            var wantItems = new List<string>(); if (noHoe) wantItems.Add("CopperHoe"); if (noCan) wantItems.Add("WaterCan");
+            check(!AIGoals.Goal.IsReal && end != null && end.Outcome == "blocked" && AIStepResult.ClsOf(StepWhy.NoItem) == end.Cls
+                && why.Contains("할 수 있는 밭 일이 없음") && why.Contains("괭이 없음 — 지금 만들 수 있는 가장 좋은 괭이: CopperHoe") == noHoe
+                && why.Contains("물뿌리개 없음 — 지금 만들 수 있는 가장 좋은 물뿌리개: WaterCan") == noCan
+                && string.Join(",", end.RelatedItems) == string.Join(",", wantItems) && AIToolFacts.MissingCalls == wantItems.Count,
+                $"farm auto {name}: blocked with the missing tool's facts and related items through the real pick and end (why='{why}', items={string.Join(",", end?.RelatedItems ?? new List<string>())}, cls={end?.Cls}, reads={AIToolFacts.MissingCalls})");
+        }
+        // … the field has no hoe work (no plot worth digging): the stall block names no hoe
         {
-            craftOutOfMode,
-            new AICandidate { kind = "wait", key = "wait" },
-        };
-        AIBrain.RunCompletePrepForTest(Harness.World, Harness.Player, 50f, MakePrep(postFilterCands, wipeBox, 50f));
-        AIBrain.RunFarmApplyForTest(Harness.World, Harness.Player, 50.1f);
-        check(AIPlanner.EndReports == 0 && AIGoals.Goal.IsReal
-            && wipeBox.MetaByKey["craft:WoodHoe"].Role == FarmRole.NeedToolCraft
-            && !wipeBox.SuppliedFarmKeys.Contains("craft:WoodHoe")
-            && AIBrain.FarmLastDecisionForTest.Kind == FarmPickKind.StandRetry,
-            "farm boundary filter wipeout (same population): out-of-mode NeedToolCraft surviving alone still triggers FilteredAllFarmRows -> StandRetry, 0 EndReports");
+            Harness.Reset();
+            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Farm, ObjectID.None, "농사", 0, "llm:g#tool2", null, -1, -1, "");
+            AIToolFacts.MissingFor = k => ("x", k.ToString());
+            AIFarm.StallNoteResult = "할 수 있는 밭 일이 없음";
+            var noWorkBox = new AIBrain.FarmBuildBox { HasHoe = false, HasCan = true, Snap = new AIFarm.Snap { Want = 0 } };
+            AIBrain.RunCompletePrepForTest(Harness.World, Harness.Player, 80f, MakePrep(new List<AICandidate>(), noWorkBox, 80f));
+            AIBrain.RunFarmApplyForTest(Harness.World, Harness.Player, 80.1f);
+            var end = AIPlanner.LastEndForTest;
+            check(end != null && end.Outcome == "blocked" && !(end.EndWhy ?? "").Contains("괭이 없음") && end.RelatedItems.Count == 0 && AIToolFacts.MissingCalls == 0,
+                $"farm auto: no hoe but no plot worth digging — the stall block names no tool (why='{end?.EndWhy}', reads={AIToolFacts.MissingCalls})");
+        }
 
         // 6. Cancel / goal clear synchronously releases farm _retryAt without clobbering a later non-farm retry.
         Harness.Reset();
@@ -919,13 +924,28 @@ public static class FarmBoundaryTests
         {
             new PlanStep("farm", null, 0, "", -1, -1, mode), new PlanStep("home", null, 0)
         }, new List<HostOrder>(), source);
+        // TCD1 1-8②: from the 3rd block of the held step's line a keep waits, held, until 30 s after that block; the planner tick
+        // then starts it again (before that a keep starts it at once)
+        int waitedRight = 0, waitedWrong = 0, atOnce = 0;
         void Retry()
         {
             int report = AIPlanner.ReqReportForTest;
+            int nth = AIPlanner.Cur.Plan.Held?.Result?.Nth ?? 0;
+            float heldAt = AIPlanner.Cur.Plan.Held?.At ?? now;
             UnityEngine.Time.realtimeSinceStartup = ++now;
             AIPlanner.AnswerForTest(() => AIPlanner.ApplyKeepAskForTest(w, p, now,
                 new PlanAnswerJ { decision = "keep", why = "다시 시도" }, new PlanAnswer { Decision = "keep" }, report));
             AIPlanner.TickNextStep(w, p, now);
+            if (nth < AIPlanHoldRules.RepeatWaitFrom) { if (!AIPlanner.Cur.Plan.IsHeld) atOnce++; else waitedWrong++; return; }
+            var waiting = AIPlanner.Cur.Plan.Held;
+            bool heldNow = waiting != null && Math.Abs(waiting.ResumeAt - (heldAt + AIPlanHoldRules.RepeatWaitSeconds)) < 1e-3f;
+            float at = waiting?.ResumeAt ?? now;
+            UnityEngine.Time.realtimeSinceStartup = now = at - 0.5f;
+            AIPlanner.TickNextStep(w, p, now);
+            bool stillHeld = AIPlanner.Cur.Plan.IsHeld;
+            UnityEngine.Time.realtimeSinceStartup = now = at;
+            AIPlanner.TickNextStep(w, p, now);
+            if (heldNow && stillHeld && !AIPlanner.Cur.Plan.IsHeld) waitedRight++; else waitedWrong++;
         }
 
         // Water #8–18: the approach has no verdict. The next ten blocks come from the same field.
@@ -989,6 +1009,8 @@ public static class FarmBoundaryTests
         AIPlanner.AnswerForTest(() => Start("harvest", "llm:gemini#30"));
         AIGoals.EndBlocked(w, p, now, approach);
         check(AIPlanner.Cur.Plan.Held?.Result?.Nth == 1, "farm held ground: a different first step starts a new count");
+        check(atOnce == 2 && waitedRight >= 20 && waitedWrong == 0,
+            $"farm held ground (TCD1 1-8②): a keep after blocks 1–2 starts again at once ({atOnce}); from the 3rd it waits held until 30 s after the last block, then the planner tick starts it ({waitedRight} right, {waitedWrong} wrong)");
     }
 
     // The farm script's checked plots on the real FarmScriptOnStarting / FarmScriptEnded / FarmWorkTiles: a started farm row notes

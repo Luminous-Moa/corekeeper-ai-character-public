@@ -132,7 +132,7 @@ public static partial class BagTidyTests
 
         // brief.md carries the 200-block fill-keep and 60-minute stash rules; PutTopJson emits tidy_put values only
         Check(brief9.Contains("블록은 건너기용으로 200개까지 들고 다님") && brief9.Contains("계획이 끝나도 60분 지킨다")
-              && brief9.Contains("재료·씨앗·상자·폭탄") && brief9.Contains("이 계획이 꺼낸 것은 가방에 둔다")
+              && brief9.Contains("재료·씨앗·상자·폭탄") && brief9.Contains("이 계획 꺼냄분은 가방 유지")
               && AIBagTidy.PutTopJson(new List<AIBagTidy.Row> { new AIBagTidy.Row { Item = "HeartBerrySeed", N = 6, To = "-80,36", Word = "씨앗" } }, esc5) == "\"tidy_put\":\"HeartBerrySeed 6→-80,36 (씨앗)\",",
             "합침 words: brief.md carries 200 blocks + 60-min stash + default-put kinds + plan takes kept; PutTopJson outputs tidy_put only");
         // the tables together: blocks keep crossfill's 200 (FillKeep), the four new default-put kinds are never fill-kept, a stash on blocks wins

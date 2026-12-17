@@ -114,15 +114,15 @@ public static class UnusedFix8cRepairTests
 
         // V2: brief.md's gear_broken sentence
         string brief = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
-        Check(brief.Contains("gear_broken이면 수리(maintain repair: 분해 및 수리 작업대에서 폐품 조각으로)할지, 대체 장비를 마련할지(craft) 정한다") && !brief.Contains("gear_broken이면 바로 대체 장비를 마련할지 정한다"), "V2 brief.md: gear_broken — repair or a replacement (sim-repair V2)");
+        Check(brief.Contains("gear_broken은 수리 vs 대체 제작 선택") && !brief.Contains("gear_broken이면 바로 대체 장비를 마련할지 정한다"), "V2 brief.md: gear_broken — repair or a replacement (sim-repair V2)");
         // the wiring (game files, read as text)
         string gs = BagTidyTests.Src("AIGearState.cs"), su = BagTidyTests.Src("AIShare.Unused.cs"), mt = BagTidyTests.Src("AIMaintenance.cs"), mf = BagTidyTests.Src("AIMaintenance.Facts.cs"), rg = BagTidyTests.Src("Core/AIReportGear.cs"), pr = BagTidyTests.Src("Core/AIReportFourZone.cs"), pl = BagTidyTests.Src("AIPlanner.cs");
         Check(!gs.Contains("Repair") && pr.Contains("AIReportGear.MeField(input.Me, input.Vitals, input.Gear, esc)") && rg.Contains("GearSummary(gear)")
-            && !pl.Contains("AIMaintenance.WithRepair(") && pl.Contains("S.Gear.TryTakeEvents(AIBrain.InCombatNow, items, out string trigger, out var evItems)")
+            && !pl.Contains("AIMaintenance.WithRepair(") && pl.Contains("S.Gear.TakeWakeEvents(")
             && !su.Contains("AIMaintenance.RepairWords(") && mf.Contains("RepairCostOf(server, player, item, slot, p.Max, liveStation, stTile, out _)"),
             "중-3 wiring: AIGearState.Read fills nothing; report render reads one RepairStationSnapshot in Gather/GearFactsGather; TickGear stores events only");
         var plainList = new List<GearItem> { new GearItem(4, "WoodSword", 0, GearRole.Melee, 0, 88, true) };
-        Check(AIGearWear.TroubleSummary(plainList) == "쓸 수 있는 근접 무기 없음 — 가진 1개이 부서짐; 공격은 맨손 수준: WoodSword[슬롯 4, 손] 부서짐(내구도 0/최대 88) · 무기 피해 모름",
+        Check(AIGearWear.TroubleSummary(plainList) == "쓸 수 있는 근접 무기 없음 — 가진 1개가 부서짐; 공격은 맨손 수준: WoodSword[슬롯 4, 손] 부서짐(내구도 0/최대 88) · 무기 피해 모름",
             "중-3 the action model's 장비 상태 from a plain read: as before, no repair facts");
         var watch = new GearWatch(); var seen = new GearItem(4, "WoodSword", 0, GearRole.Melee, 5, 88, true);
         watch.Observe(new List<GearItem> { seen }); var nowBroken = new GearItem(4, "WoodSword", 0, GearRole.Melee, 0, 88, true);

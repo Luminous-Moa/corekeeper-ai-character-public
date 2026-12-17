@@ -100,23 +100,19 @@ public static class ChestSortK4Tests
         mc.Free = 3; long m5 = mark.Note(mc, 11000);
         Check(m1 == 0 && m2 == 0 && m3 == 5000 && m4 == 5000 && m5 == 11000, $"5-4 ChangedMs: first seen 0, the same 0, changed → that read's time, then kept ({m1},{m2},{m3},{m4},{m5})");
 
-        // ---- 3-1 on the roles: 11 an empty spare gets the wanted group (review-k12 C9: the first want of a group, AssignGroup), 13 all full → [g]
+        // ---- 3-1 on the roles: 11 empty spares block (UnclassifiedRoom, no auto-assign); 13 all spares full → allowed (new chest starts as 여분 in k>=6, splits bundle in k<6)
         var rp = ChestSortTests.Base18(); var tp = Sync(null, rp).Table;
-        foreach (var c in rp) if (tp.Rank(c.Key, ChestGroup.Mineral) > 0) ChestSortTests.Full(new List<SortChest> { c });   // review-k34 B1: only while no 광물 chest has room
-        var fp = new ChestPlaceFacts { IsChest = true, InBase = true, TableLive = true, BaseId = "base", Count = 2, Chests = rp, Roles = tp,
-            Want = new List<ChestWant> { new ChestWant { Item = "Mystery", N = 3, Group = 0 }, ChestSortTests.W("CopperOre", 10) } };
+        var fp = new ChestPlaceFacts { IsChest = true, InBase = true, TableLive = true, BaseId = "base", Count = 2, Chests = rp, Roles = tp };
         var dp = AIChestSort.PlaceAllowed(fp);
-        Check(!dp.Allow && dp.Assign != null && dp.AssignGroup == ChestGroup.Mineral && dp.Group == -1 && AIChestSort.TakeSpare(tp, dp.Assign, dp.AssignGroup, 700) && tp.Rank(dp.Assign, ChestGroup.Mineral) >= 1,
-            $"11 · C9 skipped (empty chests): the first empty spare {dp.Assign} gets 광물 (the first want of a group, not want[0]); Group stays -1");
+        Check(!dp.Allow && dp.Fact.SkipKind == ChestSkipKind.UnclassifiedRoom && dp.Assign == null && dp.Group == -1 && AIChestSort.TakeSpare(tp, K(-1, -3), ChestGroup.Mineral, 700) && tp.Rank(K(-1, -3), ChestGroup.Mineral) >= 1,
+            $"11 · C9 skipped (empty spares < 70%): PlaceAllowed blocks without mutating roles; TakeSpare still assigns a spare when called");
         var rf = ChestSortTests.Full(ChestSortTests.Base18()); var tf = Sync(null, ChestSortTests.Base18()).Table;
-        var df = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, TableLive = true, BaseId = "base", Count = 2, Chests = rf, Roles = tf, Want = new List<ChestWant> { ChestSortTests.W("CopperOre", 10) } });
-        // the chest goes down: the '놓는 중' g at the base, then the row → g's next chest
+        var df = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, TableLive = true, BaseId = "base", Count = 2, Chests = rf, Roles = tf });
         var board = new ChestPlacingBoard(); board.Begin("base", "Claude", df.Group, 0); int pg = board.Placed("base", "Claude", 1000);
         var rf2 = new List<SortChest>(rf); rf2.Add(ChestSortTests.C(K(8, 8), 8, 8));
-        int mx = tf.MaxRank(ChestGroup.Mineral);
         var tf2 = Sync(tf, rf2, true, (x, y) => x == 8 && y == 8 ? pg : -1).Table;
-        Check(df.Allow && df.Count == 1 && df.Group == ChestGroup.Mineral && pg == ChestGroup.Mineral && tf2.Rank(K(8, 8), ChestGroup.Mineral) == mx + 1,
-            $"13 · 6 all full → one chest for [광물]; placed, the new row is [광물{mx + 1}] ('{df.Why}')");
+        Check(df.Allow && df.Count == 1 && df.Group == -1 && pg == -1 && tf2.Spare(K(8, 8)),
+            $"13 · 6 all spares full → one chest allowed (group -1 → 여분 in k>=6): '{df.Why}'");
 
         Review34();
         Wiring();
@@ -125,7 +121,7 @@ public static class ChestSortK4Tests
     // 검수 review-k34 B1 (probe P2) · B4 (probe P4)
     static void Review34()
     {
-        // B1: a [광물] chest with 10 free slots and three empty spares; the LLM asks for a chest for ore again and again
+        // B1: empty spares block new chests without mutating spare roles across repeated asks
         List<SortChest> Rows(bool full)
         {
             var l = new List<SortChest> { ChestSortTests.C("chest:M@1,0", 1, 0, ("CopperOre", 30)), ChestSortTests.C("chest:S1@2,0", 2, 0), ChestSortTests.C("chest:S2@3,0", 3, 0), ChestSortTests.C("chest:S3@4,0", 4, 0) };
@@ -133,13 +129,13 @@ public static class ChestSortK4Tests
             return l;
         }
         ChestRoleTable Roles() { var t = new ChestRoleTable { Assigned = true }; t.Of("chest:M@1,0").R[ChestGroup.Mineral] = 1; foreach (var k in new[] { "chest:M@1,0", "chest:S1@2,0", "chest:S2@3,0", "chest:S3@4,0" }) t.Seen.Add(k); return t; }
-        ChestPlaceDecision Ask(List<SortChest> rows, ChestRoleTable t) => AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, TableLive = true, BaseId = "base", Count = 1, Chests = rows, Roles = t, Want = new List<ChestWant> { ChestSortTests.W("CopperOre", 12) } });
+        ChestPlaceDecision Ask(List<SortChest> rows, ChestRoleTable t) => AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, TableLive = true, BaseId = "base", Count = 1, Chests = rows, Roles = t });
         var roomRows = Rows(false); var roomT = Roles(); int given = 0;
         for (int i = 0; i < 3; i++) { var d = Ask(roomRows, roomT); if (!d.Allow && d.Assign != null && AIChestSort.TakeSpare(roomT, d.Assign, d.AssignGroup, 0)) given++; }
-        var fullRows = Rows(true); var fullT = Roles(); var takes = new List<string>();
-        for (int i = 0; i < 3; i++) { var d = Ask(fullRows, fullT); if (!d.Allow && d.Assign != null && AIChestSort.TakeSpare(fullT, d.Assign, d.AssignGroup, 0)) takes.Add(d.Assign); }
-        Check(given == 0 && AIChestRoles.Text(roomT, roomRows).EndsWith("여분 3", StringComparison.Ordinal) && takes.Count == 1 && takes[0] == "chest:S1@2,0" && fullT.Label("chest:S1@2,0") == "[광물2]" && fullT.Spare("chest:S3@4,0"),
-            $"review-k34 B1 (probe P2): [광물] with room → no spare given in 3 tries; [광물] full → one spare once (S1 → [광물2], an empty 광물 chest now), the others stay 여분 ({AIChestRoles.Text(fullT, fullRows)})");
+        var fullRows = Rows(true); var fullT = Roles(); int fullGiven = 0;
+        for (int i = 0; i < 3; i++) { var d = Ask(fullRows, fullT); if (!d.Allow && d.Assign != null) fullGiven++; }
+        Check(given == 0 && fullGiven == 0 && AIChestRoles.Text(roomT, roomRows).EndsWith("여분 3", StringComparison.Ordinal) && AIChestRoles.Text(fullT, fullRows).EndsWith("여분 3", StringComparison.Ordinal),
+            $"review-k34 B1 (probe P2): empty spares block without auto-assigning roles ({AIChestRoles.Text(fullT, fullRows)})");
         // B4: "bases" missing or not an object → another form (null): left unread, never saved over
         Check(ChestRoleStore.Parse("{\"v\":1,\"bases\":[1,2]}") == null && ChestRoleStore.Parse("{\"v\":1,\"other\":{\"x\":1}}") == null && ChestRoleStore.Parse("{\"v\":1}") == null
               && ChestRoleStore.Parse("{\"v\":1,\"bases\":{}}") != null && ChestRoleStore.Parse("   ") != null,
@@ -180,7 +176,7 @@ public static class ChestSortK4Tests
         Check(clear.Contains("_roles = null;") && clear.Contains("_rolesMemoryOnly = false;") && clear.Contains("_placedG.Clear();") && clear.Contains("AIChestSortBase.Clear();") && helper.Contains("if (v.Live) c.ChangedMs = _changes.Note(c, v.ReadMs);"),
             "5-4 ChangedMs in the basestock helper from the read times; the world's roles / marks go with the world");
         Check(share.Contains("\"AIPlayers\", worldId, ChestRoleStore.FileName") && roles.Contains("if (s == null) { _roles = new ChestRoleStore(); _rolesMemoryOnly = true;") && roles.Contains("never saved over")
-              && save.Contains("if (_rolesMemoryOnly) { _rolesDirty = false; return; }") && save.IndexOf("_rolesMemoryOnly", StringComparison.Ordinal) < save.IndexOf("WriteAllText", StringComparison.Ordinal),
+              && save.Contains("if (_rolesMemoryOnly) { _rolesDirty = false; return; }") && save.IndexOf("_rolesMemoryOnly", StringComparison.Ordinal) < save.IndexOf("AIRecords.Writer.Replace", StringComparison.Ordinal),
             "2-1 · review-k34 B4: AIPlayers/<world>/chest-roles.json; a file of another form is left unread, never saved over, the roles kept in memory only");
         Check(cmd.Contains("AIChestRoles.SetKeep(") && cmd.Contains("AIChestRoles.HostSet(") && cmd.Contains("AIChestRoles.Again(")
               && chat.Contains("if (order > 0 && parts.Length > 3 && parts[2] == \"용도\") break;") && chat.IndexOf("goto default;", StringComparison.Ordinal) < chat.IndexOf("parts[2] == \"용도\"", StringComparison.Ordinal),

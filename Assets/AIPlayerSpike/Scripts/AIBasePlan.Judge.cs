@@ -91,6 +91,7 @@ public static partial class AIBasePlan
                 Send(d);
                 return false;
             default:
+                if (server != null) _readServer = server;
                 if (mine) Apply(d);
                 return false;
         }
@@ -206,13 +207,7 @@ public static partial class AIBasePlan
                         demand.Add((item.Key, m.Name, false));
             }
         }
-        int Priority(ObjectID id)
-        {
-            string item = id.ToString();
-            if (item == "WoodenWorkBench" || AIBase.IsChestItem(server, id)) return 0;
-            if (item == "Furnace") return 1;
-            return id == AIFirstRepair.Station ? 3 : 2;
-        }
+        int Priority(ObjectID id) => AIBasePlanRules.DemandRank(AIBase.IsChestItem(server, id), id == AIFirstRepair.Station, AICook.IsPotItem(server, id), AISmelt.IsProcessStation(server, id));
         demand.Sort((p, q) =>
         {
             int n = Priority(p.item).CompareTo(Priority(q.item));
@@ -353,11 +348,11 @@ public static partial class AIBasePlan
     }
 
     /// <summary>
-    /// B8b · review-b8b 확인 2 (HEAD): the best mining item the members in the world carry now — 20 (bare hands, the game's base
+    /// B8b · review-b8b 확인 2 (HEAD): the best mining item the members in the world carry now — AIMiningData.Bare (bare hands, the game's base
     /// mining damage) + the item's own MiningIncrease (its equip conditions, as AITunnel.DataMiningBonus reads a mining weapon's): every
     /// working mining item a member has (not only the one in the hand: a sword ↔ pickaxe swap does not move it). No food or ring buff
     /// (the item's data, not the player's summed conditions). A member who left is not counted; nothing is kept from before. 0 with no
-    /// member in the world: 20 (bare hands). A mining item with no MiningIncrease data counts as bare hands (logged once): the lower side.
+    /// member in the world: AIMiningData.Bare (bare hands). A mining item with no MiningIncrease data counts as bare hands (logged once): the lower side.
     /// </summary>
     static int BestPick(World server)
     {
@@ -365,7 +360,7 @@ public static partial class AIBasePlan
         if (server == null || !server.IsCreated) return 0;
         bool any = false;
         foreach (var m in AIAgent.All) if (AIPlayerSpikeMod.IsJoined(m)) any = true;
-        if (!any) return 20;
+        if (!any) return AIMiningData.Bare;
         foreach (var m in AIAgent.All)
         {
             if (!AIPlayerSpikeMod.IsJoined(m)) continue;
@@ -378,7 +373,7 @@ public static partial class AIBasePlan
 
     static int OwnedPick(World server, Entity player)
     {
-        int best = 20;
+        int best = AIMiningData.Bare;
         int lasting = LastingMining(server, player);   // review-b9 확인 7 (HEAD): skill · talents · worn gear count, timed buffs do not
         try
         {
@@ -390,8 +385,8 @@ public static partial class AIBasePlan
                 var item = buf[i];
                 var info = AIInventory.Info(item);
                 if (info == null || !AIHandCapabilities.Mines(info.objectType.ToString(), item.objectID.ToString()) || PlayerController.ItemIsBroken(item.objectData)) continue;
-                if (ItemMining(server, item, out int bonus)) best = Math.Max(best, 20 + bonus);
-                else if (_pickNoData.Add(item.objectID.ToString())) Log($"pickaxe {item.objectID}: no MiningIncrease in its data — counted as bare hands (20)");
+                if (AIMiningData.ItemMiningData(server, item.objectID, item.variation, out int bonus, out _, out _) && bonus > 0) best = Math.Max(best, AIHandCapabilities.Gross(AIMiningData.Bare, bonus));
+                else if (_pickNoData.Add(item.objectID.ToString())) Log($"pickaxe {item.objectID}: no MiningIncrease in its data — counted as bare hands ({AIMiningData.Bare})");
             }
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: pickaxe read failed (bare hands)", e); }
@@ -402,7 +397,7 @@ public static partial class AIBasePlan
     // talents, worn gear such as a ring, the item in the hand, timed conditions) less the timed ones (ConditionsBuffer: food, potions)
     // and less the hand's own item (its own MiningIncrease is OwnedPick's per item: a sword ↔ pickaxe swap does not move the value).
     // MiningPercentageIncrease is not counted (the lower side); a read that throws → 0 (the lower side).
-    static int LastingMining(World server, Entity player)
+    internal static int LastingMining(World server, Entity player)
     {
         try
         {
@@ -419,29 +414,11 @@ public static partial class AIBasePlan
             if (em.HasComponent<EquippedObjectCD>(player))
             {
                 var held = em.GetComponentData<EquippedObjectCD>(player).containedObject;
-                if (held.objectID != ObjectID.None && ItemMining(server, held, out int hb)) hand = hb;
+                if (held.objectID != ObjectID.None && AIMiningData.ItemMiningData(server, held.objectID, held.variation, out int hb, out _, out _) && hb > 0) hand = hb;
             }
             return Math.Max(0, sum - timed - hand);
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: lasting mining read failed (0)", e); return 0; }
-    }
-
-    // the item's own MiningIncrease (its level entity's equip conditions, else its prefab's) — AITunnel.DataMiningBonus's read for any
-    // mining item; false: none in the data
-    static bool ItemMining(World server, ContainedObjectsBuffer item, out int bonus)
-    {
-        bonus = 0;
-        var em = server.EntityManager;
-        var prefab = AIInventory.Prefab(server, new ContainedObjectsBuffer { objectData = new ObjectDataCD { objectID = item.objectID, variation = item.variation, amount = 1 } });
-        foreach (var e in new[] { AIGameData.LevelEntity(em, prefab, item.variation, out _), prefab })
-        {
-            if (e == Entity.Null || !em.Exists(e) || !em.HasBuffer<GivesConditionsWhenEquippedBuffer>(e)) continue;
-            var b = em.GetBuffer<GivesConditionsWhenEquippedBuffer>(e, true);
-            for (int i = 0; i < b.Length; i++) if (b[i].equipmentCondition.id == ConditionID.MiningIncrease) bonus += b[i].equipmentCondition.value;
-            if (bonus > 0) return true;
-        }
-        bonus = 0;
-        return false;
     }
 
     // one tile for the overlay (AITileReader: one pass over its layers; the hoe's list as AIFarm's)
@@ -573,7 +550,8 @@ public static partial class AIBasePlan
         if (accept && d.Verdict is BasePlanVerdict nv && nv.Moves.Count > 0)   // ②단계 N5 (5.2): the moves read
             foreach (var m in nv.Moves) Log($"move plan {m.Id} {m.Item} ent({m.EntX},{m.EntY}) → {m.To} owner={m.Owner} origin={m.Origin} state={m.State}");
         if (rec == null) return;
-        if (accept) _waitTicks++;   // B9 (H1): a design came — the base items waiting for it make progress
+        _mrFrame = -1;
+        if (accept) { _waitTicks++; AIBasePlanPlace.OnDesignAccepted(_readServer, rec.Slots, rec.JudgeId); }   // B9 (H1): a design came — the base items waiting for it make progress and get notified
         // 기지 넓히기 W2: the dig job this answer made is dug on the map and facts it was checked on (a restart reads them again: DigInput)
         if (ended) RememberJudgedDig(rec, read);
         Save(accept || d.Act == JudgeAct.Close ? read : null);

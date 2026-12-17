@@ -110,7 +110,7 @@ public static class ChoiceFactsTests
             && !AIRunGate.IdleHold(false, true, false, false, false, false, true)
             && !AIRunGate.IdleHold(false, true, false, true, false, false, false),
             "quiet no-goal rest opens for an event, idle work, wall debt or emergency");
-        Program.Check(loop.Contains("TravelWatch(server, AIObservation.Take(server, player, true), now);")
+        Program.Check(loop.Contains("TravelWatch(server, player, AIObservation.Take(server, player, true), now);")
             && loop.Contains("now - S._lastTravelWatch >= 0.5f"),
             "a moving body watches for travel sightings on its own cadence");
         Program.Check(!cand.Contains("i < o.items.Count && lItem.Count < 2") && cand.Contains("c => c.key, Doable, false")

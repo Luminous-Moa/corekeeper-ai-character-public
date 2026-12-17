@@ -73,6 +73,7 @@ internal static class ScriptExecutionTests
         check(craft && AIBody.Current?.Key == "craft:CopperBar" && !AIBrain.HasPendingChoices,
             "the craft owner selects the exact row with the production defaults");
         MeaningsFromStructure(check);
+        ToolShortApply(check);
         RetreatAndReturn(check);
         FailureRecovery(check);
         BuildFallbackImmediateReportOrder(check);
@@ -82,6 +83,35 @@ internal static class ScriptExecutionTests
         IdleAndTidy(check);
         Motion(check);
         FarmHandover(check);
+    }
+
+    // R5t on the real gather script: no goal target and the build's tool-short reduction 40 — at apply, a planned damage at or below 40
+    // ends the step blocked (tool_weak, MiningShort's words); a damage above it now (a tool taken or mended since the build) does not
+    // end it, the script looks again
+    static void ToolShortApply(Action<bool, string> check)
+    {
+        foreach (int gross in new[] { 40, 41 })
+        {
+            Gather();
+            AIBrain._toolShortRed = 40; AIToolFacts.MiningShortGross = gross;
+            try
+            {
+                var prep = new AIBrain.Preparation { Candidates = new List<AICandidate> { new AICandidate { kind = "wait", key = "wait" } } };
+                prep.Observation.health = 100; prep.Observation.maxHealth = 100; prep.Observation.hunger = 100;
+                Time.realtimeSinceStartup = 10f;
+                AIBrain.RunCompletePrepForTest(W, Player, 10f, prep);
+                string rule = AIBrain.GatherRuleForTest;
+                AIBrain.ApplyPicksForTest(10.1f);
+                var end = AIPlanner.LastEndForTest;
+                if (gross == 40)
+                    check(rule == "R5t-도구부족막힘" && end != null && end.Outcome == "blocked" && end.Cls == "tool_weak" && (end.EndWhy ?? "").EndsWith("지금 가진 캐는 도구로 못 캠") && !AIGoals.Goal.IsReal,
+                        $"R5t at apply: planned damage 40 against reduction 40 — the step ends blocked, tool_weak ({rule}, {end?.Outcome}/{end?.Cls}, '{end?.EndWhy}')");
+                else
+                    check(rule == "R5t-도구부족막힘" && end == null && AIGoals.Goal.IsReal && AIBrain._needCall && AIBrain.NeedReasonForTest.Contains("지금 도구로 캘 수 있어"),
+                        $"R5t at apply: planned damage 41 now above reduction 40 — not ended, looked at again ({rule}, end={end?.Outcome}, goal={AIGoals.Goal.IsReal}, '{AIBrain.NeedReasonForTest}')");
+            }
+            finally { AIBrain._toolShortRed = 0; AIToolFacts.MiningShortGross = 0; }
+        }
     }
 
     // The gather rules read the candidate's healing and explosive-wall fields; the same words with the opposite field change the pick.

@@ -15,12 +15,14 @@
   <ItemGroup>
     <Compile Include="Program.cs;Stubs.cs;AllocBench.cs" />
     <Compile Include="MaterialPlanCheck.cs" Condition="Exists('$(TunnelSource)') And $([System.IO.File]::ReadAllText('$(TunnelSource)').Contains('PlanMaterial'))" />
+    <Compile Include="ToolShortCheck.cs" Condition="Exists('$(TunnelSource)') And $([System.IO.File]::ReadAllText('$(TunnelSource)').Contains('PlannedMiningTool'))" />
     <Compile Include="$(TunnelSource)" Link="AITunnel.cut.cs" />
     <Compile Include="$(TunnelBatchSource)" Link="AITunnel.Batch.cs" Condition="'$(TunnelBatchSource)' != '' And Exists('$(TunnelBatchSource)')" />
     <Compile Include="$(TunnelJobSource)" Link="AITunnel.Job.cs" Condition="'$(TunnelJobSource)' != '' And Exists('$(TunnelJobSource)')" />
     <Compile Include="$(CoreDir)\AITunnelSearch.cs" Link="Core\AITunnelSearch.cs" />
     <Compile Include="$(CoreDir)\AITunnelMerge.cs" Link="Core\AITunnelMerge.cs" Condition="Exists('$(CoreDir)\AITunnelMerge.cs')" />
     <Compile Include="$(CoreDir)\AIPathBreak.cs" Link="Core\AIPathBreak.cs" />
+    <Compile Include="$(CoreDir)\AIHandCapabilities.cs" Link="Core\AIHandCapabilities.cs" />
     <!-- crossfill X2 (2026-11-24 물건너기 설계 6절 M7): the fill tiles (when the tree has them; run.sh copies it) and their check -->
     <Compile Include="$(CoreDir)\AIFillCross.cs" Link="Core\AIFillCross.cs" Condition="Exists('$(CoreDir)\AIFillCross.cs')" />
     <!-- (crossfill2: the check needs a tree with the member's kind book (27639f67 on) — an older AIFillCross, e.g. the old commit of a compare, builds without it) -->
@@ -34,6 +36,8 @@
     <Compile Include="$(CoreDir)\AITravelRules.cs" Link="Core\AITravelRules.cs" Condition="Exists('$(CoreDir)\AITravelRules.cs')" />
     <Compile Include="$(CoreDir)\AIMoveBlind.cs" Link="Core\AIMoveBlind.cs" Condition="Exists('$(CoreDir)\AIMoveBlind.cs')" />
     <Compile Include="FrontierCheck.cs" Condition="Exists('$(CoreDir)\AITravelRules.cs') And Exists('$(CoreDir)\AIMoveBlind.cs') And $([System.IO.File]::ReadAllText('$(CoreDir)\AITravelRules.cs').Contains('CountConnectedUnknown'))" />
+    <Compile Include="PerfStage1Check.cs" Condition="Exists('$(TunnelSource)') And $([System.IO.File]::ReadAllText('$(TunnelSource)').Contains('ownsBatch: true')) And Exists('$(CoreDir)\AITravelRules.cs') And Exists('$(CoreDir)\AIMoveBlind.cs') And $([System.IO.File]::ReadAllText('$(CoreDir)\AITravelRules.cs').Contains('CountConnectedUnknown'))" />
+    <Compile Include="PerfStage2aCheck.cs" Condition="Exists('$(TunnelSource)') And $([System.IO.File]::ReadAllText('$(TunnelSource)').Contains('BeginSyncBatch'))" />
     <Compile Include="MapWhyCheck.cs" Condition="Exists('$(CoreDir)\AIMapWhy.cs') And Exists('$(CoreDir)\AIFillCross.cs') And $([System.IO.File]::ReadAllText('$(CoreDir)\AIMapWhy.cs').Contains('UnknownTileset')) And $([System.IO.File]::ReadAllText('$(CoreDir)\AIFillCross.cs').Contains('KindOff'))" />
     <!-- (crossfill2 F1·F2: its C10, the retreat options' rules — a tree whose TunnelPlan has ShutLeg; 검수5 I1: and RetreatWalk) -->
     <Compile Include="RetreatWayCheck.cs" Condition="Exists('$(CoreDir)\AIFillCross.cs') And $([System.IO.File]::ReadAllText('$(CoreDir)\AIFillCross.cs').Contains('KindOff')) And $([System.IO.File]::ReadAllText('$(TunnelSource)').Contains('RetreatWalk'))" />

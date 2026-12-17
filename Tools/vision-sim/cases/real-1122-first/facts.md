@@ -3,8 +3,8 @@
 11-22 실플레이 월드 326aa3c4, 첫 본 기지 설계 상황. base-area-input-base.json(04:02:29Z, 첫 설계 43초 전·굴착 전 지형, 놓인 시설·상자 0개).
 
 ## 채운 것
-- area-input.json: C:\Users\user\AppData\LocalLow\Pugstorm\Core Keeper\AIPlayers\326aa3c4b412a53b6e7b493b6ef24a94\base-area-input-base.json 복사(unix 1795320149, base (0,0), lo (-96,-96) n 193, objects 858)
-- range: C:\Users\user\AppData\LocalLow\Pugstorm\Core Keeper\AIPlayers\326aa3c4b412a53b6e7b493b6ef24a94\base-areas.json의 base inside 126칸(구역 ["A"], 판단 unix 1795320153), 기준 시각 2026-11-22T04:03:12.000Z 뒤의 캐기 add_tiles 33칸 뺌
+- area-input.json: %USERPROFILE%\AppData\LocalLow\Pugstorm\Core Keeper\AIPlayers\326aa3c4b412a53b6e7b493b6ef24a94\base-area-input-base.json 복사(unix 1795320149, base (0,0), lo (-96,-96) n 193, objects 858)
+- range: %USERPROFILE%\AppData\LocalLow\Pugstorm\Core Keeper\AIPlayers\326aa3c4b412a53b6e7b493b6ef24a94\base-areas.json의 base inside 126칸(구역 ["A"], 판단 unix 1795320153), 기준 시각 2026-11-22T04:03:12.000Z 뒤의 캐기 add_tiles 33칸 뺌
 
 ## 추정한 것
 - members 4: 월드 settings의 멤버 수(11-22·11-16) / 11-21·11-22 b39072f4는 기록에 없어 4로 둠

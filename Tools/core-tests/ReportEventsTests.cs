@@ -148,8 +148,32 @@ public static class ReportEventsTests
             : method.ExpressionBody != null ? StripComments(method.ExpressionBody) : "";
     }
 
+    static void DirectPayloads()
+    {
+        void Verify<T>(Func<T, EventRecord> make, T fallback) where T : class, IEventPayload
+        {
+            var empty = make(null);
+            var normal = make(fallback);
+            Check(ReferenceEquals(normal.Payload, fallback) && empty.Payload is T
+                && AIReportEvents.RenderEvent(empty, 0, 0) == AIReportEvents.RenderEvent(normal, 0, 0),
+                "EV direct payload and null fallback: " + typeof(T).Name);
+        }
+        Verify(x => EventRecord.CraftSmeltOverlapAdjusted(x), new SmeltOverlapAdjustEntry(SmeltOverlapAdjustKind.MovedAfterTake, StepRefFact.None, StepRefFact.None, "", 0, 0));
+        Verify(x => EventRecord.CraftSmeltOverlapAfterSet(x), new SmeltOverlapAfterSetEntry(SmeltOverlapAfterSetKind.ExtraPutBetween, 0, 0, 0, StepRefFact.None));
+        Verify(x => EventRecord.CraftStationIntentTaken(x), new SiEventSnap(false, null));
+        Verify(x => EventRecord.StorageChestPlace(x), ChestSkipNote.Silent);
+        Verify(x => EventRecord.StorageOwedStoreHeld(x), OwedStoreHeldFact.Error);
+        Verify(x => EventRecord.StorageGearMarkCleared(x), new GearMarkClearedNote(GearClearReason.Gone, "", false, -1));
+        Verify(x => EventRecord.StorageGearMoveDeferred(x), new GearMoveDeferredNote(GearDeferKind.ShareNoRoom, "", -1));
+        Verify(x => EventRecord.StorageStoreNoRoom(x), new StoreNoRoomSnap(false, null, 0, ChestTableAge.None, StoreFullChests.None));
+        Verify(x => EventRecord.BaseWorldFarmAskDone(x), new BasePlanFarmAskDone(false, null, null));
+        Verify(x => EventRecord.CombatSelfDefence(x), new SelfDefenceFact(false, 0, "", 0f));
+        Verify(x => EventRecord.ShareClaimsReleased(x), new ShareClaimsReleasedNote("", "", 0, null));
+    }
+
     public static void Run()
     {
+        DirectPayloads();
         var golden = LoadGolden();
         Check(golden.SourceCommitFull == "8d54d826b2160efae6eb970582d5209da9a88aee",
             "H10 fixture stage8a-golden-8d54d826b.json pins source_commit_full 8d54d826b2160efae6eb970582d5209da9a88aee");
@@ -1271,11 +1295,11 @@ public static class ReportEventsTests
               == "대기 중 맡기기 못 함 — 길 없음(가방의 남의 몫은 그대로, 다음 기회에 맡김)",
             "8c-C1 Storage #6 DepositWaitFailed golden (share_deposit: removed)");
 
-        var emptyCoords = new List<string> { "1,2", "3,4", "5,6" };
+        var emptyCoords = new List<(int X, int Y)> { (-12, -5), (3, 4), (5, 6) };
         var skipEmpty = new ChestSkipNote(ChestPlaceEventKind.Skipped, ChestPlaceWho.Llm, isCraft: false, item: "InventoryChest",
             skipKind: ChestSkipKind.HasEmpty, emptyTotal: 5, emptyCoords: emptyCoords, emptyMore: true, placingCount: 1);
         var skipHostRep = new ChestSkipNote(ChestPlaceEventKind.Skipped, ChestPlaceWho.Host, isCraft: true, item: "InventoryChest",
-            skipKind: ChestSkipKind.HasEmpty, emptyTotal: 2, emptyCoords: new[] { "0,1" }).WithRepeat(4);
+            skipKind: ChestSkipKind.HasEmpty, emptyTotal: 2, emptyCoords: new[] { (0, 1) }).WithRepeat(4);
         var skipTestUnknown = new ChestSkipNote(ChestPlaceEventKind.Skipped, ChestPlaceWho.Test, isCraft: false, item: "InventoryChest",
             skipKind: ChestSkipKind.Unknown, unknownCount: 3);
         var skipNoWant = new ChestSkipNote(ChestPlaceEventKind.Skipped, ChestPlaceWho.Llm, isCraft: false, item: "InventoryChest",
@@ -1293,7 +1317,7 @@ public static class ReportEventsTests
         var placingLostHost = new ChestSkipNote(ChestPlaceEventKind.PlacingLost, ChestPlaceWho.Host, item: "InventoryChest");
 
         Check(Render(EventRecord.StorageChestPlace(skipEmpty, "llm:a#1"))
-              == "place InventoryChest 건너뜀 — 기지에 빈 상자 5개(1,2·3,4·5,6·…, 다른 멤버가 놓는 중 1). 정리는 물건 옮기기라 상자를 더 놓지 않음. 가방의 InventoryChest는 그대로 둠"
+              == "place InventoryChest 건너뜀 — 기지에 빈 상자 5개(-12,-5·3,4·5,6·…, 다른 멤버가 놓는 중 1). 정리는 물건 옮기기라 상자를 더 놓지 않음. 가방의 InventoryChest는 그대로 둠"
               && Render(EventRecord.StorageChestPlace(skipHostRep, "host"))
               == "호스트 요청 — craft InventoryChest 건너뜀(이 기지에서 30분 안 4번째) — 기지에 빈 상자 2개(0,1). 정리는 물건 옮기기라 상자를 더 놓지 않음. 재료를 쓰지 않음. 뒤의 place InventoryChest도 건너뜀"
               && Render(EventRecord.StorageChestPlace(skipTestUnknown))
@@ -1517,7 +1541,7 @@ public static class ReportEventsTests
 
         var sdHurt = new SelfDefenceFact(true, -15, "", 0f);
         var sdEnemy = new SelfDefenceFact(false, 0, "Caveling", 4.56f);
-        Check(Render(EventRecord.CombatBossFled(99, "Glurch")) == "보스 Glurch: 맞서지 않고 물러남"
+        Check(Render(EventRecord.CombatBossFled("Glurch")) == "보스 Glurch: 맞서지 않고 물러남"
               && Render(EventRecord.CombatSelfDefence(sdHurt)) == "자기 방어(체력이 줄어듦(-15))"
               && Render(EventRecord.CombatSelfDefence(sdEnemy)) == "자기 방어(적 Caveling이(가) 4.6칸 안으로 옴)"
               && Render(EventRecord.CombatSelfDefence(sdEnemy)) == $"자기 방어({AIReportEvents.FormatSelfDefence(sdEnemy)})"
@@ -1548,7 +1572,7 @@ public static class ReportEventsTests
 
         string[] expected11 =
         {
-            "place InventoryChest 건너뜀 — 기지에 빈 상자 5개(1,2·3,4·5,6·…, 다른 멤버가 놓는 중 1). 정리는 물건 옮기기라 상자를 더 놓지 않음. 가방의 InventoryChest는 그대로 둠",
+            "place InventoryChest 건너뜀 — 기지에 빈 상자 5개(-12,-5·3,4·5,6·…, 다른 멤버가 놓는 중 1). 정리는 물건 옮기기라 상자를 더 놓지 않음. 가방의 InventoryChest는 그대로 둠",
             "place Furnace 2개 중 1개 줄임 — 정한 보고 #14 뒤 Furnace@2,3이(가) 생겨 비어 있음; 1개만 놓음",
             "stash: Wood 전부·Torch 넣지 않음(계획이 끝나도 60분)·CopperOre 5개 남김 받음 / CopperPickaxe 거절(장비는 gear로)",
             "store: 아직 안 넣음 — 넣을 수 있는 기지 상자(길과 자리가 있는 것)가 없어 들고 있음, 닿으면 넣음: CopperBar 4(가방의 남의 몫), 내 몫 2은 가방에 둠; Wood 3(가방의 남의 몫) — 이미 미뤄 둠, 다시 store를 부르지 않아도 됨",
@@ -1568,7 +1592,7 @@ public static class ReportEventsTests
         string bridge1 = AIReportEvents.BridgeJson(snap1, null, Esc);
 
         // Mutate every outer and nested source collection after the first Take
-        emptyCoords.Clear(); emptyCoords.Add("99,99");
+        emptyCoords.Clear(); emptyCoords.Add((99, 99));
         idleStations.Clear(); idleStations.Add(("Anvil", 9, 9));
         stashTaken.Clear(); stashTaken.Add(("Stone", 99)); stashRef.Clear();
         splitHeld.Clear(); splitHeld.Add(("Stone", 9, 9));
@@ -1598,7 +1622,7 @@ public static class ReportEventsTests
         {
             EventRecord.StorageStashPlanRefused(1),
             EventRecord.BaseWorldDigFillNoBlock(1, 2, DigFillWhyKind.Other, "x"),
-            EventRecord.CombatBossFled(1, "Glurch"),
+            EventRecord.CombatBossFled("Glurch"),
             evClaims
         };
         Check(fourKinds.All(e => !string.IsNullOrEmpty(Render(e)))
@@ -1774,24 +1798,32 @@ public static class ReportEventsTests
                   && t.Label("min2") == "[음식]" && t.Label("u-b") == "[안 씀]",
                 $"9b-A14 route · overflow · [안 씀] · tidy · no-room events keep the roles the table gave then (table changed after): {string.Join(" | ", before)}");
 
-            // a real place check: the chest with room is named by its role then, or as a base chest in a base with no roles
-            var rows = new List<SortChest> { new SortChest { Key = "min", X = 2, Y = 3, Opened = true, Free = 4, Slots = 18, Items = { ["Stone"] = 5 } } };
+            // a real place check: legacy HasRoom keeps role snapshot, and new UnclassifiedRoom renders roled / plain / repeated
             t.Of("min").R[ChestGroup.Mineral] = 1;
-            ChestPlaceFacts Facts(ChestRoleTable roles) => new ChestPlaceFacts
-            {
-                IsChest = true, InBase = true, TableLive = true, Count = 1, Item = "InventoryChest", BaseId = "base", Chests = rows, Roles = roles,
-                Want = new List<ChestWant> { new ChestWant { Item = "CopperOre", Group = ChestGroup.Mineral, N = 4, Stack = 99 } }
-            };
-            var roledNote = AIChestSort.PlaceAllowed(Facts(t)).Fact; var plainNote = AIChestSort.PlaceAllowed(Facts(null)).Fact;
-            var evRoom = EventRecord.StorageChestPlace(roledNote);
+            var legacyNote = new ChestSkipNote(ChestPlaceEventKind.Skipped, isCraft: false, item: "InventoryChest", skipKind: ChestSkipKind.HasRoom, roomRole: t.RoleOf("min"), roomX: 2, roomY: 3, roomFree: 4, roomItem: "CopperOre");
+            var legacyPlain = new ChestSkipNote(ChestPlaceEventKind.Skipped, isCraft: false, item: "InventoryChest", skipKind: ChestSkipKind.HasRoom, roomRole: ChestRoleFact.None, roomX: 2, roomY: 3, roomFree: 4, roomItem: "CopperOre");
+            var evRoom = EventRecord.StorageChestPlace(legacyNote);
             string roomBefore = Render(evRoom);
             t.Of("min").R[ChestGroup.Mineral] = 2;
-            Check(roledNote.SkipKind == ChestSkipKind.HasRoom && roledNote.RoomRole.Text == "[광물]" && roledNote.RoomX == 2 && roledNote.RoomY == 3
+            var spareRows = new List<SortChest> { new SortChest { Key = "sp", X = 2, Y = 3, Opened = true, Free = 9, Slots = 18, Items = { ["Stone"] = 5 } } };
+            ChestPlaceFacts Facts(ChestRoleTable roles) => new ChestPlaceFacts
+            {
+                IsChest = true, InBase = true, TableLive = true, Count = 1, Item = "InventoryChest", BaseId = "base", Chests = spareRows, Roles = roles,
+            };
+            var roledNote = AIChestSort.PlaceAllowed(Facts(t)).Fact; var plainNote = AIChestSort.PlaceAllowed(Facts(null)).Fact;
+            var slotOpenRedesign = Render(EventRecord.BaseWorldPlanSlotOpen("TinWorkbench", true));
+            var slotOpenPlain = Render(EventRecord.BaseWorldPlanSlotOpen("TinWorkbench", false));
+            Check(legacyNote.SkipKind == ChestSkipKind.HasRoom && legacyNote.RoomRole.Text == "[광물]" && legacyNote.RoomX == 2 && legacyNote.RoomY == 3
                   && roomBefore == "place InventoryChest 건너뜀 — [광물] 상자 2,3에 빈 칸 4(CopperOre). 그쪽에 넣음. 가방의 InventoryChest는 그대로 둠" && Render(evRoom) == roomBefore
-                  && plainNote.RoomRole.Kind == ChestRoleKind.None
-                  && Render(EventRecord.StorageChestPlace(plainNote)) == "place InventoryChest 건너뜀 — 기지 상자 2,3에 빈 칸 4(CopperOre). 그쪽에 넣음. 가방의 InventoryChest는 그대로 둠"
-                  && Render(EventRecord.StorageChestPlace(roledNote.WithRepeat(3))).Contains("(이 기지에서 30분 안 3번째) — [광물] 상자 2,3에"),
-                $"9b-A14 the place check keeps the room chest's role and tile (roled / no roles / repeated): '{roomBefore}'");
+                  && legacyPlain.RoomRole.Kind == ChestRoleKind.None
+                  && Render(EventRecord.StorageChestPlace(legacyPlain)) == "place InventoryChest 건너뜀 — 기지 상자 2,3에 빈 칸 4(CopperOre). 그쪽에 넣음. 가방의 InventoryChest는 그대로 둠"
+                  && Render(EventRecord.StorageChestPlace(legacyNote.WithRepeat(3))).Contains("(이 기지에서 30분 안 3번째) — [광물] 상자 2,3에")
+                  && roledNote.SkipKind == ChestSkipKind.UnclassifiedRoom && roledNote.RoledBase && roledNote.FillPercent == 50
+                  && Render(EventRecord.StorageChestPlace(roledNote)).Contains("여분(분류 없는) 상자 2,3에 여유 있음(채움 50%, 빈 칸 9, 기준 70% 미만)")
+                  && plainNote.SkipKind == ChestSkipKind.UnclassifiedRoom && !plainNote.RoledBase
+                  && Render(EventRecord.StorageChestPlace(plainNote)).Contains("이 기지 상자 2,3에 여유 있음(채움 50%, 빈 칸 9, 기준 70% 미만)")
+                  && slotOpenRedesign == "기지 재설계로 TinWorkbench 놓을 자리가 생김" && slotOpenPlain == "기지 설계에 TinWorkbench 놓을 자리가 비었음",
+                $"9b-A14 the place check keeps room/unclassified chest facts and base slot-open events render cleanly: '{roomBefore}'");
         }
         finally { ChestRoleTable.UnusedOn = unusedWas; }
 
@@ -2177,7 +2209,7 @@ public static class ReportEventsTests
             EventRecord.StorageStashPlanRefused(1),
             EventRecord.CraftSmeltAllCredited(1, "llm:a#1"),
             EventRecord.BaseWorldDigFillNoBlock(1, 2, DigFillWhyKind.Other, "x"),
-            EventRecord.CombatBossFled(1, "Glurch"),
+            EventRecord.CombatBossFled("Glurch"),
             EventRecord.ShareClaimsReleased(new ShareClaimsReleasedNote("Claude", "llm:a#1", 10, new[] { ("Wood", 5) }))
         };
         Check(fiveNewKinds.All(e => !string.IsNullOrEmpty(Render(e)))

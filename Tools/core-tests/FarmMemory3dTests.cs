@@ -409,12 +409,42 @@ public static class FarmMemory3dTests
             string obsCore = Src("Core/AIReportObs.cs");
             bool wiring = farm.Contains("string heldDetail = held.Count > 0 ?")
                 && obsCore.Contains("if (f.HeldTiles.Length > 0)")
-                && farm.Contains("if (rootToCut.Count > 0)")
-                && Src("AIBrain.FarmScript.cs").Contains("var covered = AIFarm.RangeRootsForScript(server, player, o.pos, mode, request.Item, request.Where, snap, out string noHand);")
-                && Src("AIBrain.FarmScript.cs").Contains("AIFarmRoots.ScriptCandidatesFor(server, player, o, curKey, covered, noHand, rootCands);")
+                && farm.Contains("if (rootToCut.Count > 0 || HasCuttableObstacleRoots(")
+                && Src("AIBrain.FarmScript.cs").Contains("var covered = AIFarm.RangeRootsForScript(server, player, o.pos, mode, request.Item, request.Where, snap, out string rNoHand);")
+                && Src("AIBrain.FarmScript.cs").Contains("AIFarmRoots.ScriptCandidatesFor(server, player, o, curKey, allRoots, rootNoHand, rootCands, preferOuter);")
                 && roots.Contains("public static void Sort(IEnumerable<int2> covered, string noHand, List<int2> cut, List<(int2 t, string why)> left)");
             Program.Check(doneHeld && wordsOk && wiring,
                 $"FM-C3. AreaDone rootLeft->DoneHeld ({doneHeld}), RangeBlocked wording ({wordsOk}), AreaJudge held.Count>0 & wiring ({wiring})");
+        }
+
+        // 4. Selective farm access hold release after root cut: releases only linked NoStand/BlockTiles access holds, preserves unrelated nearby holds and harm/no_hand/ground-mismatch.
+        {
+            var mem = new AIWayMemory();
+            var me = new FarmTestNow { T = 10f };
+            var rAdjNoStand = mem.NoteFarmTile(me, 2, 2, WayReason.NoStand, "harvest", 255, "옆에 설 칸 없음", "옆에 설 칸 없음");
+            var rLinkedNav = mem.NoteFarmTile(me, 10, 2, WayReason.FarmHold, "harvest", 1, "가지 못함", "길 막힘", accessFail: true, blocking: new[] { (3, 2) });
+            var rUnrelatedNav = mem.NoteFarmTile(me, 6, 2, WayReason.FarmHold, "harvest", 1, "가지 못함", "벽 막힘", accessFail: true, blocking: new[] { (6, 1) });
+            var rNoHand = mem.NoteFarmTile(me, 3, 3, WayReason.FarmHold, "plant", 1, "손 칸 없음", "손 칸 없음", accessFail: false);
+            var rHarm = mem.NoteFarmTile(me, 3, 1, WayReason.FarmHarm, "hoe", 1, "작물 해침", "작물 해침");
+            var rGround = mem.NoteFarmGroundMismatch(me, 2, 3, "HeartBerrySeed", 8001, 13, "Crystal", "Dirt");
+
+            bool classifyOk = AIWayMemory.IsFarmAccessHold(rAdjNoStand)
+                && AIWayMemory.IsFarmAccessHold(rLinkedNav)
+                && AIWayMemory.IsFarmAccessHold(rUnrelatedNav)
+                && !AIWayMemory.IsFarmAccessHold(rNoHand)
+                && !AIWayMemory.IsFarmAccessHold(rHarm)
+                && !AIWayMemory.IsFarmAccessHold(rGround);
+
+            me.T = 15f;
+            int released = mem.ReleaseFarmAccessHoldsForRoot(me, 3, 2, "root_cut");
+            bool releaseOk = released == 2
+                && !rAdjNoStand.Live && rAdjNoStand.ReleasedBy == "root_cut"
+                && !rLinkedNav.Live && rLinkedNav.ReleasedBy == "root_cut"
+                && rUnrelatedNav.Live && rNoHand.Live && rHarm.Live && rGround.Live;
+            bool tunnelWireOk = Src("AITunnelSkill.cs").Contains("if (c is RootSkill && c.Status == SkillStatus.Done) AIFarm.ReleaseAccessHoldsAfterRootCut(_childTarget);");
+
+            Program.Check(classifyOk && releaseOk && tunnelWireOk,
+                $"FM-C4. ReleaseFarmAccessHoldsForRoot releases linked NoStand+BlockTiles holds only ({released} released), preserving unrelated nearby hold & no_hand/harm/ground, tunnel wired={tunnelWireOk}");
         }
     }
 }

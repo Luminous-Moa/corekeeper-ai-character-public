@@ -55,5 +55,6 @@ internal static partial class TestGroups
         ("FIRSTREPAIR", FirstRepairTests.Run),   // 수리대 챙기기 (2026-11-20, 설계 2026-11-20-수리대-설계.md 5.2 · 검수 6절): the first repair station field (①~⑥, the lock, Fb > Fc > F), the place-fail rest (blocked · exhausted), the first and its notice, the note, the ledger firsts, S1 · S2, firstrepair.off, the wiring
         ("UF8D", UnusedFix8dTests.Run),   // unusedfix-8d (합본 ⑩ 실기 900c55a4): the repair goal is not completed by its scrap take — only by the repair
         ("UF8-A2B", UnusedFix8Tests.RunA2b),   // unusedfix-8 code-review-8 중-1 · 중-2 · 하-1 (AIGiveSpot.Stepper): the step aside over time — put down once safe, a blocked way, stuck → the timeout fact, the retry avoids the failed point, crowded, the approach clock (capped at MoveSeconds: 재검수 신-중-1)
+        ("UNUSED-TIDY-MAINT", UnusedTidyMaintainTests.Run),   // unused-gear plan-use protection for maintain/drop/use and excluding code tidy steps
     };
 }

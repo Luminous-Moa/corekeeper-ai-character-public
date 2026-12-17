@@ -11,10 +11,7 @@
 // - ③ salvage this piece, then a new one: what its salvage gives back (worn armor is taken off first).
 // - ④ a new one: the recipe and, per material, the bag + what I may use of the shared stock (+ processing).
 // - ⑤ build a repair station: only when none is known.
-// Facts only, no advice; one line per worn piece at most LineMax characters; the full lines only on a gear trigger, a gear
-// state change (newly worn, broken or repaired) or maintain words in the situation — else nothing (M7: no net growth). 커밋 11
-// 편차: the one short line of 6-3 (Brief) is not carried — me.gear already names the worn pieces, and worn tools are in about a
-// third of the recorded reports, where the line moved the R0 median above 0; Brief stays for when it is wanted.
+// Each worn piece gets one complete line. A gear trigger, a state change or a maintenance request shows the comparison.
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -42,7 +39,7 @@ public sealed class SalvageOption
 
 public static partial class AIGearCompare
 {
-    public const int LineMax = 300, Candidates = 3;
+    public const int Candidates = 3;
 
     // ① the knowledge data's repair cost: the full repair (max(1, round(level × 2 × multiplier))) times what is missing, rounded up
     public static int FullRepair(int level, float multiplier) => (int)Math.Max(1.0, Math.Round((double)((float)(level * 2) * multiplier), MidpointRounding.ToEven));
@@ -101,7 +98,7 @@ public static partial class AIGearCompare
         if (g.SalvageScrap >= 0) sb.Append($" ③이것 분해{(g.Armor ? "(먼저 벗음)" : "")} 뒤 새로: ScrapPart +{g.SalvageScrap}{(g.SalvageBack == "" ? "" : ", " + g.SalvageBack)}");
         if (g.NewCost != "") sb.Append($" ④새로 {g.NewCost}{(g.NewAt == "" ? "" : " @" + g.NewAt)}");
         if (g.RepairAt == "" && !string.IsNullOrEmpty(buildStation)) sb.Append($" ⑤수리대 짓기 {buildStation}");
-        return Cap(sb.ToString());
+        return sb.ToString();
     }
     // the bundle line when more than one piece is worn: "묶음: 닳은 3부위 수리 ScrapPart 15(가진 ScrapPart 가방 0·상자 몫 0·무덤 2) · 분해로 얻을 수 있는 것 +15(투구 분해 포함)"
     public static string SetLine(IList<GearCase> worn, ScrapHave have, IList<SalvageOption> cands)
@@ -110,7 +107,7 @@ public static partial class AIGearCompare
         int repair = 0, own = 0; var ownIds = new List<string>();
         foreach (var g in worn) { if (g.RepairScrap > 0) repair += g.RepairScrap; if (g.SalvageScrap > 0) { own += g.SalvageScrap; ownIds.Add(g.Id); } }
         int bag = ScrapOf(cands); var h = have ?? new ScrapHave();
-        return Cap($"묶음: 닳은 {worn.Count}부위 수리 ScrapPart {repair}(가진 ScrapPart {AIRepairFacts.Have(h.Bag, h.Shared, h.Graves, true)}) · 분해로 얻을 수 있는 것 +{bag}(가방 후보){(own > 0 ? $" · 닳은 것 분해 +{own}({string.Join("·", ownIds)})" : "")}");
+        return $"묶음: 닳은 {worn.Count}부위 수리 ScrapPart {repair}(가진 ScrapPart {AIRepairFacts.Have(h.Bag, h.Shared, h.Graves, true)}) · 분해로 얻을 수 있는 것 +{bag}(가방 후보){(own > 0 ? $" · 닳은 것 분해 +{own}({string.Join("·", ownIds)})" : "")}";
     }
     // the one short line when the full comparison is not carried: "닳은 장비 3개(CopperHelm 13%·…) — 비교는 장비 계기 때 실음"
     public static string Brief(IList<GearCase> worn)
@@ -132,5 +129,4 @@ public static partial class AIGearCompare
         l.Sort(string.CompareOrdinal);
         return string.Join(",", l);
     }
-    private static string Cap(string s) => s.Length <= LineMax ? s : s.Substring(0, LineMax - 1) + "…";
 }

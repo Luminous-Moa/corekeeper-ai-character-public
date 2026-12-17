@@ -428,6 +428,15 @@ public static class CaptureTests
             && placesSnap.Ores.Count == 1 && placesSnap.Ores[0].Ore == "CopperOre"
             && placesSnap.Waters.Count == 2,
             "RC10 AIReportWorldGather.CapturePlaces excludes pot-tile and non-facility stations, separates main vs outpost InMain, and captures ores/water/farm");
+        // the base board's stations (PlanStations: my memory plus the stations only another member saw) go to places as well
+        rfPlaces.PlanStations = new List<AIMemory.Station>(rfPlaces.MemoryStations)
+        {
+            new AIMemory.Station { id = ObjectID.WoodenWorkBench, tile = new int2(-9, 0), seenUnix = 990 }, // on the board only
+        };
+        var boardSnap = AIReportWorldGather.CapturePlaces(world, rfPlaces);
+        Program.Check(boardSnap.Stations.Count == 3 && boardSnap.Stations.Exists(st => st.Id == "WoodenWorkBench" && st.X == -9 && st.InMain),
+            "RC10b CapturePlaces renders PlanStations (the base board's stations) when present, so the bridge opens what the mod counts as known");
+        rfPlaces.PlanStations = null;
 
         // 4. WorldFactsGather (FarmFacts EmptyAll with/without plan, SeedsInChests = AIReportStock.FarmSeedsCount, CanHome/CanStore/CanCook)
         var pf = new BasePlanFarm { Total = 2 };
@@ -679,7 +688,7 @@ public static class CaptureTests
         // Production AIReportObsGather.ObsFactsGather captures structured CraftPrepEntry, StepRefFact GoalRef/ActiveGoalRef, and DigExploreFact.
         var plainShort = CraftPrepEntry.CraftShortage("CopperPick", "목표 품목", true, "", 0f, 0f, 0f, true, AIStockScope.NearKind.Hand,
             new[] { new CraftPrepShortageItem("CopperBar", 2) }, "", isPlainCurrentCraftShortage: true);
-        var stationNote = CraftPrepEntry.UpperStationPlaceBlocked("CopperPick", "목표 품목", "CopperWorkbench");
+        var stationNote = CraftPrepEntry.StationNeedsSpot("CopperPick", "목표 품목", "CopperWorkbench");
         AIBrain.PrepFactsResult = new CraftPrepFacts(true, 6, 6, new[] { plainShort, stationNote }, false, null);
         AIBrain.DigExploreResult = new DigExploreFact(true, 12, 18);
         var prevGoal = StepRefFact.Of(new GoalRefFact(GoalKind.Gather, "CopperOre", true, "구리", 5, -1, -1, -1, -1, null, false, "", "", "", false));
@@ -694,7 +703,7 @@ public static class CaptureTests
         string craftField = AIReportObs.CraftNeededField(obs.Prep, AIReportStock.Esc);
         string obsSide = AIReportObs.BridgeJson(obs, AIReportStock.Esc);
         string execField = AIReportObs.ExecutionField(obs.Execution, obs.Life, AIReportStock.Esc);
-        Program.Check(craftField == "\"craft_needed\":\"CopperPick(목표 품목): 가방에 CopperWorkbench 있으나 상위 제작대라 자동 놓기 안 함 — place로 놓아야 함\","
+        Program.Check(craftField == "\"craft_needed\":\"CopperPick(목표 품목): 가방에 CopperWorkbench 있으나 기지 설계가 없어 놓지 않음 — place로 자리를 정해야 함\","
             && obsSide == "{\"v\":1,\"suppressed_craft_items\":[\"CopperBar\"]}"
             && execField == "\"execution_observation\":\"앞 목표 '구리(CopperOre) 5개 모으기' 실행 결과: 벽 파기 끝 / 채굴 탐험 누적: 판 벽 12개 · 시작점에서 18칸\",",
             "RC18 production AIReportObsGather captures structured CraftPrepEntry, StepRefFact GoalRef, and DigExploreFact with suppression parity");

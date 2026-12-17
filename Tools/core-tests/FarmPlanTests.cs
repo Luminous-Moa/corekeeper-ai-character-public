@@ -9,7 +9,7 @@ using System.Linq;
 
 public static class FarmPlanTests
 {
-    public static void Run() { Rules(); Text(); ToolCases(); G6Wall6(); ToolCheck(); Grounds(); Fit(); FitLines(); ApplyFit(); Triggers(); FirstField(); FirstFieldWait(); FarmDone(); CutWhy(); NotKnown(); FailRest(); RiseOnly(); LazySeen(); F6Rest(); StaleLast(); HostRefused(); UnfitFact(); MemberAsk(); MemberAskSame(); MemberAskWiring(); StuckNoRoom(); LiveFixWiring(); EmptyWordsRange(); EndsSeen(); LetGo(); }
+    public static void Run() { Rules(); RootSpreads(); Text(); ToolCases(); G6Wall6(); ToolCheck(); Grounds(); Fit(); FitLines(); ApplyFit(); Triggers(); FirstField(); FirstFieldWait(); FarmDone(); CutWhy(); NotKnown(); FailRest(); RiseOnly(); LazySeen(); F6Rest(); StaleLast(); HostRefused(); UnfitFact(); MemberAsk(); MemberAskSame(); MemberAskWiring(); StuckNoRoom(); LiveFixWiring(); EmptyWordsRange(); EndsSeen(); LetGo(); }
 
     // 밭 공용 T11: the fact of seeds that fit no plan tile also when the plan is all tilled and planted (Left 0) and the member's seeds
     // are past it — seeds of other crops (BombPepperSeed 1 tile done, HeartBerrySeed in hand) or more of its own crop; plan tiles left
@@ -40,7 +40,7 @@ public static class FarmPlanTests
                       && book.Contains("var stuck = s.plan.Stuck(s.plan.Room == 0 && s.plan.Left > 0 && AIBasePlan.FarmWidenLine(AIBody.TileOf(s.me)) != \"\");") && book.Contains("if (stuck == FarmStuck.None) return null;") && book.Contains("칸은 지금 일굴 수 있는 칸이 없음(기지 넓히기 일감·판단도 없음)")
                       && book.Contains("\"밭 계획 칸은 다 일궈 이 씨앗을 심을 칸 없음\"") && book.Contains("return $\"{state} — {AskAgain(kinds.Keys)}, 남은 씨앗: {seeds}\";") && book.Contains("답에 \\\"farm_plan\\\": \\\"again\\\"")
                       && book.Contains("long ago = AIBasePlan.FarmMemberAskedAgo(seeds);") && book.Contains("return ago >= 0 ? $\"이 씨앗들을 보고 {ago}분 전 이미 다시 정한 계획임\" : FarmPlanAskHint;")
-                      && !book.Contains("AIBasePlan.Note") && brief.Contains("이 요청하는 법과 함께 오면 답에 \"farm_plan\": \"again\"을 넣어 기지 설계에 지금 씨앗으로 밭 계획을 다시 정하게 할 수 있다") && brief.Contains("이미 다시 정한 계획이라는 사실이 오면 다시 요청해도 같다"),
+                      && !book.Contains("AIBasePlan.Note") && brief.Contains("밭 계획 칸에 맞는 씨앗 없음 안내 시 답 \"farm_plan\": \"again\"으로 재설계 요청 가능(이미 재설계됨이면 생략)"),
             $"FARMPLAN F8 fact: the plan all tilled and planted, other seeds in hand (Room {other.Room} Left {other.Left}) or more of its crop (Left {same.Left}) → the fact and the ask (before the seeds; or the ask already judged); plan tiles left with unfit seeds → the fact; Room 0 with Left {widen.Left} → the widening on its way, else the fact (no tile can take them); the fact marks nothing (no auto ask), the brief's farm line says the ask");
     }
 
@@ -71,14 +71,16 @@ public static class FarmPlanTests
         Program.Check(auto == JudgeTrig.Limited && gap == JudgeTrig.Later && gapJob != null && gapJob.Why == JudgeWhy.HostAgain
                       && gapJob.NotBefore - w.Now <= AIBasePlanFlow.HostGapMs && w.Logged("(host gap)"),
             $"FARMPLAN F8: right after a judgement F2 keeps the auto gap ({auto}); a member's ask waits the host gap ({AIBasePlanFlow.HostGapMs / 1000} s) ({gap})");
-        w.F.Bump(AIBasePlanFlow.FarmPlan.Name, "base", "test: answered");
-        var third = w.B.FarmMemberAsk(r, w.Look, w.Now, w.Unix, "Gemini", AskSeeds, out _);
-        w.F.Bump(AIBasePlanFlow.FarmPlan.Name, "base", "test: answered");
-        var fourth = w.B.FarmMemberAsk(r, w.Look, w.Now, w.Unix, "Gemini", AskSeeds, out _);
+        bool allStarted = true;
+        for (int i = 2; i < AIBasePlanFlow.HourJudges; i++)
+        {
+            w.F.Bump(AIBasePlanFlow.FarmPlan.Name, "base", "test: answered");
+            allStarted &= Started(w.B.FarmMemberAsk(r, w.Look, w.Now, w.Unix, "Gemini", AskSeeds, out _));
+        }
         w.F.Bump(AIBasePlanFlow.FarmPlan.Name, "base", "test: answered");
         var cap = w.B.FarmMemberAsk(r, w.Look, w.Now, w.Unix, "Gemini", AskSeeds, out _);
-        Program.Check(Started(third) && Started(fourth) && cap == JudgeTrig.Limited && w.F.Jobs.Count == 0 && w.Logged($"farm_plan {AIBasePlanFlow.HourJudges} judgements this hour"),
-            $"FARMPLAN F8: the {AIBasePlanFlow.HourJudges} an hour hold the members' asks ({third} {fourth} {cap})");
+        Program.Check(allStarted && cap == JudgeTrig.Limited && w.F.Jobs.Count == 0 && w.Logged($"farm_plan {AIBasePlanFlow.HourJudges} judgements this hour"),
+            $"FARMPLAN F8: the {AIBasePlanFlow.HourJudges} an hour hold the members' asks ({allStarted} {cap})");
         // the failed judgement's rest: a member's ask starts, the held kinds stay held (not the host's F5)
         var w2 = new BasePlanFlowTests.W("llm");
         var r2 = FarmRec(); r2.Farm = new BasePlanFarm { Unix = 100 }; r2.Farm.Crops.Add(new BasePlanCrop { Seed = "HeartBerrySeed", Tiles = 10 });
@@ -227,7 +229,7 @@ public static class FarmPlanTests
                      && Src("AIMaintenance.cs").Split(new[] { "EventRecord.ReplanMaintenanceLost(lost);" }, StringSplitOptions.None).Length == 2 && Src("AIMaintenance.cs").Contains("AIPlanner.RequestReplan(world, player, ev, false);")
                      && Src("AIMaintenance.cs").IndexOf("EventRecord.ReplanMaintenanceLost(lost);", StringComparison.Ordinal) > Src("AIMaintenance.cs").IndexOf("internal static bool AutoAbandonLost(", StringComparison.Ordinal)
                      && !Src("AIMaintenance.cs").Contains("internal static string Abandon(")
-                     && Src("AIExpedition.cs").Contains("EventRecord.ReplanRareOpportunity(fresh, new List<string>(reasons), s.LastLocation), false);")
+                     && !Src("AIExpedition.cs").Contains("EventRecord.ReplanRareOpportunity(")
                      && !Src("AIExpedition.cs").Contains("유효한 현장 행동은 계속 판단.");
         bool groundRe = plan.Contains("else if (!t.Known) { _groundFailed = t; _groundRetryAt = tick + 60_000L; }")
                       && farm.Contains("string seedGroundNote = g.mode == \"plant\" ? AIFarmSeedGround.Note(server, player, request.Item, snap.bare.FindAll(t => area.Contains(t)), snap) : \"\";");
@@ -602,23 +604,24 @@ public static class FarmPlanTests
     {
         var w = new BasePlanFlowTests.W("llm");
         var r = FarmRec();
-        var kinds = new List<string> { "CarrockSeed" };
-        string[] more = { "SunSeed", "GlowSeed", "IceSeed" };   // not in the harness's facts (HeartBerry · Carrock)
-        int failedN = 0;
-        for (int i = 0; i < 4; i++)
+        var t0 = w.B.FarmLook(r, w.Look, SeenOf("CarrockSeed"), w.Now);
+        var d0 = BasePlanFlowTests.Judge(w, "not json", "not json");
+        w.B.Done(w.Set, d0, w.Look, w.Unix);
+        for (int i = 1; i < AIBasePlanFlow.HourJudges; i++)
         {
-            if (i > 0) { kinds.Add(more[i - 1]); w.Pass(16 * 60_000); }
-            var t = w.B.FarmLook(r, w.Look, SeenOf(kinds.ToArray()), w.Now);
-            var d = BasePlanFlowTests.Judge(w, "not json", "not json");
-            if ((t == JudgeTrig.Queued || t == JudgeTrig.Later) && d.Act == JudgeAct.StandIn) { w.B.Done(w.Set, d, w.Look, w.Unix); failedN++; }
+            w.F.Bump(AIBasePlanFlow.FarmPlan.Name, "base", "test: answered");
+            w.B.FarmMemberAsk(r, w.Look, w.Now, w.Unix, "Gemini", AskSeeds, out _);
         }
+        w.F.Bump(AIBasePlanFlow.FarmPlan.Name, "base", "test: answered");
         w.Pass(2 * 60_000);
-        var host = w.B.Farm(w.Look, JudgeWhy.HostAgain, w.Now, "F5 host");
+        var capped = w.B.Farm(w.Look, JudgeWhy.HostAgain, w.Now, "F5 non-host");
         bool kept = !w.Logged("the host asks again");
         w.Pass(16 * 60_000);
-        var auto = w.B.FarmLook(r, w.Look, SeenOf("CarrockSeed", "HeartBerrySeed"), w.Now);   // the failed judgements' facts (the harness's)
-        Program.Check(failedN == 4 && host == JudgeTrig.Limited && kept && auto == null && w.F.Jobs.Count == 0,
-            $"FARMPLAN fail (review-b10-fix 좋음 5): the host's F5 refused by the 4 an hour ({host}) keeps the seeds held — F1 calls them no more ({failedN} {kept} {auto})");
+        var auto = w.B.FarmLook(r, w.Look, SeenOf("CarrockSeed", "HeartBerrySeed"), w.Now);
+        var host = w.B.Farm(w.Look, JudgeWhy.HostAgain, w.Now, "F5 host", host: true);
+        Program.Check(t0 == JudgeTrig.Queued && d0.Act == JudgeAct.StandIn && capped == JudgeTrig.Limited && kept && auto == null
+                      && (host == JudgeTrig.Queued || host == JudgeTrig.Later) && w.Logged("the host asks again"),
+            $"FARMPLAN fail: capped non-host Farm ({capped}) keeps failed seeds held ({kept}, auto={auto}); host:true F5 ({host}) bypasses the cap and opens them");
     }
 
     // review-b10-fix 좋음 3: the last look's blocks are of the recorded value they were seen with — a new record (Blocks 2) after 10
@@ -899,6 +902,49 @@ public static class FarmPlanTests
             $"FARMPLAN check (밭 10칸 이상): 1 seed on a 10-tile plan — Want {view.Want} (the seeds), the hoe's candidates the plan's room tiles ({view.Hoe.Count})");
     }
 
+    static void RootSpreads()
+    {
+        var f = new FarmPlanInput { Members = 1, FarmRoom = 24 };
+        f.Seeds.Add(new FarmSeedFact { Seed = "HeartBerrySeed", Crop = "HeartBerry", Bag = 6 });
+        f.Seeds.Add(new FarmSeedFact { Seed = "RootPlantSeed", Crop = "RootPlant", Bag = 6, RootSpreads = true });
+
+        string prompt = AIFarmPlanRules.Prompt(f);
+        bool textOk = prompt.Contains("RootPlantSeed ×6") && prompt.Contains("[큰 뿌리 번식 — 일반 기지 밭 비권장]")
+            && prompt.Contains("주변 칸으로 통행을 막는 큰 뿌리를 번식시키는 씨앗은 일반 기지 밭에 심지 않고 keep_seeds에 둔다");
+
+        // 1) HostNotes empty + non-root seed exists: root seed dropped from crops, added to keep_seeds once, non-root accepted
+        var mixed = AIFarmPlanRules.Check(f, "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":12},{\"seed\":\"RootPlantSeed\",\"tiles\":6}],\"keep_seeds\":[\"RootPlantSeed\"],\"why\":\"t\"}");
+        bool mixedOk = mixed.Result == FarmPlanVerdict.Kind.Accept && mixed.Crops.Count == 1 && mixed.Crops[0].seed == "HeartBerrySeed"
+            && mixed.KeepSeeds.Count == 1 && mixed.KeepSeeds[0] == "RootPlantSeed";
+
+        // 2) Only root seed chosen -> AskAgain naming excluded root seed
+        var rootOnly = AIFarmPlanRules.Check(f, "{\"crops\":[{\"seed\":\"RootPlantSeed\",\"tiles\":12}],\"keep_seeds\":[],\"why\":\"t\"}");
+        bool rootOnlyOk = rootOnly.Result == FarmPlanVerdict.Kind.AskAgain
+            && rootOnly.Error.Contains("RootPlantSeed") && rootOnly.RetryNote.Contains("RootPlantSeed");
+
+        // 3) Remaining total below MinTotal after exclusion -> AskAgain naming excluded root seed
+        var underAfterDrop = AIFarmPlanRules.Check(f, "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":6},{\"seed\":\"RootPlantSeed\",\"tiles\":6}],\"keep_seeds\":[],\"why\":\"t\"}");
+        bool underOk = underAfterDrop.Result == FarmPlanVerdict.Kind.AskAgain
+            && underAfterDrop.Error.Contains("RootPlantSeed") && underAfterDrop.RetryNote.Contains("RootPlantSeed");
+
+        // 4) HostNotes present -> root seed allowed
+        var withHost = new FarmPlanInput { Members = 1, FarmRoom = 24 };
+        withHost.Seeds.Add(new FarmSeedFact { Seed = "HeartBerrySeed", Crop = "HeartBerry", Bag = 6 });
+        withHost.Seeds.Add(new FarmSeedFact { Seed = "RootPlantSeed", Crop = "RootPlant", Bag = 6, RootSpreads = true });
+        withHost.HostNotes.Add("RootPlantSeed도 심어줘");
+        var hostAns = AIFarmPlanRules.Check(withHost, "{\"crops\":[{\"seed\":\"RootPlantSeed\",\"tiles\":12}],\"keep_seeds\":[],\"why\":\"host\"}");
+        bool hostOk = hostAns.Result == FarmPlanVerdict.Kind.Accept && hostAns.Crops.Count == 1 && hostAns.Crops[0].seed == "RootPlantSeed";
+
+        // 5) Only root seeds available -> allowed even without HostNotes
+        var onlyRootIn = new FarmPlanInput { Members = 1, FarmRoom = 24 };
+        onlyRootIn.Seeds.Add(new FarmSeedFact { Seed = "RootPlantSeed", Crop = "RootPlant", Bag = 6, RootSpreads = true });
+        var onlyRootAns = AIFarmPlanRules.Check(onlyRootIn, "{\"crops\":[{\"seed\":\"RootPlantSeed\",\"tiles\":12}],\"keep_seeds\":[],\"why\":\"only\"}");
+        bool onlyRootOk = onlyRootAns.Result == FarmPlanVerdict.Kind.Accept && onlyRootAns.Crops.Count == 1 && onlyRootAns.Crops[0].seed == "RootPlantSeed";
+
+        Program.Check(textOk && mixedOk && rootOnlyOk && underOk && hostOk && onlyRootOk,
+            $"FARMPLAN root-spread seeds: prompt={textOk}, mixed={mixedOk}, rootOnly={rootOnlyOk}, under={underOk}, host={hostOk}, onlyRoot={onlyRootOk}");
+    }
+
     static void Text()
     {
         var f = Input();
@@ -909,7 +955,7 @@ public static class FarmPlanTests
                       && p.Contains("CarrockSeed ×15(가방 3, 상자 12) → Carrock, 자람 시간 모름, 날로: 효과 모름 / 지금 심은 칸 0"),
             "FARMPLAN text: the instructions of 5.2, the room, one line per seed in 5.2's form (unknown parts said so)");
         string h = AIFarmPlanRules.InputHash(f); f.Seeds[0].Bag++;
-        Program.Check(h.Length == 16 && h != AIFarmPlanRules.InputHash(f) && AIFarmPlanRules.PromptRev == 4, "FARMPLAN text: the input hash changes with the facts; prompt rev 4");
+        Program.Check(h.Length == 16 && h != AIFarmPlanRules.InputHash(f) && AIFarmPlanRules.PromptRev == 5, "FARMPLAN text: the input hash changes with the facts; prompt rev 5");
         // the ground fix on: the beds lines, the block line and the zone's map in the text and the hash; off: none of them (the same text
         // as no fit), the rev the same
         var on = FitOf(); var off = FitOf(groundOn: false);

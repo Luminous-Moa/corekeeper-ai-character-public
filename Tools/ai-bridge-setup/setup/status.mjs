@@ -7,13 +7,18 @@ import { makeTable, readConfig, waysOf } from '../../ai-bridge/llm/table.mjs';
 import { readSecrets, secretStatus } from '../../ai-bridge/llm/secrets.mjs';
 import { readJson } from './common.mjs';
 import { tableLines, warningLines } from './table-cmd.mjs';
+import { portLine } from './port-cmd.mjs';
 
 // The expected end of a setup-token token: the same day a year after it was saved (null when the day is not a date).
 const yearAfter = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? `${Number(d.slice(0, 4)) + 1}${d.slice(4)}` : null);
 
 export async function status(ctx) {
   let table, secrets = {};
-  try { table = makeTable(readConfig(ctx.env)); } catch (e) { ctx.out(e.message); return 1; }
+  try {
+    const cfg = readConfig(ctx.env);
+    table = makeTable(cfg);
+    ctx.out(`포트: ${portLine(cfg.port, true)}`);
+  } catch (e) { ctx.out(e.message); return 1; }
   try { secrets = await readSecrets(ctx.home); } catch (e) { ctx.out(`비밀값을 읽지 못함: ${e.message}`); }
   const st = secretStatus(secrets);
   const tested = readJson(path.join(ctx.setupDir, 'tested-versions.json'), {});

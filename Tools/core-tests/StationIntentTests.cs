@@ -44,6 +44,7 @@ public static class StationIntentTests
         Repeat();
         RowLife();
         Builds();
+        WaitingPlace();
         Placed();
         Calls();
         Wiring();
@@ -339,6 +340,62 @@ public static class StationIntentTests
             "SI14 team.members[].builds in the report, no next: " + j);
     }
 
+    static void WaitingPlace()
+    {
+        // 1. Craft station (Claim=true) deferred in main base with bag > 0: shown in builds (no 호스트 지시) & blocks main-base duplicate, passes outpost
+        var defStation = new List<SiDeferred> { new SiDeferred { Kind = "TinWorkbench", Claim = true } };
+        var rowNoPlan = StationIntentRules.PlanRow("Grok", "", null, -1, null, k => k == "TinWorkbench" ? 1 : 0, null, 1000, Main, defStation);
+        var b1 = StationIntentRules.Builds(rowNoPlan);
+        var rowMulti = StationIntentRules.PlanRow("Grok", "host", null, -1, null, k => k == "TinWorkbench" ? 2 : 0, null, 1000, Main, defStation);
+        var b2 = StationIntentRules.Builds(rowMulti);
+        var board = new StationPlanBoard();
+        board.Put(rowNoPlan);
+        var mainPlan = Plan(St("craft", "TinWorkbench"), St("place", "TinWorkbench", 1, "base"), St("gather", "Wood", 5));
+        var pMain = StationIntentRules.Filter(mainPlan, In(board, "Claude", 5, 2000));
+        string mainNote = pMain == null ? "" : StationIntentRules.Note(pMain, mainPlan, null, null, null);
+        var outpostPlan = Plan(St("place", "TinWorkbench", 1, "tile:101,2"), St("gather", "Wood", 5));
+        var pOutpost = StationIntentRules.Filter(outpostPlan, In(board, "Claude", 6, 2000));
+        Check(rowNoPlan.Items.Count == 1 && rowNoPlan.Items[0].State == StationIntentParams.WaitingPlace && rowNoPlan.Items[0].Claim
+              && b1.Count == 1 && b1[0] == "TinWorkbench 배치 대기·가방"
+              && b2.Count == 1 && b2[0] == "TinWorkbench×2 배치 대기·가방"
+              && board.HasClaim("Grok", "TinWorkbench", "base", 2000, null)
+              && pMain != null && mainPlan.Count == 1 && mainNote.Contains("배치 대기·Grok 가방")
+              && pOutpost == null && outpostPlan.Count == 2,
+            $"SI WaitingPlace craft station: b1={string.Join("|", b1)} b2={string.Join("|", b2)} note={mainNote}");
+
+        // 2. Non-craft facility / chest (Claim=false): shown for reference only, never blocks or registers HasClaim
+        var defChest = new List<SiDeferred>
+        {
+            new SiDeferred { Kind = "InventoryChest", Claim = false },
+            new SiDeferred { Kind = "TinWorkbench", Claim = false },
+        };
+        var rowRef = StationIntentRules.PlanRow("Grok", "", null, -1, null, k => k == "InventoryChest" ? 2 : 1, null, 1000, Main, defChest);
+        var bRef = StationIntentRules.Builds(rowRef);
+        var refBoard = new StationPlanBoard();
+        refBoard.Put(rowRef);
+        var otherCraft = Plan(St("craft", "TinWorkbench"), St("place", "TinWorkbench", 1, "base"));
+        var pRef = StationIntentRules.Filter(otherCraft, In(refBoard, "Claude", 7, 2000));
+        Check(rowRef.Items.Count == 2 && !rowRef.Items[0].Claim && !rowRef.Items[1].Claim
+              && bRef[0] == "InventoryChest×2 배치 대기·가방(참고·자동 제외 안 함)"
+              && bRef[1] == "TinWorkbench 배치 대기·가방(참고·자동 제외 안 함)"
+              && !refBoard.HasClaim("Grok", "InventoryChest", "base", 2000, null)
+              && !refBoard.HasClaim("Grok", "TinWorkbench", "base", 2000, null)
+              && pRef == null && otherCraft.Count == 2,
+            $"SI WaitingPlace non-claim reference: builds={string.Join(" | ", bRef)}");
+
+        // 3. Bag 0 excluded; active plan Making/Placing/Made deduplicated; Placed-only still allows WaitingPlace
+        var rowEmptyBag = StationIntentRules.PlanRow("Grok", "", null, -1, null, k => 0, null, 1000, Main, defStation);
+        var activeSteps = Plan(St("craft", "TinWorkbench"), St("place", "TinWorkbench", 1, "base"));
+        var activeTargets = StationIntentRules.Targets(activeSteps, Kind, PB, Main);
+        var rowActive = StationIntentRules.PlanRow("Grok", "llm:grok#1", activeSteps, 0, activeTargets, k => 1, null, 1000, Main, defStation);
+        var placedOnly = new List<SiPlaced> { new SiPlaced { Kind = "TinWorkbench", BaseId = "base", Source = "llm:grok#1", StepIndex = 1, X = 2, Y = 2, AtMs = 900 } };
+        var rowPlaced = StationIntentRules.PlanRow("Grok", "", null, -1, null, k => 1, placedOnly, 1000, Main, defStation);
+        Check(rowEmptyBag.Items.Count == 0
+              && rowActive.Items.Count == 1 && rowActive.Items[0].State == StationIntentParams.Making
+              && rowPlaced.Items.Count == 2 && rowPlaced.Items[0].State == StationIntentParams.Placed && rowPlaced.Items[1].State == StationIntentParams.WaitingPlace,
+            $"SI WaitingPlace dedup & bag=0: empty={rowEmptyBag.Items.Count} active={rowActive.Items.Count} placed={rowPlaced.Items.Count}");
+    }
+
     static void Wiring()
     {
         string pl = Src("AIPlanner.cs"), si = Src("AIPlanner.StationIntent.cs");
@@ -347,9 +404,9 @@ public static class StationIntentTests
             "SI wiring: the filter after the answer's form, after the short mark is cleared, before step 1 is checked (CheckGoal)");
         int refused = pl.IndexOf("StationIntentTaken(server, player, now, SiAt.Refused, ref cutNote);", StringComparison.Ordinal);
         Check(refused > pl.IndexOf("        if (refusedAll)\n", StringComparison.Ordinal) && refused < pl.IndexOf("AIPlanRules.RefusedAskAgain(cut,", StringComparison.Ordinal)
-            && pl.Contains("StationIntentTaken(server, player, now, SiAt.LimitAsk);") && pl.Contains("StationIntentTaken(server, player, now, SiAt.OverlapKeep);")
+            && pl.Contains("StationIntentTaken(server, player, now, retryQueued ? SiAt.LimitAsk : SiAt.LimitStop);") && pl.Contains("StationIntentTaken(server, player, now, SiAt.OverlapKeep);")
             && pl.IndexOf("StationIntentTaken(server, player, now, SiAt.Set, ref cutNote);", StringComparison.Ordinal) > pl.IndexOf("S.Plan.Set(src, steps); S.PlanTrigger = _reqTrigger;", StringComparison.Ordinal),
-            "SI wiring: the words in every path the answer ends (refused, plan-limit re-ask, overlap keep, set after Plan.Set)");
+            "SI wiring: the words in every path the answer ends (refused, plan-limit retry or stop, overlap keep, set after Plan.Set)");
         Check(pl.Contains("        TickStationIntent(server, player, now);") && pl.Contains("        StationIntentReset();")
             && pl.Contains("public readonly StationIntentState SI = new StationIntentState();"),
             "SI wiring: the tick, the reset, the one State field");
@@ -369,9 +426,11 @@ public static class StationIntentTests
             && si.Contains("si.CallQueued = true;") && si.Contains("bool sent = HasWaitingRequest && S.Delivery.Trigger == StationIntentParams.Trigger;") && si.Contains("if (sent) StationIntentRules.NoteCall(si.Calls, ms / 1000.0);"),
             "SI wiring: a waiting station_taken leaves the inbox free; a call is counted when it is sent, not when another trigger took its place");
         Check(!si.Contains("EntityManager") && !si.Contains("AIBody."), "SI wiring: no direct ECS read in the partial (the position from AIShare, the bag through BagCount)");
+        Check(si.Contains("AIBasePlanPlace.DeferredSigFor(AIAgent.Cur.Name)") && si.Contains("AIBasePlanPlace.DeferredItemsFor(me)"),
+            "SI wiring: DeferredSigFor in SiSig and DeferredItemsFor in StationIntentRow");
         string br = Brief();
-        Check(br.Contains("station_taken 네 직전 답의 시설 단계를 뺐다(까닭은 timeline의 my_decision.effects 또는 answer_rejected; 남은 단계가 있으면 그 계획이 돌고 있고 다 빠졌으면 하던 일 그대로다)") && br.Contains("·builds(그 멤버가 먼저 맡은 기지 시설:")
-            && !br.Contains("next(계획의 다음 단계)") && br.Contains("호스트가 /ai goal로 직접 시킨 일만 예외다: 호스트 채팅 부탁에 준 네 계획이라도 남이 맡은 시설이면 빠진다 — 그 멤버에게 맡기거나 호스트에게 말한다.") && br.Contains("('(호스트 지시)'가 붙은 것도 맡음이다)") && !br.Contains("(호스트 목표는 예외)"),
+        Check(br.Contains("station_taken 직전 답 시설 단계 제외(timeline my_decision.effects/answer_rejected; 남은 단계 있으면 그 계획 실행, 다 빠졌으면 하던 일 유지)") && br.Contains("builds(선점 시설, '(호스트 지시)'가 붙은 것도 맡음이다)")
+            && !br.Contains("next(계획의 다음 단계)") && br.Contains("(/ai goal 직접 지시만 예외, 채팅 부탁은 제외됨 — 그 멤버에게 맡기거나 호스트 안내)") && !br.Contains("(호스트 목표는 예외)"),
             "SI brief: the trigger, builds instead of next, the rule");
     }
 }

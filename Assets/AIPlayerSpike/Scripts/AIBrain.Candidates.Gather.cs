@@ -48,7 +48,7 @@ public static partial class AIBrain
                 }
                 string k = $"mine:{w.p.x},{w.p.y}";
                 if (k == curKey) continue;
-                if (isMatch && est <= red) toolRed = MinRed(toolRed, red);
+                if (((objMatch && obj == wantedFirst) || (oreMatch && ore == wantedFirst)) && est <= red) toolRed = MinRed(toolRed, red);
                 if (isMatch && est <= red && !blocks.Exists(b => b.StartsWith("보이는 목표 품목 벽")))
                     blocks.Add($"보이는 목표 품목 벽 {obj}{(ore != ObjectID.None ? "+" + ore : "")} ({w.p.x},{w.p.y}): 도구 부족(추정 피해 {est} ≤ 감소 {red}, {estNote})");
                 bool explosive = AIWallData.IsExplosive(server, obj);
@@ -225,6 +225,7 @@ public static partial class AIBrain
                 {
                     int2 t = new int2(x, y);
                     if (!AIVision.CanSee(o.pos, (float2)t) || !RootSkill.IsRoot(trr, t)) continue;
+                    if (AIEdge.IsProtectedRoot(t)) continue;
                     roots.Add((math.distance(o.pos.xz, (float2)t), t));
                 }
                 roots.Sort((a, b) => a.d.CompareTo(b.d));
@@ -269,7 +270,7 @@ public static partial class AIBrain
                     if (k == curKey) continue;
                     Action<TunnelPlan, string> complete = (plan, why) =>
                     {
-                    if (plan == null) { blocks.Add($"기억한 광석 ({r.p.x},{r.p.y}): {why}"); if (gatherOre && wanted.Contains(r.o.ore) && why.Contains("도구 부족")) toolRed = MinRed(toolRed, AITunnel.LastToolShortRed); return; }
+                    if (plan == null) { blocks.Add($"기억한 광석 ({r.p.x},{r.p.y}): {why}"); if (gatherOre && r.o.ore == wantedFirst && why.Contains("도구 부족")) toolRed = MinRed(toolRed, AITunnel.LastToolShortRed); return; }
                     lRemember.Add(new AICandidate { kind = "dig", key = k, tile = r.p, digWall = true, targetLabel = $"기억한 광석 {r.o.ore}", itemId = r.o.ore, progress = gatherOre && wanted.Contains(r.o.ore),
                         seenAgo = AIMemory.Ago(r.o.seenUnix) });
                     };

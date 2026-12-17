@@ -48,7 +48,9 @@ public static partial class AIBrain
         for (int i = 0; i < list.Count; i++) res.Add(new CraftPrepMaterialFact(list[i].id.ToString(), list[i].need, list[i].have));
         return res;
     }
-    private static bool Gatherable(ObjectID id, World world, Entity player) => AIKnowledge.KnownItems(world, player).Contains(id) && !AICraft.KnownRecipe(world, player, id, out _) && !AISmelt.IsSmeltOnly(world, player, id);
+    // known: the items this character knows (AIKnowledge.KnownItems), read once by a caller that asks for many
+    private static bool Gatherable(ObjectID id, World world, Entity player, ChainInput chain = null, HashSet<ObjectID> known = null)
+        => (known ?? new HashSet<ObjectID>(AIKnowledge.KnownItems(world, player))).Contains(id) && !AICraft.KnownRecipe(world, player, id, out _, input: chain) && !AISmelt.IsSmeltOnly(world, player, id);
 
     // Items to gather now (the gather goal's item, or the missing gatherable materials of something to craft) and
     // craft candidates that can start now (recipe offered by hand or by a station in view, materials in the bag).
@@ -77,9 +79,13 @@ public static partial class AIBrain
         S._craftBlockedStationKind = ObjectID.None;
         if (Goal.kind == GoalKind.Gather) wanted.Add(Goal.item);
         var inv = AIBody.InventoryCounts(server, player);
+        ChainInput chainIn = null;   // what this build knows how and where to make (AICraftChain), gathered once on first use
+        ChainInput Chain() => chainIn ?? (chainIn = AICraft.ChainInputFor(server, player, null, inv));
+        HashSet<ObjectID> knownIn = null;   // the known items, read once on first use
+        HashSet<ObjectID> Known() => knownIn ?? (knownIn = new HashSet<ObjectID>(AIKnowledge.KnownItems(server, player)));
         var targets = new List<(ObjectID id, int n, string why, bool forGoal)>();
         // 검수 1 F7 (2026-11-10): the craft goal's item and every material made for it form the goal chain; only a target
-        // outside it (a pick for a broken one, a weapon, a chest, a farm / cook tool) is a preparation
+        // outside it (a chest, a cook tool) is a preparation
         var goalChain = new HashSet<ObjectID>();
         if (Goal.kind == GoalKind.Craft)
         {
@@ -91,26 +97,9 @@ public static partial class AIBrain
         // store goal with no base chest that may have room and none in the bag: make one (AIBase)
         ObjectID chestT = AIBase.ChestTarget(server, player);
         if (chestT != ObjectID.None) targets.Add((chestT, 1, "기지에 넣을 자리가 있는 상자가 없음", true));
-        // farm goal without a hoe / water can: make it (AIFarm, 먹거리 자급 2)
-        try { foreach (var ft in AIFarm.ToolTargets(server, player)) targets.Add((ft.id, 1, ft.why, true)); }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("brain: farm tool targets failed", e); }
         // cook goal with a better pair but no pot known in a shared base: make one (AICook, 먹거리 자급 3)
         try { foreach (var ct in AICook.ToolTargets(server, player)) targets.Add((ct.id, 1, ct.why, true)); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("brain: cook pot target failed", e); }
-        bool hasPick = AIBody.HasWorkingPick(server, player, out bool brokenOnly);
-        ObjectID better = ObjectID.None;
-        if (Goal.kind == GoalKind.Gather && ToolShortRule(_blockNote, S._blockToolShort, "prep"))
-        {
-            // Lowest known-craftable mining tool stronger than owned working tools whose estimated damage beats the blocking wall.
-            better = NextPickTier(server, player, _toolShortRed, out string bestHave, out string tierNote);
-            if (better != ObjectID.None) targets.Add((better, 1, $"도구 부족 벽(감소 {_toolShortRed})이 목표를 막음 — 지금 쓸 수 있는 곡괭이 {bestHave}; {tierNote}", true));
-        }
-        // no working pick: a wood pick, unless a better pick is already the step (it replaces it)
-        if (Goal.kind == GoalKind.Gather && !hasPick && (better == ObjectID.None || better == ObjectID.WoodMiningPick) && !targets.Exists(t => t.id == ObjectID.WoodMiningPick))
-            targets.Add((ObjectID.WoodMiningPick, 1, brokenOnly ? "가진 곡괭이가 부서짐(내구도 0)" : "곡괭이가 없음", true));
-        // V6 1 (사용자 결정 2026-11-10): only when no usable weapon is carried (hotbar, bag, pouches) — not by the chosen-hand
-        // record (a held helm said "무기가 없음" with three swords in the bag, melee 2026-11-10)
-        if (!AIBody.HasUsableWeapon(server, player)) { AIBody.FindWeapon(server, player, out bool weaponBroken); targets.Add((ObjectID.WoodSword, 1, weaponBroken ? "가진 무기가 부서짐(내구도 0)" : "무기가 없음", false)); }   // 가방상자 검수 2 s4: as the pick says it
         // 2026-11-08 자동 가공: a smelt put step whose bag and nearby chests (2026-11-09) lack the material — gather it (a known gatherable item) or take
         // it from a known chest (AIBase offers missing materials)
         try
@@ -118,7 +107,7 @@ public static partial class AIBrain
             if (AISmelt.PutShortage(server, player, out ObjectID smeltMat, out int smeltMissing))
             {
                 AIBase.NoteMissing(smeltMat, smeltMissing, Goal.item != ObjectID.None ? $"{Goal.item} 제련" : "자동 가공(제련)");   // 가방상자 검수 2 s12: "CopperBar 제련 재료 N개 모자람" (권장 문구 1)
-                if (Gatherable(smeltMat, server, player) && !wanted.Contains(smeltMat)) wanted.Add(smeltMat);
+                if (Gatherable(smeltMat, server, player, Chain(), Known()) && !wanted.Contains(smeltMat)) wanted.Add(smeltMat);
                 AddEntry(CraftPrepEntry.SmeltPutShortage(smeltMat.ToString(), smeltMissing));
             }
         }
@@ -141,7 +130,7 @@ public static partial class AIBrain
                 if (AISmelt.PrepMaterial(server, player, tg.id, out ObjectID mat, out int perMat, out int haveMat))
                 {
                     int needMat = (int)Math.Min(int.MaxValue, (long)tg.n * perMat);
-                    if (haveMat < needMat) { AIBase.NoteMissing(mat, needMat - haveMat, $"{tg.id} 제련"); if (Gatherable(mat, server, player) && !wanted.Contains(mat)) wanted.Add(mat); }
+                    if (haveMat < needMat) { AIBase.NoteMissing(mat, needMat - haveMat, $"{tg.id} 제련"); if (Gatherable(mat, server, player, Chain(), Known()) && !wanted.Contains(mat)) wanted.Add(mat); }
                 }
                 continue;   // logged with the whole note below ("BRAIN: preparation: …")
             }
@@ -236,8 +225,8 @@ public static partial class AIBrain
                 {
                     if (x.have >= x.need) continue;
                     AIBase.NoteMissing(x.id, x.need - x.have, $"{tg.id} 만들");
-                    if (Gatherable(x.id, server, player)) { if (!wanted.Contains(x.id)) wanted.Add(x.id); if (!goalChain.Contains(tg.id) && !S._prepForNow.ContainsKey(x.id)) S._prepForNow[x.id] = tg.id; }
-                    else if (!targets.Exists(t => t.id == x.id) && (hand.Contains(x.id) || AICraft.StationFor(server, player, x.id) != ObjectID.None || AICraft.RememberedStationFor(server, player, x.id).HasValue))
+                    if (Gatherable(x.id, server, player, Chain(), Known())) { if (!wanted.Contains(x.id)) wanted.Add(x.id); if (!goalChain.Contains(tg.id) && !S._prepForNow.ContainsKey(x.id)) S._prepForNow[x.id] = tg.id; }
+                    else if (!targets.Exists(t => t.id == x.id) && AICraftChain.HasPlace(Chain(), x.id.ToString()))
                         { targets.Add((x.id, x.need - x.have, $"{tg.id}의 재료", tg.forGoal)); if (goalChain.Contains(tg.id)) goalChain.Add(x.id); }
                 }
                 AddEntry(CraftPrepEntry.PinnedWhereUnavailable(tg.id.ToString(), tg.why, Goal.where, exactWhy));
@@ -245,6 +234,21 @@ public static partial class AIBrain
             }
             if (!hasWhere)
             {
+                // a station in the bag that makes it: placed on the base design's slot (AIBasePlanPlace.Options); no design at all — not
+                // placed, the step's block says place picks the spot; outside the main base with a design — held until back (the hook's deferral).
+                // The place options it returns go to the craft choices.
+                List<AICandidate> PlaceBagStation(ObjectID sid, List<CraftPrepMaterialFact> mats)
+                {
+                    var opts = AIBasePlanPlace.Options(server, player, sid, "놓기", "", tg.forGoal, false, out string none);
+                    if (opts == null)
+                    {
+                        AddEntry(CraftPrepEntry.StationNeedsSpot(tg.id.ToString(), tg.why, sid.ToString()));
+                        if (currentItem) { S._craftBlockedStationNote = AIReportObs.RenderStationNeedsSpot(sid.ToString()); S._craftBlockedStationKind = sid; }
+                        return new List<AICandidate>();
+                    }
+                    if (none != null) AddEntry(CraftPrepEntry.StationInBag(tg.id.ToString(), tg.why, sid.ToString(), none, mats));
+                    return opts;
+                }
                 // a station the AI saw or placed before (now out of view) makes it: walk back to it instead of
                 // building another one (it is only "known at X, last seen T"; its state now is not known)
                 var known = AICraft.RememberedStationFor(server, player, tg.id);
@@ -260,8 +264,8 @@ public static partial class AIBrain
                     {
                         if (x.have >= x.need) continue;
                         AIBase.NoteMissing(x.id, x.need - x.have, $"{tg.id} 만들");
-                        if (Gatherable(x.id, server, player)) { if (!wanted.Contains(x.id)) wanted.Add(x.id); if (!goalChain.Contains(tg.id) && !S._prepForNow.ContainsKey(x.id)) S._prepForNow[x.id] = tg.id; }
-                        else if (!targets.Exists(t => t.id == x.id) && (hand.Contains(x.id) || AICraft.StationFor(server, player, x.id) != ObjectID.None || AICraft.RememberedStationFor(server, player, x.id).HasValue))
+                        if (Gatherable(x.id, server, player, Chain(), Known())) { if (!wanted.Contains(x.id)) wanted.Add(x.id); if (!goalChain.Contains(tg.id) && !S._prepForNow.ContainsKey(x.id)) S._prepForNow[x.id] = tg.id; }
+                        else if (!targets.Exists(t => t.id == x.id) && AICraftChain.HasPlace(Chain(), x.id.ToString()))
                             { targets.Add((x.id, x.need - x.have, $"{tg.id}의 재료", tg.forGoal)); if (goalChain.Contains(tg.id)) goalChain.Add(x.id); }
                     }
                     var matFacts = MaterialFacts(m);
@@ -277,64 +281,25 @@ public static partial class AIBrain
                     }
                     else AddEntry(CraftPrepEntry.RememberedStationNoWay(tg.id.ToString(), tg.why, ks.id.ToString(), ks.tile.x, ks.tile.y, kd, ks.seenUnix, nowUnix, kwhy, matFacts));
                     inv.TryGetValue(ks.id, out int hasKs);
-                    bool autoStation = AICraftRules.AutoStationAllowed(hand.Contains(ks.id), AICraft.PrefabRecipes(server, ObjectID.WoodenWorkBench).Contains(ks.id));
-                    if (hasKs > 0 && autoStation && !goalHasPinnedWhere)
-                    {
-                        AIPlaceSpot.AddUnique(craft, AIPlaceSpot.Candidates(server, player, ks.id, "놓기",
-                            $"까닭: {tg.id}({tg.why})는 {ks.id}에서 만듦. 기억한 {ks.id}가 있으나 화면 밖({kd:F0}칸). {tg.id} 재료 {AICraft.MaterialsText(m)}.", tg.forGoal, out string noKs, false));
-                        if (noKs != null) AddEntry(CraftPrepEntry.StationPlaceBlockedNote(tg.id.ToString(), tg.why, noKs));
-                    }
-                    else if (hasKs > 0 && !autoStation)
-                    {
-                        string blockedStation = AIReportObs.RenderUpperStationPlaceBlocked(ks.id.ToString());
-                        AddEntry(CraftPrepEntry.UpperStationPlaceBlocked(tg.id.ToString(), tg.why, ks.id.ToString()));
-                        if (currentItem) { S._craftBlockedStationNote = blockedStation; S._craftBlockedStationKind = ks.id; }
-                    }
+                    if (hasKs > 0 && !goalHasPinnedWhere) AIPlaceSpot.AddUnique(craft, PlaceBagStation(ks.id, matFacts));
                     if (kplan != null || hasKs > 0 || walked) continue;
                 }
 
-                // no station in view makes it: a station the AI can build by hand (one step), placed from the bag
-                ObjectID sid = AICraft.StationFor(server, player, tg.id);
+                // no station in view or remembered makes it: a station in the bag that makes it is placed; none — the chain to a place
+                // to make it (no station is made here)
+                ObjectID bag = AICraft.BagStationFor(server, player, tg.id, Chain());
                 foreach (var x in m)
                 {
                     if (x.have >= x.need) continue;
                     AIBase.NoteMissing(x.id, x.need - x.have, $"{tg.id} 만들");
-                    if (Gatherable(x.id, server, player)) { if (!wanted.Contains(x.id)) wanted.Add(x.id); if (!goalChain.Contains(tg.id) && !S._prepForNow.ContainsKey(x.id)) S._prepForNow[x.id] = tg.id; }
-                    else if (!targets.Exists(t => t.id == x.id) && (hand.Contains(x.id) || AICraft.StationFor(server, player, x.id) != ObjectID.None))
+                    if (Gatherable(x.id, server, player, Chain(), Known())) { if (!wanted.Contains(x.id)) wanted.Add(x.id); if (!goalChain.Contains(tg.id) && !S._prepForNow.ContainsKey(x.id)) S._prepForNow[x.id] = tg.id; }
+                    else if (!targets.Exists(t => t.id == x.id) && AICraftChain.HasPlace(Chain(), x.id.ToString()))
                         { targets.Add((x.id, x.need - x.have, $"{tg.id}의 재료", tg.forGoal)); if (goalChain.Contains(tg.id)) goalChain.Add(x.id); }
                 }
                 if (walked) continue;
                 var noViewMats = MaterialFacts(m);
-                if (sid == ObjectID.None)
-                {
-                    ObjectID bagStation = ObjectID.None;
-                    foreach (var kv in inv)
-                    {
-                        if (kv.Value <= 0 || kv.Key == tg.id || !AICraft.PrefabManual(server, kv.Key)) continue;
-                        if (!AICraft.PrefabRecipes(server, kv.Key).Contains(tg.id)) continue;
-                        if (!AICraftRules.AutoStationAllowed(hand.Contains(kv.Key), AICraft.PrefabRecipes(server, ObjectID.WoodenWorkBench).Contains(kv.Key))) { bagStation = kv.Key; break; }
-                    }
-                    if (bagStation != ObjectID.None)
-                    {
-                        string blockedStation = AIReportObs.RenderUpperStationPlaceBlocked(bagStation.ToString());
-                        AddEntry(CraftPrepEntry.UpperStationPlaceBlocked(tg.id.ToString(), tg.why, bagStation.ToString()));
-                        if (currentItem) { S._craftBlockedStationNote = blockedStation; S._craftBlockedStationKind = bagStation; }
-                    }
-                    else AddEntry(CraftPrepEntry.NoStationInView(tg.id.ToString(), noViewMats));
-                    continue;
-                }
-                inv.TryGetValue(sid, out int hasSt);
-                if (hasSt > 0 && !goalHasPinnedWhere)
-                {
-                    AIPlaceSpot.AddUnique(craft, AIPlaceSpot.Candidates(server, player, sid, "놓기",
-                        $"까닭: {tg.id}({tg.why})는 {sid}에서 만드는데 보이는 {sid}가 없음. {tg.id} 재료 {AICraft.MaterialsText(m)}. 결과는 놓인 제작대가 보이는지로 확인.", tg.forGoal, out string noSt, false));
-                    AddEntry(CraftPrepEntry.StationInBag(tg.id.ToString(), tg.why, sid.ToString(), noSt, noViewMats));
-                }
-                else if (hasSt <= 0 && !targets.Exists(t => t.id == sid))
-                {
-                    targets.Add((sid, 1, $"{tg.id}을(를) 만들 제작대", tg.forGoal));
-                    AddEntry(CraftPrepEntry.StationNeedCraft(tg.id.ToString(), tg.why, sid.ToString(), noViewMats));
-                }
+                if (bag != ObjectID.None && !goalHasPinnedWhere) AIPlaceSpot.AddUnique(craft, PlaceBagStation(bag, noViewMats));
+                else if (bag == ObjectID.None && !known.HasValue) AddEntry(CraftPrepEntry.NoMakePlace(tg.id.ToString(), tg.why, AICraft.ChainFact(server, player, tg.id, Chain())));
                 continue;
             }
             var missItems = new List<CraftPrepShortageItem>();
@@ -345,8 +310,8 @@ public static partial class AIBrain
                 if (v.Kind != AIStockJudge.Kind.Short) continue;
                 AIBase.NoteMissing(x.id, v.Lack, $"{tg.id} 만들");
                 missItems.Add(new CraftPrepShortageItem(x.id.ToString(), v.Lack));
-                if (Gatherable(x.id, server, player)) { if (!wanted.Contains(x.id)) wanted.Add(x.id); if (!goalChain.Contains(tg.id) && !S._prepForNow.ContainsKey(x.id)) S._prepForNow[x.id] = tg.id; }
-                else if (!targets.Exists(t => t.id == x.id) && (hand.Contains(x.id) || stations.Exists(s => s.recipes.Contains(x.id)) || AICraft.StationFor(server, player, x.id) != ObjectID.None))
+                if (Gatherable(x.id, server, player, Chain(), Known())) { if (!wanted.Contains(x.id)) wanted.Add(x.id); if (!goalChain.Contains(tg.id) && !S._prepForNow.ContainsKey(x.id)) S._prepForNow[x.id] = tg.id; }
+                else if (!targets.Exists(t => t.id == x.id) && AICraftChain.HasPlace(Chain(), x.id.ToString()))
                     { targets.Add((x.id, v.Lack, $"{tg.id}의 재료", tg.forGoal)); if (goalChain.Contains(tg.id)) goalChain.Add(x.id); } // a made material (e.g. CopperBar): its own step
             }
             bool isPlainCurrentShortage = currentItem && actualCosts && missItems.Count > 0 && string.IsNullOrEmpty(exactWhy);
@@ -370,44 +335,5 @@ public static partial class AIBrain
         if (late.Count == 0) return;
         list.RemoveAll(c => AICraft.TakeFirstWalks.Contains(c.key));
         list.AddRange(late);
-    }
-
-    private static ObjectID NextPickTier(World server, Entity player, int needRed, out string bestHave, out string note)
-    {
-        bestHave = "없음";
-        note = "";
-        int bestBonus = -1;
-        bool hasOwned = false;
-        var ownedIds = new HashSet<string>(StringComparer.Ordinal);
-        var em = server.EntityManager;
-        if (em.HasBuffer<ContainedObjectsBuffer>(player))
-        {
-            var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
-            for (int i = 0; i < buf.Length; i++)
-            {
-                var it = buf[i];
-                if (it.objectID == ObjectID.None || PlayerController.ItemIsBroken(it.objectData)) continue;
-                if (AIShare.SortCarried(buf, it.objectID)) continue;
-                ObjectInfo info = PugDatabase.GetObjectInfo(it.objectID, it.variation);
-                if (info == null || !AIHandCapabilities.Mines(info.objectType.ToString(), it.objectID.ToString())) continue;
-                string idName = it.objectID.ToString();
-                ownedIds.Add(idName);
-                int bonus = AITunnel.KnownBonus(server, it.objectID, it.variation, out int kb, out _) ? kb : 0;
-                if (!hasOwned || bonus > bestBonus)
-                {
-                    hasOwned = true;
-                    bestBonus = bonus;
-                    bestHave = idName;
-                }
-            }
-        }
-        if (hasOwned && 20 + bestBonus > needRed)
-        {
-            note = $"{bestHave} 추정 피해 {20 + bestBonus} > 감소 {needRed}";
-            return ObjectID.None;
-        }
-        var tiers = AIMiningData.CraftableMiningTiers(server, player);
-        string nextId = AIHandCapabilities.SelectNextPickTier(bestBonus, hasOwned, needRed, tiers, out note, ownedIds);
-        return !string.IsNullOrEmpty(nextId) && Enum.TryParse(nextId, out ObjectID parsed) ? parsed : ObjectID.None;
     }
 }

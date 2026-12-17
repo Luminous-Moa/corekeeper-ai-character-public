@@ -206,9 +206,9 @@ public static class Program
             for (int i = 0; i < 2; i++) Run(r, "gather:TinOre", TOOL, "blocked", "tool_weak", C(1, "Slime"), C(1, "Slime"), 60);
             Check(r.Book.ByKey["gather:TinOre"].All(x => x.cls == "tool_weak"), "S3 blocked runs keep explicit tool_weak cls");
             string n1 = Note(r.Report(C(1, "Slime"), "gather:TinOre", new[] { "gather:TinOre" }), "gather:TinOre");
-            Check(n1.Contains("아직 풀리지 않은 막힘(도구 부족: 곡괭이 레벨이 그대로 1; 바뀐 것 없이 연속 2번)"), $"same pick: '{n1}'");
+            Check(n1.Contains("아직 풀리지 않은 막힘(도구 부족: 캐는 도구 레벨이 그대로 1; 바뀐 것 없이 연속 2번)"), $"same pick: '{n1}'");
             string n2 = Note(r.Report(C(2, "Slime"), "gather:TinOre", new[] { "gather:TinOre" }), "gather:TinOre");
-            Check(!n2.Contains("아직 풀리지") && n2.Contains("다시 해 볼 만함") && n2.Contains("곡괭이 레벨 1→2"), $"better pick: '{n2}'");
+            Check(!n2.Contains("아직 풀리지") && n2.Contains("다시 해 볼 만함") && n2.Contains("캐는 도구 레벨 1→2"), $"better pick: '{n2}'");
             Run(r, "gather:TinOre", "goal done", "completed", "", C(2, "Slime"), C(2, "Slime"), 90);
             string n3 = Note(r.Report(C(2, "Slime"), "gather:TinOre", new[] { "gather:TinOre" }), "gather:TinOre");
             Check(n3.Contains("막힘 2번 뒤에 완료함") && !n3.Contains("아직 풀리지"), $"done after: '{n3}'");
@@ -258,9 +258,9 @@ public static class Program
             Run(r, "gather:TinOre", TOOL, "blocked", "tool_weak", G(1, 1, 0, "Slime"), G(2, 1, 0, "Slime"));
             Check(r.Book.ByKey["gather:TinOre"][0].cls == "tool_weak", "T1 blocked run keeps explicit tool_weak cls");
             string n = Note(r.Report(G(2, 1, 0, "Slime"), "", new[] { "gather:TinOre" }), "gather:TinOre");
-            Check(n.Contains("아직 풀리지 않은 막힘(도구 부족: 곡괭이 레벨이 그대로 2)"),$"now = the pick it failed with: '{n}'");
+            Check(n.Contains("아직 풀리지 않은 막힘(도구 부족: 캐는 도구 레벨이 그대로 2)"),$"now = the pick it failed with: '{n}'");
             string n2 = Note(r.Report(G(3, 1, 0, "Slime"), "", new[] { "gather:TinOre" }), "gather:TinOre");
-            Check(n2.Contains("다시 해 볼 만함") && n2.Contains("곡괭이 레벨 2→3"), $"a better pick than at the end: '{n2}'");
+            Check(n2.Contains("다시 해 볼 만함") && n2.Contains("캐는 도구 레벨 2→3"), $"a better pick than at the end: '{n2}'");
         }
 
         Console.WriteLine("T2 (F2) unrelated changes do not undo a block; the area is where the goal was worked");
@@ -309,7 +309,7 @@ public static class Program
             string nc = Note(r.Report(G(1, 1, 0, "Slime"), "", cands, ore0, craft01), "craft:CopperWorkbench");
             Check(nc.Contains("다시 해 볼 만함") && nc.Contains("제작대를 기억함"), $"its station now remembered: '{nc}'");
             string ne = Note(r.Report(G(2, 1, 0, "Slime"), "", cands, ore0, craft00), "explore");
-            Check(ne.Contains("다시 해 볼 만함") && ne.Contains("곡괭이 레벨 1→2"), $"explore after a better pick: '{ne}'");
+            Check(ne.Contains("다시 해 볼 만함") && ne.Contains("캐는 도구 레벨 1→2"), $"explore after a better pick: '{ne}'");
             Run(r, "gather:Wood", "goal done", "completed", "", G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime"), 20 * 3600);
             rep = r.Report(G(1, 1, 0, "Slime"), "gather:Wood", cands, ore0, craft00);
             foreach (var k in new[] { "gather:CopperOre", "craft:CopperWorkbench", "explore" })
@@ -323,7 +323,7 @@ public static class Program
             Run(r, "gather:TinOre", TOOL, "blocked", "tool_weak", G(2, 1, 0, "Slime"), G(2, 1, 0, "Slime"));   // retried with a better pick, blocked again
             Check(r.Book.ByKey["gather:TinOre"].All(x => x.cls == "tool_weak"), "N1 TinOre blocks keep explicit tool_weak cls");
             string a = Note(r.Report(G(2, 1, 0, "Slime"), "", new[] { "gather:TinOre" }), "gather:TinOre");
-            Check(a.Contains("아직 풀리지 않은 막힘(도구 부족: 곡괭이 레벨이 그대로 2)") && !a.Contains("다시 해 볼") && !a.Contains("연속") && a.Contains("마지막 완료 뒤 막힘 2번"), $"pick 1 then pick 2, blocked both: '{a}'");
+            Check(a.Contains("아직 풀리지 않은 막힘(도구 부족: 캐는 도구 레벨이 그대로 2)") && !a.Contains("다시 해 볼") && !a.Contains("연속") && a.Contains("마지막 완료 뒤 막힘 2번"), $"pick 1 then pick 2, blocked both: '{a}'");
             Run(r, "gather:CopperOre", NOSRC, "blocked", "no_source", G(1, 1, 0, "Slime"), With(G(1, 1, 0, "Slime"), 0));
             Check(r.Book.ByKey["gather:CopperOre"][0].cls == "no_source", "N1 CopperOre block keeps explicit no_source cls");
             r.Play += 33 * 60;
@@ -707,8 +707,8 @@ public static class Program
         Console.WriteLine($"  outcomes: {string.Join(", ", r9.Book.Rows.GroupBy(x => x.outcome + (x.cls != "" ? "/" + x.cls : "")).OrderByDescending(g => g.Count()).Select(g => $"{g.Key} {g.Count()}"))}");
         Console.WriteLine($"  final report part ({final.Length} chars):\n    {final}");
         string na = Note(final, "gather:AncientOre"), ns = Note(final, "gather:SolariteOre");
-        Check(na.Contains("다시 해 볼 만함") && na.Contains("곡괭이 레벨 1→6") && !na.Contains("아직 풀리지"), $"AncientOre blocked at hours 2-3 with a weak pick: retry now: '{na}'");
-        Check(ns.Contains("아직 풀리지 않은 막힘(도구 부족: 곡괭이 레벨이 그대로 6; 바뀐 것 없이 연속 2번)"), $"SolariteOre blocked twice now (report made at the core): '{ns}'");
+        Check(na.Contains("다시 해 볼 만함") && na.Contains("캐는 도구 레벨 1→6") && !na.Contains("아직 풀리지"), $"AncientOre blocked at hours 2-3 with a weak pick: retry now: '{na}'");
+        Check(ns.Contains("아직 풀리지 않은 막힘(도구 부족: 캐는 도구 레벨이 그대로 6; 바뀐 것 없이 연속 2번)"), $"SolariteOre blocked twice now (report made at the core): '{ns}'");
         Check(staleWeak == 0, $"no block other than tool_weak stood past the longest wait ({staleChecks} checks over the play)");
         Check(mixedNotes == 0, $"no note carries two verdicts (every report of the play, {repChars.Count} reports)");
         Check(repChars[repChars.Count - 1] > 2200, "long history report is no longer truncated at 2200 characters");

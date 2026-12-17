@@ -57,9 +57,9 @@ public static class Review1Tests
         // s7: no pick, a working mining weapon: the pick line no longer says all mining is bare-handed
         var beamOnly = new List<GearItem> { new GearItem(2, "WoodSword", 0, GearRole.Melee, 80, 100, false, 0, 15), new GearItem(6, "LaserDrillTool", 0, GearRole.MiningWeapon, 231, 250, true, 839, 76) };
         string beamSum = AIGearWear.Summary(beamOnly);
-        Program.Check(beamSum.StartsWith("곡괭이 없음 — 벽은 캐는 무기로 캠, 뿌리·물체 캐기는 맨손 수준") && beamSum.Contains("무기이면서 벽을 캠"), "BF2R1 s7a. the pick-less line and the mining weapon line agree: " + beamSum);
+        Program.Check(beamSum.StartsWith("캐는 도구 없음 — 벽은 캐는 무기로 캠, 뿌리·물체 캐기는 맨손 수준") && beamSum.Contains("무기이면서 벽을 캠"), "BF2R1 s7a. the pick-less line and the mining weapon line agree: " + beamSum);
         var beamBroken = new List<GearItem> { new GearItem(6, "LaserDrillTool", 0, GearRole.MiningWeapon, 0, 250, true, 839, 76) };
-        Program.Check(AIGearWear.Summary(beamBroken).StartsWith("곡괭이 없음 — 캐기는 맨손 수준"), "BF2R1 s7b. a broken mining weapon mines nothing: bare hands as before");
+        Program.Check(AIGearWear.Summary(beamBroken).StartsWith("캐는 도구 없음 — 캐기는 맨손 수준"), "BF2R1 s7b. a broken mining weapon mines nothing: bare hands as before");
         string pl = Src("AIPlaces.cs");
         Program.Check(pl.Contains("if (Arrived(server, player, t, out _)) { s.LastWhy = new PlaceNoChoiceFact(true, PlaceNoChoiceKind.AlreadyArrived, $\"이미 {t.Label}에 있음\"); return res; }") && pl.Contains(": \"모양의 남은 칸이 없음(모두 놓임)\"); return res; }")
             && !pl.Contains("NotePlaceChoice"),

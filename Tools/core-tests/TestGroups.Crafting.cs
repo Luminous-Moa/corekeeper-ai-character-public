@@ -58,6 +58,8 @@ internal static partial class TestGroups
     static readonly (string, Action)[] CraftingAndSmelting =
     {
         ("CS", CraftScriptTests.Run),   // 실행층 정비 ① 커밋 2: the ① area's rules
+        ("CHAIN", CraftChainTests.Run),   // Core/AICraftChain.cs: where a thing can be made now, the chain of stations to it
+        ("TOOLPICK", ToolPickTests.Run),   // Core/AIToolPick.cs, AIToolFacts.cs: the best tool of a kind, the blocked step's tool words, no tool preparation
         ("POTUSE", PotUseTests.Run),   // 솥 공용 2026-11-28 (Core/AIPotUse.cs): Use / Mine / Avoid from the pot and every member's put records
         ("POT-SRC", PotUseTests.RunSource),   // 솥 공용: the source rules (no own-pot words / filters / placer rule / release timer, clearout out of the step's work, Cleanup settles)
         ("IDLE", IdleWorkTests.Run),   // 실행층 정비 ① 커밋 6: the idle work (no goal)

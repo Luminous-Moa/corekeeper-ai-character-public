@@ -343,7 +343,7 @@ public static partial class AIBrain
                 {
                     S._fJobFrames++;
                     _frontierFrameBudgetUsed += budget;
-                    bool fDone; using (AIFrameProf.S("frontier.job")) fDone = S._fJob.Step(budget);
+                    bool fDone; using (AIFrameProf.S("frontier.job")) fDone = S._fJob.Step(budget, maxMs: 2.0);
                     if (fDone)
                     {
                         FrontierJobDone(S, now, $"in the background over {S._fJobFrames} frames");
@@ -423,7 +423,7 @@ public static partial class AIBrain
         if (AIBody.Current is TravelSkill moving && moving.Moving && now - S._lastTravelWatch >= 0.5f)
         {
             S._lastTravelWatch = now;
-            using (AIFrameProf.S("travelwatch")) TravelWatch(server, AIObservation.Take(server, player, true), now);
+            using (AIFrameProf.S("travelwatch")) TravelWatch(server, player, AIObservation.Take(server, player, true), now);
         }
         RefreshPendingExecution(now);
         if (S.ExecutionRevision != S.AskedExecutionRevision)
@@ -610,7 +610,7 @@ public static partial class AIBrain
         else if (S._seenGraves.Count > 0) S._seenGraves.Clear();
     }
 
-    private static void TravelWatch(World server, AIObservation o, float now)
+    private static void TravelWatch(World server, Entity player, AIObservation o, float now)
     {
         if (AITestControl.Held) return;   // TEST ONLY /ai hold: no resource-sighting call (the brain tick is also blocked)
         var visible = new List<(string item, int x, int y)>();
@@ -625,7 +625,13 @@ public static partial class AIBrain
         foreach (var item in o.items) { var t = AIBody.TileOf(item.pos); visible.Add((item.id.ToString(), t.x, t.y)); }
         // 사실 수정 2026-11-09 (재실기 #486 LarvaHiveBossStatue): an object no choice can break (a boss statue, a station) is no resource sighting
         foreach (var obj in o.objects) { if (!obj.breakable) continue; var t = AIBody.TileOf(obj.pos); visible.Add((obj.id.ToString(), t.x, t.y)); }
-        var reasons = AIExpedition.TravelSightings(now, visible);
+        AIMiningData.EnsureOreToolTierCatalog(server);
+        int ownedMiningLevel = AIMiningData.BestOwnedMiningToolLevel(server, player);
+        var unfilledExtra = AIPlanner.Cur.Extra.Count == 0 ? null : new HashSet<string>(StringComparer.Ordinal);
+        if (unfilledExtra != null)
+            foreach (var x in AIPlanner.ExtraGoalsNow(server, player))
+                if (!x.Filled) unfilledExtra.Add(x.Item);
+        var reasons = AIExpedition.TravelSightings(now, visible, ownedMiningLevel, unfilledExtra);
         if (reasons.Count > 0)
         {
             string why = "이동 중 " + string.Join("; ", reasons);

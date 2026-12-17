@@ -4,14 +4,14 @@ using System.IO;
 using System.Text.RegularExpressions;
 
 // Unit and source-contract checks for dynamic mining-weapon detection, efficiency-based mining slot selection,
-// dynamic craftable pick-tier selection, and host Korean item name parsing.
+// and host Korean item name parsing.
 public static class LateHardcodeTests
 {
     public static void Run()
     {
         TestMiningWeaponPredicate();
         TestMiningEfficiencySelection();
-        TestDynamicPickTierSelection();
+        TestGrossMining();
         TestHostKoreanItemParsing();
         TestSourceWiring();
     }
@@ -62,8 +62,8 @@ public static class LateHardcodeTests
             new MiningToolCandidate { Slot = 4, MiningBonus = 735, CooldownSec = 0.4f, IsHeld = false, IsBag = false },
         };
         Program.Check(
-            AIHandCapabilities.PickBestMiningSlot(picks, -1) == 4
-            && AIHandCapabilities.PickBestMiningSlot(picks, 200) == 4,
+            AIHandCapabilities.PickBestMiningSlot(20, picks, -1) == 4
+            && AIHandCapabilities.PickBestMiningSlot(20, picks, 200) == 4,
             "LH2a. stronger pick in later hotbar slot beats weaker held pick");
 
         // Wall-specific net DPS vs piercing: DrillToolScarlet (+327, 0.2s) vs OctarineMiningPick (+417, 0.4s).
@@ -73,13 +73,13 @@ public static class LateHardcodeTests
             new MiningToolCandidate { Slot = 2, MiningBonus = 417, CooldownSec = 0.4f, IsHeld = false, IsBag = false },
         };
         // On a reduction=100 wall: Drill net DPS = (347-100)/0.2 = 1235 > Octarine (437-100)/0.4 = 842.5.
-        Program.Check(AIHandCapabilities.PickBestMiningSlot(drillVsOctarine, 100) == 1,
+        Program.Check(AIHandCapabilities.PickBestMiningSlot(20, drillVsOctarine, 100) == 1,
             "LH2b. faster drill wins when both tools pierce the target wall");
         // On a reduction=350 wall: Drill net = 0, Octarine net = (437-350)/0.4 = 217.5.
-        Program.Check(AIHandCapabilities.PickBestMiningSlot(drillVsOctarine, 350) == 2,
+        Program.Check(AIHandCapabilities.PickBestMiningSlot(20, drillVsOctarine, 350) == 2,
             "LH2c. higher-pierce pick wins when faster drill cannot pierce target wall");
         // General (wallReduction < 0): highest pierce wins so planning never under-estimates wall reachability.
-        Program.Check(AIHandCapabilities.PickBestMiningSlot(drillVsOctarine, -1) == 2,
+        Program.Check(AIHandCapabilities.PickBestMiningSlot(20, drillVsOctarine, -1) == 2,
             "LH2d. general mining choice prefers higher mining bonus to preserve piercing tier");
 
         // Mining beam weapon vs late pick: LightningGun (+1000, 0.2s) beats SolariteMiningPick (+735, 0.4s).
@@ -89,8 +89,8 @@ public static class LateHardcodeTests
             new MiningToolCandidate { Slot = 5, MiningBonus = 1000, CooldownSec = 0.2f, IsHeld = false, IsBag = false },
         };
         Program.Check(
-            AIHandCapabilities.PickBestMiningSlot(beamVsPick, -1) == 5
-            && AIHandCapabilities.PickBestMiningSlot(beamVsPick, 600) == 5,
+            AIHandCapabilities.PickBestMiningSlot(20, beamVsPick, -1) == 5
+            && AIHandCapabilities.PickBestMiningSlot(20, beamVsPick, 600) == 5,
             "LH2e. stronger mining beam weapon beats pick on walls");
 
         // Exact DPS tie across DIFFERENT bonus/cooldown: held hotbar Drill (+327, 0.2s) vs bag Octarine (+417, 0.4s) at red=257 -> both 450 DPS!
@@ -100,11 +100,11 @@ public static class LateHardcodeTests
             new MiningToolCandidate { Slot = 0, MiningBonus = 327, CooldownSec = 0.2f, IsHeld = true, IsBag = false },
             new MiningToolCandidate { Slot = 15, MiningBonus = 417, CooldownSec = 0.4f, IsHeld = false, IsBag = true },
         };
-        Program.Check(AIHandCapabilities.PickBestMiningSlot(dpsTieDiffTools, 257) == 0,
+        Program.Check(AIHandCapabilities.PickBestMiningSlot(20, dpsTieDiffTools, 257) == 0,
             "LH2f. wall DPS tie between different bonus/cooldown tools keeps hotbar/held slot without bag swap");
 
         // Both 0 DPS (neither pierces reduction=500): must keep hotbar/held slot without swapping bag item.
-        Program.Check(AIHandCapabilities.PickBestMiningSlot(dpsTieDiffTools, 500) == 0,
+        Program.Check(AIHandCapabilities.PickBestMiningSlot(20, dpsTieDiffTools, 500) == 0,
             "LH2g. both 0 DPS on impenetrable wall keeps hotbar/held slot without bag swap");
 
         // Bag stronger tool beats weaker hotbar tool when net DPS is strictly higher.
@@ -113,72 +113,29 @@ public static class LateHardcodeTests
             new MiningToolCandidate { Slot = 0, MiningBonus = 42, CooldownSec = 0.4f, IsHeld = true, IsBag = false },
             new MiningToolCandidate { Slot = 15, MiningBonus = 576, CooldownSec = 0.4f, IsHeld = false, IsBag = true },
         };
-        Program.Check(AIHandCapabilities.PickBestMiningSlot(bagStronger, 300) == 15,
+        Program.Check(AIHandCapabilities.PickBestMiningSlot(20, bagStronger, 300) == 15,
             "LH2h. strictly stronger bag tool beats weaker hotbar tool");
 
         // Invalid cooldowns (NaN, Infinity, non-positive) fall back to DefaultPickCooldownSec (0.4s).
         float expected = (20 + 180) / AIHandCapabilities.DefaultPickCooldownSec;
         Program.Check(
-            Math.Abs(AIHandCapabilities.MiningEfficiency(180, float.NaN, -1) - expected) < 0.01f
-            && Math.Abs(AIHandCapabilities.MiningEfficiency(180, float.PositiveInfinity, -1) - expected) < 0.01f
-            && Math.Abs(AIHandCapabilities.MiningEfficiency(180, float.NegativeInfinity, -1) - expected) < 0.01f
-            && Math.Abs(AIHandCapabilities.MiningEfficiency(180, 0f, -1) - expected) < 0.01f
-            && Math.Abs(AIHandCapabilities.MiningEfficiency(180, -1f, -1) - expected) < 0.01f,
+            Math.Abs(AIHandCapabilities.MiningEfficiency(20, 180, float.NaN, -1) - expected) < 0.01f
+            && Math.Abs(AIHandCapabilities.MiningEfficiency(20, 180, float.PositiveInfinity, -1) - expected) < 0.01f
+            && Math.Abs(AIHandCapabilities.MiningEfficiency(20, 180, float.NegativeInfinity, -1) - expected) < 0.01f
+            && Math.Abs(AIHandCapabilities.MiningEfficiency(20, 180, 0f, -1) - expected) < 0.01f
+            && Math.Abs(AIHandCapabilities.MiningEfficiency(20, 180, -1f, -1) - expected) < 0.01f,
             "LH2i. NaN, Infinity, and non-positive cooldowns fall back safely to DefaultPickCooldownSec");
     }
 
-    private static void TestDynamicPickTierSelection()
+    private static void TestGrossMining()
     {
-        var tiers = new List<PickTierCandidate>
-        {
-            new PickTierCandidate { Id = "PandoriumMiningPick", DataBonus = 950 },
-            new PickTierCandidate { Id = "WoodMiningPick", DataBonus = 15 },
-            new PickTierCandidate { Id = "CopperMiningPick", DataBonus = 42 },
-            new PickTierCandidate { Id = "IronMiningPick", DataBonus = 180 },
-            new PickTierCandidate { Id = "ScarletMiningPick", DataBonus = 289 },
-            new PickTierCandidate { Id = "OctarineMiningPick", DataBonus = 417 },
-            new PickTierCandidate { Id = "SolariteMiningPick", DataBonus = 735 },
-        };
-
-        // Owned AncientMiningPick (+385, drop-only) facing needRed=420 (20+385=405 <= 420) -> picks Octarine (+417, 437).
-        string next1 = AIHandCapabilities.SelectNextPickTier(385, true, 420, tiers, out string note1);
-        Program.Check(next1 == "OctarineMiningPick" && note1.Contains("437"),
-            $"LH3a. carrying drop-only AncientMiningPick (+385) recommends OctarineMiningPick for red=420 (got {next1}, {note1})");
-
-        // Owned SolariteMiningPick (+735) facing late wall needRed=800 -> picks future PandoriumMiningPick (+950).
-        string next2 = AIHandCapabilities.SelectNextPickTier(735, true, 800, tiers, out string note2);
-        Program.Check(next2 == "PandoriumMiningPick" && note2.Contains("970"),
-            $"LH3b. dynamic tier list recommends post-Solarite craftable pick (got {next2}, {note2})");
-
-        // Owned LightningGun (+1000) facing needRed=800 -> already beats wall, returns empty.
-        string next3 = AIHandCapabilities.SelectNextPickTier(1000, true, 800, tiers, out string note3);
-        Program.Check(next3 == "" && note3.Contains("1020"),
-            $"LH3c. carrying sufficient mining weapon skips pick upgrade (got '{next3}', {note3})");
-
-        // Unowned facing needRed=100 -> skips Wood and Copper, picks Iron (+180=200).
-        string next4 = AIHandCapabilities.SelectNextPickTier(-1, false, 100, tiers, out _);
-        Program.Check(next4 == "IronMiningPick",
-            $"LH3d. no owned pick skips insufficient tiers and picks lowest tier beating needRed (got {next4})");
-
-        // Unknown-bonus (bonus=0) candidate must NOT preempt verified candidate beating needRed, and already-owned ID is skipped.
-        var withUnknown = new List<PickTierCandidate>
-        {
-            new PickTierCandidate { Id = "MysteryPick", DataBonus = 0, HasRemembered = false },
-            new PickTierCandidate { Id = "OwnedMysteryPick", DataBonus = 0, HasRemembered = false },
-            new PickTierCandidate { Id = "OctarineMiningPick", DataBonus = 417 },
-        };
-        string next5 = AIHandCapabilities.SelectNextPickTier(200, true, 400, withUnknown, out _, new[] { "OwnedMysteryPick" });
-        Program.Check(next5 == "OctarineMiningPick",
-            $"LH3e. verified candidate beats unknown bonus=0 candidate (got {next5})");
-
-        // When no verified candidate beats needRed, falls back to unowned unknown candidate (never re-requesting owned ID).
-        string next6 = AIHandCapabilities.SelectNextPickTier(200, true, 900, withUnknown, out _, new[] { "OwnedMysteryPick" });
-        Program.Check(next6 == "MysteryPick",
-            $"LH3f. unknown unowned candidate used only as fallback and owned ID is skipped (got {next6})");
-
-        string next7 = AIHandCapabilities.SelectNextPickTier(200, true, 900, new[] { new PickTierCandidate { Id = "OwnedMysteryPick", DataBonus = 0 } }, out _, new[] { "OwnedMysteryPick" });
-        Program.Check(next7 == "",
-            $"LH3g. already-owned unknown candidate is not re-requested (got '{next7}')");
+        Program.Check(AIHandCapabilities.Gross(20, 9) == 29 && AIHandCapabilities.Gross(20, -5) == 20 && AIHandCapabilities.Gross(20, 0, 7) == 27,
+            "LH6a. Gross = base + item bonus (never negative) + condition bonuses");
+        Program.Check(Math.Abs(AIHandCapabilities.MiningEfficiency(20, 0, 0.4f) - 50f) < 0.01f,
+            "LH6b. MiningEfficiency with the base passed in keeps the old value (20 / 0.4 = 50)");
+        // the detonation's estimated net hit = Gross(base, tool bonus, lasting) - wall reduction
+        Program.Check(AIHandCapabilities.Gross(20, 42, 0) - 0 == 62 && AIHandCapabilities.Gross(20, 9) - 26 == 3,
+            "LH6c. explosive wall net hit: CopperMiningPick (bonus 42) on WallNaturalExplosiveBlock (reduction 0) = 62; bonus 9 on reduction 26 = 3");
     }
 
     private static void TestHostKoreanItemParsing()
@@ -261,9 +218,8 @@ public static class LateHardcodeTests
         string mod = File.ReadAllText(Path.Combine(scripts, "AIPlayerSpikeMod.cs"));
         string caps = File.ReadAllText(Path.Combine(scripts, "Core", "AIHandCapabilities.cs"));
 
-        Program.Check(!prep.Contains("PickTiers =") && prep.Contains("CraftableMiningTiers") && prep.Contains("SelectNextPickTier")
-            && prep.Contains("AIShare.SortCarried(buf, it.objectID)") && prep.Contains("ownedIds"),
-            "LH5a. AIBrain.Prep.cs removes PickTiers, skips SortCarried, and passes ownedIds to SelectNextPickTier");
+        Program.Check(!prep.Contains("NextPickTier") && !prep.Contains("ObjectID.WoodMiningPick") && !prep.Contains("ObjectID.WoodSword"),
+            "LH5a. AIBrain.Prep.cs prepares no pick or sword (no NextPickTier, ObjectID.WoodMiningPick, ObjectID.WoodSword)");
 
         Program.Check(Regex.IsMatch(mine, @"AIBody\.HandSlot\([^\n;]*wallReduction:\s*_reduction")
             && Regex.IsMatch(mine, @"AIBody\.CanHold\([^\n;]*wallReduction:\s*_reduction"),
@@ -288,5 +244,39 @@ public static class LateHardcodeTests
             && mod.Contains("ExtraDataMiningBonus = null")
             && mod.Contains("AIGoals.HostKoreanItemLookup = null"),
             "LH5e. AIPlayerSpikeMod.cs wires all 3 hooks in EarlyInit and clears them in Shutdown");
+
+        var bare20 = new Regex(@"(?<![A-Za-z0-9_])20(?![A-Za-z0-9_])");
+        string tile = File.ReadAllText(Path.Combine(scripts, "AITileReader.cs"));
+        string gear = File.ReadAllText(Path.Combine(scripts, "AIGearState.cs"));
+        string judge = File.ReadAllText(Path.Combine(scripts, "AIBasePlan.Judge.cs"));
+        string tunnel = File.ReadAllText(Path.Combine(scripts, "AITunnel.cs"));
+        var grossBodies = new (string name, string body)[]
+        {
+            ("AITileReader.EstimateMiningDamage", Body(tile, "public static int EstimateMiningDamage(")),
+            ("AIGearState.TryRead", Body(gear, "public static bool TryRead(")),
+            ("AIBasePlan.BestPick", Body(judge, "static int BestPick(")),
+            ("AIBasePlan.OwnedPick", Body(judge, "static int OwnedPick(")),
+            ("AICombatArms.PeekPick", Body(arms, "internal static bool PeekPick(")),
+            ("AITunnel.PlannedDamage", Body(tunnel, "public static int PlannedDamage(World server, Entity player, out int eff, out string note, out string tool")),
+            ("AIHandCapabilities.MiningEfficiency", Body(caps, "public static float MiningEfficiency(")),
+        };
+        foreach (var (name, b) in grossBodies)
+            Program.Check(b.Length > 0 && !bare20.IsMatch(b), $"LH7a. {name} has no literal 20 (the base is AIMiningData.Bare, the sum AIHandCapabilities.Gross)");
+        string fix = File.ReadAllText(Path.Combine(scripts, "AIFarmGroundFixRun.cs"));
+        Program.Check(!Regex.IsMatch(fix, @"PickNow\([^\n]*\)\s*>\s*20(?![0-9])") && Regex.Matches(fix, @"PickNow\([^\n]*\)\s*>\s*AIMiningData\.Bare").Count == 2,
+            "LH7b. AIFarmGroundFixRun compares PickNow with AIMiningData.Bare, not 20");
+        string k3 = File.ReadAllText(Path.Combine(scripts, "AIPlanner.CraftK3.cs"));
+        string ask = File.ReadAllText(Path.Combine(scripts, "Core", "AICraftAsk.cs"));
+        Program.Check(!k3.Contains("Contains(\"MiningPick\")") && !ask.Contains("Contains(\"MiningPick\")") && k3.Contains("AIMiningData.IsMiningItem(kv.Key)") && ask.Contains("w.Mines(kv.Key)"),
+            "LH7c. K1 / K3 tell a mining tool by game data (AIMiningData.IsMiningItem / K1LaterWorld.Mines), not by the name MiningPick");
+    }
+
+    static string Body(string src, string head)
+    {
+        int i = src.IndexOf(head, StringComparison.Ordinal);
+        if (i < 0) return "";
+        int b = src.IndexOf('{', i), d = 0;
+        for (int j = b; j < src.Length; j++) { if (src[j] == '{') d++; else if (src[j] == '}' && --d == 0) return src.Substring(i, j - i + 1); }
+        return src.Substring(i);
     }
 }

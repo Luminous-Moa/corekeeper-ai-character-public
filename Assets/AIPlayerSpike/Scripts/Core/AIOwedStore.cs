@@ -17,7 +17,7 @@ public enum OwedStorePick { AsBefore, ToBaseChest, Held, Split }
 public enum OwedStoreHeldKind { SingleNoChest = 0, SingleTableFull = 1, SingleRouteFail = 2, ListNoChest = 3, CheckError = 4 }
 
 // Immutable snapshot of why an owed store step was held instead of walking outside shared bases.
-public sealed class OwedStoreHeldFact
+public sealed class OwedStoreHeldFact : IEventPayload
 {
     private static readonly IReadOnlyList<(string Item, int Held, int Own)> EmptyList = Array.AsReadOnly(new (string, int, int)[0]);
 

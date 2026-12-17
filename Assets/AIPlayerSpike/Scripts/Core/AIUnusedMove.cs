@@ -55,7 +55,7 @@ public sealed class UnusedRoom
 public enum GearDeferKind { PlanUse = 0, ShareNoRoom = 1 }
 
 // Immutable structured fact for a deferred gear move event.
-public sealed class GearMoveDeferredNote
+public sealed class GearMoveDeferredNote : IEventPayload
 {
     public GearDeferKind DeferKind { get; }
     public string Item { get; }

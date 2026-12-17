@@ -274,6 +274,8 @@ public partial class AIPlayerSpikeMod : IMod
         AIHandCapabilities.RegisterMiningWeaponCheck(AIMiningData.TryCheckMiningWeapon);
         AITunnel.ExtraDataMiningBonus = AIMiningData.DataMiningBonus;
         AIGoals.HostKoreanItemLookup = AIKoreanItems.Lookup;
+        // the judge members (base_area · base_plan · farm_plan): this world's members on, in the members' table order
+        AIBaseAreaFlow.WorldMembers = () => { var on = AIWorldSettings.Members(AIPlayerSpikeMod.WorldId); var l = new List<(string, string)>(); foreach (var a in AIAgent.All) if (on.Contains(a.Id)) l.Add((a.Id, a.Name)); return l; };
         AIExpedition.ValuablePath = () => string.IsNullOrEmpty(WorldId) ? null : Path.Combine(AIMemory.CharDir(WorldId), ValuableStore.FileName);
         AIPlanner.AvoidPath = () => string.IsNullOrEmpty(WorldId) ? null : Path.Combine(AIMemory.CharDir(WorldId), AvoidStore.FileName);   // 실기 D7
         // 기록 쪽 엮기 M2 L9 (2026-11-15): the world talk also on disk, AIPlayers/<world>/chat.jsonl (Core/AIChatLog AIChatFile),
@@ -315,7 +317,15 @@ public partial class AIPlayerSpikeMod : IMod
             if (info == null) return null;
             var requires = new List<string>();
             if (info.requiredObjectsToCraft != null) foreach (var r in info.requiredObjectsToCraft) requires.Add(r.objectID.ToString());
-            return new AIReportRelevance.ItemFacts { Type = info.objectType.ToString(), Rarity = (int)info.rarity, Requires = requires.ToArray() };
+            bool isOre = info.tileType == PugTilemap.TileType.ore;
+            var world = isOre && Manager.ecs != null ? Manager.ecs.ServerWorld : null;
+            return new AIReportRelevance.ItemFacts
+            {
+                Type = info.objectType.ToString(), Rarity = (int)info.rarity, Requires = requires.ToArray(),
+                IsOre = isOre,
+                OreToolLevel = isOre && (int)info.rarity < AIReportRelevance.ValuableRarity
+                    ? AIMiningData.TryGetCachedOreToolTierLevel(world, id) : 0,
+            };
         }
         catch { return null; }
     }
@@ -338,6 +348,7 @@ public partial class AIPlayerSpikeMod : IMod
         AIHandCapabilities.RegisterMiningWeaponCheck(null);
         AITunnel.ExtraDataMiningBonus = null;
         AIGoals.HostKoreanItemLookup = null;
+        AIBaseAreaFlow.WorldMembers = null;
         try { AIDecisionsApi.FlushUsage(); } catch (Exception e) { LogError("usage flush failed", e); }   // 7-실기2분석 A1: the last usage stays
         AIChatScreenLayer.Shutdown();
         AIInfoPanel.Shutdown();
@@ -461,10 +472,13 @@ public partial class AIPlayerSpikeMod : IMod
                     try { DisposeThinWorld(reason); } catch (Exception e) { LogError("dispose failed", e); }
                 }
             }
+            AIShare.Clear();
+            AIShare.ChestSortClear();
+            if (AIRecords.Writer.Done < AIRecords.Writer.Posted) _leaveGroupPosted = true;
         }
         finally { LeaveGroupEnd(reason); }
-        AIShare.Clear();   // 공용생활 (design.md 1-4): leaving the world clears the shared claims and the board
-        AIShare.ChestSortClear();   // 상자분류정리 K3: the placing marks, the skip repeats and the CHEST-PASS record go with the world (whatever the switch)
+        AIWallData.ClearHostPlacementQuery();
+        AITunnel.ClearPools();
         AIQuickStack.Clear();   // the quick stack rounds are memory only: they go with the world
         AIPlanner.StationBoard.Clear();   // 시설 계획 겹침: the rows of base stations taken go with the world (whatever the switch)
         // the world's talk goes with the world (검수 F5); the line numbers keep counting, so "new" stays right

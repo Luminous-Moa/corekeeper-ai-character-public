@@ -124,6 +124,17 @@ public static partial class StepResultTests
         var qHeldB = new AIPlanQueue(); qHeldB.Set("llm:a#1", new List<PlanStep> { new PlanStep("craft", "WoodPlank", 2) }); qHeldB.Hold(b, 0f);
         string heldBJson = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Unix = 0, Goal = new GoalFacts { Unix = 0, Plan = qHeldB }, Esc = s => s }).ReportJson;
         Check(heldBJson.Contains("붙잡힘 — 막힘") && heldBJson.Contains("같은 단계 2번째 막힘"), "SR-D9 held plan stopped.why: '붙잡힘 — … 같은 단계 2번째 막힘'");
+        // TCD1-3 (합의 1-8④): while a keep waits, the held plan's why says when the step starts again
+        {
+            var b3 = AIStepResult.Decide(In(StepPath.ExecBlocked)); b3.Nth = 3;
+            var qWait = new AIPlanQueue(); qWait.Set("llm:a#3", new List<PlanStep> { new PlanStep("craft", "WoodPlank", 2) }); qWait.Hold(b3, 100f);
+            bool waits = qWait.KeepWaits(104f);
+            string waitJson = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Unix = 0, NowT = 110f, Goal = new GoalFacts { Unix = 0, Plan = AIPlanQueue.CloneOf(qWait) }, Esc = s => s }).ReportJson;
+            string noWaitJson = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Unix = 0, NowT = 110f, Goal = new GoalFacts { Unix = 0, Plan = qHeldB }, Esc = s => s }).ReportJson;
+            Check(waits && waitJson.Contains("같은 단계 3번째 막힘 · keep 받음 — 같은 단계 3번째 이상 막힘이라 마지막 막힘 30초 뒤(약 20초 뒤) 다시 시작, 그동안 대기 일")
+                && !noWaitJson.Contains("keep 받음"),
+                "SR-D9 (TCD1-3) a keep waiting on the 3rd block: stopped.why says it starts again 30 s after the last block (about 20 s from now); none without a wait");
+        }
         var uRep = AIStepResult.Decide(In(StepPath.Unconfirmed, "use Guitar 1", "use"));
         uRep.Nth = 2;
         var qHeldU = new AIPlanQueue(); qHeldU.Set("llm:a#2", new List<PlanStep> { new PlanStep("use", "Guitar", 1) }); qHeldU.Hold(uRep, 0f);
@@ -332,6 +343,35 @@ public static partial class StepResultTests
         Check(q0.RestartStep == null && ReferenceEquals(q0.Current, n1[0]), "SR-H3 a set while the again waits for the lock: the mark goes (the new plan's step 1 is not started again)");
         q.Stop("x"); Check(q.RestartStep == null, "SR-H3 Stop clears the mark");
 
+        // SR-H19 (TCD1 1-8②): a keep on a step blocked again and again — from the 3rd block of its line it starts again 30 s after
+        // that block; the idle work goes on meanwhile (the plan stays held). TCD1 R5t: 23 blocks 0.1~0.6 s apart.
+        {
+            StepResult Nth(int n) { var b = AIStepResult.Decide(In(StepPath.ExecBlocked)); b.Nth = n; return b; }
+            var k2 = new AIPlanQueue(); var ks2 = Plan3(); k2.Set("llm:k#1", ks2); k2.Hold(Nth(2), 100f);
+            bool second = !k2.KeepWaits(100.1f) && k2.Held.ResumeAt < 0f && !k2.HeldResumeDue(100.1f);
+            k2.ResumeHeld();
+            Check(second && k2.Active && ReferenceEquals(k2.RestartStep, ks2[0]), "SR-H19 the 2nd block: a keep starts the held step again at once");
+            var k3 = new AIPlanQueue(); var ks3 = Plan3(); k3.Set("llm:k#2", ks3); k3.Advance(); k3.Hold(Nth(3), 100f);
+            bool waits = k3.KeepWaits(100.4f);
+            Check(waits && k3.IsHeld && !k3.Active && Math.Abs(k3.Held.ResumeAt - 130f) < 1e-4f && !k3.HeldResumeDue(129.9f) && k3.HeldResumeDue(130f),
+                "SR-H19 the 3rd block: the keep waits held (the idle work's state) until 30 s after the last block");
+            Check(k3.KeepWaits(110f) && Math.Abs(k3.Held.ResumeAt - 130f) < 1e-4f, "SR-H19 another keep meanwhile keeps the same time (30 s from the last block, not from the answer)");
+            var kc = AIPlanQueue.CloneOf(k3);
+            Check(kc.IsHeld && Math.Abs(kc.Held.ResumeAt - 130f) < 1e-4f, "SR-H19 the report's copy of the queue keeps the wait");
+            k3.ResumeHeld();
+            Check(k3.Active && ReferenceEquals(k3.RestartStep, ks3[1]) && !k3.HeldResumeDue(200f), "SR-H19 at its time: the held step starts again as a keep does");
+            var k23 = new AIPlanQueue(); k23.Set("llm:k#3", Plan3()); k23.Hold(Nth(23), 50f);
+            Check(k23.KeepWaits(140f) == false, "SR-H19 a keep 30 s or more after the last block starts again at once");
+            var kset = new AIPlanQueue(); kset.Set("llm:k#4", Plan3()); kset.Hold(Nth(5), 100f); kset.KeepWaits(101f); kset.Set("llm:k#5", Plan3());
+            Check(!kset.IsHeld && !kset.HeldResumeDue(200f), "SR-H19 a new set while it waits: the wait goes with the held plan");
+            var kacc = new AIPlanQueue(); var ka = Plan3(); kacc.Set("llm:k#6", ka); kacc.Hold(Nth(4), 100f); kacc.KeepWaits(101f);
+            Check(kacc.AcceptHeld() && kacc.Active && !kacc.HeldResumeDue(200f), "SR-H19 another answer (step.stop accept) while it waits: taken as before");
+            var ku = new AIPlanQueue(); ku.Set("llm:k#7", Plan3()); var uc = AIStepResult.Decide(In(StepPath.ExecBlocked)); uc.Nth = 0; ku.Hold(uc, 100f);
+            Check(!ku.KeepWaits(100.1f), "SR-H19 a result-unknown hold (n 0) is not a repeated block");
+            Check(AIPlanHoldRules.ResumeAt(2, 100f, 101f) == 101f && AIPlanHoldRules.ResumeAt(3, 100f, 101f) == 130f && AIPlanHoldRules.ResumeAt(3, 100f, 135f) == 135f,
+                "SR-H19 the rule: n < 3 now; n ≥ 3 the last block + 30 s (now when that has passed)");
+        }
+
         var qa = new AIPlanQueue(); var sa = Plan3(); qa.Set("llm:a#7", sa); qa.Advance(); qa.Hold(r, 0f);
         Check(qa.AcceptHeld() && qa.Active && ReferenceEquals(qa.Current, sa[1]) && ReferenceEquals(qa.Advance(), sa[2]), "SR-H4 Accept: true, the next Advance is the next step");
         var ql = new AIPlanQueue(); var sl = Plan3(); ql.Set("llm:a#8", sl); ql.Advance(); ql.Advance(); ql.Hold(r, 0f);
@@ -462,11 +502,25 @@ public static partial class StepResultTests
         var idleWork = RoslynRules.Parse("Core/AIIdleWork.cs");
 
         var held = RoslynRules.FindMethod(sr, "HeldAnswer");
+        var resumeNow = RoslynRules.FindMethod(sr, "ResumeHeldNow");
         Check(RoslynRules.HasCall(pl, "HeldAnswer") && RoslynRules.HasCall(held, "AIPlanHoldRules.OnAnswer")
             && RoslynRules.HasCall(held, "AIPlanHoldRules.Seen")
             && !RoslynRules.HasCall(held, "StartCurrentStep") && !RoslynRules.HasCall(held, "Report")
-            && RoslynRules.HasCall(held, "S.Plan.ResumeHeld") && RoslynRules.HasAssignmentTo(held, "S._planNext"),
+            && RoslynRules.HasCall(held, "ResumeHeldNow") && RoslynRules.HasCall(resumeNow, "S.Plan.ResumeHeld") && RoslynRules.HasAssignmentTo(resumeNow, "S._planNext")
+            && !RoslynRules.HasCall(resumeNow, "StartCurrentStep") && !RoslynRules.HasCall(resumeNow, "Report"),
             "SR-H9 a keep / ask to a held plan: the answer table, again = Resume and the next tick (no start, no report inside Apply)");
+        var resumeTick = RoslynRules.FindMethod(sr, "HeldResumeTick");
+        var plTick = RoslynRules.FindMethod(pl, "Tick");
+        Check(RoslynRules.OrderOk(held, n => RoslynRules.CallSpan(n, "S.Plan.KeepWaits"), n => RoslynRules.CallSpan(n, "ResumeHeldNow"))
+            && RoslynRules.CountCalls(held, "ResumeHeldNow") == 1 && RoslynRules.CountCalls(sr, "S.Plan.ResumeHeld") == 1
+            && RoslynRules.OrderOk(resumeTick, n => RoslynRules.CallSpan(n, "S.Plan.HeldResumeDue"), n => RoslynRules.CallSpan(n, "ResumeHeldNow"))
+            && RoslynRules.OrderOk(plTick, n => RoslynRules.CallSpan(n, "HeldResumeTick"), n => RoslynRules.CallSpan(n, "StartNextStep")),
+            "SR-H19 (TCD1 1-8②) one place: a keep asks KeepWaits before starting again; a waiting keep starts again from the planner tick when its time has come (HeldResumeDue), through the same ResumeHeldNow");
+        Check(RoslynRules.OrderOk(resumeTick, n => RoslynRules.CallSpan(n, "S.Plan.HeldResumeDue"), n => RoslynRules.MemberAccessSpan(n, "S.Delivery.Req.isDone"), n => RoslynRules.CallSpan(n, "ResumeHeldNow"))
+            && RoslynRules.OrderOk(plTick, n => RoslynRules.CallSpan(n, "HeldResumeTick"), n => RoslynRules.CallSpan(n, "FinishAnswer"))
+            && pl.ToString().Contains("if (S.Plan.Keeps) foreach (var o in S.Orders.Carried(S.Plan.KeepsSource)) if (!carry.Contains(o)) carry.Add(o);")
+            && pl.ToString().Contains("heldOutcome == HeldAnswerOutcome.Resumed || heldOutcome == HeldAnswerOutcome.AcceptedNext ? S.Plan.KeepsSource"),
+            "SR-H19 (TCD1-1) at the wait's end an answer that has arrived goes first (FinishAnswer later in the tick; a keep there starts at once); a set while it waits carries the held plan's instructions, a keep binds follow to it");
         var next = RoslynRules.FindMethod(pl, "StartNextStep");
         Check(RoslynRules.HasMemberAccess(next, "S.Plan.RestartStep") && RoslynRules.HasCall(next, "S.Plan.Advance")
             && RoslynRules.OrderOk(next,
@@ -514,17 +568,17 @@ public static partial class StepResultTests
         var qBriefRu = new AIPlanQueue(); qBriefRu.Set("llm:a#2", new List<PlanStep> { new PlanStep("use", "HealthPotion", 1) }); qBriefRu.Hold(ru, 0f);
         string briefRJson = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Unix = 0, Goal = new GoalFacts { Unix = 0, Plan = qBriefR }, Esc = s => s }).ReportJson;
         string briefRuJson = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Unix = 0, Goal = new GoalFacts { Unix = 0, Plan = qBriefRu }, Esc = s => s }).ReportJson;
-        Check(brief.Contains("state.work.plan.stopped의 why가 '붙잡힘' 또는 '붙잡힘 —'") && briefRJson.Contains("\"why\":\"붙잡힘 — 막힘") && briefRuJson.Contains("\"why\":\"붙잡힘 — 결과 모름")
+        Check(brief.Contains("state.work.plan.stopped.why '붙잡힘' 또는 '붙잡힘 —'") && briefRJson.Contains("\"why\":\"붙잡힘 — 막힘") && briefRuJson.Contains("\"why\":\"붙잡힘 — 결과 모름")
             && brief.Contains("'버림(…) —'인 계획은 keep으로 다시 시작되지 않는다.") && AIStepResult.DroppedWhy("hold", r).StartsWith("버림(hold) — 막힘") && AIStepResult.DroppedWhy("hold", ru).StartsWith("버림(hold) — 결과 모름"),
             "SR-B the brief's '붙잡힘' / '버림(…) —' heads match 4-zone held why / DroppedWhy for both ExecBlocked and Unconfirmed");
-        Check(brief.Contains("keep은 그 단계부터 다시 하고") && AIPlanHoldRules.OnAnswer("keep", false, false, true) == AIPlanHoldRules.HeldAct.Resume
-            && brief.Contains("step.stop을 함께 쓰면 그 단계의 결과(막힘 또는 결과 모름)를 받아들이고 다음 단계부터 잇는다") && AIPlanHoldRules.OnAnswer("keep", true, true, true) == AIPlanHoldRules.HeldAct.Accept
+        Check(brief.Contains("stopped.why가 '붙잡힘'/'붙잡힘 —'이면 그 단계부터 재시도") && AIPlanHoldRules.OnAnswer("keep", false, false, true) == AIPlanHoldRules.HeldAct.Resume
+            && brief.Contains("step.stop 병기 시 결과 수용 후 다음 단계로") && AIPlanHoldRules.OnAnswer("keep", true, true, true) == AIPlanHoldRules.HeldAct.Accept
             && brief.Contains("그때 step.count는 쓰지 않는다") && AIPlanHoldRules.OnAnswer("keep", true, false, true) == AIPlanHoldRules.HeldAct.RejectCount
-            && brief.Contains("붙잡힌 계획은 붙잡힌 채 둔다") && AIPlanHoldRules.OnAnswer("ask", false, false, true) == AIPlanHoldRules.HeldAct.Stay
-            && brief.Contains("- goal_stalled는 목표가 막혔거나 실행 결과를 확인하지 못해 끝났다는 뜻이다. timeline의 step_end에서 결과와 까닭을 확인한다"),
+            && brief.Contains("현 목표·붙잡힘 유지") && AIPlanHoldRules.OnAnswer("ask", false, false, true) == AIPlanHoldRules.HeldAct.Stay
+            && brief.Contains("- goal_stalled는 목표가 막혔거나 실행 결과를 확인하지 못해 끝났다는 뜻이다. timeline step_end에서 결과·까닭("),
             "SR-B keep again / keep + step.stop accept / step.count refused / ask stays and goal_stalled brief wording");
-        Check(brief.Contains("붙잡힌 마지막 단계를 받아들인 것이면 묻지 않는다") && acceptIf != null && !RoslynRules.HasCall(acceptIf.Statement, "Report")
-            && brief.Contains("계획은 그 단계에 붙잡힌 채 곧바로 묻는다")
+        Check(brief.Contains("붙잡힌 마지막 단계는 재질문 없음") && acceptIf != null && !RoslynRules.HasCall(acceptIf.Statement, "Report")
+            && brief.Contains("그 단계에 붙잡힌 채 즉시 묻는다")
             && AIStepResult.SettleSteps(r, true, false, false, false).Contains(SettleStep.Hold) && AIStepResult.SettleSteps(r, true, false, false, false).Contains(SettleStep.Report)
             && AIStepResult.SettleSteps(ru, true, false, false, false).Contains(SettleStep.Hold) && AIStepResult.SettleSteps(ru, true, false, false, false).Contains(SettleStep.Report),
             "SR-B the last held step accepted asks nothing; both ExecBlocked and Unconfirmed hold the plan and ask at once");
@@ -604,9 +658,12 @@ public static partial class StepResultTests
         var endGoal = RoslynRules.FindMethod(goals, "EndGoal");
         var sideEnded = RoslynRules.FindMethod(k3, "K3SideEnded");
         Check(RoslynRules.HasCall(sideEnd, "AIGoals.ClearGoal") && RoslynRules.HasMemberAccess(sideEnd, "EndBy.Code") && RoslynRules.HasCall(sideEnd, "K3Ended")
-            && RoslynRules.OrderOk(held,
+            && RoslynRules.OrderOk(RoslynRules.FindMethod(sr, "ResumeHeldNow"),
                 n => RoslynRules.CallSpan(n, "K3SideEnd"),
                 n => RoslynRules.CallSpan(n, "S.Plan.ResumeHeld"))
+            && RoslynRules.OrderOk(held,
+                n => RoslynRules.CallSpan(n, "K3SideEnd"),
+                n => RoslynRules.CallSpan(n, "S.Plan.AcceptHeld"))
             && RoslynRules.CountCalls(pl, "K3SideEnd") >= 2,
             "SR-K3 / SR-H14 keep · accept · set · hold end the side goal first (its goal cleared and noted): nothing of it is left after again or accept");
         Check(!RoslynRules.HasCall(k3, "OnGoalEnded") && RoslynRules.HasCall(finish, "K3HoldThen")

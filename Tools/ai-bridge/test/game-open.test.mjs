@@ -17,6 +17,7 @@ import { findGame, context, memoryIndex, runQueries } from '../memgraph.mjs';
 import * as kg from '../../knowledge/kg.mjs';
 import { createSelector, FACTS_HEAD } from '../select.mjs';
 import { stockFrom, goalFrom, eventsFrom, gearFacts, makeOrderReport } from './report-fixture.mjs';
+import { readSideBundle } from '../select.mjs';
 import { retrieve, viewForCall, reportKeys, hostMentions, hostTexts, loadTable, HOST_THINGS, HOST_LINE, HOST_RULES, HOST_RULE, SALVAGE_TAIL, salvageLine, salvageable } from '../select-retrieve.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -111,6 +112,29 @@ console.log('1. viewForCall: what a report opens');
     ['cook', mk(null, { state: { world: { cook: { ingredients: 'ScrapPart 1' } } } })],
   ])
     ok(viewOf(r, bare).open.has(SCRAP), `also in ${f} (written by the mod from what it observed)`);
+  // one open rule with the mod (AIKnowledge.OpenStationKinds): a station in view, remembered or on the base board (all three go to
+  // world.places) or in the bag opens its recipes; a station never seen does not
+  {
+    const CW = key('CopperWorkbench'), TW = key('TinWorkbench');
+    const recipesOf = (k) => (game.in[k]?.crafted_at || []).map((e) => e[1]);
+    const opens = (v, k) => v.stations.has(k) && recipesOf(k).every((r) => v.recipes.has(r));
+    const placesRep = (text) => mk(null, { state: { world: { places: [text] } } });
+    ok(CW && TW && recipesOf(CW).length > 0 && !opens(kg.openView(game, bare), CW), '(a character that has seen only wood: the copper workbench\'s recipes are closed)');
+    ok(opens(viewOf(placesRep('station:CopperWorkbench@4,0 본 제작대, 4칸'), bare), CW), '(a) a station in view (world.places) opens its recipes');
+    ok(opens(viewOf(placesRep('station:CopperWorkbench@40,0 본 제작대, 40칸'), bare), CW), '(b) a remembered station (world.places) opens its recipes');
+    ok(opens(viewOf(placesRep('station:CopperWorkbench@-9,0 본 제작대, 9칸'), bare), CW), '(c) a station only on the base board (world.places from PlanStations) opens its recipes');
+    ok(opens(viewOf(mk(null, { state: { body: { me: { hp: '1/1', bag: { CopperWorkbench: 1 }, gear: '' } } } }), bare), CW), '(d) a station in the bag (me.bag) opens its recipes');
+    ok(!opens(viewOf(placesRep('station:CopperWorkbench@4,0 본 제작대, 4칸'), bare), TW), '(e) a station never seen stays closed');
+    // (c') the team report took the base board's station out of places (state.world.team.base only): body.stock.stations still
+    // carries it (the mod's stock stations read the base board too), and the call's side bundle opens it as the mod does
+    const teamRep = mk(null, { state: { world: { places: ['base 기지 (0,0), 0칸'], team: { base: ['station:CopperWorkbench@-9,0 공용 제작대'] } } } });
+    const stock = { v: 2, scopes: { know: { label: '아는 상자 합(남의 몫 포함)', items: {}, noway: [], unseen: [] } }, outside_lines: [], chests: [],
+      stations: [{ key: 'station:CopperWorkbench@-9,0', kind: 'station', id: 'CopperWorkbench', x: -9, y: 0, in_view: false }] };
+    const S = readSideBundle({ stock }, teamRep);
+    ok(!opens(viewForCall(game, kg.openView(game, bare), teamRep, goalFactsOf(teamRep), eventsFrom(teamRep)), CW)
+      && opens(viewForCall(game, kg.openView(game, bare), teamRep, null, null, null, S), CW),
+      "(c') a base board station only in team.base: the side bundle's body.stock.stations opens its recipes (the report text alone does not)");
+  }
   // plan.short carries step text chosen by the model (outputs/stations) and is NOT in modTexts; only structured obs_facts.suppressed_craft_items opens omitted shortage items as named
   {
     const TIN_WB = key('TinWorkbench'), COPPER_BAR = key('CopperBar');
@@ -231,7 +255,7 @@ console.log('2. plan(): recall answers about what this report names');
     return { plan, seen };
   };
   const old = game.nodes[REPAIR] && (game.out[REPAIR]?.uses_item || []).length > 0;   // with the link, the seen station opens scrap parts by itself
-  const CLOSED = "'ScrapPart'를 하나로 정하지 못함 (열린 것 가운데 없음)";
+  const CLOSED = "'폐품 조각'를 하나로 정하지 못함 (열린 것 가운데 없음)";
   // the report's opening is part of the fact search: with selectFacts off, the master switch off or no selector, recall
   // sees known.json's view alone, as before this feature
   for (const [name, selector, opens] of [['prompt selection on', createSelector({ game, briefRaw }), true], ['selectFacts off', createSelector({ game, briefRaw, cfg: { selectFacts: false } }), false],
@@ -243,14 +267,15 @@ console.log('2. plan(): recall answers about what this report names');
     });
     await plan({ member: 'gemini', world: Wd, report_id: 49, goal_rev: 1, report: rep49, goal_facts: goalFactsOf(rep49), events_facts: eventsFrom(rep49) });
     const res = seen[1] || '';
-    if (opens || old) ok(seen.length === 2 && /o:\d+ 폐품 조각\(ScrapPart\) \(how, 이 캐릭터가 본 범위\)\n  \(아는 얻는 법 없음\)\n  설명: 필요 없는 아이템을 분해하여 얻은/.test(res), `${name}: "game how ScrapPart" is answered ${opens ? 'in the call whose report names it (the cost text)' : '(this graph: the seen repair station opens it)'}, with the description line`, res.slice(res.indexOf('검색 결과:'), res.indexOf('검색 결과:') + 400));
+    ok(res.includes('너의 검색 요청 (1/2): [{"q":"game","op":"how","target":"ScrapPart"}'), `${name}: recall echoes the original request`);
+    if (opens || old) ok(seen.length === 2 && /o:\d+ 폐품 조각 \(how, 이 캐릭터가 본 범위\)\n  \(아는 얻는 법 없음\)\n  설명: 필요 없는 아이템을 분해하여 얻은/.test(res), `${name}: "game how ScrapPart" is answered ${opens ? 'in the call whose report names it (the cost text)' : '(this graph: the seen repair station opens it)'}, with the description line`, res.slice(res.indexOf('검색 결과:'), res.indexOf('검색 결과:') + 400));
     else ok(seen.length === 2 && res.includes(CLOSED), `${name}: recall sees known.json's view alone — "game how ScrapPart" is "not among the open things", as before`, res.slice(res.indexOf('검색 결과:'), res.indexOf('검색 결과:') + 300));
     ok(/\(여기서 만드는 레시피 목록이 없는 시설 — 제작대가 아님/.test(res) && !res.includes('본 적 없는 제작대라'), `${name}: "game station SalvageAndRepairStation" says it is a facility without recipes`);
-    ok(/레시피 목록이 없는 시설 \d+종\(.*분해 및 수리 작업대\(SalvageAndRepairStation\)/.test(seen[0]), `${name}: the memory index names the seen repair station among the facilities`);
+    ok(/레시피 목록이 없는 시설 \d+종\(.*분해 및 수리 작업대(?=[, )])/.test(seen[0]), `${name}: the memory index names the seen repair station among the facilities`);
     if (!old) {
       const { plan: p2, seen: s2 } = mkPlan(selector);
       await p2({ member: 'gemini', world: Wd, report_id: 50, goal_rev: 1, report: mk(null, { wake: { trigger: 'periodic' }, timeline: [{ kind: 'chat', id: 1, who: 'Solar', to: 'Gemini', to_me: true, ago_s: 3, text: '@Gemini ScrapPart 줄까?' }] }) });
-      ok((s2[1] || '').includes("'ScrapPart'를 하나로 정하지 못함 (열린 것 가운데 없음)"), `${name}: a report that does not name it (only a teammate does): "not among the open things", as before`);
+      ok((s2[1] || '').includes(CLOSED), `${name}: a report that does not name it (only a teammate does): "not among the open things", as before`);
     }
   }
   // valid v1 obs_facts with wire known:false or known:true matches plain v1 across first turn and recall search; spoofed known:true stays closed with warning
@@ -283,13 +308,13 @@ console.log('2. plan(): recall answers about what this report names');
     const rFalse = await runObs({ v: 1, known: false, suppressed_craft_items: ['CopperBar'] });
     const rTrue = await runObs({ v: 1, known: true, suppressed_craft_items: ['CopperBar'] });
     const rSpoof = await runObs({ known: true, suppressed_craft_items: ['CopperBar'] });
-    ok(rPlain.turns.length === 2 && /구리 주괴\(CopperBar\)/.test(rPlain.turns[1])
+    ok(rPlain.turns.length === 2 && /o:\d+ 구리 주괴 \(how, 이 캐릭터가 본 범위\)/.test(rPlain.turns[1])
       && rFalse.turns[0] === rPlain.turns[0] && rFalse.turns[1] === rPlain.turns[1]
       && rTrue.turns[0] === rPlain.turns[0] && rTrue.turns[1] === rPlain.turns[1]
       && !rPlain.warns.some((w) => w.obs_facts)
       && !rFalse.warns.some((w) => w.obs_facts)
       && !rTrue.warns.some((w) => w.obs_facts)
-      && (rSpoof.turns[1] || '').includes("'CopperBar'를 하나로 정하지 못함 (열린 것 가운데 없음)")
+      && (rSpoof.turns[1] || '').includes("'구리 주괴'를 하나로 정하지 못함 (열린 것 가운데 없음)")
       && rSpoof.warns.some((w) => !!w.obs_facts),
       'plan(): valid v1 obs_facts with known:false or known:true yields identical first turn and recall search with no warning; spoofed known:true stays closed with warning');
   }

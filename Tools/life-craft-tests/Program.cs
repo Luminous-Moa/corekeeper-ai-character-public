@@ -70,6 +70,7 @@ partial class Program {
   PlannedTakeChecks();
   CraftDiagnosisChecks();
   Bagfix3CraftChecks();
+  ChainOpenChecks();
   Bagfix4LifeChecks();Bagfix4NoWayChecks();Bagfix4LifeCloseChecks();
   Bagfix5LifeStoreGoalItemChecks();Bagfix5WalledStandChecks();Bagfix5LifePlaceMarkChecks();
   ChoiceHeadProductionChecks();
@@ -132,12 +133,31 @@ partial class Program {
   AISmelt.SmeltOnly.Clear();AIGoals.Goal=new AIGoal{kind=GoalKind.None};
   AIMemory.Remembered.Clear();
  }
+ // ChainInputFor: what can be crafted is the button stations' recipes — a process station's results (a furnace's
+ // CopperBar) are not, even when that station kind is seen; the button station's recipe is
+ static void ChainOpenChecks(){
+  var(world,player,bag)=Setup();
+  var wb=new Entity{Index=1000+(int)ObjectID.WoodenWorkBench};world.EntityManager.Put(wb,new CraftingCD());var wr=new DynamicBuffer<CanCraftObjectsBuffer>();wr.Add(new(){objectID=ObjectID.Torch,amount=1});world.EntityManager.PutBuffer(wb,wr);
+  var fu=new Entity{Index=1000+(int)ObjectID.Furnace};world.EntityManager.Put(fu,new CraftingCD{craftingType=CraftingType.ProcessResources});var fr=new DynamicBuffer<CanCraftObjectsBuffer>();fr.Add(new(){objectID=ObjectID.CopperBar,amount=1});world.EntityManager.PutBuffer(fu,fr);
+  ResetPrefabCaches();AIKnowledge.Kinds=new(){ObjectID.WoodenWorkBench,ObjectID.Furnace};
+  var c=AICraft.ChainInputFor(world,player);
+  Check(c.Open.Contains("Torch")&&!c.Open.Contains("CopperBar")&&c.StationRecipes.ContainsKey("WoodenWorkBench")&&!c.StationRecipes.ContainsKey("Furnace")&&!AICraft.KnownRecipe(world,player,ObjectID.CopperBar,out _),
+   $"M3 open set: a seen furnace (ProcessResources) opens no craft of CopperBar, a seen workbench opens Torch (open: {string.Join(",",c.Open)})");
+  // a workbench only in the bag: the place words name it (the maintenance facts' 'where to make it new' read them)
+  world.EntityManager.Remove(new Entity{Index=2,Version=7});world.EntityManager.Remove(new Entity{Index=3,Version=7});AIKnowledge.Kinds=new(){ObjectID.WoodenWorkBench};ResetPrefabCaches();
+  var inBag=AICraft.ChainInputFor(world,player,null,new Dictionary<ObjectID,int>{[ObjectID.WoodenWorkBench]=1});
+  bool known=AICraft.KnownRecipe(world,player,ObjectID.Torch,out string where,recordWhy:false,input:inBag);
+  Check(known&&where=="WoodenWorkBench(가방에 1개 — 놓아야 씀)",$"M3 place words: a bag workbench is named where Torch is made ('{where}')");
+  ResetPrefabCaches();
+ }
  // 가방상자 실기2 [5] (2026-11-10, dev-58 need2): a remembered out-of-view station's 'go and check' walk was the only craft
  // candidate, so the preparation skipped the shortage count (no NoteMissing, no need on the bag menu), the station step of the
  // life list said a fixed sentence instead of the real shortage, and the walk said nothing of the known bag materials.
+ static void ResetPrefabCaches(){foreach(var n in new[]{"_prefabRecipes","_prefabManual"})((System.Collections.IDictionary)typeof(AICraft).GetField(n,System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static).GetValue(null)).Clear();}
  static void Bagfix3CraftChecks(){
   var(world,player,bag)=Setup();world.EntityManager.Remove(new Entity{Index=3,Version=7});bag[0]=Item(ObjectID.Wood,1);
   var prefab=new Entity{Index=1000+(int)ObjectID.WoodenWorkBench};world.EntityManager.Put(prefab,new CraftingCD());var pr=new DynamicBuffer<CanCraftObjectsBuffer>();pr.Add(new(){objectID=ObjectID.Torch,amount=1});world.EntityManager.PutBuffer(prefab,pr);
+  ResetPrefabCaches();   // the workbench prefab comes in here; AICraft's per-process prefab caches were filled without it by the checks before (AICraftChain reads them on every preparation)
   AIMemory.Remembered.Clear();AIMemory.Remembered.Add(new AIMemory.Station{id=ObjectID.WoodenWorkBench,tile=new int2(30,0)});
   // The known wood is initially outside both workbenches' ten-tile crafting range.
   AIBase.Memories.Clear();var mem=new AIBase.ChestMem{id=ObjectID.Chest,tile=new int2(15,5),openedUnix=1};mem.items[ObjectID.Wood]=5;AIBase.Memories.Add(mem);
@@ -338,7 +358,7 @@ partial class Program {
    new GearAlertItemFact{Slot=0,ItemId="CopperMiningPick",Role=GearRole.Pick,Broken=false,AmountAtEvent=12,MaxAtEvent=90,HeldAtEvent=true,DetectedSeq=0,Episode=1},
    new List<GearItemFact>{new GearItemFact{Slot=0,ItemId="CopperMiningPick",Role=GearRole.Pick,Amount=90,Max=90,Held=true}});
   Check(sk.Status==SkillStatus.Done&&entries.Count==1&&entries[0].Kind==GearSlotChangeKind.StoredToChest&&entries[0].Slot==0&&entries[0].OtherSlot==-1&&entries[0].ItemId=="CopperMiningPick"&&entries[0].Amount==12
-   &&storeAlert=="곡괭이 CopperMiningPick[슬롯 0, 손] 닳음 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 이전 조각은 상자에 보관)",
+   &&storeAlert=="캐는 도구 CopperMiningPick[슬롯 0, 손] 닳음 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 이전 조각은 상자에 보관)",
    "CompletedNote: store records StoredToChest in ring and renders chest-stored alert: "+storeAlert);
 
   AIMaintenance.Reset();
@@ -351,7 +371,7 @@ partial class Program {
    new GearAlertItemFact{Slot=2,ItemId="CopperMiningPick",Role=GearRole.Pick,Broken=true,AmountAtEvent=0,MaxAtEvent=90,HeldAtEvent=false,DetectedSeq=0,Episode=1},
    new List<GearItemFact>{new GearItemFact{Slot=2,ItemId="CopperMiningPick",Role=GearRole.Pick,Amount=90,Max=90,Held=false}});
   Check(sk.Status==SkillStatus.Done&&entries.Count==1&&entries[0].Kind==GearSlotChangeKind.TakenFromChest&&entries[0].Slot==2&&entries[0].OtherSlot==-1&&entries[0].ItemId=="CopperMiningPick"&&entries[0].Amount==90
-   &&takeAlert=="곡괭이 CopperMiningPick[슬롯 2] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 상자에서 꺼낸 장비로 바뀜)",
+   &&takeAlert=="캐는 도구 CopperMiningPick[슬롯 2] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 상자에서 꺼낸 장비로 바뀜)",
    "CompletedNote: take records TakenFromChest in ring and renders chest-taken alert: "+takeAlert);
 
   // 2. hold swap (bag slot 12 -> hotbar slot 5)
@@ -370,7 +390,7 @@ partial class Program {
   Check(sk.Status==SkillStatus.Done&&entries.Count==2
    &&entries[0].Kind==GearSlotChangeKind.MovedInBag&&entries[0].Slot==12&&entries[0].OtherSlot==5&&entries[0].ItemId=="CopperSword"&&entries[0].Amount==90
    &&entries[1].Kind==GearSlotChangeKind.MovedInBag&&entries[1].Slot==5&&entries[1].OtherSlot==12&&entries[1].ItemId=="CopperMiningPick"&&entries[1].Amount==10
-   &&holdAlert=="곡괭이 CopperMiningPick[슬롯 5, 손] 닳음 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 이전 조각은 슬롯 12로 옮김(닳음(내구도 10/90, 11%)))",
+   &&holdAlert=="캐는 도구 CopperMiningPick[슬롯 5, 손] 닳음 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 이전 조각은 슬롯 12로 옮김(닳음(내구도 10/90, 11%)))",
    "CompletedNote: hold swap records both MovedInBag entries in ring and renders moved-slot alert: "+holdAlert);
 
   // 3. direct equip from chest (chest slot 0 -> helm slot 40)
@@ -404,7 +424,7 @@ partial class Program {
    new GearAlertItemFact{Slot=3,ItemId="CopperMiningPick",Role=GearRole.Pick,Broken=true,AmountAtEvent=0,MaxAtEvent=90,HeldAtEvent=false,DetectedSeq=0,Episode=1},
    new List<GearItemFact>{new GearItemFact{Slot=3,ItemId="CopperMiningPick",Role=GearRole.Pick,Amount=90,Max=90,Held=false}});
   Check(sk.Status==SkillStatus.Done&&entries.Count==1&&entries[0].Kind==GearSlotChangeKind.Dropped&&entries[0].Slot==3&&entries[0].OtherSlot==-1&&entries[0].ItemId=="CopperMiningPick"&&entries[0].Amount==0
-   &&dropAlert=="곡괭이 CopperMiningPick[슬롯 3] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 이전 조각은 버림/전달)",
+   &&dropAlert=="캐는 도구 CopperMiningPick[슬롯 3] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 이전 조각은 버림/전달)",
    "CompletedNote: drop records Dropped in ring and renders dropped alert: "+dropAlert);
 
   AIMaintenance.Reset();

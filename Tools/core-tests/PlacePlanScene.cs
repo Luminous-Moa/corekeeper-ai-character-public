@@ -91,14 +91,16 @@ namespace PlacePlanScene
     public sealed class TunnelPlan
     {
         public readonly List<int2> path = new List<int2>();
-        public readonly List<int2> walls = new List<int2>();
+        public readonly List<(int2 p, ObjectID obj, int hits)> walls = new List<(int2, ObjectID, int)>();
+        public readonly Dictionary<int2, (PathBreak kind, Entity e)> breaks = new Dictionary<int2, (PathBreak, Entity)>();
+        public readonly List<(int2 p, FillKind kind)> fills = new List<(int2, FillKind)>();
         public bool partial, ShutLeg, noCloser, FrontAtEdge, nearFront;
         public string frontWords = "";
         public float EstimatedSeconds = 3f;
         public TunnelPlan(int steps, int wallCount = 0)
         {
             for (int i = 0; i < steps; i++) path.Add(new int2(i, 0));
-            for (int i = 0; i < wallCount; i++) walls.Add(new int2(i, 1));
+            for (int i = 0; i < wallCount; i++) walls.Add((new int2(i, 1), ObjectID.None, 1));
         }
     }
 
@@ -138,18 +140,33 @@ namespace PlacePlanScene
     {
         public static Func<float3, float2, bool> CanSeeFn;
         public static bool CanSee(float3 me, float2 pt) => CanSeeFn != null ? CanSeeFn(me, pt) : math.distance(me.xz, pt) <= 16f;
+        public static bool CanSee(float3 me, int2 pt) => CanSee(me, (float2)pt);
     }
 
     public static class AIEdge
     {
         public static readonly Dictionary<int2, Entity> PlacedEntities = new Dictionary<int2, Entity>();
+        public static readonly HashSet<int2> ProtectedRoots = new HashSet<int2>();
         public static int2 StandTile(World w, float3 p) => AIBody.TileOf(p);
         public static Entity PlacedAt(World w, int2 p, out ObjectID id)
         {
             id = ObjectID.None;
             return PlacedEntities.TryGetValue(p, out var e) ? e : Entity.Null;
         }
+        public static bool IsProtectedRoot(int2 p) => ProtectedRoots.Contains(p);
         public static string ShapeEdgeNote(List<int2> order) => "";
+    }
+
+    public static class RootSkill
+    {
+        public static readonly HashSet<int2> Roots = new HashSet<int2>();
+        public static bool IsRoot(AITileReader tr, int2 p) => Roots.Contains(p);
+    }
+
+    public static class AIFarmRoots
+    {
+        public static string NoHandReason;
+        public static string NoHand(World w, Entity p) => NoHandReason;
     }
 
     public sealed class AITileReader
@@ -171,8 +188,11 @@ namespace PlacePlanScene
 
     public static class AIFarm
     {
+        public struct Crop { }
         public static readonly HashSet<int2> Waters = new HashSet<int2>();
+        public static readonly Dictionary<int2, Crop> VisibleCrops = new Dictionary<int2, Crop>();
         public static bool IsWater(AITileReader tr, int2 p) => Waters.Contains(p);
+        public static Dictionary<int2, Crop> CropsInView(World w, float3 me) => VisibleCrops;
     }
 
     public static class AIObjects
@@ -210,7 +230,10 @@ namespace PlacePlanScene
 
     public static class AICraft
     {
-        public static List<int2> StandTilesFor(World w, Entity p, AIMemory.Station s) => new List<int2> { s.tile + new int2(1, 0) };
+        public static Func<AIMemory.Station, List<int2>> StandTilesForFn;
+        public static Func<AIMemory.Station, List<int2>> RootStandTilesForFn;
+        public static List<int2> StandTilesFor(World w, Entity p, AIMemory.Station s) => StandTilesForFn != null ? StandTilesForFn(s) : new List<int2> { s.tile + new int2(1, 0) };
+        public static List<int2> RootStandTilesFor(World w, Entity p, AIMemory.Station s) => RootStandTilesForFn != null ? RootStandTilesForFn(s) : new List<int2>();
     }
 
     public static class AIFirstRepair
@@ -297,6 +320,9 @@ namespace PlacePlanScene
         public static (int dug, int all, int progress) SlotDigProgress(List<BasePlanSlot> blocked, HashSet<BasePlanSlot> accessBlocked) => (0, 1, 0);
         public static string FirstWaitKey() => "k1";
         public static bool PlaceStops(string key, string item, out string why) { why = ""; return false; }
+        public static PlanNoSlotState NoSlotState = PlanNoSlotState.Requested;
+        public static int NoSlotWaitMin;
+        public static PlanNoSlotState NoSlotStatus(out int waitMin) { waitMin = NoSlotWaitMin; return NoSlotState; }
         public static void NoteSlot(string key, bool missing, bool digging) { }
     }
 
@@ -485,10 +511,16 @@ namespace PlacePlanScene
             AIBody.Current = null;
             AIVision.CanSeeFn = null;
             AIEdge.PlacedEntities.Clear();
+            AIEdge.ProtectedRoots.Clear();
+            RootSkill.Roots.Clear();
+            AIFarmRoots.NoHandReason = null;
+            AICraft.StandTilesForFn = null;
+            AICraft.RootStandTilesForFn = null;
             AITileReader.Walls.Clear();
             AITileReader.Unwalkable.Clear();
             AITileReader.TileLayers.Clear();
             AIFarm.Waters.Clear();
+            AIFarm.VisibleCrops.Clear();
             AIObjects.Occupied.Clear();
             AIPlaceSpot.ItemSize = new int2(1, 1);
             AIPlaceSpot.EntitiesOn.Clear();
@@ -501,6 +533,8 @@ namespace PlacePlanScene
             AIBasePlan.Judge = 1;
             AIBasePlan.DiggingAccessIds.Clear();
             AIBasePlan.Boundary = null;
+            AIBasePlan.NoSlotState = PlanNoSlotState.Requested;
+            AIBasePlan.NoSlotWaitMin = 0;
             AIBasePlanPlace.ResetInternal();
             AIShare.ChestPlaceCheckFn = null;
             AIShare.CanRenewPlacingFn = null;

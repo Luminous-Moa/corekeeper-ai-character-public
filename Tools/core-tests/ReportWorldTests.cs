@@ -19,6 +19,7 @@ public static class ReportWorldTests
         CookPairsAndPots();
         CanDoAndBridgeJson();
         PlacesAndWorldFields();
+        MemoryOreCounts();
         ExperienceFactsAndRender();
         FarmFieldRender();
         Wiring();
@@ -386,6 +387,33 @@ public static class ReportWorldTests
             "RW6-29 FoodFields outputs 읽지 못함 on VisibleFailed/LearnedFailed");
     }
 
+    static void MemoryOreCounts()
+    {
+        var capture = RoslynScene.Method("AIMemory.cs", "AIMemory", "CaptureReportCounts");
+        var scene = RoslynScene.Compile("MemoryOreScene", @"
+using System;
+using System.Collections.Generic;
+public static class MemoryOreScene
+{
+    enum ObjectID { None, TinOre, IronOre, CopperOre }
+    static class AITravel { public const int ObservedCount = 120; }
+    static void Ensure() { }
+    static readonly List<int> _stations = new List<int> { 1 };
+    static readonly Dictionary<int, (ObjectID ore, int tile)> _ores = new Dictionary<int, (ObjectID, int)>();
+    public static MemoryFacts Run()
+    {
+        foreach (var id in new[] { ObjectID.TinOre, ObjectID.None, ObjectID.IronOre, ObjectID.CopperOre,
+            ObjectID.None, ObjectID.CopperOre, ObjectID.None })
+            _ores.Add(_ores.Count, (id, _ores.Count));
+        return CaptureReportCounts();
+    }
+" + capture + "}");
+        var facts = (MemoryFacts)scene.GetType("MemoryOreScene").GetMethod("Run").Invoke(null, null);
+        Program.Check(facts.Ores == facts.OreCounts.Sum(x => x.Count)
+            && AIReportWorld.MemoryText(facts) == "본 땅 120칸, 기억한 광석 7곳(CopperOre 2곳, IronOre 1곳, TinOre 1곳, 기타 3곳), 기억한 제작대 1곳",
+            "RW6-20 capture orders by count then ordinal ID and retains unknown ore last");
+    }
+
     static void PlacesAndWorldFields()
     {
         // Golden strings derived from baseline 2909d7960 AIPlaces.cs:1132-1198, AIPlanReport.cs:113-148, AIMemory.cs:610-614, AIAvoidZones.cs:64-74.
@@ -453,13 +481,21 @@ public static class ReportWorldTests
                 new AvoidZone { At = "tile:30,40", X = 30, Y = 40, R = 5, Why = "미래시각", SetUnix = now + 5 },
             },
             Places = places,
-            Memory = new MemoryFacts { Seen = 120, Ores = 30, Stations = 7, CopperOres = 19, TinOres = 11 },
+            Memory = new MemoryFacts { Seen = 120, Ores = 36, Stations = 7, OreCounts = { ("CopperOre", 19), ("TinOre", 11), ("IronOre", 4), ("SolariteOre", 2) } },
             VisiblePlayers = new List<VisiblePlayerFact>
             {
                 new VisiblePlayerFact { Name = "Host", IsAi = false, Distance = 14, Direction = Compass.East, Health = 100, MaxHealth = 100, Doing = new MateDoing { Walking = true, WalkTo = Compass.East } },
                 new VisiblePlayerFact { Name = "ChatGPT", IsAi = true, Distance = 6, Direction = Compass.North, Health = 80, MaxHealth = 100, Doing = new MateDoing { Swing = true } },
             },
         };
+
+        var memory = new MemoryFacts { Ores = 8, OreCounts = { ("TinOre", 2), ("IronOre", 2), ("", 4), ("Ignored", 0) } };
+        var originalCounts = memory.OreCounts.ToArray();
+        Program.Check(AIReportWorld.MemoryText(memory) == "본 땅 0칸, 기억한 광석 8곳(TinOre 2곳, IronOre 2곳, 기타 4곳), 기억한 제작대 0곳"
+            && memory.OreCounts.SequenceEqual(originalCounts)
+            && AIReportWorld.MemoryText(null) == AIReportWorld.MemorySummaryText(0, 0, 0)
+            && AIReportWorld.MemoryText(new MemoryFacts { OreCounts = { ("Ignored", 0) } }) == AIReportWorld.MemorySummaryText(0, 0, 0),
+            "RW6-20 memory preserves supplied order, ignores empty counts and labels unknown ores");
 
         var teamShown = new HashSet<string> { "station:WoodenWorkBench@3,4", "chest:InventoryChest@-9,0", "chest:InventoryChest@21,0", "pot:CookingPot@-8,0" };
         string pWithTeam = "{" + AIReportWorld.PlacesFields(w, teamShown, slim: false, s => s) + "}";
@@ -515,7 +551,7 @@ public static class ReportWorldTests
             && fr.GetProperty("base_boundary").GetString() == "둘레 막을 틈 4칸 ((1,0) (2,0) (3,0) (4,0)), 확인 전 2칸"
             && fr.GetProperty("avoid")[0].GetProperty("set_ago_s").GetInt64() == 45
             && fr.GetProperty("avoid")[1].GetProperty("set_ago_s").GetInt64() == 0
-            && fr.GetProperty("memory").GetString() == "본 땅 120칸, 기억한 광석 30곳, 기억한 제작대 7곳, 기억한 구리 19곳, 주석 11곳"
+            && fr.GetProperty("memory").GetString() == "본 땅 120칸, 기억한 광석 36곳(CopperOre 19곳, TinOre 11곳, IronOre 4곳, SolariteOre 2곳), 기억한 제작대 7곳"
             && AIReportWorld.MemorySummaryText(120, 30, 7) == "본 땅 120칸, 기억한 광석 30곳, 기억한 제작대 7곳"
             && fr.GetProperty("host").GetProperty("in_world").GetBoolean()
             && fr.GetProperty("host").GetProperty("distance").GetInt32() == 14
@@ -544,7 +580,7 @@ public static class ReportWorldTests
         var root = doc.RootElement;
 
         Program.Check(
-            root.GetProperty("now").GetString() == "곡괭이 CopperMiningPick(레벨 2), 무기 WoodSword(레벨 1), 방어구 레벨 1, 최대 체력 120, 지역 Dirt"
+            root.GetProperty("now").GetString() == "캐는 도구 CopperMiningPick(레벨 2), 무기 WoodSword(레벨 1), 방어구 레벨 1, 최대 체력 120, 지역 Dirt"
             && root.GetProperty("goal_runs").GetInt32() == 3
             && root.GetProperty("running").GetString() == "gather:Wood×10(LLM) 30초째"
             && root.GetProperty("recent")[0].GetString() == "방금 follow(호스트) → 호스트가 취소, 20초"
@@ -626,7 +662,7 @@ public static class ReportWorldTests
 
             Program.Check(
                 jsonBefore == jsonAfter && jsonAfter == jsonAgain
-                && sr.GetProperty("now").GetString() == "곡괭이 CopperPick(레벨 2), 무기 CopperSword(레벨 2), 방어구 레벨 1, 최대 체력 140, 지역 Clay"
+                && sr.GetProperty("now").GetString() == "캐는 도구 CopperPick(레벨 2), 무기 CopperSword(레벨 2), 방어구 레벨 1, 최대 체력 140, 지역 Clay"
                 && sr.GetProperty("running").GetString() == "gather:TinOre×6(LLM) 2분째, 그동안 쓰러짐 1(Caveling)"
                 && sr.GetProperty("recent").GetArrayLength() == 4
                 && sr.GetProperty("recent")[0].GetString() == "방금 farm:HeartBerrySeed×4(LLM) → 막힘(땅이 씨앗과 안 맞음) 1/4, 18초"

@@ -344,15 +344,15 @@ public static class ChestSortTests
         Check(notChest.Allow && notChest.Count == 3 && !notChest.Checked && outside.Allow && outside.Count == 3 && !outside.Checked && AIChestSort.LaterPlaces(outside, 2) == null,
             "10 not a chest / outside every base: allowed, the count as asked, nothing judged");
 
-        // 11 an empty chest
+        // 11 unclassified empty spares block; roled empty chests never block
         var b = Base18(); var t = AIChestSort.Assign(b, true, null, GroupOf, StackOf);
-        foreach (var c in b) if (t.Rank(c.Key, ChestGroup.Mineral) > 0) Full(new List<SortChest> { c });   // review-k34 B1: a spare is given 광물 only while no 광물 chest has room
         var d = AIChestSort.PlaceAllowed(PF(b, t, W("CopperOre", 10)));
-        Check(!d.Allow && d.Count == 0 && d.Empty == 8 && d.Assign == K(-1, -3) && d.AssignGroup == ChestGroup.Mineral && d.Group == -1 && d.Why.StartsWith("place InventoryChest 건너뜀 — 기지에 빈 상자 8개("),
-            $"11 empty chests 8 → skipped, the first empty spare gets 광물 ({d.Assign}); '{d.Why}'");
-        var tAll = AIChestSort.Assign(b, true, null, GroupOf, StackOf); foreach (var c in b) if (c.Empty) AIChestSort.TakeSpare(tAll, c.Key, ChestGroup.Placeable);
+        Check(!d.Allow && d.Count == 0 && d.Empty == 8 && d.Assign == null && d.Group == -1 && d.Fact.SkipKind == ChestSkipKind.UnclassifiedRoom && d.Fact.FillPercent == 0
+              && d.Why.StartsWith("place InventoryChest 건너뜀 — 여분(분류 없는) 상자 ", StringComparison.Ordinal),
+            $"11 empty spares 8 → skipped (UnclassifiedRoom 0%): '{d.Why}'");
+        var tAll = AIChestSort.Assign(b, true, null, GroupOf, StackOf); foreach (var c in b) if (tAll.Spare(c.Key)) AIChestSort.TakeSpare(tAll, c.Key, ChestGroup.Placeable);
         var d2 = AIChestSort.PlaceAllowed(PF(b, tAll, W("CopperOre", 10)));
-        Check(!d2.Allow && d2.Assign == null, "11 every empty chest has a role → skipped, no assign");
+        Check(d2.Allow && d2.Count == 1 && d2.Empty == 0, $"11 every chest has a role (even empty ones) → allowed (roled chests never block): '{d2.Why}'");
         var bk = new List<SortChest> { C("a", 0, 0, ("CopperOre", 9999)), C("e", 1, 0) }; foreach (var c in bk) c.Free = c.Empty ? 18 : 0;
         bk[0].Free = 0; var tkp = new ChestRoleTable { Assigned = true }; tkp.Of("a").R[1] = 1; tkp.Of("e").Keep = true;
         var dk = AIChestSort.PlaceAllowed(PF(bk, tkp, W("CopperOre", 10)));
@@ -363,44 +363,49 @@ public static class ChestSortTests
         var du = AIChestSort.PlaceAllowed(PF(bu, tu, W("CopperOre", 10)));
         Check(!du.Allow && du.Unknown == 1 && du.Why.Contains("못 본 상자 1개"), $"12 a chest not seen → skipped: '{du.Why}'");
 
-        // 13 no empty chest: g · spare · pair all full → one; any room → skipped; kept chest's room not counted; rank 5 room still allows
+        // 13 roled base 70% unclassified threshold: spares >= 70% (13/18) allow, < 70% (12/18) block; roled chests with room never block; kept ignored
         var bf = Full(Base18()); var tf = AIChestSort.Assign(Base18(), true, null, GroupOf, StackOf);
         var df = AIChestSort.PlaceAllowed(PF(bf, tf, W("CopperOre", 10)));
-        Check(df.Allow && df.Count == 1 && df.Group == ChestGroup.Mineral && df.Why == "InventoryChest 1개 놓음 — 빈 상자 없고 [광물]·여분·[블록] 상자가 모두 가득. 새 상자는 [광물]",
-            $"13 all full → allowed, count 2 → {df.Count}, group 광물: '{df.Why}'");
-        At(bf, 5, 0).Free = 2;
+        Check(df.Allow && df.Count == 1 && df.Group == -1 && df.Why == "InventoryChest 1개 놓음 — 여유 있는 여분(분류 없는) 상자 없음(기준 70%)",
+            $"13 all spares full → allowed, count 2 → {df.Count}, group -1: '{df.Why}'");
+        At(bf, 5, 0).Free = 10;   // [블록2] is roled → never blocks
         var dr = AIChestSort.PlaceAllowed(PF(bf, tf, W("CopperOre", 10)));
-        Check(!dr.Allow && dr.Why.Contains("[블록2] 상자 5,0에 빈 칸 2"), $"13 the pair chest has room → skipped: '{dr.Why}'");
-        tf.Of(K(5, 0)).Keep = true;
-        var dkr = AIChestSort.PlaceAllowed(PF(bf, tf, W("CopperOre", 10)));
-        Check(dkr.Allow, "13 검수 B6: a kept chest's room is not room");
-        tf.Of(K(5, 0)).Keep = false; At(bf, 5, 0).Free = 0; At(bf, 4, 0).Free = 5;
-        var d5 = AIChestSort.PlaceAllowed(PF(bf, tf, W("CopperOre", 10)));
-        Check(d5.Allow, "13 검수 C10: room only in a rank-5 chest (장비2) still allows the one chest");
+        Check(dr.Allow && dr.Count == 1, $"13 roled chest ([블록2]) with room still allows: '{dr.Why}'");
+        At(bf, -1, -3).Free = 6;  // 여분 12/18 = 66% < 70% → blocks
+        var dBelow = AIChestSort.PlaceAllowed(PF(bf, tf));
+        At(bf, -1, -3).Free = 5;  // 여분 13/18 = 72% >= 70% → allows
+        var dAbove = AIChestSort.PlaceAllowed(PF(bf, tf));
+        Check(!dBelow.Allow && dBelow.Fact.SkipKind == ChestSkipKind.UnclassifiedRoom && dBelow.Fact.FillPercent == 66
+              && dAbove.Allow && dAbove.Count == 1,
+            $"13 spare fill threshold 70%: 12/18 (66%) blocks, 13/18 (72%) allows ('{dBelow.Why}')");
+        At(bf, -1, -3).Free = 10; tf.Of(K(-1, -3)).Keep = true;
+        var dkr = AIChestSort.PlaceAllowed(PF(bf, tf));
+        Check(dkr.Allow, "13 검수 B6: a kept spare's room is ignored");
+        tf.Of(K(-1, -3)).Keep = false; At(bf, -1, -3).Free = 0;
 
-        // 14 what it is for
+        // 14 bag independence: WantOf utility stays intact; PlaceAllowed allows even with empty want
         var later = new List<ChestWant> { W("TinSword", 1) }; var bag = new List<ChestWant> { W("CopperOre", 5), W("CopperSword", 1) };
         var w1 = AIChestSort.WantOf(later, bag); var w2 = AIChestSort.WantOf(null, bag); var w3 = AIChestSort.WantOf(null, new List<ChestWant> { W("CopperSword", 1) });
         Check(w1.Count == 1 && w1[0].Item == "TinSword" && w2.Count == 1 && w2[0].Item == "CopperOre" && w3.Count == 0,
             "14 want: the later store steps first (gear too); else the bag without gear (검수 B7)");
         var dn = AIChestSort.PlaceAllowed(PF(Full(Base18()), tf, w3.ToArray()));
-        Check(!dn.Allow && dn.Why.Contains("넣을 것 없음"), $"14 nothing to store → skipped: '{dn.Why}'");
+        Check(dn.Allow && dn.Count == 1, $"14 bag-independent: empty want with no spare < 70% still allows 1 chest: '{dn.Why}'");
 
         // 15 host and test command the same
         var fh = PF(Base18(), t, W("CopperOre", 10)); fh.Host = true; var dh = AIChestSort.PlaceAllowed(fh);
         var ft = PF(Base18(), t, W("CopperOre", 10)); ft.Test = true; var dt = AIChestSort.PlaceAllowed(ft);
         Check(!dh.Allow && dh.Why.StartsWith("호스트 요청 — place") && !dt.Allow && dt.Log.Contains("(test)"), $"15 host / test command: skipped the same; '{dh.Why}'");
 
-        // 16 a base with no roles
+        // 16 a base with no roles (outpost / k=1): 70% threshold across all non-keep chests, independent of bag/stack
         var nr = new List<SortChest> { C("a", 0, 0, ("CopperOre", 3)), C("b", 1, 0, ("Wood", 3)) };
         var dn1 = AIChestSort.PlaceAllowed(PF(nr, null, W("CopperOre", 3)));
-        Check(!dn1.Allow && dn1.Why.Contains("기지 상자"), $"16 no roles, a chest has room → skipped: '{dn1.Why}'");
-        foreach (var c in nr) c.Free = 0; nr[0].Items["CopperOre"] = 9990; nr[1].Items["Wood"] = 9999;
-        var dn2 = AIChestSort.PlaceAllowed(PF(nr, null, W("CopperOre", 3)));
-        Check(!dn2.Allow, "16 no roles: the chest holding the item with room on its stack → skipped");
-        nr[0].Items.Clear(); nr[0].Items["Fiber"] = 9999;
-        var dn3 = AIChestSort.PlaceAllowed(PF(nr, null, W("CopperOre", 3)));
-        Check(dn3.Allow && dn3.Count == 1 && dn3.Group == -1, $"16 no roles, all full → one, no group: '{dn3.Why}'");
+        Check(!dn1.Allow && dn1.Why.Contains("이 기지 상자"), $"16 no roles, chests < 70% → skipped: '{dn1.Why}'");
+        nr[0].Free = 6; nr[1].Free = 0;   // 12/18 = 66% < 70% → skipped
+        var dn2 = AIChestSort.PlaceAllowed(PF(nr, null));
+        nr[0].Free = 5;                   // 13/18 = 72% >= 70% → allowed (even with stack room and empty want)
+        var dn3 = AIChestSort.PlaceAllowed(PF(nr, null));
+        Check(!dn2.Allow && dn2.Fact.FillPercent == 66 && dn3.Allow && dn3.Count == 1 && dn3.Group == -1,
+            $"16 no roles 70% threshold: 12/18 blocks, 13/18 allows independent of bag/stack ('{dn3.Why}')");
         var ne = new List<SortChest> { C("a", 0, 0, ("CopperOre", 3)), C("b", 1, 0) };
         Check(!AIChestSort.PlaceAllowed(PF(ne, null, W("CopperOre", 3))).Allow, "16 no roles, an empty chest → skipped");
 
@@ -409,7 +414,8 @@ public static class ChestSortTests
         Check(board.Begin("main", "Claude", 1, 0) && !board.Begin("main", "Gemini", 2, 1000), "17 one placing per base: the second member cannot begin");
         var fp = PF(Full(Base18()), tf, W("CopperOre", 10)); fp.Placing = board.Others("main", "Gemini", 1000);
         var dp = AIChestSort.PlaceAllowed(fp);
-        Check(!dp.Allow && dp.Empty == 1 && dp.Why.Contains("다른 멤버가 놓는 중 1"), $"17 검수 B8: the other's placing counts as one empty chest → skipped: '{dp.Why}'");
+        Check(!dp.Allow && dp.Empty == 1 && dp.Fact.SkipKind == ChestSkipKind.OtherPlacing && dp.Why.Contains("다른 멤버가 이 기지에 상자 1개를 놓는 중"),
+            $"17 검수 B8: the other's placing blocks placing in the same base → skipped: '{dp.Why}'");
         Check(board.Others("main", "Gemini", AIChestSort.PlacingMs + 1) == 0 && board.Begin("main", "Gemini", 2, AIChestSort.PlacingMs + 1), "17 after 60 s it is free");
         Check(board.Placed("main", "Gemini", AIChestSort.PlacingMs + 2) == 2 && board.Placed("main", "Gemini", AIChestSort.PlacingMs + 3) == -1, "17 the placed chest gets the placing g once");
 

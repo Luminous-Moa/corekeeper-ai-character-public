@@ -708,13 +708,13 @@ public static class CookWorkScene
         Program.Check(cs.Contains("internal static bool CraftScriptGive(AIGoal g) => (g != null && ReferenceEquals(g, Goal) && g.kind == GoalKind.Give && CraftScriptInCharge);")
             && inv.Split(new[] { "AIGiveLimits.Over(AIBrain.CraftScriptGive(_move.goal)" }, StringSplitOptions.None).Length == 3,
             "give limits (2-5 3): the approach 20 s and the receipt 6 s hold for a give step the ① rules run");
-        // the new entries are called only from craft/farm/maintenance script wiring (AIGoals.EndBlocked is shared by craft, farm, and maintenance scripts)
+        // the new entries are called only from craft/farm/maintenance/gather script wiring (AIGoals.EndBlocked is shared by craft, farm, maintenance and gather scripts)
         string[] allCs = Directory.GetFiles(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts"), "*.cs", SearchOption.AllDirectories);
         string allNonCraft = string.Join("\n", allCs.Where(f => !f.EndsWith("AIBrain.CraftScript.cs")).Select(File.ReadAllText));
-        string allNonBlocked = string.Join("\n", allCs.Where(f => !f.EndsWith("AIBrain.CraftScript.cs") && !f.EndsWith("AIBrain.FarmScript.cs") && !f.EndsWith("AIBrain.MaintenanceScript.cs")).Select(File.ReadAllText));
+        string allNonBlocked = string.Join("\n", allCs.Where(f => !f.EndsWith("AIBrain.CraftScript.cs") && !f.EndsWith("AIBrain.FarmScript.cs") && !f.EndsWith("AIBrain.MaintenanceScript.cs") && !f.EndsWith("AIBrain.GatherScript.cs")).Select(File.ReadAllText));
         Program.Check(!allNonBlocked.Contains("AIGoals.EndBlocked(") && !allNonCraft.Contains("AIInventory.ScriptDropRows(") && !allNonCraft.Contains("AIInventoryMenu.ScriptDirectLeaf(") && !allNonCraft.Contains("AIInventoryMenu.ScriptChestErrand(")
             && cs.Contains("AIGoals.EndBlocked(server, player, now, why, d.BlockedKind, againN, again, d.MoveBlocked, d.RelatedItems") && cs.Contains("SCRIPT-BLOCKED step='") && cs.Contains("recheck=none area=craft"),
-            "wiring: AIGoals.EndBlocked is called only from craft/farm script wiring and craft-loaded rows only from ① wiring; the blocked line says recheck=none");
+            "wiring: AIGoals.EndBlocked is called only from craft/farm/maintenance/gather script wiring and craft-loaded rows only from ① wiring; the blocked line says recheck=none");
         Program.Check(goals.Contains("var x = EndIn(StepPath.ExecBlocked, why, BlockedWhy + \": \" + why);") && goals.Contains("EndGoal(server, player, now, x, EndOrder.ClearStopReport,"),
             "blocked end: the step ends not done through EndGoal (the plan's give-first and its report follow in AIPlanner.OnGoalEnded), trigger goal_stalled");
         Program.Check(loop.Replace("\r\n", "\n").Contains("candidates = InventoryChoiceSurface(server, player, o, candidates);\n        if (CraftScriptInCharge) CraftScriptLoad(server, player, o, candidates);\n        ClearDestApproachChestPin();\n        StepScriptLoad(server, player, o, b, candidates);")

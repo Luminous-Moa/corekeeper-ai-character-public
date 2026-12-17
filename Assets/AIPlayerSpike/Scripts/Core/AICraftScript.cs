@@ -96,6 +96,7 @@ public sealed class CraftFacts : StepFacts
     // "" not read) and whether one is known (in view, remembered, or the hand makes it) — the blocked words say it as it is
     public string StationNote = "";
     public bool StationKnown, HandMade;   // HandMade: the hand makes it (no station needed)
+    public bool BagStation;           // the bag had a station that makes it, not placed
     // smelt (2-2); SmeltLeft / SmeltOut are a cook step's too (요리 스크립트 2026-11-14: the output count in view of the pots it may take from and the
     // shortest time left of a dish cooking — the progress of a take / wait, Progressed)
     public bool SmeltOutput;          // something to take now
@@ -198,11 +199,6 @@ public static class DirectStepRules
 
     // sleep / use skip the non-combat meals while they run; look / sort_chest walk far, so they eat on the way
     public static bool SkipsEat(GoalKind kind) => kind == GoalKind.Sleep || kind == GoalKind.Use;
-}
-
-public static class AICraftRules
-{
-    public static bool AutoStationAllowed(bool inHand, bool inWoodenWorkbench) => inHand || inWoodenWorkbench;
 }
 
 public sealed class CraftPick : StepPick
@@ -499,7 +495,7 @@ public sealed class CraftScriptState : StepScriptState
                 // the main reason first: short materials (the station is not what is missing then), else no row to choose
                 string craftFail = LeftOutReason(rows, now, out bool craftAccess, CraftRole.Exact, CraftRole.CheckWalk, CraftRole.StationWalk, CraftRole.TeamStation, CraftRole.PlaceStation, CraftRole.PlanSlotWalk);
                 string craftFailNote = craftFail == "" ? "" : $" — {craftFail}";
-                bool noBagStation = !f.StationKnown && f.StationNote != "" && !f.StationNote.Contains("상위 제작대라 자동 놓기 안 함");
+                bool noBagStation = !f.StationKnown && f.StationNote != "" && !f.BagStation;
                 bool craftMove = !f.MaterialShort && HasLeftOutWalk(rows, now, CraftRole.CheckWalk, CraftRole.StationWalk, CraftRole.TeamStation, CraftRole.PlanSlotWalk);
                 return Block(f.MaterialShort ? CraftShortWords(f) + (noBagStation ? ". 가방에 놓을 제작대도 없었음" : "")
                     : "막힌 때 고를 제작 실행이 없었음(이 품목을 만드는 선택지·제작대로 가기·제작대 놓기 모두 없음)" + (f.StationNote == "" ? "" : ". " + f.StationNote) + (noBagStation ? ", 가방에 놓을 제작대도 없었음" : "") + craftFailNote, f.MaterialShort ? StepWhy.MaterialShort : StepWhy.NothingToDo, moveBlocked: craftMove,
@@ -845,7 +841,7 @@ public struct StepPickMemo
     {
         if (kind == "continue") return default;
         var m = new StepPickMemo { Key = key ?? "", X = x, Y = y, Walk = kind == "dig" };
-        m.HasTile = kind == "dig" || kind == "place" || kind == "placetiles" || kind == "smelt" || kind == "smeltwait" || kind == "craft" || hasEntity;
+        m.HasTile = kind == "dig" || kind == "place" || kind == "placetiles" || kind == "smelt" || kind == "smeltwait" || kind == "craft" || kind == "root" || hasEntity;
         if (errand) { m.X = errandX; m.Y = errandY; m.HasTile = true; m.Walk = true; }
         return m;
     }

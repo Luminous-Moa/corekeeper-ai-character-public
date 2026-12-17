@@ -527,15 +527,15 @@ namespace ErrandScene
             string inv = BagTidyTests.Src("AIInventory.cs"), brief = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
             C(inv.Contains("foreach (var b in AIBase.WorldBases()) inv.ChestIds.Add(new StockChestIdRow { Id = AIBasePick.Of(b.id, b.x, b.y), Kind = StockChestIdKind.Base, Main = b.main, X = b.x, Y = b.y, Dist = ")
             && System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBase.Facts.cs")).Contains("Id = AIBasePick.Of(b.id, b.x, b.y),"), "BP-P5 inventory_actions.chest_ids carries every world base as a pick (base:main, base:tile:x,y)");
-            C(brief.Contains("base:main(본 기지)·base:tile:x,y(그 칸의 전초기지)") && brief.Contains("다른 기지로 넘기지 않고 막힘으로 끝나며") && brief.Contains("기지 where면 그 기지의 상자만 쓴다(본 기지 보관은 상자 정리 중이면 용도 상자)") && brief.Contains("{\"do\":\"store\",\"where\":\"base:main\"}") && brief.Contains("상자를 마련하지 않는다"),
+            C(brief.Contains("base:main·base:tile:x,y") && brief.Contains("기지 where는 그 기지 상자만 쓰고 부족 시 막힘") && brief.Contains("{\"do\":\"store\",\"where\":\"base:main\"}") && brief.Contains("기지 where는 그 기지 내 한정, 상자 미마련"),
                 "BP-P5 brief.md: the base where forms, no other base, no chest prepared, the example");
             // 검수 중요 2: base is the main base in the code (ChestWhere's base context, StoreBase, the home walk) — the brief no longer says
             // 'base … 지금 선 기지부터'; the omitted where is the one that starts at the base I stand in
-            C(!brief.Contains("base로 주면 지금 선 기지부터") && brief.Contains("base는 본 기지를 뜻한다") && brief.Contains("where를 빼면 프로그램이 상자를 고른다(보관은 상자 정리 중이면 지금 선 기지의 상자부터, 거기 넣을 곳이 없으면 본 기지; 기지 밖 상자는 쓰지 않는다)")
-                && brief.Contains("(본 기지 보관은 상자 정리 중이면 용도 상자)"),
+            C(!brief.Contains("base로 주면 지금 선 기지부터") && brief.Contains("base는 본 기지이며") && brief.Contains("where 생략은 보관(상자 정리 ON) 시 현재 기지→본 기지·기지 밖 미사용")
+                && brief.Contains("본 기지 넣기·정리는 코드가 용도 상자로 보낸다"),
                 "BP-P5 brief.md: base is the main base, the omitted where starts at the base I stand in (sorting on), the role note on the main base");
             // base 통일 (사용자 결정 "기지라고만 하면 코어쪽 우선"): base's main-base chests wherever I stand, and how it differs from base:main
-            C(brief.Contains("base는 본 기지를 뜻한다(지금 선 곳과 상관없이 본 기지 상자, 상자 정리 중이면 용도 상자; base:main과 달리 넣을 곳이 없으면 상자를 꺼내 놓거나 만들 수 있다)"),
+            C(brief.Contains("base는 본 기지이며 자리 없으면 상자 배치·제작 가능") && brief.Contains("기지 where는 그 기지 내 한정, 상자 미마련"),
                 "BU-P brief.md: base is the main base wherever I stand (its role chests when sorting), unlike base:main a chest may be prepared");
         }
         static string AICraftScriptRules_StoreWhy() => CraftScriptState.StoreNoChestWhy(AIBasePick.StoreWhy(false, -52, 23));

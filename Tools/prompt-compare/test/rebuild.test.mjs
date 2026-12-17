@@ -473,10 +473,15 @@ test('form old uses events_facts_old while form new uses events_facts, producing
     chat: [{ id: 1, from: 'ChatGPT', from_real: true, host: false, is_me: false, to_me: false, text: '구리 캘게' }],
   };
   const t = await loadTree(path.join(run, 'tree-new'), F.kg);
-  const rOld = await rebuildScene(t, run, id, sc, 'old');
-  const rNew = await rebuildScene(t, run, id, sc, 'new');
-  assert.ok(Array.isArray(rOld.chunks) && !rOld.chunks.includes('b.r.mates'), `old should drop b.r.mates: ${JSON.stringify(rOld.chunks)}`);
-  assert.ok(Array.isArray(rNew.chunks) && rNew.chunks.includes('b.r.mates'), `new should keep b.r.mates: ${JSON.stringify(rNew.chunks)}`);
+  const seenEf = [];
+  const spyT = { ...t, asm: { assemble: (o, si) => { seenEf.push(si.eventsFacts); return t.asm.assemble(o, si); } } };
+  const rOld = await rebuildScene(spyT, run, id, sc, 'old');
+  const rNew = await rebuildScene(spyT, run, id, sc, 'new');
+  assert.ok(rOld.brief.includes('- 동료 AI의 말은') && Array.isArray(rOld.chunks) && !rOld.chunks.includes('b.r.mates'), `old should keep b.r.mates fixed in brief: ${JSON.stringify(rOld.chunks)}`);
+  assert.ok(rNew.brief.includes('- 동료 AI의 말은') && Array.isArray(rNew.chunks) && !rNew.chunks.includes('b.r.mates'), `new should keep b.r.mates fixed in brief: ${JSON.stringify(rNew.chunks)}`);
+  const { dropRules } = await import('../../ai-bridge/select-brief.mjs');
+  assert.ok(dropRules(sc.body.report_old, { eventsFacts: seenEf[0] }).has('b.r.mates'), 'old events_facts_old drops b.r.mates in dropRules');
+  assert.ok(!dropRules(sc.body.report, { eventsFacts: seenEf[1] }).has('b.r.mates'), 'new events_facts keeps b.r.mates in dropRules');
   assert.match(rOld.turn, /"name":"Luminous"/);
   assert.doesNotMatch(rNew.turn, /"name":"Luminous"/);
 });

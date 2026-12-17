@@ -27,7 +27,6 @@ public static partial class AIBrain
         public int ChestX, ChestY;
         public bool IsDesignated;
         public bool IsFarmWait;
-        public string ToolTargetId = "";
         // Start-time attempt attribution flags (written only when StartSkill actually runs).
         public FarmFetchLedger? FetchLedger;
         public bool IsRootCut;
@@ -542,9 +541,6 @@ public static partial class AIBrain
                 }
             }
 
-            // Annotate existing tool-preparation rows (craft / place station / remembered station walk / gather material).
-            AnnotateExistingPrepRows(candidates, box, mode);
-
             // 1. Designated tile out-of-view walk (where == tile:x,y).
             if (AIFarm.TryTileWalkTarget(server, player, o.pos, request, out int2 tileTarget, out bool tileFill))
             {
@@ -561,48 +557,59 @@ public static partial class AIBrain
                 }
             }
 
-            // 2. Roots (auto vs designated range).
-            if (string.IsNullOrEmpty(mode))
+            // 2. Roots (plot-covered roots plus in-view stand/path obstacle roots, preferring immediately reachable outer roots).
             {
-                var toCut = AIFarmRoots.ToCut(snap);
-                if (toCut.Count > 0)
+                var allRoots = new HashSet<int2>();
+                string rootNoHand = null;
+                FarmRole rootRole = FarmRole.None;
+                if (string.IsNullOrEmpty(mode))
                 {
-                    var rootCands = new List<AICandidate>();
-                    AIFarmRoots.ScriptCandidatesFor(server, player, o, curKey, snap.roots, snap.rootNoHand, rootCands);
-                    for (int i = 0; i < rootCands.Count; i++)
+                    rootRole = FarmRole.RootAuto;
+                    if (snap != null)
                     {
-                        var rc = rootCands[i];
-                        AddCand(rc, new FarmRowMeta
-                        {
-                            Role = FarmRole.RootAuto,
-                            TileX = rc.tile.x,
-                            TileY = rc.tile.y,
-                            IsRootCut = true,
-                        });
+                        foreach (var rt in snap.roots) allRoots.Add(rt);
+                        if (allRoots.Count > 0) rootNoHand = snap.rootNoHand;
                     }
                 }
-            }
-            else if (designated && (mode == "hoe" || mode == "plant" || mode == "water"))
-            {
-                var covered = AIFarm.RangeRootsForScript(server, player, o.pos, mode, request.Item, request.Where, snap, out string noHand);
-                var rootCut = new List<int2>();
-                var rootLeft = new List<(int2 t, string why)>();
-                AIFarmRoots.Sort(covered, noHand, rootCut, rootLeft);
-                if (rootCut.Count > 0)
+                else if (mode == "harvest")
                 {
-                    var rootCands = new List<AICandidate>();
-                    AIFarmRoots.ScriptCandidatesFor(server, player, o, curKey, covered, noHand, rootCands);
-                    for (int i = 0; i < rootCands.Count; i++)
+                    rootRole = FarmRole.RootHarvest;
+                }
+                else if (mode == "hoe" || mode == "plant" || mode == "water")
+                {
+                    rootRole = mode == "hoe" ? FarmRole.RootHoe : FarmRole.RootWaterOrPlant;
+                    if (designated)
                     {
-                        var rc = rootCands[i];
-                        AddCand(rc, new FarmRowMeta
+                        var covered = AIFarm.RangeRootsForScript(server, player, o.pos, mode, request.Item, request.Where, snap, out string rNoHand);
+                        foreach (var rt in covered) allRoots.Add(rt);
+                        if (allRoots.Count > 0) rootNoHand = rNoHand;
+                    }
+                }
+                if (rootRole != FarmRole.None)
+                {
+                    AIFarm.CollectObstacleRoots(server, player, o.pos, mode, request.Item, request.Where, Goal.where, snap, allRoots, out string obsNoHand);
+                    if (rootNoHand == null && allRoots.Count > 0) rootNoHand = obsNoHand ?? AIFarmRoots.NoHand(server, player);
+                    if (allRoots.Count > 0)
+                    {
+                        var rTr = new AITileReader(server);
+                        HashSet<int2> rBlocked;
+                        try { rBlocked = AIObjects.BlockedInView(server, player, out _); } catch { rBlocked = new HashSet<int2>(); }
+                        var rShut = AIEdge.ShutDoorsNear(server, AIBody.TileOf(o.pos), 30);
+                        Func<int2, bool> preferOuter = rt => RootSkill.TryStandFor(rTr, rBlocked, rShut, o.pos, rt, out var st) && (b.Reachable(st) || b.DoorReachable(rt));
+                        var rootCands = new List<AICandidate>();
+                        AIFarmRoots.ScriptCandidatesFor(server, player, o, curKey, allRoots, rootNoHand, rootCands, preferOuter);
+                        for (int i = 0; i < rootCands.Count; i++)
                         {
-                            Role = mode == "hoe" ? FarmRole.RootHoe : FarmRole.RootWaterOrPlant,
-                            TileX = rc.tile.x,
-                            TileY = rc.tile.y,
-                            IsDesignated = true,
-                            IsRootCut = true,
-                        });
+                            var rc = rootCands[i];
+                            AddCand(rc, new FarmRowMeta
+                            {
+                                Role = rootRole,
+                                TileX = rc.tile.x,
+                                TileY = rc.tile.y,
+                                IsDesignated = designated,
+                                IsRootCut = true,
+                            });
+                        }
                     }
                 }
             }
@@ -976,28 +983,6 @@ public static partial class AIBrain
                 }
             }
 
-            // Restore missing tool-material Take/walk candidates stripped by InventoryChoiceSurface.
-            // Runs after SeedFetch and GroundFixTake so shared out-of-view chest walk keys (dig:x,y)
-            // are claimed by higher-priority seed/ground-fix fetches first.
-            var toolOffers = new List<FarmFetchOffer>();
-            AIFarmFetch.ToolMaterialCandidates(server, player, o, curKey, toolOffers, out bool tRun, out bool tBud);
-            if (tRun) box.AnyWalking = true;
-            if (tBud) box.BudgetExhausted = true;
-            for (int i = 0; i < toolOffers.Count; i++)
-            {
-                var off = toolOffers[i];
-                AddCand(off.Candidate, new FarmRowMeta
-                {
-                    Role = FarmRole.NeedToolTake,
-                    SeedId = off.ItemName,
-                    ItemId = off.ItemId,
-                    ChestX = off.ChestX,
-                    ChestY = off.ChestY,
-                    ToolTargetId = off.ToolTargetId,
-                    FetchLedger = FarmFetchLedger.Tool,
-                });
-            }
-
             // 10. UncheckedPlotWalk and the build's idle plots in view (Load notes no plot checked: NotePlotsChecked runs when a row starts and when a farm skill ends).
             if (mode != "fill" && mode != "hoe")
             {
@@ -1137,55 +1122,6 @@ public static partial class AIBrain
         else work.UnionWith(AIFarm.EligibleForScript(server, player, me, request, snap, out _));
         work.UnionWith(snap.roots);
         return work;
-    }
-
-    private static void AnnotateExistingPrepRows(List<AICandidate> candidates, FarmBuildBox box, string mode)
-    {
-        if (candidates == null) return;
-        bool PrepCountsForMode(string tid)
-        {
-            if (mode == "hoe") return (string.IsNullOrEmpty(tid) || tid == "WoodHoe") && !box.HasHoe;
-            if (mode == "water" || mode == "fill") return (string.IsNullOrEmpty(tid) || tid == "WaterCan") && !box.HasCan;
-            if (string.IsNullOrEmpty(mode))
-                return (tid == "WoodHoe" && !box.HasHoe) || (tid == "WaterCan" && !box.HasCan) || (string.IsNullOrEmpty(tid) && (!box.HasHoe || !box.HasCan));
-            return false;
-        }
-        for (int i = 0; i < candidates.Count; i++)
-        {
-            var c = candidates[i];
-            if (c == null || string.IsNullOrEmpty(c.key) || box.MetaByKey.ContainsKey(c.key)) continue;
-            if (c.kind == "craft" || (c.kind == "place" && c.progress))
-            {
-                string tid = ToolTargetForItem(c.itemId);
-                box.MetaByKey[c.key] = new FarmRowMeta { Role = FarmRole.NeedToolCraft, ToolTargetId = tid, ItemId = c.itemId };
-                if (PrepCountsForMode(tid)) { box.SuppliedActionCount++; box.SuppliedFarmKeys.Add(c.key); }
-            }
-            else if (c.kind == "dig" && c.walkTarget == WalkTargetKind.CraftStation)
-            {
-                box.MetaByKey[c.key] = new FarmRowMeta { Role = FarmRole.NeedToolStationWalk, TileX = c.tile.x, TileY = c.tile.y };
-                if (PrepCountsForMode("")) { box.SuppliedActionCount++; box.SuppliedFarmKeys.Add(c.key); }
-            }
-            else if (c.progress && (c.kind == "mine" || c.kind == "pickup" || c.kind == "gather_group" || c.kind == "root" || (c.kind == "break" && c.itemId != ObjectID.None)))
-            {
-                string tid = ToolTargetForMaterial(c.itemId);
-                box.MetaByKey[c.key] = new FarmRowMeta { Role = FarmRole.NeedToolGather, ToolTargetId = tid, ItemId = c.itemId, TileX = c.tile.x, TileY = c.tile.y };
-                if (PrepCountsForMode(tid)) { box.SuppliedActionCount++; box.SuppliedFarmKeys.Add(c.key); }
-            }
-        }
-    }
-
-    private static string ToolTargetForItem(ObjectID id)
-    {
-        if (id == ObjectID.WoodHoe) return "WoodHoe";
-        if (id == ObjectID.WaterCan) return "WaterCan";
-        return "";
-    }
-
-    private static string ToolTargetForMaterial(ObjectID id)
-    {
-        if (id != ObjectID.None && S._prepForNow.TryGetValue(id, out var forTool))
-            return ToolTargetForItem(forTool);
-        return "";
     }
 
     // Sliced route/edge/explosive inspection for newly added late dig candidates ONLY.
@@ -1460,6 +1396,23 @@ public static partial class AIBrain
         AIPlayerSpikeMod.Log($"DECISION #{_reqId} SCRIPT rule={d.Rule} pick=[none] why='{d.Why}' area=farm");
     }
 
+    // A farm block for a missing hoe or water can: its words and related items name the tool to make now (and a broken one carried),
+    // one read a tool. Explicit modes: the empty verdict's nocan / tool (hoe for hoe, a can for water / fill); auto mode: the stall
+    // block when the field still has that tool's work (a plot worth digging; a dry crop, bare ground or seeds to plant).
+    private static void FarmMissingToolFacts(World server, Entity player, FarmScriptFacts f, FarmBuildBox box, AIFarm.Snap snap, string mode)
+    {
+        bool hoe, can; bool auto = mode == "";
+        if (f.EmptyCode == "nocan") { hoe = false; can = !box.HasCan; }
+        else if (f.EmptyCode == "tool") { hoe = !box.HasHoe && mode == "hoe"; can = !box.HasCan && mode == "water"; }
+        else if (auto && !string.IsNullOrEmpty(f.StallWhy)) { hoe = !box.HasHoe && snap.Want > 0; can = !box.HasCan && (snap.dry.Count > 0 || snap.bare.Count > 0 || snap.SeedsAvail); }
+        else return;
+        string words = "";
+        if (hoe) { words += " — " + AIToolFacts.Missing(server, player, ToolKind.Hoe, out var rh, head: auto); f.NeedToolItems.AddRange(rh); }
+        if (can) { words += " — " + AIToolFacts.Missing(server, player, ToolKind.WaterCan, out var rc, head: auto); f.NeedToolItems.AddRange(rc); }
+        if (words == "") return;
+        if (auto) f.StallWhy += words; else f.EmptyWhy += words;
+    }
+
     private static void FarmScriptPick(World server, Entity player, float now, Preparation prepared, AIObservation o, List<AICandidate> cands)
     {
         var run = FsRun;
@@ -1497,7 +1450,6 @@ public static partial class AIBrain
                     ChestY = meta != null ? meta.ChestY : 0,
                     IsDesignated = meta != null && meta.IsDesignated,
                     IsFarmWait = meta != null && meta.IsFarmWait,
-                    ToolTargetId = meta != null ? meta.ToolTargetId : "",
                 };
                 if (box != null && box.SuppliedFarmKeys.Contains(r.Key)) survivingFarmRows++;
                 if (c.kind != "eat" && c.kind != "continue" && c.kind != "wait" && c.kind != "retreat" && c.kind != "away")
@@ -1578,6 +1530,7 @@ public static partial class AIBrain
             ApproachRole = hasApproach ? box.ApproachRole : FarmRole.None,
             ApproachTargetLabel = hasApproach ? (box.ApproachProbe.TargetLabel ?? "") : "",
             ApproachBlockedWhy = approachBlockedWhy,
+            CanItem = snap != null && snap.can != ObjectID.None ? snap.can.ToString() : "",
         };
         if (rows.Exists(r => r.Role == FarmRole.Fill)) f.WaterTileCount = 1;
 
@@ -1626,6 +1579,7 @@ public static partial class AIBrain
             {
                 f.StallWhy = AIFarm.StallNote(server, player);
             }
+            FarmMissingToolFacts(server, player, f, box, snap, mode);
         }
 
         // Single decision point in Core/AIFarmScript.cs!

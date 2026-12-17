@@ -44,7 +44,7 @@ public static class BaseWallHandTests
     static void AskTail()
     {
         string tail = GatherScriptState.AskTailOf();
-        Program.Check(tail.Contains("곡괭이 교체·회복") && !tail.Contains("기지 벽"),
+        Program.Check(tail.Contains("캐는 도구 교체·회복") && !tail.Contains("기지 벽"),
             $"BWH-tail: AskTailOf has no base-wall clause ({tail})");
     }
 }

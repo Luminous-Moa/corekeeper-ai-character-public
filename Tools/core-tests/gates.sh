@@ -46,6 +46,7 @@ gate life-craft-tests 'LIFE CRAFT CHECKS OK' powershell.exe -NoProfile -Executio
 gate action-input 'PASS [0-9]+ actual production input/capability checks' node "$ROOT/Tools/action-input-tests/run.mjs"   # gates-out (2026-11-30): production AIHandCapabilities: range, hand tools and mining by target
 gate path-preparation 'ALL SCHEDULER CHECKS OK' dotnet run -c Release --project "$ROOT/Tools/path-preparation-tests"   # gates-out: the production AIBrain.Preparation.cs scheduler across frames and the AIFrameProf sections
 gate life-cook 'Life cooking production adapter: [0-9]+ passed, 0 failed' dotnet run -c Release --project "$ROOT/Tools/life-cook-tests"   # gates-out: the whole production AICook.cs (LifeEntries, ExactCandidate, Stale, CookSkill) on Tools/life-cook-tests/Boundary.cs
+gate life-smelt 'ALL [0-9]+ CHECKS OK' dotnet run -c Release --project "$ROOT/Tools/life-smelt-tests"
 gate gather 'PASS [0-9]+ production gathering sequence checks' dotnet run -c Release --project "$ROOT/Tools/gather-tests"   # gates-out: the whole production AIGathering.cs (immutable selection, approach / action / recovery, ceilings, RootFastGroup) on Tools/gather-tests/Stubs.cs (native/ is not here)
 gate info 'INFO CHECKS OK' dotnet run -c Release --project "$ROOT/Tools/info-tests"   # gates-out: the 2026-11-07 "no arbitrary limits" checks on the Core AIChatLog / ExpReport / AIFightLog
 gate report-capture 'REPORT CAPTURE CHECKS OK' dotnet run -c Release --project "$ROOT/Tools/report-capture-tests"   # offline execution checks for AISmelt.Facts, AICook.Facts, and AIReportWorld.Facts against the Unity-free Core
@@ -89,6 +90,7 @@ gate llm-api 'LLM API: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/ll
 gate llm-cli 'LLM CLI: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/llm-cli.test.mjs"
 gate llm-table 'LLM TABLE: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/llm-table.test.mjs"
 gate llm-index 'LLM INDEX: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/llm-index.test.mjs"
+gate release-pack 'RELEASE PACK: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/release/test/pack.test.mjs"
 gate setup-main 'SETUP: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge-setup/test/setup.test.mjs"
 gate setup-config 'SETUP CONFIG: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge-setup/test/config.test.mjs"
 gate setup-init 'SETUP INIT: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge-setup/test/init.test.mjs"
@@ -111,6 +113,7 @@ gate prompt-select-review 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/select-re
 gate prompt-select-stock 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/select-basestock.test.mjs"   # 보고 사실 층 상자 재료: the condition search reads the chests from body.stock (the know scope), never the report's text
 gate stock-bridge 'STOCK CHECKS OK' node "$ROOT/Tools/ai-bridge/test/stock.test.mjs"   # 보고 사실 층 상자 재료 S9: stock.mjs — the judge table shared with core-tests STK-4, body.stock as sent, no stock → 조회하지 않음
 gate sidefacts 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/sidefacts.test.mjs"   # 프롬프트 구조 단계 2 S2c0: the side-value rule (sidefacts.mjs readSide: version, missing → unknown + warning), readStock on it = as before
+if [ -f "$KG_DATA/current.txt" ]; then gate item-names 'ITEM NAMES CHECKS OK' node "$ROOT/Tools/ai-bridge/test/item-names.test.mjs"; else line item-names "SKIPPED (no KG data at $KG_DATA)"; fi
 if [ -f "$KG_DATA/current.txt" ]; then gate assemble 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/assemble.test.mjs"; else line assemble "SKIPPED (no KG data at $KG_DATA)"; fi   # 프롬프트 구조 단계 2 S2c0: the one assembly (assemble.mjs) = plan.mjs's before it, byte for byte; a throwing selection's fallback; rebuild.mjs goes through it
 if [ -f "$KG_DATA/current.txt" ]; then gate goalfacts 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/goalfacts.test.mjs"; else line goalfacts "SKIPPED (no KG data at $KG_DATA)"; fi   # 프롬프트 구조 단계 2 S2c: body.goal_facts (goalfacts.mjs: version, missing → unknown + warning); the fact lines' seeds from the values
 if [ -f "$KG_DATA/current.txt" ]; then gate gearfacts 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/gearfacts.test.mjs"; else line gearfacts "SKIPPED (no KG data at $KG_DATA)"; fi   # body.gear_facts (gearfacts.mjs v1, R2/R7/R13/R14/R21/R24, b.do.maintain + hints)

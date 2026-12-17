@@ -52,7 +52,7 @@ ok(S.ok && S.notes.length === 0, `the brief splits as its table says (${S.why ||
 ok(ov && ov.kind === 'field' && ov.follows.includes('timeline:smelt_overlap') && ov.text.startsWith('- timeline(smelt_overlap):') && df && df.kind === 'field' && df.follows.includes('state.world.smelt_deferred') && df.text.startsWith('- state.world.smelt_deferred(있을 때):'),
   'the two field lines are carried only when the report has the field');
 const wake = S.chunks.find((c) => c.id === 'b.f.wake'), rplan = S.chunks.find((c) => c.id === 'b.r.plan');
-ok(wake.text.includes('smelt_overlap 같은 시설에 여러 계획의 넣기가 겹쳐') && rplan.text.includes('그 어림(timeline smelt_overlap)이 오면'), 'the trigger list and the plan rule name it');
+ok(wake.text.includes('smelt_overlap 같은 시설 겹침으로') && rplan.text.includes('smelt_overlap 시 사잇단계'), 'the trigger list and the plan rule name it');
 ok(!S.always.includes('- timeline(smelt_overlap):') && !S.always.includes('- state.world.smelt_deferred(있을 때):'), 'the fixed part (the prompt cache) does not carry the two field lines');
 
 console.log(fails ? `${fails}/${checks} FAILED` : `ALL ${checks} CHECKS OK`);

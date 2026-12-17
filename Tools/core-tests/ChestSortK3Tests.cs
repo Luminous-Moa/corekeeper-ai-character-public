@@ -44,9 +44,20 @@ public static class ChestSortK3Tests
         var asked = new List<string>();
         var d20 = AIChestSortPlan.Mark(p20, KindOf, Judge(true, asked));
         Check(d20 != null && d20.Checked && !d20.Allow && d20.BaseId == "base" && asked.Count == 1 && asked[0] == "craft:1", $"20 judged once, at the craft, with its one later place ({string.Join(",", asked)})");
-        Check(p20[0].ChestSkip == null && p20[1].ChestSkip != null && AIChestSort.FormatPlace(p20[1].ChestSkip).StartsWith("craft InventoryChest 건너뜀 — 기지에 빈 상자 1개", StringComparison.Ordinal)
+        Check(p20[0].ChestSkip == null && p20[1].ChestSkip != null && AIChestSort.FormatPlace(p20[1].ChestSkip).StartsWith("craft InventoryChest 건너뜀 — 이 기지 상자 ", StringComparison.Ordinal)
               && AIChestSort.FormatPlace(p20[1].ChestSkip).Contains("재료를 쓰지 않음") && p20[2].ChestSkip != null && p20[2].ChestSkip.IsSilent,
-            $"20 the take as it is, the craft marked with the skip note, the place passed over silently ({Marks(p20)}): '{AIChestSort.FormatPlace(p20[1].ChestSkip)}'");
+            $"20 the take Wood as it is, the craft marked with the skip note, the place passed over silently ({Marks(p20)}): '{AIChestSort.FormatPlace(p20[1].ChestSkip)}'");
+        // Paired take of the same chest item before a skipped place is also skipped silently, unless a later unskipped step uses it.
+        var pTakeSkip = new List<PlanStep> { S("take", "InventoryChest", 1, "base"), S("place", "InventoryChest", 1, "base") };
+        AIChestSortPlan.Mark(pTakeSkip, KindOf, Judge(true));
+        var pTakeKeep = new List<PlanStep> { S("take", "InventoryChest", 1, "base"), S("place", "InventoryChest", 1, "base"), S("give", "InventoryChest", 1) };
+        AIChestSortPlan.Mark(pTakeKeep, KindOf, Judge(true));
+        var pTakeGo = new List<PlanStep> { S("take", "InventoryChest", 1, "base"), S("place", "InventoryChest", 1, "base") };
+        AIChestSortPlan.Mark(pTakeGo, KindOf, Judge(false));
+        var pTakeMid = new List<PlanStep> { S("place", "InventoryChest", 1, "base"), S("take", "InventoryChest", 1, "base"), S("place", "InventoryChest", 1, "base") };
+        AIChestSortPlan.Mark(pTakeMid, KindOf, Judge(true));
+        Check(Marks(pTakeSkip) == "skip SKIP" && Marks(pTakeKeep) == "- SKIP -" && Marks(pTakeGo) == "- -" && Marks(pTakeMid) == "SKIP skip skip",
+            $"20 paired chest take skip: skipped place skips unused preceding take ({Marks(pTakeSkip)}), keeps take used later ({Marks(pTakeKeep)}), keeps take when allowed ({Marks(pTakeGo)}), skips take after step-0 chest ({Marks(pTakeMid)})");
         Check(AIChestSortPlan.OutOfWalk(p20[1], true) && AIChestSortPlan.OutOfWalk(p20[2], true) && !AIChestSortPlan.OutOfWalk(p20[0], true) && !AIChestSortPlan.OutOfWalk(p20[1], false),
             "20 재검수 B'10: the marked craft / place are out of the P1 · P2 walk (its wood is not spent, P2 puts in no preparation for it); off: walked");
         Check(p20[1].Count == 2 && p20[1].Text == "craft InventoryChest 2", "20 a mark is not in the step's text (the plan line the LLM reads is the same)");
@@ -63,7 +74,7 @@ public static class ChestSortK3Tests
         var d21c = AIChestSortPlan.Mark(p21c, KindOf, Judge(false));
         Check(d21c.Allow && p21c[0].Count == 1 && p21c[0].ChestSkip == null && p21c[1].ChestSkip == null && p21c[1].Count == 1 && p21c[2].ChestSkip != null && p21c[2].ChestSkip.IsSilent && p21c[3].ChestSkip != null && p21c[3].ChestSkip.IsSilent,
             $"18 · 21 allowed after a craft: craft 1, the first later place 1, the other place and the second craft passed over ({Marks(p21c)})");
-        Check(d21c.Why.StartsWith("InventoryChest 1개 만듦 — 빈 상자 없고 기지 상자가 모두 가득", StringComparison.Ordinal), $"18 the allowed words: '{d21c.Why}'");
+        Check(d21c.Why.StartsWith("InventoryChest 1개 만듦 — 여유 있는 분류 없는 상자 없음(기준 70%)", StringComparison.Ordinal), $"18 the allowed words: '{d21c.Why}'");
 
         // ---- 8-1 22 (검수 A3 · 재검수 새5): step 1 a chest craft — the goal that ran ends in ReceiveFailed's order, then the start helper
         Check(PlannerStartScene.DeferFirst(true) == "end-cancelled cancel stop-True next-tick ended=True"
@@ -109,7 +120,7 @@ public static class ChestSortK3Tests
         // ---- 검수 C7: the repeat count at one base within 30 minutes
         var rep = new ChestSkipRepeat();
         int r1 = rep.Note("base", 0), r2 = rep.Note("base", 60000), r3 = rep.Note("out", 60000), r4 = rep.Note("base", AIChestSortPlan.RepeatMs + 1000);
-        var skipBase = new ChestSkipNote(ChestPlaceEventKind.Skipped, isCraft: true, item: "InventoryChest", skipKind: ChestSkipKind.HasEmpty, emptyTotal: 8, emptyCoords: new[] { "0,1" });
+        var skipBase = new ChestSkipNote(ChestPlaceEventKind.Skipped, isCraft: true, item: "InventoryChest", skipKind: ChestSkipKind.HasEmpty, emptyTotal: 8, emptyCoords: new[] { (0, 1) });
         string w4 = AIChestSort.FormatPlace(skipBase.WithRepeat(4));
         string w1 = AIChestSort.FormatPlace(skipBase.WithRepeat(1));
         Check(r1 == 1 && r2 == 2 && r3 == 1 && r4 == 2 && w4.StartsWith("craft InventoryChest 건너뜀(이 기지에서 30분 안 4번째) — 기지에 빈 상자 8개", StringComparison.Ordinal)
@@ -142,7 +153,7 @@ public static class ChestSortK3Tests
         board.Begin("base", "A", da.Group, 0);
         for (long t = 2000; t <= 60000; t += 2000) board.Begin("base", "A", da.Group, t);   // A's 2 s rechecks while it walks
         var fb = Facts(false, false, 1); fb.Placing = board.Others("base", "B", 61000); var db = AIChestSort.PlaceAllowed(fb);
-        Check(da.Allow && !db.Allow && db.Why.Contains("다른 멤버가 놓는 중 1"), $"A2 A's held go renews its mark every 2 s: B at 61 s is skipped ('{db.Why}')");
+        Check(da.Allow && !db.Allow && db.Why.Contains("다른 멤버가 이 기지에 상자 1개를 놓는 중"), $"A2 A's held go renews its mark every 2 s: B at 61 s is skipped ('{db.Why}')");
         var board2 = new ChestPlacingBoard();
         board2.Begin("base", "A", da.Group, 0);
         bool bBegan = board2.Begin("base", "B", -1, 61000);   // A's mark ran out (it did not renew); B's go took the base
@@ -153,8 +164,7 @@ public static class ChestSortK3Tests
               && lost.Why == "place InventoryChest 건너뜀 — 다른 멤버가 이 기지에 상자를 놓는 중. 가방의 InventoryChest는 그대로 둠",
             $"A2 the renew finds B's mark → the held go becomes a skip (count 0): '{lost.Why}'");
 
-        // D-K5b on the new base: what this plan took out stays in the bag — the chest check's 'what it would be for' leaves it out as T1 does,
-        // so a [g] chest is not judged full for things that will not go in (the same PlanTaken over the same ended steps)
+        // D-K5b: T1 PlanTaken still keeps taken Wood out of TidyPlan; chest placement check itself is bag-independent (allows when full regardless of bag).
         var ended = new List<PlanStep> { S("take", "Wood", 30, "chest:-2,0"), S("craft", "WoodTable", 1) };
         var taken = AIShareRules.PlanTaken(ended); var none = new List<PlanStep>();
         var protectedRow = new TidyBagNeeds(none, null, taken).Row("Wood", ShareKind.Block, 30, 0, out _);
@@ -165,11 +175,9 @@ public static class ChestSortK3Tests
         ChestPlaceDecision Want(List<TidyPut> puts) => AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, TableLive = true, BaseId = "base", Count = 1, Chests = fullWood,
             Want = AIChestSort.WantOf(null, puts.ConvertAll(p => new ChestWant { Item = p.Item, N = p.Put, Group = ChestGroup.Block, Stack = 9999 })) });
         var dKeep = Want(withKeep); var dNo = Want(noKeep);
-        string share = Src("AIShare.ChestSort.cs");
-        Check(withKeep.Count == 0 && noKeep.Count == 1 && !dKeep.Allow && dKeep.Why.Contains("넣을 것 없음") && dNo.Allow
-              && share.Contains("if (live) f.Want = WantNow(server, player, laterSteps, ofPlan ? PlanTakenNow() : null);")
+        Check(withKeep.Count == 0 && noKeep.Count == 1 && dKeep.Allow && dNo.Allow
               && Src("AIPlanner.ChestSort.cs").Contains("AIShare.ChestCraftCheck(server, player, st, places, rest, true) : AIShare.ChestPlaceStepCheck(server, player, st, rest, true)"),
-            "D-K5b: the 30 Wood this plan took stay in the bag — not a want (nothing to store: skipped), without the keep a full [블록] chest would let a chest be placed; the same PlanTaken over Done + Current; a plan just received: none");
+            "D-K5b: PlanTaken still protects taken Wood from TidyPlan; chest place check is bag-independent and allows when all unclassified chests are full");
 
         // B3: a shape of chests allowed → one tile; the goal ends once one is down
         var pass = AIChestSort.PlaceAllowed(fp);
@@ -265,11 +273,14 @@ public static class ChestSortK3Tests
         board.Begin("base", "Claude", dOffer.Group, 2000);
         var fOther = Facts(false, false, 1); fOther.Placing = board.Others("base", "Gemini", 3000);
         var dOther = AIChestSort.PlaceAllowed(fOther);
-        Check(dOffer.Allow && freeAfterOffer && !dOther.Allow && dOther.Empty == 1 && dOther.Why.Contains("다른 멤버가 놓는 중 1"),
-            $"3-7 2 · 검수 B8: an offered line (a check) leaves another member's place free; the taken one (Begin) counts as one empty chest for it: '{dOther.Why}'");
-        Check(Src("AIPlayerSpikeMod.cs").Contains("AIShare.Clear();   // 공용생활 (design.md 1-4): leaving the world clears the shared claims and the board\n        AIShare.ChestSortClear();")
+        Check(dOffer.Allow && freeAfterOffer && !dOther.Allow && dOther.Empty == 1 && dOther.Why.Contains("다른 멤버가 이 기지에 상자 1개를 놓는 중"),
+            $"3-7 2 · 검수 B8: an offered line (a check) leaves another member's place free; the taken one (Begin) blocks another member in the same base: '{dOther.Why}'");
+        string modAll = Body(Src("AIPlayerSpikeMod.cs"), "internal static void DisposeAll(");
+        Check(modAll.Contains("AIShare.Clear();") && modAll.Contains("AIShare.ChestSortClear();")
+              && modAll.IndexOf("AIShare.Clear();", StringComparison.Ordinal) < modAll.IndexOf("AIShare.ChestSortClear();", StringComparison.Ordinal)
+              && modAll.IndexOf("AIShare.ChestSortClear();", StringComparison.Ordinal) < modAll.IndexOf("LeaveGroupEnd(reason);", StringComparison.Ordinal)
               && Body(share, "public static void ChestSortClear(").Contains("ChestPlacingBoard.Shared.Clear(); ChestSkipRepeat.Shared.Clear(); ChestPassLog.Shared.Clear();"),
-            "leaving the world clears the static tables (placing marks, skip repeats, CHEST-PASS) beside AIShare.Clear");
+            "leaving the world clears the static tables (placing marks, skip repeats, CHEST-PASS) beside AIShare.Clear before LeaveGroupEnd");
         Check(place.Contains("if (ch != null && AITestSwitches.ChestSortActive) { var ct = AIBody.TileOf(ch.pos); AIShare.ChestPlaced(ct.x, ct.y); }"), "2-3 the placed chest ends the base's placing mark (only when active)");
         Check(chat.Contains("case \"상자\":") && chat.Contains("if (!AITestSwitches.ChestSortActive) goto default;"), "/ai 상자 놓기: a host command; off: the default branch as before (no new words)");
         // the basestock reads in one thin helper (a rebase on the changed basestock conflicts there only)

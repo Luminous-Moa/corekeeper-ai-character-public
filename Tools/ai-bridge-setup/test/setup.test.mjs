@@ -42,6 +42,156 @@ function ctxOf({ isTTY = true, env = {}, answers = [], pre = '', home = T } = {}
   return { ctx, lines, spawned, written };
 }
 
+// ---------------------------------------------------------------- port and status
+{
+  const home = path.join(T, 'port'), file = path.join(home, 'config.json');
+  const c = ctxOf({ home });
+  const run = (...args) => main(args, c.ctx);
+  const cfg = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  ok(await run('port') === 0 && c.lines.at(-1) === '브리지 포트: 8331 (기본)' && !fs.existsSync(file), 'default port without writing');
+  await run('status');
+  ok(c.lines.includes('포트: 8331 (기본)'), 'status shows the default port');
+  await run('set', 'claude', 'claude-cli');
+  ok(await run('port', '9000') === 0 && cfg().port === 9000 && cfg().characters.claude.way === 'claude-cli', 'port preserves the table');
+  ok(await run('port') === 0 && c.lines.at(-1) === '브리지 포트: 9000 (config.json)', 'port shows the configured value');
+  await run('status');
+  ok(c.lines.includes('포트: 9000 (http://127.0.0.1:9000)'), 'status shows the configured URL');
+  for (const bad of ['0', '65536', '5.1', '1e3', 'x']) {
+    ok(await run('port', bad) === 1 && cfg().port === 9000, `port rejects ${bad} without changing config`);
+  }
+  for (const [n, reset] of [[1, 'reset'], [65535, 'default']]) {
+    ok(await run('port', String(n)) === 0 && cfg().port === n && await run('port', reset) === 0 &&
+      !('port' in cfg()) && cfg().characters.claude.way === 'claude-cli', `port ${n} and ${reset}`);
+  }
+}
+
+// ---------------------------------------------------------------- kg-build
+{
+  const { parseLibraryFoldersVdf, findCoreKeeperDir, defaultAiPlayersDir } = await import('../setup/kg-build.mjs');
+  const lib = 'D:\\Steam Games', steam = path.join(T, 'Steam');
+  const vdf = '"libraryfolders" { "0" { "path" "C:\\\\Steam" } "1" { "path" "D:\\\\Steam Games" } }';
+  ok(parseLibraryFoldersVdf(vdf).join('|') === 'C:\\Steam|' + lib, 'VDF paths with spaces and escaped separators');
+  const game = path.join(lib, 'steamapps', 'common', 'Core Keeper');
+  const id = 'CoreKeeper_Data/StreamingAssets/Conf/ID/ObjectID.json';
+  const manifest = (d) => path.join(d, '..', '..', 'appmanifest_1621690.acf');
+  const hasDir = (dirs) => (f) => dirs.some((d) => f === path.join(d, id) || f === manifest(d));
+  const search = { env: {}, steamRoots: [steam], fsImpl: {
+    existsSync: hasDir([game, 'first', 'second']),
+    readFileSync: (f) => f === path.join(steam, 'steamapps/libraryfolders.vdf') ? vdf : '',
+  } };
+  ok(findCoreKeeperDir(search) === game && findCoreKeeperDir({ ...search, steamRoots: [] }) === null, 'game found via Steam library only');
+  ok(findCoreKeeperDir({ env: {}, steamRoots: [], gameArg: 'no-acf', fsImpl: { existsSync: (f) => f === path.join('no-acf', id) } }) === null,
+    'game dir without appmanifest_1621690.acf is rejected');
+  search.env.CORE_KEEPER_DIR = 'second';
+  ok(findCoreKeeperDir(search) === 'second' && findCoreKeeperDir({ ...search, gameArg: 'first' }) === 'first', 'game override precedes environment and Steam');
+  ok(findCoreKeeperDir({ ...search, gameArg: 'bad-explicit' }) === null, 'invalid explicit --game never silently falls back');
+  const localRoot = path.join(T, 'local-steam', 'steamapps');
+  const local = path.join(localRoot, 'common', 'Core Keeper'), home = path.join(T, 'bridge'), data = path.join(home, 'knowledge');
+  fs.mkdirSync(path.dirname(path.join(local, id)), { recursive: true });
+  fs.writeFileSync(path.join(local, id), '{}');
+  fs.writeFileSync(path.join(localRoot, 'appmanifest_1621690.acf'), '"AppState" { "buildid" "1" "LastUpdated" "1" }');
+  const c = ctxOf({ home, env: { USERPROFILE: T, CORE_KEEPER_DIR: local } });
+  const players = defaultAiPlayersDir(c.ctx.env), dump = path.join(players, 'knowledge-dump.json');
+  ok(players === path.join(T, 'AppData/LocalLow/Pugstorm/Core Keeper/AIPlayers'), 'AIPlayers in the user profile');
+  ok(await main(['kg-build', '--game='], c.ctx) === 1 && !c.spawned.length, 'empty --game is rejected');
+  ok(await main(['kg-build'], c.ctx) === 1 && c.lines.at(-1).includes('/ai kgdump') && !c.spawned.length, 'missing dump gives chat instructions');
+  fs.mkdirSync(players, { recursive: true });
+  fs.writeFileSync(dump, '{}');
+  const tool = (name) => path.join(SETUP, '..', 'knowledge', name);
+  ok(await main(['kg-build'], c.ctx) === 0 && c.spawned.every(s => s.bin === process.execPath) &&
+    JSON.stringify(c.spawned.map(s => s.args)) === JSON.stringify([
+      [tool('build.mjs'), '--game', local, '--dump', dump, '--data', data],
+      [tool('memcatalog.mjs'), '--data', data, '--out', path.join(players, 'memsql-catalog')],
+    ]), 'kg-build starts build then catalog in user folders');
+  const custom = path.join(T, 'custom.json');
+  fs.writeFileSync(custom, '{}');
+  ok(await main(['kg-build', '--game', local, '--dump', custom, '--no-catalog'], c.ctx) === 0 &&
+    c.spawned.length === 3 && c.spawned[2].args.includes(custom), 'kg-build explicit paths and --no-catalog');
+  let calls = 0;
+  c.ctx.runNode = async () => { calls++; return 2; };
+  ok(await main(['kg-build'], c.ctx) === 1 && calls === 1, 'failed build stops before catalog');
+  let catCalls = 0;
+  c.ctx.runNode = async () => { catCalls++; return catCalls === 1 ? 0 : 2; };
+  ok(await main(['kg-build'], c.ctx) === 1 && catCalls === 2 && c.lines.at(-1).includes('카탈로그 생성에 실패'), 'failed memcatalog returns 1 after build');
+
+  // When resources.assets exists, kg-build also runs names-extra.mjs into build-scoped folder (or root fallback) and clears stale file on error/skip
+  fs.writeFileSync(path.join(local, 'CoreKeeper_Data', 'resources.assets'), '');
+  const cRes = ctxOf({ home, env: { USERPROFILE: T, CORE_KEEPER_DIR: local } });
+  ok(await main(['kg-build'], cRes.ctx) === 0 &&
+    JSON.stringify(cRes.spawned.map(s => s.args)) === JSON.stringify([
+      [tool('build.mjs'), '--game', local, '--dump', dump, '--data', data],
+      [tool('names-extra.mjs'), '--data', data, '--game', local, '--out', path.join(data, 'names-extra.json')],
+      [tool('memcatalog.mjs'), '--data', data, '--out', path.join(players, 'memsql-catalog')],
+    ]), 'kg-build extracts names-extra.json when resources.assets exists');
+  fs.mkdirSync(path.join(data, '27122090'), { recursive: true });
+  fs.writeFileSync(path.join(data, 'current.txt'), '27122090\n');
+  const buildScopedOut = path.join(data, '27122090', 'names-extra.json');
+  const rootStaleOut = path.join(data, 'names-extra.json');
+  const cBuild = ctxOf({ home, env: { USERPROFILE: T, CORE_KEEPER_DIR: local } });
+  ok(await main(['kg-build'], cBuild.ctx) === 0 &&
+    JSON.stringify(cBuild.spawned[1].args) === JSON.stringify([tool('names-extra.mjs'), '--data', data, '--game', local, '--out', buildScopedOut]),
+    'kg-build targets data/<build>/names-extra.json when current.txt exists');
+  fs.writeFileSync(buildScopedOut, '{}');
+  fs.writeFileSync(rootStaleOut, '{}');
+  const stepSeq = [];
+  cRes.ctx.runNode = async (script) => { stepSeq.push(path.basename(script)); return script.endsWith('names-extra.mjs') ? 1 : 0; };
+  ok(await main(['kg-build'], cRes.ctx) === 0 && stepSeq.join(',') === 'build.mjs,names-extra.mjs,memcatalog.mjs'
+    && cRes.lines.some(l => l.includes('추가 이름 추출을 건너뛰고'))
+    && !fs.existsSync(buildScopedOut) && !fs.existsSync(rootStaleOut),
+    'names-extra failure is non-fatal, clears stale files, and continues to memcatalog');
+  fs.rmSync(path.join(local, 'CoreKeeper_Data', 'resources.assets'), { force: true });
+  fs.writeFileSync(buildScopedOut, '{}');
+  fs.writeFileSync(rootStaleOut, '{}');
+  const cNoRes = ctxOf({ home, env: { USERPROFILE: T, CORE_KEEPER_DIR: local } });
+  ok(await main(['kg-build'], cNoRes.ctx) === 0 && !fs.existsSync(buildScopedOut) && !fs.existsSync(rootStaleOut),
+    'missing resources.assets clears stale names-extra.json files');
+
+  // loadGraph prefers dataRoot/<build>/names-extra.json > dataRoot/names-extra.json > package fallback, and survives corrupt JSON
+  const { loadGraph } = await import('../../knowledge/kg.mjs');
+  const kgDir = path.join(T, 'kg-local-extra');
+  fs.mkdirSync(path.join(kgDir, '999'), { recursive: true });
+  fs.writeFileSync(path.join(kgDir, 'current.txt'), '999\n');
+  fs.writeFileSync(path.join(kgDir, '999', 'graph.json'), JSON.stringify({
+    version: 1, game: { steamBuildId: 999 }, nodes: { 'o:3020': { id: 3020, name: 'SlimeBoss', ko: '' } }, edges: [],
+  }));
+  fs.writeFileSync(path.join(kgDir, 'names-extra.json'), JSON.stringify({
+    build: 999, names: [{ k: 'o:3020', name: 'SlimeBoss', ko: '루트 글러치', en: 'Root Glurch', term: 'Names/SlimeBoss' }],
+  }));
+  ok(loadGraph(kgDir).nodes['o:3020'].ko === '루트 글러치', 'loadGraph applies names-extra.json from dataRoot');
+  fs.writeFileSync(path.join(kgDir, '999', 'names-extra.json'), JSON.stringify({
+    build: 999, names: [{ k: 'o:3020', name: 'SlimeBoss', ko: '빌드 글러치', en: 'Build Glurch', term: 'Names/SlimeBoss' }],
+  }));
+  ok(loadGraph(kgDir).nodes['o:3020'].ko === '빌드 글러치', 'loadGraph prefers dataRoot/<build>/names-extra.json over dataRoot/names-extra.json');
+  fs.writeFileSync(path.join(kgDir, '999', 'names-extra.json'), '{corrupt json');
+  const loadedCorrupt = loadGraph(kgDir);
+  ok(loadedCorrupt.nodes['o:3020'].name === 'SlimeBoss' && loadedCorrupt.nodes['o:3020'].ko === '',
+    'loadGraph survives corrupt names-extra.json without disabling the graph');
+  fs.writeFileSync(path.join(kgDir, '999', 'names-extra.json'), JSON.stringify({ build: 999, names: {} }));
+  const loadedBadType = loadGraph(kgDir);
+  ok(loadedBadType.nodes['o:3020'].name === 'SlimeBoss' && loadedBadType.nodes['o:3020'].ko === '',
+    'loadGraph survives non-array names field in names-extra.json');
+  fs.writeFileSync(path.join(kgDir, '999', 'names-extra.json'), JSON.stringify({
+    build: 999, names: [null, 'bad', { k: 'o:3020', name: 'SlimeBoss', ko: '유효 글러치', term: 'Names/SlimeBoss' }],
+  }));
+  ok(loadGraph(kgDir).nodes['o:3020'].ko === '유효 글러치',
+    'loadGraph skips malformed entries in names-extra.json and applies valid ones');
+  fs.rmSync(path.join(kgDir, '999', 'names-extra.json'), { force: true });
+  fs.rmSync(path.join(kgDir, 'names-extra.json'), { force: true });
+  const loadedFallback = loadGraph(kgDir);
+  ok(loadedFallback.nodes['o:3020'].name === 'SlimeBoss', 'loadGraph falls back cleanly when local names-extra.json is absent');
+
+  // Rebuilding an identical graph with a newer timestamp preserves existing catalog file bytes and SHA-256
+  const { writePackage } = await import('../../knowledge/memcatalog.mjs');
+  const catOut = path.join(T, 'cat-idempotent');
+  const baseGraph = { version: 1, game: { steamBuildId: 26332184, appVersion: '1.0' }, built: '2026-12-15T00:00:00.000Z', nodes: { 'o:1': { id: 1, name: 'Wood' } }, edges: [] };
+  const firstPkg = writePackage(baseGraph, catOut);
+  const secondPkg = writePackage({ ...baseGraph, built: '2026-12-15T01:23:45.000Z' }, catOut);
+  ok(firstPkg.id === secondPkg.id && firstPkg.fileSha === secondPkg.fileSha
+    && fs.readFileSync(firstPkg.file, 'utf8') === firstPkg.text
+    && fs.readFileSync(path.join(catOut, 'current.txt'), 'utf8').trim() === `${firstPkg.id} ${firstPkg.fileSha}`,
+    'memcatalog writePackage preserves existing fileSha on identical graph with newer built timestamp');
+}
+
 // ---------------------------------------------------------------- gates
 for (const [what, o] of [['stdin/stdout not a terminal', { isTTY: false }], ['a terminal but CLAUDECODE=1', { env: { CLAUDECODE: '1' } }], ['a terminal but CODEX_SANDBOX set', { env: { CODEX_SANDBOX: 'seatbelt' } }], ['a terminal but CODEX_CI set', { env: { CODEX_CI: '1' } }], ['a terminal but ANTIGRAVITY_AGENT set', { env: { ANTIGRAVITY_AGENT: '1' } }], ['a terminal but TERM=dumb', { env: { TERM: 'dumb' } }]]) {
   for (const cmd of [['login', 'claude'], ['login', 'codex'], ['key', 'openai']]) {
@@ -163,7 +313,7 @@ for (const [what, o] of [['stdin/stdout not a terminal', { isTTY: false }], ['a 
   ok(fs.readFileSync(path.join(SETUP, 'start-bridge.cmd'), 'utf8').replace(/\r\n/g, '\n') === '@echo off\nnode "%~dp0..\\ai-bridge\\bridge.mjs" %*\n' && fs.existsSync(path.join(SETUP, '..', 'ai-bridge', 'bridge.mjs')), 'start-bridge.cmd runs ..\\ai-bridge\\bridge.mjs from its own folder');
   ok(nodeProblem('23.11.0') === 'Node 24 이상이 필요합니다(지금 v23.11.0).' && nodeProblem('24.0.0') === null, 'Node 23 stops with the line, 24 passes');
   const doc = fs.readFileSync(path.join(SETUP, 'INSTALL.md'), 'utf8');
-  const named = [...doc.matchAll(/SETUP (\w+)/g)].map((m) => m[1]);
+  const named = [...doc.matchAll(/SETUP ([\w-]+)/g)].map((m) => m[1]);
   ok(named.length >= 8 && named.every((k) => COMMANDS[k] || k === 'help'), `INSTALL.md: every SETUP command it names exists (${[...new Set(named)].join(', ')})`, named.filter((k) => !COMMANDS[k] && k !== 'help').join(','));
   ok(/Windows x64만 지원/.test(doc) && /secrets\.dat/.test(doc) && /\[사용자에게 넘김\]/.test(doc), 'INSTALL.md: x64 only, the secret files not opened, steps handed to the user');
   const userSteps = doc.split(/^## /m).filter((s) => s.split('\n')[0].includes('[사용자에게 넘김]'));

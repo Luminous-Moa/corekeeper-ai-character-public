@@ -315,7 +315,7 @@ public static class AIFarmGroundFixRun
             bool lava = false;
             if (open != null || mine)
             {
-                m.Pick = AIBaseWidenRun.PickNow(server, player, now) > 20;
+                m.Pick = AIBaseWidenRun.PickNow(server, player, now) > AIMiningData.Bare;
                 lava = open != null && LavaAt(new AITileReader(server), new int2(open.X, open.Y));
                 m.BagBlock = BlocksOf(server, player, false).Exists(b => !lava || Enum.TryParse(b.Name, out ObjectID bid) && AIFillCrossGame.CanGoOnLava(bid));   // a block for that pit's kind
                 m.Off = open != null && (book.StoppedBy(Me, open.X, open.Y, unix) || book.MemberOut(Me, open.X, open.Y, unix));   // the host stopped me there lately, or my fill of it failed lately
@@ -597,7 +597,7 @@ public partial class GroundFixSkill : AISkill
             }
             case AIFarmGroundFix.Step.Wall:
             {
-                if (!AIFarmGroundFix.WallStood(row, AIBaseWidenRun.PickNow(server, player, Time.realtimeSinceStartup) > 20))
+                if (!AIFarmGroundFix.WallStood(row, AIBaseWidenRun.PickNow(server, player, Time.realtimeSinceStartup) > AIMiningData.Bare))
                 { Saved("a wall — no pickaxe, the row set to wall"); why = "벽이 섬 — 곡괭이 없음"; return false; }
                 _after = Ph.Mine; return true;
             }

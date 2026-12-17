@@ -57,9 +57,9 @@ $hands = @(
   (Extract-Method 'private static bool TryReadMiningCandidate('), (Extract-Method 'internal static int ChooseSlot('), (Extract-Method 'internal static int MainEnd('), (Extract-Method 'private static bool IsTool('),
   (Extract-Method 'private static bool IsGear('), (Extract-Expr 'internal static int HeldHotbarSlot('), (Extract-Expr 'private static bool SwapTarget('),
   (Extract-Method 'private static int HotbarRoom('), (Extract-Method 'private static string GearOnlyHotbar('), (Extract-Method 'private static int BagEmpty('),
-  (Extract-Method 'private static bool TryBestBagMining('), (Extract-Method 'private static int BagTool('), (Extract-Method 'internal static bool CanHold('), (Extract-Method 'internal static int HandSlot('),
+  (Extract-Method 'private static bool TryBestBagMining('), (Extract-Method 'private static int BagTool('), (Extract-Expr 'internal static bool CanHold('), (Extract-Method 'internal static bool CanHoldAt('), (Extract-Method 'internal static bool PlannedMiningTool('), (Extract-Method 'internal static int HandSlot('),
   (Extract-Method 'private static int DefaultHandSlot('), (Extract-Method 'private static int PickupHandSlot('), (Extract-Method 'private static int FreeHand('),
-  (Extract-Method 'internal static bool HasWorkingPick('), (Extract-Method 'internal static int WeaponSlotForAttack('), (Extract-Method 'internal static int ObjectHitSlot('),
+  (Extract-Method 'internal static int WeaponSlotForAttack('), (Extract-Method 'internal static int ObjectHitSlot('),
   (Extract-Method 'internal static bool CanHitObject('), (Extract-Method 'internal static bool IsBeamWeapon('), (Extract-Method 'internal static ObjectID SlotItem(')
 )
 $body = "// Verbatim AIBody hand-choice methods extracted from AIBody.cs (ExtractBase.ps1) as BodyHands; supporting calls are the adapter's.`nusing System;`nusing Unity.Entities;`nusing Unity.Mathematics;`npublic static class BodyHands {`n" + ($hands -join "`n") + "`n}`n"

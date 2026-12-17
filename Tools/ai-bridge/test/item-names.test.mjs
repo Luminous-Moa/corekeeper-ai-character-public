@@ -1,0 +1,302 @@
+import assert from 'node:assert/strict';
+import { createItemNames, normKey } from '../item-names.mjs';
+import { DEFAULT_KG, FileStore, MemIndex, loadGame } from '../memstore.mjs';
+import { heardLine, evLine } from '../memrender.mjs';
+import { openView } from '../../knowledge/kg.mjs';
+import { runQueries } from '../memquery.mjs';
+import { assemble } from '../assemble.mjs';
+import { shape } from '../protocol.mjs';
+import { recallLoop } from '../recall-loop.mjs';
+import { testItemRecheck } from './item-recheck.mjs';
+
+const game = loadGame(process.env.KG_DATA || DEFAULT_KG);
+assert.ok(game, 'KG_DATA must point to the game graph');
+const names = createItemNames(game);
+const { displayOf, translateText, translateReport, resolveOne, resolvePlaceToken, decodeAnswer, normalizeRecall } = names;
+const off = createItemNames(null);
+{
+  const ground = 'GroundStoneBlock, GroundDirtBlock, GroundTurfBlock, GroundMossBlock';
+  const raw = 'Stone LarvaHive Sea Desert Nature Glass ExcavationRock GroundOasisblock GroundPassageBlock GroundExcavationVoidBlock';
+  const tile_fails = 'Stone LarvaHive GroundMossBlock plan:Stone';
+  const state = translateReport({ state: {
+    work: { goal_now: { where: 'plan:Stone' }, goal_ground: {
+      ground: ground + ' / ' + raw + ' / 벽 Stone·광석, 벽 Glass, Stone', seed_fit: 'CarrockSeed 미경작 적합 4칸(Stone)', objects: 'WoodenWorkBench',
+      note: 'StoneX MyStone Stone_1 GroundMossBlock2 plan:Stone',
+    } },
+    world: { farm: { tile_fails } },
+  } }).state;
+  assert.deepEqual(state.work.goal_ground, {
+    ground: '돌 바닥, 진흙 바닥, 이끼 바닥, 이끼 덩굴 바닥 / 돌 바닥 애벌레 군집 바닥 해변 모래 바닥 사막 모래 바닥 풀 바닥 유리 바닥 발굴지 암석 바닥 오아시스 바닥 통로 바닥 발굴지 공허 바닥 / 벽 돌·광석, 벽 유리, 돌 바닥',
+    seed_fit: '돌당근 씨앗 미경작 적합 4칸(돌 바닥)', objects: '기본 작업대',
+    note: 'StoneX MyStone Stone_1 GroundMossBlock2 plan:Stone',
+  });
+  assert.equal(state.work.goal_now.where, 'plan:Stone');
+  assert.equal(state.world.farm.tile_fails, tile_fails);
+  assert.equal(translateText('GroundMossBlock Glass'), 'GroundMossBlock 유리 조각');
+  assert.equal(resolveOne('이끼 덩굴 바닥').ok, false);
+}
+assert.equal(off.enabled, false);
+assert.equal(off.translateText('Wood'), 'Wood');
+assert.equal(off.decodeAnswer({ decision: 'set', goal: { item: '미등록' } }).error, null);
+
+const oreIds = ['CopperOre', 'TinOre', 'IronOre', 'GoldOre', 'ScarletOre', 'OctarineOre', 'GalaxiteOre', 'SolariteOre', 'PandoriumOre', 'ReluciteOre'];
+const oreNames = ['구리 광석', '주석 광석', '철광석', '금광석', '진홍 광석', '팔색석 광석', '갈락사이트 광석', '태양석 광석', '팬더리움 광석', '렐루사이트 광석'];
+const memoryLine = ids => '본 땅 120칸, 기억한 광석 55곳(' + ids.map((id, i) => id + ' ' + (10 - i) + '곳').join(', ') + '), 기억한 제작대 7곳';
+const memoryOf = (memory, name = 'Luminous') => translateReport({ state: { world: { memory, host: { name } } } }).state.world.memory;
+assert.equal(memoryOf(memoryLine(oreIds)), memoryLine(oreNames));
+assert.equal(memoryOf(memoryLine(oreIds), 'CopperOre'), memoryLine(['CopperOre', ...oreNames.slice(1)]));
+assert.equal(memoryOf('기억한 광석 2곳(UnknownOre 1곳, 987654 1곳)'), '기억한 광석 2곳(UnknownOre 1곳, 987654 1곳)');
+
+const objects = Object.entries(game.nodes).filter(([k]) => k.startsWith('o:')).map(([, n]) => n);
+const localized = objects.filter(n => n.ko);
+assert.equal(objects.length, 2406);
+assert.equal(localized.length, 2047);
+const groups = Object.groupBy(localized, n => n.ko);
+assert.deepEqual(Object.entries(groups).filter(([, ns]) => ns.length > 1).map(([ko, ns]) => [ko, ns.map(n => n.name)]), [
+  ['이끼 블록', ['WallTurfBlock', 'WallMossBlock']],
+  ['Invisible Trailer Wall', ['InvisibleTrailerWallThin', 'InvisibleTrailerWallFull']],
+]);
+const seen = new Map();
+for (const { name, ko, koForms = [], alias = [] } of objects) {
+  assert.equal(resolveOne(name.toLowerCase()).id, name);
+  const display = displayOf(name);
+  if (!ko) { assert.equal(display, name); continue; }
+  for (const form of [display, ...koForms, ...alias]) {
+    const k = normKey(form);
+    assert.ok(!seen.has(k) || seen.get(k) === name, form);
+    seen.set(k, name);
+    assert.equal(resolveOne(form).id, name);
+  }
+  for (const label of [name, ko, display]) {
+    const text = translateText(label + '(' + name + ')');
+    assert.equal(text, display);
+    assert.equal(translateText(text), text);
+  }
+}
+for (const [word, id] of Object.entries({
+  Vit: 'AFDrink1', Rootbear: 'AFDrink2', Skip: 'AFDrink3', 'Kizz Cola': 'AFDrink6', KizzCola: 'AFDrink6',
+  '개체 신탁 카드': 'OracleCardCore', '“개체”\u0001신탁 카드': 'OracleCardCore', '기본 작업대': 'WoodenWorkBench',
+  '이끼 블록(이끼)': 'WallMossBlock', '이끼 블록(토양)': 'WallTurfBlock',
+  'Invisible Trailer Wall(얇음)': 'InvisibleTrailerWallThin', 'Invisible Trailer Wall(두꺼움)': 'InvisibleTrailerWallFull',
+  NewPatch: 'NewPatch', BossLarva: 'BossLarva', '구리광석#v3': 'CopperOre#v3',
+})) assert.equal(resolveOne(word).id, id);
+for (const word of ['이끼 블록', 'Invisible Trailer Wall', 'InvisibleTrailerWall']) assert.equal(resolveOne(word).reason, 'ambiguous');
+assert.equal(resolveOne('없는물건').reason, 'unknown');
+for (const [src, expected] of [
+  ['o:3009 버섯인간(MushroomEnemy)', 'o:3009 버섯인간'],
+  ['월드에 분해 및 수리 작업대(SalvageAndRepairStation)', '월드에 분해 및 수리 작업대'],
+  ['"개체" 신탁 카드(OracleCardCore)', '"개체" 신탁 카드'],
+  ['곰팡이 매미(낫)(MoldCicada)', '곰팡이 매미(낫)'],
+  ['이끼 블록(WallTurfBlock)', '이끼 블록(토양)'],
+  ['폐품 조각(ScrapPart)과 CopperHelm(CopperHelm)', '폐품 조각과 구리 투구'],
+  ['슬라임(Slime) Larva(Larva)', '슬라임 애벌레'],
+  ['store:Slime IronOre 3·Slime 2 Slime 0/5', 'store:슬라임 철광석 3·슬라임 2 슬라임 0/5'],
+  ['second=Larva craft Slime Slime x3 Slime:2 → Slime Slime[슬롯', 'second=애벌레 craft 슬라임 슬라임 x3 슬라임:2 → 슬라임 슬라임[슬롯'],
+  ['TinWorkbench 배치 대기·가방', '주석 작업대 배치 대기·가방'],
+  ['TinWorkbench×2 배치 대기·가방', '주석 작업대×2 배치 대기·가방'],
+  ['InventoryChest 배치 대기·가방(참고·자동 제외 안 함)', '상자 배치 대기·가방(참고·자동 제외 안 함)'],
+  ['InventoryChest×2 배치 대기·가방(참고·자동 제외 안 함)', '상자×2 배치 대기·가방(참고·자동 제외 안 함)'],
+]) assert.equal(translateText(src), expected);
+assert.equal(
+  translateReport({ state: { world: { team: { members: [{ name: 'Grok', builds: 'TinWorkbench×2 배치 대기·가방 · InventoryChest 배치 대기·가방(참고·자동 제외 안 함)' }] } } } }).state.world.team.members[0].builds,
+  '주석 작업대×2 배치 대기·가방 · 상자 배치 대기·가방(참고·자동 제외 안 함)',
+);
+const area = 'area:Slime 2 p:Bed 지대)·Slime Slime에서, Slime; 마지막 쓰러짐 Larva · 마지막';
+assert.equal(translateText(area), area);
+assert.equal(translateText('Bed "CopperOre" Wood', { protectedNames: ['Bed'] }), 'Bed "CopperOre" 나무');
+assert.equal(translateText('CopperOre "Wood"'), '구리 광석 "Wood"');
+const nested = '호스트의 말 "내가 "Wood" 가져올게" — 그때 답하기 전';
+assert.equal(translateText(nested), nested);
+assert.equal(translateText(nested + ' 그 답의 계획 "craft Wood"'), nested + ' 그 답의 계획 "craft 나무"');
+assert.equal(translateText('건 목표 "craft Wood" 모드가 본 까닭 "CopperOre"'), '건 목표 "craft 나무" 모드가 본 까닭 "구리 광석"');
+const index = new MemIndex(import.meta.dirname, game);
+index.seeHost('하늘빛');
+const ctx = { store: new FileStore(index), member: 'claude', game, play: 60,
+  view: openView(game, { seenId: objects.map(n => n.id) }) };
+const h = { id: 'c0ffee01.4', text: '이거 "CopperOre" 말고', from: '동료', toNames: [], to: [] };
+const heard = { h, play: 30 };
+for (const line of [
+  heardLine(ctx, heard),
+  heardLine(ctx, { ...heard, h: { ...h, host: true, tile: [2, 3] }, toMe: true }),
+  heardLine(ctx, { ...heard, h: { ...h, notice: true, tile: [2, 3], toNames: ['동료'] } }),
+  evLine(ctx, { kind: 'problem', id: 4, play: 30, text: h.text }),
+]) {
+  assert.ok(line.includes(h.text));
+  assert.equal(translateText(line), line);
+}
+
+const speech = { who: 'Bed', text: 'Wood CopperOre', to: ['Wood'] };
+const report = {
+  state: {
+    world: {
+      host: { name: 'Bed' }, visible_players: [{ name: 'Wood', doing: 'CopperOre' }],
+      team: { members: [{ name: 'Furnace' }] }, farm: { hoe: 'Slime' },
+      can_do: { craft: { Slime: 1 }, gather: ['Slime'], smelt: { 'station:Furnace@1,2': 1 } },
+    },
+    work: { host_orders: [{ text: 'Wood', note: 'CopperOre' }], avoid: [{ why: 'CopperOre' }], extra: [{ why: 'CopperOre' }] },
+    body: { me: { bag: { Slime: 2, Wood: 1 } }, open_requests: [{ reply: 'CopperOre' }], lost_on_down: [{ items: { Larva: 1 } }],
+      inventory_actions: { chest_ids: [{ desc: 'Slime' }], bag_slots: [{ item: 'Slime' }] } },
+  },
+  timeline: [{ kind: 'chat', ...speech }, { kind: 'my_decision', why: 'CopperOre' }, { ended_counts: { item: 'Slime' } }],
+  recent: { chat: [speech], ended: [{ item: 'Slime' }] },
+};
+const original = structuredClone(report);
+const shown = translateReport(report);
+assert.deepEqual(report, original);
+assert.deepEqual(shown.state.work, report.state.work);
+const extra = ['Slime', 'Larva'].map(item => ({ item, count: 2, why: 'Wood' }));
+assert.deepEqual(translateReport({ state: { work: { extra } } }).state.work.extra,
+  [{ item: '슬라임', count: 2, why: 'Wood' }, { item: '애벌레', count: 2, why: 'Wood' }]);
+assert.deepEqual(shown.timeline.slice(0, 2), report.timeline.slice(0, 2));
+assert.deepEqual(shown.recent.chat, [speech]);
+assert.deepEqual(shown.state.body.open_requests, report.state.body.open_requests);
+const { body, world } = shown.state;
+assert.deepEqual(world.host, report.state.world.host);
+assert.deepEqual(world.team, report.state.world.team);
+assert.deepEqual(world.visible_players, [{ name: 'Wood', doing: '구리 광석' }]);
+assert.deepEqual(body.me.bag, { 슬라임: 2, 나무: 1 });
+assert.deepEqual(body.lost_on_down[0].items, { 애벌레: 1 });
+assert.deepEqual(world.can_do, { craft: { 슬라임: 1 }, gather: ['슬라임'], smelt: { 'station:용광로@1,2': 1 } });
+for (const v of [body.inventory_actions.bag_slots[0].item, body.inventory_actions.chest_ids[0].desc,
+  world.farm.hoe, shown.recent.ended[0].item, shown.timeline[2].ended_counts.item]) assert.equal(v, '슬라임');
+const quoted = localized.filter(n => n.ko.includes('"'));
+assert.equal(quoted.length, 11);
+assert.deepEqual(JSON.parse(JSON.stringify(translateReport({ items: quoted.map(n => n.name) }))).items, quoted.map(n => n.ko));
+
+const a = assemble({ body: { report }, brief: '"Wood"', itemNames: names, lasting: 'lasting CopperOre',
+  blocks: { front: 'front n:CopperOre', pf: 'pf g:gather:CopperOre', lastjoin: 'lastjoin "CopperOre" CopperOre#v2' },
+  resultChain: 'boss:SlimeBoss@1,2', searchNote: 'note CopperOre', index: 'index CopperOre' });
+assert.equal(a.brief, '"나무"');
+for (const s of ['lasting CopperOre', 'front n:구리 광석', 'pf g:gather:구리 광석', 'lastjoin "CopperOre" 구리 광석#v2',
+  'boss:혐오스러운 덩어리 글러치@1,2', 'note 구리 광석', 'index 구리 광석']) assert.ok(a.turn.includes(s), s);
+assert.equal(a.turnBody.report, report);
+assert.equal(a.facts, 'boss:SlimeBoss@1,2');
+assert.ok(a.prefetched.includes('n:CopperOre'));
+
+const goal = { do: 'gather', item: '구리 광석', count: 1 };
+const invalid = { ...goal, item: '이끼 블록' };
+assert.match(decodeAnswer({ decision: 'set', goal: invalid }).error, /토양.*이끼/);
+assert.equal(decodeAnswer({ decision: 'keep', goal: invalid }).error, null);
+assert.equal(decodeAnswer({ decision: 'set', goal: invalid, plan: [goal] }).error, null);
+assert.match(decodeAnswer({ decision: 'set', goal, plan: [invalid] }).error, /plan\[0\]/);
+assert.ok(decodeAnswer({ decision: 'set', goal: { ...goal, second: '없는물건' } }).error);
+assert.ok(decodeAnswer({ decision: 'set', goal: { ...goal, where: 'ore:구리 광석' } }).error);
+for (const prefix of ['station', 'chest', 'pot', 'ore', 'boss']) {
+  assert.equal(resolvePlaceToken(' ' + prefix + ': 구리 광석 @-1, +2 ').id, prefix + ':CopperOre@-1,+2');
+}
+assert.equal(resolvePlaceToken(' station:용광로 ').id, 'station:Furnace');
+assert.equal(resolvePlaceToken('Station:용광로@ 3, 0').id, 'station:Furnace@3,0');
+assert.equal(resolvePlaceToken('CHEST:3,0').id, 'chest:3,0');
+assert.equal(resolvePlaceToken('BOSS:없는물건@ 3,0').ok, false);
+assert.equal(resolvePlaceToken(' chest:1,2 ').id, 'chest:1,2');
+assert.equal(resolvePlaceToken('station:용광로#v2').ok, false);
+const raw = {
+  decision: 'set', goal: { ...goal, item: '구리 광석#v1', second: '나무', where: ' station:용광로 ' },
+  about: ['\u0085n:\u0085구리 광석\u0085', 'n:CopperOre', 'n:없는물건', 'p:Wood'],
+  avoid: [{ at: 'ore:구리 광석@1,2' }, { at: 'boss:없는물건@1,2' }], base: { at: ' station:용광로 ' },
+  extra: [invalid, { ...goal, item: '나무#v2' }], valuable: { 나무: true, Wood: false, '구리 광석#v2': true },
+  stash: { 없는물건: false, '나무#v2': true }, say: '구리 광석', why: 'Wood',
+};
+const copy = structuredClone(raw);
+const norm = decodeAnswer(raw);
+assert.deepEqual(raw, copy);
+assert.deepEqual(norm.raw, copy);
+assert.equal(norm.drops.length, 5);
+assert.equal(norm.error, null);
+assert.deepEqual(norm.answer.goal, { ...goal, item: 'CopperOre#v1', second: 'Wood', where: 'station:Furnace' });
+assert.deepEqual(norm.answer.about, ['n:CopperOre', 'p:Wood']);
+assert.deepEqual(norm.answer.avoid, [{ at: 'ore:CopperOre@1,2' }]);
+assert.deepEqual(norm.answer.base, { at: 'station:Furnace' });
+assert.deepEqual(norm.answer.valuable, { Wood: true, 'CopperOre#v2': true });
+assert.equal(norm.answer.extra[0].item, 'Wood#v2');
+assert.equal(norm.answer.stash['Wood#v2'], true);
+const drops = [];
+delete norm.answer.goal.second;
+assert.ok(!shape(norm.answer, [], drops));
+assert.ok(!norm.answer.extra && !norm.answer.stash && norm.answer.valuable.Wood);
+assert.deepEqual(norm.raw, copy);
+assert.ok(shape(decodeAnswer({ decision: 'set', goal: { do: 'hunt', item: displayOf('SlimeBoss') + '#v1' } }).answer, [], []));
+const hunt = decodeAnswer({ decision: 'set', goal: { do: 'hunt', item: '혐오스러운 덩어리 글러치', where: 'boss:혐오스러운 덩어리 글러치@10,20' } });
+assert.equal(hunt.error, null);
+assert.deepEqual(hunt.answer.goal, { do: 'hunt', item: 'SlimeBoss', where: 'boss:SlimeBoss@10,20' });
+assert.equal(shape(hunt.answer, [], []), null);
+const duplicate = decodeAnswer({ decision: 'keep', valuable: { '구리 광석': 1, CopperOre: true, Wood: false, 나무: true },
+  stash: { 나무: 10000, Wood: 0, CopperOre: 9999, '구리 광석': false } });
+assert.equal(duplicate.drops.length, 4);
+assert.equal(shape(duplicate.answer, [], []), null);
+assert.deepEqual(duplicate.answer.valuable, { CopperOre: true, Wood: false });
+assert.deepEqual(duplicate.answer.stash, { Wood: 0, CopperOre: 9999 });
+assert.deepEqual(decodeAnswer({ decision: 'keep', base: [{ at: 'ore:없는물건' }], extra: [invalid], about: ['n:없는물건'] }).answer, { decision: 'keep' });
+
+const requests = [
+  { q: 'goal', key: 'g:gather:구리 광석' }, { q: 'goal', target: 'take:진흙 블록' },
+  { q: 'about', item: 'g:gather:n: 구리 광석#v2' }, { q: 'follow', key: 'n:나무' },
+  { q: 'game', op: 'how', id: '이끼 블록(이끼), 구리 광석' }, { q: 'about', target: 'n:구리 광석' },
+];
+const expected = [
+  { q: 'goal', key: 'g:gather:CopperOre' }, { q: 'goal', target: 'take:WallDirtBlock' },
+  { q: 'about', item: 'g:gather:CopperOre' }, { q: 'follow', key: 'n:Wood' },
+  { q: 'game', op: 'how', id: 'WallMossBlock, CopperOre' }, { q: 'about', target: 'n:CopperOre' },
+];
+assert.deepEqual(normalizeRecall(requests), expected);
+const fixture = createItemNames({ nodes: { 'o:1': { name: 'WallDirtBlock', ko: '흙벽 블록' } } });
+assert.deepEqual(fixture.normalizeRecall([{ q: 'goal', target: 'take:흙벽 블록' }]), [expected[1]]);
+const untouched = [{ q: 'goal', key: 'explore:dig' }, { q: 'game', op: 'rule', target: '나무' },
+  { q: 'find', text: '나무' }, { q: 'about', target: 'p:나무' }, { q: 'follow', id: 'e:42' }];
+assert.deepEqual(normalizeRecall(untouched), untouched);
+const ordinary = [
+  { q: 'game', op: 'find', target: '반지 치명' }, { q: 'game', op: 'uses', target: '구리 풀세트' },
+  { q: 'about', target: '하늘빛' }, { q: 'about', target: '잊힌 유적' },
+  { q: 'follow', id: 'h:c0ffee01.4' }, { q: 'about', target: 'take:진흙 블록' },
+];
+const queries = normalizeRecall(ordinary);
+assert.deepEqual(queries, [...ordinary.slice(0, 5), { q: 'about', target: 'g:take:WallDirtBlock' }]);
+assert.equal(normalizeRecall([{ q: 'follow', id: 'g:gather:구리 광석' }])[0].id, 'g:gather:CopperOre');
+for (const q of queries) {
+  const context = q.q === 'follow' ? { ...ctx, heard: { list: [heard] } } : ctx;
+  const response = runQueries(context, [q]);
+  assert.equal(response.log[0].err, null, response.text);
+}
+for (const target of ['n:이끼 블록', '이끼 블록', 'g:farm:없는물건', 'n:없는물건']) {
+  assert.equal(runQueries(ctx, normalizeRecall([{ q: 'about', target }])).log[0].err, 'name');
+}
+const title = q => JSON.parse(translateText('(1) ' + JSON.stringify(q)).slice(4));
+assert.equal(title({ q: 'goal', goal: 'g:gather:CopperOre' }).goal, 'g:gather:구리 광석');
+for (const [q, k] of [['about', 'text'], ['about', 'place'], ['game', 'text']]) {
+  assert.equal(title({ q, [k]: 'CopperOre' })[k], '구리 광석');
+}
+for (const q of [{ q: 'find', text: 'CopperOre' }, ...['find', 'rule'].map(op => ({ q: 'game', op, target: 'CopperOre' }))]) {
+  assert.deepEqual(title(q), q);
+  assert.deepEqual(normalizeRecall([q]), [q]);
+}
+const badQueries = [{ q: 'about', target: 'n:이끼 블록' }, { q: 'goal', name: 'g:farm:없는물건' }, { q: 'game', target: '나무' }];
+const pf = decodeAnswer({ decision: 'keep', prefetch: badQueries, recall: requests });
+assert.deepEqual(pf.raw, { decision: 'keep' });
+assert.match(pf.prefetch[0]._nameError, /토양/);
+assert.match(pf.prefetch[1]._nameError, /없는물건/);
+const result = runQueries({ store: { meta: () => ({ count: 0 }) }, play: 0 }, pf.prefetch);
+assert.deepEqual(result.log.map(x => x.err), ['name', 'name', 'nodata']);
+assert.match(result.text, /토양/);
+assert.match(result.text, /없는물건/);
+const sent = [];
+const loop = await recallLoop({ itemNames: names, baseTurn: '원문', recvAt: Date.now(),
+  chat: async turn => {
+    sent.push(turn);
+    return { ok: true, text: JSON.stringify(sent.length === 1 ? { decision: 'recall', recall: requests.slice(0, 3) }
+      : { decision: 'set', goal, prefetch: requests.slice(3) }) };
+  },
+  runQueries: qs => {
+    assert.deepEqual(qs, expected.slice(0, 3));
+    return { text: '(1) {"q":"about","target":"n:OracleCardCore"}\nCopperOre 2', log: [] };
+  },
+});
+assert.ok(sent[1].includes(JSON.stringify(requests.slice(0, 3))));
+assert.ok(sent[1].includes('구리 광석 2'));
+assert.equal(JSON.parse(loop.rounds[0].result.split('\n')[0].slice(4)).target, 'n:"개체" 신탁 카드');
+assert.deepEqual(loop.prefetch, expected.slice(3));
+assert.equal(loop.raw.goal.item, '구리 광석');
+assert.equal(loop.answer.goal.item, 'CopperOre');
+assert.equal(loop.callIdx, 1);
+await testItemRecheck(names);
+const { corpusSummary } = await import('./item-corpus.mjs');
+console.log('ITEM NAMES CHECKS OK (2406 IDs, 2047 localized, 2 ambiguous pairs, 0 collisions, 11 quoted names, ' + corpusSummary + ')');

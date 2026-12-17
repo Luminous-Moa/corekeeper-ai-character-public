@@ -141,9 +141,9 @@ public static class AIRailRead
             : $"RAIL swing held: ({rail.Value.x},{rail.Value.y}) is rail, hand {what} (no weapon / pickaxe takes the rail away) skill {skill}{(fight ? " (fight)" : "")}";
         if (!_lastLog.TryGetValue(player, out var last) || last.line != line || now - last.at > 2f) { _lastLog[player] = (line, now); AIPlayerSpikeMod.Log(line); }
         if (v == AIRail.SwingVerdict.LogOnly) return null;
-        shape = AIRail.Refuse($"(#,#)가 레일 칸이라 {what}(으)로 치지 않음 — 무기·곡괭이가 아닌 손으로 치면 레일이 떨어짐; 다른 자리에서 치거나 무기·곡괭이를 들어야 함");
+        shape = AIRail.Refuse($"(#,#)가 레일 칸이라 {what}(으)로 치지 않음 — 무기·캐는 도구가 아닌 손으로 치면 레일이 떨어짐; 다른 자리에서 치거나 무기·캐는 도구를 들어야 함");
         target = $"({rail.Value.x},{rail.Value.y})";
-        return AIRail.Refuse($"({rail.Value.x},{rail.Value.y})가 레일 칸이라 {what}(으)로 치지 않음 — 무기·곡괭이가 아닌 손으로 치면 레일이 떨어짐; 다른 자리에서 치거나 무기·곡괭이를 들어야 함");
+        return AIRail.Refuse($"({rail.Value.x},{rail.Value.y})가 레일 칸이라 {what}(으)로 치지 않음 — 무기·캐는 도구가 아닌 손으로 치면 레일이 떨어짐; 다른 자리에서 치거나 무기·캐는 도구를 들어야 함");
     }
 
     [ThreadStatic] internal static string LastHoldEndShape, LastHoldEndTarget;

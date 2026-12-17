@@ -243,7 +243,7 @@ function parity(m, row, p) {
     ctx.dbSince = p.ctx.dbSince;
     ctx.memTime = p.ctx.memTime;
     const opt = { maxQ: queries.length, sections: false, autoSpeech: true,
-      wantTiles: m.front.wantTilesFor?.(p.body.report, p.ctx.member, undefined, p.side) ?? false };
+      wantTiles: m.front.wantTilesFor?.(p.body.report, p.ctx.member, undefined, { ...p.side, game: p.ctx.game }) ?? false };
     return m.mem.runQueries(ctx, queries, opt);
   };
   const file = narrow(fi), database = narrow(di);

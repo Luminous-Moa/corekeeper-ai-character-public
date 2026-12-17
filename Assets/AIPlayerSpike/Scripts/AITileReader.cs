@@ -53,6 +53,20 @@ public class AITileReader
     private Dictionary<int2, SubMap> _subs;
     private int _watchReuses;   // TEST ONLY: kept-buffer reuses since this reader's last watch check
 
+    // A report owns its query and reads without updating shared query, profiling or watch state.
+    private readonly bool _reportRead;
+    internal AITileReader(EntityManager em)
+    {
+        _em = em;
+        _reportRead = true;
+        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<SubMapRegistry>()))
+            if (q.CalculateEntityCount() == 1)
+            {
+                _map = q.GetSingleton<SubMapRegistry>().IndexToEntity;
+                Ok = _map.IsCreated;
+            }
+    }
+
     public AITileReader(World server)
     {
         _em = server.EntityManager;
@@ -163,7 +177,7 @@ public class AITileReader
         }
         else if (_lastSet && key.x == _lastKey.x && key.y == _lastKey.y)
         {
-            if (AITestSwitches.Test && _lastHas) WatchLast(key);   // TEST ONLY (testcmds.on): the kept buffer against the live one
+            if (!_reportRead && AITestSwitches.Test && _lastHas) WatchLast(key);   // TEST ONLY (testcmds.on): the kept buffer against the live one
             layers = _lastLayers; return _lastHas;
         }
         if (_subs == null) _subs = new Dictionary<int2, SubMap>();
@@ -171,11 +185,12 @@ public class AITileReader
         {
             Entity sub = Entity.Null;
             s.Has = Ok && _map.TryGetValue(key, out sub) && _em.Exists(sub) && _em.HasBuffer<SubMapLayerBuffer>(sub);
-            if (s.Has) using (new AIFrameProf.Scope(ProfGetBuf)) s.Layers = _em.GetBuffer<SubMapLayerBuffer>(sub, true).AsNativeArray();   // waitdiag: tile.getbuf
+            if (s.Has && _reportRead) s.Layers = _em.GetBuffer<SubMapLayerBuffer>(sub, true).AsNativeArray();
+            else if (s.Has) using (new AIFrameProf.Scope(ProfGetBuf)) s.Layers = _em.GetBuffer<SubMapLayerBuffer>(sub, true).AsNativeArray();   // waitdiag: tile.getbuf
             s.Sub = sub;
             _subs.Add(key, s);
         }
-        else if (AITestSwitches.Test && s.Has && Watch(key, ref s)) _subs[key] = s;   // TEST ONLY (testcmds.on), as above
+        else if (!_reportRead && AITestSwitches.Test && s.Has && Watch(key, ref s)) _subs[key] = s;   // TEST ONLY (testcmds.on), as above
         _lastSet = true; _lastKey = key; _lastHas = s.Has; _lastLayers = s.Layers; _lastSub = s.Sub;
         layers = s.Layers;
         return s.Has;
@@ -319,7 +334,7 @@ public static class AITileReadWatch
 }
 
 // Wall durability from game data (same method as PathFindSystem.OnStartRunning): wall tileset -> object -> prefab
-// -> HealthCD.maxHealth, DamageReductionCD.reduction.
+// -> HealthCD.maxHealth, DamageReductionCD (reduction, maxDamagePerHit, minDamagePerHit).
 public static class AIWallData
 {
     // Runtime prefab fact; this also covers placed/natural variants without a name-based allowlist.
@@ -335,9 +350,27 @@ public static class AIWallData
     }
 
     public static bool TryGet(World server, int tileset, out int health, out int reduction, out ObjectID obj)
-        => TryGetTile(server, TileType.wall, tileset, out health, out reduction, out obj);
+        => TryGetTile(server, TileType.wall, tileset, out health, out reduction, out _, out _, out obj);
+    // the same with the per-hit bounds of its DamageReductionCD (maxPerHit 0: no cap)
+    public static bool TryGet(World server, int tileset, out int health, out int reduction, out int maxPerHit, out int minPerHit, out ObjectID obj)
+        => TryGetTile(server, TileType.wall, tileset, out health, out reduction, out maxPerHit, out minPerHit, out obj);
 
     // Maps a wall tileset to its ObjectID without looking up prefab health components.
+    internal readonly struct TileMap
+    {
+        public readonly TileWithTilesetToObjectDataMapCD Data;
+        public TileMap(TileWithTilesetToObjectDataMapCD data) { Data = data; }
+    }
+
+    internal static bool TryGetWallObject(World server, int tileset, out ObjectID obj, TileMap map)
+    {
+        obj = ObjectID.None;
+        if (server == null || !server.IsCreated || !map.Data.lookup.IsCreated ||
+            !map.Data.lookup.TryGetValue((TileType.wall, (Tileset)tileset), out ObjectDataCD od)) return false;
+        obj = od.objectID;
+        return obj != ObjectID.None;
+    }
+
     public static bool TryGetWallObject(World server, int tileset, out ObjectID obj)
     {
         obj = ObjectID.None;
@@ -346,10 +379,7 @@ public static class AIWallData
         {
             var lq = AIReadQuery<TileWithTilesetToObjectDataMapCD>.Of(server);
             if (lq.CalculateEntityCount() != 1) return false;
-            var lookup = lq.GetSingleton<TileWithTilesetToObjectDataMapCD>().lookup;
-            if (!lookup.TryGetValue((TileType.wall, (Tileset)tileset), out ObjectDataCD od)) return false;
-            obj = od.objectID;
-            return obj != ObjectID.None;
+            return TryGetWallObject(server, tileset, out obj, new TileMap(lq.GetSingleton<TileWithTilesetToObjectDataMapCD>()));
         }
         catch (Exception e)
         {
@@ -387,15 +417,36 @@ public static class AIWallData
         return TryReadLoadedWall(new AITileReader(server), server, p, out loadedTile, out hasWall, out obj);
     }
 
+    private static World _hostQueryWorld;
+    private static EntityQuery _hostQuery;
+
+    private static EntityQuery HostPlacementQueryOf(World server)
+    {
+        if (_hostQueryWorld != server || !_hostQueryWorld.IsCreated || !_hostQueryWorld.EntityManager.IsQueryValid(_hostQuery))
+        {
+            if (_hostQueryWorld != null && _hostQueryWorld != server && _hostQueryWorld.IsCreated && _hostQueryWorld.EntityManager.IsQueryValid(_hostQuery))
+                _hostQuery.Dispose();
+            _hostQuery = server.EntityManager.CreateEntityQuery(ComponentType.ReadOnly<PlayerGhost>(), ComponentType.ReadOnly<PlacementCD>());
+            _hostQueryWorld = server;
+        }
+        return _hostQuery;
+    }
+
+    public static void ClearHostPlacementQuery()
+    {
+        if (_hostQueryWorld != null && _hostQueryWorld.IsCreated && _hostQueryWorld.EntityManager.IsQueryValid(_hostQuery))
+            _hostQuery.Dispose();
+        _hostQueryWorld = null;
+        _hostQuery = default;
+    }
+
     // Reads non-AI PlayerGhost PlacementCD snapshots for host wall placement tracking.
-    public static void ReadHostPlacements(World server, List<HostPlacementSnap> outSnaps)
+    public static void ReadHostPlacements(World server, List<HostPlacementSnap> outSnaps, int frameSeq)
     {
         outSnaps.Clear();
         if (server == null || !server.IsCreated) return;
-        var em = server.EntityManager;
         var tr = new AITileReader(server);
-        int frame = Time.frameCount;
-        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PlayerGhost>(), ComponentType.ReadOnly<PlacementCD>()))
+        var q = HostPlacementQueryOf(server);
         using (var ents = q.ToEntityArray(Allocator.Temp))
         using (var placements = q.ToComponentDataArray<PlacementCD>(Allocator.Temp))
         {
@@ -420,7 +471,7 @@ public static class AIWallData
                     AimY = aim.y,
                     AimLoaded = aimLoaded,
                     AimHasWall = aimLoaded && aimHasWall,
-                    Frame = frame,
+                    Frame = frameSeq,
                 });
             }
         }
@@ -430,8 +481,10 @@ public static class AIWallData
 
     // 2026-11-08 (AIPathBreak): the same game data for another breakable tile type (a big root)
     public static bool TryGetTile(World server, TileType tileType, int tileset, out int health, out int reduction, out ObjectID obj)
+        => TryGetTile(server, tileType, tileset, out health, out reduction, out _, out _, out obj);
+    public static bool TryGetTile(World server, TileType tileType, int tileset, out int health, out int reduction, out int maxPerHit, out int minPerHit, out ObjectID obj)
     {
-        health = 0; reduction = 0; obj = ObjectID.None;
+        health = 0; reduction = 0; maxPerHit = 0; minPerHit = 0; obj = ObjectID.None;
         var em = server.EntityManager;
         try
         {
@@ -449,7 +502,7 @@ public static class AIWallData
             Entity prefab = PugDatabase.GetPrimaryPrefabEntity(od.objectID, bank, od.variation);
             if (prefab == Entity.Null || !em.HasComponent<HealthCD>(prefab)) return false;
             health = em.GetComponentData<HealthCD>(prefab).maxHealth;
-            if (em.HasComponent<DamageReductionCD>(prefab)) reduction = em.GetComponentData<DamageReductionCD>(prefab).reduction;
+            if (em.HasComponent<DamageReductionCD>(prefab)) { var dr = em.GetComponentData<DamageReductionCD>(prefab); reduction = dr.reduction; maxPerHit = dr.maxDamagePerHit; minPerHit = dr.minDamagePerHit; }
             return true;
         }
         catch (Exception e)
@@ -459,14 +512,14 @@ public static class AIWallData
         }
     }
 
-    // Damage estimate for the AI's next hit on a tile: base 20 (Constants.playerBaseMiningDamage) + the AI's
+    // Damage estimate for the AI's next hit on a tile: the game's base mining damage (AIMiningData.Bare) + the AI's
     // summarized Mining condition effect (granted e.g. by an equipped pick). Estimate only; the game's
     // CalculateDamage has more terms.
     public static int EstimateMiningDamage(World server, Entity player, out int miningEffect)
     {
         miningEffect = 0;
         try { miningEffect = EntityUtility.GetConditionEffectValue(ConditionEffect.Mining, player, server); } catch { }
-        return 20 + miningEffect;
+        return AIHandCapabilities.Gross(AIMiningData.Bare, 0, miningEffect);
     }
 
     // Diagnosis while swinging: the AI's player state bits, pending tile-damage entries for p, and entities tagged as

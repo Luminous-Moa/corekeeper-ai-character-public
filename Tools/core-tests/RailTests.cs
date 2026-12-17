@@ -49,7 +49,7 @@ public static class RailTests
         var f = new AIDetonateRules.Facts
         {
             Explosive = true, ClusterCount = 1, StandFound = true, RetreatFound = true, RetreatTiles = 3,
-            HpFrac = 1f, ToolFound = true, ToolMeasured = true, ToolHit = 3, WallHp = 287,
+            HpFrac = 1f, ToolFound = true, ToolId = "CopperMiningPick", WallReduction = 26, ToolGross = 29, WallHp = 287,
         };
         f.People.Add(new AIDetonateRules.Person { Name = "호스트(사람)", Read = true, Dist = 30f });
         return f;

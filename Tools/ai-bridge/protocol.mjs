@@ -215,39 +215,45 @@ export function goalShape(g, warn, at = 'goal') {
 export const ABOUT_MAX = 6, ABOUT_MAX_LEN = 60;
 const ABOUT_WS = /^[\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]+|[\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]+$/g;
 const aboutTrim = (s) => s.replace(ABOUT_WS, '');
-export function aboutKey(x) {
-  if (typeof x !== 'string') return null;
+function parseAboutKey(x) {
+  if (typeof x !== 'string') return { key: null, why: '글자가 아님' };
   const k = aboutTrim(x);
   const m = /^(o|n|area|p):/.exec(k);
-  if (!m) return null;
+  if (!m) return { key: null, why: '접두사는 o:·n:·area:·p: 가운데 하나' };
   let rest = aboutTrim(k.slice(m[0].length));
-  if (!rest) return null;
+  if (!rest) return { key: null, why: '접두사 뒤 이름이 비어 있음' };
   if (m[1] === 'o') {
-    if (!/^[0-9]+$/.test(rest)) return null;
+    if (!/^[0-9]+$/.test(rest)) return { key: null, why: 'o: 뒤는 숫자만 씀' };
     rest = rest.replace(/^0+(?=[0-9])/, '');
   }
   const key = m[0] + rest;
-  return key.length <= ABOUT_MAX_LEN ? key : null;
+  return key.length <= ABOUT_MAX_LEN ? { key, why: null } : { key: null, why: `${ABOUT_MAX_LEN}자 초과` };
 }
-export function aboutKeys(v) {
-  if (!Array.isArray(v)) return null;
-  const keys = [];
-  for (const x of v) {
-    if (keys.length >= ABOUT_MAX) break;
-    const k = aboutKey(x);
-    if (k && !keys.includes(k)) keys.push(k);
+export function aboutKey(x) { return parseAboutKey(x).key; }
+export function aboutKeys(v, onDrop = null) {
+  if (!Array.isArray(v)) {
+    if (v != null) onDrop?.(`about ${show(v)} 뺌(목록이 아님: ["o:번호", "n:이름", "area:바이옴", "p:이름"] 꼴)`);
+    return null;
+  }
+  const keys = [], seen = new Set();
+  for (const [i, x] of v.entries()) {
+    const { key, why } = parseAboutKey(x);
+    if (!key) { onDrop?.(`about[${i}] ${show(x)} 뺌(${why})`); continue; }
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (keys.length >= ABOUT_MAX) onDrop?.(`about[${i}] ${show(x)} 뺌(최대 ${ABOUT_MAX}개까지만 받음)`);
+    else keys.push(key);
   }
   return keys.length ? keys : null;
 }
 
-// 문구 BC L20 (2026-11-25, user decision): what shape() takes out of a bad field (order, orders, valuable, stash, gear, step, extra,
-// avoid, base, farm_plan) is told to the upper LLM. Each
-// drop is one Korean line pushed to `drops` (when given); plan.mjs joins them into the reply's shape_dropped and the mod puts
-// it in the next report's last_answer_rejected (AIPlanner.Apply). The value shown is the entry as given, cut at SHOW_MAX.
-// 검수 사소 2: bounded — a value (or a step key) shown is cut at SHOW_MAX, and dropsText keeps the first DROPS_MAX lines and says how
-// many more there were (the mod carries last_answer_rejected in every report until an answer is taken).
+// plan.mjs joins the bounded drop messages into shape_dropped for the next report's
+// timeline my_decision.effects(answer_partial_rejected).
 const SHOW_MAX = 80, DROPS_MAX = 8;
-const cut = (t) => (t.length > SHOW_MAX ? t.slice(0, SHOW_MAX) + '…' : t);
+const cut = (t) => {
+  const cs = [...t];
+  return cs.length > SHOW_MAX ? cs.slice(0, SHOW_MAX).join('') + '…' : t;
+};
 const show = (v) => { let t; try { t = JSON.stringify(v); } catch { t = String(v); } return cut(t === undefined ? String(v) : t); };
 export function dropsText(drops) {
   if (!Array.isArray(drops) || drops.length === 0) return undefined;
@@ -394,16 +400,28 @@ export function shape(a, warn, drops) {
     else {
       const one = !Array.isArray(a.base);
       a.base = list.filter((e, i) => {
-        const bad = (why) => { drop(`${one ? 'base' : `base[${i}]`} ${show(e)} 뺌(${why})`); return false; };
+        const label = one ? 'base' : `base[${i}]`;
+        const bad = (why) => { drop(`${label} ${show(e)} 뺌(${why})`); return false; };
         if (!e || typeof e !== 'object' || Array.isArray(e)) return bad('객체가 아님');
         if (!BASE_ACTIONS.includes(e.do)) return bad(`do는 ${BASE_ACTIONS.join('·')}`);
         if (e.at === null) delete e.at;
         if (e.at != null && (typeof e.at !== 'string' || !e.at.trim())) return bad('at은 비지 않은 장소 글');
         const keep = e.do === 'area_redo' ? ['do', 'at', 'note'] : ['do', 'at'];
-        for (const k of Object.keys(e)) if (!keep.includes(k)) delete e[k];
+        for (const k of Object.keys(e)) if (!keep.includes(k)) {
+          drop(`${label}의 알 수 없는 칸 ${show(k)} 뺌(쓸 수 있는 칸: ${keep.join('·')})`);
+          delete e[k];
+        }
         if (Object.hasOwn(e, 'note')) {
-          const n = typeof e.note === 'string' ? [...e.note.trim()].slice(0, BASE_NOTE_MAX).join('') : '';
-          if (n) e.note = n; else delete e.note;
+          const note = e.note;
+          const trimmed = typeof note === 'string' ? note.trim() : '';
+          if (!trimmed) {
+            if (note != null) drop(`${label}의 note ${show(note)} 뺌(${typeof note === 'string' ? '비지 않은 글자' : '글자가 아님'})`);
+            delete e.note;
+          } else {
+            const chars = [...trimmed];
+            if (chars.length > BASE_NOTE_MAX) drop(`${label}의 note는 앞 ${BASE_NOTE_MAX}자만 유지했고 초과분은 잘림`);
+            e.note = chars.slice(0, BASE_NOTE_MAX).join('');
+          }
         }
         return true;
       });
@@ -430,7 +448,7 @@ export function shape(a, warn, drops) {
   }
   // "about" (2026-11-11 기억 연결): the memory keys the answer is about. A bad part is dropped, never the whole answer:
   // the mod writes the keys into the d.about of the chat / order / plan_result events this answer makes.
-  if (a.about !== undefined) { const k = aboutKeys(a.about); if (k) a.about = k; else delete a.about; }
+  if (a.about !== undefined) { const k = aboutKeys(a.about, drop); if (k) a.about = k; else delete a.about; }
   return null;
 }
 
@@ -444,7 +462,7 @@ export const cliErr = (d, err = null) => (err && LLM_ERRORS.has(err) ? err : /ti
 // recall_summary (the mod's reader takes top-level keys; an older one drops a key it does not know). Absent otherwise —
 // off and shadow never have it (the reply's keys as before).
 // shapeDropped (문구 BC L20): what shape() took out of this answer's parts (its drops joined); only with an answer
-// that goes to the mod. The mod adds it to the next report's last_answer_rejected. Absent otherwise (the reply's keys as before).
+// that goes to the mod. The mod adds it to the next report's timeline my_decision.effects(answer_partial_rejected). Absent otherwise (the reply's keys as before).
 export function envelope({ error, member, cli, r, totalMs, body, answer, bad, loop, brief, lastTurnChars, usage, index, pfUsed, memdbNote, shapeDropped }) {
   return {
     ok: !error, member, cli, model: r.model, effort: r.effort, ms: totalMs, report_id: body.report_id, goal_rev: body.goal_rev,

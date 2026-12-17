@@ -28,20 +28,21 @@ public static partial class BagTidyTests
             "CF-2 the tidy still puts the chests (TidyPlan over every row); the want has none");
         Check(AIChestSort.WantRows(null).Count == 0 && AIChestSort.WantRows(new List<TidyItem> { null }).Count == 0, "CF-2 null / null rows: nothing");
 
-        // 3. the tilt it removes: every base chest opened and full, the bag holds only the chest about to be placed — before, that chest was
-        //    the want with no room (allowed); now nothing to put (skipped)
-        var full = new SortChest { Key = "a", X = 0, Y = 0, Free = 0 }; full.Items["Wood"] = 9999;
-        ChestPlaceFacts F(List<TidyItem> bag) => new ChestPlaceFacts
+        // 3. bag-independent chest check: a full unclassified chest allows placing even with empty want; a <70% chest blocks even with surplus wood
+        var full = new SortChest { Key = "a", X = 0, Y = 0, Slots = 18, Free = 0 }; full.Items["Wood"] = 9999;
+        var half = new SortChest { Key = "a", X = 0, Y = 0, Slots = 18, Free = 9 }; half.Items["Wood"] = 9999;
+        ChestPlaceFacts F(SortChest c, List<TidyItem> bag) => new ChestPlaceFacts
         {
-            IsChest = true, InBase = true, Count = 1, Item = "WoodenChest", TableLive = true, BaseId = "b", Chests = new List<SortChest> { full },
+            IsChest = true, InBase = true, Count = 1, Item = "WoodenChest", TableLive = true, BaseId = "b", Chests = new List<SortChest> { c },
             Want = AIChestSort.WantOf(null, AIShareRules.TidyPlan(bag, null, AIShareRules.TidyAt.T2).ConvertAll(p => new ChestWant { Item = p.Item, N = p.Put, Group = ChestGroup.Placeable, Stack = 1 })),
         };
         var onlyChest = new List<TidyItem> { On("WoodenChest", ShareKind.Chest, 1) };
-        var before = AIChestSort.PlaceAllowed(F(onlyChest)); var now = AIChestSort.PlaceAllowed(F(AIChestSort.WantRows(onlyChest)));
-        Check(before.Checked && before.Allow && now.Checked && !now.Allow && now.Why.Contains("넣을 것 없음"),
-            $"CF-3 the chest to place is no surplus asking for room: before allowed ({before.Log}), now skipped ({now.Why})");
+        var dFull = AIChestSort.PlaceAllowed(F(full, AIChestSort.WantRows(onlyChest)));
         var withWood = new List<TidyItem> { On("WoodenChest", ShareKind.Chest, 1), On("Wood", ShareKind.Material, 30) };
-        var wood = AIChestSort.PlaceAllowed(F(AIChestSort.WantRows(withWood)));
+        var dHalf = AIChestSort.PlaceAllowed(F(half, AIChestSort.WantRows(withWood)));
+        var wood = AIChestSort.PlaceAllowed(F(full, AIChestSort.WantRows(withWood)));
+        Check(dFull.Checked && dFull.Allow && dHalf.Checked && !dHalf.Allow && dHalf.Fact.SkipKind == ChestSkipKind.UnclassifiedRoom,
+            $"CF-3 bag-independent: full base allows with empty want ({dFull.Log}), <70% base skips even with wood ({dHalf.Why})");
         Check(wood.Checked && wood.Allow, $"CF-3 a real surplus with no room still allows one ({wood.Log})");
 
         // 5. (review.md 중요-1) the stored chest rule both flows read: main base, no missing route lately, not all held by another member's plan,
@@ -92,8 +93,9 @@ public static partial class BagTidyTests
               && door.Contains("var r = AIBase.StoredRow(id, x, y, n, false);\n            if (!AIChestSort.StoredOk(r)) return;")
               && widen.Contains("var rows = AIBaseWidenDoorRun.KnownStoredRows(server, player, id => id == chestItem);") && widen.Contains("while (AIChestSort.ChestSource(0, true, rows, tried, out var pick) == AIChestSort.FromChest)"),
             "CF-4 widen store: a stored chest item (the door step's known chests) taken before one is made, on only; the bag's first as before");
-        Check(sort.Contains("AIShareRules.TidyPlan(AIChestSort.WantRows(ChestTidyItems(server, player, rest, taken)), new HashSet<string>())"),
-            "CF-4 WantNow reads its surplus through WantRows (Judge runs on only)");
+        Check(sort.Contains("if (AIBasePick.Parse(w, out bool pickMain, out int px, out int py))") && sort.Contains("var mb = AIShareBases.Main(SharedBases());")
+              && sort.Contains("TryFirstPair(w, \"rect:\"") && sort.Contains("var b = StandingBase(p.x, p.z);"),
+            "CF-4 PlaceTile matches AIPlaceGoal.Resolve (main base, outpost, rect/line, standing base) without cross-talk");
         // the chest the preparation took out (behaviour: execution-tests ● the chest the preparation took out): the take row offered marks
         // its key under the goal, a take of it finished under that goal marks the chest (in that world) while it is in the bag, the place
         // line and the taken place ask PrepPlaceGo

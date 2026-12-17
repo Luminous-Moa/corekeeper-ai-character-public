@@ -35,8 +35,7 @@ foreach(var goal in new[]{GoalKind.None,GoalKind.Gather})foreach(bool danger in 
  var input=new AsmInput{goal=goal,combat=danger,closeFight=danger,lLife=foods,lCont=new(),lFollow=new(),lEnemy=new(),lCombat=new(),lCraft=new(),lMine=new(),lDig=new(),lRemember=new(),lItem=new(),lDigExplore=new(),lOther=new(),foodPicks=new()};
  var offered=AICandidateAssembler.Select(input,_=>true,_=>true,out _,out _,out _);AICandidateAssembler.Finish(offered,new AsmCand{kind="wait",key="wait"});
  Check(offered.Exists(c=>c.kind=="eat"),$"actual final assembler preserves produced food goal={goal} combat={danger}");
- Check(offered.Count(c=>c.kind=="dig")==2&&offered.Exists(c=>c.key=="dig:1,0"),"actual final assembler preserves all supply alternatives (two chest walks, second food of chest (1,0) joined to its walk)");
- Check(f.lLife.Count(c=>c.kind=="dig")==2&&f.lLife.Exists(c=>c.key=="dig:2,0"),"actual supply producer preserves all three remembered chest/item sources while food is already carried (verbatim TakeOrGo, review-5 G2)");
+ Check(!offered.Exists(c=>c.kind=="dig")&&!f.lLife.Exists(c=>c.kind=="dig"),"AIFood.Candidates produces bag eat rows only without off-screen chest walks");
 }
 AIEdge.Enabled=true;var edges=new FoodProbe{Goal=new(){kind=GoalKind.None}};edges.Edge();Check(edges.lEdge.Count==1&&edges.lEdge[0].kind=="edgerepair","actual Prep guard producer call remains active with None goal (retired AIEdge.Candidates removed)");AIEdge.Enabled=false;
 // Review-5 G3 (measure only, no change): the chest-side worst case through the real assembler. Per producer at most 40
@@ -49,15 +48,6 @@ AIEdge.Enabled=true;var edges=new FoodProbe{Goal=new(){kind=GoalKind.None}};edge
  int total=g3o.Count+40+3;
  Console.WriteLine($"MEASURE review-5 G3: chest-side worst 41 store + 40 food + 43 life step, walls {walls} -> assembler {g3o.Count} + life step 43 = {total} ({(total<=255?"within":"OVER")} 255; chest-side alone {g3o.Count-walls+43})");
  Check(walls>0||total<=255,"review-5 G3: the chest-side worst alone stays within 255 (measured, not changed)");}}
-// Review-5 G2: an off-screen chest with nine foods and an in-view source; duplicates and the running walk spend no route budget.
-{AIBase.SeedFoodWarehouse();var g2=new FoodProbe{Goal=new AIGoal{kind=GoalKind.None},o=new AIObservation{hunger=10}};var g2r=AIBase.FoodTakeCandidates(default,default,g2.o,"","hungry");
- Check(g2r.Count(c=>c.kind=="dig")==1&&g2r.Exists(c=>c.kind=="take"&&c.itemId==ObjectID.Kelp),"review-5 G2: nine foods of one off-screen chest join one walk and the in-view source is still offered");
- Check(g2r.Single(c=>c.kind=="dig").key=="dig:30,0","review-5 G2: the joined walk targets that chest");
- g2r=AIBase.FoodTakeCandidates(default,default,g2.o,"dig:30,0","hungry");
- Check(g2r.Exists(c=>c.kind=="take"&&c.itemId==ObjectID.Kelp),"review-5 G2: while walking to that chest (the running action), its foods spend no route budget and the in-view source is offered");
- AIApproach.NoRoute.Add(new int2(30,0));g2r=AIBase.FoodTakeCandidates(default,default,g2.o,"","hungry");
- Check(g2r.Exists(c=>c.kind=="take"&&c.itemId==ObjectID.Kelp)&&!g2r.Exists(c=>c.kind=="dig"),"review-5 G2: nine missing routes of one chest spend the budget of 8; off-screen tries stop, the in-view source is still offered");
- AIApproach.NoRoute.Clear();AIBase.SeedFood();AIBase.InView=new();}
 foreach(var goal in new[]{GoalKind.None,GoalKind.Gather}){var other=new FoodProbe{Goal=new(){kind=goal},gatherOre=goal==GoalKind.Gather};other.mates.Add(new(){entity=new Entity{Index=5},dist=8,name="host"});other.FollowVisible();Check(other.lFollow.Count==1&&!other.lFollow[0].progress,"actual visible follow producer works outside Follow/Explore/Free without inventing goal progress");AIMemory.SeedOres();other.wanted.Add(ObjectID.CopperOre);other.RememberedOres();Check(other.lRemember.Count==2&&other.lRemember.Find(c=>c.targetLabel.Contains("TinOre")).progress==false&&other.lRemember.Find(c=>c.targetLabel.Contains("CopperOre")).progress==other.gatherOre,"actual remembered ore producer exposes both known ore kinds outside wantedFirst restriction");}
 var plant=new FoodProbe{Goal=new(){kind=GoalKind.Gather},gatherOre=true};plant.wanted.Add(ObjectID.Mushroom);var wild=new FoodPlant{plant=true,ripe=false,harvest=ObjectID.Mushroom,food=ObjectID.Mushroom};Check(plant.PlantEntry(wild,false)&&!plant.PlantProgress(wild),"actual wild unripe entry remains selectable for matching harvest goal without false harvest progress");Check(!plant.PlantEntry(wild,true),"actual growing crop on dug-up ground protection remains");
 Console.WriteLine("ALL PASS "+checks);

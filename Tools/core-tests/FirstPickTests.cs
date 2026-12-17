@@ -170,7 +170,10 @@ public static class FirstPickTests
             && pl.Contains("FindToldOf(prevWorld ?? AIPlayerSpikeMod.WorldId).Drop(keys);"), "FP13 Reset clears the rare find alerts and keys; those not told stay owed in their world");
         C(pl.Contains("if (s.FindAlert.World != null && s.FindAlert.World != (w ?? \"\")) FindReset();") && pl.Contains("catch (Exception e) { s.FindAlert.RemoveStaged(ev); told.Drop(new[] { key });")
             && pl.Contains("string g = AIRareFinds.GiveKoOf(item);"), "FP13 failure after Begin gives the place back (owed); another world's alerts and keys go first; the gives' Korean names");
-        C(pl.Contains("System.IO.File.Replace(tmp, p, null); else System.IO.File.Move(tmp, p);") && pl.Contains("var step = AIRareFinds.Next(") && Src("AIReportGather.cs").Contains("F.FindAlertFacts = AIPlanner.TakeFindAlertEvents();"),
+        int ftIdx = pl.IndexOf("private static void FindToldSave(", StringComparison.Ordinal);
+        int ftEnd = ftIdx >= 0 ? pl.IndexOf("private static void FindTold(", ftIdx, StringComparison.Ordinal) : -1;
+        string ftSave = ftIdx >= 0 && ftEnd > ftIdx ? pl.Substring(ftIdx, ftEnd - ftIdx) : "";
+        C(ftSave.Contains("AIRecords.Writer.Replace(") && pl.Contains("var step = AIRareFinds.Next(") && Src("AIReportGather.cs").Contains("F.FindAlertFacts = AIPlanner.TakeFindAlertEvents();"),
             "FP13 finds-told.json written whole (temp + replace), the tick by Core's steps, the report's find_alert");
     }
 

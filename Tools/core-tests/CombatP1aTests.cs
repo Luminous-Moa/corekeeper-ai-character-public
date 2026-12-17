@@ -189,7 +189,7 @@ public static class CombatP1aTests
             Program.Check(o.Start && o.LeaveTake && f.St.FleeOrder && !f.St.FleeHealth && f.St.BossFlee && f.St.BossFlees == 1 && f.St.LeaveHelds == 0 && !o.HeldNow,
                 "CHO P1a (3.5.1-7, I10): a boss is not refused — taken to run away (FleeOrder, why boss, bossFlee=1)");
             string bh = Code(Src("AIBrain.CombatScript.cs"));
-            Program.Check(bh.Contains("AIPlanner.AddEventRecord(EventRecord.CombatBossFled(bossKey, bn), force: false);") && bh.Contains("bool boss = bossAt >= 0 && bossAt < run.MineFoes.Count;"),
+            Program.Check(bh.Contains("AIPlanner.AddEventRecord(EventRecord.CombatBossFled(bn), force: false);") && bh.Contains("bool boss = bossAt >= 0 && bossAt < run.MineFoes.Count;"),
                 "CHO P1a wiring: the boss's flight is reported upward via CombatBossFled");
         }
         // I8a: 3050 → ①, 3180 → ⑦a — from the game facts, as the safety valve and the category read them
@@ -420,7 +420,7 @@ public static class CombatP1aTests
         Program.Check(P.RangedSenseTiles >= 15f + P.RangedClearPad && P.RangedSenseTiles > P.SenseTiles
             && se.Contains("if (d > P.SenseTiles && !(d <= P.RangedSenseTiles && RangedKindAt(em, ents[i])) && !bossInRange && !AIBrain.CombatScriptIsGuarding(ents[i])) continue;")
             && se.Contains("bool bossInRange = em.HasComponent<BossCD>(ents[i])")
-            && se.Contains("return k.Known && (k.Range || k.RangeMax > 0f);"),
+            && se.Contains("return k.Known && (k.Range || k.Beam || k.Mortar || k.RangeMax > 0f);"),
             $"CSE ace247e3 결함 2: a ranged kind stays in the sense to {P.RangedSenseTiles} tiles (≥ range 15 + 1.5) — held #5's end at 15.8 tiles from the take had no Shaman in a 12-tile sense");
         // 결함 4: the end line says why the ranged enemy no longer holds the flight
         Program.Check(AICombatFlee.RangedOutWhy(false, 0f, false, 0f, 15f, P) == "감각 밖" && AICombatFlee.RangedOutWhy(true, 11f, false, 10f, 15f, P) == "10초 기억 지남"
@@ -455,10 +455,10 @@ public static class CombatP1aTests
         Program.Check(AICombatScript.HitTargetsMe(false, 1.5f, P) && !AICombatScript.HitTargetsMe(false, 2.5f, P) && !AICombatScript.HitTargetsMe(false, -1f, P) && AICombatScript.HitTargetsMe(true, -1f, P),
             "CHO e96808fd 결함 2: an enemy that hit me within 2 s targets me (the boss read 'notMe' while it hit 175 → 86)");
         string ed = Code(Src("AIEdge.Reach.cs")), bh = Code(Src("AIBrain.CombatScript.cs")), se = Code(Src("AICombatSense.cs"));
-        int iBoss = ed.IndexOf("if (em.HasComponent<SlimeBossJumpStateCD>(e))", StringComparison.Ordinal), iState = ed.IndexOf("if (!AIBaseGuard.CombatStateName(em.GetComponentData<StateInfoCD>(e).currentState.ToString())) return false;", StringComparison.Ordinal);
-        Program.Check(iBoss > 0 && iState > iBoss && ed.Contains("isTarget(AIJumpRead.Resolve(em, em.GetComponentData<SlimeBossJumpStateCD>(e).target))")
+        int iBoss = ed.IndexOf("case StateID.SlimeBossJump:", StringComparison.Ordinal), iResolve = ed.IndexOf("AIJumpRead.Resolve(em, raw)", StringComparison.Ordinal);
+        Program.Check(iBoss > 0 && iResolve > 0 && ed.Contains("TryResolveTarget(em, em.GetComponentData<SlimeBossJumpStateCD>(e).target, out target)")
             && bh.Contains("AICombatScript.HitTargetsMe(false, hf0.HitMeAt > -900f ? now - hf0.HitMeAt : -1f, CombatScriptParams.Default)) targetsMe = true;") && se.Contains("if (AICombatScript.HitTargetsMe(f.TargetsMe, f.HitMeAt > -900f ? now - f.HitMeAt : -1f, P)) f.TargetsMe = true;"),
-            "CHO e96808fd 결함 2 wiring: AIEdge.Targets reads the boss slime's jump target (design 1.1) before the state names; the observation and the sense count a recent hit as targeting me");
+            "CHO e96808fd 결함 2 wiring: AIEdge.TryReadTarget resolves the boss slime's jump target via AIJumpRead.Resolve; the observation and the sense count a recent hit as targeting me");
         // 결함 3: the quiet after an escape holds ordinary requests too once the fight is over
         {
             var st = new CombatScriptState(5); st.BeginFight(1, 0f); st.TakeOver(0f); st.EscapeEnd(10f);

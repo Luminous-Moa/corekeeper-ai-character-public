@@ -20,6 +20,18 @@ export const defaults = () => JSON.parse(fs.readFileSync(path.join(HERE, 'defaul
 // Where the user's settings are: AI_BRIDGE_CONFIG, else <bridge home>\config.json.
 export const configPath = (env = process.env) => env.AI_BRIDGE_CONFIG || path.join(bridgeHome(env), 'config.json');
 
+export const DEFAULT_PORT = 8331;
+export function resolvePort(envPort, cfgPort) {
+  const raw = String(envPort ?? '').trim();
+  if (raw) {
+    if (/^\d+$/.test(raw) && Number(raw) <= 65535) return Number(raw);
+    throw new Error(`잘못된 포트 값(AI_BRIDGE_PORT=${envPort})`);
+  }
+  if (cfgPort === undefined) return DEFAULT_PORT;
+  if (Number.isInteger(cfgPort) && cfgPort >= 1 && cfgPort <= 65535) return cfgPort;
+  throw new Error(`잘못된 포트 값(config.port=${JSON.stringify(cfgPort)})`);
+}
+
 // The user's settings object ({} when there is no file).
 export function readConfig(env = process.env) {
   const f = configPath(env);

@@ -114,22 +114,18 @@ public static class BaseStockPrincipleTests
                 $"BSTP-take. Core take rules: main-base table range{(range ? "" : " — range FAILED")}; P1 named chest counts only that chest (named: {AIPlanMaterials.ShortText(walkNamed)}){(p1 ? "" : " — P1 FAILED")}");
         }
 
-        // BSTP-paths (principle-gap 1-2, cause 1-4 에 없던 자리): the hunger food take (FoodTakeCandidates), the field's seed take
-        // (ItemTakeCandidates) and the store's chest preparation path (BaseChests → ChestTarget, placing a chest; the stall words and
-        // /ai base follow) read KnownChests with basestock.on — a food / seed only a base table chest holds gets its take row, a table chest
-        // with room keeps a new chest from being made or placed; off: the memory as before (KnownChests = OwnChests, the same order)
+        // BSTP-paths: the field's seed take (ItemTakeCandidates) and the store's chest preparation path (BaseChests)
+        // read KnownChests; unused FoodTakeCandidates is removed.
         {
-            string food = Body(bas, "public static List<AICandidate> FoodTakeCandidates("), item = Body(bas, "public static List<AICandidate> ItemTakeCandidates(");
-            Program.Check(food.Contains("var known = KnownChests();") && food.Contains("if (known.Count == 0) return res;") && food.Contains("foreach (var c in known)") && !food.Contains("S.chests")
+            string item = Body(bas, "public static List<AICandidate> ItemTakeCandidates(");
+            Program.Check(!bas.Contains("FoodTakeCandidates(")
                 && item.Contains("foreach (var c in KnownChests())") && !item.Contains("S.chests")
                 && bas.Contains("public static List<ChestMem> BaseChests() => Bases().InBases(KnownChests(), c => ((float)c.tile.x, (float)c.tile.y), StandRadius);")
-                // 상자-후보-기지밖 (E): these BaseChests counts are BaseRoomForStore's fallback (off: the same count; BAGTIDY-CHESTOUTSIDE CO-4)
-                // 기지 선택 base 범위 (재검수 중요 B): through StoreRoomChests (BaseChests, the main base's only for the base words)
                 && bas.Contains("() => StoreRoomChests(AIBrain.Goal.where).Exists(c => !AIChestWay.Of(c.tile).NoWay && (c.openedUnix == 0 || c.free > 0)))) return ObjectID.None;")
                 && bas.Contains("() => StoreRoomChests(g.where).Exists(m2 => !AIChestWay.Of(m2.tile).NoWay && MayStoreKnownChest(server, player, m2, bag, inView)))")
                 && bas.Contains("internal static List<ChestMem> StoreRoomChests(string w) { var all = BaseChests(); return AIInventory.IsBaseWhere(w) ? all.FindAll(c => AIInventory.BaseWhereChest(null, Entity.Null, true, w, c.tile)) : all; }")
-                && bas.Contains("if (n == 0 && ci != ObjectID.None && haveChest > 0 && placeHere && !BaseRoom())"),   // 보관base-통합 A10: a base-words store places only inside the main base's range
-                "BSTP-paths. hunger food · seed takes and the chest preparation path (BaseChests: ChestTarget, placing a chest) read KnownChests with basestock.on (a base chest is the table's); off: the memory; the place-chest line itself unchanged");
+                && bas.Contains("if (n == 0 && ci != ObjectID.None && haveChest > 0 && placeHere && !BaseRoom())"),
+                "BSTP-paths. unused FoodTakeCandidates removed; seed takes (ItemTakeCandidates) and chest preparation (BaseChests) read KnownChests");
         }
 
         // BSTP-entry (principle-gap ③-4 (가)): a take / store naming no chest gets the ① rules' errand (ScriptChestErrand) as the first

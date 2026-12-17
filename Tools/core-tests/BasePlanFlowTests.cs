@@ -18,7 +18,17 @@ using System.Linq;
 
 public static class BasePlanFlowTests
 {
-    public static void Run() { Kinds(); First(); Happy(); Late(); Retries(); DownStays(); Queue(); SignalsCall(); TriesStuck(); NoTry(); Releases(); RevRestart(); AreaAtRead(); ZoneInside(); FirstLookReady(); DownRetry(); RevOnce(); DigBack(); MovedUnseen(); DigOffTries(); DigOffRev(); NoDig(); NoUpperWords(); NoSlot(); SlotNote(); SlotOnly(); RecordedP3(); HourCap(); ApplyDig(); FarmReader(); MovedOnly(); MovedSignals(); Wired(); }
+    public static void Run() { Kinds(); First(); Happy(); Late(); OnlyClaude(Retries); OnlyClaude(DownStays); Queue(); SignalsCall(); TriesStuck(); NoTry(); Releases(); RevRestart(); OnlyClaude(AreaAtRead); ZoneInside(); FirstLookReady(); DownRetry(); RevOnce(); DigBack(); MovedUnseen(); DigOffTries(); DigOffRev(); NoDig(); NoUpperWords(); NoSlot(); OnlyClaude(SlotNote); OnlyClaude(SlotOnly); RecordedP3(); ResolvedSlotSignalsTest(); OnlyClaude(HourCap); OnlyClaude(NoSlotStatusTest); ApplyDig(); FarmReader(); MovedOnly(); MovedSignals(); Members(); Wired(); }
+
+    // a case on the world's members on (AIBaseAreaFlow.WorldMembers), put back after it. OnlyClaude: one member — a pass-on reply
+    // (429 · 503 login …) has no next member and is a failed call (the cases of the failed-call retries, the down spell, the cap)
+    internal static void WithMembers(IList<(string, string)> members, Action a)
+    {
+        var keep = AIBaseAreaFlow.WorldMembers;
+        AIBaseAreaFlow.WorldMembers = () => members;
+        try { a(); } finally { AIBaseAreaFlow.WorldMembers = keep; }
+    }
+    internal static void OnlyClaude(Action a) => WithMembers(new List<(string, string)> { ("claude", "Claude") }, a);
 
     // ------------------------------------------------------------------ the harness: a world's runner and brain on a fake clock
 
@@ -110,10 +120,10 @@ public static class BasePlanFlowTests
         var w = new W();
         var bp = AIBasePlanFlow.BasePlan; var fp = AIBasePlanFlow.FarmPlan;
         Program.Check(w.B.Registered && w.F.Registered(bp) && w.F.Registered(fp) && bp.Check() == "" && fp.Check() == "" && AIBasePlanFlow.Register(w.F)
-                      && bp.Name == "base_plan" && fp.Name == "farm_plan" && bp.Members.SequenceEqual(new[] { "claude" }) && fp.Members.SequenceEqual(new[] { "claude" }) && !bp.PassOn && !fp.PassOn
+                      && bp.Name == "base_plan" && fp.Name == "farm_plan" && bp.PassOn && fp.PassOn && bp.Members[0] == "claude" && bp.Members.Length == 4 && fp.Members.SequenceEqual(bp.Members)
                       && bp.Order == 1 && fp.Order == 2 && AIBaseAreaFlow.BaseArea().Order == 0 && bp.PromptRev == AIBasePlanMap.PromptRev && fp.PromptRev == AIFarmPlanRules.PromptRev
                       && bp.AutoGapMs == 20 * 60_000 && bp.HostGapMs == 60_000 && bp.LoadTag != fp.LoadTag,
-            "BASEPLANFLOW kinds (S4 6.8, C1 검수 L6): base_plan · farm_plan registered by name with every value — claude only, no passing on, after base_area (0 < 1 < 2), their own rev, base_plan's auto gap 20 min and host gap 60 s; registering again is fine");
+            "BASEPLANFLOW kinds (S4 6.8, C1 검수 L6): base_plan · farm_plan registered by name with every value — the members' table order (claude first, 4 members; the world's members on in the game), passing on, after base_area (0 < 1 < 2), their own rev, base_plan's auto gap 20 min and host gap 60 s; registering again is fine");
         var other = new JudgeFlow(); var l = new List<string>(); other.Log = s => l.Add(s);
         var copy = new JudgeKind { Name = "base_plan", LoadTag = "x", Members = new[] { "gpt" }, PromptRev = 1, AutoGapMs = 1, HostGapMs = 1, Radius = 1, WideRadius = 1, Read = a => null };
         other.Register(copy);
@@ -215,46 +225,58 @@ public static class BasePlanFlowTests
         w.B.Look(null, w.Look, w.Now);
         var s = ReadSend(w);
         var times = new List<long>(); var members = new List<string>(); var downs = new List<bool>(); var holds = new List<string>();
-        string[] errs = { "limit", "login", "limit", "busy" };
-        int[] https = { 429, 503, 429, 409 };
-        for (int i = 0; i < 4 && s != null; i++)
+        string[] errs = { "limit", "login", "limit", "busy", "busy" };
+        int[] https = { 429, 503, 429, 409, 409 };
+        for (int i = 0; i < 5 && s != null; i++)
         {
             members.Add(s.Member);
             w.F.Replied(s, JudgeReply.Of(https[i], "{\"ok\":false,\"error\":" + Q(errs[i]) + ",\"detail\":\"d\"" + (https[i] == 429 ? ",\"retry_after_s\":1800" : "") + "}"), w.Now);
             var sd = w.Tick();                                   // each failure handed out (not final): its why told
             if (i == 0) Program.Check(sd.Act == JudgeAct.StandIn && !sd.Final && Done(w, sd) == null && w.Rec == null, "BASEPLANFLOW retries (3.5): a failed call hands the stand-in out (not final) — no design, the plan before (none) used");
             else Done(w, sd);
-            downs.Add(w.B.ClaudeDown("base"));
+            downs.Add(w.B.JudgeDown("base"));
             holds.Add(w.B.Hold(w.Rec ?? new BasePlanRecord(), w.Look, "slot:station1x1", "Workbench").Why);
             long t0 = w.Now;
-            var d = w.Until(70 * 60_000);
-            if (d.Act == JudgeAct.Read) { w.F.MapRead(d.Job, AIBasePlanFlow.MapOf(w.In, w.Look, w.Ask), w.Now); d = w.Tick(); if (d.Act != JudgeAct.Send) d = w.Until(70 * 60_000); }
+            var d = w.Until(10 * 60_000);
+            if (d.Act == JudgeAct.Read) { w.F.MapRead(d.Job, AIBasePlanFlow.MapOf(w.In, w.Look, w.Ask), w.Now); d = w.Tick(); }
             times.Add(w.Now - t0);
             s = d.Act == JudgeAct.Send ? d.Send : null;
         }
         var said = w.B.Notices.FindAll(n => n.Key.StartsWith("judgefail:"));
-        bool steps = times.Count == 4 && times.Take(3).All(t => Math.Abs(t - 60_000) <= 5_000) && times[3] > 50 * 60_000;
-        Program.Check(steps && members.All(m => m == "claude") && w.B.Pending(AIBasePlanFlow.BasePlan, "base") && !w.Logged("gave up #") && w.Logged("sends 4/4 an hour") && s != null,
-            $"BASEPLANFLOW retries (3판 2.1): 429 · 503 login · 409 are failed calls for base_plan (no passing on: claude each time), tried again every minute, never given up; the 5th send of the hour waits for it — {string.Join(",", times.Select(t => t / 1000))} s");
-        Program.Check(said.Count == 3 && said[0].Key == "judgefail:limit" && said[0].Text == "claude 사용 한도에 걸려 기지 설계가 늦어져요(약 30분)." && said[1].Text == "claude 로그인이 필요해서 기지 설계를 못 하고 있어요." && said[2].Key == "judgefail:bridge"
-                      && downs.All(x => x) && holds.All(h => h == "claude 판단 기다림 — Workbench 놓기 멈춤"),
+        long[] wantMs = { 60_000L, 60_000L, 120_000L, 300_000L, 300_000L };
+        bool steps = times.Count == 5 && Enumerable.Range(0, 5).All(i => Math.Abs(times[i] - wantMs[i]) <= 5_000);
+        Program.Check(steps && members.All(m => m == "claude") && w.B.Pending(AIBasePlanFlow.BasePlan, "base") && !w.Logged("gave up #") && s != null,
+            $"BASEPLANFLOW retries: 429 · 503 login · 409 are failed calls for base_plan (no passing on: claude each time), backed off 1 → 1 → 2 → 5 → 5 min, never given up — {string.Join(",", times.Select(t => t / 1000))} s");
+        Program.Check(said.Count == 3 && said[0].Key == "judgefail:limit" && said[0].Text == "Claude 사용 한도에 걸려 기지 설계가 늦어져요(약 30분)." && said[1].Text == "Claude 로그인이 필요해서 기지 설계를 못 하고 있어요." && said[2].Key == "judgefail:bridge"
+                      && downs.All(x => x) && holds.All(h => h == "기지 설계 판단(Claude) 기다림 — Workbench 놓기 멈춤"),
             $"BASEPLANFLOW failure notice (3판 2.4-6): each failure's why said at once — limit (about n min), login, the same limit again not said, busy as a bridge error; claude down meanwhile ({string.Join(" / ", said.Select(n => n.Key + " " + n.Text))})");
-        // an answer → the reasons cleared; the next failure says its why again
+        // an answer → the reasons cleared and retry backoff resets to 1 min on the next failure
         w.Pass(5000); w.F.Replied(s, Ok(s, Answer()), w.Now);
         var acc = w.Tick(); Done(w, acc);
         w.B.Notices.Clear();
         w.Pass(61_000); w.B.Host(w.Rec, w.Look, w.Now);
-        w.Pass(60 * 60_000);
         var s2 = ReadSend(w);
-        if (s2 != null) { w.F.Replied(s2, Err(429, "limit"), w.Now); Done(w, w.Tick()); }
-        Program.Check(acc.Act == JudgeAct.Accept && w.B.ClaudeDown("base") && w.B.Notices.Count(n => n.Key == "judgefail:limit") == 1,
-            "BASEPLANFLOW failure notice: after an answer the same reason is said again on the next failure");
-        // the why words
-        var words = new[] { "http 503 spawn: claude CLI not found", "http 503 login: x", "http 503 auth: x", "http 429 limit retry_after=600: x", "시간 지남", "브리지 연결 안 됨", "http 200 timeout: t", "http 200 interrupted: i", "http 409 busy", "http 500 bridge: b" }
-            .Select(AIBasePlanFlow.FailReason).ToList();
-        Program.Check(words.Select(x => x.code).SequenceEqual(new[] { "spawn", "login", "auth", "limit", "timeout", "timeout", "timeout", "interrupted", "bridge", "bridge" }) && words[3].text.Contains("(약 10분)")
+        long resetRetryMs = -1;
+        if (s2 != null) { w.F.Replied(s2, Err(429, "limit"), w.Now); Done(w, w.Tick()); resetRetryMs = s2.Job.NotBefore - w.Now; }
+        Program.Check(acc.Act == JudgeAct.Accept && w.B.JudgeDown("base") && w.B.Notices.Count(n => n.Key == "judgefail:limit") == 1 && resetRetryMs == 60_000L,
+            $"BASEPLANFLOW failure notice: after an answer the same reason is said again and retry backoff resets to 1 min ({resetRetryMs} ms)");
+        // the why words: by the runner's code, the reply's HTTP status · error · retry_after_s, and the member asked then
+        JudgeDo F(JudgeReply r) => new JudgeDo { Act = JudgeAct.StandIn, Reply = r, MemberName = "ChatGPT" };
+        var words = new[]
+        {
+            F(Err(503, "spawn")), F(JudgeReply.Of(200, "{\"raw\":\"\",\"error\":\"spawn\"}")), F(Err(503, "login")), F(Err(503, "auth")),
+            F(JudgeReply.Of(429, "{\"ok\":false,\"error\":\"limit\",\"retry_after_s\":1800}")), F(JudgeReply.Of(200, "{\"raw\":\"\",\"error\":\"timeout\"}")),
+            F(new JudgeReply { Http = 0 }), F(Err(400, "bad request")), F(Err(500, "bridge")), new JudgeDo { Act = JudgeAct.StandIn, Code = "nomember" },
+        }.Select(AIBasePlanFlow.FailReason).ToList();
+        Program.Check(words.Select(x => x.code).SequenceEqual(new[] { "spawn", "spawn", "login", "auth", "limit", "timeout", "timeout", "bridge", "bridge", "nomember" })
+                      && words[0].text == "ChatGPT 실행 파일을 찾지 못해 기지 설계를 못 하고 있어요." && words[1].text == "ChatGPT 호출이 실패해 기지 설계를 못 하고 있어요."
+                      && words[2].text == "ChatGPT 로그인이 필요해서 기지 설계를 못 하고 있어요." && words[3].text == "ChatGPT가 구독 인증이 아니라 기지 설계를 못 하고 있어요."
+                      && words[4].text == "ChatGPT 사용 한도에 걸려 기지 설계가 늦어져요(약 30분)." && words[5].text == AIBasePlanFlow.TimeoutText && words[6].text == AIBasePlanFlow.TimeoutText
+                      && words[7].text == AIBasePlanFlow.BridgeText && words[8].text == AIBasePlanFlow.BridgeText
+                      && words[9].text == "이 월드에 켜진 판단 멤버가 없어 기지 설계를 기다리고 있어요." && !words[9].text.Contains("()")
+                      && AIBasePlanFlow.FailReason(new JudgeDo { Reply = Err(503, "login") }).text.StartsWith("멤버 ", StringComparison.Ordinal)
                       && words.TrueForAll(x => x.text.Length <= 80) && AIBasePlanFlow.UnreadableText.Length <= 80 && AIBasePlanFlow.AreaNeverText.Length <= 80,
-            "BASEPLANFLOW failure notice (3판 2.4-6): spawn · login · auth · limit · timeout (and no connection, the CLI's timeout) · interrupted · busy / bridge — each its words, within 80 chars");
+            "BASEPLANFLOW failure notice (3판 2.4-6, H1): 503 spawn · 200 spawn · login · auth · 429 limit (about n min) · timeout · no connection · 400 · a server error · no member on — each its words by the error code with the member asked then (none: '멤버'), within 80 chars");
     }
 
     // B7 검수 꼭 3 (HEAD): claude stays down until a real call works — after the runner gave up too: Hold stops, Stopped keeps the key,
@@ -273,29 +295,29 @@ public static class BasePlanFlowTests
         w.F.Replied(s, Err(429, "limit"), w.Now); Done(w, w.Tick());
         var hold = w.B.Hold(w.Rec, w.Look, "slot:station1x1", "Workbench");
         var stopped = w.B.Stopped(w.Rec, w.Look);
-        Program.Check(w.B.Pending(AIBasePlanFlow.BasePlan, "base") && w.B.ClaudeDown("base") && hold.Stop && hold.Why == "claude 판단 기다림 — Workbench 놓기 멈춤" && stopped.SequenceEqual(new[] { "slot:station1x1" }),
+        Program.Check(w.B.Pending(AIBasePlanFlow.BasePlan, "base") && w.B.JudgeDown("base") && hold.Stop && hold.Why == "기지 설계 판단(Claude) 기다림 — Workbench 놓기 멈춤" && stopped.SequenceEqual(new[] { "slot:station1x1" }),
             $"BASEPLANFLOW claude down (꼭 3): a failed call — still down: Hold stops, can_do.place leaves the item out (Stopped {string.Join(",", stopped)})");
         var d3 = w.Until(2 * 60_000);
         if (d3.Act == JudgeAct.Read) { w.F.MapRead(d3.Job, AIBasePlanFlow.MapOf(w.In, w.Look, w.Ask), w.Now); d3 = w.Tick(); }
         for (int k = 0; k < 2 && d3.Act == JudgeAct.Send; k++) { w.Pass(5000); w.F.Replied(d3.Send, Ok(d3.Send, Answer()), w.Now); d3 = w.Tick(); }
         Done(w, d3);
         var hold3 = w.B.Hold(w.Rec, w.Look, "slot:station1x1", "Workbench");
-        Program.Check(d3.Act == JudgeAct.Accept && !w.B.ClaudeDown("base") && !hold3.Stop && w.B.Stopped(w.Rec, w.Look).Count == 0 && w.Logged("claude back for base"),
+        Program.Check(d3.Act == JudgeAct.Accept && !w.B.JudgeDown("base") && !hold3.Stop && w.B.Stopped(w.Rec, w.Look).Count == 0 && w.Logged("judge back for base"),
             "BASEPLANFLOW claude down (꼭 3): the 1 min retry answered → claude up, placing goes on (Go), the item back in can_do.place");
         var x = new W("llm");
         x.B.Look(null, x.Look, x.Now);
         var xs = ReadSend(x);
         x.F.Replied(xs, Err(429, "limit"), x.Now); Done(x, x.Tick());
         bool down1 = x.B.Hold(new BasePlanRecord(), x.Look, "slot:station1x1", "Workbench").Stop;
-        int said1 = x.B.Notices.Count(n => n.Text.Contains("claude 판단을 기다리는 중이라"));
+        int said1 = x.B.Notices.Count(n => n.Text.Contains("Claude 판단을 기다리는 중이라"));
         x.B.Notices.Clear();
         var xd = x.Until(2 * 60_000);
         if (xd.Act == JudgeAct.Send) { x.Pass(5000); x.F.Replied(xd.Send, Ok(xd.Send, "말만 있음"), x.Now); }
-        bool upAfterAsk = !x.B.ClaudeDown("base") && x.Logged("next=AskAgain");
+        bool upAfterAsk = !x.B.JudgeDown("base") && x.Logged("next=AskAgain");
         var xd2 = x.Tick();
         if (xd2.Act == JudgeAct.Send) { x.Pass(5000); x.F.Replied(xd2.Send, Err(0, "timeout"), x.Now); x.Tick(); }
         bool down2 = x.B.Hold(new BasePlanRecord(), x.Look, "slot:station1x1", "Workbench").Stop;
-        Program.Check(down1 && said1 == 1 && upAfterAsk && down2 && x.B.Notices.Count(n => n.Text.Contains("claude 판단을 기다리는 중이라")) == 1,
+        Program.Check(down1 && said1 == 1 && upAfterAsk && down2 && x.B.Notices.Count(n => n.Text.Contains("Claude 판단을 기다리는 중이라")) == 1,
             "BASEPLANFLOW claude down (꼭 3): an answer asked again is a call that worked (up); the next call failing is a new down spell — its notice once more");
     }
 
@@ -618,7 +640,7 @@ public static class BasePlanFlowTests
         w.F.Replied(s, Err(503, "busy"), w.Now); Done(w, w.Tick());
         w.F.Bump("base_plan", "base", "test");                                     // the job ended (a move, a reload): no runner retry
         long failedAt = w.Now;
-        bool down = w.B.ClaudeDown("base") && w.B.Stopped(w.Rec, w.Look).SequenceEqual(new[] { "slot:station1x1" });
+        bool down = w.B.JudgeDown("base") && w.B.Stopped(w.Rec, w.Look).SequenceEqual(new[] { "slot:station1x1" });
         var marked = w.Rec.Signal("slot:station1x1"); if (marked != null) marked.Recorded = true;
         int at = -1; JudgeTrig? retry = null;
         for (int sec = 5; sec <= 180 && retry == null; sec += 5)
@@ -631,7 +653,7 @@ public static class BasePlanFlowTests
         var rs = retry == null ? null : ReadSend(w);
         bool carried = rs != null && w.In.Signal == "slot:station1x1";
         if (rs != null) { w.Pass(5000); w.F.Replied(rs, Ok(rs, Answer()), w.Now); Done(w, w.Tick()); }
-        Program.Check(down && retry == JudgeTrig.Queued && at >= 60 && at <= 65 && carried && unmarked && w.Logged("P3 slot:station1x1 (claude down") && !w.B.ClaudeDown("base") && w.B.Stopped(w.Rec, w.Look).Count == 0,
+        Program.Check(down && retry == JudgeTrig.Queued && at >= 60 && at <= 65 && carried && unmarked && w.Logged("P3 slot:station1x1 (judge down") && !w.B.JudgeDown("base") && w.B.Stopped(w.Rec, w.Look).Count == 0,
             $"BASEPLANFLOW claude down retried (3판 2.1, 재검수 꼭 3): no judgement open — the brain starts P3 of the stopped key {at} s after the last failure ({retry}, the read carries the key; a recorded mark cleared {unmarked}); the answer → up");
     }
 
@@ -892,7 +914,7 @@ public static class BasePlanFlowTests
         bool upNone = w.B.Stopped(rec, w.Look).Count == 0;
         var s = ReadSend(w);
         if (s != null) { w.F.Replied(s, Err(429, "limit"), w.Now); w.Tick(); }
-        bool down = w.B.ClaudeDown("base") && w.B.Pending(AIBasePlanFlow.BasePlan, "base");
+        bool down = w.B.JudgeDown("base") && w.B.Pending(AIBasePlanFlow.BasePlan, "base");
         bool comingDown = w.B.FirstComing("base");
         var stopped = w.B.Stopped(rec, w.Look);
         bool other = !w.B.NoteSlot(new BasePlanRecord { BaseX = 99, BaseY = 0 }, w.Look, "slot:chest1x1", true, w.Unix) && !w.B.NoteSlot(rec, w.Look, "farm", true, w.Unix);
@@ -920,7 +942,7 @@ public static class BasePlanFlowTests
         x.F.Replied(xs, Err(429, "limit"), x.Now); Done(x, x.Tick()); x.B.Look(x.Rec, x.Look, x.Now);
         x.F.Bump("base_plan", "base", "test");
         long failedAt = x.Now; int starts = 0, firstAt = -1;
-        bool down = x.B.ClaudeDown("base") && x.B.Stopped(x.Rec, x.Look).SequenceEqual(new[] { "slot:station1x1" });
+        bool down = x.B.JudgeDown("base") && x.B.Stopped(x.Rec, x.Look).SequenceEqual(new[] { "slot:station1x1" });
         for (int m = 1; m <= 180; m++) { x.Now = failedAt + m * 60_000; if (x.B.Look(x.Rec, x.Look, x.Now) != null) { starts++; if (firstAt < 0) firstAt = m; } }
         Program.Check(x.B.SlotP3 && noted && down && starts >= 1 && firstAt == 1 && x.Logged("P3 slot:station1x1"),
             $"BASEPLANFLOW S-slot with SlotP3 on (기지 넓히기 W3, B13; review-b9-fix 확인 A flipped): a recorded S-slot key, claude down — its P3 tried again 1 min after the last failure (3판 2.1; first at {firstAt} min, {starts} start(s)); the item out of can_do.place meanwhile (Stopped)");
@@ -971,27 +993,114 @@ public static class BasePlanFlowTests
 
     static void HourCap()
     {
-        // 3판 2.1: base_plan's 4 an hour are its sends — the host's P5 too is capped when the hour's 4 sends are used; the test command not
         var w = new W("llm");
-        w.B.Host(null, w.Look, w.Now);
-        int sent = 0;
-        var s = ReadSend(w);
-        while (s != null && sent < 6)
+        for (int i = 0; i < AIBasePlanFlow.HourJudges; i++)
         {
-            sent++;
-            w.F.Replied(s, Err(429, "limit"), w.Now); w.Tick();
-            var d = w.Until(10 * 60_000);
-            if (d.Act == JudgeAct.Read) { w.F.MapRead(d.Job, AIBasePlanFlow.MapOf(w.In, w.Look, w.Ask), w.Now); d = w.Tick(); }
-            s = d.Act == JudgeAct.Send ? d.Send : null;
+            w.B.Host(w.Rec, w.Look, w.Now, test: true, member: "claude");
+            var s = ReadSend(w);
+            if (s != null) { w.Pass(1000); w.F.Replied(s, Ok(s, Answer()), w.Now); Done(w, w.Tick()); }
+            w.Pass(1000);
         }
-        w.F.Bump("base_plan", "base", "next");
-        var host = w.B.Host(null, w.Look, w.Now);
-        var test = w.B.Host(null, w.Look, w.Now, test: true, member: "claude");
-        Program.Check(sent == 4 && w.F.SendsInHour("base_plan", w.Now) == 4 && host == JudgeTrig.Limited && w.Logged("base_plan 4 sends this hour") && test == JudgeTrig.Queued,
-            $"BASEPLANFLOW cap (3판 2.1): base_plan 4 sends an hour (the retries counted) — the 5th waits and the host's P5 is held; the test command is not counted ({sent} sent, {host})");
+        var rec = w.Rec;
+        w.Pass(61_000);
+        var autoSlot = w.B.Signals(rec, w.Look, new[] { SignalNow.Slot("Workbench", 1, 1, true) }, w.Now, w.Unix);
+        var host = w.B.Host(rec, w.Look, w.Now);
+        var hostSend = ReadSend(w);
+        if (hostSend != null) { w.Pass(1000); w.F.Replied(hostSend, Ok(hostSend, Answer()), w.Now); Done(w, w.Tick()); }
+        var test = w.B.Host(w.Rec, w.Look, w.Now, test: true, member: "claude");
+        Program.Check(w.F.SendsInHour("base_plan", w.Now) == AIBasePlanFlow.HourJudges + 1 && autoSlot.Count == 0
+                      && w.Logged($"base_plan {AIBasePlanFlow.HourJudges} sends this hour")
+                      && host == JudgeTrig.Queued && hostSend != null && test == JudgeTrig.Queued,
+            $"BASEPLANFLOW cap: base_plan {AIBasePlanFlow.HourJudges} sends/h caps auto/S-slot, while host manual and test commands bypass the cap");
         w.Pass(60 * 60_000);
         w.F.Bump("base_plan", "base", "next");
-        Program.Check(w.B.Host(null, w.Look, w.Now) == JudgeTrig.Queued, "BASEPLANFLOW cap: an hour later again");
+        var afterHour = w.B.Signals(w.Rec, w.Look, new[] { SignalNow.Slot("Workbench", 1, 1, true) }, w.Now, w.Unix);
+        Program.Check(afterHour.Count == 1, "BASEPLANFLOW cap: an hour later non-host S-slot runs again");
+    }
+
+    static void NoSlotStatusTest()
+    {
+        // 1. NotRequested (no job, not capped) -> Requested (pending non-capped job)
+        var w = new W("llm");
+        var st0 = w.B.NoSlotStatus("base", w.Now, out int w0);
+        w.B.Look(null, w.Look, w.Now);
+        var st1 = w.B.NoSlotStatus("base", w.Now, out int w1);
+        Program.Check(st0 == PlanNoSlotState.NotRequested && w0 == 0 && st1 == PlanNoSlotState.Requested && w1 == 0,
+            $"BASEPLANFLOW NoSlotStatus: idle={st0}({w0}m) pending={st1}({w1}m)");
+
+        // 2. InFlight on 50th send -> Requested; after completion at 50/50 -> Capped; host BypassCap job -> Requested
+        var sFirst = ReadSend(w);
+        if (sFirst != null) { w.Pass(1000); w.F.Replied(sFirst, Ok(sFirst, Answer()), w.Now); Done(w, w.Tick()); }
+        for (int i = 1; i < AIBasePlanFlow.HourJudges - 1; i++)
+        {
+            w.B.Host(w.Rec, w.Look, w.Now, test: true, member: "claude");
+            var s = ReadSend(w);
+            if (s != null) { w.Pass(1000); w.F.Replied(s, Ok(s, Answer()), w.Now); Done(w, w.Tick()); }
+            w.Pass(1000);
+        }
+        w.Pass(61_000);
+        w.B.Signals(w.Rec, w.Look, new[] { SignalNow.Slot("Workbench", 1, 1, true) }, w.Now, w.Unix);
+        var s50 = ReadSend(w);   // 50th send, currently InFlight
+        var stInFlight = w.B.NoSlotStatus("base", w.Now, out int wInFlight);
+        if (s50 != null) { w.Pass(1000); w.F.Replied(s50, Ok(s50, Answer()), w.Now); Done(w, w.Tick()); }
+        var stCap = w.B.NoSlotStatus("base", w.Now, out int wCap);
+        w.Pass(61_000);
+        w.B.Host(w.Rec, w.Look, w.Now);   // BypassCap job queued under 50/50
+        var stHost = w.B.NoSlotStatus("base", w.Now, out int wHost);
+        Program.Check(s50 != null && stInFlight == PlanNoSlotState.Requested && wInFlight == 0
+                      && stCap == PlanNoSlotState.Capped && wCap >= 1 && wCap <= 60
+                      && stHost == PlanNoSlotState.Requested && wHost == 0,
+            $"BASEPLANFLOW NoSlotStatus cap: inflight={stInFlight} cap={stCap}({wCap}m) hostBypass={stHost}");
+
+        // 3. Global HourCalls cap (from base_area calls, 0 base_plan sends) -> Capped
+        AreaInput SmallArea(int bx = 0, int by = 0, int r = 20)
+        {
+            var a = AreaInput.Blank("w", bx, by, r);
+            for (int x = bx - 3; x <= bx + 3; x++) for (int y = by - 3; y <= by + 3; y++) a.Set(x, y, '.');
+            var o = new AreaObject { id = "Chest", kind = "chest" }; o.tiles.Add((bx + 2, by + 2)); a.objects.Add(o); a.Set(bx + 2, by + 2, 'O');
+            return a;
+        }
+        var g = new W("llm");
+        var area = FindArea(g);
+        var aIn = SmallArea(); var aMap = AIBaseAreaMap.Build(aIn);
+        for (int i = 0; i < JudgeFlow.HourCalls; i++)
+        {
+            g.F.Trigger(area, "base", 0, 0, JudgeWhy.Test, g.Now);
+            var d = g.Until(30_000);
+            if (d.Act == JudgeAct.Read) { g.F.MapRead(d.Job, AIBaseAreaFlow.MapOf(aIn, aMap), g.Now); d = g.Tick(); }
+            if (d.Act == JudgeAct.Send) { g.F.Replied(d.Send, Ok(d.Send, "{\"base\":[\"" + aMap.Base.id + "\"],\"why\":\"방\"}", kind: "base_area"), g.Now); g.Tick(); }
+            g.Pass(1000);
+        }
+        var stGlobal = g.B.NoSlotStatus("base", g.Now, out int wGlobal);
+        Program.Check(g.F.SendsInHour("base_plan", g.Now) == 0 && g.F.CallsInHour(g.Now) == JudgeFlow.HourCalls
+                      && stGlobal == PlanNoSlotState.Capped && wGlobal >= 1 && wGlobal <= 60,
+            $"BASEPLANFLOW NoSlotStatus global cap: status={stGlobal}({wGlobal}m)");
+
+        // 4. FirstFarmHost wakes an existing FirstFarmKey base_plan job resting under cap
+        var f = new W("llm");
+        var starter = new BasePlanRecord { BaseId = "base", Source = "code" };
+        starter.Zones.Add(new BasePlanZone { Id = "craft", Kind = "craft", Rects = { (-9, 2, -2, 7) } });
+        f.Set.Put(starter); f.In.Previous = starter; f.In.ForMainBase = true;
+        var fArea = FindArea(f);
+        var fIn = SmallArea(); var fMap = AIBaseAreaMap.Build(fIn);
+        for (int i = 0; i < JudgeFlow.HourCalls; i++)
+        {
+            f.F.Trigger(fArea, "base", 0, 0, JudgeWhy.Test, f.Now);
+            var d = f.Until(30_000);
+            if (d.Act == JudgeAct.Read) { f.F.MapRead(d.Job, AIBaseAreaFlow.MapOf(fIn, fMap), f.Now); d = f.Tick(); }
+            if (d.Act == JudgeAct.Send) { f.F.Replied(d.Send, Ok(d.Send, "{\"base\":[\"" + fMap.Base.id + "\"],\"why\":\"방\"}", kind: "base_area"), f.Now); f.Tick(); }
+            f.Pass(1000);
+        }
+        var autoFirst = f.B.FarmLook(starter, f.Look, new FarmSeen { WantsField = true }, f.Now);
+        var fRead = f.Until(30_000);
+        if (fRead.Act == JudgeAct.Read) { f.In.Signal = f.B.SignalOf("base"); f.F.MapRead(fRead.Job, AIBasePlanFlow.MapOf(f.In, f.Look, f.Ask), f.Now); }
+        var cappedTick = f.Tick();   // capped at global 50/h
+        f.Pass(61_000);
+        var wake = f.B.FirstFarmHost(starter, f.Look, f.Now, f.Unix);
+        var wokenSend = f.Tick();
+        Program.Check(autoFirst == JudgeTrig.Queued && cappedTick.Act == JudgeAct.None && wake == JudgeTrig.Merged
+                      && wokenSend.Act == JudgeAct.Send && wokenSend.Job.BypassCap && f.B.SignalOf("base") == SignalNow.FirstFarmKey,
+            $"BASEPLANFLOW FirstFarmHost wake: auto={autoFirst} capped={cappedTick.Act} wake={wake} send={wokenSend.Act} bypass={wokenSend.Job?.BypassCap}");
     }
 
     static void ApplyDig()
@@ -1073,6 +1182,161 @@ public static class BasePlanFlowTests
     }
 
     // 기지 설계 B8a: the brain's shapes are used by one game file, the game state AIBasePlan.cs (S4's AIBaseArea.cs hands it the JudgeDo)
+    // H1 (목표 9): the judge members — the world's members on (AIBaseAreaFlow.WorldMembers) in their order, passing on; a failed
+    // call names the member asked then and its reply's code; the members read again when they start over; none on: not sent
+    static void Members()
+    {
+        var on = new List<(string, string)> { ("gpt", "ChatGPT"), ("gemini", "Gemini") };
+        WithMembers(on, () =>
+        {
+            var w = new W("llm");
+            w.B.Look(null, w.Look, w.Now);
+            var s1 = ReadSend(w);
+            if (s1 != null) w.F.Replied(s1, Err(503, "login"), w.Now);
+            var t = w.Tick();
+            var s2 = t.Act == JudgeAct.Send ? t.Send : null;
+            if (s2 != null) w.F.Replied(s2, Err(503, "login"), w.Now);
+            var sd = w.Tick();
+            Done(w, sd);
+            var job = w.F.Jobs.FirstOrDefault(j => j.Kind == AIBasePlanFlow.BasePlan);
+            var note = w.B.Notices.FirstOrDefault(n => n.Key == "judgefail:login");
+            bool rested = job != null && job.State == JudgeState.Resting && job.Member == 0;
+            on.Add(("grok", "Grok"));                                          // turned on while the failed call rests: read when the members start over
+            var again = NextAct(w);
+            Program.Check(s1?.Member == "gpt" && s2?.Member == "gemini" && sd.Act == JudgeAct.StandIn && !sd.Final && sd.MemberName == "Gemini" && sd.Reply?.Error == "login"
+                          && rested && again.Act == JudgeAct.Send && again.Send.Member == "gpt" && job.Live.Count == 3 && job.Members[2] == "grok"
+                          && note != null && note.Text == "Gemini 로그인이 필요해서 기지 설계를 못 하고 있어요.",
+                $"BASEPLANFLOW members (H1 ⑤-2): gpt · gemini on — gpt 503 login → gemini; gemini too → a failed call, retried from the first member ({again.Act} {again.Send?.Member}) with the members read again (now {job?.Live.Count}); the notice names gemini ({note?.Text})");
+        });
+        WithMembers(new List<(string, string)> { ("gpt", "ChatGPT"), ("gemini", "Gemini") }, () =>
+        {
+            var w = new W("llm");
+            w.B.Look(null, w.Look, w.Now);
+            var s1 = ReadSend(w);
+            if (s1 != null) w.F.Replied(s1, Err(429, "limit"), w.Now);
+            var t = w.Tick();
+            var s2 = t.Act == JudgeAct.Send ? t.Send : null;
+            if (s2 != null) w.F.Replied(s2, Err(0, "timeout"), w.Now);
+            var sd = w.Tick();
+            Done(w, sd);
+            Program.Check(s2?.Member == "gemini" && sd.MemberName == "Gemini" && AIBasePlanFlow.FailReason(sd).code == "timeout"
+                          && w.B.Notices.Exists(n => n.Key == "judgefail:timeout") && !w.B.Notices.Exists(n => n.Key == "judgefail:limit"),
+                "BASEPLANFLOW members (H1 ⑤-7): gpt 429 → gemini, gemini no connection → the failure is gemini's timeout (gpt's limit not carried over)");
+        });
+        WithMembers(new List<(string, string)>(), () =>
+        {
+            var w = new W("llm");
+            w.B.Look(null, w.Look, w.Now);
+            var d = w.Until(30_000);
+            if (d.Act == JudgeAct.Read) { w.F.MapRead(d.Job, AIBasePlanFlow.MapOf(w.In, w.Look, w.Ask), w.Now); d = w.Tick(); }
+            Done(w, d);
+            var note = w.B.Notices.FirstOrDefault(n => n.Key == "judgefail:nomember");
+            var hold = w.B.Hold(w.Rec ?? new BasePlanRecord(), w.Look, "slot:station1x1", "Workbench");
+            Program.Check(d.Act == JudgeAct.StandIn && d.Code == "nomember" && w.F.InFlight == null && !w.Logged("send #") && AIBasePlanFlow.FailReason(d).code == "nomember"
+                          && note != null && !note.Text.Contains("()") && hold.Why == "기지 설계 판단(멤버) 기다림 — Workbench 놓기 멈춤",
+                $"BASEPLANFLOW members (H1 ⑤-3): no member on — nothing sent, the failure coded nomember, no empty name in the words ({note?.Text} / {hold.Why})");
+        });
+        WithMembers(new List<(string, string)>(), () =>
+        {
+            var w = new W("llm");
+            var test = w.B.Host(null, w.Look, w.Now, test: true, member: "gpt");
+            var s = ReadSend(w);
+            Program.Check(test == JudgeTrig.Queued && s?.Member == "gpt" && s.Job.MemberName("gpt") == "gpt",
+                "BASEPLANFLOW members (H1 ⑤-4): the test command's member is asked with no member on (no 0-member check), its name the id when not on");
+            var made = new JudgeJob { Kind = AIBasePlanFlow.BasePlan };
+            Program.Check(made.Members.Count == 0 && AIBasePlanFlow.MemberOf(made) == "" && made.MemberName("") == "멤버",
+                "BASEPLANFLOW members (H1 ⑤-5): a job made by hand with members wired — Live empty, no NRE, the record's by \"\"");
+        });
+        // the members read again at every send: turned off while a failed call rested — not sent (nomember); swapped for another — that
+        // one is asked; turned off between passing on and the send — the next one on
+        JudgeDo NextAct(W w)
+        {
+            var d = w.Until(2 * 60 * 60_000, 5_000);
+            if (d.Act == JudgeAct.Read) { w.F.MapRead(d.Job, AIBasePlanFlow.MapOf(w.In, w.Look, w.Ask), w.Now); d = w.Tick(); }
+            return d;
+        }
+        var offR = new List<(string, string)> { ("gpt", "ChatGPT") };
+        WithMembers(offR, () =>
+        {
+            var w = new W("llm");
+            w.B.Look(null, w.Look, w.Now);
+            var s1 = ReadSend(w);
+            if (s1 != null) w.F.Replied(s1, Err(0, "timeout"), w.Now);
+            var stand = w.Tick();
+            offR.Clear();
+            var d2 = NextAct(w);
+            Program.Check(s1?.Member == "gpt" && stand.Act == JudgeAct.StandIn && d2.Act == JudgeAct.StandIn && d2.Code == "nomember" && w.F.InFlight == null,
+                $"BASEPLANFLOW members: every member turned off while the failed call rested — the retry sends nothing, coded nomember ({d2.Act}/{d2.Code})");
+        });
+        var swapR = new List<(string, string)> { ("gpt", "ChatGPT") };
+        WithMembers(swapR, () =>
+        {
+            var w = new W("llm");
+            w.B.Look(null, w.Look, w.Now);
+            var s1 = ReadSend(w);
+            if (s1 != null) w.F.Replied(s1, Err(0, "timeout"), w.Now);
+            w.Tick();
+            swapR[0] = ("gemini", "Gemini");
+            var d2 = NextAct(w);
+            Program.Check(s1?.Member == "gpt" && d2.Act == JudgeAct.Send && d2.Send.Member == "gemini",
+                $"BASEPLANFLOW members: gpt turned off and gemini on while the failed call rested — the retry asks gemini ({d2.Act} {d2.Send?.Member})");
+        });
+        var passR = new List<(string, string)> { ("gpt", "ChatGPT"), ("gemini", "Gemini"), ("grok", "Grok") };
+        WithMembers(passR, () =>
+        {
+            var w = new W("llm");
+            w.B.Look(null, w.Look, w.Now);
+            var s1 = ReadSend(w);
+            if (s1 != null) w.F.Replied(s1, Err(503, "login"), w.Now);
+            passR.RemoveAt(1);   // gemini turned off before the pass-on is sent
+            var t = w.Tick();
+            Program.Check(s1?.Member == "gpt" && t.Act == JudgeAct.Send && t.Send.Member == "grok",
+                $"BASEPLANFLOW members: passing on after gpt with gemini turned off meanwhile — grok is asked ({t.Act} {t.Send?.Member})");
+        });
+        var plain = new JudgeJob { Kind = AIBasePlanFlow.BasePlan };
+        string area = Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBaseArea.cs"));
+        string mod = Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIPlayerSpikeMod.cs"));
+        Program.Check(AIBaseAreaFlow.WorldMembers == null && AIBasePlanFlow.MemberOf(plain) == "claude" && plain.MemberName("claude") == "claude"
+                      && area.Contains("d.Job.Members.Count > 0 ? d.Job.Members[mi] : \"\"")
+                      && mod.Contains("AIBaseAreaFlow.WorldMembers = () => { var on = AIWorldSettings.Members(AIPlayerSpikeMod.WorldId);") && mod.Contains("foreach (var a in AIAgent.All) if (on.Contains(a.Id)) l.Add((a.Id, a.Name));")
+                      && mod.Contains("AIBaseAreaFlow.WorldMembers = null;"),
+            "BASEPLANFLOW members (H1 ⑤-5): no members wired — the kind's (claude first); the base_area record's by is \"\" with no member; the game wires this world's members on in the table order and clears them");
+    }
+
+    static void ResolvedSlotSignalsTest()
+    {
+        var rec = new BasePlanRecord { BaseId = "base", BaseX = 0, BaseY = 0 };
+        rec.Signals.Add(new BasePlanSignal { Key = "slot:station1x1", N = 41 });
+        rec.Signals.Add(new BasePlanSignal { Key = "slot:chest1x1", N = 5 });
+        rec.Signals.Add(new BasePlanSignal { Key = SignalNow.FarmKey, N = 3 });
+        // No free slots yet -> nothing resolved
+        Program.Check(AIBasePlanFlow.ResolvedSlotSignals(rec).Count == 0,
+            "BASEPLANFLOW ResolvedSlotSignals: no free slots keeps slot:* signals");
+        // Free station slot on open dig tile -> still digging, not resolved
+        var dig = new BasePlanDig { Id = "d1", For = "craft", State = BasePlanDig.Planned };
+        dig.Todo.Add((-4, -4, -4));
+        rec.Digs.Add(dig);
+        rec.Slots.Add(new BasePlanSlot { Id = "s13", Item = "TinWorkbench", X = -4, Y = -4, W = 1, H = 1, State = BasePlanSlot.Free });
+        Program.Check(AIBasePlanFlow.ResolvedSlotSignals(rec).Count == 0,
+            "BASEPLANFLOW ResolvedSlotSignals: free slot still on open dig tile does not resolve signal");
+        // Dig finishes -> usable free slot resolves slot:station1x1 (while slot:chest1x1 and farm stay untouched)
+        dig.State = BasePlanDig.Done;
+        var res = AIBasePlanFlow.ResolvedSlotSignals(rec);
+        var skipped = AIBasePlanFlow.ResolvedSlotSignals(rec, new HashSet<string> { "slot:station1x1" });
+        // Signal waiting on a matching open dig job is not pruned while dig is open; unrelated open farm dig does not block pruning
+        var openDig = new BasePlanDig { Id = "d2", For = "craft", State = BasePlanDig.Doing };
+        openDig.Todo.Add((0, 9, 9));
+        var farmDig = new BasePlanDig { Id = "d3", For = "farm", State = BasePlanDig.Doing };
+        farmDig.Todo.Add((0, 8, 8));
+        rec.Digs.Add(openDig); rec.Digs.Add(farmDig);
+        rec.Signal("slot:station1x1").Wait = "d2";
+        var waitingOpen = AIBasePlanFlow.ResolvedSlotSignals(rec);
+        rec.Signal("slot:station1x1").Wait = "d3";
+        var unrelatedOpen = AIBasePlanFlow.ResolvedSlotSignals(rec);
+        Program.Check(res.Count == 1 && res[0].Key == "slot:station1x1" && !res[0].Stands && skipped.Count == 0 && waitingOpen.Count == 0 && unrelatedOpen.Count == 1,
+            "BASEPLANFLOW ResolvedSlotSignals: free non-digging slot emits Stands=false; active skipKeys and matching open dig wait are preserved, unrelated farm dig does not block");
+    }
+
     static void Wired()
     {
         string dir = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");

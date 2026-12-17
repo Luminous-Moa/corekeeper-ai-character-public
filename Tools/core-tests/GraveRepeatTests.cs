@@ -125,7 +125,7 @@ public static class GraveRepeatTests
             || goals.Contains("if (wh == null) wh = AIVitals.RecoverBlockedWhere();\n            string bad = AIGrave.CheckGoal(server, player, wh, true);"),
             "wiring: the host's 무덤 without where takes the help grave before the check");
         string brief = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
-        Program.Check(brief.Contains("쓰러진 목표도 위험을 가늠해 다시 고를 수 있다. 예외: 한 무덤을 열려다 3번 이상 쓰러졌으면(grave.recover_downs) 그대로 다시 recover_grave하지 않는다 — 장비를 갖추거나, 다른 일을 하거나, say로 호스트에게 도움을 청한다(")
+        Program.Check(brief.Contains("쓰러진 목표도 위험을 가늠해 다시 고를 수 있다. 예외: 한 무덤을 열려다 3번↑ 쓰러지면(grave.recover_downs) 그대로 recover_grave하지 말고 장비 보강·다른 일·호스트 도움 요청 say(")
             && brief.Contains("recover_downs·recover_note") && !brief.Contains("6번이면 recover_grave가 거절됨") && !brief.Contains("열려다 6번 쓰러진 무덤") && !brief.Contains("회수 3번 실패"),
             "brief: 3-down guidance stays, 6-down refusal wording removed");
     }

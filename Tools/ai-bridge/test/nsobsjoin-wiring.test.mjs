@@ -82,9 +82,9 @@ function post(body) {
 }
 const readLines = (f) => { try { return fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
 const OBS = path.join(LOGS, 'nonspeech-observe.jsonl'), PLAN = path.join(LOGS, 'plan.jsonl');
-// both on by default since 2026-11-17: a call turns a switch off by its .off file (read on every call, no restart)
-const MARK_OBS = path.join(LOGS, 'nonspeech-observe.off'), MARK_LJ = path.join(LOGS, 'last-join-orders.off');
-const mark = (f, on) => { if (on) fs.rmSync(f, { force: true }); else fs.writeFileSync(f, ''); };
+// Observation opts in while last-join orders opt out. Both marks are read on every call.
+const MARK_OBS = path.join(LOGS, 'nonspeech-observe.on'), MARK_LJ = path.join(LOGS, 'last-join-orders.off');
+const mark = (f, present) => { if (present) fs.writeFileSync(f, ''); else fs.rmSync(f, { force: true }); };
 // periodic, no host order in the report: the instruction is only in the memory (and in the hint block while it is on)
 const report = () => s015Report({ wake: { trigger: 'periodic' }, state: { work: { host_orders: [] } } });
 const prevItem = (l) => l?.scenes?.find((s) => s.scene === 'c')?.items?.find((x) => x.id === 'c1' && x.session === 'prev' && String(x.key || '').includes('돌 30개'));
@@ -93,7 +93,7 @@ const HINT = '지난 접속에서 못 끝낸 호스트 지시';
 ok(await start(), 'bridge started with the fake CLI', outText.slice(0, 400));
 const turns = [];
 async function call(rid, obsOn, ljOn) {
-  mark(MARK_OBS, obsOn); mark(MARK_LJ, ljOn);
+  mark(MARK_OBS, obsOn); mark(MARK_LJ, !ljOn);
   const r = JSON.parse((await post({ member: 'gemini', world: W, report_id: rid, goal_rev: 150, report: report() })).text);
   ok(r.ok, `#${rid} (observe ${obsOn ? 'on' : 'off'}, last-join ${ljOn ? 'on' : 'off'}): answered (${r.error || ''})`);
   const seen = readLines(SEEN).filter((s) => s.turn.includes(`보고 번호 ${rid},`));
@@ -128,7 +128,7 @@ ok(p3?.end === 'session_end' && p3.was === '따름' && p3.status === 'first_inpu
 ok(typeof c2.obs?.turn_hash === 'string' && c2.obs.turn_hash !== c3.obs?.turn_hash, 'the observed turn hash follows the hint block (judged after it)');
 
 await stop();
-ok(/last-join orders ON/.test(outText) && /nonspeech observe ON/.test(outText), 'start lines: last-join ON and observe ON (both on by default, no .off file at start)');
+ok(/last-join orders ON/.test(outText) && !/nonspeech observe/.test(outText), 'default startup: last-join ON, observation silent');
 if (!process.env.KEEP) fs.rmSync(T, { recursive: true, force: true }); else console.log(T);
 console.log(fails ? `${fails}/${checks} FAILED` : `ALL ${checks} CHECKS OK`);
 process.exit(fails ? 1 : 0);

@@ -77,18 +77,46 @@ public static class CombatEntryTests
         var gF = Grid(rowsF, out var mf); var rF = AIBaseGuard.ReachOf(AIBaseGuard.Reach(gF, mf['A']), mf['b'], EnemyMove.Fly);
         Program.Check(rF.known && AIBaseGuard.IsCombatThreat(rF, 4f, range, false, true) && !AIBaseGuard.IsCombatThreat(rF, 4f, range, false, false),
             "CE7 (11-09). a flier over a known fence: a known way — combat when it targets the AI, none when it has not noticed it");
-        Program.Check(AIBaseGuard.CombatStateName("Chase") && AIBaseGuard.CombatStateName("MeleeAttack") && AIBaseGuard.CombatStateName("Charge") && !AIBaseGuard.CombatStateName("Idle") && !AIBaseGuard.CombatStateName("RandomWalking"),
-            "CE8. the enemy's target counts only in its combat states (Chase / attacks), not idle or wandering");
-        Program.Check(AIBaseGuard.CombatStateName("TookDamage") && AIBaseGuard.CombatStateName("ScarabBossCharge") && AIBaseGuard.CombatStateName("SnakeBossMove")
-            && !AIBaseGuard.CombatStateName("Stunned") && !AIBaseGuard.CombatStateName("Sleep") && !AIBaseGuard.CombatStateName("ScarabBossBuried"),
-            "CE8b (검수 작은 것 4). the hit flinch (TookDamage) and the bosses' attack / move states count; stunned, asleep or buried do not");
         string kf = AIBaseGuard.KillFacts(null, mw['b'], rW, "MushroomEnemy");
         Program.Check(kf.Contains(AIBaseGuard.UnseenOnlyNote), "CE11. the enemy facts say its way is only through never-seen tiles (kept as a fact)");
-        // wiring: the production entry uses the combat rule and the enemy's target
-        string reach = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIEdge.Reach.cs"));
-        Program.Check(reach.Contains("AIBaseGuard.IsCombatThreat(r, dist, range, hurt, mine)") && reach.Contains("isTarget(em.GetComponentData<ChaseStateCD>(e).targetEntity)") && reach.Contains("TargetsMe(World server, Entity e, Entity player) => Targets(server, e, t => t == player)")
-            && reach.Contains("isTarget(em.GetComponentData<MeleeAttackStateCD>(e).aimingAtEntity)")
+        // wiring: the production entry uses the combat rule and unified state-gated target reader
+        string scriptsDir = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
+        string reach = File.ReadAllText(Path.Combine(scriptsDir, "AIEdge.Reach.cs"));
+        string jumpRead = File.ReadAllText(Path.Combine(scriptsDir, "AIJumpRead.cs"));
+        string bossRead = File.ReadAllText(Path.Combine(scriptsDir, "AICombatBossRead.cs"));
+        string chargeWatch = File.ReadAllText(Path.Combine(scriptsDir, "AIChargeWatch.cs"));
+        string sense = File.ReadAllText(Path.Combine(scriptsDir, "AICombatSense.cs"));
+        string approach = File.ReadAllText(Path.Combine(scriptsDir, "AIApproachRules.cs"));
+        int tryReadAt = reach.IndexOf("public static bool TryReadTarget(", StringComparison.Ordinal);
+        int atkCallAt = tryReadAt > 0 ? reach.IndexOf("TryReadAttackStateTarget(em, e, state, out target, out bool hadDedicated)", tryReadAt, StringComparison.Ordinal) : -1;
+        int snakeAt = tryReadAt > 0 ? reach.IndexOf("em.HasComponent<SnakeMovementStateCD>(e)", tryReadAt, StringComparison.Ordinal) : -1;
+        Program.Check(reach.Contains("AIBaseGuard.IsCombatThreat(r, dist, range, hurt, mine)")
+            && reach.Contains("public static bool TryReadTarget(EntityManager em, Entity e, out Entity target, out StateID state, bool? bossInCombat = null)")
+            && reach.Contains("TryResolveTarget(em, em.GetComponentData<ChaseStateCD>(e).targetEntity, out target)")
+            && reach.Contains("TryResolveTarget(em, em.GetComponentData<MeleeAttackStateCD>(e).aimingAtEntity, out target)")
+            && reach.Contains("TargetsMe(World server, Entity e, Entity player)")
+            && reach.Contains("TryReadTarget(server.EntityManager, e, out var t, out _) && t == player")
             && reach.Contains("AITargetEnd.How("),
-            "CE12. wiring: threat entry = IsCombatThreat + TargetsMe (ChaseStateCD / MeleeAttackStateCD / ...), target-end confirmation");
+            "CE12. wiring: threat entry = IsCombatThreat + unified TryReadTarget/TargetsMe (ChaseStateCD / MeleeAttackStateCD / ...), target-end confirmation");
+        Program.Check(jumpRead.Contains("p != Entity.Null && em.Exists(p)") && jumpRead.Contains("m != Entity.Null && em.Exists(m)")
+            && reach.Contains("if (hasBeam && TryResolveTarget(em, em.GetComponentData<BeamAttackStateCD>(e).targetEntity, out target))")
+            && atkCallAt > 0 && snakeAt > atkCallAt
+            && reach.Contains("state == StateID.Idle && IsCombatState(si.previousState)")
+            && reach.Contains("snake.headRef == e || snake.headRef == Entity.Null")
+            && reach.Contains("public static bool BossTargetsEntity(EntityManager em, Entity boss, Entity target, bool bossInCombat)")
+            && bossRead.Contains("=> AIEdge.BossTargetsEntity(em, boss, target, bossInCombat);")
+            && chargeWatch.Contains("var curTgt = AIJumpRead.Resolve(em, c.targetEntity);")
+            && chargeWatch.Contains("b.target = AIJumpRead.Resolve(em, c.targetEntity);")
+            && chargeWatch.Contains("var logTgt = AIJumpRead.Resolve(em, c.targetEntity);"),
+            "CE13. wiring: Resolve checks em.Exists, TryReadTarget resolves BeamAttackStateCD.targetEntity and checks active attack state before SnakeMovementStateCD, handles Idle-1tick/snake-head, BossTargetsEntity delegates to AIEdge, AIChargeWatch resolves targetEntity");
+        Program.Check(sense.Contains("hasTarget = AIEdge.TryReadTarget(em, e, out tgt, out curState);")
+            && sense.Contains("f.RangedAttackingMe = readTarget && AIEdge.IsRangedAttackState(em, e, curState);")
+            && sense.Contains("else if (hasTarget && tgt != player) f.RangedAttackAt = -999f;")
+            && sense.Contains("(!wasRanged && f.RangedAttackingMe)")
+            && !sense.Contains("if (m.aimingAtEntity == player && !f.TargetsMe)")
+            && approach.Contains("AIEdge.RecordRangedOpenThreat(f.E, f.Id, f.Dist);")
+            && approach.Contains("enter(\"sense-ranged\");")
+            && approach.Contains("Ranged = k != null && (k.Range || k.Beam || k.Mortar || k.RangeMax > 0f),"),
+            "CE14. wiring: AICombatSense reads target every frame, clears ranged memory on target switch, and refreshes Blocked on RangedAttackingMe rising edge; AIApproachRules enters sense-ranged via RecordRangedOpenThreat and counts Beam/Mortar in JudgePass");
     }
 }

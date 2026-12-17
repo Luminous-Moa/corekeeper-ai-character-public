@@ -26,8 +26,6 @@ public static class FactFixTests
         Program.Check(AIFoodEffectText.Name("HealOverTime", 21) == "체력 회복(값 21)" && AIFoodEffectText.Name("HealthAddition", -8) == "체력 -8", "F-food: effect names");
 
         // runtime wiring (source text)
-        Program.Check(Src("AIBrain.Loop.cs").Contains("if (b.Rebuilt) { complete(candidates); yield break; }") && Src("AIBrain.Candidates.cs").Contains("_rebuildingForTool = true; Rebuilt = true;"),
-            "F-rebuild: the tool-short rebuild's finished choices are not composed and refined again (no doubled list open / tags)");
         Program.Check(Src("AIBase.cs").Contains("아는 상자 {bc.Count}개(모두 공용, 기지 밖 것 포함, 각 상자의 거리는 여기서)") && Src("AIBase.cs").Contains("var bc = NearestFirst(KnownChests(), o.pos);") && !Src("AIBase.cs").Contains("PlacedChests()"),
             "F-chests: known chests are not all called base chests, and the line does not tell whose chest it is (every chest is shared)");
         string cand = Src("AIBrain.Candidates.cs"), loop = Src("AIBrain.Loop.cs"), bas = Src("AIBase.cs"), smelt = Src("AISmelt.cs"), craft = Src("AICraft.cs"),

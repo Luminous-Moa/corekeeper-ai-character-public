@@ -54,14 +54,20 @@ public static class PlaceGoalTests
         Program.Check(gr.Count == 2 && gr[0].where == "손" && gr[1].where == "CopperWorkbench" && gr[1].items[0] == "CopperAnvil" && !gr[1].items.Contains("Torch"), $"5a. grouped, each item once, all materials first ({string.Join(" | ", gr.ConvertAll(g => g.where + ":" + string.Join(",", g.items)))})");
         Program.Check(cm == 1 && gr[1].items.Count == 2, $"5b. the cap counts the rest ({cm})");
 
-        // 6. craft facts (§2.5)
-        string f1 = AIPlaces.CraftFact("CopperSword", "CopperAnvil", 1, "CopperWorkbench(보임 (2,0))", "CopperBar 8/8");
-        Program.Check(f1.Contains("가방에 CopperAnvil 1개") && f1.Contains("place CopperAnvil"), $"6a. the station in the bag: place it first ({f1})");
-        string f2 = AIPlaces.CraftFact("CopperSword", "CopperAnvil", 0, "CopperWorkbench(보임 (2,0))", "CopperBar 0/8");
-        Program.Check(f2.Contains("craft CopperAnvil → place CopperAnvil") && f2.Contains("CopperWorkbench"), $"6b. the station can be made: the order ({f2})");
-        string f3 = AIPlaces.CraftFact("CopperSword", "CopperAnvil", 0, "", "");
-        Program.Check(f3.Contains("만들 곳을 모름"), $"6c. unknown where the station is made ({f3})");
-        Program.Check(AIPlaces.CraftFact("X", "", 0, "", "").Contains("아는 제작법이 아님"), "6d. no station known at all");
+        // 6. craft facts (§2.5): the chain sentence (AICraftChain.Words)
+        var bagLink = new List<ChainLink> { new ChainLink { Item = "CopperSword", Station = "CopperAnvil", PlaceWords = "가방에 1개 — 놓아야 씀", Mats = new List<(string Item, int Need, int Have)> { ("CopperBar", 8, 8) } } };
+        string f1 = AICraftChain.Words("CopperSword", bagLink, false, null, false);
+        Program.Check(f1 == "CopperSword은(는) CopperAnvil(가방에 1개 — 놓아야 씀)에서 만듦(재료 CopperBar 8/8)", $"6a. the station in the bag ({f1})");
+        var twoLinks = new List<ChainLink>
+        {
+            new ChainLink { Item = "CopperSword", Station = "CopperAnvil", Mats = new List<(string Item, int Need, int Have)> { ("CopperBar", 8, 0) } },
+            new ChainLink { Item = "CopperAnvil", Station = "CopperWorkbench", PlaceWords = "station:CopperWorkbench@2,0, 화면 안", Mats = new List<(string Item, int Need, int Have)>() },
+        };
+        string f2 = AICraftChain.Words("CopperSword", twoLinks, false, null, false);
+        Program.Check(f2 == "CopperSword은(는) CopperAnvil에서 만듦(재료 CopperBar 0/8 모자람 8) — CopperAnvil은(는) CopperWorkbench(station:CopperWorkbench@2,0, 화면 안)에서 만듦(재료 정보 없음)", $"6b. the station can be made: the chain ({f2})");
+        string f3 = AICraftChain.Words("CopperSword", twoLinks.GetRange(0, 1), false, "CopperAnvil", false);
+        Program.Check(f3.EndsWith(" — CopperAnvil을(를) 만드는 곳을 모름(본 제작대 레시피에 없음)"), $"6c. unknown where the station is made ({f3})");
+        Program.Check(AICraftChain.Words("X", new List<ChainLink>(), true, null, false).Contains("아는 제작법이 아님"), "6d. no station known at all");
 
         // 7. edge facts (§2.10, user decision: the outside close is an option with the door fact)
         Program.Check(AIPlaces.EdgeFact(1, 3, false, false, false, false, false, null) == "둘레 틈 1을(를) 메움(남은 틈 칸 2)", "7a. a gap tile");

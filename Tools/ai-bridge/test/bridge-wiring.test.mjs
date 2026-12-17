@@ -1,8 +1,7 @@
 // The bridge's wiring with a fake CLI (no real CLI, no game): memory_index in the turn, a recall answered with the
 // results, the answer to the mod without recall/prefetch, recall_summary last, a prefetch attached once to the next
 // request, the retry after a cap parse with 0 searches, a closed connection stopping the decision.
-// Run: node test/bridge-wiring.test.mjs   (starts bridge.mjs on port 8399 with a temp config and AI_BRIDGE_LOGS in a temp
-// folder: nothing is written to the real logs/)
+// Run: node test/bridge-wiring.test.mjs with a temporary bridge home and a fake CLI.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,6 +9,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { readTailLines, resolvePort } from '../bridge.mjs';
 import { makePlanBody } from './report-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -18,6 +18,21 @@ let fails = 0, checks = 0;
 const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`  [FAIL] ${what}${extra ? `\n         ${extra}` : ''}`); } else console.log(`  [OK] ${what}`); };
 
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-wiring-'));
+{
+  const file = path.join(T, 'tail.jsonl');
+  ok(readTailLines(file).length === 0, 'missing log has no lines');
+  fs.writeFileSync(file, '');
+  ok(readTailLines(file).length === 0, 'empty log has no lines');
+  const data = '앞한글\n첫째\n\n둘째\n셋째\n';
+  fs.writeFileSync(file, data);
+  const bytes = Buffer.byteLength(data);
+  ok(readTailLines(file, bytes).join('|') === '앞한글|첫째|둘째|셋째', 'whole file at byte limit skips blank lines');
+  const limit = bytes - Buffer.byteLength('앞') - 1;
+  ok(readTailLines(file, limit).join('|') === '첫째|둘째|셋째', 'discard the partial line starting inside a Korean character');
+  ok(readTailLines(file, limit, 2).join('|') === '둘째|셋째', 'return only the last two complete lines');
+  ok(readTailLines(file, 3).length === 0, 'no complete line in the byte window');
+}
+
 const W = 'b'.repeat(32), dir = path.join(T, 'AIPlayers', W, 'claude');
 fs.mkdirSync(dir, { recursive: true });
 const ev = (id, kind, play, ents, d, run = null, src = 'game') => JSON.stringify({ id, sess: 's', t: 1, play, world: W, char: 'claude', kind, run, ents, src, d });
@@ -50,8 +65,10 @@ const PORT = await new Promise((res, rej) => { const s = net.createServer(); s.u
 const REAL = path.join(HERE, '..', 'logs', 'plan.jsonl');
 const sizeOf = (f) => { try { return fs.statSync(f).size; } catch { return -1; } };
 const before = { size: sizeOf(REAL), realChanged: () => sizeOf(REAL) !== before.size };
+const childEnv = { ...process.env };
+delete childEnv.AI_BRIDGE_LOGS;
 const child = spawn(process.execPath, [path.join(HERE, '..', 'bridge.mjs')], {
-  env: { ...process.env, AI_BRIDGE_HOME: T, AI_BRIDGE_PORT: String(PORT), AI_BRIDGE_CONFIG: path.join(T, 'config.json'), AI_BRIDGE_FAKE_CHAT: path.join(T, 'fake.mjs'), MEM_FRONT: '0', AI_BRIDGE_MEMBERS: 'claude', AI_BRIDGE_LOGS: path.join(T, 'logs') },
+  env: { ...childEnv, AI_BRIDGE_HOME: T, AI_BRIDGE_PORT: String(PORT), AI_BRIDGE_CONFIG: path.join(T, 'config.json'), AI_BRIDGE_FAKE_CHAT: path.join(T, 'fake.mjs'), MEM_FRONT: '0', AI_BRIDGE_MEMBERS: 'claude' },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let outText = '';
@@ -138,7 +155,7 @@ ok(l60?.answer?.base?.[0]?.do === 'add_outpost' && j60.answer?.base?.[0]?.do ===
   ok(l61?.answer?.stash?.Torch === false && l61.answer.stash.Mushroom === 5 && l61.answer.gear?.u1 === 'unused', 'plan.jsonl answer keeps stash and gear', JSON.stringify(l61?.answer));
   ok(l60 && !('stash' in l60.answer) && !('gear' in l60.answer), 'plan.jsonl: an answer without stash / gear has no such keys (the old line)'); }
 ok(fs.existsSync(path.join(T, 'logs', 'recall.jsonl')), 'recall.jsonl written in the given logs folder');
-ok(!before.realChanged(), 'the real logs/plan.jsonl was not touched (review 9)');
+ok(logs.length > 0 && !before.realChanged(), 'without AI_BRIDGE_LOGS only the home logs/plan.jsonl receives plans');
 ok(j1.usage?.input > 0 && j1.usage.input === (l1.calls || []).reduce((a, c) => a + (c.usage?.input || 0), 0) && l1.calls.every((c) => c.usage), `usage is the sum over the calls (${j1.usage?.input}), each call keeps its own (review 3)`);
 ok(outText.includes('game graph'), 'the start line says where the game graph is (review 8)');
 // slim report (wake.slim === true) gets the paragraph at the end of the memory section; any other report: the brief as it was
@@ -149,11 +166,12 @@ ok(jb.answer?.why === 'index-brief index-turn', `memory index on: the brief and 
 
 child.kill();
 // (a) recall only: the brief has neither the index nor its example keys (review 2)
-fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({ aiPlayers: path.join(T, 'AIPlayers'), kgData: KG, memoryIndex: false, promptSelect: false, memSqlRead: 'off' }));
+fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({ port: PORT, aiPlayers: path.join(T, 'AIPlayers'), kgData: KG, memoryIndex: false, promptSelect: false, memSqlRead: 'off' }));
 await new Promise((r) => setTimeout(r, 500));
-const child2 = spawn(process.execPath, [path.join(HERE, '..', 'bridge.mjs')], { env: { ...process.env, AI_BRIDGE_HOME: T, AI_BRIDGE_PORT: String(PORT), AI_BRIDGE_CONFIG: path.join(T, 'config.json'), AI_BRIDGE_FAKE_CHAT: path.join(T, 'fake.mjs'), MEM_FRONT: '0', AI_BRIDGE_MEMBERS: 'claude', AI_BRIDGE_LOGS: path.join(T, 'logs2') }, stdio: ['ignore', 'pipe', 'pipe'] });
+const child2 = spawn(process.execPath, [path.join(HERE, '..', 'bridge.mjs')], { env: { ...process.env, AI_BRIDGE_HOME: T, AI_BRIDGE_PORT: '  ', AI_BRIDGE_CONFIG: path.join(T, 'config.json'), AI_BRIDGE_FAKE_CHAT: path.join(T, 'fake.mjs'), MEM_FRONT: '0', AI_BRIDGE_MEMBERS: 'claude', AI_BRIDGE_LOGS: path.join(T, 'logs2') }, stdio: ['ignore', 'pipe', 'pipe'] });
 let out2 = ''; child2.stdout.on('data', (d) => (out2 += d)); child2.stderr.on('data', (d) => (out2 += d));
 await new Promise((r) => { const t = setInterval(() => { if (out2.includes('listening')) { clearInterval(t); r(); } }, 50); setTimeout(() => { clearInterval(t); r(); }, 15000); });
+ok(out2.includes(`listening on http://127.0.0.1:${PORT}`), 'blank AI_BRIDGE_PORT uses config.port');
 const ja = JSON.parse((await post(rep(50))).text);
 ok(ja.answer?.why === 'plain-brief no-index-turn' && ja.index_chars === 0, `memory index off: no index in the brief or the turn (${ja.answer?.why})`);
 child2.kill();
@@ -164,7 +182,7 @@ child2.kill();
   // old log lines with cli:'claude' (huge 50s latency) must be ignored when claude switches to anthropic-api
   const oldLines = Array.from({ length: 10 }, () => JSON.stringify({ member: 'claude', cli: 'claude', ok: true, ms: 50000 })).join('\n') + '\n';
   fs.writeFileSync(path.join(L3, 'plan.jsonl'), oldLines);
-  fs.writeFileSync(path.join(B3, 'config.json'), JSON.stringify({ aiPlayers: path.join(T, 'AIPlayers'), kgData: KG, promptSelect: false, memSqlRead: 'off', characters: { claude: { way: 'anthropic-api' } } }));
+  fs.writeFileSync(path.join(B3, 'config.json'), JSON.stringify({ port: -1, aiPlayers: path.join(T, 'AIPlayers'), kgData: KG, promptSelect: false, memSqlRead: 'off', characters: { claude: { way: 'anthropic-api' } } }));
   fs.writeFileSync(path.join(B3, 'fake.mjs'), `export default async (member, brief, turn, sec) => {
     if (turn.includes('보고 번호 91')) return { ok: false, text: '', ms: 5, detail: 'not logged in: test', detail_raw: 'raw-stack-91', model: 'm', effort: 'low' };
     return { ok: true, text: JSON.stringify({ decision: 'hold', for: { report: 90, goal_rev: 1 }, why: 'sec=' + sec }), ms: 5, detail: '', model: 'm', effort: 'low' };
@@ -230,6 +248,11 @@ child2.kill();
     && httpGuard({ method: 'POST', headers: { host: '127.0.0.1:8331', 'content-type': 'text/plain' } })?.status === 415,
     'httpGuard: allows local JSON, rejects bad Host/port (403), Origin including empty (403), non-JSON POST (415)');
 
+  ok(resolvePort() === 8331 && resolvePort(' 0 ', -1) === 0 && resolvePort(' 9000 ', 8000) === 9000 && resolvePort('', 65535) === 65535, 'AI_BRIDGE_PORT including 0 overrides config.port, then default');
+  const badConfig = path.join(T, 'bad-port.json');
+  fs.writeFileSync(badConfig, JSON.stringify({ port: 0 }));
+  const rBadConfig = await runStop({ AI_BRIDGE_HOME: T, AI_BRIDGE_PORT: '', AI_BRIDGE_CONFIG: badConfig, AI_BRIDGE_FAKE_CHAT: path.join(T, 'fake.mjs') });
+  ok(rBadConfig.code === 1 && rBadConfig.out.includes('ai-bridge: 잘못된 포트 값(config.port=0)'), 'invalid config.port: exits with status 1', rBadConfig.out.slice(0, 200));
   const rBadPort = await runStop({ AI_BRIDGE_HOME: T, AI_BRIDGE_PORT: 'notaport', AI_BRIDGE_CONFIG: path.join(T, 'config.json'), AI_BRIDGE_FAKE_CHAT: path.join(T, 'fake.mjs'), AI_BRIDGE_LOGS: path.join(T, 'logs-port') });
   ok(rBadPort.code !== 0 && /잘못된 포트 값/.test(rBadPort.out), 'invalid AI_BRIDGE_PORT: stops cleanly with one line', rBadPort.out.slice(0, 200));
 

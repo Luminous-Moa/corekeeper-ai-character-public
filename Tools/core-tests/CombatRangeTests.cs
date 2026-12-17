@@ -452,18 +452,71 @@ public static class CombatRangeTests
                 && cs.Contains("RangedWalk(server, player, sense, rf, now)") && !cs.Contains("RangedWalk(server, player, sense, rn, now)"),
                 "CRT 재실기 결함 3: EndStep gives the ranged walk with no ranged enemy near while a shot is dodged — the case walks from the one it started with (rf), else stands; never RangedWalk(rn) with rn null");
         }
-        // ---- 재실기 85b6ae6d 결함 1: an open-line straight shooter is a combat threat with no known way (the melee kinds' filter untouched)
+        // ---- Unified RangedOpenEntry: ranged/beam/mortar 0-frame entry, straight-shooter hit window, and memory-only continuation during active combat
         {
             var P1 = new CombatScriptParams();
-            bool a1 = AICombatScript.RangedOpenThreat(true, true, -1f, false, 5f, 15f, P1), a2 = AICombatScript.RangedOpenThreat(true, false, 1f, false, 5f, 15f, P1);
-            bool b1 = AICombatScript.RangedOpenThreat(true, true, -1f, true, 5f, 15f, P1), b2 = AICombatScript.RangedOpenThreat(false, true, -1f, false, 5f, 15f, P1);
-            bool b3 = AICombatScript.RangedOpenThreat(true, false, 3f, false, 5f, 15f, P1), b4 = AICombatScript.RangedOpenThreat(true, true, -1f, false, 17f, 15f, P1), b5 = AICombatScript.RangedOpenThreat(true, false, -1f, false, 5f, 15f, P1);
-            Program.Check(a1 && a2 && !b1 && !b2 && !b3 && !b4 && !b5 && !AIBaseGuard.IsCombatThreat(new EnemyReach { known = false, flyReach = false, move = EnemyMove.Ranged }, 5f, 12f, false, true),
-                "CRT 재실기 결함 1: a shooter that targets me (or hit me within 2 s), its line open, within range + 1.5 — a threat; its line shut, a melee kind, an old hit, out of range, not after me — not; the way-to-me rule itself unchanged (no known way → no threat)");
+            bool eBeam = AICombatScript.RangedOpenEntry(true, false, true, 0f, true, -1f, false, 12f, 15f, P1);
+            bool ePureShooter = AICombatScript.RangedOpenEntry(true, true, false, -1f, true, -1f, false, 12f, 15f, P1);
+            bool eRecentHit = AICombatScript.RangedOpenEntry(true, true, false, -1f, false, 1f, false, 5f, 15f, P1);
+            bool eOldHit = AICombatScript.RangedOpenEntry(true, true, false, -1f, false, 3f, false, 5f, 15f, P1);
+            bool eIdleShooter = AICombatScript.RangedOpenEntry(true, true, false, -1f, false, -1f, false, 5f, 15f, P1);
+            bool eBlocked = AICombatScript.RangedOpenEntry(true, true, true, 0f, true, -1f, true, 12f, 15f, P1);
+            bool eFar = AICombatScript.RangedOpenEntry(true, false, true, 0f, true, -1f, false, 17f, 15f, P1);
+            bool eNoCap = AICombatScript.RangedOpenEntry(false, true, true, 0f, true, -1f, false, 10f, 15f, P1);
+            bool eNoRangeMax = AICombatScript.RangedOpenEntry(true, false, true, 0f, true, -1f, false, 17.5f, 0f, P1)
+                && !AICombatScript.RangedOpenEntry(true, false, true, 0f, true, -1f, false, 19f, 0f, P1);
+            bool eMortarIdleNoMem = !AICombatScript.RangedOpenEntry(true, false, false, -1f, true, -1f, false, 12f, 15f, P1);
+            bool eMemOnlyEntryOff = !AICombatScript.RangedOpenEntry(true, false, false, 2f, false, -1f, false, 12f, 15f, P1, allowMemory: false);
+            bool eMemOnlyKeepOn = AICombatScript.RangedOpenEntry(true, false, false, 2f, false, -1f, false, 12f, 15f, P1, allowMemory: true);
+            Program.Check(eBeam && ePureShooter && eRecentHit && !eOldHit && !eIdleShooter && !eBlocked && !eFar && !eNoCap && eNoRangeMax
+                && eMortarIdleNoMem && eMemOnlyEntryOff && eMemOnlyKeepOn
+                && !AIBaseGuard.IsCombatThreat(new EnemyReach { known = false, flyReach = false, move = EnemyMove.Ranged }, 5f, 12f, false, true),
+                "CRT RangedOpenEntry: straight shooter / beam / mortar rules, recent vs old hit, memory-only blocked for new entry and allowed during active combat, IsCombatThreat unchanged");
+
+            // Mortar cycle (2.45s attack + 3.0s cooldown) through both CombatMode and Hook/Safety:
+            // entry requires live attack (allowMemory=false), ongoing combat keeps threat & Mine>0 via allowMemory=true without CloseModeNoThreat oscillation.
+            bool modeOn = false; float lastThreat = -99f; int enters = 0, exits = 0, closedNoThreat = 0; float lastRangedAt = -999f;
+            var hookSt = new CombatScriptState(1);
+            var mortarInfo = new CombatThreatInfo { Name = "NatureCicadaEnemy", Known = true, Facts = GameFactsHit.Found, OtherAttacks = "mortar" };
+            for (int step = 0; step < 30; step++)
+            {
+                float t = step * 0.5f;
+                float phase = t % 5.45f;
+                bool attacking = phase < 2.45f;
+                if (attacking) lastRangedAt = t;
+                float ago = lastRangedAt > -900f ? t - lastRangedAt : -1f;
+                bool threat = AICombatScript.RangedOpenEntry(true, false, attacking, ago, attacking, -1f, false, 12f, 15f, P1, allowMemory: modeOn);
+                var ev = AICombatMode.Step(ref modeOn, ref lastThreat, threat, false, t);
+                if (ev == CombatModeEvent.Entered) enters++;
+                if (ev == CombatModeEvent.Exited) exits++;
+                var ho = AICombatScript.Hook(
+                    new CombatHookIn { Supported = true, FightOn = modeOn, FightN = 1, Candidate = threat, LightThreat = threat, Now = t },
+                    hookSt, P1,
+                    taking =>
+                    {
+                        bool allowMem = !taking;
+                        bool rOpen = AICombatScript.RangedOpenEntry(true, false, attacking, ago, attacking, -1f, false, 12f, 15f, P1, allowMemory: allowMem);
+                        bool targetsMe = attacking || (rOpen && allowMem);
+                        var mine = targetsMe ? new[] { mortarInfo } : Array.Empty<CombatThreatInfo>();
+                        int others = rOpen && !targetsMe ? 1 : 0;
+                        var safety = AICombatScript.Safety(mine, others, taking, P1, out string why);
+                        return new CombatObserved { FightOn = modeOn, FightN = 1, Threats = rOpen ? 1 : 0, Mine = mine.Length, Safety = safety, SafetyWhy = why, Category = CombatFightCategory.OtherKind };
+                    },
+                    () => true, () => false);
+                if (ho.CloseModeNoThreat) closedNoThreat++;
+            }
+            Program.Check(enters == 1 && exits == 0 && modeOn && closedNoThreat == 0,
+                $"CRT RangedOpenEntry mortar cycle: enters={enters}, exits={exits}, modeOn={modeOn}, closedNoThreat={closedNoThreat}");
+
             string bh1 = Code(Src("AIBrain.CombatScript.cs")), lp1 = Code(Src("AIBrain.Loop.cs"));
-            Program.Check(bh1.Contains("&& !CombatScriptRangedOpen(enemy.e, now)) continue;") && bh1.Contains("AICombatScript.RangedOpenThreat(CombatScriptSkill.Shooter(f) && f.Kind.Melee,")
-                && lp1.Contains("AIEdge.ObserveAnyThreat(server, player, o.enemies, Settings().combatRange) || CombatScriptRangedOpenAny(now)") && lp1.Contains("threats.Count > 0 || CombatScriptRangedOpenAny(now)"),
-                "CRT 재실기 결함 1 wiring: the heavy observation's threat list and both watches' combat mode entry ask it (combat script on, combatrange on)");
+            Program.Check(bh1.Contains("bool allowRangedMem = !taking;")
+                && bh1.Contains("bool rangedOpen = !observedThreat && CombatScriptRangedOpen(enemy.e, now, allowRangedMem);")
+                && bh1.Contains("if (rangedOpen) AIEdge.RecordRangedOpenThreat(enemy.e, enemy.id, enemy.d);")
+                && bh1.Contains("bool allowMem = AICombatChoices.On;")
+                && !bh1.Contains("Shooter(f) && f.Kind.Melee")
+                && lp1.Contains("AIEdge.ObserveAnyThreat(server, player, o.enemies, Settings().combatRange) || CombatScriptRangedOpenAny(now)")
+                && lp1.Contains("threats.Count > 0 || CombatScriptRangedOpenAny(now)"),
+                "CRT RangedOpenEntry wiring: CombatScriptObserve separates entry vs active-combat memory, CombatScriptRangedOpenAny gates memory by AICombatChoices.On, and noMelee Shooter restriction removed");
         }
         // ---- 재실기 85b6ae6d 결함 2 · S38: what a drop in a shot's watch is
         {

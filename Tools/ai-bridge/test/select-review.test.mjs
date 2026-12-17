@@ -222,8 +222,9 @@ console.log('B. brief sections');
     const d = dropRules(r, { vitalsFacts: vitalsFrom(r) });
     ok(!d.has('b.problem') && !d.has('b.r.problem'), `${trig}: the problem field and the problem rule are carried`, [...d].join(' '));
   }
-  const b = composeBrief(S, { report: mk('@Gemini 구리 주괴 5개 제련해 줘'), name: 'Gemini', recall: true });
-  ok(S.chunks.some((c) => c.id === 'b.do.modes') && b.dropped.includes('b.do.maintain') && b.brief.includes('  - mode/second 누락'), 'the mode/second rule line is its own chunk: carried without the maintain section while another section that uses mode is carried');
+  { const mapM = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'brief-sections.json'), 'utf8')); mapM.chunks.find((c) => c.id === 'b.do.maintain').fixed = false;
+    const Sm = splitBrief(briefRaw, mapM), bm = composeBrief(Sm, { report: mk('@Gemini 구리 주괴 5개 제련해 줘'), name: 'Gemini', recall: true });
+    ok(S.chunks.some((c) => c.id === 'b.do.modes') && bm.dropped.includes('b.do.maintain') && bm.brief.includes('  - mode/second 누락'), 'the mode/second rule line is its own chunk: carried without the maintain section while another section that uses mode is carried'); }
 }
 
 // ---------------------------------------------------------------- C. places: by kind, not "the nearest 12"
@@ -250,7 +251,8 @@ console.log('D. the list of every goal.do');
   const { splitBrief, composeBrief } = await import('../select-brief.mjs');
   const S = splitBrief(briefRaw);
   const head = composeBrief(S, { report: mk('x'), name: 'Gemini', recall: true }).brief.split('## 이번 보고에 맞춰 붙인 부분')[0];
-  const lines = head.split('\n').filter((l) => /^- .+\([a-z_·]+\): /.test(l));
+  const doBlock = head.slice(head.indexOf('goal.do 전체 목록'), head.indexOf('위 설명에 없는 조건부 규칙은'));
+  const lines = doBlock.split('\n').filter((l) => /^- .+\([a-z_·]+\): /.test(l));
   const lineOf = (k) => lines.find((l) => new RegExp(`\\((?:[a-z_·]*·)?${k}(?:·[a-z_·]*)?\\): `).test(l)) || '';
   ok(lines.length >= 15 && lines.every((l) => l.split(' · ').length === 3 && l.includes(' · 얻는 것: ') && l.includes(' · 필요한 것: ')), 'every line has the same three parts');
   ok(/게임 쪽이/.test(lineOf('craft')) && !/손 제작이 아니면 놓여 있는 제작대/.test(lineOf('craft')), 'craft: as brief.md says, the wood workbench and the button workbenches made on it are set up by the game', lineOf('craft'));
@@ -327,6 +329,11 @@ console.log('E. switches');
     };
     const here = briefOf(path.join(HERE, '..'));
     const base = await sent(basePlan, here, {});
+    // the memory index's tool level reads '캐는 도구 Lv' now where the base commit's said '곡괭이 Lv': that wording is
+    // taken as the same — the base's turn reworded, its char counts grown by 2 a place (one call a report)
+    const grown = base.seen.map((x) => x.turn.split('곡괭이 Lv').length - 1);
+    for (const x of base.seen) x.turn = x.turn.split('곡괭이 Lv').join('캐는 도구 Lv');
+    base.outs = base.outs.map((o, i) => o.replace(/"(prompt_chars|turn_chars|index_chars)":(\d+)/g, (m, k, n) => `"${k}":${+n + 2 * grown[i]}`));
     ok(base.seen[0].brief === here() && base.seen[0].turn.includes(JSON.stringify(noTile(rep))), 'what the base commit\'s code sends is the whole brief.md and the whole report');
     ok(base.seen.length === 3 && base.seen[0].turn.includes('memory_index') && base.seen[0].brief.startsWith('\uFEFF너는 Gemini다.'), 'the base commit\'s plan.mjs ran (3 calls, with the memory index)');
     for (const [how, s] of [['promptSelect:false', off3[2]], ['prompt-select.off', off3[3]], ['the three config keys false', off3[0]], ['the three mark files', off3[1]]]) {
@@ -339,8 +346,11 @@ console.log('E. switches');
     const th = await sent(createPlan, here, { selector: throwing });
     ok(th.outs.length === 3 && th.outs.every((o) => JSON.parse(o).ok === true), 'an exception in note() does not fail the decision');
   }
-  // the answer memory is per character
-  const s9 = sel({});
+  // the answer memory is per character (test with fixed stripped so b.do.farm drop rule applies)
+  const { splitBrief: splitBrief9 } = await import('../select-brief.mjs');
+  const map9 = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'brief-sections.json'), 'utf8'));
+  for (const c of map9.chunks) delete c.fixed;
+  const s9 = createSelector({ game, briefRaw, cfg: {}, split: splitBrief9(briefRaw, map9) });
   s9.note('w/gemini', { decision: 'set', goal: { do: 'farm', mode: 'plant' } });
   const wfRep2 = worldFrom(rep2);
   const other = s9.select({ pk: 'w/claude', report: rep2, view: null, name: 'Claude', worldFacts: wfRep2 }), own = s9.select({ pk: 'w/gemini', report: rep2, view: null, name: 'Gemini', worldFacts: wfRep2 });
@@ -477,7 +487,7 @@ console.log('H. live run');
   ok(shape({ decision: 'set', goal: { do: 'hold', item: 'CopperMiningPick', slot: 11 } }) === null && shape({ decision: 'set', goal: { do: 'equip', item: 'MushroomHelm', slot: 3 } }) === null && shape({ decision: 'set', goal: { do: 'unequip', slot: 3 } }) === null, 'item with a slot is taken (unequip alone may name the worn slot only)');
   const raw = briefRaw.replace(/^﻿/, '').split(/\r?\n/);
   const inv = raw.find((l) => l.startsWith('- 가방·장비 목표는')) || '', fld = raw.find((l) => l.startsWith('- state.body.inventory_actions:')) || '';
-  ok(/equip·hold·take·drop·give·use는 item\(ObjectID 이름\)이 꼭 있어야 한다/.test(inv) && /item 없이 되는 것은 unequip과 store뿐이다/.test(inv) && /unequip에서만 착용 슬롯 번호다/.test(inv) && inv.includes('{"do": "hold", "item": "CopperMiningPick", "slot": 11}') && !/특정 개별 물건의 관측된 출발 슬롯이며/.test(inv), 'brief.md, the bag·gear rule: item is required, slot only adds which one, with one example');
+  ok(/equip·hold·take·drop·give·use는 item\(보고·기억에 나온 이름 그대로, 띄어쓰기·괄호 포함\)이 꼭 있어야 한다/.test(inv) && /item 없이 되는 것은 unequip과 store뿐이다/.test(inv) && /착용 슬롯 번호는 unequip 및 maintain 활성 착용 장비에서만/.test(inv) && inv.includes('{"do": "hold", "item": "CopperMiningPick", "slot": 11}') && !/특정 개별 물건의 관측된 출발 슬롯이며/.test(inv), 'brief.md, the bag·gear rule: item is required, slot only adds which one, with one example');
   ok(!/특정 물건은 slot으로 지정한다/.test(fld) && /item\(품목 이름\)에 그 물건의 slot을 덧붙인다/.test(fld), 'brief.md, inventory_actions: a slot is added to the item, it does not name the thing alone');
   const sel = fs.readFileSync(path.join(HERE, '..', 'brief-select.md'), 'utf8');
   ok(/- 가방·장비\(equip·unequip·hold·drop·give\): .*item 이름\(slot만으로는 안 됨/.test(sel), 'the fixed goal.do list says it too (the rule section is not carried in every call)');
@@ -538,14 +548,14 @@ if (game) {
   const stored = { ...fields, store: new FileStore(idx) };
   const { queryParts, queryTurn, situationParts } = await import('../front.mjs');
   const hostParts = queryParts(memOf(liveIdx), 'Gemini', 'hello'), canonical = queryParts(stored, 'Gemini', 'hello');
-  ok(hostParts.turn === canonical.turn && hostParts.system === canonical.system && hostParts.turn.length === 293
+  ok(hostParts.turn === canonical.turn && hostParts.system === canonical.system && hostParts.turn.length === 295
     && queryTurn(memOf(liveIdx), 'hello') === canonical.turn, 'r14: a manual index-only context gives the original speech turn');
   ok(JSON.stringify(situationParts(memOf(liveIdx), 'Gemini', r14(), { goalFacts: goalFactsOf(r14()), eventsFacts: eventsFrom(r14()) })) === JSON.stringify(situationParts(stored, 'Gemini', r14(), { goalFacts: goalFactsOf(r14()), eventsFacts: eventsFrom(r14()) })),
     'r14: a manual index-only context also builds the situation prompt');
   const R14 = run(r14(), memOf(liveIdx));
   const WANT = '지시 4의 구리 곡괭이(CopperMiningPick) ×1 — 기억 기록: 이 지시를 따름으로 바꾼 답(보고 #12)이 세운 목표 "craft CopperMiningPick 1 station:CopperWorkbench@-44,16 → give CopperMiningPick 1 Luminous"의 결과 — '
-    + '방금 [r:live1111.721] craft:CopperMiningPick×1 → 완료 1/1, 0분, Slime, llm · 그때 곡괭이 Lv1; 방금 [r:live1111.723] give:CopperMiningPick×1 → 다른 목표로 바뀜, 0분, Slime, llm · 그때 곡괭이 Lv1'
-    + ' · 그 뒤에 끝난 이 품목의 다른 목표 — 방금 [r:live1111.726] drop:CopperMiningPick×1 → 완료, 0분, Slime, llm · 그때 곡괭이 Lv1 · 가방에 지금 0개 · 만드는 법은 이번 입력에 싣지 않음';
+    + '방금 [r:live1111.721] craft:CopperMiningPick×1 → 완료 1/1, 0분, Slime, llm · 그때 캐는 도구 Lv1; 방금 [r:live1111.723] give:CopperMiningPick×1 → 다른 목표로 바뀜, 0분, Slime, llm · 그때 캐는 도구 Lv1'
+    + ' · 그 뒤에 끝난 이 품목의 다른 목표 — 방금 [r:live1111.726] drop:CopperMiningPick×1 → 완료, 0분, Slime, llm · 그때 캐는 도구 Lv1 · 가방에 지금 0개 · 만드는 법은 이번 입력에 싣지 않음';
   ok(R14.facts.length === 1 && R14.facts[0] === WANT, 'r14 with the graph: no recipe line; one line with the answer, its goals and their results as the memory queries write them, and the later drop apart', R14.facts.join('\n'));
   ok(R14.goals.has('craft') && R14.seeds.length === 1 && (R14.forced.get('chests')?.size || 0) > 0 && R14.forced.get('exp.recent')?.size > 0 && R14.orderGraph.asked === 1 && R14.orderGraph.found === 1, 'r14: the search itself is as before (goal kinds, seeds, kept list lines); the log counts the order as found in the graph');
   // through plan.mjs: the character's events.jsonl on disk, the report arriving at NOW
@@ -561,7 +571,7 @@ if (game) {
       briefFor: () => 'brief', busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: (o) => logs.push(o), recallLog: () => {}, lat: { gemini: [] }, p90Sec: () => 10, DEADLINE_SEC: 1e9 /* the fixture's NOW is not this machine's clock */, selector: createSelector({ game, briefRaw }) });
     const rep14 = r14();
     await plan({ member: 'gemini', world: Wd, report_id: 14, goal_rev: 22, report: rep14, goal_facts: goalFactsOf(rep14), events_facts: eventsFrom(rep14) }, NOW * 1000);
-    ok(seen.length === 1 && seen[0].includes('- 지시 4의 구리 곡괭이(CopperMiningPick) ×1 — 기억 기록: 이 지시를 따름으로 바꾼 답(보고 #12)이 세운 목표') && !RECIPE.test(seen[0]) && logs[0]?.select?.order_graph?.found === 1, 'plan(): the turn that goes to the CLI carries the graph line (the memory context and the arrival time reach the search); the log says the order was found', JSON.stringify(logs[0]?.select?.order_graph));
+    ok(seen.length === 1 && seen[0].includes('- 지시 4의 구리 곡괭이 ×1 — 기억 기록: 이 지시를 따름으로 바꾼 답(보고 #12)이 세운 목표') && !RECIPE.test(seen[0]) && !seen[0].includes('구리 곡괭이 ×1 만들기(지시 4; 가방에 지금 0개)') && logs[0]?.select?.order_graph?.found === 1, 'plan(): the turn that goes to the CLI carries the graph line (the memory context and the arrival time reach the search); the log says the order was found', JSON.stringify(logs[0]?.select?.order_graph));
     try { fs.rmSync(T, { recursive: true, force: true }); } catch { /* ignore */ }
   }
   // the graph cannot say: as without a graph — the recipe line, nothing about the order's goals
@@ -730,13 +740,20 @@ console.log('F. 보고 줄이기 (wake.slim)');
   const T2 = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-slim-'));
   const sel = (cfg = {}) => createSelector({ game, briefRaw, cfg, logsDir: fs.mkdtempSync(path.join(T2, 'logs-')) });
   const run = (s, r) => s.select({ pk: 'w/gemini', report: r, view: null, name: 'Gemini', recall: true, goalFacts: goalFactsOf(r), eventsFacts: eventsFrom(r) });
-  const plain = run(sel(), big), slim = run(sel(), { ...big, wake: { ...big.wake, slim: true } }), cutOff = run(sel({ selectCut: false }), big);
+  const plain = run(sel(), big), slim = run(sel(), { ...big, wake: { ...big.wake, slim: true } }), cutOff = run(sel({ selectCut: false }), big), slimCutOff = run(sel({ selectCut: false }), { ...big, wake: { ...big.wake, slim: true } });
   ok(plain.log.cuts.length === 2 && plain.log.slim === undefined && plain.brief.includes('긴 목록(state.world.places') && JSON.stringify(plain.log).indexOf('"slim"') < 0, 'a report without wake.slim: its long lists cut as before, the brief speaks of cut lists, the log has no slim key', JSON.stringify(plain.log.cuts));
-  ok(slim.log.cuts.length === 0 && slim.log.slim === true && JSON.stringify(slim.report.state.world.places) === JSON.stringify(big.state.world.places) && JSON.stringify(slim.report.recent.chat) === JSON.stringify(big.recent.chat) && slim.log.sent_chars >= slim.log.report_chars,
-    `wake.slim: no list is cut with selectCut on (places ${slim.report.state.world.places.length}, recent.chat ${slim.report.recent.chat.length}), the mod's count line stays, the log says slim`);
-  ok(!slim.brief.includes('긴 목록(state.world.places') && slim.brief === slimBrief(cutOff.brief) && slim.varying === cutOff.varying && slim.log.switches.cut === true && slim.log.fixed_chars === slim.brief.length, 'wake.slim: the brief as with selectCut off (no words about cut lists) and the slim paragraph; the switch itself still reads on');
+  ok(slim.log.cuts.length === 2 && slim.log.slim === true && slim.report.state.world.places.some((l) => String(l).includes('400곳 중 가까운 6곳만 실음')) && slim.report.recent.chat.length < big.recent.chat.length && slim.report.recent.chat_more === big.recent.chat.length - slim.report.recent.chat.length && slim.log.sent_chars < slim.log.report_chars,
+    `wake.slim: secondary cut applies when selectCut is on (places ${slim.report.state.world.places.length}, recent.chat ${slim.report.recent.chat.length}, chat_more ${slim.report.recent.chat_more}), mod count line preserved`);
+  ok(slimCutOff.log.cuts.length === 0 && slimCutOff.log.slim === true && JSON.stringify(slimCutOff.report.state.world.places) === JSON.stringify(big.state.world.places) && JSON.stringify(slimCutOff.report.recent.chat) === JSON.stringify(big.recent.chat),
+    'wake.slim with selectCut off: no list is cut');
+  ok(slim.brief.includes('긴 목록(state.world.places') && slim.brief === slimBrief(plain.brief) && slim.varying === plain.varying && slim.log.switches.cut === true && slim.log.fixed_chars === slim.brief.length && slim.log.brief_head_chars === slim.brief.length && !slimCutOff.brief.includes('긴 목록(state.world.places'), 'wake.slim: brief keeps [[cut]] when selectCut is on, aligns brief_head_chars with fixed_chars, and omits [[cut]] when selectCut is off');
+  // Negative-savings guard: 7 unrelated IronOre lines (6 kept by PLACE_ORE, 1 short 20-char line dropped) -> placesMark would lengthen list, so cutReport must skip cutting it
+  const negReport = mk('@Gemini 안녕', { state: { world: { places: [...Array.from({ length: 6 }, (_, i) => `ore:IronOre@${100 + i},0 광석 벽, ${10 + i}칸, ${'가'.repeat(420)}`), 'ore:IronOre@199,0, 99칸'] } } });
+  const negOut = run(sel(), negReport);
+  ok(!negOut.log.cuts.some((c) => c.list === 'places') && negOut.report.state.world.places.length === 7,
+    'cutReport skips cutting a list when idx < work.length would lengthen it via cutMark (kept >= chars)', JSON.stringify(negOut.log.cuts));
   ok(!isSlim({ wake: { slim: 'true' } }) && !isSlim({ wake: { slim: 1 } }) && !isSlim({ report_slim: true }) && !isSlim(null) && !isSlim([]) && isSlim({ wake: { slim: true } }), 'only wake.slim === true makes a report slim');
-  const b = cutOff.brief, sb = slim.brief;
+  const b = cutOff.brief, sb = slimCutOff.brief;
   ok(sb.includes(SLIM_TEXT) && sb.indexOf(SLIM_TEXT) < sb.indexOf(SLIM_AT) && sb.indexOf(SLIM_TEXT) > sb.indexOf('## 기억 찾아보기') && sb.replace(`${SLIM_TEXT}\n`, '') === b && sb.indexOf(SLIM_TEXT) < sb.indexOf('작업량·계획 길이') && sb.indexOf(SLIM_TEXT) > sb.indexOf('결과는 Gemini 자신의 기록'), 'slimBrief: the paragraph in the memory section, after what recall results mean and before the prefetch line; nothing else changed');
   const whole = briefRaw.split('{{name}}').join('Gemini'), sw = slimBrief(whole), eol = whole.includes('\r\n') ? '\r\n' : '\n';
   ok(sw.replace(`${SLIM_TEXT.split('\n').join(eol)}${eol}`, '') === whole && sw.indexOf('보고 줄이기(') < sw.indexOf(SLIM_AT) && slimBrief(sb) !== sb === true, 'slimBrief on the whole brief.md (selection off, its own line ends) puts the paragraph at the same place');

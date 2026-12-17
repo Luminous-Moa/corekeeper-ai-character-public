@@ -1,4 +1,5 @@
 import * as kg from '../knowledge/kg.mjs';
+import { displayKo } from './item-names.mjs';
 import { BIOME_KO, HEARD_SHOW, LINKS, NOTICE_KEEP, byDist, cellCenter, dist, measuredGot, observedCount, playAt, strip } from './memderive.mjs';
 
 // Importance of an event kind for the index and the order of results (design 4.1: downs first).
@@ -513,7 +514,7 @@ export function runLine(ctx, u, noEndTime = false, read = null) { const t = runL
 function runLine0(ctx, u, noEndTime = false, read = null) {
   if (!u) return '(목표 기록 없음)';
   const out = outWord(u.outcome, u.cause, u.by);
-  const tool = u.c && u.c.t != null ? ` · 그때 곡괭이 Lv${u.c.t}${ctx.cond?.t != null && ctx.cond.t !== u.c.t ? `(지금 ${ctx.cond.t})` : ''}` : '';
+  const tool = u.c && u.c.t != null ? ` · 그때 캐는 도구 Lv${u.c.t}${ctx.cond?.t != null && ctx.cond.t !== u.c.t ? `(지금 ${ctx.cond.t})` : ''}` : '';
   return `[r:${u.run}] ${u.key}${u.count ? `×${u.count}` : ''} → ${out}${u.cls ? `(${CLS_KO[u.cls] || u.cls})` : ''}${runProgress(u, read)}, ${Math.round(u.secs / 60)}분${u.downs ? `, 쓰러짐 ${u.downs}(${u.downBy.map((k) => keyName(ctx, k)).join('·')})` : ''}${u.area ? `, ${u.area}` : ''}${u.source ? `, ${u.source}` : ''}${tool}${timeOn(ctx) ? runEnd(ctx, u, noEndTime) : ''}`;
 }
 // B12 C6 (memTime on; v1 11.2): where the attempt ended — its end event's place, as placedNote finds it (an exact tile; a
@@ -618,14 +619,14 @@ const capRows = (rows, hint) => (rows.length <= SEC_CAP ? rows : [...rows.slice(
 export const DB_ASIDE = '보고의 쓰러짐 기록·들은 말은 그 전 것도 있음';
 export const sinceNote = (ctx) => (ctx.dbSince ? `기억 DB의 겪은 일은 ${clockAbs(ctx.dbSince)}부터` : '');
 export function header(ctx) {
-  return `지금: ${lv(ctx.cond)}${ctx.cond?.t != null ? `·곡괭이 Lv${ctx.cond.t}` : ''}${ctx.tile ? `, 타일 ${ctx.tile.join(',')}` : ''}, 플레이 ${(ctx.play / 3600).toFixed(1)}시간 / 범위: ${ctx.dbSince ? `이 캐릭터의 기억 DB 기록 ${ctx.store.meta().count}개(${sinceNote(ctx)} — ${DB_ASIDE})` : `이 캐릭터의 전 기간 기록 ${ctx.store.meta().count}개`} / ${ctx.game ? '게임 자료 있음' : '게임 자료 없음(이름은 ObjectID 이름만)'}${ctx.viewNote ? ` / ${ctx.viewNote}` : ''}${timeOn(ctx) ? ` / 지금 시각 ${clockAbs(nowMs(ctx) / 1000, true)}` : ''}`;
+  return `지금: ${lv(ctx.cond)}${ctx.cond?.t != null ? `·캐는 도구 Lv${ctx.cond.t}` : ''}${ctx.tile ? `, 타일 ${ctx.tile.join(',')}` : ''}, 플레이 ${(ctx.play / 3600).toFixed(1)}시간 / 범위: ${ctx.dbSince ? `이 캐릭터의 기억 DB 기록 ${ctx.store.meta().count}개(${sinceNote(ctx)} — ${DB_ASIDE})` : `이 캐릭터의 전 기간 기록 ${ctx.store.meta().count}개`} / ${ctx.game ? '게임 자료 있음' : '게임 자료 없음(이름은 ObjectID 이름만)'}${ctx.viewNote ? ` / ${ctx.viewNote}` : ''}${timeOn(ctx) ? ` / 지금 시각 ${clockAbs(nowMs(ctx) / 1000, true)}` : ''}`;
 }
 
 // a remembered thing's name for the reader: Korean, else English, else its key — never the internal name alone (the boss
 // statues 4101~4103 have neither)
 // (with a Korean name: as objName shows it, 'ko(Name)'; the placing note: the Korean name alone)
 export const memName = (ctx, k) => { const n = ctx.game?.nodes[k]; return n?.ko ? objName(ctx, k) : n?.en || `${k}(이름 없는 물체)`; };
-const shortName = (ctx, k) => ctx.game?.nodes[k]?.ko || memName(ctx, k);
+const shortName = (ctx, k) => displayKo(ctx.game?.nodes[k]) || memName(ctx, k);
 
 // 기억 SQLite B11 (N5, design 2.4): + the families 곁 (the people near at a shown attempt's end) and 이어짐 (follow e:'s avoid
 // zone and attempt end), given by a DbStore only (FileStore has no nearby / zoneOf): the file path never has them

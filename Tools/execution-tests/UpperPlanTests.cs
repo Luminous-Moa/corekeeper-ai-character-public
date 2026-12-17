@@ -269,6 +269,26 @@ public static class UpperPlanTests
             && Array.IndexOf(AIGoals.Goal.hostOrders ?? new int[0], 10) >= 0,
             "keep/ask follow (Resumed): binds explicit follow to resumed plan source and passes order ID to resumed SetGoal");
 
+        // 1b) TCD1-1: keep + follow on the 3rd block of the line waits held (30 s after the block), binds the order to the held plan's
+        //     source; a set while it waits carries that order to the new plan
+        Harness.Reset();
+        var oWait = new HostOrder { Id = 12, Text = "나무 10개 모으기", State = "막힘", Source = "" };
+        AIPlanner.Orders.Add(oWait, null);
+        AIPlanner.OrderReportForTest(12);
+        var waitSteps = new List<PlanStep> { new PlanStep("gather", "Wood", 10), new PlanStep("follow", null, 0) };
+        AIPlanner.Cur.Plan.Set("llm:gemini#70", waitSteps);
+        var third = AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, Step = waitSteps[0].Text, Source = "llm:gemini#70", InPlan = true, PlanAt = 1, PlanOf = 2 });
+        third.Nth = 3;
+        AIPlanner.Cur.Plan.Hold(third, 1f);
+        AIPlanner.Cur.Plan.Held.FirstReport = 70;
+        AIPlanner.ApplyKeepAskForTest(w, p, 10f, new PlanAnswerJ { decision = "keep", order = "follow", why = "다시 시도" }, new PlanAnswer { Decision = "keep" }, reqReport: 71);
+        AIPlanner.TickNextStep(w, p, 10.1f);
+        bool keepWaits = AIPlanner.Cur.Plan.IsHeld && !AIPlanner.Cur.Plan.Active && Math.Abs(AIPlanner.Cur.Plan.Held.ResumeAt - 31f) < 1e-3f
+            && oWait.State == "따름" && oWait.Source == "llm:gemini#70";
+        AIPlanner.ApplyPlanForTest(w, p, 12f, new List<PlanStep> { new PlanStep("gather", "Stone", 5) }, new List<HostOrder>(), "llm:gemini#72");
+        check(keepWaits && AIPlanner.Cur.Plan.Active && AIPlanner.Cur.Plan.Source == "llm:gemini#72" && oWait.State == "따름" && oWait.Source == "llm:gemini#72",
+            $"keep/ask follow (TCD1-1): a keep on the 3rd block waits held and binds follow to the held plan; a set meanwhile carries it (waits={keepWaits}, order {oWait.State} {oWait.Source})");
+
         // 2) AcceptedNext: keep + step.stop + follow accepts held step 0, advances to step 1 (follow), binds order to plan source,
         //    next SetGoal receives order ID, and failing that next step transitions the host order to 막힘
         Harness.Reset();

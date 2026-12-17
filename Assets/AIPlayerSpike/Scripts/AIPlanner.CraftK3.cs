@@ -256,7 +256,7 @@ public static partial class AIPlanner
         }
         var o = AIObservation.Take(server, player, false);
         f.Hp = o.health; f.HpMax = o.maxHealth; f.Enemies = o.enemies.Count;
-        foreach (var kv in AIBody.InventoryCounts(server, player)) if (kv.Value > 0 && kv.Key.ToString().Contains("MiningPick")) { f.Pick = kv.Key.ToString(); break; }
+        foreach (var kv in AIBody.InventoryCounts(server, player)) if (kv.Value > 0 && AIMiningData.IsMiningItem(kv.Key)) { f.Pick = kv.Key.ToString(); break; }
         var t = f.Target;
         if (t == null) return f;
         // 검수 S1: only the shared stock the walk could not count (it already counted the chests beside the station, the known chests and the outputs)

@@ -947,11 +947,9 @@ public enum CraftPrepKind
     PinnedWhereUnavailable = 3,
     RememberedStationWalkable = 4,
     RememberedStationNoWay = 5,
-    StationPlaceBlockedNote = 6,
-    UpperStationPlaceBlocked = 7,
-    NoStationInView = 8,
+    StationNeedsSpot = 7,
+    NoMakePlace = 8,
     StationInBag = 9,
-    StationNeedCraft = 10,
     CraftShortage = 11,
     CraftExactUnavailable = 12
 }
@@ -1057,20 +1055,14 @@ public sealed class CraftPrepEntry
     public static CraftPrepEntry RememberedStationNoWay(string item, string targetWhy, string stationId, int x, int y, float dist, long seenUnix, long asOfUnix, string noWayWhy, IReadOnlyList<CraftPrepMaterialFact> materials)
         => new CraftPrepEntry(CraftPrepKind.RememberedStationNoWay, targetItem: item, targetWhy: targetWhy, stationId: stationId, stationX: x, stationY: y, stationDist: dist, seenUnix: seenUnix, asOfUnix: asOfUnix, detail: noWayWhy, materials: materials);
 
-    public static CraftPrepEntry StationPlaceBlockedNote(string item, string targetWhy, string detail)
-        => new CraftPrepEntry(CraftPrepKind.StationPlaceBlockedNote, targetItem: item, targetWhy: targetWhy, detail: detail);
+    public static CraftPrepEntry StationNeedsSpot(string item, string targetWhy, string stationId)
+        => new CraftPrepEntry(CraftPrepKind.StationNeedsSpot, targetItem: item, targetWhy: targetWhy, stationId: stationId);
 
-    public static CraftPrepEntry UpperStationPlaceBlocked(string item, string targetWhy, string stationId)
-        => new CraftPrepEntry(CraftPrepKind.UpperStationPlaceBlocked, targetItem: item, targetWhy: targetWhy, stationId: stationId);
-
-    public static CraftPrepEntry NoStationInView(string item, IReadOnlyList<CraftPrepMaterialFact> materials)
-        => new CraftPrepEntry(CraftPrepKind.NoStationInView, targetItem: item, materials: materials);
+    public static CraftPrepEntry NoMakePlace(string item, string targetWhy, string chainWords)
+        => new CraftPrepEntry(CraftPrepKind.NoMakePlace, targetItem: item, targetWhy: targetWhy, detail: chainWords);
 
     public static CraftPrepEntry StationInBag(string item, string targetWhy, string stationId, string placeBlockedWhy, IReadOnlyList<CraftPrepMaterialFact> materials)
         => new CraftPrepEntry(CraftPrepKind.StationInBag, targetItem: item, targetWhy: targetWhy, stationId: stationId, detail: placeBlockedWhy, materials: materials);
-
-    public static CraftPrepEntry StationNeedCraft(string item, string targetWhy, string stationId, IReadOnlyList<CraftPrepMaterialFact> materials)
-        => new CraftPrepEntry(CraftPrepKind.StationNeedCraft, targetItem: item, targetWhy: targetWhy, stationId: stationId, materials: materials);
 
     public static CraftPrepEntry CraftShortage(string item, string targetWhy, bool whereIsHand, string stationId, float stationPosX, float stationPosZ, float stationDist, bool actualCosts, AIStockScope.NearKind countedNearKind, IReadOnlyList<CraftPrepShortageItem> missing, string exactWhy = "", bool isPlainCurrentCraftShortage = false)
         => new CraftPrepEntry(CraftPrepKind.CraftShortage, targetItem: item, targetWhy: targetWhy, whereIsHand: whereIsHand, stationId: stationId, stationPosX: stationPosX, stationPosZ: stationPosZ, stationDist: stationDist, actualCosts: actualCosts, countedNearKind: countedNearKind, detail: exactWhy, isPlainCurrentCraftShortage: isPlainCurrentCraftShortage, missing: missing);
@@ -1577,8 +1569,8 @@ public static class AIReportObs
         return parts.Count == 0 ? "재료 정보 없음" : string.Join(", ", parts);
     }
 
-    public static string RenderUpperStationPlaceBlocked(string stationId)
-        => $"가방에 {stationId} 있으나 상위 제작대라 자동 놓기 안 함 — place로 놓아야 함";
+    public static string RenderStationNeedsSpot(string stationId)
+        => $"가방에 {stationId} 있으나 기지 설계가 없어 놓지 않음 — place로 자리를 정해야 함";
 
     public static string RenderCraftPrepWhere(bool whereIsHand, string stationId, float stationPosX, float stationPosZ, float stationDist)
         => whereIsHand
@@ -1625,19 +1617,15 @@ public static class AIReportObs
                 string kdesc = $"{e.StationId} ({e.StationX},{e.StationY}) {AIFmt.F(e.StationDist, 0)}칸, {AIReportStock.Ago(e.SeenUnix, e.AsOfUnix)}에 봄(지금은 화면 밖이라 지금 상태는 모름)";
                 return $"{e.TargetItem}({e.TargetWhy}): {e.StationId}에서 만듦 — 기억한 {kdesc}, 그러나 갈 길 없음({e.Detail}); 재료 {RenderCraftPrepMaterials(e.Materials)}";
             }
-            case CraftPrepKind.StationPlaceBlockedNote:
-                return $"{e.TargetItem}({e.TargetWhy}): {e.Detail}";
-            case CraftPrepKind.UpperStationPlaceBlocked:
-                return $"{e.TargetItem}({e.TargetWhy}): {RenderUpperStationPlaceBlocked(e.StationId)}";
-            case CraftPrepKind.NoStationInView:
-                return $"{e.TargetItem}: 손 제작 목록에 없고 이것을 만드는 제작대가 보이지 않음(재료 {RenderCraftPrepMaterials(e.Materials)})";
+            case CraftPrepKind.StationNeedsSpot:
+                return $"{e.TargetItem}({e.TargetWhy}): {RenderStationNeedsSpot(e.StationId)}";
+            case CraftPrepKind.NoMakePlace:
+                return $"{e.TargetItem}({e.TargetWhy}): 만들 곳 없음 — {e.Detail}";
             case CraftPrepKind.StationInBag:
             {
                 string body = string.IsNullOrEmpty(e.Detail) ? $"가방에 {e.StationId} 있음, 놓으면 됨" : e.Detail;
                 return $"{e.TargetItem}({e.TargetWhy}): {e.StationId}에서 만듦 — {body}(재료 {RenderCraftPrepMaterials(e.Materials)})";
             }
-            case CraftPrepKind.StationNeedCraft:
-                return $"{e.TargetItem}({e.TargetWhy}): {e.StationId}에서 만듦 — 보이는 {e.StationId} 없음, 먼저 {e.StationId}를 만들어 놓아야 함(재료 {RenderCraftPrepMaterials(e.Materials)})";
             case CraftPrepKind.CraftShortage:
             {
                 string where = RenderCraftPrepWhere(e.WhereIsHand, e.StationId, e.StationPosX, e.StationPosZ, e.StationDist);

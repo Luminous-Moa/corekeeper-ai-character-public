@@ -80,7 +80,7 @@ public static class Bagfix2Tests
         string sum = AIGearWear.Summary(gear);
         Program.Check(sum.Contains("캐는 무기 1개 중 쓸 수 있는 것 1개") && sum.Contains("LaserDrillTool[슬롯 6, 손] 쓸 만함(내구도 231/250, 92%) · 캐기 피해 839(추정) · 무기 피해 76"),
             "BF2 9a. the mining weapon has its own line with its state and both damages: " + sum);
-        Program.Check(sum.Contains("뿌리·물체는 지나침") && sum.Contains("곡괭이 1자루 중") && sum.Contains("근접 무기 1개 중"),
+        Program.Check(sum.Contains("뿌리·물체는 지나침") && sum.Contains("캐는 도구 1개 중") && sum.Contains("근접 무기 1개 중"),
             "BF2 9b. the mining weapon is in neither the pick count nor the melee count; its line says it mines walls only (실기결함 1)");
         Program.Check(sum.Contains("WoodMiningPick[슬롯 0] 쓸 만함(내구도 150/200, 75%) · 캐기 피해 39(추정)") && sum.Contains("WoodSword[슬롯 2] 쓸 만함(내구도 80/100, 80%) · 무기 피해 15"),
             "BF2 9c. the same damage facts on every line of a role (pick: mining, melee: weapon)");

@@ -112,6 +112,7 @@ public sealed class K1LaterWorld
     public Func<string, (bool? seen, double? dist)> Recipient = who => (null, null);
     public Func<string, string> SmeltInput = output => null;
     public Func<PlanStep, bool> Total = st => st.CountIs == "total";       // count_is total (the game resolves the default)
+    public Func<string, bool> Mines = _ => false;                          // the item is a mining tool (game data)
 }
 
 public static class K1Later
@@ -222,7 +223,7 @@ public static class K1Later
                     if (near.HasValue && w.MeX.HasValue) { row.Place = near.Value.label; row.Dist = R1(near.Value.dist); }
                     var way = item == null ? null : w.Way(item);
                     if (way != null) { row.Way = way.State; row.WayCost = way.Cost; if (row.Place == null && !string.IsNullOrEmpty(way.Label)) row.Place = way.Label; }
-                    if (ore) { row.HasPick = true; row.Pick = false; foreach (var kv in left) if (kv.Key.Contains("MiningPick") && kv.Value > 0) row.Pick = true; }
+                    if (ore) { row.HasPick = true; row.Pick = false; foreach (var kv in left) if (w.Mines(kv.Key) && kv.Value > 0) row.Pick = true; }
                 }
             }
             else if (s.Do == "smelt")

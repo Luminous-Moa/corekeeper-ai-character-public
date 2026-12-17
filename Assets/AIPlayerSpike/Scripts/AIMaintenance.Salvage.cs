@@ -8,7 +8,7 @@ using Unity.Mathematics;
 public static partial class AIMaintenance
 {
     // ================================================================== salvage (분해, 2026-11-11)
-    // The game's salvage (decomp C:/Dev/_ref/corekeeper-decomp): the station is an inventory of its own
+    // The game's salvage (decompiled game code): the station is an inventory of its own
     // (SalvageAndRepairUI: 2×3 slots; SalvageAndRepairStation.Use opens it as the active crafting handler). The player puts
     // items into it and the button posts ONE inventory change, the SalvageAll of Create.cs:510-521 with (station, player,
     // playerPos, start, size) (SalvageAndRepairUI.Salvage → InventoryHandler.SalvageAll :453-460), which the server runs as

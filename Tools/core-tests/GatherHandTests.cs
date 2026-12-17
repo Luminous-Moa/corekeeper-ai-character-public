@@ -430,7 +430,7 @@ public static class GatherHandTests
         var st = new GatherScriptState(31); int b = 0; GatherPick last = null; string up = null;
         var rows = new List<GatherRow> { Rem(10, 0, 20, 10, 40), Rem(-30, 0, 60, 5, 12), Ctl("wait") };
         for (int k = 0; k < 40; k++) { last = st.Decide(rows, F(10f + k * 3f, 0f, 0f, pick: 10), P); if (last.Rule.StartsWith("R6b", StringComparison.Ordinal)) b++; if (last.Replan && up == null) up = last.ReplanReason; }
-        Program.Check(b == 0 && last.Rule.StartsWith("R5", StringComparison.Ordinal) && st.Replans >= 1 && up != null && up.Contains("곡괭이 내구 10 < 칠 횟수"),
+        Program.Check(b == 0 && last.Rule.StartsWith("R5", StringComparison.Ordinal) && st.Replans >= 1 && up != null && up.Contains("캐는 도구 내구 10 < 칠 횟수"),
             $"GHR-R6b0: every remembered target needs more hits than the pick has (line 1), no exploration — R6b 0 times in 40 looks, {last.Rule}, upward asked {st.Replans} time(s) with the fact: '{Cut(up)}'");
         var st2 = new GatherScriptState(32);
         var p = st2.Decide(new List<GatherRow> { Rem(10, 0, 20, 10, 40), Rem(-30, 0, 60, 5, 12), Ctl("wait") }, F(10f, 0f, 0f, pick: 30), P);
@@ -496,7 +496,7 @@ public static class GatherHandTests
             var p = st.Decide(rows, f, P);
             if (p.Replan) { asked++; why = p.ReplanReason; if (at < 0f) at = k; }
         }
-        Program.Check(asked == 1 && at >= 60f && at <= 61f && why.Contains("곡괭이 내구 20 < 칠 횟수 60"),
+        Program.Check(asked == 1 && at >= 60f && at <= 61f && why.Contains("캐는 도구 내구 20 < 칠 횟수 60"),
             $"GHR-ask-once: line 1 'no' for 400 s with something to explore — told upward once, {at} s in: '{Cut(why)}'");
         // the bundle ends with a goal item; the next 'no' starts a new one
         var st2 = new GatherScriptState(92); int n2 = 0;

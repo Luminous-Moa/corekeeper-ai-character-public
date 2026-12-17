@@ -115,9 +115,11 @@ public static class BaseStockReportTests
         // BSTR-brief (R9): the brief's words true with the switch on and off (the bridge does not know the switch); no line added
         {
             string br = Src("Tools/ai-bridge/brief.md");
-            Program.Check(br.Contains("기지 상자(state.world.team.base·state.world.chests)") && br.Contains("state.world.team.base·state.world.chests에 음식이 든 상자가 보이면")
-                && br.Contains("줄에 적힌 station:/chest: 식별자는 where에 그대로 쓴다. '(X가 봄, 내 기억엔 없음 — 가서 보면 씀)'이 붙은 것은") && br.Contains("'본 기지 상자 합(상자 n개)'")
-                && br.Contains("'다시 봄'") && br.Contains("- state.world.chests: {{name}}가 본·표로 아는 상자") && br.Contains("seeds_in_chests 아는 상자(모두 공용)에 마지막으로 열거나 읽었을 때")
+            Program.Check(br.Contains("team.base에 실린 기지 상자는 제외") && br.Contains("상자에 음식 있으면")
+                && br.Contains("station:/chest: 식별자는 where 그대로 사용('(X가 봄, 내 기억엔 없음 — 가서 보면 씀)'은 확인 후 사용)")
+                && br.Contains("본 기지 상자 합") && br.Contains("(상자 n개)=합산 상자 수")
+                && br.Contains("상자 줄 괄호는 읽은 때, 뒤 합은 기지 상자 합(개별 상자는 식별자·빈칸만)")
+                && br.Contains("- state.world.chests: {{name}}가 본·표로 아는 공용 상자") && br.Contains("seeds_in_chests 아는 상자(모두 공용)에 마지막으로 열거나 읽었을 때")
                 && !br.Contains("식별자는 내 기억에 있어 where에") && !br.Contains("기지 상자(chests)·가방"),
                 "BSTR-brief. brief.md says base chests are in team.base (else chests), identifiers as they are, the read time and the sum — true either way");
         }

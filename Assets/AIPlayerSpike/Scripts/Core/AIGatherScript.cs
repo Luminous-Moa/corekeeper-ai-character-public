@@ -10,7 +10,8 @@
 //   G   keep what was started      (minimum hold; a gather run goes on, an exploration goes on until a target shows)
 //   R6a a visible goal target      (weighted random among those about as near as the nearest)
 //   R6b a remembered goal target
-//   R6p a goal step of another kind the build offers (its preparation: the better pick …)
+//   R6p a goal step of another kind the build offers
+//   R5t only main-goal targets the tool cannot break are left → the step ends blocked (goal_stalled)
 //   R6c walk to new ground → R6d dig to new ground → R6e dig out to known ground → R6f a known exit (a few times)
 //   R5  nothing left / self-recovery used up → ask the upper LLM once per ReplanGapSeconds, and go on meanwhile
 // 이동탐험 커밋 2 (2026-11-13): R6c~f, the head-keep, the two wander watches and their fields are the move side's now, one
@@ -144,6 +145,8 @@ public sealed class GatherFacts : MoveFacts
     // the goal targets the build left out of its choices for a record of the member's failure memory noted before it began (a way
     // not found, a far walk's stop): their key and cell — no row stands for them. null: none
     public List<(string key, int x, int y)> LeftTargets;
+    // the main goal item's targets or their ways that the tool now cannot break were found (the build's tool-short reduction > 0)
+    public bool ToolShort;
 }
 
 // 채집 얻음 셈 (have-fix, 2026-11-13): the goal items' counts at one look, item by item. A gain is the rise of an item over
@@ -240,6 +243,7 @@ public sealed class GatherPick : MovePick
     public bool HandAskChanged;
     public float HandAskAt = -1f;
     public string ReplanReasonHead = "", ReplanReasonTail = "";
+    public bool Blocked;   // R5t: the step ends blocked
 }
 
 // The seed, the interrupts' state, what was picked, the failure memory, the clocks and the counts are the frame's
@@ -495,6 +499,7 @@ public sealed partial class GatherScriptState : MoveScriptState
     public GatherPick Decide(IList<GatherRow> rows, GatherFacts f, GatherScriptParams P)
     {
         var pick = Pick1(rows, f, P, new GatherPick { Seed = Seed });
+        if (pick.Blocked) return pick;
         float now = f.Now;
         if (pick.Nothing) pick.Notes += HandNote();   // lines 1 · 4: the fact goes with the request of R5
         // R5: upward only when the script cannot go on by itself — nothing to pick, or its self-recovery steps are used up
@@ -663,7 +668,7 @@ public sealed partial class GatherScriptState : MoveScriptState
         // is shut or its deferral runs (AIWayMemory.AskFled, the move rules' one judgement); the gate of this look reads R3's foods
         var FP = FightSpotParams.Default; bool gate = false;
         bool Placed(GatherRow r) => r.Kind == "explore" || r.Kind == "travel_turn" || r.HasPos;
-        string SpotOut(GatherRow r) => Way.FledSpots.Count == 0 || !Placed(r) ? "" : (Way.AskFled(WayChooser.Code, false, f.X, f.Y, r.X, r.Y, gate, now, FP, out string sw).Skip ? sw : "");
+        string SpotOut(GatherRow r) => Way.FledSpots.Count == 0 || !Placed(r) ? "" : (Way.AskFled(WayChooser.Code, false, f.X, f.Y, r.X, r.Y, gate, now, FP, out string sw, r.Route).Skip ? sw : "");
         if (Way.FledSpots.Count > 0)
         {
             Way.ExpireFled(now, FP, Unix(now));
@@ -758,6 +763,8 @@ public sealed partial class GatherScriptState : MoveScriptState
         // ---- the goal's choices of this look
         bool targetsOk = now >= SkipTargetsUntil;
         var visible = new List<int>(); var remembered = new List<int>(); var byItself = new List<int>(); int step = -1, resume = -1;
+        int progressTargets = 0;   // the goal targets of this look before the leave-outs (enemy near, a failure rest, Q1)
+        foreach (var r in rows) if (r.Progress && r.DigMark == 0 && r.ExitMark == 0 && (TargetKind(r.Kind) || r.Kind == "expedition_resume")) progressTargets++;
         for (int i = 0; i < rows.Count; i++)
         {
             var r = rows[i];
@@ -848,6 +855,12 @@ public sealed partial class GatherScriptState : MoveScriptState
             if (remembered.Count > 0) return Take(Weighted(rows, remembered, P, pick), "R6b-기억한대상", $"보이는 대상은 없고 기억한 대상 {remembered.Count}개 가운데 가까운 {pick.Similar}개에서 고름", CatTarget, "remembered");
             if (step >= 0) return Take(step, "R6p-목표준비", $"캘 수 있는 대상은 없고 목표를 위한 준비 행동({rows[step].Kind})이 있음", CatTarget, "prep");
             if (byItself.Count > 0) return Take(byItself[0], "R6a-저절로들어올것", "저절로 들어올 거리의 목표 물건뿐이라 그쪽으로 감", CatTarget, "visible");
+        }
+        // ---- R5t: no goal target to take nor a goal step to prepare, and the main goal's targets left are ones the tool now cannot break
+        if (f.ToolShort && !f.More && progressTargets == 0 && step < 0)
+        {
+            pick.Blocked = true; pick.Rule = "R5t-도구부족막힘"; pick.Why = "캘 수 있는 목표 대상이 없고 남은 목표 대상은 지금 가진 캐는 도구로 못 캠" + stepNote; Count(pick.Rule);
+            return pick;
         }
 
         // ---- R6c~f looking for new ground: the move side's rules (MoveScriptState.ExploreStep) with this script's own

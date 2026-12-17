@@ -25,10 +25,10 @@ public static partial class BaseAreaFlowTests
         public W() { F.Log = s => L.Add(s); }
         public JudgeDo Tick() => F.Tick(Now, () => { Looks++; return C; });
         // C1 검수 L6: a kind is registered before it is triggered (the game registers its kinds once a flow)
-        public JudgeTrig Trigger(JudgeKind k, string baseId, int x, int y, JudgeWhy why, long now, int minR = 0, string member = null, bool ownKind = false)
+        public JudgeTrig Trigger(JudgeKind k, string baseId, int x, int y, JudgeWhy why, long now, int minR = 0, string member = null, bool ownKind = false, bool bypassCap = false)
         {
             if (k != null && !F.Registered(k)) F.Register(k);
-            return F.Trigger(k, baseId, x, y, why, now, minR, member, ownKind);
+            return F.Trigger(k, baseId, x, y, why, now, minR, member, ownKind, bypassCap);
         }
         // a tick a step until something is to be done (the clock stays at that tick)
         public JudgeDo Until(long maxMs, long step = 1000)
@@ -442,21 +442,21 @@ public static partial class BaseAreaFlowTests
         rd.F.Replied(rs, Ok(rs, "ok"), rd.Now); rd.Tick();
         Program.Check(ra == JudgeTrig.Merged && rs.What == "notes" && notMore && rb == JudgeTrig.Merged && rd.F.Jobs.Count == 1 && rd.F.Jobs[0].Why == JudgeWhy.HostAgain,
             "BASEAREAFLOW limits (검수 M1): read but not sent → the answer only makes it ask with notes; after it was sent → 'one more'");
-        // the test command waits for neither gap; the hourly cap (8) holds for it too
+        // the hourly cap (50) holds non-bypass calls until the first is an hour old
         var c = new W();
         int sent = 0; long first = c.Now;
-        for (int i = 0; i < 9; i++)
+        for (int i = 0; i < JudgeFlow.HourCalls + 1; i++)
         {
-            c.Trigger(k, "base", 0, 0, JudgeWhy.Test, c.Now);
+            c.Trigger(k, "base" + i, 0, 0, JudgeWhy.HostAgain, c.Now);
             var d = c.Until(30_000);
             if (d.Act == JudgeAct.Read) { c.F.MapRead(d.Job, M(), c.Now); d = c.Tick(); }
             if (d.Act != JudgeAct.Send) break;
             sent++; c.F.Replied(d.Send, Ok(d.Send, "ok"), c.Now); c.Tick();
         }
-        bool capped = sent == 8 && c.Logged("calls 8/h next in");
+        bool capped = sent == JudgeFlow.HourCalls && c.Logged($"calls {JudgeFlow.HourCalls}/h next in");
         var later = c.Until(2 * 60 * 60_000, 60_000);
         Program.Check(capped && later.Act == JudgeAct.Send && later.Send.SentAt - first >= 60 * 60_000,
-            $"BASEAREAFLOW limits: test triggers run back to back, but the 9th call in an hour waits ({sent} sent) until the first is an hour old");
+            $"BASEAREAFLOW limits: non-bypass triggers hit the hourly cap ({JudgeFlow.HourCalls}), the next waits ({sent} sent) until the first is an hour old");
     }
 
     // 기지설계 review-b8a-fix 꼭 1: the game looks at T1 once (_t1Done) — a T1 within the 30 min gap waits for its end (not dropped); T3 is
@@ -623,9 +623,9 @@ public static partial class BaseAreaFlowTests
                       && !AIBaseAreaFlow.MapOf(null, null).CanJudge,
             "BASEAREAFLOW map: MapOf hands the runner the map, its hash, the objects, CanJudge (the base tile '?': not), NeedsWider");
         var k = AIBaseAreaFlow.BaseArea();
-        Program.Check(k.Name == "base_area" && k.PassOn && string.Join(",", k.Members) == "claude,gpt,gemini" && k.PromptRev == 7 && k.Radius == 20 && k.WideRadius == 128 && k.Staged && string.Join(",", k.Steps) == "20,40,64,96,128"
+        Program.Check(k.Name == "base_area" && k.PassOn && string.Join(",", k.Members) == "claude,gpt,gemini,grok" && k.PromptRev == 7 && k.Radius == 20 && k.WideRadius == 128 && k.Staged && string.Join(",", k.Steps) == "20,40,64,96,128"
                       && k.AutoGapMs == 30 * 60_000 && k.HostGapMs == 60_000 && k.Order == 0 && k.Check() == "",
-            "BASEAREAFLOW kind: base_area = claude → gpt → gemini passing on, rev 7, r 20 → 40 → 64 → 96 → 128 (기지범위 v2), auto 30 min, host 60 s, first in the line");
+            "BASEAREAFLOW kind: base_area = claude → gpt → gemini → grok passing on (the members' table order; the world's members on in the game), rev 7, r 20 → 40 → 64 → 96 → 128 (기지범위 v2), auto 30 min, host 60 s, first in the line");
     }
 
     static void Body()
@@ -804,6 +804,10 @@ public static partial class BaseAreaFlowTests
         // S4 C5: the callers list — the game state AIBaseArea.cs alone drives the flow (the frame, the commands, T1 · T2)
         // 기지범위 v2 검수 중요 1: the read keeps the circles of its start (AIBaseAreaRead.Run.circles, from AIBaseStockReader.Circles) — the type only
         users.Remove("AIBaseAreaRead.cs:LoadCircle");
+        // 판단 멤버: the mod wires the world's members on (AIBaseAreaFlow.WorldMembers) and clears it — that alone
+        string modSrc = Regex.Replace(File.ReadAllText(Path.Combine(dir, "AIPlayerSpikeMod.cs")), @"//[^\n]*", "");
+        bool modWiresOnly = Regex.Matches(modSrc, @"\bAIBaseAreaFlow\b").Count == 2 && Regex.Matches(modSrc, @"\bAIBaseAreaFlow\.WorldMembers = ").Count == 2;
+        if (modWiresOnly) users.Remove("AIPlayerSpikeMod.cs:AIBaseAreaFlow");
         Program.Check(users.Count > 0 && users.TrueForAll(u => u.StartsWith("AIBaseArea.cs:", StringComparison.Ordinal)) && users.Contains("AIBaseArea.cs:JudgeFlow") && users.Contains("AIBaseArea.cs:AIBaseAreaFlow") && users.Contains("AIBaseArea.cs:AILoadArea"),   // C8 + basestock: LoadCircle no longer here (one Circles: AIBaseStockReader.Circles)
             $"BASEAREAFLOW wiring (C5): the flow and AILoadArea are used by AIBaseArea.cs alone (the callers list) — {string.Join(",", users)}");
     }

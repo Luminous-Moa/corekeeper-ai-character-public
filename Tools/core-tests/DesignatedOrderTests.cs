@@ -384,6 +384,7 @@ public static class DesignatedOrderTests
     {
         TestExactTileAndAutoStationRules();
         TestC3Wiring();
+        TestStationNotMade();
     }
 
     static void TestExactTileAndAutoStationRules()
@@ -395,18 +396,14 @@ public static class DesignatedOrderTests
             && !AIPlaces.IsExactTile("here", 1)
             && !AIPlaces.IsExactTile("rect", 1)
             && !AIPlaces.IsExactTile("plan", 1);
-        bool autoSt = AICraftRules.AutoStationAllowed(inHand: true, inWoodenWorkbench: false)
-            && AICraftRules.AutoStationAllowed(inHand: false, inWoodenWorkbench: true)
-            && AICraftRules.AutoStationAllowed(inHand: true, inWoodenWorkbench: true)
-            && !AICraftRules.AutoStationAllowed(inHand: false, inWoodenWorkbench: false);
         var P = CraftScriptParams.Default;
-        var fBagHigher = new CraftFacts { Step = GoalKind.Craft, Now = 0f, StepKey = "bh1", Hp = 100, MaxHp = 100, Hunger = 80, StationKnown = false, StationNote = "막힌 때 IronSword을(를) 만드는 제작대를 보지도 기억하지도 않았음 — 가방에 IronWorkbench 있으나 상위 제작대라 자동 놓기 안 함 — place로 놓아야 함" };
-        var bHigher = new CraftScriptState(1).Decide(new List<CraftRow>(), fBagHigher, P);
-        var fNoStation = new CraftFacts { Step = GoalKind.Craft, Now = 0f, StepKey = "bh2", Hp = 100, MaxHp = 100, Hunger = 80, StationKnown = false, StationNote = "막힌 때 IronSword을(를) 만드는 제작대를 보지도 기억하지도 않았음" };
+        var fBagStation = new CraftFacts { Step = GoalKind.Craft, Now = 0f, StepKey = "bh1", Hp = 100, MaxHp = 100, Hunger = 80, StationKnown = false, BagStation = true, StationNote = "막힌 때 IronSword을(를) 만드는 제작대를 보지도 기억하지도 않았음 — " + AIReportObs.RenderStationNeedsSpot("IronWorkbench") };
+        var bBag = new CraftScriptState(1).Decide(new List<CraftRow>(), fBagStation, P);
+        var fNoStation = new CraftFacts { Step = GoalKind.Craft, Now = 0f, StepKey = "bh2", Hp = 100, MaxHp = 100, Hunger = 80, StationKnown = false, BagStation = false, StationNote = "막힌 때 IronSword을(를) 만드는 제작대를 보지도 기억하지도 않았음" };
         var bNone = new CraftScriptState(1).Decide(new List<CraftRow>(), fNoStation, P);
-        bool higherMsg = bHigher.Blocked && bHigher.BlockedWhy.Contains("place로 놓아야 함") && !bHigher.BlockedWhy.Contains("가방에 놓을 제작대도 없었음")
+        bool bagMsg = bBag.Blocked && bBag.BlockedWhy.Contains("place로 자리를 정해야 함") && !bBag.BlockedWhy.Contains("가방에 놓을 제작대도 없었음")
             && bNone.Blocked && bNone.BlockedWhy.Contains("가방에 놓을 제작대도 없었음");
-        C(exact && autoSt && higherMsg, $"craft/place pure rules: IsExactTile={exact}, AutoStationAllowed={autoSt}, higherBagNote={higherMsg}");
+        C(exact && bagMsg, $"craft/place pure rules: IsExactTile={exact}, bag station not placed (BagStation) has no 'no bag station' tail={bagMsg}");
     }
 
     static void TestC3Wiring()
@@ -429,9 +426,10 @@ public static class DesignatedOrderTests
         bool prepOk = prep.Contains("bool pinnedWhere = currentItem && !string.IsNullOrEmpty(Goal.where);")
             && prep.Contains("S._craftExactWhy = exactWhy ?? \"\";")
             && prep.Contains("if (!hasWhere && pinnedWhere)")
-            && prep.Contains("AICraftRules.AutoStationAllowed(hand.Contains(ks.id), AICraft.PrefabRecipes(server, ObjectID.WoodenWorkBench).Contains(ks.id))")
-            && prep.Contains("S._craftBlockedStationNote = blockedStation; S._craftBlockedStationKind = ks.id;")
-            && prep.Contains("S._craftBlockedStationNote = blockedStation; S._craftBlockedStationKind = bagStation;")
+            && prep.Contains("List<AICandidate> PlaceBagStation(ObjectID sid, List<CraftPrepMaterialFact> mats)")
+            && prep.Contains("AIBasePlanPlace.Options(server, player, sid, \"놓기\", \"\", tg.forGoal, false, out string none)")
+            && prep.Contains("S._craftBlockedStationNote = AIReportObs.RenderStationNeedsSpot(sid.ToString()); S._craftBlockedStationKind = sid;")
+            && prep.Contains("AIPlaceSpot.AddUnique(craft, PlaceBagStation(ks.id,") && prep.Contains("AIPlaceSpot.AddUnique(craft, PlaceBagStation(bag,")
             && prep.Contains("&& !goalHasPinnedWhere");
         bool csOk = cs.Contains("if (!string.IsNullOrEmpty(Goal.where)) return null;")
             && cs.Contains("S._craftBlockedStationKind")
@@ -441,6 +439,32 @@ public static class DesignatedOrderTests
 
         C(placeOk && placesOk && prepOk && csOk && plOk,
             $"C3 wiring: place={placeOk} places={placesOk} prep={prepOk} cs={csOk} pl={plOk}");
+    }
+
+    // no station is made for a craft; a bag station goes on the base design's slot; the bridge's words say the same
+    static void TestStationNotMade()
+    {
+        string scripts = System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
+        var left = new List<string>();
+        var stationFor = new System.Text.RegularExpressions.Regex(@"(?<![A-Za-z0-9_])StationFor\(");
+        foreach (var file in System.IO.Directory.GetFiles(scripts, "*.cs", System.IO.SearchOption.AllDirectories))
+        {
+            string name = System.IO.Path.GetFileName(file), text = System.IO.File.ReadAllText(file);
+            if (stationFor.IsMatch(text)) left.Add(name + ": StationFor(");
+            foreach (var w in new[] { "AutoStationAllowed", "상위 제작대라 자동 놓기", "StationPlaceBlockedNote" }) if (text.Contains(w)) left.Add(name + ": " + w);
+            if (text.Contains("PrefabRecipes(server, ObjectID.WoodenWorkBench)") && name != "AIBase.cs") left.Add(name + ": the wooden workbench's recipes");
+        }
+        C(left.Count == 0, "M4 no station made by the script (StationFor · AutoStationAllowed · upper-station words · wooden workbench recipes; AIBase's chest prep apart): " + string.Join(", ", left));
+
+        string bridge = System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge");
+        string brief = System.IO.File.ReadAllText(System.IO.Path.Combine(bridge, "brief.md")), select = System.IO.File.ReadAllText(System.IO.Path.Combine(bridge, "brief-select.md"));
+        bool oldGone = !(brief + select).Contains("게임 쪽이 작업대를 만들어 놓고") && !(brief + select).Contains("자동 놓기 하지 않") && !(brief + select).Contains("게임 쪽이 만들어 놓고 진행")
+            && !brief.Contains("새 제작대 준비") && !brief.Contains("상위 제작대 place 필요");
+        bool newSaid = brief.Contains("게임 쪽은 제작대·도구를 대신 만들지 않음")
+            && brief.Contains("가방 제작대는 기지 설계 있으면 설계 자리에 자동 배치(기지 밖이면 기지로 이동하므로 현장에 놓으려면 place; 설계 없으면 place 필수).")
+            && brief.Contains("가방 제작대(기지 설계 자리에 배치, 기지 밖이면 기지로 이동; 설계 없으면 place 필수).")
+            && select.Contains("(미대신제작 — 없으면 막힘+제작 사슬; 가방 제작대는 기지 설계 자리에 게임 쪽이 자동 배치, 설계 없으면 place)");
+        C(oldGone && newSaid, $"M4 the bridge's words: the old sentences gone ({oldGone}), the three new ones say the bag station rule (base design slot, outside → at the base or place here, no design → place) ({newSaid})");
     }
 
     public static void RunC4()

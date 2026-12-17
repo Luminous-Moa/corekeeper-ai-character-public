@@ -330,7 +330,7 @@ static class TileReadBench
         ("AIFarm.cs", "public static bool IsDug(AITileReader tr, int2 t) { tr.Read(t, out var c); return c.HasDug; }"),
         ("AIFarm.cs", "public static bool IsWatered(AITileReader tr, int2 t) { tr.Read(t, out var c); return c.HasWatered; }"),
         ("AIFarm.cs", "var wet = new AITileReader(w);"),
-        ("AIFarm.cs", "case \"fill\": foreach (var t in S.water.Keys) if (AIVision.CanSee(me, t) && IsWater(wet, t)) tiles.Add(t); break;"),   // farmdefect 7: Eligible takes the body position (me)
+        ("AIFarm.cs", "if (AIVision.CanSee(me, t) && IsWater(wet, t) && HasStand(wet, t)) tiles.Add(t);"),
         ("AIFarm.cs", "    public static bool IsWater(AITileReader tr, int2 t)\n    {\n        var top = tr.Top(t);\n        return top.tileType == TileType.water && top.tileset != 3;\n    }"),
         ("AIPlace.cs", "public static bool IsLava(AITileReader tr, int2 t) { var top = tr.Top(t); return top.tileType == TileType.water && top.tileset == 3; }"),
     };

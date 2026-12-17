@@ -7,7 +7,7 @@ using System.Linq;
 
 public static class FarmBedsTests
 {
-    public static void Run() { ReadShape(); ValidBeds(); BadTiles(); Overlap(); WaterNoDig(); CropTiles(); FixCap(); Blocks(); Reuse(); NoBeds(); TilledFix(); GroundOff(); NotKnown(); ManyGrounds(); Widen(); Spare(); GroundRows(); }
+    public static void Run() { ReadShape(); ValidBeds(); BadTiles(); PlantedTiles(); Overlap(); WaterNoDig(); CropTiles(); FixCap(); Blocks(); Reuse(); NoBeds(); TilledFix(); GroundOff(); NotKnown(); ManyGrounds(); Widen(); Spare(); GroundRows(); }
 
     static FarmFit Fit(params (int x, int y, char code, string ground)[] tiles)
     {
@@ -75,6 +75,56 @@ public static class FarmBedsTests
         var r = Run1(V(("CarrockSeed", 3)), f, Stock(("Stone", 9, 0)), Bed("CarrockSeed", "Stone", (0, 0, 5, 0)), Bed("CarrockSeed", "Stone", (20, 20, 30, 30)));
         Program.Check(Xs(r.Fixes) == "2" && r.Warnings.Exists(x => x.Contains("쓸 칸이 없음")),
             $"FB3 칸 거르기: of x 0..5 only x2 is a fix tile (x0 a crop, x1 near rail, 3..5 outside); a bed all outside — dropped ({Xs(r.Fixes)})");
+    }
+
+    static void PlantedTiles()
+    {
+        // 1) All-'p' same-ground bed with own CropSeed: 0 bed-drop warnings, 0 Fixes, all 4 tiles taken
+        var fAllP = Fit(Row(0, 0, 3, "Dirt", 'p'));
+        for (int i = 0; i < fAllP.Zone.Count; i++) { var z = fAllP.Zone[i]; z.CropSeed = "HeartBerrySeed"; fAllP.Zone[i] = z; }
+        var rAllP = Run1(V(("HeartBerrySeed", 4)), fAllP, Stock(("Dirt", 0, 0)), Bed("HeartBerrySeed", "Dirt", (0, 0, 3, 0)));
+        var cAllP = Crop(rAllP, "HeartBerrySeed");
+        bool allPOk = rAllP.Fixes.Count == 0 && !rAllP.Warnings.Exists(w => w.Contains("버림")) && cAllP.Taken.Count == 4 && cAllP.Tiles == 4;
+
+        // 2) 'p' tile belonging to another bed's seed is not stolen; unknown or non-bed CropSeed on matching ground is accepted with fix=false
+        var fMix = Fit((0, 0, 'p', "Dirt"), (1, 0, 'p', "Dirt"), (2, 0, 'p', "Dirt"), (3, 0, 'p', "Dirt"), (4, 0, 'p', "Stone"));
+        void SetSeed(int idx, string seed) { var z = fMix.Zone[idx]; z.CropSeed = seed; fMix.Zone[idx] = z; }
+        SetSeed(0, "HeartBerrySeed");
+        SetSeed(1, "CarrockSeed"); // belongs to another bed
+        SetSeed(2, "");            // unknown crop
+        SetSeed(3, "WildSeed");    // not in bedSeeds
+        SetSeed(4, "CarrockSeed");
+        var rMix = Run1(
+            V(("HeartBerrySeed", 4), ("CarrockSeed", 2)),
+            fMix,
+            Stock(("Dirt", 5, 0), ("Stone", 5, 0)),
+            Bed("HeartBerrySeed", "Dirt", (0, 0, 3, 0)),
+            Bed("CarrockSeed", "Stone", (1, 0, 4, 0)));
+        var cHb = Crop(rMix, "HeartBerrySeed");
+        var cCr = Crop(rMix, "CarrockSeed");
+        bool noStealOk = cHb.Taken.Contains((0, 0)) && !cHb.Taken.Contains((1, 0)) && cHb.Taken.Contains((2, 0)) && cHb.Taken.Contains((3, 0))
+            && cCr.Taken.Contains((4, 0)) && rMix.Fixes.Count == 0;
+
+        // 3) RefitFarm with 0-stock saved seed: when fit.SeedGrounds includes the saved seed, planted 'p' bed & patches are preserved (omitting it would drop Total to 0).
+        var savedFarm = new BasePlanFarm { Total = 4, Unix = 100 };
+        savedFarm.Crops.Add(new BasePlanCrop { Seed = "CarrockSeed", Tiles = 4 });
+        savedFarm.Beds.Add(Bed("CarrockSeed", "", (0, 0, 3, 0)));
+        var fZeroStock = Fit(Row(0, 0, 3, "Stone", 'p'));
+        for (int i = 0; i < fZeroStock.Zone.Count; i++) { var z = fZeroStock.Zone[i]; z.CropSeed = "CarrockSeed"; fZeroStock.Zone[i] = z; }
+        AIBasePlanFlow.RefitFarm(savedFarm, fZeroStock);
+        bool refitKept = savedFarm.Total == 4 && savedFarm.Crops.Count == 1 && savedFarm.Beds.Count == 1 && savedFarm.Patches.Count == 1 && savedFarm.Fixes.Count == 0;
+
+        var savedFarmMissing = new BasePlanFarm { Total = 4, Unix = 100 };
+        savedFarmMissing.Crops.Add(new BasePlanCrop { Seed = "CarrockSeed", Tiles = 4 });
+        savedFarmMissing.Beds.Add(Bed("CarrockSeed", "", (0, 0, 3, 0)));
+        var fMissingGround = Fit(Row(0, 0, 3, "Stone", 'p'));
+        fMissingGround.SeedGrounds.Remove("CarrockSeed");
+        for (int i = 0; i < fMissingGround.Zone.Count; i++) { var z = fMissingGround.Zone[i]; z.CropSeed = "CarrockSeed"; fMissingGround.Zone[i] = z; }
+        AIBasePlanFlow.RefitFarm(savedFarmMissing, fMissingGround);
+        bool missingWouldDrop = savedFarmMissing.Total == 0;
+
+        Program.Check(allPOk && noStealOk && refitKept && missingWouldDrop,
+            $"FB3b planted 'p' beds & zero-stock RefitFarm: all-p ({allPOk}), no-steal ({noStealOk}), zero-stock RefitFarm kept ({refitKept}), missing SeedGrounds drops ({missingWouldDrop})");
     }
 
     // overlap: the bed before wins

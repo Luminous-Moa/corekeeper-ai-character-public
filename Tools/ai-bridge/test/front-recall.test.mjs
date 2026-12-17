@@ -168,10 +168,17 @@ function planCase({ enabled = true, recall = true, budget = 1 } = {}) {
 
 try {
   const ctx = open();
-  const wants = (text, signal) => {
+  const wants = (text, signal, graph = game) => {
     const report = say(text);
-    return wantTilesFor(report, member, undefined, { goalFacts: goalFrom(report), signal });
+    return wantTilesFor(report, member, undefined, { goalFacts: goalFrom(report), signal, game: graph });
   };
+  const synthetic = { nodes: { 'o:9999': { role: ['ore'], ko: '별 빛+ 광석' } } };
+  assert.equal(wants('응. 별빛+을 캤던 곳에 심어', undefined, synthetic), false);
+  assert.equal(wants('별빛을 캤던 곳에 심어', undefined, synthetic), true);
+  for (const graph of [null, { nodes: {} }]) {
+    for (const term of ['광석', '돌', '옥타린']) assert.equal(wants(term + ' 캤던 곳에 심어', undefined, graph), false);
+    assert.equal(wants('원기베리 캤던 곳에 심어봐', undefined, graph), true);
+  }
   for (const text of ['거둔 곳에 심어 봐', '수확했던 칸을 보여 줘', '농사한 밭이 어디야?', '심었던 위치는?', '그 자리에 다시 심자',
     '어디에 심었고 어디에 보관했어?', '보관한 씨앗 어디에 심었어?', '씨앗은 보관했어? 수확 위치 알려줘',
     '어디에 심었어?', '몇 칸 심었고 어디에 심었어?', '몇 칸 말고 어디에 심었어?', '거둔 곳에는 심지 마', '그곳에 심지 마', '캤던 곳에는 심지 마',
@@ -184,7 +191,7 @@ try {
     '원기베리 수확량 어디까지 했어?', '거둔 곳은 됐고 수확한 양만 알려줘', '수확한 칸은 어디까지 했어?',
     '수확한 위치는 말하지 마', '거둔 곳 말고 개수만', '캤던 곳이 어디야?', '몇 칸 심었어?', '어디? 수확은 끝났어?']) assert.equal(wants(text), false, text);
   assert.equal(wants('거둔 곳에 심어 봐', AbortSignal.abort()), false);
-  assert.equal(wantTilesFor({ wake: { trigger: 'periodic' }, timeline: [] }, member, undefined, { goalFacts: goalFrom(say('거둔 곳은?')) }), false);
+  assert.equal(wantTilesFor({ wake: { trigger: 'periodic' }, timeline: [] }, member, undefined, { game, goalFacts: goalFrom(say('거둔 곳은?')) }), false);
   const miss = { q: 'game', op: 'rule', target: '심기' };
   const a1 = { autoSpeech: true };
   const line = '이 낱말에 맞는 공개 규칙 없음';

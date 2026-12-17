@@ -168,7 +168,7 @@ public static class FarLegTests
                 && tsk.Contains("fronts={_frontSegs}/{_frontRuns} lastBlock={AIWindowLeg.FactsShort(_lastFacts)}")
                 && tsk.Contains("if (c is MineSkill && _trip != null) AIPlayerSpikeMod.Log(AIWindowLeg.DigWords(Key, _childTarget.x, _childTarget.y, _childObj.ToString(), _childHits, now - c.StartTime, AIBody.WalkSpeed));")
                 && tun.Contains("if (!batch.TryFact(new int2(x, y), out var f) || !f.Known) return AIWindowLeg.Block.Unknown;");
-            Program.Check(unseenFirst == "목표 쪽은 아직 못 본 땅(경계 12칸); 그 밖에 본, 지금 곡괭이로 못 캐는 벽 25개는 목표 쪽 길목이 아님"
+            Program.Check(unseenFirst == "목표 쪽은 아직 못 본 땅(경계 12칸); 그 밖에 본, 지금 가진 캐는 도구로 못 캐는 벽 25개는 목표 쪽 길목이 아님"
                 && toolAhead == "목표 쪽 도구 부족 벽 3개(TinWall); 목표 쪽 물·구덩이 2칸" && none == "목표 쪽으로 이어진 아는 칸 없음"
                 && seg == " kind=edge gateH=118 planDrift=20 gateScore=180 front=(99,31) frontH=61 frontG=19 frontScore=202 frontDrift=0 frontTurned=0 cands=300 checked=1 settled=4000 unknownFront=12 toolShortFront=0 waterFront=0 otherFront=0"
                 && dig == "TUNNEL-DIG trip=dig:160,31 wall=(90,31) obj=DirtWall hits=2 cost=5 secs=0.87 walkTiles=5.0 ratio=1.00"
@@ -194,7 +194,7 @@ public static class FarLegTests
             string off = AIWindowLeg.BlockWords(new AIWindowLeg.Facts { Unknown = 5 }, 9, "", 46), ahead = AIWindowLeg.BlockWords(new AIWindowLeg.Facts { ToolShort = 2 }, 9, "TinWall", 46);
             bool m4 = !AIOutcomes.ToolShortText(off) && AIOutcomes.ToolShortText(ahead);
             // M5: the damage said; "away" only when it is; the flight's words without the dig walk's stop
-            bool m5 = off == "목표 쪽은 아직 못 본 땅(경계 5칸); 그 밖에 본, 지금 곡괭이로 못 캐는 벽 9개(추정 피해 46)는 목표 쪽 길목이 아님" && ahead == "목표 쪽 도구 부족 벽 2개(TinWall, 추정 피해 46)"
+            bool m5 = off == "목표 쪽은 아직 못 본 땅(경계 5칸); 그 밖에 본, 지금 가진 캐는 도구로 못 캐는 벽 9개(추정 피해 46)는 목표 쪽 길목이 아님" && ahead == "목표 쪽 도구 부족 벽 2개(TinWall, 추정 피해 46)"
                 && !tun.Contains("FarNote(") && !comb.Contains("FarNote(") && !tun.Contains("FrontNear") && !tsk.Contains("FrontNear") && !S("Core/AIWindowLeg.cs").Contains("NoCloserWords") && !S("Core/AIWindowLeg.cs").Contains("static double Straight(");
             Program.Check(h1 && m3 && m4 && m5,
                 $"WT18 (검수 H1·M3·M4·M5). H1: a plan measured ahead that finds no closer tile is planned again where the body stands, its asks set back — only a plan made there stops ({h1}); M3: the scan is {AIWindowLeg.ScanTiles} tiles a unit — a whole open window takes {steps + 1} steps of 32, at most {maxWork} units each; M4: '{off}' does not read as a tool-short block, '{ahead}' does ({m4}); M5: the damage said; the plan carries its leg as fields (no option sentence) ({m5})");

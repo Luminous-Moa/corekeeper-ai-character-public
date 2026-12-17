@@ -74,7 +74,7 @@ public static class GearSlotHistoryTests
             new GearItemFact { Slot = 12, ItemId = "CopperMiningPick", Variation = 0, Role = GearRole.Pick, Amount = 0, Max = 90, Held = false },
         };
         string line = AIReportGear.GearAlertField(BaseReport(secondTake, inv, ring.Snapshot()));
-        Check(firstTake.Count == 1 && line == "곡괭이 CopperMiningPick[슬롯 0, 손] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 이전 조각은 슬롯 12로 옮김(부서짐(내구도 0/최대 90)))",
+        Check(firstTake.Count == 1 && line == "캐는 도구 CopperMiningPick[슬롯 0, 손] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 이전 조각은 슬롯 12로 옮김(부서짐(내구도 0/최대 90)))",
             "GSH-E2E1 end-to-end swap + Lost recovery renders exact slot-moved message with 0/최대 90: " + line);
 
         // 2) Direct chest hold (chest slot 0 -> hotbar slot 0): previous broken pick goes into chest -> StoredToChest
@@ -94,7 +94,7 @@ public static class GearSlotHistoryTests
         }, 1100);
         var inv2 = new List<GearItemFact> { new GearItemFact { Slot = 0, ItemId = "CopperMiningPick", Variation = 0, Role = GearRole.Pick, Amount = 90, Max = 90, Held = true } };
         string line2 = AIReportGear.GearAlertField(BaseReport(new List<GearAlertEvent> { new GearAlertEvent { Id = 2, Unix = 1100, Trigger = trig2, Items = ev2 } }, inv2, ring2.Snapshot()));
-        Check(line2 == "곡괭이 CopperMiningPick[슬롯 0, 손] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 이전 조각은 상자에 보관)",
+        Check(line2 == "캐는 도구 CopperMiningPick[슬롯 0, 손] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 이전 조각은 상자에 보관)",
             "GSH-E2E2 direct chest hold into same slot index reports StoredToChest (not bag move): " + line2);
 
         // 3) Drop / give -> Dropped
@@ -110,7 +110,7 @@ public static class GearSlotHistoryTests
             BeforeFromId = "CopperMiningPick", BeforeFromVariation = 0, BeforeFromAmount = 0, BeforeFromHasDurability = true,
         }, 1200);
         string line3 = AIReportGear.GearAlertField(BaseReport(new List<GearAlertEvent> { new GearAlertEvent { Id = 3, Unix = 1200, Trigger = trig3, Items = ev3 } }, inv2, ring3.Snapshot()));
-        Check(line3 == "곡괭이 CopperMiningPick[슬롯 0, 손] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 이전 조각은 버림/전달)",
+        Check(line3 == "캐는 도구 CopperMiningPick[슬롯 0, 손] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 이전 조각은 버림/전달)",
             "GSH-E2E3 drop/give reports Dropped: " + line3);
 
         // 4) Incoming only: TakenFromChest and TakenFromStation
@@ -118,13 +118,13 @@ public static class GearSlotHistoryTests
         ring4.Record(new GearSlotChange { Slot = 0, ItemId = "CopperMiningPick", Variation = 0, Kind = GearSlotChangeKind.TakenFromChest, OtherSlot = -1, Amount = 90, Unix = 1300 });
         var evIn = new List<GearAlertEvent> { new GearAlertEvent { Id = 4, Unix = 1290, Trigger = "gear_broken", Items = new List<GearAlertItemFact> { new GearAlertItemFact { Slot = 0, ItemId = "CopperMiningPick", Role = GearRole.Pick, Broken = true, AmountAtEvent = 0, MaxAtEvent = 90, HeldAtEvent = true, DetectedSeq = 0, Episode = 1 } } } };
         string line4 = AIReportGear.GearAlertField(BaseReport(evIn, inv2, ring4.Snapshot()));
-        Check(line4 == "곡괭이 CopperMiningPick[슬롯 0, 손] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 상자에서 꺼낸 장비로 바뀜)",
+        Check(line4 == "캐는 도구 CopperMiningPick[슬롯 0, 손] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 상자에서 꺼낸 장비로 바뀜)",
             "GSH-E2E4 incoming TakenFromChest reports chest replacement: " + line4);
 
         var ring5 = new GearSlotHistoryRing();
         ring5.Record(new GearSlotChange { Slot = 0, ItemId = "CopperMiningPick", Variation = 0, Kind = GearSlotChangeKind.TakenFromStation, OtherSlot = -1, Amount = 90, Unix = 1310 });
         string line5 = AIReportGear.GearAlertField(BaseReport(evIn, inv2, ring5.Snapshot()));
-        Check(line5 == "곡괭이 CopperMiningPick[슬롯 0, 손] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 정비 시설에서 회수한 장비로 바뀜)",
+        Check(line5 == "캐는 도구 CopperMiningPick[슬롯 0, 손] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 정비 시설에서 회수한 장비로 바뀜)",
             "GSH-E2E5 incoming TakenFromStation reports station return replacement: " + line5);
     }
 
@@ -151,7 +151,7 @@ public static class GearSlotHistoryTests
 
         string gearAlert = AIReportGear.GearAlertField(rf);
         string maintObs = AIReportGear.MaintenanceObservationField(rf);
-        Check(gearAlert == "곡괭이 CopperMiningPick[슬롯 0, 손] 부서짐 감지 뒤 수리됨(새것(내구도 90/90))"
+        Check(gearAlert == "캐는 도구 CopperMiningPick[슬롯 0, 손] 부서짐 감지 뒤 수리됨(새것(내구도 90/90))"
               && maintObs.Contains("내구도 변화 확인"),
             "GSH-SYNC repair confirmed during ReportGather appears in both gear_alert and maintenance_observation of the same report: " + gearAlert + " | " + maintObs);
     }
@@ -251,7 +251,7 @@ public static class GearSlotHistoryTests
         var ev = new List<GearAlertEvent> { new GearAlertEvent { Id = 1, Unix = 1600, Trigger = "gear_broken", Items = new List<GearAlertItemFact> { new GearAlertItemFact { Slot = 0, ItemId = "CopperMiningPick", Role = GearRole.Pick, Broken = true, AmountAtEvent = 0, MaxAtEvent = 90, HeldAtEvent = true, DetectedSeq = 0, Episode = 1 } } } };
         var inv = new List<GearItemFact> { new GearItemFact { Slot = 0, ItemId = "CopperMiningPick", Variation = 0, Role = GearRole.Pick, Amount = 90, Max = 90, Held = true } };
         string salvLine = AIReportGear.GearAlertField(BaseReport(ev, inv, ring.Snapshot()));
-        Check(salvLine == "곡괭이 CopperMiningPick[슬롯 0, 손] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 이전 조각은 정비 시설 칸으로 옮김)",
+        Check(salvLine == "캐는 도구 CopperMiningPick[슬롯 0, 손] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 이전 조각은 정비 시설 칸으로 옮김)",
             "GSH-DIR3 salvage put followed by new item in slot reports MovedToStation: " + salvLine);
 
         // Bulk/preset/unknown modes (none of floor/bagAmount/singleSlot) produce zero records -> observed-only fallback
@@ -274,18 +274,18 @@ public static class GearSlotHistoryTests
         // 1) Same slot 10/90 -> 90/90 with no confirmed record -> observed-only (no guess / no "까닭 모름")
         var wornEv = new List<GearAlertEvent> { new GearAlertEvent { Id = 1, Unix = 1700, Trigger = "gear_worn", Items = new List<GearAlertItemFact> { new GearAlertItemFact { Slot = 0, ItemId = "CopperMiningPick", Role = GearRole.Pick, Broken = false, AmountAtEvent = 10, MaxAtEvent = 90, HeldAtEvent = true, DetectedSeq = 0, Episode = 1 } } } };
         string obsWorn = AIReportGear.GearAlertField(BaseReport(wornEv, invFull, new GearSlotHistoryRing().Snapshot()));
-        Check(obsWorn == "곡괭이 CopperMiningPick[슬롯 0, 손] 닳음(내구도 10/90, 11%) 감지 뒤 지금은 이 칸 내구도가 새것(내구도 90/90) 상태로 바뀜"
+        Check(obsWorn == "캐는 도구 CopperMiningPick[슬롯 0, 손] 닳음(내구도 10/90, 11%) 감지 뒤 지금은 이 칸 내구도가 새것(내구도 90/90) 상태로 바뀜"
               && !obsWorn.Contains("수리됨") && !obsWorn.Contains("교체됨") && !obsWorn.Contains("회복됨") && !obsWorn.Contains("까닭 모름") && !obsWorn.Contains("기록 없음"),
             "GSH-MIS1 unrecorded 10/90 -> 90/90 renders observed fact only: " + obsWorn);
 
         string obsUsable = AIReportGear.GearAlertField(BaseReport(wornEv, invUsable, new GearSlotHistoryRing().Snapshot()));
-        Check(obsUsable == "곡괭이 CopperMiningPick[슬롯 0, 손] 닳음(내구도 10/90, 11%) 감지 뒤 지금은 이 칸 내구도가 쓸 만함(내구도 35/90, 38%) 상태로 바뀜",
+        Check(obsUsable == "캐는 도구 CopperMiningPick[슬롯 0, 손] 닳음(내구도 10/90, 11%) 감지 뒤 지금은 이 칸 내구도가 쓸 만함(내구도 35/90, 38%) 상태로 바뀜",
             "GSH-MIS1b unrecorded 10/90 -> 35/90 renders observed fact only: " + obsUsable);
 
         // 2) Broken 0/90 -> 90/90 with no record uses 0/최대 90
         var brokenEv = new List<GearAlertEvent> { new GearAlertEvent { Id = 2, Unix = 1700, Trigger = "gear_broken", Items = new List<GearAlertItemFact> { new GearAlertItemFact { Slot = 0, ItemId = "CopperMiningPick", Role = GearRole.Pick, Broken = true, AmountAtEvent = 0, MaxAtEvent = 90, HeldAtEvent = true, DetectedSeq = 0, Episode = 1 } } } };
         string obsBroken = AIReportGear.GearAlertField(BaseReport(brokenEv, invFull, new GearSlotHistoryRing().Snapshot()));
-        Check(obsBroken == "곡괭이 CopperMiningPick[슬롯 0, 손] 부서짐(내구도 0/최대 90) 감지 뒤 지금은 이 칸 내구도가 새것(내구도 90/90) 상태로 바뀜",
+        Check(obsBroken == "캐는 도구 CopperMiningPick[슬롯 0, 손] 부서짐(내구도 0/최대 90) 감지 뒤 지금은 이 칸 내구도가 새것(내구도 90/90) 상태로 바뀜",
             "GSH-MIS2 unrecorded broken 0/90 -> 90/90 uses StateFacts 0/최대 90: " + obsBroken);
 
         // 3) Game auto-swap + code re-swap double swap: MovedInBag has Amount=90 > AmountAtEvent=0 -> must NOT attribute to slot 15
@@ -300,7 +300,7 @@ public static class GearSlotHistoryTests
         ringTwo.Record(new GearSlotChange { Slot = 0, ItemId = "CopperMiningPick", Variation = 0, Kind = GearSlotChangeKind.MovedInBag, OtherSlot = 12, Amount = 0, Unix = 1705 });
         ringTwo.Record(new GearSlotChange { Slot = 0, ItemId = "CopperMiningPick", Variation = 0, Kind = GearSlotChangeKind.MovedInBag, OtherSlot = 15, Amount = 90, Unix = 1706 });
         string pickFirst = AIReportGear.GearAlertField(BaseReport(brokenEv, invFull, ringTwo.Snapshot()));
-        Check(pickFirst == "곡괭이 CopperMiningPick[슬롯 0, 손] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 이전 조각은 슬롯 12로 옮겼으나 지금 그 칸에 없음)",
+        Check(pickFirst == "캐는 도구 CopperMiningPick[슬롯 0, 손] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 이전 조각은 슬롯 12로 옮겼으나 지금 그 칸에 없음)",
             "GSH-MIS4 double recorded swap selects earliest compatible outgoing (slot 12) and notes absent when slot 12 is empty: " + pickFirst);
 
         // 5) Armor moved to bag slot 12 (spare armor not included in inv): omits "지금 그 칸에 없음"
@@ -322,7 +322,7 @@ public static class GearSlotHistoryTests
 
         // 7) Inventory == null read failure defense
         string readFailWorn = AIReportGear.GearAlertField(BaseReport(wornEv, null, null));
-        Check(readFailWorn == "곡괭이 CopperMiningPick[슬롯 0, 손] 닳음(내구도 10/90, 11%) 감지 (현재 가방 상태를 읽지 못함)"
+        Check(readFailWorn == "캐는 도구 CopperMiningPick[슬롯 0, 손] 닳음(내구도 10/90, 11%) 감지 (현재 가방 상태를 읽지 못함)"
               && !readFailWorn.Contains("(지금 가방에 없음)") && !readFailWorn.Contains("지금 그 칸에 없음") && !readFailWorn.Contains("가방에 쓸 만한"),
             "GSH-MIS7 Inventory == null renders read-failure message without missing-from-bag claim: " + readFailWorn);
 
@@ -361,7 +361,7 @@ public static class GearSlotHistoryTests
             new GearItemFact { Slot = 12, ItemId = "CopperMiningPick", Variation = 0, Role = GearRole.Pick, Amount = 90, Max = 90, Held = false },
         };
         string healthierDestLine = AIReportGear.GearAlertField(BaseReport(brokenEv, invHealthierDest, ringMovedHealthier.Snapshot()));
-        Check(healthierDestLine == "곡괭이 CopperMiningPick[슬롯 0, 손] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 이전 조각은 슬롯 12로 옮김)"
+        Check(healthierDestLine == "캐는 도구 CopperMiningPick[슬롯 0, 손] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 이전 조각은 슬롯 12로 옮김)"
               && !healthierDestLine.Contains("옮김(새것"),
             "GSH-MIS9 destination slot with Amount > AmountAtEvent does not attach healthier item state: " + healthierDestLine);
     }

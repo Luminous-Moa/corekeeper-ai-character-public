@@ -117,21 +117,12 @@ public static class ContinueWarningTests
 
     static void ToolShortAndExpeditionRules()
     {
-        // StructLabel and LeftOutToolShort structure + text parity.
+        // StructLabel structure + text parity.
         string shortLbl = ExpeditionQuery.StructLabel("CopperOre", 3, 4, true);
         string plainLbl = ExpeditionQuery.StructLabel("CopperOre", 3, 4, false);
         Program.Check(shortLbl == "CopperOre (3,4) 도구 부족" && AIOutcomes.ToolShortText(shortLbl)
             && plainLbl == "CopperOre (3,4)" && !AIOutcomes.ToolShortText(plainLbl),
             "ExpeditionQuery.StructLabel: empty-label gather target carries item, tile, and tool-short wording when short");
-
-        var qShort = new ExpeditionQuery("ai", "w", 1);
-        qShort.Add("mine:3,4", "gather", "CopperOre", 3, 4, shortLbl, null, "wall", null, toolShort: true);
-        qShort.LeftOut = new List<(ExpeditionTarget, string)> { (qShort.Find("mine:3,4"), shortLbl) };
-        var qPlain = new ExpeditionQuery("ai", "w", 1);
-        qPlain.Add("mine:3,4", "gather", "CopperOre", 3, 4, plainLbl, null, "wall", null, toolShort: false);
-        qPlain.LeftOut = new List<(ExpeditionTarget, string)> { (qPlain.Find("mine:3,4"), plainLbl) };
-        Program.Check(qShort.LeftOutToolShort && !qPlain.LeftOutToolShort,
-            "ExpeditionQuery.LeftOutToolShort: true only when a left-out goal target carries toolShort");
 
         // GoalWays prefix preservation for visible gather targets and remembered ores (branch="travel" reads LabelItem).
         var qPref = new ExpeditionQuery("ai", "w", 1);
@@ -148,13 +139,11 @@ public static class ContinueWarningTests
             "ExpeditionQuery.GoalWays: visible gather and remembered ore label prefixes resolve their items identically");
 
         string cands = Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Candidates.cs"));
-        string build = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Loop.Build.cs"));
         Program.Check(cands.Contains("AIExpedition.TargetLabelOf(candidate)")
             && cands.Contains("candidate.toolShort);")
-            && cands.Contains("bool toolRebuild = BlocksWantToolRebuild(query, blocks);") && cands.Contains("if (toolRebuild)")
-            && build.Contains("SetBlockNote(blocks, query.LeftOutToolShort || blocks.Exists(AIOutcomes.ToolShortText));")
-            && build.Contains("return Goal.kind == GoalKind.Gather && ToolShortRule(_blockNote, S._blockToolShort, \"rebuild\") && !ToolShortRule(prevBlock, prevToolShort, \"rebuild-prev\") && !S._rebuildingForTool;"),
-            "Candidates.cs / Loop.Build.cs: tool-short flag flows into query.Add, the one place that sets the block note, and its single pick-prep rebuild gate");
+            && cands.Contains("SetBlockNote(blocks);")
+            && !cands.Contains("BlocksWantToolRebuild"),
+            "Candidates.cs: tool-short flag flows into query.Add (its label words) and the build's block note (no rebuild)");
     }
 
     static void InventoryMoveLabelPreserved()

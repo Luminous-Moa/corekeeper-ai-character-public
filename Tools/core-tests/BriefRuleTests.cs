@@ -225,5 +225,11 @@ public static class BriefRuleTests
               && briefSelect.Contains("- 잠자기(sleep):")
               && briefSelect.Contains("- 사용(use):"),
             "BR-14 brief.md and brief-select.md reflect script ownership, auto-sort, sleep/use goals, batch repair slots/all 60%, strict upgrade item+slot, and auto-exit notice");
+
+        // BR-15: decision hold clarifies no automatic food consumption
+        string lowHpLine = Line("- 체력이 낮고");
+        Check(lowHpLine.Contains("decision hold는 새 목표를 시작하지 않고 그 자리에서 기다리므로 평소 상태의 가방 음식을 자동으로 먹지 않는다")
+              && lowHpLine.Contains("goal.do use"),
+            "BR-15 brief.md lowhp line clarifies decision hold waits without starting a goal and does not auto-eat");
     }
 }

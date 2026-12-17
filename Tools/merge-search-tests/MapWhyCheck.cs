@@ -215,6 +215,44 @@ public static partial class CrossFillCheck
             if (!oovOk || !inViewOk) Fail($"C11d validation: oovUnchanged={oovOk}, inViewChanged={inViewOk}");
         }, "C11d-validation");
 
-        Console.WriteLine("C11 out-of-view memory: 0 out-of-view tr.Read across Wall/Root/Water/Pit/Lava/WaterOverGround/LegacyUnknown/Object, live in-view override and validation OK");
+        // C11e: Protected perimeter big root is blocked across pass 1 and pass 2 when allowEdge==false (merged, separate, shared, body), and opened only when allowEdge==true.
+        Corridor(AIMapWhy.Root, memTileset: 1, liveKind: K.Root);
+        Sim.Pos = new float3(0, 0, 0);
+        Sim.EdgeActive = true;
+        {
+            var rCell = Sim.Map[new int2(20, 0)];
+            rCell.Edge = true;
+            Sim.Map[new int2(20, 0)] = rCell;
+            // Also place a pass-1-closing edge wall beside the corridor so pass 2 is actually triggered, verifying pass 2 still blocks the protected root.
+            var wCell = Sim.Map[new int2(19, 1)];
+            wCell.Kind = K.Wall; wCell.Tileset = 1; wCell.Edge = true;
+            Sim.Map[new int2(19, 1)] = Sim.Observe(wCell);
+            var askClosed = new List<Program.Ask> { new Program.Ask { T = t, Damage = -1, AllowEdge = false } };
+            var askOpen = new List<Program.Ask> { new Program.Ask { T = t, Damage = -1, AllowEdge = true } };
+            var pMergedClosed = Plans(askClosed, allBlocks, true, false, out _)[0];
+            bool prevMergeOff = AITunnel.PlanBatch.MergeOff;
+            (string line, TunnelPlan plan, long cost, AITunnel.PlanJob job) pSepClosed;
+            try
+            {
+                AITunnel.PlanBatch.MergeOff = true;
+                pSepClosed = Plans(askClosed, allBlocks, true, false, out _)[0];
+            }
+            finally { AITunnel.PlanBatch.MergeOff = prevMergeOff; }
+            var pBodyClosed = Body(t, allBlocks);
+            var pMergedOpen = Plans(askOpen, allBlocks, true, false, out _)[0];
+            var sb = AITunnel.BeginBatch(Program.Server, Program.Player, Sim.Pos);
+            while (!sb.StepCapture(32)) { }
+            var shClosed = sb.BeginPlan(t, -1, allowEdge: false);
+            while (!shClosed.Step(64)) { }
+            var shOpen = sb.BeginPlan(t, -1, allowEdge: true);
+            while (!shOpen.Step(64)) { }
+            bool sharedClosedOk = shClosed.Result == null && shOpen.Result != null;
+            Program.ReleaseBatch(sb);
+            Sim.EdgeActive = false;
+            if (pMergedClosed.plan != null || pSepClosed.plan != null || pBodyClosed.Result != null || pMergedOpen.plan == null || !sharedClosedOk)
+                Fail($"C11e protected perimeter root: mergedClosed={pMergedClosed.plan != null}, sepClosed={pSepClosed.plan != null}, bodyClosed={pBodyClosed.Result != null}, mergedOpen={pMergedOpen.plan != null}, shared={sharedClosedOk}");
+        }
+
+        Console.WriteLine("C11 out-of-view memory: 0 out-of-view tr.Read across Wall/Root/Water/Pit/Lava/WaterOverGround/LegacyUnknown/Object, live in-view override, validation, and protected root 2-pass guard OK");
     }
 }

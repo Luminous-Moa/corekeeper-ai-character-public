@@ -45,11 +45,40 @@ export function httpGuard(req) {
   return null;
 }
 
+export function readTailLines(file, maxBytes = 2 * 1024 * 1024, maxLines = 2000) {
+  if (maxBytes <= 0 || maxLines <= 0) return [];
+  let fd;
+  try { fd = fs.openSync(file, 'r'); }
+  catch (err) {
+    if (err.code === 'ENOENT') return [];
+    throw err;
+  }
+  try {
+    const { size } = fs.fstatSync(fd);
+    if (!size) return [];
+    const offset = Math.max(0, size - maxBytes);
+    const buf = Buffer.alloc(size - offset);
+    let read = 0;
+    while (read < buf.length) {
+      const n = fs.readSync(fd, buf, read, buf.length - read, offset + read);
+      if (!n) break;
+      read += n;
+    }
+    const lines = buf.toString('utf8', 0, read).split(/\r?\n/);
+    if (offset) lines.shift(); // The first line may start inside a UTF-8 character.
+    return lines.filter(Boolean).slice(-maxLines);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 const isMain = () => {
   if (!process.argv[1]) return false;
   const a = path.resolve(process.argv[1]), b = fileURLToPath(import.meta.url);
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 };
+
+export { resolvePort } from './llm/table.mjs';
 
 async function start() {
   const badNode = nodeProblem();
@@ -78,7 +107,7 @@ async function start() {
     { createRoleCheck },
     { createFailRecheck, OFF_FILE: FAIL_RECHECK_OFF },
     { createLlm },
-    { configPath, readConfig, makeTable, cliName, waysOf, modelWarning },
+    { configPath, readConfig, makeTable, cliName, waysOf, modelWarning, resolvePort },
     { readSecrets, secretValue, secretStatus },
     { bridgeHome, SETUP_DIR },
   ] = await Promise.all([
@@ -102,29 +131,23 @@ async function start() {
 
   const HERE = path.dirname(fileURLToPath(import.meta.url));
   const HOME = bridgeHome();
-  const rawPort = process.env.AI_BRIDGE_PORT;
-  const trimPort = rawPort === undefined ? '' : String(rawPort).trim();
-  const PORT = trimPort === '' ? 8331 : (/^\d+$/.test(trimPort) ? Number(trimPort) : NaN);
-  if (!Number.isInteger(PORT) || PORT < 0 || PORT > 65535) {
-    console.error(`ai-bridge: 잘못된 포트 값(AI_BRIDGE_PORT=${rawPort})`);
-    process.exit(1);
-  }
   const DEADLINE_SEC = 120;
 
   const NAMES = { claude: 'Claude', gpt: 'ChatGPT', gemini: 'Gemini', grok: 'Grok' };
 
-  // TEST ONLY: AI_BRIDGE_FAKE_CHAT=<module> replaces llm calls and skips secret/version/login checks.
-  const FAKE_CHAT = process.env.AI_BRIDGE_FAKE_CHAT ? (await import(pathToFileURL(path.resolve(process.env.AI_BRIDGE_FAKE_CHAT)).href)).default : null;
-
   const cfgFile = configPath();
-  let userCfg, table;
+  let userCfg, table, PORT;
   try {
     userCfg = readConfig();
+    PORT = resolvePort(process.env.AI_BRIDGE_PORT, userCfg.port);
     table = makeTable(userCfg, undefined, cfgFile);
   } catch (e) {
     console.error(`ai-bridge: ${e.message}`);
     process.exit(1);
   }
+
+  // TEST ONLY: AI_BRIDGE_FAKE_CHAT=<module> replaces llm calls and skips secret/version/login checks.
+  const FAKE_CHAT = process.env.AI_BRIDGE_FAKE_CHAT ? (await import(pathToFileURL(path.resolve(process.env.AI_BRIDGE_FAKE_CHAT)).href)).default : null;
 
   const cfg = {
     judgeEffort: { base_plan: 'high' },
@@ -137,7 +160,7 @@ async function start() {
     selectCut: true,
     selectFacts: true,
     selectBrief: true,
-    nonSpeechObserve: { on: true, aReportFixed: false, budgetMs: 50 },
+    nonSpeechObserve: { on: false, aReportFixed: false, budgetMs: 50 },
     promptDump: false,
     memFront: true,
     memSqlRead: 'on',
@@ -177,7 +200,7 @@ async function start() {
   const briefMode0 = (t, withIndex) => t.replace(/\[\[index\]\]([\s\S]*?)\[\[\/index\]\]/g, withIndex ? '$1' : '').replace(/\[\[noindex\]\]([\s\S]*?)\[\[\/noindex\]\]/g, withIndex ? '' : '$1');
   const briefMode = (t, withIndex) => withTimeHelp(briefMode0(t, withIndex), '- when ago_min:');
   const briefFor = (id) => briefMode(briefTpl, !!cfg.memoryIndex).split('{{name}}').join(MEMBERS[id].name);
-  const LOGS = process.env.AI_BRIDGE_LOGS ? path.resolve(process.env.AI_BRIDGE_LOGS) : path.join(HERE, 'logs');
+  const LOGS = process.env.AI_BRIDGE_LOGS ? path.resolve(process.env.AI_BRIDGE_LOGS) : path.join(HOME, 'logs');
   fs.mkdirSync(LOGS, { recursive: true });
   const logFile = path.join(LOGS, 'plan.jsonl');
   const log = (o) => fs.appendFileSync(logFile, JSON.stringify({ t: new Date().toISOString(), ...o }) + '\n');
@@ -203,7 +226,7 @@ async function start() {
   // Latency p90 per member from the last 20 calls of the member's current way.
   const lat = Object.fromEntries(Object.keys(MEMBERS).map((id) => [id, []]));
   try {
-    for (const l of fs.readFileSync(logFile, 'utf8').trim().split('\n').slice(-2000)) {
+    for (const l of readTailLines(logFile)) {
       let o; try { o = JSON.parse(l); } catch { continue; }
       if (!o.member || !Object.hasOwn(MEMBERS, o.member) || !o.ok || o.cli !== MEMBERS[o.member].cli) continue;
       if (Array.isArray(o.calls)) { for (const c of o.calls) if (c.ok && c.ms) lat[o.member].push(c.ms); } else if (typeof o.ms === 'number') lat[o.member].push(o.ms);
@@ -276,7 +299,7 @@ async function start() {
   console.log(`ai-bridge: last-join orders ${lastJoin.on() ? 'ON' : 'off'} (config lastJoinOrders.on, default on; file last-join-orders.off / .on in ${LOGS}), max gap ${lastJoin.maxGapHours()} h`);
 
   const nsobs = createNsObserve({ cfg, logsDir: LOGS });
-  if (nsobs.on()) { const s = nsobs.status(); console.log(`ai-bridge: nonspeech observe ${nsobs.on() ? 'ON' : 'off'} (config nonSpeechObserve.on, default on; file ${MARK_NSOBS_OFF} / ${MARK_NSOBS} in ${LOGS}), aReportFixed ${s.aReportFixed}, budget ${s.budgetMs} ms, memory database ${s.memsql ? 'on (the default: no AIPlayers/memsql.off; SQLite read beside the files)' : 'off (AIPlayers/memsql.off found: files only)'}`); }
+  if (nsobs.on()) { const s = nsobs.status(); console.log(`ai-bridge: nonspeech observe ${nsobs.on() ? 'ON' : 'off'} (config nonSpeechObserve.on, default off; file ${MARK_NSOBS_OFF} / ${MARK_NSOBS} in ${LOGS}), aReportFixed ${s.aReportFixed}, budget ${s.budgetMs} ms, memory database ${s.memsql ? 'on (the default: no AIPlayers/memsql.off; SQLite read beside the files)' : 'off (AIPlayers/memsql.off found: files only)'}`); }
 
   const memRead = {
     mode: () => (fs.existsSync(path.join(LOGS, 'memsql-read.off')) ? 'off' : fs.existsSync(path.join(LOGS, 'memsql-read.on')) ? 'on'
@@ -389,7 +412,10 @@ async function start() {
     console.error(e?.code === 'EADDRINUSE' ? `ai-bridge: 포트 ${PORT}이 이미 사용 중입니다 — 브리지가 이미 켜져 있는지 확인하세요.` : `ai-bridge: 서버 시작 실패: ${e?.message || e}`);
     process.exit(1);
   });
-  server.listen(PORT, '127.0.0.1', () => console.log(`ai-bridge listening on http://127.0.0.1:${server.address().port}`));
+  server.listen(PORT, '127.0.0.1', () => {
+    if (!FAKE_CHAT && llm) llm.pruneSeeds();
+    console.log(`ai-bridge listening on http://127.0.0.1:${server.address().port}`);
+  });
 }
 
 if (isMain()) await start();

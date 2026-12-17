@@ -507,7 +507,8 @@ public static class LogQueueTests
             && yes.Contains("private static bool Has(string file) => AIFileFlags.Exists(Path.Combine(Dir, file));") && !yes.Contains("new FileInfo(")
             // goals.check 대기 5.1 (2026-11-15): the deaths.log length is the in-memory log's (Core/AIDownLog, DownLogTests), not even a snapshot look
             && combat.Contains("long len = log != null ? log.Bytes : 0;") && !combat.Contains("File.Exists(p) ? new FileInfo(p).Length")
-            && scn.Contains("bool off = AIFileFlags.Exists(Path.Combine(_root, \"scenes.off\"));") && scn.Contains("var mst = AIFileFlags.Get(mp);"),
-            "LS8. the other periodic looks read the snapshot: testcmds.on, upper.off, movetrace.on, <name>.testgive, the chat settings time, yesno.off / yesno-record.off / persona / settings, deaths.log length, scenes.off / the world settings time");
+            && scn.Contains("AIFileFlags.Exists(Path.Combine(_root, \"scenes.on\"))")
+            && scn.Contains("AIFileFlags.Exists(Path.Combine(_root, \"scenes.off\"))") && scn.Contains("var mst = AIFileFlags.Get(mp);"),
+            "LS8. the other periodic looks read the snapshot: testcmds.on, upper.off, movetrace.on, <name>.testgive, the chat settings time, yesno.off / yesno-record.on/off / persona / settings, deaths.log length, scenes.on/off / the world settings time");
     }
 }

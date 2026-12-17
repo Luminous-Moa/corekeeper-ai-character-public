@@ -77,17 +77,17 @@ const readLines = (f) => { try { return fs.readFileSync(f, 'utf8').trim().split(
 const OBS = path.join(LOGS, 'nonspeech-observe.jsonl');
 const a3Of = (l) => l?.scenes?.find((s) => s.scene === 'a')?.items?.find((x) => x.id === 'a3');
 
-// ---- 1. off by logs/nonspeech-observe.off (on by default since 2026-11-17), then on when that file goes (aReportFixed false)
+// Start with no marks, then enable observation without restarting.
 writeCfg({});
-fs.mkdirSync(LOGS, { recursive: true }); fs.writeFileSync(path.join(LOGS, 'nonspeech-observe.off'), '');
+fs.mkdirSync(LOGS, { recursive: true });
 ok(await start(), 'bridge started with the fake CLI', outText.slice(0, 400));
-ok(!/nonspeech observe/.test(outText), 'off (.off file): no start line about it (the output as before, review R8)');
+ok(!/nonspeech observe/.test(outText), 'off by default: no observation start line');
 const r1 = JSON.parse((await post(body(s015Report()))).text);
 ok(r1.ok && r1.answer?.decision === 'hold', `off: answered (${r1.error || ''})`);
-ok(readLines(OBS).length === 0, 'off: no nonspeech-observe.jsonl line');
-fs.rmSync(path.join(LOGS, 'nonspeech-observe.off'));
+ok(!fs.existsSync(OBS), 'off: no nonspeech-observe.jsonl line');
+fs.writeFileSync(path.join(LOGS, 'nonspeech-observe.on'), '');
 const r2 = JSON.parse((await post(body(s015Report()))).text);
-ok(r2.ok, 'on (.off file removed, no restart): answered');
+ok(r2.ok, 'on (.on file created, no restart): answered');
 let obs = readLines(OBS);
 ok(obs.length === 1 && obs[0].err === null, `on: one line, no error (inputs frozen in the bridge) (${obs[0]?.err})`, JSON.stringify(obs[0])?.slice(0, 300));
 ok(obs[0]?.test_frozen === true, 'the observe inputs were really frozen (review R10)');
@@ -99,13 +99,18 @@ ok(obs[0].select?.cut === true && typeof obs[0].turn_hash === 'string' && obs[0]
 // host_said: no line
 await post(body(s015Report({ wake: { trigger: 'host_said' } }), 26));
 ok(readLines(OBS).length === 1, 'host_said: not observed (no line)');
+fs.writeFileSync(path.join(LOGS, 'nonspeech-observe.off'), '');
+const blocked = JSON.parse((await post(body(s015Report(), 29))).text);
+ok(blocked.ok && readLines(OBS).length === 1, 'the off mark overrides the on mark without restarting');
+fs.rmSync(path.join(LOGS, 'nonspeech-observe.on'));
+fs.rmSync(path.join(LOGS, 'nonspeech-observe.off'));
 const out1 = outText;
 await stop();
 
-// ---- 2. on by default (config without on), aReportFixed true, after a restart
-writeCfg({ nonSpeechObserve: { aReportFixed: true } });
-ok(await start(), 'bridge restarted with nonSpeechObserve {aReportFixed:true} in config (no on key)');
-ok(/nonspeech observe ON/.test(outText), 'on by default: the start line says ON', (outText.match(/.*nonspeech observe.*/) || [''])[0]);
+// ---- 2. enabled by config, aReportFixed true, after a restart
+writeCfg({ nonSpeechObserve: { on: true, aReportFixed: true } });
+ok(await start(), 'bridge restarted with observation enabled in config');
+ok(/nonspeech observe ON/.test(outText), 'config on:true: the start line says ON', (outText.match(/.*nonspeech observe.*/) || [''])[0]);
 // r5fix (R5 live D3): the start line names the memory database by the new default — off here (AIPlayers/memsql.off), never "memsql.on"
 ok(/memory database off \(AIPlayers\/memsql\.off found: files only\)/.test(outText) && !/memsql\.on/.test(outText), 'the start line: memory database off (AIPlayers/memsql.off found), no memsql.on', (outText.match(/.*nonspeech observe.*/) || [''])[0]);
 const r3 = JSON.parse((await post(body(s015Report()))).text);

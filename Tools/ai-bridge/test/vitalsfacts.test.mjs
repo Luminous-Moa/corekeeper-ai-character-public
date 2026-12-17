@@ -17,7 +17,6 @@ import { goalFrom } from './goal-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const briefRaw = fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8');
-const S = splitBrief(briefRaw);
 const table = loadTable();
 
 let fails = 0, checks = 0;
@@ -152,10 +151,13 @@ const validV1 = vitalsFrom({
       `VF11 !vf.known (${label}) conservatively keeps safety chunks`, [...d].join(','));
   }
 
-  // 3-tier priority on composeBrief final sections: !vf.known < hints.drop < ask
-  const b1 = composeBrief(S, { report: calmReport, name: 'Claude', vitalsFacts: null });
-  const b2 = composeBrief(S, { report: calmReport, name: 'Claude', vitalsFacts: null, hints: { drop: ['b.do.grave', 'b.avoid'] } });
-  const b3 = composeBrief(S, { report: calmReport, name: 'Claude', vitalsFacts: null, hints: { drop: ['b.do.grave', 'b.avoid'] }, ask: ['b.do.grave'] });
+  // 3-tier priority on composeBrief final sections: !vf.known < hints.drop < ask (test with fixed stripped for b.do.grave)
+  const mapVf = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'brief-sections.json'), 'utf8'));
+  for (const c of mapVf.chunks) delete c.fixed;
+  const Snf = splitBrief(briefRaw, mapVf);
+  const b1 = composeBrief(Snf, { report: calmReport, name: 'Claude', vitalsFacts: null });
+  const b2 = composeBrief(Snf, { report: calmReport, name: 'Claude', vitalsFacts: null, hints: { drop: ['b.do.grave', 'b.avoid'] } });
+  const b3 = composeBrief(Snf, { report: calmReport, name: 'Claude', vitalsFacts: null, hints: { drop: ['b.do.grave', 'b.avoid'] }, ask: ['b.do.grave'] });
   ok(b1.sections.includes('b.do.grave') && b1.sections.includes('b.avoid')
     && !b2.sections.includes('b.do.grave') && !b2.sections.includes('b.avoid')
     && b3.sections.includes('b.do.grave') && !b3.sections.includes('b.avoid'),
@@ -202,10 +204,14 @@ const validV1 = vitalsFrom({
     && JSON.stringify(codeQueries(s4Rep, { vitalsFacts: s4Vf })).includes('"target":"SlimeBoss"'),
     'VF15 scene 4 (back_up): all served by vitals_facts');
 
-  // Scene 6: corrupted vitals_facts logs vitals_facts_warning
-  const s6 = sel.select({ report: { wake: { trigger: 'periodic' }, timeline: [], state: { work: {}, body: { me: { hp: '120/120' } }, world: {} }, recent: {} }, name: 'Claude', vitalsFacts: { ...validV1, losses: {} } });
-  ok(typeof s6.log.vitals_facts_warning === 'string' && s6.log.vitals_facts_warning.includes('invalid losses') && s6.log.sections.includes('b.do.grave'),
-    'VF16 scene 6 (corrupted v1): records vitals_facts_warning and keeps safety chunks');
+  // Scene 6: corrupted vitals_facts logs vitals_facts_warning and keeps varying safety chunks (b.avoid) vs healthy control
+  const s6Rep = { wake: { trigger: 'periodic' }, timeline: [], state: { work: {}, body: { me: { hp: '120/120' } }, world: {} }, recent: {} };
+  const s6 = sel.select({ report: s6Rep, name: 'Claude', vitalsFacts: { ...validV1, losses: {} } });
+  const s6Good = sel.select({ report: s6Rep, name: 'Claude', vitalsFacts: validV1 });
+  ok(typeof s6.log.vitals_facts_warning === 'string' && s6.log.vitals_facts_warning.includes('invalid losses')
+    && s6.log.sections.includes('b.avoid') && s6.log.varying_ids.includes('b.avoid')
+    && !s6Good.log.sections.includes('b.avoid') && !s6Good.log.vitals_facts_warning,
+    'VF16 scene 6 (corrupted v1): records vitals_facts_warning and keeps varying safety chunks vs healthy control');
 }
 
 console.log(fails ? `${fails}/${checks} FAILED` : `ALL ${checks} CHECKS OK`);

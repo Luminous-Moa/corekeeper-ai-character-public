@@ -41,6 +41,7 @@
 //   meanwhile a member with no goal waits (free time was removed 2026-11-08).
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using Unity.Entities;
 using Unity.Mathematics;
@@ -205,7 +206,26 @@ public static partial class AIPlanner
     // The planner sends it from that character's tick like any waiting report. Nothing calls it yet (feature work 3).
     public static void Post(AIAgent owner, PlanTrigger t) => StateOf(owner).Inbox.Put(t);
 
-    public const string BridgeUrl = "http://127.0.0.1:8331";
+    public const string DefaultBridgeUrl = "http://127.0.0.1:8331";
+    private static string _bridgeUrl;
+    public static string BridgeUrl
+    {
+        get { if (_bridgeUrl == null) ReloadBridgeUrl(); return _bridgeUrl; }
+    }
+
+    public static void ReloadBridgeUrl()
+    {
+        string aiPlayersDir = Path.Combine(Application.persistentDataPath, "AIPlayers");
+        string bridgeHome = Environment.GetEnvironmentVariable("AI_BRIDGE_HOME");
+        if (string.IsNullOrWhiteSpace(bridgeHome))
+            bridgeHome = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CoreKeeperAIBridge");
+        string bridgeConfigPath = Environment.GetEnvironmentVariable("AI_BRIDGE_CONFIG");
+        if (string.IsNullOrWhiteSpace(bridgeConfigPath)) bridgeConfigPath = Path.Combine(bridgeHome, "config.json");
+        int port = AIBridgeConfig.ResolvePort(aiPlayersDir, bridgeConfigPath, out string src);
+        _bridgeUrl = AIBridgeConfig.UrlForPort(port);
+        if (port != AIBridgeConfig.DefaultPort) AIPlayerSpikeMod.Log($"PLANNER: bridge url {_bridgeUrl} ({src})");
+    }
+
     // The world's recent talk (host mentions and every member's say), shared by all characters (AIChatLog).
     public static readonly AIChatLog Chat = new AIChatLog();
     private static float Period => AIBrain.Settings().upperPeriodSeconds;
@@ -943,6 +963,7 @@ public static partial class AIPlanner
         AIBrain.GatherMoreFight(f);   // gathermore: a fight of fight_end's kind stops a step going on past its count (watched or not)
         bool downTold = f.Downs > 0 && AIPlanRules.DownTold(AIVitals.Downs, S._downsTold);
         LowHpFightEnded(server, player, Watching && AIFightLog.ShouldReport(f, downTold));   // a fight_end that goes does low_hp's part
+        LowHungerFightEnded(server, player, Watching && AIFightLog.ShouldReport(f, downTold));
         if (!Watching || !AIFightLog.ShouldReport(f, downTold)) { if (Watching && downTold) AIPlayerSpikeMod.Log("PLANNER: fight_end not reported (its down was told by back_up)"); return; }
         if (f.Downs > 0) S._downsTold = AIVitals.Downs;
         S.FightCalls++;
@@ -961,19 +982,39 @@ public static partial class AIPlanner
         try { items = AIGearState.Read(server, player); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: gear read failed", e); return; }
         S.Gear.Observe(items, UnixNow);
-        if (S.Gear.PendingCount == 0) return;
-        if (!Watching) { AIPlayerSpikeMod.Log($"PLANNER: gear call not sent (not watching): {S.Gear.PendingCount} item(s)"); S.Gear.DropPending(); return; }
-        if (!S.Gear.TryTakeEvents(AIBrain.InCombatNow, items, out string trigger, out var evItems))
+        if (!S.Gear.HasPendingOrSuppressed) return;
+        if (!Watching) { AIPlayerSpikeMod.Log($"PLANNER: gear call not sent (not watching): {S.Gear.PendingCount} pending, {S.Gear.SuppressedCount} held"); S.Gear.DropPending(); return; }
+        if (!S.Gear.TakeWakeEvents(AIBrain.InCombatNow, items, evItem => IsGearCoveredByRepairPlan(evItem.Slot, evItem.ItemId, items), out string trigger, out var evItems, out var newlySuppressed))
         {
             if (S.Gear.Deferred && !S._gearDeferLogged) { S._gearDeferLogged = true; AIPlayerSpikeMod.Log("PLANNER: gear call waits for the fight to end"); }
+            if (newlySuppressed != null && newlySuppressed.Count > 0)
+            {
+                string skipped = string.Join(", ", newlySuppressed.ConvertAll(x => $"{x.ItemId}[슬롯 {x.Slot}] {AIGearWear.Percent(x.AmountAtEvent, x.MaxAtEvent)}%{(x.Broken ? " 부서짐" : " 닳음")}"));
+                AIPlayerSpikeMod.Log($"PLANNER: gear alert held (repair planned or healthy spare): {skipped}");
+            }
             return;
         }
         S._gearDeferLogged = false;
+        if (newlySuppressed != null && newlySuppressed.Count > 0)
+        {
+            string skipped = string.Join(", ", newlySuppressed.ConvertAll(x => $"{x.ItemId}[슬롯 {x.Slot}] {AIGearWear.Percent(x.AmountAtEvent, x.MaxAtEvent)}%{(x.Broken ? " 부서짐" : " 닳음")}"));
+            AIPlayerSpikeMod.Log($"PLANNER: gear alert held (repair planned or healthy spare): {skipped}");
+        }
         var ev = new GearAlertEvent { Id = ++S._gearAlertSeq, Unix = UnixNow, TimelineSeq = AITimelineSeq.Next(), GoalRev = AIBrain.GoalRevision, Trigger = trigger, Items = evItems };
         S.GearAlert.Add(ev);
         string summary = string.Join(", ", evItems.ConvertAll(x => $"{x.ItemId}[슬롯 {x.Slot}] {AIGearWear.Percent(x.AmountAtEvent, x.MaxAtEvent)}%{(x.Broken ? " 부서짐" : " 닳음")}"));
         AIPlayerSpikeMod.Log($"PLANNER: {trigger} trigger: {summary}{(_req != null ? $" (report #{_reqReport} on the way; this one waits)" : "")}");
         Report(server, player, trigger);
+    }
+    private static bool IsGearCoveredByRepairPlan(int slot, string itemId, IList<GearItem> currentItems)
+    {
+        var g = AIGoals.Goal;
+        bool goalIsRepair = g != null && g.IsReal && g.kind == GoalKind.Maintenance && g.mode == "repair";
+        string goalItem = goalIsRepair && g.item != ObjectID.None ? g.item.ToString() : null;
+        int[] activeRepairSlots = goalIsRepair ? AIMaintenance.RemainingRepairSlots() : null;
+        var steps = S.Plan.Active ? S.Plan.KeepsSteps() : null;
+        int from = S.Plan.Active ? S.Plan.Index : 0;
+        return AIGearWear.RepairPlanCovers(slot, itemId, goalIsRepair, goalIsRepair && g.all, goalIsRepair ? g.slot : -1, goalIsRepair ? g.slots : null, goalItem, steps, from, activeRepairSlots, currentItems);
     }
     internal static List<GearAlertEvent> TakeGearAlertEvents() => S.GearAlert.Take();
 
@@ -1034,28 +1075,72 @@ public static partial class AIPlanner
     // The words are facts only (user: "말투나 그런거 강제하지 말고"): the upper LLM says them its own way. With the upper LLM off
     // (TEST ONLY /ai upper off) a plain fixed line is said in the member's name instead (HEAD Q2).
     private static readonly Dictionary<string, AIFindTold> _findTold = new Dictionary<string, AIFindTold>();
+    private static readonly HashSet<string> _findToldDirtyWorlds = new HashSet<string>(StringComparer.Ordinal);
+    private static readonly Dictionary<string, long> _findToldRetryMs = new Dictionary<string, long>(StringComparer.Ordinal);
+    private static readonly Dictionary<string, long> _findToldLoadRetryMs = new Dictionary<string, long>(StringComparer.Ordinal);
+    private static readonly List<string> _findToldRetryList = new List<string>();
     private static string FindToldPath(string w) => System.IO.Path.Combine(Application.persistentDataPath, "AIPlayers", w ?? "", AIFindTold.FileName);
     private static AIFindTold FindToldOf(string w)
     {
         w = w ?? "";
-        if (_findTold.TryGetValue(w, out var t)) return t;
+        if (_findTold.TryGetValue(w, out var cached)) return cached;
+        if (string.IsNullOrEmpty(w)) return AIFindTold.Parse(null);
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (_findToldLoadRetryMs.TryGetValue(w, out long retryAt) && nowMs < retryAt) return AIFindTold.Parse(null);
         string json = null;
-        try { string p = FindToldPath(w); if (System.IO.File.Exists(p)) json = System.IO.File.ReadAllText(p); }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("planner: finds-told read failed", e); }
-        t = AIFindTold.Parse(json); _findTold[w] = t;
-        return t;
-    }
-    // 검수 사소 2: written whole through a temp file and a replace (as AIPlanner.Unused): a cut write leaves the last good file
-    private static void FindToldSave(string w, AIFindTold t)
-    {
         try
         {
-            string p = FindToldPath(w), tmp = p + ".tmp";
-            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(p));
-            System.IO.File.WriteAllText(tmp, t.ToJson());
-            if (System.IO.File.Exists(p)) System.IO.File.Replace(tmp, p, null); else System.IO.File.Move(tmp, p);
+            string p = FindToldPath(w);
+            bool waited = AIRecords.WaitPath(p, "finds-told.json load");
+            if (!waited)
+            {
+                _findToldLoadRetryMs[w] = nowMs + 5000;
+                AIPlayerSpikeMod.Log($"PLANNER: finds-told writer busy for {w} (read again in 5 s)");
+                return AIFindTold.Parse(null);
+            }
+            if (System.IO.File.Exists(p)) json = System.IO.File.ReadAllText(p, System.Text.Encoding.UTF8);
+            else if (System.IO.File.Exists(p + ".tmp"))
+            {
+                string tmpText = System.IO.File.ReadAllText(p + ".tmp", System.Text.Encoding.UTF8);
+                if (AICharLoad.LooksWhole(tmpText)) json = tmpText;
+            }
         }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("planner: finds-told write failed", e); }
+        catch (Exception e)
+        {
+            _findToldLoadRetryMs[w] = nowMs + 5000;
+            AIPlayerSpikeMod.LogError("planner: finds-told read failed (read again in 5 s)", e);
+            return AIFindTold.Parse(null);
+        }
+        _findToldLoadRetryMs.Remove(w);
+        var t = AIFindTold.Parse(json);
+        _findTold[w] = t;
+        return t;
+    }
+    private static void FindToldSave(string w, AIFindTold t)
+    {
+        if (string.IsNullOrEmpty(w) || t == null) return;
+        if (!_findTold.TryGetValue(w, out var loaded) || !ReferenceEquals(loaded, t)) return;
+        try
+        {
+            string p = FindToldPath(w);
+            string json = t.ToJson();
+            _findToldDirtyWorlds.Remove(w);
+            _findToldRetryMs.Remove(w);
+            AIRecords.Writer.Replace(p, json, AIRecordWriter.Utf8, null, failedPath =>
+            {
+                if (_findTold.TryGetValue(w, out var cur) && ReferenceEquals(cur, t) && string.Equals(p, failedPath, StringComparison.Ordinal))
+                {
+                    _findToldDirtyWorlds.Add(w);
+                    _findToldRetryMs[w] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 5000;
+                }
+            });
+        }
+        catch (Exception e)
+        {
+            _findToldDirtyWorlds.Add(w);
+            _findToldRetryMs[w] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 5000;
+            AIPlayerSpikeMod.LogError("planner: finds-told write failed", e);
+        }
     }
     // Marks confirmed rare-find keys as told and persists finds-told.json once.
     private static void FindTold(List<(int id, int x, int y)> keys)
@@ -1140,6 +1225,20 @@ public static partial class AIPlanner
     // Advances staged and pending rare-find alerts on each planner tick.
     private static void TickFinds(World server, Entity player, float now)
     {
+        if (_findToldDirtyWorlds.Count > 0)
+        {
+            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            _findToldRetryList.Clear();
+            foreach (string dw in _findToldDirtyWorlds)
+                if (!_findToldRetryMs.TryGetValue(dw, out long due) || nowMs >= due)
+                    _findToldRetryList.Add(dw);
+            for (int i = 0; i < _findToldRetryList.Count; i++)
+            {
+                string dw = _findToldRetryList[i];
+                if (_findTold.TryGetValue(dw, out var ft)) FindToldSave(dw, ft);
+                else { _findToldDirtyWorlds.Remove(dw); _findToldRetryMs.Remove(dw); }
+            }
+        }
         var s = S;
         bool watching = Watching;
         if (s.FindAlert.HasPendingSeenKeys && !watching && !AITestControl.UpperOff) { if (s._findHoldSince < 0f) s._findHoldSince = now; } else s._findHoldSince = -1f;
@@ -1334,6 +1433,7 @@ public static partial class AIPlanner
         // a report waiting or on the way is handled whatever the mode (a mention with auto off, an answer that arrives
         // after the goal ended); new reports only while watching
         using (AIFrameProf.S("pl.pause")) PauseSettle(-1, now);   // 재실기 N7: a plan waiting too long for its answer goes on
+        using (AIFrameProf.S("pl.heldresume")) HeldResumeTick(server, player, now);   // a keep on a step blocked again and again starts it again after its wait
         if (S._planNext) { S._planNext = false; using (AIFrameProf.S("pl.next")) StartNextStep(server, player, now); }
         using (AIFrameProf.S("pl.sharewalk")) ShareWalkTick(server, player, now);   // 공용생활 (A4): the step that just started (and what was put before it) — the same frame AIShare publishes
         // 시한 잠금: a received set's step 1 that waited for the lock starts now (checked like a step that starts)
@@ -1361,6 +1461,7 @@ public static partial class AIPlanner
         using (AIFrameProf.S("pl.smelt")) TickSmelt(server, player, now);
         using (AIFrameProf.S("pl.finds")) TickFinds(server, player, now);   // 첫채집 3: rare_find (a TellOnly find first seen / broken on a dug way)
         TickLowHp(server, player, now);   // low_hp: health ≤35 % and no healing food, out of a fight (AIPlanner.LowHp.cs)
+        TickLowHunger(server, player, now);
         using (AIFrameProf.S("pl.craftscript"))
         {
         TickSmeltBatches(server, player, now);   // 제련 겹침 (2-5 묶음 키): the smelt batches, every 2 s (nothing while its switches are off)
@@ -1603,7 +1704,7 @@ public static partial class AIPlanner
             AIExperience.PlanResult("accepted", _reqReport, _reqTrigger, a.decision, "", a.why, a.say, "", secs, reply.RecallSummaryRaw, S._ansAbout);
             var heldOutcome = S.Plan.IsHeld ? HeldAnswer(server, player, now, a.decision, an) : HeldAnswerOutcome.NotHandled;
             if (heldOutcome == HeldAnswerOutcome.NotHandled && an != null && an.HasStep) ApplyStep(server, player, now, an.StepCount, an.StepStop, S.Delivery?.Goal, true);
-            string bindSrc = heldOutcome == HeldAnswerOutcome.Resumed || heldOutcome == HeldAnswerOutcome.AcceptedNext ? S.Plan.Source
+            string bindSrc = heldOutcome == HeldAnswerOutcome.Resumed || heldOutcome == HeldAnswerOutcome.AcceptedNext ? S.Plan.KeepsSource
                 : heldOutcome == HeldAnswerOutcome.NotHandled ? (S.Plan.Active ? S.Plan.Source : AIBrain.Goal.IsReal && AIBrain.Goal.source != S.HeldK3Source ? AIBrain.Goal.source : S.Plan.IsHeld ? S.Plan.Held.Source : null) : null;
             long prevKeepCauseSeq = S._orderCauseSeq;
             S._orderCauseSeq = decisionSeq;
@@ -1630,7 +1731,7 @@ public static partial class AIPlanner
         string src = $"llm:{AIAgent.Cur.Id}#{_reqReport}";
         // the instructions this answer follows, and those the replaced plan was carrying, are carried by the new plan
         var carry = new List<HostOrder>(followed);
-        if (S.Plan.Active) foreach (var o in S.Orders.Carried(S.Plan.Source)) if (!carry.Contains(o)) carry.Add(o);
+        if (S.Plan.Keeps) foreach (var o in S.Orders.Carried(S.Plan.KeepsSource)) if (!carry.Contains(o)) carry.Add(o);   // the running plan, or the held one (a keep waiting too)
         var limitReject = AIExpedition.BindPlanLimits(steps, carry);
         if (limitReject != null)
         {
@@ -1638,8 +1739,10 @@ public static partial class AIPlanner
             S._ansPartial = true;  // Say/OnOrder/LastDecision already applied -> settle events/chat, restore alerts only
             string limitNote = PlanLimitRejection.NoteText(limitReject);
             NotePartialReject(limitNote);
-            _pendingTrigger = "retry"; _retryAt = now;
-            StationIntentTaken(server, player, now, SiAt.LimitAsk);
+            bool retryQueued = !askedBefore && PendingFree;
+            _askedAgain = true;
+            if (retryQueued) { _pendingTrigger = "retry"; _retryAt = now; }
+            StationIntentTaken(server, player, now, retryQueued ? SiAt.LimitAsk : SiAt.LimitStop);
             return;
         }
         AIExpedition.Accepted(_reqReport, a.why);
@@ -2024,7 +2127,7 @@ public static partial class AIPlanner
                 AIStepRefusal.AddItems(kinds.ConvertAll(x => x.ToString()));
                 return why;
             }
-            if (!AICraft.KnownRecipe(server, player, cid, out _)) return AICraft.CraftFact(server, player, cid);   // 제작대-놓기 §2.5: the way to it, not only "unknown"
+            string noWay = string.IsNullOrEmpty(craftAt) ? AICraft.CraftWayRefusal(server, player, cid) : AICraft.KnownRecipe(server, player, cid, out _) ? null : AICraft.ChainFact(server, player, cid); if (noWay != null) return noWay;   // no place to make it: the chain to it; a where (F15) checks the recipe only
             string heldOut = string.IsNullOrEmpty(craftAt) ? AIBasePlanPlace.CraftHeld(server, player, cid) : null;
             if (heldOut != null) return heldOut;
             string refused = CraftRefused(server, new PlanStep(d, item, count, where));   // 사용자 플레이 3 F: a recipe the executor cannot make

@@ -54,11 +54,12 @@ public static class ChoiceMemoryTests
             return m;
         }
         var mark = Taken();
-        // one new item: the errand filled the freed slot with it, the goal ended; the next store goal's want is the food with room on its stack
-        var full = new List<SortChest> { Home(), Chest("chest:InventoryChest@42,2", 0, ("WallStoneBricksBlock", 5), ("CopperOre", 999)) };
-        var one = Judge(full, food);
+        // non-empty <70% chest (Empty == 0): PlaceAllowed skips, yet the marked prep chest is still placed via PrepPlaceGo
+        var partial = new List<SortChest> { Home(), Chest("chest:InventoryChest@42,2", 9, ("WallStoneBricksBlock", 5), ("CopperOre", 999)) };
+        var one = Judge(partial, food);
         bool oneGo = AIChestSort.PrepPlaceGo(one, mark.For(chest, 1, world));
-        // two new items: the second (ScarletOre) still has no room
+        // all full (>=70%): PlaceAllowed allows directly
+        var full = new List<SortChest> { Home(), Chest("chest:InventoryChest@42,2", 0, ("WallStoneBricksBlock", 5), ("CopperOre", 999)) };
         var two = Judge(full, W("ScarletOre", ChestGroup.Mineral, 5, 999), food);
         bool twoGo = AIChestSort.PrepPlaceGo(two, mark.For(chest, 1, world)), twoUnmarked = AIChestSort.PrepPlaceGo(two, false);
         // placed: the mark goes, another chest of the item later is not marked; put back (none in the bag seen), then one more: not marked

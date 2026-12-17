@@ -74,7 +74,7 @@ public static class AIGoals
     private static bool _needCall { get => AIBrain._needCall; set => AIBrain._needCall = value; }
     private static string _needReason { get => AIBrain._needReason; set => AIBrain._needReason = value; }
     private static int _hpAtLastCall { get => AIBrain._hpAtLastCall; set => AIBrain._hpAtLastCall = value; }
-    private static void SetBlockNote(string note, bool toolShort) => AIBrain.SetBlockNote(note, toolShort);
+    private static void SetBlockNote(string note) => AIBrain.SetBlockNote(note);
     private static string StatusText(World server, Entity player) => AIBrain.StatusText(server, player);
     private static string Trim(string s, int n) => string.IsNullOrEmpty(s) || s.Length <= n ? s : s.Substring(0, n) + "…";
     private static string PickerWords(GoalKind k)
@@ -466,7 +466,7 @@ public static class AIGoals
         S.CompletionTimelineSeq = 0; S.BlockedTimelineSeq = 0;
         S.CompletionUnix = 0; S.BlockedUnix = 0;
         S.CompletionFact = GoalCompletionFact.Empty; S.BlockedFact = GoalBlockedFact.Empty;
-        SetBlockNote("", false);   // blocks seen for the previous goal are not this goal's (a stale "도구 부족" added a pick step)
+        SetBlockNote("");   // blocks seen for the previous goal are not this goal's (a stale "도구 부족" added a pick step)
         _sd = false; // a goal replaces a self-defence episode
         AIBrain.ResetIdleEngagement();   // 2026-11-08: a set goal follows the ordinary rules; idle state starts fresh
         Revision++; S.GoalRevision++;
@@ -826,7 +826,7 @@ public static class AIGoals
 
     // 실행층 정비 ① 커밋 3 (design 1장 · 2장): the ① rules found the step blocked ('막힘' 후보) — the step ends not done, through
     // the same path as a chosen completion: the body run stops, the plan is held at the step (AIPlanner
-    // OnGoalEnded) and the upper LLM is told once (goal_stalled: 진행 불가). Only called by AIBrain.CraftScriptApply.
+    // OnGoalEnded) and the upper LLM is told once (goal_stalled: 진행 불가). Called by the step scripts' blocked ends (craft · farm · maintenance · gather).
     public const string BlockedWhy = "실행기 막힘";
     // kind: the ① rules' reason as a value (the result's class); againN / againWords: the same step and shortage blocked again within
     // 30 minutes (BlockRepeat: its count and words)
@@ -856,7 +856,7 @@ public static class AIGoals
         {
             // the K3 side gather beside a held plan: its own run ends as it is; no result, no report — the held step waits for the answer
             bool done = x.Path == StepPath.Finished || x.Path == StepPath.UpperStop;
-            ClearGoal(new GoalEnd(x.EndWhy ?? x.Detail ?? "", done ? "completed" : "blocked", ""));
+            ClearGoal(new GoalEnd(x.EndWhy ?? x.Detail ?? "", done ? "completed" : "blocked", done ? "" : AIStepResult.ClsOf(x.Why)));
             AIBody.Stop(server, player, now, stopReason, true);
             AIPlanner.K3SideEnded(server, player, done, null, x.Detail);
             AIBrain.WakePendingBreach(server, player);

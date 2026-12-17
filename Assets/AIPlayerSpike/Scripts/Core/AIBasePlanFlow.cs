@@ -3,8 +3,9 @@
 // core-tests BASEPLANFLOW. B8a wires it: the game's AIBasePlan.cs (the one game file) registers these kinds on S4's world flow
 // next to base_area, reads, sends, saves; the switch rule (SwitchOn: baseplan.off · baseplan-dig.off · baseplan-ground.off) is here.
 //   the kinds        base_plan · farm_plan on S4's kind-free runner (JudgeFlow, Core/AIBaseAreaFlow.cs), registered by name with
-//                    every value given (S4 C1 검수 L6): claude only, no passing on (429 · 503 login/auth/spawn · 400 unknown member
-//                    are a failed call, tried again at 1 · 5 · 15 · 60 min — 3.5), the queue after base_area (base_area 0 <
+//                    every value given (S4 C1 검수 L6): the world's members on in the members' table order (AIBaseAreaFlow.WorldMembers),
+//                    passing on (429 · 503 login/auth/spawn · 400 unknown member → the next member; the last one's: a failed call,
+//                    tried again — 3.5), the queue after base_area (base_area 0 <
 //                    base_plan 1 < farm_plan 2), the auto gap (base_plan 20 min a base, farm_plan 15 min), the host gap 60 s, the
 //                    reader (AIBasePlanRules.Check / AIFarmPlanRules.Check: Accept · AskAgain · None → the stand-in)
 //   BasePlanBrain    one per world, beside the world's JudgeFlow:
@@ -29,9 +30,9 @@
 //                    and release once when none is; a key's stuck notice once until the host or a gear change. (HEAD 결정 5) a
 //                    key stuck because digging was off (DigOff) is released when it is on again (BasePlanLook.DigOn)
 //     no slot while widening cannot help (사용자 결정 1, 2026-11-15: only 'stop'; the setting file baseplan-noslot.txt is gone)
-//                    — the key stuck, or claude cannot be used now: that item's placing stops (Block words, can_do.place leaves it
-//                    out, one host notice); when it clears (stuck released, claude back) it is placed again
-//     claude down    (B7 검수 꼭 3, HEAD) only a real failed call (429 · timeout · an error: the bridge's 85 % skip is gone, a 429 is a
+//                    — the key stuck, or the judge cannot be used now: that item's placing stops (Block words, can_do.place leaves it
+//                    out, one host notice); when it clears (stuck released, the judge back) it is placed again
+//     judge down     (B7 검수 꼭 3, HEAD) only a real failed call (429 · timeout · an error: the bridge's 85 % skip is gone, a 429 is a
 //                    failed call like any other) makes it down, and only an answer that came (Accept · asked again · the stand-in
 //                    after bad answers) makes it up — the runner giving up is no 'up'. While down with no judgement open the auto
 //                    calls of the base (P1 · P3 · P4) wait DownRetryMs (3판 2.1: 1 min) after the last failure, then try again (the runner's
@@ -125,7 +126,7 @@ public sealed class PlanPlaceHold
 
 // Immutable result of a member-requested farm plan judgement: whether a plan came of it and the plan before and after it as
 // the farm plan's line shows them (null: no plan). Changed: accepted and not the same line values as an existing plan before.
-public sealed class BasePlanFarmAskDone
+public sealed class BasePlanFarmAskDone : IEventPayload
 {
     public bool Accepted { get; }
     public FarmPlanLine Before { get; }
@@ -157,10 +158,11 @@ public static class AIBasePlanFlow
     public const long AutoGapMs = 20 * 60 * 1000L;        // 4.4: an auto base_plan once in 20 min a base
     public const long FarmAutoGapMs = 15 * 60 * 1000L;    // farm_plan's auto (F1 · F2 · F6): 4 an hour at most anyway
     public const long HostGapMs = 60 * 1000L;             // P5 '/ai base 설계 다시' once in 60 s
-    public const int HourJudges = 4;                      // 4.4: base_plan 4, farm_plan 4 an hour a world
+    public const int HourJudges = 50;                     // per-kind hourly limit for base_plan sends and farm_plan starts
+    public static readonly long[] BasePlanRetryMs = { 60 * 1000L, 60 * 1000L, 2 * 60 * 1000L, 5 * 60 * 1000L };
     public const double ZoneOut = 0.2;                    // P4: a zone over 20 % out of the range
     public const int StuckTries = 2;                      // 4.3: tries 2 → stuck
-    // B7 검수 꼭 3: claude down, the runner gave up — the auto calls try again this after the last failure. 3판 2.1 (사용자 결정): 1 min
+    // B7 검수 꼭 3: the judge down, the runner gave up — the auto calls try again this after the last failure. 3판 2.1 (사용자 결정): 1 min
     public const long DownRetryMs = 60 * 1000L;
     public const long FirstRetryMs = 60 * 1000L;          // 3판 2.1: two unreadable turn-1 answers of a first design — asked again after 1 min (not the 20 min auto gap)
     public const long BasePlanBridgeSec = 240, BasePlanRequestSec = 260, BasePlanLostMs = 280 * 1000L;   // 3판 2.1: bridge < mod request < runner (others 150 < 160 < 180)
@@ -171,7 +173,24 @@ public static class AIBasePlanFlow
     // game's one reader is AIBasePlan (On · DigOn · GroundOn).
     public const string OffFile = "baseplan.off", DigOffFile = "baseplan-dig.off", GroundOffFile = "baseplan-ground.off";
     public const string MoveOffFile = "baseplan-move.off";   // ②단계 N5 (5.1): the moves (on unless there). 3판 2.5: baseplan-near.off gone with the near fill
-    public static string OffPath(string aiPlayersDir, string file = OffFile) => System.IO.Path.Combine(aiPlayersDir, file);
+    sealed class PathCache { public readonly string Dir, Path; public PathCache(string d, string p) { Dir = d; Path = p; } }
+    static PathCache _offCache, _digOffCache, _groundOffCache, _moveOffCache;
+    static string CachedOffPath(ref PathCache slot, string aiPlayersDir, string file)
+    {
+        var c = System.Threading.Volatile.Read(ref slot);
+        if (c != null && string.Equals(c.Dir, aiPlayersDir, StringComparison.Ordinal)) return c.Path;
+        string p = System.IO.Path.Combine(aiPlayersDir, file);
+        if (aiPlayersDir != null) System.Threading.Volatile.Write(ref slot, new PathCache(aiPlayersDir, p));
+        return p;
+    }
+    public static string OffPath(string aiPlayersDir, string file = OffFile)
+    {
+        if (file == OffFile) return CachedOffPath(ref _offCache, aiPlayersDir, OffFile);
+        if (file == DigOffFile) return CachedOffPath(ref _digOffCache, aiPlayersDir, DigOffFile);
+        if (file == GroundOffFile) return CachedOffPath(ref _groundOffCache, aiPlayersDir, GroundOffFile);
+        if (file == MoveOffFile) return CachedOffPath(ref _moveOffCache, aiPlayersDir, MoveOffFile);
+        return System.IO.Path.Combine(aiPlayersDir, file);
+    }
     public static bool SwitchOn(string aiPlayersDir, Func<string, bool> exists, string file = OffFile)
     {
         try
@@ -184,14 +203,14 @@ public static class AIBasePlanFlow
 
     public static readonly JudgeKind BasePlan = new JudgeKind
     {
-        Name = "base_plan", LoadTag = "baseplan", Order = 1, Members = new[] { "claude" }, PassOn = false,
+        Name = "base_plan", LoadTag = "baseplan", Order = 1, Members = new[] { "claude", "gpt", "gemini", "grok" }, PassOn = true,
         PromptRev = AIBasePlanMap.PromptRev, AutoGapMs = AutoGapMs, HostGapMs = HostGapMs,
         Radius = AIBaseAreaMap.Radius, WideRadius = AIBaseAreaMap.WideRadius, Read = ReadBasePlan,
-        LostMs = BasePlanLostMs, RetryMs = new[] { 60 * 1000L }, RetryForever = true, HourSends = HourJudges,   // 3판 2.1
+        LostMs = BasePlanLostMs, RetryMs = BasePlanRetryMs, RetryForever = true, HourSends = HourJudges,
     };
     public static readonly JudgeKind FarmPlan = new JudgeKind
     {
-        Name = "farm_plan", LoadTag = "farmplan", Order = 2, Members = new[] { "claude" }, PassOn = false,
+        Name = "farm_plan", LoadTag = "farmplan", Order = 2, Members = new[] { "claude", "gpt", "gemini", "grok" }, PassOn = true,
         PromptRev = AIFarmPlanRules.PromptRev, AutoGapMs = FarmAutoGapMs, HostGapMs = HostGapMs,
         Radius = AIBaseAreaMap.Radius, WideRadius = AIBaseAreaMap.WideRadius, Read = ReadFarmPlan,
     };
@@ -392,6 +411,45 @@ public static class AIBasePlanFlow
     /// <summary>review-b9-fix 확인 A · C: an S-slot key the B9 hook only recorded (NoteSlot) — no try, no judgement, no dig waited for, not stuck.</summary>
     public static bool RecordedOnly(BasePlanSignal s) => s != null && s.Recorded && s.Key.StartsWith("slot:", StringComparison.Ordinal) && !s.Stuck && s.Tries == 0 && s.Wait == "" && !s.Judged;
 
+    // Returns Stands=false signals for slot:* entries not in skipKeys, not waiting on an open dig job,
+    // and now satisfied by a usable non-digging free slot in r.Slots.
+    public static List<SignalNow> ResolvedSlotSignals(BasePlanRecord r, ICollection<string> skipKeys = null)
+    {
+        var list = new List<SignalNow>();
+        if (r == null || r.Signals.Count == 0) return list;
+        HashSet<(int x, int y)> openDig = null;
+        foreach (var s in r.Signals)
+        {
+            if (s == null || !s.Key.StartsWith("slot:", StringComparison.Ordinal)) continue;
+            if (skipKeys != null && skipKeys.Contains(s.Key)) continue;
+            if (!string.IsNullOrEmpty(s.Wait))
+            {
+                var wd = r.Dig(s.Wait);
+                if (wd != null && wd.Open && DigMatchesSignal(r, wd, s.Key)) continue;
+            }
+            if (openDig == null) openDig = OpenDigTiles(r);
+            if (PlanDefers.Stands(r.Slots, s.Key, openDig) == false)
+                list.Add(new SignalNow { Key = s.Key, Stands = false, Worker = true });
+        }
+        return list;
+    }
+
+    internal static bool DigMatchesSignal(BasePlanRecord rec, BasePlanDig dig, string key)
+    {
+        var slot = AIBasePlanRules.SlotSignal(key);
+        return !slot.ok || dig.For == slot.kind || dig.For == "" || DigSuppliesSlot(rec, dig, slot);
+    }
+
+    internal static bool DigSuppliesSlot(BasePlanRecord rec, BasePlanDig dig, (bool ok, string item, int w, int h, string kind) slot)
+    {
+        var tiles = new HashSet<(int x, int y)>(AIBaseWiden.Tiles(dig.Todo));
+        tiles.UnionWith(AIBaseWiden.Tiles(dig.Dug));
+        foreach (var s in rec.Slots)
+            if (s.State == BasePlanSlot.Free && s.ForMove == "" &&
+                s.W >= slot.w && s.H >= slot.h && AIBasePlanSlots.KindOf(s.Item) == slot.kind && AIBasePlanSlots.Digging(s, tiles)) return true;
+        return false;
+    }
+
     public static BasePlanRecord Apply(BasePlanRecord prev, JudgeJob job, BasePlanVerdict v, BasePlanJudgeMap read, long unix, string inputFile, out string digId)
     {
         var r = ApplyDesign(prev, job, v, read, unix, inputFile);
@@ -560,7 +618,7 @@ public static class AIBasePlanFlow
     /// facts (F2). The total is the tiles after the cut. Returns the warnings.
     /// </summary>
     /// <summary>TPC R1 (결함 후보 2): the member who judged a job (the test command's member, else the one asked now) — the record's by.</summary>
-    public static string MemberOf(JudgeJob j) => j?.Kind == null || j.Members == null || j.Members.Count == 0 ? "claude" : j.Members[Math.Min(Math.Max(0, j.Member), j.Members.Count - 1)];
+    public static string MemberOf(JudgeJob j) => j?.Kind == null || j.Members == null || j.Members.Count == 0 ? "" : j.Members[Math.Min(Math.Max(0, j.Member), j.Members.Count - 1)];
 
     public static List<string> ApplyFarm(BasePlanRecord rec, FarmPlanVerdict v, string inputHash, long unix, FarmFit fit = null, IEnumerable<string> seen = null, string by = null)
         => ApplyFarm(rec, v, null, inputHash, unix, fit, seen, by);
@@ -568,7 +626,7 @@ public static class AIBasePlanFlow
     // beds: the beds to cut (Valid's); null — the answer's beds made valid on this fit
     static List<string> ApplyFarm(BasePlanRecord rec, FarmPlanVerdict v, List<FarmBed> beds, string inputHash, long unix, FarmFit fit, IEnumerable<string> seen, string by)
     {
-        var f = new BasePlanFarm { Unix = unix, By = string.IsNullOrEmpty(by) ? "claude" : by, PromptRev = AIFarmPlanRules.PromptRev, InputHash = inputHash ?? "", Why = v.Why ?? "" };
+        var f = new BasePlanFarm { Unix = unix, By = string.IsNullOrEmpty(by) ? "" : by, PromptRev = AIFarmPlanRules.PromptRev, InputHash = inputHash ?? "", Why = v.Why ?? "" };
         var warnings = new List<string>();
         if (beds == null) beds = AIFarmBeds.Valid(v.Beds, v, fit, warnings);
         var res = AIFarmBeds.Check(v, beds, fit, AIFarmBeds.StockOf(fit));
@@ -694,7 +752,7 @@ public static class AIBasePlanFlow
     static string Reason(string why)
     {
         if (why.StartsWith("한 겹 남김", StringComparison.Ordinal)) return "바깥과 맞닿은 한 겹";
-        if (why.StartsWith("도구 부족", StringComparison.Ordinal)) return "곡괭이가 모자람";
+        if (why.StartsWith("도구 부족", StringComparison.Ordinal)) return "캐는 도구가 모자람";
         if (why == "레일 옆") return "레일 옆";
         if (why == "물·용암·구덩이 옆") return "물·용암 옆";
         if (why == "구조물 벽(S)") return "구조물 벽";
@@ -743,29 +801,29 @@ public static class AIBasePlanFlow
         return $"[기지 설계] {head}: 기지 둘레에 캐낼 수 있는 벽이 없어({why}). " + WidenTail(upper, "넓힐 쪽을 알려 주거나 그쪽을 열어 줘. `/ai base 설계 다시`로 다시 해 볼 수 있어");
     }
 
-    public static string StopWords(string item, bool stuck) => stuck ? $"호스트가 풀기 전엔 {item} 놓기 불가" : $"claude 판단 기다림 — {item} 놓기 멈춤";
-    public static string DownText(string item) => $"[기지 설계] claude 판단을 기다리는 중이라 {item} 놓기를 멈췄어. 판단이 돌아오면 다시 놓을게";
+    // member: the shown name of the base_plan job's member now ("멤버" with no job)
+    public static string StopWords(string item, bool stuck, string member) => stuck ? $"호스트가 풀기 전엔 {item} 놓기 불가" : $"기지 설계 판단({member}) 기다림 — {item} 놓기 멈춤";
+    public static string DownText(string item, string member) => $"[기지 설계] {member} 판단을 기다리는 중이라 {item} 놓기를 멈췄어. 판단이 돌아오면 다시 놓을게";
 
     // 3판 2.4-6 (사용자 결정 "호출 실패나 한도 초과 등등의 이유는 바로 알 수 있잖아? 바로 알리게 해"): the member's words for a failed
-    // base_plan call by its why (the runner's Why: "시간 지남", "브리지 연결 안 됨", "http 503 spawn: …", "http 429 limit retry_after=…", …)
+    // base_plan call by the runner's code, the reply's HTTP status, error code and retry_after_s, and the member asked then
     public const string UnreadableText = "기지 설계 답을 읽지 못해 다시 요청할게요.";
     public const string AreaNeverText = "기지 범위가 정해지지 않아 기지 설계를 할 수 없어요. '/ai base 설계 다시'로 다시 시도할 수 있어요.";
-    public static (string code, string text) FailReason(string why)
+    public const string TimeoutText = "기지 설계 응답이 늦어 다시 요청할게요.", BridgeText = "기지 설계 브리지 오류로 다시 요청할게요.";
+    public static (string code, string text) FailReason(JudgeDo d)
     {
-        string w = why ?? "";
-        bool Has(string k) => w.IndexOf(k, StringComparison.Ordinal) >= 0;
-        if (Has(" spawn")) return ("spawn", "claude 실행 파일을 찾지 못해 기지 설계를 못 하고 있어요.");
-        if (Has(" login")) return ("login", "claude 로그인이 필요해서 기지 설계를 못 하고 있어요.");
-        if (Has(" auth")) return ("auth", "claude가 구독 인증이 아니라 기지 설계를 못 하고 있어요.");
-        if (Has(" limit"))
-        {
-            var m = System.Text.RegularExpressions.Regex.Match(w, @"retry_after=(\d+)");
-            string min = m.Success ? $"(약 {Math.Max(1, int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) / 60).ToString(CultureInfo.InvariantCulture)}분)" : "";
-            return ("limit", $"claude 사용 한도에 걸려 기지 설계가 늦어져요{min}.");
-        }
-        if (Has(" interrupted")) return ("interrupted", "기지 설계 호출이 끊겨 다시 요청할게요.");
-        if (Has("시간 지남") || Has(" timeout") || Has("브리지 연결 안 됨") || Has("no reply")) return ("timeout", "기지 설계 응답이 늦어 다시 요청할게요.");
-        return ("bridge", "기지 설계 브리지 오류로 다시 요청할게요.");
+        if (d?.Code == "nomember") return ("nomember", "이 월드에 켜진 판단 멤버가 없어 기지 설계를 기다리고 있어요.");
+        var r = d?.Reply;
+        string member = d?.MemberName ?? "멤버";
+        if (r == null || r.TimedOut || r.Http == 0) return ("timeout", TimeoutText);
+        string e = r.Error ?? "";
+        if (r.Http == 503 && e == "spawn") return ("spawn", $"{member} 실행 파일을 찾지 못해 기지 설계를 못 하고 있어요.");
+        if (r.Http == 200 && e == "spawn") return ("spawn", $"{member} 호출이 실패해 기지 설계를 못 하고 있어요.");
+        if (e == "login") return ("login", $"{member} 로그인이 필요해서 기지 설계를 못 하고 있어요.");
+        if (e == "auth") return ("auth", $"{member}가 구독 인증이 아니라 기지 설계를 못 하고 있어요.");
+        if (e == "limit") return ("limit", $"{member} 사용 한도에 걸려 기지 설계가 늦어져요{(r.RetryAfterS > 0 ? $"(약 {Math.Max(1, r.RetryAfterS / 60).ToString(CultureInfo.InvariantCulture)}분)" : "")}.");
+        if (e == "timeout") return ("timeout", TimeoutText);
+        return ("bridge", BridgeText);
     }
 }
 
@@ -779,7 +837,7 @@ public sealed class BasePlanBrain
     public readonly JudgeFlow Flow;
     public Action<string> Log;
     // review-b9-fix 확인 A (HEAD): the S-slot's P3 is B13 — off (the game leaves it off before B13): an S-slot key the B9 hook recorded
-    // starts no judgement, the claude-down retry (DownRetry) included. B13: on when the S-slot count (Signals) is wired
+    // starts no judgement, the judge-down retry (DownRetry) included. B13: on when the S-slot count (Signals) is wired
     public bool SlotP3;
     public readonly List<BasePlanNotice> Notices = new List<BasePlanNotice>();   // the host chat lines to say (the game drains it)
     readonly List<(string kind, long at)> _starts = new List<(string kind, long at)>();
@@ -787,7 +845,7 @@ public sealed class BasePlanBrain
     readonly HashSet<(string id, int x, int y)> _firstFarmHost = new HashSet<(string id, int x, int y)>();   // host requests waiting for another base judgement
     readonly HashSet<string> _downSaid = new HashSet<string>(StringComparer.Ordinal), _capSaid = new HashSet<string>(StringComparer.Ordinal);
     readonly HashSet<string> _moved = new HashSet<string>(StringComparer.Ordinal);   // P2: the next P1 of the base takes the host gap once
-    // 꼭 3: base id → when its base_plan call was last seen failed (-1: not known yet); there while claude is down for it — only an
+    // 꼭 3: base id → when its base_plan call was last seen failed (-1: not known yet); there while the judge is down for it — only an
     // answer that came takes it out (never the runner giving up)
     readonly Dictionary<string, long> _downAt = new Dictionary<string, long>(StringComparer.Ordinal);
     readonly HashSet<string> _downWaitSaid = new HashSet<string>(StringComparer.Ordinal);
@@ -850,7 +908,7 @@ public sealed class BasePlanBrain
         if (j == null) return;
         if (j.Fails > 0)
         {
-            if (!_downAt.ContainsKey(baseId)) Say($"claude down for {baseId}: base_plan #{j.Id} call failed ({j.Fails})");
+            if (!_downAt.ContainsKey(baseId)) Say($"judge down for {baseId}: base_plan #{j.Id} call failed ({j.Fails})");
             if (now >= 0 || !_downAt.ContainsKey(baseId)) _downAt[baseId] = now;
         }
         else if (j.Asked > 0) Up(baseId, $"base_plan #{j.Id} answered");
@@ -860,37 +918,40 @@ public sealed class BasePlanBrain
         if (!_downAt.Remove(baseId)) return;
         _downSaid.RemoveWhere(k => k.StartsWith(baseId + "|", StringComparison.Ordinal));
         _downWaitSaid.Remove(baseId);
-        Say($"claude back for {baseId} ({why})");
+        Say($"judge back for {baseId} ({why})");
     }
 
-    // host: P5 (the host asked) — not held by claude being down
+    // host: manual host command — bypasses judge-down cooldown and hourly cap
     JudgeTrig? Start(JudgeKind k, string baseId, int x, int y, JudgeWhy why, long now, string what, string member = null, bool host = false)
     {
+        bool bypassCap = host || why == JudgeWhy.Test;
         if (why != JudgeWhy.Test)
         {
             // quiet while the runner's auto gap holds (the look comes every second: no log line a look)
             if (JudgeFlow.Auto(why) && Flow.NextAllowed(k, baseId, why, now) > now && Job(k, baseId) == null) return JudgeTrig.Limited;
-            // 꼭 3: claude down and the runner gave up — the base's own calls try again DownRetryMs after the last failure (one line)
+            // 꼭 3: the judge down and the runner gave up — the base's own calls try again DownRetryMs after the last failure (one line)
             if (!host && k == AIBasePlanFlow.BasePlan && Job(k, baseId) == null && _downAt.TryGetValue(baseId, out long at))
             {
                 if (at < 0) _downAt[baseId] = at = now;
                 if (now - at < AIBasePlanFlow.DownRetryMs)
                 {
-                    if (_downWaitSaid.Add(baseId)) Say($"{what}: claude down — base_plan {baseId} tried again in {(at + AIBasePlanFlow.DownRetryMs - now) / 60_000} min");
+                    if (_downWaitSaid.Add(baseId)) Say($"{what}: judge down — base_plan {baseId} tried again in {(at + AIBasePlanFlow.DownRetryMs - now) / 60_000} min");
                     return JudgeTrig.Limited;
                 }
             }
-            // 3판 2.1: base_plan's 4 an hour are its sends (retries, the ask again and turn 2 included); farm_plan's its judgements
-            int used = k == AIBasePlanFlow.BasePlan ? Flow.SendsInHour(k.Name, now) : StartsInHour(k.Name, now);
-            if (used >= AIBasePlanFlow.HourJudges)
+            if (!bypassCap)
             {
-                if (_capSaid.Add(k.Name)) Say($"{what}: {k.Name} {AIBasePlanFlow.HourJudges} {(k == AIBasePlanFlow.BasePlan ? "sends" : "judgements")} this hour — not now");
-                return JudgeTrig.Limited;
+                int used = k == AIBasePlanFlow.BasePlan ? Flow.SendsInHour(k.Name, now) : StartsInHour(k.Name, now);
+                if (used >= AIBasePlanFlow.HourJudges)
+                {
+                    if (_capSaid.Add(k.Name)) Say($"{what}: {k.Name} {AIBasePlanFlow.HourJudges} {(k == AIBasePlanFlow.BasePlan ? "sends" : "judgements")} this hour — not now");
+                    return JudgeTrig.Limited;
+                }
+                _capSaid.Remove(k.Name);
             }
-            _capSaid.Remove(k.Name);
         }
         bool had = Job(k, baseId) != null;
-        var tr = Flow.Trigger(k, baseId, x, y, why, now, 0, member);
+        var tr = Flow.Trigger(k, baseId, x, y, why, now, 0, member, bypassCap: bypassCap);
         if (!had && (tr == JudgeTrig.Queued || tr == JudgeTrig.Later || tr == JudgeTrig.Restarted) && why != JudgeWhy.Test) _starts.Add((k.Name, now));
         if (!had && tr != JudgeTrig.Limited && tr != JudgeTrig.Refused) _downWaitSaid.Remove(baseId);
         Say($"{what}: {k.Name} {baseId} ({x},{y}) {why} → {tr}");
@@ -998,7 +1059,7 @@ public sealed class BasePlanBrain
     }
 
     /// <summary>
-    /// 재검수 꼭 3 (HEAD): claude down, DownRetryMs (3판 2.1: 1 min) after the last failure, no judgement of the base open, a key in Stopped —
+    /// 재검수 꼭 3 (HEAD): the judge down, DownRetryMs (3판 2.1: 1 min) after the last failure, no judgement of the base open, a key in Stopped —
     /// the brain itself starts P3 of that key (its item is out of can_do.place, so no S-slot count would come to try again). Not a
     /// stuck key (stuck: no auto call). No 20 min auto gap (as S-slot); in the 4 an hour. An answer that comes → up, the next placing
     /// asks SlotFor again.
@@ -1012,7 +1073,7 @@ public sealed class BasePlanBrain
         // review-b9-fix 확인 A (HEAD): before B13 (SlotP3 off) an S-slot key is recorded only — no P3 for it, not even this retry
         foreach (var k in Stopped(rec, l)) { var s = rec.Signal(k); if (s != null && !s.Stuck && (SlotP3 || !k.StartsWith("slot:", StringComparison.Ordinal))) { key = k; break; } }
         if (key == null) return null;
-        var tr = Start(AIBasePlanFlow.BasePlan, l.BaseId, l.X, l.Y, JudgeWhy.HostAgain, now, $"P3 {key} (claude down {(now - at) / 60_000} min after the last failure: tried again)");
+        var tr = Start(AIBasePlanFlow.BasePlan, l.BaseId, l.X, l.Y, JudgeWhy.HostAgain, now, $"P3 {key} (judge down {(now - at) / 60_000} min after the last failure: tried again)");
         if (tr == JudgeTrig.Queued || tr == JudgeTrig.Later || tr == JudgeTrig.Restarted) { SetSignal(l.BaseId, key); var rs = rec.Signal(key); if (rs != null) rs.Recorded = false; }   // review-b9-fix2 좋음 6: P3 has it now
         return tr;
     }
@@ -1074,12 +1135,11 @@ public sealed class BasePlanBrain
         return Start(AIBasePlanFlow.BasePlan, l.BaseId, l.X, l.Y, test ? JudgeWhy.Test : JudgeWhy.HostAgain, now, test ? "P5 test" : "P5 host", member, host: true);
     }
 
-    /// <summary>A farm_plan trigger (B10's F1 · F2 · F5 · F6 call it): auto First / Changed, host HostAgain.</summary>
-    public JudgeTrig? Farm(BasePlanLook l, JudgeWhy why, long now, string what)
+    /// <summary>A farm_plan trigger (F1 · F2 · F5 · F6): auto First / Changed, host HostAgain.</summary>
+    public JudgeTrig? Farm(BasePlanLook l, JudgeWhy why, long now, string what, bool host = false)
     {
         if (l == null || !l.On) return null;
-        var tr = Start(AIBasePlanFlow.FarmPlan, l.BaseId, l.X, l.Y, why, now, what);
-        // 확인 2 · review-b10-fix 좋음 5: the host's ask opens the held seeds only when its judgement started (not when the 4 an hour refused it)
+        var tr = Start(AIBasePlanFlow.FarmPlan, l.BaseId, l.X, l.Y, why, now, what, host: host);
         if (why == JudgeWhy.HostAgain && (tr == JudgeTrig.Queued || tr == JudgeTrig.Later || tr == JudgeTrig.Restarted) && _farmFail.Remove(l.BaseId ?? "base"))
             Say("farm plan: the host asks again — the failed judgement's seeds are open again");
         return tr;
@@ -1140,7 +1200,12 @@ public sealed class BasePlanBrain
         var key = SignalNow.FirstFarmKey;
         if (Pending(AIBasePlanFlow.BasePlan, l.BaseId))
         {
-            if (host && SignalOf(l.BaseId) != key) _firstFarmHost.Add(point);
+            if (host)
+            {
+                if (SignalOf(l.BaseId) != key) _firstFarmHost.Add(point);
+                else if (Job(AIBasePlanFlow.BasePlan, l.BaseId)?.State != JudgeState.Sent)
+                    Flow.Trigger(AIBasePlanFlow.BasePlan, l.BaseId, l.X, l.Y, JudgeWhy.HostAgain, now, bypassCap: true);
+            }
             return host ? JudgeTrig.Merged : (JudgeTrig?)null;
         }
         var s = rec.Signal(key);
@@ -1324,20 +1389,9 @@ public sealed class BasePlanBrain
     }
 
     static bool DigMatchesSignal(BasePlanRecord rec, BasePlanDig dig, string key)
-    {
-        var slot = AIBasePlanRules.SlotSignal(key);
-        return !slot.ok || dig.For == slot.kind || dig.For == "" || DigSuppliesSlot(rec, dig, slot);
-    }
-
+        => AIBasePlanFlow.DigMatchesSignal(rec, dig, key);
     static bool DigSuppliesSlot(BasePlanRecord rec, BasePlanDig dig, (bool ok, string item, int w, int h, string kind) slot)
-    {
-        var tiles = new HashSet<(int x, int y)>(AIBaseWiden.Tiles(dig.Todo));
-        tiles.UnionWith(AIBaseWiden.Tiles(dig.Dug));
-        foreach (var s in rec.Slots)
-            if (s.State == BasePlanSlot.Free && s.ForMove == "" &&
-                s.W >= slot.w && s.H >= slot.h && AIBasePlanSlots.KindOf(s.Item) == slot.kind && AIBasePlanSlots.Digging(s, tiles)) return true;
-        return false;
-    }
+        => AIBasePlanFlow.DigSuppliesSlot(rec, dig, slot);
 
     // review-b8a 확인 2 (HEAD): digOff — the try is of a widening that could not dig (the answer judged with NoDig, or digging off
     // now); stuck by it is a dig_off stuck, released when digging is on again (HEAD 결정 5)
@@ -1364,8 +1418,8 @@ public sealed class BasePlanBrain
     /// A result the runner handed out for base_plan · farm_plan (JudgeDo: Accept or a stand-in). Stale (its generation went up):
     /// nothing. Accept base_plan → the record put in the set (Apply: the range's Rev and source of the map it was read on, 꼭 1) and
     /// its signal's try bookkeeping; a final stand-in (two bad answers) of a widen judgement → one try; a stand-in while the call is
-    /// tried again → nothing (the previous design is used; claude counts as down, Hold). An answer that came (Accept, the stand-in
-    /// after bad answers) → claude up (꼭 3). l: not read for the range (the read's map carries it). Returns the record changed (to
+    /// tried again → nothing (the previous design is used; the judge counts as down, Hold). An answer that came (Accept, the stand-in
+    /// after bad answers) → the judge up (꼭 3). l: not read for the range (the read's map carries it). Returns the record changed (to
     /// save), or null.
     /// </summary>
     public BasePlanRecord Done(AIBasePlanSet set, JudgeDo d, BasePlanLook l, long unix, string inputFile = "")
@@ -1450,7 +1504,7 @@ public sealed class BasePlanBrain
         if (d.Act == JudgeAct.StandIn)
         {
             // 3판 2.4-6 (N4 · 사용자 결정): a failed call or two unreadable answers — said by a member at once (one reason once till an answer)
-            (string code, string text) reason = d.Final && d.Verdict != null ? ("unreadable", AIBasePlanFlow.UnreadableText) : AIBasePlanFlow.FailReason(d.Why);
+            (string code, string text) reason = d.Final && d.Verdict != null ? ("unreadable", AIBasePlanFlow.UnreadableText) : AIBasePlanFlow.FailReason(d);
             if (_failSaid.Add(baseId + "|" + reason.code)) Notice("judgefail:" + reason.code, reason.text);
             else Say($"judgement failed again ({reason.code}) — said before, not again");
             if (d.Final && d.Verdict != null && (prev == null || !prev.AtPoint(d.Job.X, d.Job.Y))) { _firstAgain[baseId] = -1; Say($"first design of {baseId}: asked again in {AIBasePlanFlow.FirstRetryMs / 1000} s"); }
@@ -1511,30 +1565,38 @@ public sealed class BasePlanBrain
     }
 
     /// <summary>
-    /// 꼭 3: claude cannot be used now for the base — its last base_plan call failed (429 · timeout · an error) and no answer has come
+    /// 꼭 3: the judge cannot be used now for the base — its last base_plan call failed (429 · timeout · an error) and no answer has come
     /// since; the runner giving up does not end it (only an answer that came does).
     /// </summary>
-    public bool ClaudeDown(string baseId)
+    public bool JudgeDown(string baseId)
     {
         baseId = baseId ?? "base";
         Watch(baseId, -1);
         return _downAt.ContainsKey(baseId);
     }
 
+    // the shown name of the member the base's base_plan job asks now ("멤버" with no job)
+    string JudgeMemberName(string baseId)
+    {
+        var j = Job(AIBasePlanFlow.BasePlan, baseId ?? "base");
+        return j != null ? j.MemberName(AIBasePlanFlow.MemberOf(j)) : "멤버";
+    }
+
     /// <summary>
     /// 사용자 결정 1 (only 'stop'): placing item whose slot key found no slot. Stop when the key is stuck ("호스트가 풀기 전엔 …") or
-    /// claude cannot be used now ("claude 판단 기다림 — …", one host notice a key a down spell: said again only after claude was back);
+    /// the judge cannot be used now ("기지 설계 판단(멤버) 기다림 — …", one host notice a key a down spell: said again only after the judge was back);
     /// else go on waiting for the widening. 꼭 5: a record of another base point (or none) stops nothing.
     /// </summary>
     public PlanPlaceHold Hold(BasePlanRecord rec, BasePlanLook l, string key, string item)
     {
         if (!Here(rec, l)) return PlanPlaceHold.Go;
         var s = rec.Signal(key);
-        if (s != null && s.Stuck) return new PlanPlaceHold { Stop = true, Why = AIBasePlanFlow.StopWords(item, true) };
-        if (ClaudeDown(l.BaseId))
+        string member = JudgeMemberName(l.BaseId);
+        if (s != null && s.Stuck) return new PlanPlaceHold { Stop = true, Why = AIBasePlanFlow.StopWords(item, true, member) };
+        if (JudgeDown(l.BaseId))
         {
-            if (_downSaid.Add(l.BaseId + "|" + key)) Notice(key, AIBasePlanFlow.DownText(item));
-            return new PlanPlaceHold { Stop = true, Why = AIBasePlanFlow.StopWords(item, false) };
+            if (_downSaid.Add(l.BaseId + "|" + key)) Notice(key, AIBasePlanFlow.DownText(item, member));
+            return new PlanPlaceHold { Stop = true, Why = AIBasePlanFlow.StopWords(item, false, member) };
         }
         return PlanPlaceHold.Go;
     }
@@ -1544,14 +1606,14 @@ public sealed class BasePlanBrain
     {
         var list = new List<string>();
         if (!Here(rec, l)) return list;
-        bool down = ClaudeDown(l.BaseId);
+        bool down = JudgeDown(l.BaseId);
         foreach (var s in rec.Signals) if (s.Key.StartsWith("slot:", StringComparison.Ordinal) && (s.Stuck || down)) list.Add(s.Key);
         return list;
     }
 
     /// <summary>
     /// review-b9 꼭 1 (HEAD, H6): S-slot recorded only before B13 (no P3). stands — no free slot of the key's size in the design now: the
-    /// key in the record's signals (n 1, unix), so Stopped leaves its items out of can_do.place while claude is down (or it is stuck);
+    /// key in the record's signals (n 1, unix), so Stopped leaves its items out of can_do.place while the judge is down (or it is stuck);
     /// a slot of that size again: a recorded-only key (no try, not stuck, no judgement waited for) dropped. Of the record of the base
     /// point now only (꼭 5). Returns true when the record changed (the game saves it).
     /// </summary>
@@ -1572,14 +1634,33 @@ public sealed class BasePlanBrain
         return true;
     }
 
-    /// <summary>
-    /// review-b9 꼭 4 (HEAD, 4.1 · L25): the first design is really on its way — a base_plan judgement of the base queued, read or sent,
-    /// and claude not down for it. A failed job resting before its next try (claude down) is not waited for: base items go as before.
-    /// </summary>
-    public bool FirstComing(string baseId) => Pending(AIBasePlanFlow.BasePlan, baseId) && !ClaudeDown(baseId);
+    /// <summary>Returns the current base_plan request status when no slot is available.</summary>
+    public PlanNoSlotState NoSlotStatus(string baseId, long now, out int waitMin)
+    {
+        waitMin = 0;
+        baseId = baseId ?? "base";
+        if (Flow.InFlight != null && Flow.InFlight.Kind == AIBasePlanFlow.BasePlan.Name && Flow.InFlight.BaseId == baseId)
+            return PlanNoSlotState.Requested;
+        var j = Job(AIBasePlanFlow.BasePlan, baseId);
+        if (j != null && (j.BypassCap || j.Why == JudgeWhy.Test))
+            return PlanNoSlotState.Requested;
+        long w = Math.Max(Math.Max(0, Flow.SendAllowed(AIBasePlanFlow.BasePlan, now) - now), Flow.HourWaitMs(now));
+        if (w > 0)
+        {
+            waitMin = (int)Math.Max(1, (w + 59_999) / 60_000);
+            return PlanNoSlotState.Capped;
+        }
+        return j != null ? PlanNoSlotState.Requested : PlanNoSlotState.NotRequested;
+    }
 
     /// <summary>
-    /// 3판 2.4-1 (N3): the first design is on its way — no design of this base point, the switch on, claude not down, and a base_plan of
+    /// review-b9 꼭 4 (HEAD, 4.1 · L25): the first design is really on its way — a base_plan judgement of the base queued, read or sent,
+    /// and the judge not down for it. A failed job resting before its next try (the judge down) is not waited for: base items go as before.
+    /// </summary>
+    public bool FirstComing(string baseId) => Pending(AIBasePlanFlow.BasePlan, baseId) && !JudgeDown(baseId);
+
+    /// <summary>
+    /// 3판 2.4-1 (N3): the first design is on its way — no design of this base point, the switch on, the judge not down, and a base_plan of
     /// the base queued, read, sent or before its turn 1 is taken; or, the range not ready yet, its base_area judgement queued or going
     /// (areaLoading: S4 still reading its file); or the range ready and P1 due at the next look. Not after a failure (two unreadable
     /// answers: asked again in a minute) — the base items are deferred then.
@@ -1587,7 +1668,7 @@ public sealed class BasePlanBrain
     bool AreaJob(string baseId) { foreach (var j in Flow.Jobs) if (j.Kind.Name == "base_area" && j.BaseId == baseId) return true; return false; }
     public bool FirstComing(BasePlanRecord rec, BasePlanLook l, bool areaLoading = false)
     {
-        if (l == null || !l.On || Here(rec, l) || ClaudeDown(l.BaseId)) return false;
+        if (l == null || !l.On || Here(rec, l) || JudgeDown(l.BaseId)) return false;
         if (_failSaid.Contains(l.BaseId + "|area")) return false;   // the range never ready: nothing is coming
         if (Pending(AIBasePlanFlow.BasePlan, l.BaseId)) return true;
         if (_firstAgain.ContainsKey(l.BaseId)) return false;

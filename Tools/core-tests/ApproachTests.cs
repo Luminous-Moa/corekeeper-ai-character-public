@@ -13,7 +13,7 @@ public static class ApproachTests
 
     public static void Run()
     {
-        PassBy(); PreStrike(); Ends(); History(); StepRules(); RetreatRows(); LowHp(); Inbox(); Wiring();
+        PassBy(); PreStrike(); Ends(); History(); StepRules(); RetreatRows(); LowHp(); LowHunger(); Inbox(); Wiring();
     }
 
     static PassByIn Slime(float gap = 5f, float remain = 20f) => new PassByIn
@@ -368,14 +368,57 @@ public class RetreatBuild
         Program.Check(h.Step(1.5f, 30, 100, 0, false, false) == LowHpStep.Tell, "APR low_hp N5: the fight's end handled without fight_end (not watched / short) → told at once");
     }
 
+    static void LowHunger()
+    {
+        var t = new AILowHungerTell();
+        Program.Check(t.Step(0f, 25, 0, false, false) == LowHpStep.Tell && !t.Armed, "APR low_hunger: hunger <= 25 with no edible food, out of a fight -> tell once");
+        Program.Check(new AILowHungerTell().Step(0f, 0, 0, false, false) == LowHpStep.Tell, "APR low_hunger: hunger 0 while alive -> tell");
+        Program.Check(new AILowHungerTell().Step(0f, 26, 0, false, false) == LowHpStep.None, "APR low_hunger: hunger 26 -> none");
+        Program.Check(t.Step(1f, 25, 0, false, false) == LowHpStep.None && t.Step(2f, 10, 0, false, false) == LowHpStep.None, "APR low_hunger: does not re-fire while staying <= 25");
+        Program.Check(t.Step(3f, 35, 0, false, false) == LowHpStep.None && !t.Armed && !t.ReArmed
+            && t.Step(4f, 36, 0, false, false) == LowHpStep.None && t.Armed && t.ReArmed
+            && t.Step(5f, 25, 0, false, false) == LowHpStep.Tell,
+            "APR low_hunger: re-arms only above 35 and tells again when dropping to <= 25");
+        Program.Check(new AILowHungerTell().Step(0f, 15, 1, false, false) == LowHpStep.None, "APR low_hunger: edible food in bag -> none");
+        Program.Check(new AILowHungerTell().Step(0f, -1, 0, false, false) == LowHpStep.None, "APR low_hunger: unknown hunger (< 0) -> none");
+        Program.Check(new AILowHungerTell().Step(0f, 15, 0, false, true) == LowHpStep.None, "APR low_hunger: down -> none");
+        var u = new AILowHungerTell();
+        Program.Check(u.Step(0f, 20, 0, false, false, false) == LowHpStep.Wait && u.Armed && u.Step(1f, 20, 0, false, false, true) == LowHpStep.Tell,
+            "APR low_hunger: not watched -> waits without disarming; tells when watched");
+        var m = new AILowHungerTell();
+        Program.Check(m.Step(0f, 20, 0, true, false) == LowHpStep.Wait && m.LeftToFight && m.Step(1f, 20, 0, true, false) == LowHpStep.Wait && !m.LeftToFight,
+            "APR low_hunger: in combat -> leaves to fight_end once");
+        Program.Check(m.Step(2f, 20, 0, false, false) == LowHpStep.Wait && m.Step(7.9f, 20, 0, false, false) == LowHpStep.Wait && m.Step(8.1f, 20, 0, false, false) == LowHpStep.Tell,
+            "APR low_hunger: waits 6 s after combat off then tells");
+        var g = new AILowHungerTell();
+        g.Step(0f, 20, 0, true, false); g.Step(1f, 20, 0, false, false);
+        g.FightEnded(true, true);
+        Program.Check(!g.Armed && g.Step(8f, 20, 0, false, false) == LowHpStep.None, "APR low_hunger: reported fight_end disarms low_hunger");
+        var h = new AILowHungerTell();
+        h.Step(0f, 20, 0, true, false); h.Step(1f, 20, 0, false, false);
+        h.FightEnded(false, true);
+        Program.Check(h.Step(1.5f, 20, 0, false, false) == LowHpStep.Tell, "APR low_hunger: unreported fight_end releases wait immediately");
+        var s = new AILowHungerTell();
+        Program.Check(s.Step(0f, 20, 0, false, false, true, true) == LowHpStep.Wait && s.Armed
+            && s.Step(1f, 20, 0, false, false, true, false) == LowHpStep.Tell && !s.Armed,
+            "APR low_hunger: seekingFood holds without disarming and tells once goal changes");
+        var c = new AILowHungerTell();
+        c.CoverByOther(false);
+        Program.Check(c.Armed, "APR low_hunger: CoverByOther(false) keeps Armed");
+        c.CoverByOther(true);
+        Program.Check(!c.Armed && !c.FightOwed && c.Step(1f, 20, 0, false, false) == LowHpStep.None, "APR low_hunger: CoverByOther(true) disarms to prevent duplicate report");
+    }
+
     static void Inbox()
     {
-        Program.Check(PlanInbox.Priority("host_said") == 4 && PlanInbox.Priority("fight_end") == 3 && PlanInbox.Priority("low_hp") == 3 && PlanInbox.Priority("goal_done") == 2 && PlanInbox.Priority("periodic") == 1,
-            "APR inbox: host 4 > fight_end · low_hp 3 > the goal events 2 > periodic 1");
+        Program.Check(PlanInbox.Priority("host_said") == 4 && PlanInbox.Priority("fight_end") == 3 && PlanInbox.Priority("low_hp") == 3 && PlanInbox.Priority("low_hunger") == 3 && PlanInbox.Priority("goal_done") == 2 && PlanInbox.Priority("periodic") == 1,
+            "APR inbox: host 4 > fight_end · low_hp · low_hunger 3 > the goal events 2 > periodic 1");
         var ib = new PlanInbox(); ib.Put(new PlanTrigger("fight_end")); ib.Put(new PlanTrigger("goal_done"));
         Program.Check(ib.Pending.Kind == "fight_end", "APR inbox S7: a waiting fight_end is not replaced by goal_done");
         ib = new PlanInbox(); ib.Put(new PlanTrigger("low_hp")); ib.Put(new PlanTrigger("goal_done"));
         Program.Check(ib.Pending.Kind == "low_hp", "APR inbox: … nor low_hp");
+        ib = new PlanInbox(); ib.Put(new PlanTrigger("low_hunger")); ib.Put(new PlanTrigger("goal_done"));
+        Program.Check(ib.Pending.Kind == "low_hunger", "APR inbox: … nor low_hunger");
         ib.Put(new PlanTrigger("host_said"));
         Program.Check(ib.Pending.Kind == "host_said", "APR inbox: the host speaking replaces it");
     }
@@ -405,6 +448,20 @@ public class RetreatBuild
             && Src("AIPlanner.LowHp.cs").Contains("r.World != world) _lowHp[id] = r = new LowHpRun { World = world };"),
             "APR wiring I-4 · S-4: a world change invalidates previous approach checks and starts fresh approach and low-health states");
         Program.Check(Src("AIPlanner.LowHp.cs").Contains("LowHpFoods.Count(AICombatArms.Foods(") && !Src("AIPlanner.LowHp.cs").Contains("IsMedicine(x.Id)"), "APR wiring I-3: low_hp counts the bag with the Medicine judgement R3 uses");
+        string lowHpSrc = Src("AIPlanner.LowHp.cs");
+        Program.Check(pl.Contains("TickLowHunger(server, player, now);")
+            && pl.Contains("LowHungerFightEnded(server, player, Watching && AIFightLog.ShouldReport(f, downTold));")
+            && lowHpSrc.Contains("r.World != world) _lowHunger[id] = r = new LowHungerRun { World = world };")
+            && lowHpSrc.Contains("AICombatArms.GameConds(server, player, f.id, f.variation, out _)")
+            && lowHpSrc.Contains("StepFeedRule.Effects(conds, out _, out _, out _, out bool hurts)")
+            && lowHpSrc.Contains("if (!hurts) foods++;")
+            && lowHpSrc.Contains("static bool IsFoodSeekingGoal(World server)")
+            && lowHpSrc.Contains("g.kind == GoalKind.Home || g.kind == GoalKind.Cook")
+            && lowHpSrc.Contains("AIFood.HungerAdd(server, g.item, 0) > 0 || AICook.IsCookedFood(server, g.item, 0)")
+            && lowHpSrc.Contains("(HasWaitingRequest && S.Delivery.Trigger == \"low_hp\") || _pendingTrigger == \"low_hp\"")
+            && !lowHpSrc.Contains("_reqTrigger == \"low_hp\"")
+            && lowHpSrc.Contains("t.CoverByOther(true);"),
+            "APR wiring: low_hunger ticks and fight-end hooks are wired in AIPlanner.cs; AIPlanner.LowHp.cs filters edible food via StepFeedRule.Effects (!hurts), checks IsFoodSeekingGoal, and avoids low_hp duplication without reading stale _reqTrigger");
         Program.Check(rules.Contains("if (run.Bans.Banned(f.E, now))") && rules.Contains("if (ban) run.Bans.Ban(kv.Key, now, A.PreStrikeBanSeconds, A.MemoryCap);") && rules.Contains("AIEdge.TargetsMate(server, f.E, player) != MateTarget.None"),
             "APR wiring I-1 · S-5: a let-go pre-strike enemy is banned; an enemy after a mate is the guard rule's, not pre-struck");
         string cand = Src("AIBrain.Candidates.Combat.cs"), acts = Src("AIActions.cs"), kc = Src("AICombat.cs");

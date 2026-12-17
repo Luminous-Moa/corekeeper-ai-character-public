@@ -1,6 +1,8 @@
 // WM-F — the places a member ran away from in a fight, as Fled records of its failure memory (Core/AIWayMemory.Fled.cs) and the
 // move rules' gate over them; the many fights' foes apart (Core/AIFightFoes.cs).
+using System;
 using System.Collections.Generic;
+using Unity.Mathematics;
 
 public static class FightSpotTests
 {
@@ -11,6 +13,7 @@ public static class FightSpotTests
     public static void Run()
     {
         Spots(); Gate(); Foes(); Events(); Named(); Gather();
+        UnwinnableFlee(); DigAndRoutes(); BlindFledZones();
     }
 
     // GWM-F (이동 재구축 3b, 사용자 결정 U2): the gather script leaves out a way through a place fled as the move rules do — the first
@@ -144,5 +147,169 @@ public static class FightSpotTests
         bool noCrossing = !fledSrc.Contains("bool Crossing(");
         Program.Check(namedClean && codeAsk && code.StartsWith("미룸") && named == "" && destIn.StartsWith("미룸") && destAfter == "" && explAfter == "문 닫힘" && noCrossing,
             $"WM-F AskFled: namedClean={namedClean}, codeAsk={codeAsk}, code='{code}', dest=('{destIn}'/'{destAfter}'), expl='{explAfter}', noCrossing={noCrossing}");
+    }
+
+    static void UnwinnableFlee()
+    {
+        var P = new CombatScriptParams();
+        Program.Check(AICombatDecide.IsUnwinnableFlee(1, false, P)
+            && !AICombatDecide.IsUnwinnableFlee(2, false, P)
+            && !AICombatDecide.IsUnwinnableFlee(0, false, P)
+            && !AICombatDecide.IsUnwinnableFlee(int.MaxValue, false, P)
+            && AICombatDecide.IsUnwinnableFlee(5, true, P)
+            && AICombatDecide.IsUnwinnableFlee(int.MaxValue, true, P),
+            "WM-F IsUnwinnableFlee: MaxHpHitsICanTake <= 1 or noDamage returns true; 0 / 2 / int.MaxValue without noDamage return false");
+
+        var ep = new CombatEpisode();
+        ep.Take(2, 11, 10f, 0f, 0f);
+        ep.BeginFlight(11f, 12f, -34f, CombatFleeCause.Unwinnable, "CavelingBrute");
+        ep.Fled = true;
+        ep.Note(15f, 2f, -20f);
+        ep.EndFlight(CombatFlightEnd.Escaped);
+        ep.Release("gemini", CombatReleaseWhy.Escaped, out var rel);
+        Program.Check(rel.Fled && rel.FlightKind == CombatFleeCause.Unwinnable && rel.FlightFoe == "CavelingBrute"
+            && rel.FlightX == 12f && rel.FlightY == -34f,
+            "WM-F Unwinnable episode: CombatEpisode propagates FlightKind=Unwinnable and FlightFoe to CombatReleased");
+
+        var m = new AIWayMemory();
+        m.NoteFled(rel, F);
+        Program.Check(m.FledSpots.Count == 1
+            && Math.Abs(m.FledSpots[0].Ev.Fled.DeferUntil - (rel.At + F.DeferSeconds)) < 1e-3f
+            && !m.HasSay
+            && AIWayMemory.OutWhy(m.FledSpots[0], rel.At + 10f, true).StartsWith("미룸"),
+            "WM-F Unwinnable 1st flight: deferred 120s immediately even with gate open, without polluting Way._say");
+
+        string renderedNamed = AIReportEvents.RenderEvent(EventRecord.CombatUnwinnableFled("CavelingBrute", 12, -34), 0, 0);
+        string renderedAnon = AIReportEvents.RenderEvent(EventRecord.CombatUnwinnableFled("", 12, -34), 0, 0);
+        Program.Check(renderedNamed == "(12,-34) 근처에서 감당 못 할 강적(CavelingBrute)을 만나 물러남(120초 회피)"
+            && renderedAnon == "(12,-34) 근처에서 감당 못 할 강적을 만나 물러남(120초 회피)",
+            $"WM-F CombatUnwinnableFled render: named='{renderedNamed}', anon='{renderedAnon}'");
+
+        string scriptsDir = System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
+        string brainCb = System.IO.File.ReadAllText(System.IO.Path.Combine(scriptsDir, "AIBrain.CombatScript.cs"));
+        string rulesCb = System.IO.File.ReadAllText(System.IO.Path.Combine(scriptsDir, "AICombatRules.cs"));
+        int unwBlock = brainCb.IndexOf("ev.FlightKind == CombatFleeCause.Unwinnable", StringComparison.Ordinal);
+        int unwEnd = unwBlock > 0 ? brainCb.IndexOf("AICombatEvents.RaiseReleased", unwBlock, StringComparison.Ordinal) : -1;
+        string unwSlice = unwBlock > 0 && unwEnd > unwBlock ? brainCb.Substring(unwBlock, unwEnd - unwBlock) : "";
+        Program.Check(unwSlice.Contains("float deferSec = FightSpotParams.Default.DeferSeconds;")
+            && !unwSlice.Contains("BossReportDue")
+            && unwSlice.Contains("added = AIPlanner.AddEventRecord(EventRecord.CombatUnwinnableFled(")
+            && unwSlice.Contains("if (added > 0)")
+            && unwSlice.IndexOf("if (added > 0)", StringComparison.Ordinal) < unwSlice.IndexOf("run.UnwinnableReportAt[foeKey] = ev.At;", StringComparison.Ordinal)
+            && brainCb.Contains("CombatScriptManyPromoteUnwinnable(")
+            && brainCb.Contains("if (!flee) { fleeUnwinnable = false; fleeFoeName = \"\"; }")
+            && rulesCb.Contains("AICombatDecide.IsUnwinnableFlee(ef.MaxHpHitsICanTake, !noMelee && f.Dealt.NoDamage, P)"),
+            "WM-F unwinnable wiring: 120s DeferSeconds throttle (not BossReportDue), AddEventRecord > 0 guard before timestamp update, multi-foe & noMelee Unwinnable preservation");
+    }
+
+    static void DigAndRoutes()
+    {
+        var P = new MoveRunParams();
+        // 1) AIMoveRun.SpotOut: explore dig excluded, opposite safe dig chosen; Dest dig & FollowHost never excluded; M-돌아가기전먹기 works for dig; null route falls back to straight segment
+        var m = new AIWayMemory();
+        m.NoteFlight(10f, 0f, CombatFleeCause.Unwinnable, 10f, F);
+        var digBad = new MoveRunRow { Kind = "dig", Key = "dig:12,0", ExKey = "dig:12,0", X = 12, Y = 0, Blind = true, DigOut = true, Progress = true, EstSeconds = 2f };
+        var digSafe = new MoveRunRow { Kind = "dig", Key = "dig:-12,0", ExKey = "dig:-12,0", X = -12, Y = 0, Blind = true, DigOut = true, Progress = true, EstSeconds = 5f };
+        var wait = new MoveRunRow { Kind = "wait", Key = "wait", ExKey = "wait" };
+        var fExplore = new MoveRunFacts { Step = GoalKind.Explore, Now = 20f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 100, Way = m };
+        var pickDig = new MoveRunState(41).Decide(new List<MoveRow> { digBad, digSafe, wait }, fExplore, P);
+        Program.Check(pickDig.Index == 1 && pickDig.Why.Contains("싸운 자리 근처라 뺀 선택지 1개"),
+            $"WM-F explore dig SpotOut: bad dig excluded, opposite dig chosen (idx={pickDig.Index}, rule={pickDig.Rule}, why={pickDig.Why})");
+
+        var destDig = new MoveRunRow { Kind = "dig", Key = "dig:12,0", ExKey = "dig:12,0", X = 12, Y = 0, Dest = true, Progress = true, Way = AIWayRules.FromKnown(12, default, 0f, 0, 0f, 20f) };
+        var fDest = new MoveRunFacts { Step = GoalKind.Goto, HasDest = true, DestX = 12, DestY = 0, Now = 20f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 100, Way = m };
+        var pickDest = new MoveRunState(42).Decide(new List<MoveRow> { destDig, wait }, fDest, P);
+        Program.Check(pickDest.Index == 0 && !pickDest.Why.Contains("싸운 자리 근처라 뺀"),
+            $"WM-F dest dig not excluded by SpotOut: idx={pickDest.Index}, rule={pickDest.Rule}");
+
+        var followRow = new MoveRunRow { Kind = "follow", Key = "follow:host", ExKey = "follow:host", X = 12, Y = 0, FollowHost = true, Progress = true };
+        var fFollow = new MoveRunFacts { Step = GoalKind.Follow, HostKnown = true, HostKey = "follow:host", HostVisible = true, HostX = 12, HostY = 0, Now = 20f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 100, Way = m };
+        var pickFollow = new MoveRunState(43).Decide(new List<MoveRow> { followRow, wait }, fFollow, P);
+        Program.Check(pickFollow.Index == 0, $"WM-F FollowHost not excluded by SpotOut: idx={pickFollow.Index}, rule={pickFollow.Rule}");
+
+        // M-돌아가기전먹기 triggers for exploration dig crossing an open-gate fled spot under GateHp (no fit food so gate opens at 70%)
+        var mEat = new AIWayMemory();
+        mEat.NoteFlight(10f, 0f, CombatFleeCause.Health, 10f, F);
+        var digBack = new MoveRunRow { Kind = "dig", Key = "dig:12,0", ExKey = "dig:12,0", X = 12, Y = 0, Blind = true, DigOut = true, Progress = true };
+        var bigFood = new MoveRunRow { Kind = "eat", Key = "eat:ration", ExKey = "eat:ration", Heal = true, HealHp = 60 };
+        var fReturn = new MoveRunFacts { Step = GoalKind.Explore, Now = 20f, X = 0f, Y = 0f, Hp = 70, MaxHp = 100, Hunger = 80, SeenCells = 100, Way = mEat };
+        var pickEat = new MoveRunState(44).Decide(new List<MoveRow> { digBack, bigFood, wait }, fReturn, P);
+        Program.Check(pickEat.Rule == "M-돌아가기전먹기" && pickEat.Index == 1,
+            $"WM-F M-돌아가기전먹기 applies to exploration dig: rule={pickEat.Rule}, idx={pickEat.Index}");
+
+        // 2) Polyline Route crossing vs detouring, inside-zone escape vs delving, and multi-spot occlusion prevention
+        var mr = new AIWayMemory();
+        mr.NoteFlight(10f, 10f, CombatFleeCause.Unwinnable, 10f, F);
+        var bendIn = new List<int2> { new int2(0, 0), new int2(10, 10), new int2(0, 20) };
+        var straightMiss = mr.AskFled(WayChooser.Code, false, 0f, 0f, 0f, 20f, true, 20f, F, out _, null);
+        var polyHit = mr.AskFled(WayChooser.Code, false, 0f, 0f, 0f, 20f, true, 20f, F, out _, bendIn);
+        Program.Check(!straightMiss.Skip && polyHit.Skip,
+            "WM-F polyline route: L-shaped route bending into fled spot is blocked even when straight chord misses");
+
+        var md = new AIWayMemory();
+        md.NoteFlight(10f, 0f, CombatFleeCause.Unwinnable, 10f, F);
+        var detourOut = new List<int2> { new int2(0, 0), new int2(0, 12), new int2(20, 12), new int2(20, 0) };
+        var straightHit = md.AskFled(WayChooser.Code, false, 0f, 0f, 20f, 0f, true, 20f, F, out _, null);
+        var polySafe = md.AskFled(WayChooser.Code, false, 0f, 0f, 20f, 0f, true, 20f, F, out _, detourOut);
+        Program.Check(straightHit.Skip && !polySafe.Skip,
+            "WM-F polyline route: L-shaped route detouring around fled spot is allowed even when straight chord crosses");
+
+        // Standing inside fled spot (0,0) at (6,0): outward escape allowed, inward delve blocked
+        var mi = new AIWayMemory();
+        mi.NoteFlight(0f, 0f, CombatFleeCause.Unwinnable, 10f, F);
+        var escapeRoute = new List<int2> { new int2(6, 0), new int2(8, 0), new int2(12, 0) };
+        var delveRoute = new List<int2> { new int2(6, 0), new int2(2, 0), new int2(12, 0) };
+        var escV = mi.AskFled(WayChooser.Code, false, 6f, 0f, 12f, 0f, true, 20f, F, out _, escapeRoute);
+        var delveV = mi.AskFled(WayChooser.Code, false, 6f, 0f, 12f, 0f, true, 20f, F, out _, delveRoute);
+        Program.Check(!escV.Skip && delveV.Skip,
+            "WM-F inside fled spot: outward escape polyline allowed, inward-delving polyline blocked");
+
+        // Multi-spot occlusion: open-gate spot A in front + deferred Unwinnable spot B behind -> Skip on B, A.GateWasOpen stays false
+        var mm = new AIWayMemory();
+        var spotA = mm.NoteFlight(10f, 0f, CombatFleeCause.Health, 10f, F);
+        var spotB = mm.NoteFlight(20f, 0f, CombatFleeCause.Unwinnable, 12f, F);
+        var vBoth = mm.AskFled(WayChooser.Code, false, 0f, 0f, 30f, 0f, true, 20f, F, out string whyBoth, null);
+        Program.Check(vBoth.Skip && vBoth.Rec == spotB && whyBoth.StartsWith("미룸") && !spotA.Ev.Fled.GateWasOpen,
+            $"WM-F multi-spot occlusion: open-gate A cannot hide deferred B (skip={vBoth.Skip}, recIsB={vBoth.Rec == spotB}, gateA={spotA.Ev.Fled.GateWasOpen})");
+    }
+
+    static void BlindFledZones()
+    {
+        var m = new AIWayMemory();
+        m.NoteFlight(0f, 0f, CombatFleeCause.Unwinnable, 10f, F);
+        m.NoteFlight(40f, 0f, CombatFleeCause.Health, 10f, F);
+        m.LastGate = true;
+
+        // Character outside both zones at (-20, 0): only deferred Unwinnable (0,0) is active; open-gate (40,0) is inactive
+        var zOutside = m.ActiveFledZones(20f, -20f, 0f, false, F);
+        // Character standing inside (0,0) pocket at (3, 0): (0,0) is omitted so escape frontier ends are NOT blocked by BlindAvoid
+        var zInside = m.ActiveFledZones(20f, 3f, 0f, false, F);
+        Program.Check(zOutside.Count == 1 && zOutside[0].x == 0f && zOutside[0].y == 0f && zOutside[0].r == F.Tiles && zInside.Count == 0,
+            $"WM-F ActiveFledZones: outside={zOutside.Count}, inside={zInside.Count} (pocket escape preserved)");
+
+        // Euclidean circle vs Chebyshev square: (8,0) inside, (6,6) dist=8.485 > 8 outside
+        Program.Check(MoveBlindRules.FledCovered(8, 0, zOutside)
+            && !MoveBlindRules.FledCovered(6, 6, zOutside)
+            && MoveBlindRules.FledCovered(5, 5, zOutside),
+            "WM-F MoveBlindRules.FledCovered: Euclidean circle boundary (8,0) inside, (6,6) outside, (5,5) inside");
+
+        var ends = new List<(int x, int y, int novelty, int cost)>
+        {
+            (0, 0, 50, 2),    // inside fled zone -> skipped
+            (6, 6, 40, 3),    // outside Euclidean circle -> kept
+            (-25, 0, 30, 3),  // outside fled zone -> kept
+        };
+        var bp = new MoveRunParams { DigBlindMaxWalls = 8, DigBlindMaxWalkTiles = 30 };
+        var q = MoveBlindRules.BuildQueue(ends, -20, 0, bp, null, false, 0f, 0f, -1f, 0, zOutside);
+        var picked = new List<int>();
+        for (int idx = q.Next(); idx >= 0; idx = q.Next()) picked.Add(idx);
+        var rc = new MoveBlindRules.BlindRejectCounts();
+        rc.Add(MoveBlindRules.BlindRejectKind.FledZone);
+        rc.Add(MoveBlindRules.BlindRejectKind.FledZone);
+        string note = MoveBlindRules.NoOfferNote(2, true, in rc);
+        Program.Check(!picked.Contains(0) && picked.Contains(1) && picked.Contains(2)
+            && rc.FledZone == 2 && rc.ReportedTotal == 2
+            && note == "안 본 땅으로 파 나갈 길 없음(살핀 2곳: 도주 구역 차단 2곳)",
+            $"WM-F BlindAvoid fledZones: picked=[{string.Join(",", picked)}], note='{note}'");
     }
 }

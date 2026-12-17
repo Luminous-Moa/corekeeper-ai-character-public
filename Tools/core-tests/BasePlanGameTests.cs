@@ -13,7 +13,7 @@ using System.Text.RegularExpressions;
 
 public static class BasePlanGameTests
 {
-    public static void Run() { Switch(); OneReader(); OffSame(); KindSplit(); DriveText(); Queue(); Moved(); ReadLook(); AreaOff(); OffMidway(); OffFrozen(); AreaBack(); Files(); Notices(); No85(); DigOff(); Input14(); GearWired(); LedgerOut(); FarmWired(); StationSizeWired(); NearMoveWired(); PlaceUseWired(); TidyWired(); }
+    public static void Run() { Switch(); OneReader(); OffSame(); KindSplit(); DriveText(); Queue(); Moved(); ReadLook(); AreaOff(); OffMidway(); OffFrozen(); AreaBack(); Files(); Notices(); BasePlanFlowTests.OnlyClaude(No85); DigOff(); Input14(); GearWired(); DemandOrder(); LedgerOut(); FarmWired(); StationSizeWired(); NearMoveWired(); PlaceUseWired(); TidyWired(); }
 
     // B10 (4.2 · 5.2): the farm_plan's read in the frame of its JudgeAct.Read (facts + fit → MapOf), the triggers in the 10 s block,
     // F5 behind the switch, the report "" with baseplan.off or no plan, the base_plan's farm lines from the record
@@ -49,7 +49,7 @@ public static class BasePlanGameTests
         string sg = Body(s, "static List<string> SeedGround(ObjectID seed, FarmGroundTable table)"), gt = Body(s, "static FarmGroundTable GroundTable(World server, Entity player)");
         string now = Body(s, "static Dictionary<ObjectID, (int bag, int chest)> SeedsNow(World server, FarmGroundTable table, out Dictionary<string, (int chest, int bag, int host)> blocks)");
         string host = Body(s, "public static void FarmHostCommand(World server, Entity player, string[] parts)"), seenNow = Body(s, "static FarmSeen FarmSeenNow(World server)");
-        int noSeed = host.IndexOf("if (FarmSeenNow(server).Seeds.Count == 0) {", StringComparison.Ordinal), farmCall = host.IndexOf("_brain.Farm(l, JudgeWhy.HostAgain, now, \"F5 host\");", StringComparison.Ordinal);
+        int noSeed = host.IndexOf("if (FarmSeenNow(server).Seeds.Count == 0) {", StringComparison.Ordinal), farmCall = host.IndexOf("_brain.Farm(l, JudgeWhy.HostAgain, now, \"F5 host\", host: true);", StringComparison.Ordinal);
         Program.Check(fr.Contains("if (!c.Loaded) { fit.Known = false; fit.ZoneKnown = false; continue; }") && fr.Contains("NoDig = noDig.Contains(c.TopTileset ?? \"\")")
                       && facts.Contains("if (_seedUnread.Contains(s)) fit.SeedUnknown.Add(s.ToString());") && facts.Contains("if (AIFarmPlanFacts.Settle(fit))")
                       && sg.Contains("if (bad1 || bad2) { _seedUnread.Add(seed);") && gt.Contains("if (bad) t.Failed = true;")
@@ -113,32 +113,53 @@ public static class BasePlanGameTests
             "BASEPLANGAME input 14 (review-b8b 확인 3 · review-b9 좋음 14): AIObjects marks its catalogue whole only when building it did not throw and the database bank was there once (a new world: not built)");
     }
 
+    // the facility demand's order by the item's kind in the game data (AIBasePlanRules.DemandRank): chest > button station >
+    // automatic process station > cooking pot > repair station; the judge's sort takes it first
+    static void DemandOrder()
+    {
+        Program.Check(AIBasePlanRules.DemandRank(true, false, false, false) == 0 && AIBasePlanRules.DemandRank(false, true, false, false) == 4
+                      && AIBasePlanRules.DemandRank(false, false, true, false) == 3 && AIBasePlanRules.DemandRank(false, false, false, true) == 2
+                      && AIBasePlanRules.DemandRank(false, false, false, false) == 1,
+            "BASEPLANGAME demand: chest 0, repair station 4, cooking pot 3, process station 2, any other (a button station) 1");
+        int workbench = AIBasePlanRules.DemandRank(false, false, false, false), furnace = AIBasePlanRules.DemandRank(false, false, false, true);
+        int copperBench = AIBasePlanRules.DemandRank(false, false, false, false), pot = AIBasePlanRules.DemandRank(false, false, true, false);
+        Program.Check(workbench < furnace && copperBench < pot,
+            "BASEPLANGAME demand: WoodenWorkBench (button) before Furnace (process), CopperWorkbench (button) before CookingPot (pot)");
+        int pi = BasePlanSources.Judge.IndexOf("int Priority(ObjectID id)", StringComparison.Ordinal);
+        string pr = pi < 0 ? "" : BasePlanSources.Judge.Substring(pi, BasePlanSources.Judge.IndexOf(';', pi) - pi);
+        Program.Check(pr.Contains("AIBasePlanRules.DemandRank(AIBase.IsChestItem(server, id), id == AIFirstRepair.Station, AICook.IsPotItem(server, id), AISmelt.IsProcessStation(server, id))")
+                      && !pr.Contains("\"WoodenWorkBench\"") && !pr.Contains("\"Furnace\"")
+                      && BasePlanSources.Judge.Contains("int n = Priority(p.item).CompareTo(Priority(q.item));"),
+            "BASEPLANGAME demand: the judge's demand sort keys on DemandRank of the game data kinds, no item names");
+    }
+
     // B8b gear (impl-b7 'B8' 목록): every 10 s in the look, the members' best pickaxe to brain.Gear (a better one releases the stuck keys)
     static void GearWired()
     {
         string s = BasePlanSources.Judge, frame = Body(BasePlanSources.World, "public static void Frame(World server, JudgeFlow flow)"), best = Body(s, "static int BestPick(World server)");
-        string owned = Body(s, "static int OwnedPick(World server, Entity player)"), item = Body(s, "static bool ItemMining(World server, ContainedObjectsBuffer item, out int bonus)");
+        string owned = Body(s, "static int OwnedPick(World server, Entity player)");
         // B10: the same 10 s block also gives the farm plan's triggers (FarmLook) — after Gear, before the change is taken
         int look = frame.IndexOf("_brain.Look(rec, l, NowMs);", StringComparison.Ordinal), gear = frame.IndexOf("_gearAt = now + GearSec;\n                    _brain.Gear(rec, l, BestPick(server));", StringComparison.Ordinal);
         if (gear < 0) gear = frame.IndexOf("_gearAt = now + GearSec;\r\n                    _brain.Gear(rec, l, BestPick(server));", StringComparison.Ordinal);
         int taken = frame.IndexOf("bool changed = _brain.TakeChanged();", StringComparison.Ordinal);
         Program.Check(look > 0 && gear > look && taken > gear && BasePlanSources.World.Contains("GearSec = 10f"),
             "BASEPLANGAME gear (B8b): the look gives brain.Gear the best pickaxe every 10 s before the record's change is taken (a release is saved)");
-        // review-b8b 확인 2 (HEAD): what the members in the world carry now — every working mining item (not the hand only), 20 + the
+        // review-b8b 확인 2 (HEAD): what the members in the world carry now — every working mining item (not the hand only), Bare + the
         // item's own MiningIncrease (no food or ring buff: not the player's summed conditions), no high-water of the world
         Program.Check(best.Contains("if (!AIPlayerSpikeMod.IsJoined(m)) continue;") && best.Contains("best = Math.Max(best, OwnedPick(server, p));") && !BasePlanSources.AllCode.Contains("_bestPick") && !BasePlanSources.AllCode.Contains("EstimateMiningDamage")
                       && owned.Contains("em.GetBuffer<ContainedObjectsBuffer>(player, true)") && owned.Contains("AIHandCapabilities.Mines(info.objectType.ToString(), item.objectID.ToString())")
-                      && owned.Contains("PlayerController.ItemIsBroken(item.objectData)") && owned.Contains("best = Math.Max(best, 20 + bonus);") && owned.Contains("int best = 20;")
-                      && item.Contains("GivesConditionsWhenEquippedBuffer") && item.Contains("ConditionID.MiningIncrease") && !owned.Contains("EquippedObjectCD")
+                      && owned.Contains("PlayerController.ItemIsBroken(item.objectData)") && owned.Contains("int best = AIMiningData.Bare;")
+                      && owned.Contains("AIMiningData.ItemMiningData(server, item.objectID, item.variation, out int bonus, out _, out _) && bonus > 0")
+                      && owned.Contains("best = Math.Max(best, AIHandCapabilities.Gross(AIMiningData.Bare, bonus));") && !owned.Contains("EquippedObjectCD")
                       && Body(s, "static void FactsRead(BasePlanInput input, AreaInput a, JudgeJob job, World server, Entity player)").Contains("int pick = BestPick(server);"),
-            "BASEPLANGAME gear (review-b8b 확인 2): the dig facts' and the gear look's pickaxe is the best working mining item the members in the world carry (its own MiningIncrease + 20, no high-water, a member who left not counted)");
+            "BASEPLANGAME gear (review-b8b 확인 2): the dig facts' and the gear look's pickaxe is the best working mining item the members in the world carry (its own MiningIncrease + Bare, no high-water, a member who left not counted)");
         // review-b9 확인 7 (HEAD): + the member's lasting MiningIncrease — the summed conditions less the timed ones (food, potions) and
         // less the hand's own item (counted per item above): skill, talents and worn gear count
         string lasting = Body(s, "static int LastingMining(World server, Entity player)");
         Program.Check(owned.Contains("int lasting = LastingMining(server, player);") && owned.Contains("return best + lasting;") && !owned.Contains("return best;")
                       && lasting.Contains("EntityUtility.GetConditionValue(ConditionID.MiningIncrease, player, server)") && lasting.Contains("em.GetBuffer<ConditionsBuffer>(player, true)")
                       && lasting.Contains("cb[i].condition.conditionData.conditionID == ConditionID.MiningIncrease") && lasting.Contains("em.GetComponentData<EquippedObjectCD>(player).containedObject")
-                      && lasting.Contains("ItemMining(server, held, out int hb)") && lasting.Contains("return Math.Max(0, sum - timed - hand);") && lasting.Contains("return 0; }"),
+                      && lasting.Contains("AIMiningData.ItemMiningData(server, held.objectID, held.variation, out int hb, out _, out _) && hb > 0") && lasting.Contains("return Math.Max(0, sum - timed - hand);") && lasting.Contains("return 0; }"),
             "BASEPLANGAME gear (review-b9 확인 7): each member's value adds its lasting MiningIncrease (skill · talents · worn gear: the summed conditions less the timed ConditionsBuffer ones and the hand's own item), a failed read 0 (the lower side)");
     }
 
@@ -323,7 +344,7 @@ public static class BasePlanGameTests
     static void OneReader()
     {
         string s = BasePlanSources.World;
-        bool reader = s.Contains("static string SwitchDir => Path.Combine(Application.persistentDataPath, \"AIPlayers\");")
+        bool reader = s.Contains("static string SwitchDir") && s.Contains("_switchDir = Path.Combine(root, \"AIPlayers\");")
                       && s.Contains("public static bool On { get { try { return AIBasePlanFlow.SwitchOn(SwitchDir, AIFileFlags.Exists); } catch { return false; } } }")
                       && s.Contains("public static bool DigOn { get { try { return AIBasePlanFlow.SwitchOn(SwitchDir, AIFileFlags.Exists, AIBasePlanFlow.DigOffFile); } catch { return false; } } }")
                       && s.Contains("public static bool GroundOn { get { try { return AIBasePlanFlow.SwitchOn(SwitchDir, AIFileFlags.Exists, AIBasePlanFlow.GroundOffFile); } catch { return false; } } }")
@@ -663,7 +684,7 @@ public static class BasePlanGameTests
             "BASEPLANGAME test commands: /ai baseplan is a test command (testcmds.on), taken with or without the switch (HEAD 결정 6, as S4)");
     }
 
-    // 13: no 85 % skip — a 429 'limit' is a failed call like any other
+    // 13: no 85 % skip — a 429 'limit' is a failed call like any other (one member on: no next member to pass on to)
     static void No85()
     {
         string s = BasePlanSources.AllCode;
@@ -673,9 +694,9 @@ public static class BasePlanGameTests
         var send = BasePlanFlowTests.ReadSend(w);
         if (send != null) w.F.Replied(send, BasePlanFlowTests.Err(429, "limit"), w.Now);
         var sd = w.Tick();
-        Program.Check(send != null && w.Logged("next=CallFailed") && sd.Act == JudgeAct.StandIn && !sd.Final && w.F.Jobs[0].State == JudgeState.Resting && w.F.Jobs[0].NotBefore - w.Now == 60_000 && w.B.ClaudeDown("base")
-                      && !AIBasePlanFlow.DownText("Workbench").Contains("한도"),
-            "BASEPLANGAME 85 %: a 429 limit → a failed call (no passing on) → tried again in 1 min, claude down; the notice says no '한도'");
+        Program.Check(send != null && w.Logged("next=CallFailed") && sd.Act == JudgeAct.StandIn && !sd.Final && w.F.Jobs[0].State == JudgeState.Resting && w.F.Jobs[0].NotBefore - w.Now == 60_000 && w.B.JudgeDown("base")
+                      && !AIBasePlanFlow.DownText("Workbench", "멤버").Contains("한도"),
+            "BASEPLANGAME 85 %: a 429 limit with no member left → a failed call → tried again in 1 min, the judge down; the notice says no '한도'");
     }
 
     // HEAD 결정 5: baseplan-dig.off — the judge told it cannot dig, its digs not taken; no slot left → stuck → placing stops

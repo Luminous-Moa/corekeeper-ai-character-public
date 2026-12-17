@@ -108,6 +108,7 @@ public static partial class AIMaintenance
             snap.ShowFull = showFull;
             if (!showFull) return snap;
             var place = PlaceKindBySlot(world, player);
+            var chain = AICraft.ChainInputFor(world, player, f.OTiles, f.InvAll);
             foreach (var g in worn)
             {
                 var c = new GearCaseFact
@@ -119,7 +120,7 @@ public static partial class AIMaintenance
                     Max = g.Max,
                     Armor = g.Role == GearRole.Armor,
                 };
-                try { FillCaseFact(world, player, g, c, f.LiveRepairStation, f.LiveRepairTile, f.InvAll); }
+                try { FillCaseFact(world, player, g, c, f.LiveRepairStation, f.LiveRepairTile, f.InvAll, chain); }
                 catch (Exception e) { AIPlayerSpikeMod.LogError("maintenance: options read failed for " + c.ItemId, e); }
                 snap.Cases.Add(c);
             }
@@ -178,7 +179,18 @@ public static partial class AIMaintenance
         return string.Join(" ", parts);
     }
 
-    private static void FillCaseFact(World world, Entity player, GearItem g, GearCaseFact c, Entity station, int2 stTile, Dictionary<ObjectID, int> invAll)
+    // The repair words of one broken piece in a bag slot, as me.gear says them (the station known, the scrap counted); "" when not read.
+    internal static string RepairWords(World server, Entity player, int slot)
+    {
+        var inv = AIBody.InventoryCounts(server, player);
+        var rs = GatherRepairStation(server, player, inv, out Entity liveSt, out int2 stTile);
+        if (!AIInventory.Read(server, player, slot, out var item) || item.objectID == ObjectID.None) return "";
+        int max = AIGearState.MaxDurability(item);
+        int cost = RepairCostOf(server, player, item, slot, max, liveSt, stTile, out _);
+        return AIRepairFacts.Words(AIRepairFacts.PickCost(cost, AIGearWords.Repair(item.objectID.ToString())), AIReportGear.ToRepairCtx(rs));
+    }
+
+    private static void FillCaseFact(World world, Entity player, GearItem g, GearCaseFact c, Entity station, int2 stTile, Dictionary<ObjectID, int> invAll, ChainInput chain)
     {
         if (!AIInventory.Read(world, player, g.Slot, out var item) || item.objectID == ObjectID.None) return;
         int rc = RepairCostOf(world, player, item, g.Slot, g.Max, station, stTile, out bool byGame);
@@ -201,7 +213,7 @@ public static partial class AIMaintenance
                 try { shared = Math.Max(0, AIShare.Usable(m.id.ToString()).MineChestNow); } catch { }
                 c.NewCost.Add(new BuildMatFact { ItemId = m.id.ToString(), Need = m.need, Bag = m.have, Shared = shared });
             }
-            if (AICraft.KnownRecipe(world, player, item.objectID, out string at, recordWhy: false)) c.NewAt = at;
+            if (AICraft.KnownRecipe(world, player, item.objectID, out string at, recordWhy: false, input: chain)) c.NewAt = at;
         }
     }
 

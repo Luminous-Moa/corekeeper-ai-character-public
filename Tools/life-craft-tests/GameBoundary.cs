@@ -98,8 +98,10 @@ public static class AIExperience {
     public static void ChestOk(string postedRun, string mode, string item, int2 tile) { }
     public static void FacilityOk(AIGoal goal, string mode, string item, string where) => Confirmations.Add(item + "|" + where);
     public static void Ate(World server, Entity player, ObjectID id, int variation, int n = 1) { } }
-public static class AIEdge { public static int2 StandTile(World server, float3 pos) => AIBody.TileOf(pos); }
-public static class AIObjects { public static HashSet<int2> BlockedInView(World server, Entity player, out string note) { note = null; return new HashSet<int2>(); } }
+public static class AIEdge { public static int2 StandTile(World server, float3 pos) => AIBody.TileOf(pos); public static bool IsProtectedRoot(int2 t) => false; }
+public static class RootSkill { public static Func<int2, bool> TestRoots; public static bool IsRoot(AITileReader tr, int2 t) => TestRoots != null && TestRoots(t); }
+public static class AIFarm { public struct Crop { } public static Dictionary<int2, Crop> CropsInView(World server, float3 me) => new Dictionary<int2, Crop>(); }
+public static class AIObjects { public static HashSet<int2> TestBlocked; public static HashSet<int2> BlockedInView(World server, Entity player, out string note) { note = null; return TestBlocked != null ? new HashSet<int2>(TestBlocked) : new HashSet<int2>(); } }
 public static class AIDoorFacts { public static Dictionary<int2, (Entity e, ObjectID id, int variation)> InWindowLastByTile(World server, int2 center, int radius) => new Dictionary<int2, (Entity e, ObjectID id, int variation)>(); }
 public static partial class AITeammates { internal static string PlayerName(EntityManager em, Entity e) => "fixture"; }
 public struct AutoPickUpItemCD { public float pickupDistance; }

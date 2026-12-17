@@ -405,18 +405,29 @@ internal static class Program
     {
         AIVision.Hidden.Clear(); AITileReader.Roots.Clear(); AIEdge.Edge.Clear(); AIEdge.Refuse.Clear(); RootPull.Sources.Clear();
         var rt=new AIGatherRuntime(); var world=new World();
-        // F1 scene 1: a group outside the base whose roots go on diagonally past the base's corner — (3,3) is outside the corner
-        // (not an edge tile by the 4-neighbour rule), (2,2) is inside. The old MayJoin (IsEdgeTile only) took (2,2) in too.
+        // Scene 1: outside and interior roots join; base perimeter root is excluded and reported.
         var diag=new[]{Root(5,5),Root(4,4)};
-        foreach(var p in new[]{new int2(5,5),new int2(4,4),new int2(3,3),new int2(2,2),new int2(1,1)}) AITileReader.Roots[p]=3;
-        AIEdge.Refuse[new int2(2,2)]="기지 안 칸"; AIEdge.Refuse[new int2(1,1)]="기지 안 칸";
-        var w1=Roots(diag); w1.Left=t=>false; w1.Join=t=>rt.MayJoin(world,Player,t); foreach(var k in new[]{"root:3,3","root:2,2","root:1,1"}) w1.Alive.Add(k);
-        var s1=Start(w1,diag); var o1=new AIObservation(); o1.rootTiles.Add((new int2(3,3),3)); o1.rootTiles.Add((new int2(2,2),3)); o1.rootTiles.Add((new int2(1,1),3));
+        foreach(var p in new[]{new int2(5,5),new int2(4,4),new int2(3,3),new int2(2,2),new int2(2,3)}) AITileReader.Roots[p]=3;
+        AIEdge.Edge.Add(new int2(2,3));
+        var w1=Roots(diag); w1.Left=t=>false; w1.Join=t=>rt.MayJoin(world,Player,t); foreach(var k in new[]{"root:3,3","root:2,2","root:2,3"}) w1.Alive.Add(k);
+        var s1=Start(w1,diag); var o1=new AIObservation(); o1.rootTiles.Add((new int2(3,3),3)); o1.rootTiles.Add((new int2(2,2),3)); o1.rootTiles.Add((new int2(2,3),3));
         s1.ObserveDiscoveries(o1); RunFine(s1);
         var rep1=string.Join(" | ",s1.ExecutionObservations);
-        Check(s1.Status==SkillStatus.Done && w1.Trace.Contains("act:root:3,3") && !w1.Trace.Contains("act:root:2,2") && !w1.Trace.Contains("act:root:1,1") && rep1.Contains("새로 보이는 뿌리 2,2"),
-            "검수 F1: past the corner the outside root (3,3) is taken in, the inside ones (2,2), (1,1) are not (reported as before): "+Acts(w1));
+        Check(s1.Status==SkillStatus.Done && w1.Trace.Contains("act:root:3,3") && w1.Trace.Contains("act:root:2,2") && !w1.Trace.Contains("act:root:2,3") && rep1.Contains("새로 보이는 뿌리 2,3"),
+            "root protect: outside (3,3) and interior (2,2) roots join while perimeter root (2,3) is excluded and reported: "+Acts(w1));
         Check(RootPull.Sources.Contains("group#3+join"),"검수 F5: a taken-in root's cut is named group#N+join ("+string.Join(" ",RootPull.Sources)+")");
+        // Scene 1b: initial bundle AddCandidates excludes protected perimeter roots while keeping interior roots.
+        AITileReader.Roots[new int2(2,1)]=3; AITileReader.Roots[new int2(2,2)]=3; AITileReader.Roots[new int2(2,3)]=3;
+        var mixCands=new List<AICandidate>{
+            new AICandidate{kind="root",key="root:2,1",tile=new int2(2,1),targetLabel="큰 뿌리"},
+            new AICandidate{kind="root",key="root:2,2",tile=new int2(2,2),targetLabel="큰 뿌리"},
+            new AICandidate{kind="root",key="root:2,3",tile=new int2(2,3),targetLabel="둘레 큰 뿌리"},
+        };
+        AIGathering.AddCandidates(world,Player,new AIObservation(),mixCands);
+        bool groupHasInterior=mixCands.Exists(c=>c.gather!=null && Array.Exists(c.gather.Targets,g=>g.Tile==new int2(2,2)));
+        bool groupExcludesEdge=!mixCands.Exists(c=>c.gather!=null && Array.Exists(c.gather.Targets,g=>g.Tile==new int2(2,3)));
+        Check(groupHasInterior && groupExcludesEdge,"root protect: AddCandidates keeps interior roots and excludes protected perimeter root from initial bundle");
+        AIEdge.Edge.Clear();
         // F1 scene 2: the root beside a hung door (the candidate's words: '문 옆 큰 뿌리 — 없애면 …') — not taken in
         AIEdge.Refuse.Clear(); AITileReader.Roots.Clear(); foreach(var p in new[]{new int2(0,0),new int2(1,0),new int2(2,0)}) AITileReader.Roots[p]=3;
         AIEdge.Refuse[new int2(2,0)]="매단 문 옆 큰 뿌리 — 없애면 문이 떨어짐";
@@ -446,17 +457,17 @@ internal static class Program
     {
         AIVision.Hidden.Clear(); AITileReader.Roots.Clear(); AIEdge.Edge.Clear(); AIEdge.Refuse.Clear(); AIEdge.Shared.Clear(); RootPull.Sources.Clear();
         var rt=new AIGatherRuntime(); var world=new World();
-        // N1: a member with no base plan of its own (PlanActive false) beside the shared base — its group just outside, the
-        // touching roots going on into the base's radius (AIShare.InSharedBase): none of those is taken in; outside the radius one is
+        // Without a perimeter plan, roots inside shared base radius join; a shared perimeter edge root does not.
         AIEdge.PlanActive=false;
         foreach(var p in new[]{new int2(10,0),new int2(11,0),new int2(9,0),new int2(12,0)}) AITileReader.Roots[p]=3;
-        AIEdge.Shared.Add(new int2(9,0));   // (9,0) within the shared base's radius; (12,0) outside
+        AIEdge.Shared.Add(new int2(9,0));
+        AIEdge.Edge.Add(new int2(12,0));
         var sel=new[]{Root(10,0),Root(11,0)};
         var w1=Roots(sel); w1.Left=t=>false; w1.Join=t=>rt.MayJoin(world,Player,t); w1.Alive.Add("root:9,0"); w1.Alive.Add("root:12,0");
         var s1=Start(w1,sel); var o1=new AIObservation(); o1.rootTiles.Add((new int2(9,0),3)); o1.rootTiles.Add((new int2(12,0),3)); s1.ObserveDiscoveries(o1); RunFine(s1);
-        Check(s1.Status==SkillStatus.Done && !w1.Trace.Contains("act:root:9,0") && w1.Trace.Contains("act:root:12,0") && string.Join(" | ",s1.ExecutionObservations).Contains("새로 보이는 뿌리 9,0"),
-            "재검수 N1: a member with no base plan takes no root in within the shared base's radius (9,0), one outside it (12,0) yes: "+Acts(w1));
-        AIEdge.PlanActive=true; AIEdge.Shared.Clear(); AITileReader.Roots.Clear();
+        Check(s1.Status==SkillStatus.Done && w1.Trace.Contains("act:root:9,0") && !w1.Trace.Contains("act:root:12,0") && string.Join(" | ",s1.ExecutionObservations).Contains("새로 보이는 뿌리 12,0"),
+            "root protect: no-plan shared interior (9,0) joins while shared perimeter edge (12,0) is excluded: "+Acts(w1));
+        AIEdge.PlanActive=true; AIEdge.Shared.Clear(); AIEdge.Edge.Clear(); AITileReader.Roots.Clear();
         // N2: the selection A(0,0) B(4,0) C(2,0) and J(-1,0) taken in at the end. After A the root nearest it is J, so PickNext
         // puts J at place 2 and B at place 4 ([A, J, C, B]). The taken-in mark goes by Key, not by place:
         //  (1) J fails → passed over (the group goes on to C and B); its line is group#2+join

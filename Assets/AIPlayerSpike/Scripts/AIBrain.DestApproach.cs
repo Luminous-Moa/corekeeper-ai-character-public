@@ -657,7 +657,7 @@ public static partial class AIBrain
                 return DirectChestApproachProbe(server, player);
             case GoalKind.Craft:
                 return AICraft.EvaluateCraftApproach(server, player, obs, Goal, stickyTargetKey, hasPlanWait, IsDestApproachExhausted,
-                    sk => HasTeamStationAlternative(server, player, obs, sk), sk => HasBagPlaceSpotAlternative(server, player, sk));
+                    sk => HasTeamStationAlternative(server, player, obs, sk), sk => { var pp = AIBasePlanPlace.ProbePlanSlot(server, player, sk); return pp.Handled && (pp.CanActNow || pp.RouteSteps >= 0 || pp.Waiting); });
             case GoalKind.Smelt:
                 return AISmelt.EvaluateSmeltApproach(server, player, obs, Goal, stickyTargetKey, IsDestApproachExhausted);
             case GoalKind.Place:

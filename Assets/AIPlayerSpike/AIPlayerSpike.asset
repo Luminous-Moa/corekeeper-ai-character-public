@@ -15,7 +15,7 @@ MonoBehaviour:
   metadata:
     guid: c942eeb285fc433b9e6644352121b8c7
     name: AIPlayerSpike
-    displayName: AI Player Spike
+    displayName: Core Keeper AI Companions
     skipSafetyChecks: 1
     disableScripts: 0
     accessesExtraAssemblies: 1

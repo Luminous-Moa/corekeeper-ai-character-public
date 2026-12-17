@@ -139,39 +139,44 @@ public static partial class UnusedTests
 
     static void X7aPlace()
     {
-        // ---- 5 Q5 (a): PlaceAllowed — no empty chest, every [안 씀] full, pieces waiting → one chest, for [안 씀]
+        // ---- 5 Q5 (a): PlaceAllowed — when PlaceBase skips (!d.Allow, e.g. a non-empty <70% spare exists that [안 씀] cannot take),
+        //      and every [안 씀] is full with pieces waiting → one chest allowed for [안 씀]. When no <70% spare exists, PlaceBase allows a normal chest (Group -1).
         var (rows, t) = Base(); rows.RemoveAll(c => c.Empty); foreach (var c in rows) c.Free = 0;
-        ChestPlaceFacts F(int waiting) => new ChestPlaceFacts { IsChest = true, InBase = true, Count = 1, Chests = rows, Roles = t, TableLive = true, BaseId = "main", UnusedWaiting = waiting };
+        var partialSpare = C(8, 7, ("Wood", 1)); partialSpare.Free = 17;   // non-empty spare at 5% (<70%) -> PlaceBase skips
+        var rowsBlocked = new List<SortChest>(rows) { partialSpare };
+        ChestPlaceFacts F(int waiting) => new ChestPlaceFacts { IsChest = true, InBase = true, Count = 1, Chests = rowsBlocked, Roles = t, TableLive = true, BaseId = "main", UnusedWaiting = waiting };
         var d = AIChestSort.PlaceAllowed(F(3));
         Check(d.Checked && d.Allow && d.Count == 1 && d.Group == AIUnusedMove.PlacedMark && d.Why.Contains("[안 씀] 상자에 자리 없음(안 쓰는 장비 3개 기다림). 새 상자는 [안 씀]"),
-            $"X7a-5 Q5 (a): no empty chest, [안 씀] full, 3 waiting → one chest allowed, its role [안 씀] ({d.Why})");
+            $"X7a-5 Q5 (a): non-empty <70% spare blocks general chest, [안 씀] full, 3 waiting → one chest allowed, its role [안 씀] ({d.Why})");
+        var dGeneral = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, Count = 1, Chests = rows, Roles = t, TableLive = true, BaseId = "main", UnusedWaiting = 3 });
         var d0 = AIChestSort.PlaceAllowed(F(0));
-        rows.Find(c => c.X == 5 && c.Y == 3).Free = 1; var dRoom = AIChestSort.PlaceAllowed(F(3)); rows.Find(c => c.X == 5 && c.Y == 3).Free = 0;
-        var withEmpty = new List<SortChest>(rows) { C(9, 9) };
+        rowsBlocked.Find(c => c.X == 5 && c.Y == 3).Free = 1; var dRoom = AIChestSort.PlaceAllowed(F(3)); rowsBlocked.Find(c => c.X == 5 && c.Y == 3).Free = 0;
+        var withEmpty = new List<SortChest>(rowsBlocked) { C(9, 9) };
         var dEmpty = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, Count = 1, Chests = withEmpty, Roles = t, TableLive = true, BaseId = "main", UnusedWaiting = 3 });
-        Check(!d0.Allow && d0.Why.Contains("넣을 것 없음") && !dRoom.Allow && dRoom.Group != AIUnusedMove.PlacedMark && !dEmpty.Allow && dEmpty.Why.Contains("빈 상자 1개"),
-            "X7a-5 Q5 (a) only then: nothing waiting → as before ('넣을 것 없음'); one [안 씀] with room → not allowed; an empty chest → not allowed (it is taken as [안 씀])");
+        Check(dGeneral.Allow && dGeneral.Group == -1 && !d0.Allow && !dRoom.Allow && dRoom.Group != AIUnusedMove.PlacedMark && !dEmpty.Allow && dEmpty.Fact.SkipKind == ChestSkipKind.UnclassifiedRoom,
+            "X7a-5 Q5 (a) only then: roled-only base keeps normal chest (Group -1); nothing waiting or [안 씀] with room or an empty spare → not [안 씀]");
         // HEAD 결정 11-19 (나): an empty chest with a role ([안 씀] never takes it) is not counted while pieces wait — one chest is allowed; no role
         // is taken away. Without waiting pieces, with an empty spare, with [안 씀] room, an unseen chest or another member's chest on its way: as before
-        var roledEmpty = C(9, 9); var rE = new List<SortChest>(rows) { roledEmpty }; t.Of(K(9, 9)).R[1] = 2;
+        var roledEmpty = C(9, 9); var rE = new List<SortChest>(rowsBlocked) { roledEmpty }; t.Of(K(9, 9)).R[1] = 2;
         ChestPlaceFacts FE(int waiting, List<SortChest> rr, int placing = 0) => new ChestPlaceFacts { IsChest = true, InBase = true, Count = 1, Chests = rr, Roles = t, TableLive = true, BaseId = "main", UnusedWaiting = waiting, Placing = placing };
         var dRoled = AIChestSort.PlaceAllowed(FE(2, rE));
         var dRoled0 = AIChestSort.PlaceAllowed(FE(0, rE));
         var rES = new List<SortChest>(rE) { C(8, 8) }; var dSpare = AIChestSort.PlaceAllowed(FE(2, rES));
         var rEU = new List<SortChest>(rE); var unseen = C(7, 7); unseen.Opened = false; rEU.Add(unseen); var dUnseen = AIChestSort.PlaceAllowed(FE(2, rEU));
         var dPlacing = AIChestSort.PlaceAllowed(FE(2, rE, 1));
-        rows.Find(c => c.X == 5 && c.Y == 3).Free = 1; var dRoom2 = AIChestSort.PlaceAllowed(FE(2, rE)); rows.Find(c => c.X == 5 && c.Y == 3).Free = 0;
+        rowsBlocked.Find(c => c.X == 5 && c.Y == 3).Free = 1; var dRoom2 = AIChestSort.PlaceAllowed(FE(2, rE)); rowsBlocked.Find(c => c.X == 5 && c.Y == 3).Free = 0;
         Check(dRoled.Allow && dRoled.Count == 1 && dRoled.Group == AIUnusedMove.PlacedMark && dRoled.Why.Contains("빈 여분 없고(용도 있는 빈 상자 1개는 [안 씀]이 받지 않음) [안 씀] 상자에 자리 없음(안 쓰는 장비 2개 기다림)")
             && t.Get(K(9, 9)).R[1] == 2 && !t.Keep(K(9, 9)) && dRoled.Assign == null,
-            $"X7a-5 HEAD (나): only an empty [광물2] (a role) and [안 씀] full, 2 waiting → one chest, for [안 씀]; the [광물2] keeps its role ({dRoled.Why})");
-        Check(!dRoled0.Allow && dRoled0.Why.Contains("빈 상자 1개") && !dSpare.Allow && dSpare.Why.Contains("빈 상자 2개") && !dUnseen.Allow && dUnseen.Group != AIUnusedMove.PlacedMark && !dPlacing.Allow && dPlacing.Group != AIUnusedMove.PlacedMark
+            $"X7a-5 HEAD (나): only an empty [광물2] (a role) + non-empty <70% spare and [안 씀] full, 2 waiting → one chest, for [안 씀]; the [광물2] keeps its role ({dRoled.Why})");
+        Check(!dRoled0.Allow && !dSpare.Allow && dSpare.Fact.SkipKind == ChestSkipKind.UnclassifiedRoom && !dUnseen.Allow && dUnseen.Group != AIUnusedMove.PlacedMark && !dPlacing.Allow && dPlacing.Group != AIUnusedMove.PlacedMark
             && !dRoom2.Allow && dRoom2.Group != AIUnusedMove.PlacedMark,
-            "X7a-5 HEAD (나) only then: no waiting piece → the empty [광물2] blocks as before; an empty spare (it becomes [안 씀]), an unseen chest, another member's chest on its way, [안 씀] room → not allowed");
+            "X7a-5 HEAD (나) only then: no waiting, empty spare, unseen chest, another member's chest on its way, or [안 씀] room → not allowed");
         t.Map.Remove(K(9, 9));
-        // no [안 씀] at all and no empty chest: one chest too
+        // no [안 씀] at all and a non-empty <70% spare: one chest for [안 씀]
         var (r2, t2) = Base(false); r2.RemoveAll(c => c.Empty); foreach (var c in r2) c.Free = 0;
+        var p2 = C(8, 7, ("Wood", 1)); p2.Free = 17; r2.Add(p2);
         var dNone = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, Count = 1, Chests = r2, Roles = t2, TableLive = true, BaseId = "main", UnusedWaiting = 1 });
-        Check(dNone.Allow && dNone.Group == AIUnusedMove.PlacedMark, "X7a-5 Q5 (a): no [안 씀] chest yet and none empty — one chest, for [안 씀]");
+        Check(dNone.Allow && dNone.Group == AIUnusedMove.PlacedMark, "X7a-5 Q5 (a): no [안 씀] chest yet and non-empty <70% spare — one chest, for [안 씀]");
         // the placed chest becomes [안 씀] (Sync, the placing g)
         var (r3, t3) = Base(); var nc = C(7, 7); r3.Add(nc);
         var sync = AIChestRoles.Sync(t3, r3, true, (x, y) => x == 7 && y == 7 ? AIUnusedMove.PlacedMark : -1, G, S, 5);

@@ -70,24 +70,31 @@ public static class AIReportRelevance
     {
         public string Type = "";      // the game's ObjectType name
         public int Rarity;            // the game's Rarity value (Poor -1, Common 0, Uncommon 1, Rare 2, Epic 3, Legendary 4)
+        public bool IsOre;
+        public int OreToolLevel;
         public string[] Requires = new string[0];   // ObjectID names of the crafting ingredients
     }
     // Game data reader, installed by the runtime (AIPlayerSpikeMod.EarlyInit). Unknown items return null.
     public static Func<string, ItemFacts> Info = _ => null;
 
-    // Valuable kinds — one place, draft for the user's review (2026-11-08):
-    //  1. ore items (ObjectID name ending in "Ore": the raw material of every metal tier);
+    // Valuable kinds:
+    //  1. ores unless a higher-level mining tool is owned (Rare+ ores always qualify);
     //  2. ObjectType Valuable (sellable treasures: fossils, trinkets, pearls ...);
     //  3. rarity Rare or higher, except placeable decorations/blocks and non-obtainable objects
     //     (gems such as Ancient Gemstone, boss materials, rare food/plants, rare tools and gear).
     public const int ValuableRarity = 2;
     private static bool IsNotValuableType(string type) => type == "PlaceablePrefab" || type == "NonObtainable";
-    public static string ValuableKind(string item)
+    public static string ValuableKind(string item, int ownedMiningToolLevel = 0)
     {
         if (string.IsNullOrEmpty(item) || item == "None") return null;
-        if (item.EndsWith("Ore", StringComparison.Ordinal)) return "광석";
         var info = Info(item);
         if (info == null) return null;
+        if (info.IsOre)
+        {
+            if (info.Rarity >= ValuableRarity) return "광석";
+            if (ownedMiningToolLevel > 0 && info.OreToolLevel > 0 && ownedMiningToolLevel > info.OreToolLevel) return null;
+            return "광석";
+        }
         if (info.Type == "Valuable") return "귀중품";
         if (info.Rarity >= ValuableRarity && !IsNotValuableType(info.Type)) return "희귀도 " + info.Rarity;
         return null;
@@ -114,12 +121,12 @@ public static class AIReportRelevance
     }
 
     // why: "계획 품목" or the valuable kind; null when the opportunity is not reported automatically. The upper LLM's
-    // changes (user decision 2026-11-08) override the draft rule for a kind until it changes them again.
-    public static string Why(string item, HashSet<string> planItems, IDictionary<string, bool> valuable = null)
+    // changes (user decision 2026-11-08) override the default rule for a kind until it changes them again.
+    public static string Why(string item, HashSet<string> planItems, IDictionary<string, bool> valuable = null, int ownedMiningToolLevel = 0)
     {
         if (!string.IsNullOrEmpty(item) && HasItem(planItems, item)) return "계획 품목";
         if (!string.IsNullOrEmpty(item) && TryGetValuableOverride(valuable, item, out bool on)) return on ? "상위 지정 값진 종류" : null;
-        return ValuableKind(item);
+        return ValuableKind(item, ownedMiningToolLevel);
     }
 
     private static bool HasItem(HashSet<string> items, string item)
@@ -221,7 +228,7 @@ public sealed class TravelResourcePacer
 
 // The upper LLM's valuable-kind changes on disk (user decision 2026-11-08): per character and world, next to
 // travel-memory.json as valuable-kinds.json: {"version":1,"kinds":{"CopperOre":false,"TinOre":true}}. A missing,
-// unreadable or other-version file means no changes (the default rule: ores incl. copper/tin, Valuable, Rare+).
+// unreadable or other-version file means no changes (the default rule: tool-level filtered ores, Valuable, Rare+).
 public static class ValuableStore
 {
     public const int Version = 1;
@@ -379,8 +386,6 @@ public sealed class ExpeditionQuery
     // the goal targets this build left out as dead ends noted before it began, each with its part of the "갈 수 없는 대상" line, and
     // that line as the build said it (AIExpedition.ExcludedGoalNote; null: not said in this build)
     public List<(ExpeditionTarget Target, string Part)> LeftOut; public string LeftOutNote;
-    // one of the left-out goal targets is a wall the held tool cannot break
-    public bool LeftOutToolShort => LeftOut != null && LeftOut.Exists(p => p.Target.ToolShort);
     // The label of a target whose choice has none of its own: its item and cell, and the tool-short words for such a wall.
     public const string ToolShortWords = "도구 부족";
     public static string StructLabel(string item, int x, int y, bool toolShort)

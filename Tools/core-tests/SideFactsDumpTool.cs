@@ -729,7 +729,7 @@ public static class SideFactsDumpTool
             {
                 new CraftPrepShortageItem("TinBar", 3),
             }, "", isPlainCurrentCraftShortage: true),
-            CraftPrepEntry.NoStationInView("CopperWorkbench", null),
+            CraftPrepEntry.NoMakePlace("CopperWorkbench", "목표 품목", "CopperWorkbench은(는) TinWorkbench에서 만듦(재료 정보 없음)"),
         };
         var planMiss = new Dictionary<string, int>(StringComparer.Ordinal) { ["CopperBar"] = 2, ["Wood"] = 4 };
         var prep = new CraftPrepFacts(true, 5, 5, entries, true, planMiss);

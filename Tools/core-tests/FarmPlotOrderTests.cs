@@ -141,5 +141,43 @@ public static class FarmPlotOrderTests
             }
             Program.Check(trues == 1 && allOk, "FP7. NewPlot: in view, not a plot, not blocked, ground, hoeable, a stand — only that one of 64 combinations");
         }
+
+        // FP8: water memory spatial dedupe + cap with base protection and uncontaminated representative timestamps
+        {
+            var anchor = new int2(0, 0);
+            var w = new Dictionary<int2, long> { [new int2(10, 10)] = 100 };
+            bool nearOk = AIFarmPlotOrder.HasNearbyWater(w, new int2(11, 12))
+                && !AIFarmPlotOrder.HasNearbyWater(w, new int2(13, 10))
+                && !AIFarmPlotOrder.HasNearbyWater(w, new int2(10, 10));
+
+            // 100 spaced water tiles: 24 nearest to base (old timestamps) + 76 far (newer timestamps)
+            var cap = new Dictionary<int2, long>();
+            for (int i = 0; i < 24; i++) cap[new int2(i * 4, 0)] = 10 + i;
+            for (int i = 0; i < 76; i++) cap[new int2(300 + i * 4, 300)] = 1000 + i;
+            var trimmed = AIFarmPlotOrder.TrimWaterMemory(cap, anchor);
+            bool baseKept = true;
+            for (int i = 0; i < 24; i++) if (!cap.ContainsKey(new int2(i * 4, 0))) baseKept = false;
+            bool newestKept = cap.ContainsKey(new int2(300 + 75 * 4, 300)) && !cap.ContainsKey(new int2(300, 300));
+            bool evictedDisjoint = trimmed.Count == 36 && trimmed.TrueForAll(t => !cap.ContainsKey(t));
+
+            // Legacy bloated pond: 40x40 contiguous shore block (1600 tiles) compacted; representative keeps its own seen timestamp
+            var legacy = new Dictionary<int2, long>();
+            for (int x = 0; x < 40; x++)
+                for (int y = 0; y < 40; y++)
+                    legacy[new int2(x, y)] = 500 + x + y;
+            legacy[new int2(0, 0)] = 123;
+            legacy[new int2(1, 0)] = 9999;
+            var removed = AIFarmPlotOrder.DedupeAndTrimWater(legacy, anchor);
+            bool spaced = true;
+            var keys = new List<int2>(legacy.Keys);
+            for (int i = 0; i < keys.Count && spaced; i++)
+                for (int j = i + 1; j < keys.Count; j++)
+                    if (math.max(math.abs(keys[i].x - keys[j].x), math.abs(keys[i].y - keys[j].y)) < AIFarmPlotOrder.WaterClusterDist) { spaced = false; break; }
+            bool repSeenPreserved = legacy.TryGetValue(new int2(0, 0), out long repSeen) && repSeen == 123;
+
+            Program.Check(nearOk && evictedDisjoint && cap.Count == AIFarmPlotOrder.MaxKnownWater && baseKept && newestKept
+                && removed.Count == 1600 - legacy.Count && legacy.Count <= AIFarmPlotOrder.MaxKnownWater && repSeenPreserved && spaced,
+                $"FP8. Water memory dedupe + cap protects base-nearest {AIFarmPlotOrder.BaseProtectedWater}, returns exact evicted list, preserves representative seen timestamp, and compacts legacy 1600->{legacy.Count}");
+        }
     }
 }

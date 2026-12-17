@@ -9,7 +9,7 @@ import { NEAR_SHOW, runQuery } from '../memquery.mjs';
 import * as graph from '../memgraph.mjs';
 import { querySystemAll } from '../front.mjs';
 import { DbIndex } from '../memstore-db.mjs';
-import { actOf, asStore } from '../memstore.mjs';
+import { actOf, asStore, kgCandidates, DEFAULT_KG } from '../memstore.mjs';
 import { outWord, runLine } from '../memrender.mjs';
 import { vitalsFrom } from './vitals-fixture.mjs';
 
@@ -19,6 +19,19 @@ assert.equal(potFail.state.wayId, 42);
 assert.deepEqual(potFail.state.wayAt, [3, -7]);
 assert.equal(actOf({ state: { way_id: 42 } }).state.wayId, undefined);
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'memstore-'));
+const oldHome = process.env.AI_BRIDGE_HOME, oldKg = process.env.KG_DATA;
+try {
+  process.env.AI_BRIDGE_HOME = root;
+  const homeKg = path.join(root, 'knowledge');
+  process.env.KG_DATA = 'env-kg';
+  assert.deepEqual(kgCandidates('extra'), ['extra', 'env-kg', homeKg, DEFAULT_KG]);
+  assert.deepEqual(kgCandidates('env-kg'), ['env-kg', homeKg, DEFAULT_KG]);
+  delete process.env.KG_DATA;
+  assert.deepEqual(kgCandidates(), [homeKg, DEFAULT_KG]);
+} finally {
+  if (oldHome === undefined) delete process.env.AI_BRIDGE_HOME; else process.env.AI_BRIDGE_HOME = oldHome;
+  if (oldKg === undefined) delete process.env.KG_DATA; else process.env.KG_DATA = oldKg;
+}
 const world = 'w', member = 'one', dir = path.join(root, world, member);
 const game = {
   nodes: { 'o:3': { id: 3, name: 'Workbench', ko: '작업대' }, 'o:7': { id: 7, name: 'ScrapPart', ko: '폐품 조각' } },

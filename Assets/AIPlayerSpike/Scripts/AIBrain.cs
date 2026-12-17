@@ -99,7 +99,6 @@ public static partial class AIBrain
     internal const int DirectGoalOres = 3;
     private static int _exploreOptions { get => S._exploreOptions; set => S._exploreOptions = value; }   // explore candidates offered in the last build
     private static string _exploreFrontierNote { get => S._exploreFrontierNote; set => S._exploreFrontierNote = value; }      // last remembered-frontier search (when nothing new within one screen)
-    private static bool _rebuildingForTool { get => S._rebuildingForTool; set => S._rebuildingForTool = value; }
     private static int _toolShortRed { get => S._toolShortRed; set => S._toolShortRed = value; }   // reduction of the easiest tool-short goal wall in the last build
     private static bool _wasDown { get => S._wasDown; set => S._wasDown = value; }
     private static Entity _aliveBody { get => S._aliveBody; set => S._aliveBody = value; }
@@ -195,7 +194,7 @@ public static partial class AIBrain
         AIMemory.Save(false);
         AITravel.SaveNow();   // 기억고침묶음 4: travel-memory.json too, when dirty (the same place as memory.json)
         AIWayLayer.ResetMember();
-        SetBlockNote("", false);
+        SetBlockNote("");
         S._blockLogged = "";
         _sd = false;
         Goal = new AIGoal();

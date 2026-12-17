@@ -11,7 +11,8 @@
 // flight notes the time it completed in its own completion callback; that is all that happens between calls.)
 // Files in AIPlayers/ (read at most once a second, and only while someone asks):
 //   yesno.off             no call is made; every Ask gives the default at once (source Off). Read with or without testcmds.on.
-//   yesno-record.off      the decision record (AIPlayers/yesno/yesno-<time>.jsonl, one file per run of the game) is not written.
+//   yesno-record.on       enable decision records in AIPlayers/yesno/yesno-<time>.jsonl (off by default).
+//   yesno-record.off      disable recording even when yesno-record.on exists.
 //   yesno-settings.json   optional: {"fixedSamples":10,"earlyMinPerOrder":2,"earlyFar":0.15,"earlySeFactor":3,
 //                         "limitSeconds":0.8,"questionsPerMinute":300,"maxConcurrentCalls":64,"failHoldSeconds":2,"unreadSeconds":5,
 //                         "minReaskSeconds":1,"reaskSpread":false,"codeRepeatSeconds":30,
@@ -45,17 +46,18 @@ public class AIYesNoSettingsFile
 
 public static class AIYesNo
 {
-    public const string OffFile = "yesno.off", RecordOffFile = "yesno-record.off", SettingsFile = "yesno-settings.json", PersonaFile = "persona.txt", RecordFolder = "yesno";
+    public const string OffFile = "yesno.off", RecordOnFile = "yesno-record.on", RecordOffFile = "yesno-record.off", SettingsFile = "yesno-settings.json", PersonaFile = "persona.txt", RecordFolder = "yesno";
 
     // everything this class keeps, in one object made at the first use
     private sealed class Wiring
     {
         public AIYesNoEngine E;
         public AIYesNoRecorder Rec;
-        public readonly AIYesNoNotice Notice = new AIYesNoNotice { KeyVariable = () => AIDecisionsApi.KeyVariable, CapUsd = () => AIDecisionsApi.Settings().monthlyCapUsd };
+        public readonly AIYesNoNotice Notice = new AIYesNoNotice { CapUsd = () => AIDecisionsApi.Settings().monthlyCapUsd };
         public double LastRefresh = -10, LastPersonaCheck = -10, RecErrAt = -1000;
         public int RecErrs;
         public bool SwitchLogged, RecordLogged, KeyMissing;
+        public bool CodeCheckStarted;
         public DateTime SettingsStamp, PersonaStamp;
         public Dictionary<string, string> Persona;
         // the installed code, read once on a background thread (it hashes the installed scripts); a record line made
@@ -213,6 +215,7 @@ public static class AIYesNo
             W.Rec = new AIYesNoRecorder(RecordFailed) { Seal = W.Code.Seal };
             W.E = new AIYesNoEngine
             {
+                RecordOn = false,
                 Transport = new UnityTransport(),
                 Model = () => AIDecisionsApi.Settings().model,
                 KeyMissing = () => W.KeyMissing,
@@ -224,9 +227,6 @@ public static class AIYesNo
                 Record = line => W.Rec.Post(Path.Combine(Dir, RecordFolder), line),
                 Code = () => W.Code.Current,
             };
-            // the same value the scene records carry (hdr.code): "<commit>[+dirty]@<branch>", "stale:<commit>" or "unmarked"
-            string modDir = Path.Combine(Application.streamingAssetsPath, "Mods", "AIPlayerSpike");
-            System.Threading.ThreadPool.QueueUserWorkItem(_ => { try { W.Code.Set(AIInstallMark.Check(modDir)); } catch { W.Code.Set("unmarked"); } });
         }
         if (now - W.LastRefresh >= 1) { W.LastRefresh = now; Refresh(); }
         return W.E;
@@ -249,9 +249,16 @@ public static class AIYesNo
     private static void Refresh()
     {
         var e = W.E;
-        bool on = true, rec = true;
+        bool on = true;
+        bool rec = false;
         try { on = !Has(OffFile); } catch { }
-        try { rec = !Has(RecordOffFile); } catch { }
+        try { rec = Has(RecordOnFile) && !Has(RecordOffFile); } catch { rec = false; }
+        if (rec && !W.CodeCheckStarted)
+        {
+            W.CodeCheckStarted = true;
+            string modDir = Path.Combine(Application.streamingAssetsPath, "Mods", "AIPlayerSpike");
+            System.Threading.ThreadPool.QueueUserWorkItem(_ => { try { W.Code.Set(AIInstallMark.Check(modDir)); } catch { W.Code.Set("unmarked"); } });
+        }
         if (on != e.On || !W.SwitchLogged)
         {
             e.On = on; W.SwitchLogged = true;
@@ -260,7 +267,7 @@ public static class AIYesNo
         if (rec != e.RecordOn || !W.RecordLogged)
         {
             e.RecordOn = rec; W.RecordLogged = true;
-            AIPlayerSpikeMod.Log($"SWITCH-FILE yesno record: {(rec ? "ON (AIPlayers/yesno/yesno-<time>.jsonl; yesno-record.off turns it off)" : "OFF (yesno-record.off)")}");
+            AIPlayerSpikeMod.Log($"SWITCH-FILE yesno record: {(rec ? "ON (yesno-record.on: AIPlayers/yesno/yesno-<time>.jsonl)" : "OFF (default; yesno-record.on turns it on)")}");
         }
         // with no key AIDecisionsApi reads the user environment again on every call: asked here once a second, not per Ask
         try { W.KeyMissing = on && AIDecisionsApi.KeyMissing(); } catch { W.KeyMissing = true; }

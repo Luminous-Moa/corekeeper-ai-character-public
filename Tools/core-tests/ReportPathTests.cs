@@ -175,7 +175,7 @@ public static class ReportPathTests
             && !AIPlaces.Parse("36,-12", out _, out _),
             "D9 (검수 작은 것 7): grave.at / fell_at 'tile:x,y' is accepted as a where (the old bare 'x,y' was refused)");
         string brief = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
-        Program.Check(brief.Contains("fell_at 쓰러진 타일(tile:x,y)") && brief.Contains("grave.at·fell_at은 tile:x,y 꼴이라 where에 그대로 쓸 수 있다(grave.at은 recover_grave·goto, fell_at은 goto)"),
+        Program.Check(brief.Contains("fell_at tile:x,y") && brief.Contains("grave: at tile:x,y") && brief.Contains("grave.at·fell_at은 where에 그대로 사용"),
             "D9 (검수 작은 것 7): the brief says both are tile:x,y and usable as where");
         l.GraveSeen = -1f;
         Program.Check(AIDownLossRules.Json(list, 650f, x => x).Contains("\"seen_ago_s\":null"), "D9: not seen since standing up: seen_ago_s null");

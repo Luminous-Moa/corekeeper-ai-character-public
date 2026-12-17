@@ -90,6 +90,7 @@ public static class AIBaseGuard
  public static string DigEdgeStopText(List<string> facts)=>"edge";
  public static string DigEdgeStopShape(List<string> facts)=>"edge";
  public static string TunnelMineProtectedWallStop(bool isProtected,bool isTargetWall,bool allowEdge,bool inEdgeOk)=>null;
+ public static string TunnelBreakProtectedRootStop(bool isProtected,bool allowEdge,bool inEdgeOk)=>null;
 }
 public static class AIPlaceGoal {public static void NoteStop(string s){} }
 public static partial class AIBrain {public static int Forgot;public static bool InCombatNow;public static bool GatherMoreArmed;public static void ForgetPlan(int2 p){Forgot++;} }

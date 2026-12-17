@@ -253,9 +253,9 @@ public static class ObsReplan7bTests
         string expSrc = Src("AIExpedition.cs");
         Check(plannerSrc.Contains("completionConflictKey = $\"{S.Plan.Source}|{AIGoals.GoalRevision}|")
             && plannerSrc.Contains("string scope = $\"{S.Plan.Source}|{AIGoals.GoalRevision}\";")
-            && expSrc.Contains("\"leave:\" + fact")
+            && !expSrc.Contains("\"leave:\" + fact")
             && expSrc.Contains("\"limit-owner:\"+s.Goal.source"),
-            "OR7B-E3-keys. completion conflicts, unreviewed opportunities and explicit limits retain separate dedup keys");
+            "OR7B-E3-keys. completion conflicts and explicit limits retain separate dedup keys; leaving-opportunity replan removed");
     }
 
     static void TestMoveScriptAndChestApproach4Combos()

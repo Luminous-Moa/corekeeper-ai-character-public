@@ -1,5 +1,5 @@
 // AIFarmFetch — unified chest fetch entry point for the farm step script.
-// Keeps seed, ground-fix block, and tool-material failure ledgers strictly separate, binds each
+// Keeps seed and ground-fix block failure ledgers strictly separate, binds each
 // fetch/walk candidate to a single (item, chestTile) pair, and verifies main-slot increase on
 // TakeSkill completion via execution receipts captured at actual skill start.
 using System;
@@ -12,7 +12,6 @@ public enum FarmFetchLedger
 {
     Seed,
     Block,
-    Tool,
 }
 
 public sealed class FarmFetchOffer
@@ -23,7 +22,6 @@ public sealed class FarmFetchOffer
     public int ChestX;
     public int ChestY;
     public int SeedRank = int.MaxValue;
-    public string ToolTargetId = "";
 }
 
 public static class AIFarmFetch
@@ -44,7 +42,6 @@ public static class AIFarmFetch
     sealed class Box
     {
         public readonly FarmFetchBook BlockBook = new FarmFetchBook();
-        public readonly FarmFetchBook ToolBook = new FarmFetchBook();
         public readonly Dictionary<AISkill, PendingReceipt> Receipts = new Dictionary<AISkill, PendingReceipt>();
         public readonly Dictionary<AISkill, (int rev, int2 tile)> PlantOutWalks = new Dictionary<AISkill, (int rev, int2 tile)>();
     }
@@ -74,7 +71,7 @@ public static class AIFarmFetch
             return AIFarmSeedFetch.IsChestBlocked(rev, item, cx, cy);
         var box = Mine;
         if (box == null) return false;
-        var book = ledger == FarmFetchLedger.Block ? box.BlockBook : box.ToolBook;
+        var book = box.BlockBook;
         return book.IsChestBlocked(rev, item, cx, cy, AITravel.MapRev, AIChestWay.Ver);
     }
 
@@ -88,7 +85,7 @@ public static class AIFarmFetch
         }
         var box = Mine;
         if (box == null) return;
-        var book = ledger == FarmFetchLedger.Block ? box.BlockBook : box.ToolBook;
+        var book = box.BlockBook;
         book.NoFetchChest(rev, item, cx, cy, why, isRoute, AITravel.MapRev, AIChestWay.Ver);
     }
 
@@ -295,88 +292,5 @@ public static class AIFarmFetch
             }
         }
         return false;
-    }
-
-    // Restores missing farm-tool crafting material Take/walk candidates after InventoryChoiceSurface.
-    internal static void ToolMaterialCandidates(
-        World w, Entity p, AIObservation o, string curKey,
-        List<FarmFetchOffer> offers, out bool anyRunning, out bool budgetExhausted)
-    {
-        anyRunning = false;
-        budgetExhausted = false;
-        var missing = AIBase.MissingMaterialsCopy();
-        if (missing.Count == 0) return;
-
-        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
-        int tries = 0;
-        for (int i = 0; i < missing.Count; i++)
-        {
-            ObjectID matId = missing[i].id;
-            int need = missing[i].n;
-            if (matId == ObjectID.None || need <= 0) continue;
-            if (!AIBody.BagHasRoomFor(w, p, matId)) continue;
-            string matName = matId.ToString();
-            string purpose = AIBase.MissingMaterialFor(matId);
-            string toolTarget = InferToolTarget(purpose);
-
-            var chests = new List<AIBase.ChestMem>();
-            foreach (var c in AIBase.KnownChests())
-            {
-                if (c.openedUnix == 0) continue;
-                if (!c.items.TryGetValue(matId, out int cnt) || cnt <= 0) continue;
-                if (IsBlocked(FarmFetchLedger.Tool, matName, c.tile.x, c.tile.y)) continue;
-                chests.Add(c);
-            }
-            chests.Sort((a, b) =>
-            {
-                bool na = AIChestWay.Of(a.tile).NoWay, nb = AIChestWay.Of(b.tile).NoWay;
-                if (na != nb) return na ? 1 : -1;
-                int cmp = math.distance(o.pos.xz, (float2)a.tile).CompareTo(math.distance(o.pos.xz, (float2)b.tile));
-                if (cmp != 0) return cmp;
-                if (a.tile.x != b.tile.x) return a.tile.x.CompareTo(b.tile.x);
-                return a.tile.y.CompareTo(b.tile.y);
-            });
-
-            for (int ci = 0; ci < chests.Count; ci++)
-            {
-                if (tries >= 8) { budgetExhausted = true; return; }
-                tries++;
-                int cx = chests[ci].tile.x, cy = chests[ci].tile.y;
-                string why = string.IsNullOrEmpty(purpose) ? $"농사 도구 재료 {matName} {need}개 필요" : $"{purpose} 재료 {matName} {need}개 필요";
-                var got = AIBase.ItemTakeCandidates(w, p, o, curKey,
-                    id => id == matId, need, why, true,
-                    c => c != null && c.tile.x == cx && c.tile.y == cy,
-                    out bool run, out bool bud, out string nrWhy);
-                if (run) anyRunning = true;
-                if (bud) budgetExhausted = true;
-                if (got.Count > 0)
-                {
-                    var cand = got[0];
-                    if (seenKeys.Add(cand.key ?? ""))
-                    {
-                        offers.Add(new FarmFetchOffer
-                        {
-                            Candidate = cand,
-                            ItemName = matName,
-                            ItemId = matId,
-                            ChestX = cx,
-                            ChestY = cy,
-                            ToolTargetId = toolTarget,
-                        });
-                    }
-                    break;
-                }
-                if (!run && !bud)
-                    NoteNoFetch(FarmFetchLedger.Tool, matName, cx, cy, nrWhy, isRoute: true);
-            }
-        }
-    }
-
-    static string InferToolTarget(string purpose)
-    {
-        if (string.IsNullOrEmpty(purpose)) return "";
-        if (purpose.IndexOf("WoodHoe", StringComparison.Ordinal) >= 0) return "WoodHoe";
-        if (purpose.IndexOf("WaterCan", StringComparison.Ordinal) >= 0) return "WaterCan";
-        return "";
     }
 }

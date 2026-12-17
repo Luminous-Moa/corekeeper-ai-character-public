@@ -65,6 +65,9 @@ public static class AIBasePlanPlace
     public static void ScriptFacts(out string wait, out string stop) { wait = stop = ""; }
     public static Func<int2, bool> InMainHook;
     internal static bool InMain(int2 p) => InMainHook != null && InMainHook(p);
+    public static int PlaceSlotState(World server, ObjectID item) => -1;
+    public static int GoalMainPlanSlotState(World server, Entity player, ObjectID item, string where) => -1;
+    public static string DeferredSigFor(string member) => "";
     public static void ResetForTest() { InMainHook = null; }
 }
 public static partial class AIActLog
@@ -459,6 +462,11 @@ public static partial class AIBody
     public static Dictionary<ObjectID, int> Bag = new Dictionary<ObjectID, int>();
     public static Dictionary<int, ObjectID> SlotObjects = new Dictionary<int, ObjectID>();
     public static ObjectID SlotItem(World world, Entity player, int slot, out bool broken) { broken = false; return SlotObjects.TryGetValue(slot, out var item) ? item : ObjectID.None; }
+    public static void FillInventoryCounts(World w, Entity p, Dictionary<ObjectID, int> dst)
+    {
+        dst.Clear();
+        foreach (var kv in Bag) dst[kv.Key] = kv.Value;
+    }
     public static Dictionary<ObjectID, int> InventoryCounts(World w, Entity p) => new Dictionary<ObjectID, int>(Bag);
     public static Func<World, Entity, ObjectID, bool> BagHasRoomForHook;
     public static bool BagHasRoomFor(World w, Entity p, ObjectID item) => BagHasRoomForHook != null ? BagHasRoomForHook(w, p, item) : true;
@@ -721,9 +729,7 @@ public static partial class AIBrain
     public static bool _treeStepNext { get => S._treeStepNext; set => S._treeStepNext = value; }
     public static bool _issuePending { get => S._issuePending; set => S._issuePending = value; }
     public static string BlockNoteNow => _blockNote;
-    public static bool BlockToolShortNow => S._blockToolShort;
-    // the mark BuildCandidateSteps sets round the build it runs inside a tool-short rebuild
-    internal static bool RebuildingForToolForTest { get => S._rebuildingForTool; set => S._rebuildingForTool = value; }
+    internal static int _toolShortRed;   // the build's tool-short reduction (AIBrain.cs); R5t's facts read it
     internal static IReadOnlyList<string> BlockedTargetsNow => AIStallText.SplitTargets(_blockNote);
     public static int PlanDamage;   // 3차 실기 검수: the real AIBrain.PlanDamageNow reads the planned mining damage
     public static int PlanDamageNow => PlanDamage;
@@ -767,7 +773,7 @@ public static partial class AIBrain
     {
         public string _prepNote = "", _blockNote = "";
         public bool _craftExactNoWay;
-        public bool _blockToolShort, _blindPending, _blindOpen;
+        public bool _blindPending, _blindOpen;
         public string _blindNote = "";
         public float _blindOpenSince = -1f;
         public int _prepNoteGoalRev = -1;
@@ -799,7 +805,7 @@ public static partial class AIBrain
         run.GoalRev = goalRev;
         return run.St;
     }
-    internal static void SetBlockNoteForTest(string note) => SetBlockNote(note, false);
+    internal static void SetBlockNoteForTest(string note) => SetBlockNote(note);
     internal static bool NeedCallForTest { get => _needCall; set => _needCall = value; }
     internal static string NeedReasonForTest { get => _needReason; set => _needReason = value; }
     internal static string TakeOthersWordsForTest = "", OthersWordsForTest = "", CraftStationNoteForTest = "", LastCraftExhaustedKeyForTest = "";
@@ -820,7 +826,7 @@ public static partial class AIBrain
         _buildingJob = null;
         _r2Est.Clear();
         PreparationStepsHookForTest = null;
-        SetBlockNote("", false);
+        SetBlockNote("");
         _issuePending = false;
         AIDetonate.Waiting = false;
         AIBase.ResetForTest();
@@ -1107,6 +1113,7 @@ public static class Harness
         AIBrain.ResetGatherHooksForTest();
         AIBrain.ResetCraftScriptForTest();
         AIBrain.ResetExecutionObservations();
+        AIToolFacts.MissingFor = null; AIToolFacts.MissingCalls = 0; AIToolFacts.MiningShortGross = 0;
         AIPlanner.EndReports = AIPlanner.Replans = 0;
         AIPlanner.Cur = new AIPlanner.State(); AIPlayerSpikeMod.WorldId = "test";
         AIPlayerSpikeMod.HostCommandSeq = 0; AIPlayerSpikeMod.ErrorCount = 0; AIPlayerSpikeMod.OnLog = null;
@@ -1161,8 +1168,16 @@ public static class Harness
 // TEST ONLY /ai hold gate (ae09acf AITestControl): never held in these offline checks
 public static class AITestControl { public static bool Held, UpperOff, ReturnHoldsReport; }
 
+public static class AIMiningData
+{
+    public static int OwnedLevel;
+    public static void EnsureOreToolTierCatalog(World server) { }
+    public static int BestOwnedMiningToolLevel(World server, Entity player) => OwnedLevel;
+}
+
 internal sealed class ReportFacts
 {
+    public int OwnedMiningToolLevel;
     public IReadOnlyList<EventRecord> TakenEvents;
     public ReportFailuresFacts TakenFailures;
     public ReportEventsFacts EventsFacts;
@@ -1393,4 +1408,22 @@ public static class AIBossHunt
     public static List<AICandidate> Candidates(World server, Entity player, AIObservation o, string curKey) => new List<AICandidate>();
     public static bool GoalDone(World server, Entity player, out string note) { note = null; return false; }
     public static string StallNote(World server, Entity player) => "";
+}
+// the tool facts of a blocked step (AIToolFacts.cs reads the game data): fixed words here
+internal static class AIToolFacts
+{
+    internal static int MiningShortGross;   // the planned damage the words are made with (0: below any wall)
+    internal static string MiningShort(World w, Entity p, int needRed, out List<string> related, out int haveGross) { related = new List<string>(); haveGross = MiningShortGross; return "지금 가진 캐는 도구로 못 캠"; }
+    // the game data's answer for a kind (null: none made now — the kind's name and nothing related)
+    internal static Func<ToolKind, (string words, string id)> MissingFor;
+    internal static int MissingCalls;
+    internal static string Missing(World w, Entity p, ToolKind k, out List<string> related, bool head = true)
+    {
+        MissingCalls++;
+        related = new List<string>();
+        var a = MissingFor?.Invoke(k);
+        if (a == null || a.Value.id == null) return AIToolPick.KindWord(k) + " 없음";
+        related.Add(a.Value.id);
+        return (head ? AIToolPick.KindWord(k) + " 없음 — " : "") + a.Value.words;
+    }
 }

@@ -4,12 +4,13 @@
 // cutoff (the judgement the case stands for). The facts the record does not keep (to_place, signal, the farm plan, the ledgers) are
 // left out: a first main-base design with no signal and no host words, unless the case is a redesign (situation + previous zones).
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(HERE, 'cases');
-const W1 = 'C:\\Users\\user\\AppData\\LocalLow\\Pugstorm\\Core Keeper\\AIPlayers\\326aa3c4b412a53b6e7b493b6ef24a94';
+const W1 = path.join(os.homedir(), 'AppData', 'LocalLow', 'Pugstorm', 'Core Keeper', 'AIPlayers', '326aa3c4b412a53b6e7b493b6ef24a94');
 const S = 'C:\\Dev\\.head\\sessions\\코어키퍼-AI-캐릭터\\work\\2026-11';
 const REDO = '호스트가 "기지 물건이 여기저기 흩어져 어지러우니 정리해서 기지를 다시 설계해 줘"라고 했다(설계 다시). 지금 놓인 물건은 [사실]의 번호로 남아 있고, 새 설계에 맞지 않는 것은 moves로 옮기자고 제안할 수 있다.';
 

@@ -212,33 +212,21 @@ public static class MoveCloseC4Tests
         for (int x = 0; x <= 3; x++) for (int y = 0; y <= 3; y++) insideMain.Add((x, y));
         var mainShape = AIBaseGuard.Shape(insideMain, new[] { (4, 1) });
         var plans = new[] { (mainShape, (0, 0)) };
-        var bases = new List<ShareBase>
-        {
-            new ShareBase("main", true, 0, 0),
-            new ShareBase("outpost1", false, 200, 0),
-        };
-        string Eval((int x, int y) t)
-        {
-            int idx = AIShareBases.IndexAt(bases, t.x, t.y);
-            ShareBase hit = idx >= 0 ? bases[idx] : default;
-            return AIBaseGuard.SharedRootJoinRefusal(
-                t, plans, idx >= 0,
-                idx >= 0 ? (Func<(int x, int y), bool>)(p => AIShareBases.InBase(hit, p.x, p.y)) : null,
-                idx >= 0 ? (hit.X, hit.Y) : default,
-                AIRootFast.NoPlanSharedBase);
-        }
+        string Eval((int x, int y) t) => AIBaseGuard.SharedRootJoinRefusal(t, plans);
 
         string inMainPlan = Eval((1, 1));
+        string onMainEdge = Eval((4, 2));
         string outsideMainEdgeInRadius = Eval((10, 0));
         string inOutpostRadius = Eval((205, 0));
         string outsideAll = Eval((250, 0));
 
-        bool ok = inMainPlan == "기지 안 칸"
+        bool ok = inMainPlan == null
+            && onMainEdge != null
             && outsideMainEdgeInRadius == null
-            && inOutpostRadius == AIRootFast.NoPlanSharedBase
+            && inOutpostRadius == null
             && outsideAll == null;
         Check(ok,
-            $"Outpost radius protection preserved when main base has a plan (mainIn='{inMainPlan}', mainOut='{outsideMainEdgeInRadius}', outpost='{inOutpostRadius}', far='{outsideAll}')");
+            $"SharedRootJoinRefusal allows base interior and no-plan outpost while protecting perimeter (mainIn='{inMainPlan}', edge='{onMainEdge}', mainOut='{outsideMainEdgeInRadius}', outpost='{inOutpostRadius}', far='{outsideAll}')");
     }
 
     static void BaseWallAccessAndWiring()
@@ -262,11 +250,16 @@ public static class MoveCloseC4Tests
         string mem = Src("AIMemory.cs");
 
         bool gatherGuardWired = gatherCand.Contains("if (AIEdge.IsProtectedWall(w.p)) continue;")
+            && gatherCand.Contains("if (AIEdge.IsProtectedRoot(t)) continue;")
             && actions.Contains("if (AIEdge.IsProtectedWall(c.tile))")
+            && actions.Contains("if (AIEdge.IsProtectedRoot(c.tile))")
             && gathering.Contains("if (AIEdge.IsProtectedWall(target.Tile))")
+            && gathering.Contains("if (AIEdge.IsProtectedRoot(target.Tile))")
             && guard.Contains("public static bool IsProtectedWall(int2 t) => AIBaseGuard.IsProtectedWall(WallFact(t));")
+            && guard.Contains("public static bool IsProtectedRoot(int2 t) => RootJoinRefusal(t) != null || AnyIsEdgeTile(t);")
             && guard.Contains("if (IsEdgeTile(w.p) || IsProtectedWall(w.p) || w.ore) continue;")
-            && tunnel.Contains("AIBaseGuard.TunnelMineProtectedWallStop(AIEdge.IsProtectedWall(w.p), _targetIsWall && math.all(w.p == _target), _allowEdge, inEdgeOk)");
+            && tunnel.Contains("AIBaseGuard.TunnelMineProtectedWallStop(AIEdge.IsProtectedWall(w.p), _targetIsWall && math.all(w.p == _target), _allowEdge, inEdgeOk)")
+            && tunnel.Contains("AIBaseGuard.TunnelBreakProtectedRootStop(AIEdge.IsProtectedRoot(w.p), _allowEdge, inEdgeOk)");
 
         var protectedFact = new EdgeWallFact(EdgeWallKind.DoorSideWall, default, false, true, EdgeWallOwnerKind.OtherMember, "claude", 0);
         var unprotectedFact = default(EdgeWallFact);
@@ -277,8 +270,14 @@ public static class MoveCloseC4Tests
             && AIBaseGuard.TunnelMineProtectedWallStop(true, false, false, false) != null
             && AIBaseGuard.TunnelMineProtectedWallStop(true, false, true, false) == null
             && AIBaseGuard.TunnelMineProtectedWallStop(true, false, false, true) == null;
-        Check(isProtectedDirect && tunnelGuardDirect,
-            $"IsProtectedWall and TunnelMineProtectedWallStop arrival/route/escape guards ({isProtectedDirect}/{tunnelGuardDirect})");
+        var openEdgeFact = new EdgeWallFact(EdgeWallKind.BoundaryWall);
+        var digEdgeFiltered = AIBaseGuard.DigEdgeWalls(
+            new[] { (4, 1, true), (4, 2, false) },
+            q => q == (4, 1) || q == (4, 2) ? openEdgeFact : unprotectedFact);
+        bool digEdgeExcludesRoots = digEdgeFiltered.Count == 1 && digEdgeFiltered[0].t == (4, 2)
+            && Src("AIPlaces.cs").Contains("AIBaseGuard.DigEdgeWalls(");
+        Check(isProtectedDirect && tunnelGuardDirect && digEdgeExcludesRoots,
+            $"IsProtectedWall, TunnelMineProtectedWallStop, and DigEdgeWalls root exclusion ({isProtectedDirect}/{tunnelGuardDirect}/{digEdgeExcludesRoots})");
         bool widenPlaceWired = widen.Contains("AIEdge.OtherMemberWidenRefusal(p)")
             && widen.Contains("AIEdge.OtherMemberWidenRefusal(new int2(_t.x, _t.y))")
             && edgePlace.Contains("foreach (var entry in SharedActiveStates())")

@@ -86,6 +86,8 @@ public static class Program
         if (cmd == "crossfill-alloc") { var ca = Type.GetType("CrossFillCheck"); if (ca == null) { Console.WriteLine("CROSSFILL ALLOC FAILED: this tree has no AIFillCross"); return 1; } return (int)ca.GetMethod("AllocOn").Invoke(null, new object[] { seed, n == 400 ? 40 : n }); }   // 재검수 N1: the switch on against off, bytes and notes
         if (cmd == "crossfill") { var cf = Type.GetType("CrossFillCheck"); if (cf == null) { Console.WriteLine("CROSSFILL CHECKS FAILED: this tree has no AIFillCross"); return 1; } return (int)cf.GetMethod("Run").Invoke(null, new object[] { seed, n }); }
         if (cmd == "frontier") { var fc = Type.GetType("FrontierCheck"); if (fc == null) { Console.WriteLine("FRONTIER CHECKS FAILED: this tree has no FrontierCheck"); return 1; } return (int)fc.GetMethod("Run").Invoke(null, null); }
+        if (cmd == "perf-s1") { var ps = Type.GetType("PerfStage1Check"); if (ps == null) { Console.WriteLine("PERF STAGE 1 CHECKS FAILED: this tree has no PerfStage1Check"); return 1; } return (int)ps.GetMethod("Run").Invoke(null, null); }
+        if (cmd == "perf-s2a") { var ps = Type.GetType("PerfStage2aCheck"); if (ps == null) { Console.WriteLine("PERF STAGE 2A CHECKS FAILED: this tree has no PerfStage2aCheck"); return 1; } return (int)ps.GetMethod("Run").Invoke(null, null); }
         if (cmd == "homebench") { var hb = Type.GetType("HomeBench")?.GetMethod("Run"); return hb == null ? 1 : (int)hb.Invoke(null, null); }
         if (cmd == "home") { var hm = Type.GetType("HomeCheck")?.GetMethod("Run"); if (hm == null) { Console.WriteLine("HOME CHECKS FAILED: this tree has no AIHomeMap"); return 1; } return (int)hm.Invoke(null, new object[] { seed, n }); }
         ulong digest = 14695981039346656037UL; int lines = 0, jobs = 0, fallbacks = 0, edgeExtra = 0;
@@ -118,6 +120,12 @@ public static class Program
         Console.WriteLine($"expansions: separate {sepExp}, merged {madeExp} ({(sepExp == 0 ? 0 : 100.0 * (sepExp - madeExp) / sepExp):F1}% fewer)");
         Console.WriteLine($"DIGEST {digest:x16} lines {lines}");
         if (cmd == "check" && material != null) failures += (int)material.Invoke(null, null);
+        var perfS1 = Type.GetType("PerfStage1Check")?.GetMethod("Run");
+        if (cmd == "check" && perfS1 != null) failures += (int)perfS1.Invoke(null, null);
+        var toolShort = Type.GetType("ToolShortCheck")?.GetMethod("Run");   // PlannedDamage on the tool the hand takes; a failed plan's tool-short reduction
+        if (cmd == "check" && toolShort != null) failures += (int)toolShort.Invoke(null, null);
+        // the game-data bonus is unknown (false) when AIMiningData is not wired in (no copy of its read here)
+        if (cmd == "check" && AITunnel.DataMiningBonus(null, ObjectID.Pot, 0, out _)) { failures++; Console.WriteLine("[FAIL] AITunnel.DataMiningBonus with no ExtraDataMiningBonus wired must be false"); }
         Console.WriteLine(failures == 0 ? "MERGE SEARCH CHECKS OK" : $"MERGE SEARCH CHECKS FAILED ({failures})");
         return failures;
     }

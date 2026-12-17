@@ -17,7 +17,6 @@ public static partial class AIBrain
         public float _buildRetryAt;
         public int _exploreOptions;
         public string _exploreFrontierNote = "";
-        public bool _rebuildingForTool;
         public string _skippedNote = "";
         public readonly List<string> _skippedCandidates = new List<string>();
         public string _gatherFacts = "";
@@ -28,15 +27,14 @@ public static partial class AIBrain
 
     private static string _blockNote => S._blockNote;
 
-    // Writes the blocked-target list, its joined note, and the tool-short flag together.
-    internal static void SetBlockNote(string note, bool toolShort)
+    // Writes the blocked-target list and its joined note together.
+    internal static void SetBlockNote(string note)
     {
         S._blockedTargets.Clear();
         if (!string.IsNullOrEmpty(note)) S._blockedTargets.AddRange(AIStallText.SplitTargets(note));
         S._blockNote = note ?? "";
-        S._blockToolShort = toolShort;
     }
-    internal static void SetBlockNote(IReadOnlyList<string> blocks, bool toolShort)
+    internal static void SetBlockNote(IReadOnlyList<string> blocks)
     {
         S._blockedTargets.Clear();
         if (blocks != null)
@@ -48,28 +46,6 @@ public static partial class AIBrain
             }
         }
         S._blockNote = S._blockedTargets.Count == 0 ? "" : string.Join(" / ", S._blockedTargets);
-        S._blockToolShort = toolShort;
-    }
-
-    // refactor S2b: the flag decides; with the test switch, the sentence is compared (TOOLSHORT-MISMATCH)
-    private static bool ToolShortRule(string note, bool flag, string where)
-    {
-        if (AITestSwitches.Test)
-        {
-            string mm = AIOutcomes.Mismatch("toolshort-" + where, AIOutcomes.ToolShortText(note), flag, $"note='{Trim(note, 120)}'");
-            if (mm != null) AIPlayerSpikeMod.Log("TOOLSHORT-MISMATCH " + mm);
-        }
-        return flag;
-    }
-
-    // A build's blocked targets are set, with their tool-short mark: a left-out goal target that is such a wall (its own
-    // estimate), or a block's words saying so. true: the candidates are built once more so the better-pick preparation runs at
-    // once — a tool-short block of a gather goal that the build before did not have, and not inside the rebuild this asks for.
-    internal static bool BlocksWantToolRebuild(ExpeditionQuery query, List<string> blocks)
-    {
-        string prevBlock = _blockNote; bool prevToolShort = S._blockToolShort;
-        SetBlockNote(blocks, query.LeftOutToolShort || blocks.Exists(AIOutcomes.ToolShortText));
-        return Goal.kind == GoalKind.Gather && ToolShortRule(_blockNote, S._blockToolShort, "rebuild") && !ToolShortRule(prevBlock, prevToolShort, "rebuild-prev") && !S._rebuildingForTool;
     }
 
     internal static bool _inCombat { get => S._inCombat; set => S._inCombat = value; }
@@ -144,10 +120,6 @@ public static partial class AIBrain
         List<AICandidate> candidates = null;
         foreach (var step in CollectCandidateSteps(b, result => candidates = result)) yield return step;
         AIFrameProf.Phase = "cands:after";
-        // 사실 수정 2026-11-09 (재실기 #44 등 60판: 채집·이동 목록 펼치기 둘, 45판: "(주요 목표 … 나옴)" 두 번): the tool-short rebuild
-        // ran the whole build inside and handed its finished choices here; composing and refining them again doubled them
-        if (b.Rebuilt) { complete(candidates); yield break; }
-
         using (AIFrameProf.S("cand.compose.view")) AITravel.ObserveView(server, player);   // 모드성능2 R2: Compose's first call, ahead (at most every 0.5 s: Compose's own call then returns at once)
         yield return R2Split;   // 모드성능2 R2: the view scan (and its 10 s save) | the area analysis, the verdicts and the exit choices (one piece: one map)
         int travelFrom = candidates.Count;

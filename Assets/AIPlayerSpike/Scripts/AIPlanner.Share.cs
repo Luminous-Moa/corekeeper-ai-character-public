@@ -205,6 +205,7 @@ public static partial class AIPlanner
         var w = new K1LaterWorld
         {
             Bag = bag, MeX = me.x, MeY = me.z,
+            Mines = id => Enum.TryParse(id, out ObjectID o) && AIMiningData.IsMiningItem(o),
             NearestSource = item =>
             {
                 var r = ShareSource(server, player, me, item, view);

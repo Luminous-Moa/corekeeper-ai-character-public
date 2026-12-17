@@ -619,7 +619,7 @@ public sealed class PlacesFacts
 public sealed class MemoryFacts
 {
     public int Seen, Ores, Stations;
-    public int CopperOres, TinOres;
+    public List<(string Id, int Count)> OreCounts = new List<(string Id, int Count)>();
 }
 
 public enum Compass { East, West, North, South }
@@ -1168,7 +1168,11 @@ public static class AIReportWorld
     public static string MemoryText(MemoryFacts m)
     {
         var f = m ?? new MemoryFacts();
-        return $"{MemorySummaryText(f.Seen, f.Ores, f.Stations)}, 기억한 구리 {f.CopperOres}곳, 주석 {f.TinOres}곳";
+        var parts = new List<string>();
+        foreach (var x in f.OreCounts)
+            if (x.Count > 0) parts.Add($"{(string.IsNullOrEmpty(x.Id) ? "기타" : x.Id)} {x.Count}곳");
+        if (parts.Count == 0) return MemorySummaryText(f.Seen, f.Ores, f.Stations);
+        return $"본 땅 {f.Seen}칸, 기억한 광석 {f.Ores}곳({string.Join(", ", parts)}), 기억한 제작대 {f.Stations}곳";
     }
 
     public static string MemoryField(ReportWorldFacts w, Func<string, string> esc)

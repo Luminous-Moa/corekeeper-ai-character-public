@@ -1125,6 +1125,7 @@ public static class AIReportFourZone
         }
         gn.Append('}');
         parts.Add(gn.ToString());
+        if (g?.GoalGround != null) parts.Add("\"goal_ground\":" + AIReportGoalGround.RenderJson(g.GoalGround, esc));
 
         // step (conditional).
         if (g != null && g.StepOk)
@@ -1165,6 +1166,8 @@ public static class AIReportFourZone
                         }
                     }
                 }
+                float resumeAt = g.Plan.Held?.ResumeAt ?? -1f;
+                if (resumeAt >= 0f) heldWhy += " · " + AIPlanHoldRules.WaitWords(resumeAt - nowT);   // a keep waits (AIPlanQueue.KeepWaits)
             }
             string planShort = AIPlanMaterials.FormatShort(g.PlanShort);
             string droppedJson = PlanDroppedNote.RenderLiveJson(g.Dropped, g.Plan, esc);

@@ -886,6 +886,10 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIReportGoalGroundGather.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIReportObsGather.cs"
     },
     {
@@ -995,6 +999,10 @@
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AITileReader.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIToolFacts.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -1290,6 +1298,10 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIBridgeConfig.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AIBuildFallback.cs"
     },
     {
@@ -1451,6 +1463,10 @@
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AICraftAsk.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AICraftChain.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -2078,6 +2094,10 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIReportGoalGround.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AIReportObs.cs"
     },
     {
@@ -2231,6 +2251,10 @@
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AITimelineSeq.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIToolPick.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -2400,5 +2424,5 @@
   "decompRoot": "C:/Dev/_ref/corekeeper-decomp",
   "out": "graph/graph.json",
   "summary": "graph/요약.md",
-  "codeRevision": "e545e92c411bba115cb414c25c4e5ec1eab32787"
+  "codeRevision": "77852a0dff9a048fed7d6fff23798e3500ea24e5"
 }

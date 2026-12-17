@@ -270,8 +270,7 @@ public static class AIGuardBreach
             if (!c.CanDig || c.WallOnCooldown || c.HasImmune || !c.WallDataOk || c.EstMiningDamage <= c.WallReduction || c.IsExplosive)
                 return new GuardBreachCell { Kind = GuardBreachCellKind.Blocked };
             int remHp = c.CurrentTileHp > 0 ? c.CurrentTileHp : c.PrefabMaxHp;
-            int perHit = c.EstMiningDamage - c.WallReduction;
-            int hits = Math.Max(1, (remHp + perHit - 1) / perHit);
+            int hits = Math.Max(1, AIPathBreak.Hits(true, remHp, c.WallReduction, c.EstMiningDamage));
             bool isBase = c.IsProtectedBoundary || c.IsPlacedWall;
             return new GuardBreachCell
             {

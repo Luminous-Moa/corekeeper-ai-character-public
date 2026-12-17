@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import fs from 'node:fs';
 import * as kg from '../knowledge/kg.mjs';
+import { bridgeHome } from './llm/home.mjs';
 import {
   BIOME_KO, EXTRA_KINDS, HEARD_ROLES, NOTICE_KEEP, OMIT_KINDS, TALK_KINDS, areaOf, cellOf, heardRow, hostName, mealsOf, observedCount, placeOf, planGoalKeys, roundEven, talkNames
 } from './memderive.mjs';
@@ -14,7 +15,7 @@ const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/,
 // The graph built in this checkout (node Tools/knowledge/build.mjs --dump <knowledge-dump.json>; git-ignored).
 export const DEFAULT_KG = path.resolve(HERE, '..', 'knowledge', 'data');
 export function kgCandidates(extra) {
-  return [extra, process.env.KG_DATA, DEFAULT_KG].filter(Boolean);
+  return [...new Set([extra, process.env.KG_DATA, path.join(bridgeHome(), 'knowledge'), DEFAULT_KG].filter(Boolean))];
 }
 // The first candidate with a graph: {game, dir} (game null when none, dir = the places looked at).
 export function findGame(extra) {

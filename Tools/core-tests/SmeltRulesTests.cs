@@ -99,6 +99,44 @@ public static class SmeltRulesTests
         var r40b2 = AISmeltRules.ReadyNow(new[] { doneEq, doneOver, stillLeft }, 3001, null, l => l.ReadyUnix, null);
         Program.Check(r40b1.Count == 1 && r40b1[0] == stillLeft && r40b2.Count == 1 && r40b2[0] == stillLeft,
             "SM40b. ReadyNow skips loads whose own share is already taken (Taken >= Expected) on both overloads");
+        // IsOwnedLoad: when SmeltOrderOn is true, closed SmeltHold with leftover Deferred=true is public (not owned)
+        Program.Check(
+            !AISmeltRules.IsOwnedLoad(smeltOrderOn: true, planTakes: false, hasOpenOrderHold: false, orderLeft: 5, smeltDeferOn: true, batchDeferred: true)
+            && AISmeltRules.IsOwnedLoad(smeltOrderOn: true, planTakes: false, hasOpenOrderHold: true, orderLeft: 5, smeltDeferOn: true, batchDeferred: true)
+            && !AISmeltRules.IsOwnedLoad(smeltOrderOn: true, planTakes: true, hasOpenOrderHold: false, orderLeft: 0, smeltDeferOn: false, batchDeferred: false)
+            && AISmeltRules.IsOwnedLoad(smeltOrderOn: false, planTakes: false, hasOpenOrderHold: false, orderLeft: 0, smeltDeferOn: true, batchDeferred: true),
+            "SM40c-own. IsOwnedLoad requires planTakes or open SmeltHold with Left>0 when SmeltOrderOn; Deferred fallback applies only when SmeltOrderOn is off");
+
+        // ReadyNowOwned across consecutive ticks with Alerted updates:
+        // 1) unowned skipped; 2) multi-station waits until all owned loads for same output finish;
+        // 3) when one sibling wakes and another is busy/skipped, markAlerted marks both so next tick does not double-wake;
+        // 4) when ALL owned loads for an output are skipped, markAlerted is empty so later Hold transition wakes once.
+        var ownA = Load(5); ownA.Key = "station:Furnace@1,1"; ownA.Output = "CopperBar"; ownA.ReadyUnix = 3000;
+        var ownB = Load(5); ownB.Key = "station:Furnace@2,2"; ownB.Output = "CopperBar"; ownB.ReadyUnix = 3100;
+        var pubC = Load(5); pubC.Key = "station:Furnace@3,3"; pubC.Output = "CopperBar"; pubC.ReadyUnix = 3000;
+        var ownTin = Load(3); ownTin.Key = "station:Furnace@4,4"; ownTin.Output = "TinBar"; ownTin.ReadyUnix = 3000;
+        Func<SmeltLoad, bool> owned = x => x.Key != pubC.Key;
+        var roEarly = AISmeltRules.ReadyNowOwned(new[] { ownA, ownB, pubC, ownTin }, 3050, null, null, owned, null, out var mEarly);
+        foreach (var x in mEarly) x.Alerted = true;
+        var roPartial = AISmeltRules.ReadyNowOwned(new[] { ownA, ownB, pubC, ownTin }, 3100, ownA.Key, null, owned, null, out var mPartial);
+        foreach (var x in mPartial) x.Alerted = true;
+        var roAfterBusy = AISmeltRules.ReadyNowOwned(new[] { ownA, ownB, pubC, ownTin }, 3102, null, null, owned, null, out var mAfterBusy);
+        // All-skipped batch: stays un-alerted until Hold transition (skip=null)
+        var skA = Load(5); skA.Key = "station:Furnace@5,5"; skA.Output = "CopperBar"; skA.ReadyUnix = 3000;
+        var skB = Load(5); skB.Key = "station:Furnace@6,6"; skB.Output = "CopperBar"; skB.ReadyUnix = 3100;
+        var roAllSkip = AISmeltRules.ReadyNowOwned(new[] { skA, skB }, 3100, null, null, _ => true, _ => true, out var mAllSkip);
+        foreach (var x in mAllSkip) x.Alerted = true;
+        bool skUnalertedAfterSkip = !skA.Alerted && !skB.Alerted;
+        var roHoldWake = AISmeltRules.ReadyNowOwned(new[] { skA, skB }, 3102, null, null, _ => true, null, out var mHoldWake);
+        foreach (var x in mHoldWake) x.Alerted = true;
+        var roHoldSecond = AISmeltRules.ReadyNowOwned(new[] { skA, skB }, 3104, null, null, _ => true, null, out _);
+        Program.Check(roEarly.Count == 1 && roEarly[0] == ownTin && ownTin.Alerted
+            && roPartial.Count == 1 && roPartial[0] == ownB && mPartial.Count == 2 && ownA.Alerted && ownB.Alerted
+            && roAfterBusy.Count == 0 && mAfterBusy.Count == 0
+            && roAllSkip.Count == 0 && mAllSkip.Count == 0 && skUnalertedAfterSkip
+            && roHoldWake.Count == 2 && mHoldWake.Count == 2 && skA.Alerted && skB.Alerted
+            && roHoldSecond.Count == 0,
+            "SM40c. ReadyNowOwned waits for full owned output, marks sibling loads alerted once a batch wakes (no double wake), and preserves Alerted=false when the whole batch is skipped");
         Program.Check(AISmeltRules.ReadyText(Load(5), 120).Contains("내가 넣어 둔 CopperBar 5개분 가공이 예상상 다 됐음") && AISmeltRules.Trigger == "smelt_ready", "SM41. the ready words name the station, result and count");
 
         // report words

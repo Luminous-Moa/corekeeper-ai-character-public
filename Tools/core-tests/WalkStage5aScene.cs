@@ -372,8 +372,13 @@ namespace ApproachScene
         private static string ShareDrawShortAt(int2 tile, List<(string item, int need, int bag, int chests)> counted) => ShareDrawShortMsg;
         public const float StationRange = 2.5f;
         public static Func<AIMemory.Station, List<int2>> StandTilesForFn;
+        public static Func<AIMemory.Station, List<int2>> RootStandTilesForFn;
         public static List<int2> StandTilesFor(World w, Entity p, AIMemory.Station s)
             => StandTilesForFn != null ? StandTilesForFn(s) : new List<int2> { s.tile + new int2(1, 0) };
+        internal static List<int2> DirectWalkStandsFor(World w, Entity p, ObjectID id, int2 tile, float reach)
+            => StandTilesFor(w, p, new AIMemory.Station { id = id, tile = tile });
+        public static List<int2> RootStandTilesFor(World w, Entity p, AIMemory.Station s)
+            => RootStandTilesForFn != null ? RootStandTilesForFn(s) : new List<int2>();
         internal static List<AIMemory.Station> KnownMemoryAndBaseStations(float3 pos) => AIMemory.RememberedStations(pos);
         private static ObjectID StationFor(World w, Entity p, ObjectID item) => ObjectID.None;
     }
@@ -402,6 +407,18 @@ namespace ApproachScene
         }
         public static PlanSlotProbe NextProbe;
         public static PlanSlotProbe ProbePlanSlot(World w, Entity p, ObjectID item, int2 center, string planId, float arriveR, string stickyKey) => NextProbe;
+        public static Func<ObjectID, int2, (bool ok, int2 root, int steps)> TryRootCutFn;
+        internal static bool TryBasePlaceRootCut(World w, Entity p, ObjectID item, int2 anchor, out int2 rootTile, out int routeSteps)
+        {
+            if (TryRootCutFn != null)
+            {
+                var r = TryRootCutFn(item, anchor);
+                rootTile = r.root; routeSteps = r.steps;
+                return r.ok;
+            }
+            rootTile = default; routeSteps = -1;
+            return false;
+        }
     }
 
     public sealed class PlaceArea { public int2 center; public float radius; public string word; }
@@ -567,6 +584,7 @@ namespace ApproachScene
         public static object BestPairObj = new object();
         public static bool IsHungry;
         public static bool ActionableVisible = true;
+        public static bool VisibleNeedsWalk;
         public static int MemoryRankVal = 1;
 
         private static bool HasBagPutPair(World w, Entity p, string a, string b) => HasPutPair;
@@ -574,7 +592,11 @@ namespace ApproachScene
         private static object BestPair(World w, Entity p) => BestPairObj;
         private static bool NeedsFood(World w, Entity p, AIObservation o) => IsHungry;
         private static List<PotView> KnownPotsInView(World w, Entity p, string where) => new List<PotView>(InViewPots);
-        private static bool HasActionableVisiblePot(World w, Entity p, AIObservation o, LifeSelection g, PotView pot, object best, bool hungry) => ActionableVisible;
+        private static bool HasActionableVisiblePot(World w, Entity p, AIObservation o, LifeSelection g, PotView pot, object best, bool hungry, out bool requiresWalk)
+        {
+            requiresWalk = VisibleNeedsWalk;
+            return ActionableVisible;
+        }
         private static string PotKey(PotView pot) => AIPlaces.ObjectId("pot", pot.id.ToString(), pot.tile.x, pot.tile.y);
         private static string PotKey(PotMem pot) => AIPlaces.ObjectId("pot", pot.id.ToString(), pot.tile.x, pot.tile.y);
         private static List<PotMem> KnownPots() => new List<PotMem>(KnownPotList);
@@ -628,12 +650,14 @@ namespace ApproachScene
             AICraft.CanActVisible = true;
             AICraft.ShareDrawShortMsg = null;
             AICraft.StandTilesForFn = null;
+            AICraft.RootStandTilesForFn = null;
             AIMaintenance.KnownList.Clear();
             AIMaintenance.CurrentState = new AIMaintenance.State();
             AIMaintenance.PreCheckOk = true;
             AIMaintenance.MutationCount = 0;
             AIBasePlan.Boundary = null;
             AIBasePlanPlace.NextProbe = default;
+            AIBasePlanPlace.TryRootCutFn = null;
             AIPlaceSpot.Immediate.Clear();
             AIPlaceSpot.ForTileOk = false;
             AIPlaceSpot.ForTileNoStand = false;
@@ -653,6 +677,7 @@ namespace ApproachScene
             AICook.BestPairObj = new object();
             AICook.IsHungry = false;
             AICook.ActionableVisible = true;
+            AICook.VisibleNeedsWalk = false;
             AICook.MemoryRankVal = 1;
         }
     }

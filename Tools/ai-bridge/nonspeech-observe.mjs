@@ -9,9 +9,9 @@
 //   (c) a periodic / no-goal call: the open host instructions (c1) and the plan being followed (c2)
 // Observe only: nothing here changes the LLM input (brief, turn, the selected report), the memory files or the SQLite
 // database, the prefetch store, the selector, or any line of plan.jsonl / recall.jsonl. Every input is read-only.
-// Switch (on by default since 2026-11-17, user "관측 늘 켜"): config nonSpeechObserve {on:true, aReportFixed:false,
-// budgetMs:50}. The mark file logs/nonspeech-observe.off turns it off (no restart; wins over config and the .on file);
-// config on:false turns it off unless logs/nonspeech-observe.on exists. Off: plan.mjs never calls judge(); this module only imports pure JS. The SQLite reader (memdb.mjs, which
+// Off by default. Set config.nonSpeechObserve.on === true or create logs/nonspeech-observe.on to enable.
+// logs/nonspeech-observe.off overrides both settings without a restart.
+// While off, plan.mjs never calls judge(). The SQLite reader (memdb.mjs, which
 // imports node:sqlite at its top) is never imported statically: only while the switch is on and the mod writes the memory
 // database (by default since 2026-11-25: unless AIPlayers/memsql.off exists; before, with AIPlayers/memsql.on), by a dynamic
 // import() in prepare() (review F8).
@@ -29,7 +29,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { namesOf } from '../knowledge/kg.mjs';
 
-export const DEFAULTS = Object.freeze({ on: true, aReportFixed: false, budgetMs: 50 });
+export const DEFAULTS = Object.freeze({ on: false, aReportFixed: false, budgetMs: 50 });
 export const MARK = 'nonspeech-observe.on';
 export const MARK_OFF = 'nonspeech-observe.off';   // off without a restart; wins over config and MARK
 export const LOG_FILE = 'nonspeech-observe.jsonl';
@@ -317,11 +317,12 @@ export const orderKey = (w) => (w.length <= 120 ? w : `${w.slice(0, 100)}…#${c
 const pctOf = (st) => { const p = String(st).match(/(\d+)%/); if (p) return +p[1]; if (/^부서짐/.test(st)) return 0; const f = String(st).match(/(\d+)\/(?:최대 )?(\d+)/); return f && +f[2] > 0 ? Math.round((+f[1] / +f[2]) * 100) : null; };
 const kindByName = (n) => (/MiningPick|Pickaxe|Shovel|Hoe|FishingRod|WaterCan|Drill/.test(n) ? 'tool' : /Armor|Helm|Boots|Gloves|Pants|Breast|Necklace|Ring/.test(n) ? 'armor' : 'weapon');
 const GOOD = /^(쓸 만함|새것|보강됨)/;
-// me.gear: "곡괭이 2자루 …: WoodMiningPick[슬롯 5] 쓸 만함(…) · …, CopperMiningPick[슬롯 6, 손] 닳음(…) / 근접 무기 …"
+// me.gear: "캐는 도구 2개 …: WoodMiningPick[슬롯 5] 쓸 만함(…) · …, CopperMiningPick[슬롯 6, 손] 닳음(…) / 근접 무기 …"; a part whose
+// items all broke starts "쓸 수 있는 캐는 도구 없음", and older logs say "곡괭이 n자루" for the same role
 export function gearRoles(gear) {
   const map = new Map();
   for (const g of String(gear || '').split(' / ')) {
-    const role = /^곡괭이/.test(g) ? 'tool' : /^(근접 무기|캐는 무기)/.test(g) ? 'weapon' : /^방어구/.test(g) ? 'armor' : null;
+    const role = /^(?:쓸 수 있는 )?(?:곡괭이|캐는 도구)/.test(g) ? 'tool' : /^(근접 무기|캐는 무기)/.test(g) ? 'weapon' : /^방어구/.test(g) ? 'armor' : null;
     for (const m of g.matchAll(/([A-Z][A-Za-z0-9_]*)\[슬롯 (\d+)(, 손)?\] ([^(]+)\(/g)) map.set(+m[2], { item: m[1], role, held: !!m[3], good: GOOD.test(m[4].trim()) });
   }
   return map;

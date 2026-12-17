@@ -15,6 +15,7 @@ public static class FourZoneRenderTests
 
     public static void Run()
     {
+        GoalGroundAtSend();
         TopLevelAndAll17TimelineKinds();
         HostStopIndependentGoalAndOrphanFallback();
         DownMergeDownGoalAndZeroIdFallback();
@@ -25,6 +26,44 @@ public static class FourZoneRenderTests
         FiveItemHaveNowAndRecentFirstParity();
         MultiDownGoalsAndSlimPreservesUnacceptedTimeline();
         MultiTurnDecisionOrderTransitionsDedupAndObsParity();
+    }
+
+    private static void GoalGroundAtSend()
+    {
+        var plan = new AIPlanQueue();
+        plan.Set("llm:claude#9", new List<PlanStep> {
+            new PlanStep("goto", "", 1, "tile:1,2"), new PlanStep("goto", "", 1, "tile:3,4") });
+        var draft = new GoalFacts { Real = true, By = "me", Source = plan.Source, Do = "goto", Plan = plan,
+            Orders = new AIHostOrders(), Where = plan.Current.Where, Text = "goto " + plan.Current.Where };
+        GoalGroundFacts Ground(string id) => AIReportGoalGround.Summarize(1, 0,
+            new List<AIReportGoalGround.Tile> { new AIReportGoalGround.Tile { Ground = id } }, "goto", null);
+        draft.GoalGround = Ground("GroundStoneBlock");
+        var waiting = GoalFacts.CloneSnapshot(draft);
+        Check(!ReferenceEquals(waiting.GoalGround, draft.GoalGround), "ground snapshot detached");
+        draft.Where = plan.Advance().Where;
+        draft.Text = "goto " + draft.Where;
+        draft.GoalGround = Ground("GroundDirtBlock");
+        var next = GoalFacts.CloneSnapshot(draft);
+        draft.GoalGround = null;
+        foreach (var g in new[] { waiting, next, GoalFacts.CloneSnapshot(draft) })
+        {
+            var result = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Unix = 1770001000,
+                NowT = 10, Goal = g, World = new ReportWorldFacts(), Stock = new ReportStockFacts(), Esc = Esc });
+            using var doc = JsonDocument.Parse(result.ReportJson);
+            var work = doc.RootElement.GetProperty("state").GetProperty("work");
+            if (g.GoalGround == null)
+            {
+                Check(!work.TryGetProperty("goal_ground", out _), "no ground without a target snapshot");
+                continue;
+            }
+            string where = g == waiting ? "tile:1,2" : "tile:3,4";
+            var ground = work.GetProperty("goal_ground");
+            Check(work.EnumerateObject().Take(2).Select(p => p.Name).SequenceEqual(new[] { "goal_now", "goal_ground" }) &&
+                work.GetProperty("goal_now").GetProperty("where").GetString() == where && g.Plan.Current.Where == where &&
+                ground.GetProperty("ground").GetString() == (g == waiting ? "GroundStoneBlock" : "GroundDirtBlock") &&
+                !ground.TryGetProperty("where", out _) &&
+                !AIReportGoal.BridgeJson(g, Esc, result.Exposure).Contains("goal_ground"), "same step and ground while delivery waits");
+        }
     }
 
     private static void TopLevelAndAll17TimelineKinds()
@@ -38,6 +77,8 @@ public static class FourZoneRenderTests
         var orders = new AIHostOrders();
         orders.Add(ord3, null);
 
+        const string drops = "base의 note는 앞 120자만 유지했고 초과분은 잘림 / about[0] 1 뺌(글자가 아님)";
+        var reply = AIPlanProtocol.Read(JsonSerializer.Serialize(new { shape_dropped = drops }));
         var decision = new DecisionFacts
         {
             Report = 11,
@@ -48,7 +89,7 @@ public static class FourZoneRenderTests
             At = 160f,
             Unix = nowUnix - 40,
             AppliedSeq = 101L,
-            PartialRejects = new List<string> { "계획을 1단계까지만 받음: 2단계 불가" },
+            PartialRejects = new List<string> { "계획을 1단계까지만 받음: 2단계 불가", AIPlanRules.RejectedStart(null, reply.ShapeDroppedRaw) },
         };
 
         // 2) answer_rejected (seq 102)
@@ -280,6 +321,11 @@ public static class FourZoneRenderTests
             var myDec = tl.First(x => x.GetProperty("kind").GetString() == "my_decision");
             var ansRej = tl.First(x => x.GetProperty("kind").GetString() == "answer_rejected");
             var decEffs = myDec.GetProperty("effects").EnumerateArray().Select(e => e.GetProperty("kind").GetString()).ToList();
+            var partial = myDec.GetProperty("effects").EnumerateArray()
+                .Where(e => e.GetProperty("kind").GetString() == "answer_partial_rejected")
+                .Select(e => e.GetProperty("detail").GetString()).ToList();
+            Check(partial.Count(x => x == AIPlanRules.ShapeDroppedHead + drops) == 1,
+                "FZ1-M2 combined shape_dropped stays in one detail alongside a plan rejection");
             Check(decEffs.Contains("answer_partial_rejected") && decEffs.Contains("plan_dropped") && decEffs.Contains("order_changed")
                 && ansRej.GetProperty("reason").GetString() == "응답 JSON 형식 오류"
                 && !tl.Any(x => x.GetProperty("kind").GetString() == "event" && x.GetProperty("text").GetString().Contains("단계까지만")),

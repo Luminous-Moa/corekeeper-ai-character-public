@@ -35,7 +35,12 @@ export function loadGraph(dataRoot = path.join(HERE, 'data'), { extraNames = tru
   const build = fs.readFileSync(path.join(dataRoot, 'current.txt'), 'utf8').trim();
   const g = readJson(path.join(dataRoot, build, 'graph.json'));
   indexGraph(g);
-  if (extraNames) applyNames(g);
+  if (extraNames) {
+    const buildExtra = path.join(dataRoot, build, 'names-extra.json');
+    const rootExtra = path.join(dataRoot, 'names-extra.json');
+    const chosen = fs.existsSync(buildExtra) ? buildExtra : (fs.existsSync(rootExtra) ? rootExtra : undefined);
+    applyNames(g, chosen);
+  }
   return g;
 }
 
@@ -49,15 +54,26 @@ export function loadGraph(dataRoot = path.join(HERE, 'data'), { extraNames = tru
 export function applyNames(g, file = path.join(HERE, 'names-extra.json')) {
   let added = 0;
   if (fs.existsSync(file)) {
-    const doc = readJson(file);
-    const build = g.game?.steamBuildId;
-    if (doc.build != null && build != null && String(doc.build) !== String(build)) {
-      console.warn("names-extra: build mismatch (" + doc.build + " vs " + build + ")");
-    }
-    for (const x of doc.names || []) {
-      const n = g.nodes[x.k];
-      if (!n || n.ko || n.name !== x.name) continue;
-      n.ko = x.ko; if (!n.en && x.en) n.en = x.en; n.koFrom = x.term; added++;
+    try {
+      const doc = readJson(file);
+      if (doc && typeof doc === 'object') {
+        const build = g.game?.steamBuildId;
+        if (doc.build != null && build != null && String(doc.build) !== String(build)) {
+          console.warn("names-extra: build mismatch (" + doc.build + " vs " + build + ")");
+        }
+        const entries = Array.isArray(doc.names) ? doc.names : [];
+        if (doc.names !== undefined && !Array.isArray(doc.names)) {
+          console.warn(`names-extra: invalid names field in ${file}`);
+        }
+        for (const x of entries) {
+          if (!x || typeof x !== 'object') continue;
+          const n = g.nodes[x.k];
+          if (!n || n.ko || n.name !== x.name) continue;
+          n.ko = x.ko; if (!n.en && x.en) n.en = x.en; n.koFrom = x.term; added++;
+        }
+      }
+    } catch (err) {
+      console.warn(`names-extra: failed to read ${file} (${err?.message || err})`);
     }
   }
   const TIER = { rare: '희귀', epic: '에픽' };

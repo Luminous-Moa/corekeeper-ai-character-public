@@ -8,7 +8,7 @@ using System.Collections.Generic;
 
 public static class BasePlanSlotsTests
 {
-    public static void Run() { MainBase(); Fits(); Pick(); Holds(); Decide(); PlanPlace(); Script(); Wired(); NamedSlotTry(); }
+    public static void Run() { MainBase(); Fits(); Pick(); Holds(); Decide(); DefersItemsAndSig(); PlanPlace(); Script(); Wired(); NamedSlotTry(); RootCutStep(); }
 
     static string Src(string rel) => System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", rel)).Replace("\r\n", "\n");
     static string NoComments(string s) => System.Text.RegularExpressions.Regex.Replace(s, @"//[^\n]*", "");
@@ -120,6 +120,24 @@ public static class BasePlanSlotsTests
         Program.Check(infoBefore && named.Count == 1 && named[0].Id == "s2" && auto.Count == 1 && auto[0].Id == "s1"
             && heldOther.Count == 0 && placed.Count == 0 && digging.Count == 0 && cleared && deferNow && wired,
             $"BASEPLANSLOTS onlyId LeftOut bypass & NamedFailed: info={infoBefore} named={named.Count} auto={auto.Count} constraints={heldOther.Count}/{placed.Count}/{digging.Count} cleared={cleared} defer={ans.Act}/{ans.Reason} wired={wired}");
+    }
+
+    static void RootCutStep()
+    {
+        bool okVisible = AIBasePlanSlots.TryRootCutStep(0, new[] { (3, 4, true, false, true), (4, 4, true, false, false) }, out var first)
+            && first == (3, 4);
+        bool rejFill = !AIBasePlanSlots.TryRootCutStep(1, new[] { (3, 4, true, false, true) }, out _);
+        bool rejWall = !AIBasePlanSlots.TryRootCutStep(0, new[] { (3, 4, true, false, true), (4, 4, false, false, true) }, out _);
+        bool rejProtected = !AIBasePlanSlots.TryRootCutStep(0, new[] { (3, 4, true, false, true), (4, 4, true, true, true) }, out _);
+        bool rejUnseen = !AIBasePlanSlots.TryRootCutStep(0, new[] { (3, 4, true, false, false) }, out _);
+        bool rejEmpty = !AIBasePlanSlots.TryRootCutStep(0, Array.Empty<(int, int, bool, bool, bool)>(), out _);
+        var sides1 = AIBasePlanSlots.PlaceSideTiles(5, 5, 1, 1);
+        var sides2 = AIBasePlanSlots.PlaceSideTiles(5, 5, 2, 2);
+        bool sidesOk = sides1.Count == 4 && sides1.Contains((4, 5)) && sides1.Contains((6, 5)) && sides1.Contains((5, 4)) && sides1.Contains((5, 6))
+            && !sides1.Contains((4, 4)) && !sides1.Contains((6, 6))
+            && sides2.Count == 8 && !sides2.Contains((4, 4)) && !sides2.Contains((7, 7));
+        Program.Check(okVisible && rejFill && rejWall && rejProtected && rejUnseen && rejEmpty && sidesOk,
+            $"BASEPLANSLOTS TryRootCutStep & PlaceSideTiles: ok={okVisible}, rejFill={rejFill}, rejWall={rejWall}, rejProtected={rejProtected}, rejUnseen={rejUnseen}, rejEmpty={rejEmpty}, sides={sidesOk}");
     }
 
     static BasePlanSlot S(string id, string item, int x, int y, int w, int h, string state = BasePlanSlot.Free, string zone = "craft") =>
@@ -270,12 +288,54 @@ public static class BasePlanSlotsTests
             "BASEPLANSLOTS decide (6.1): a slot in reach → placed there; far → the walk to it");
         var none = A(); var stuck = A(); stuck.HoldStop = true; stuck.HoldWhy = "호스트가 풀기 전엔 Workbench 놓기 불가";
         var dn = AIBasePlanSlots.Decide(none); var ds = AIBasePlanSlots.Decide(stuck);
-        Program.Check(dn.Act == PlanPlaceAct.Defer && dn.Reason == PlanPlaceAnswer.NoSlot && dn.Key == "slot:station2x2" && dn.Why.Contains("재설계 요청") && ds.Act == PlanPlaceAct.Defer && ds.Reason == PlanPlaceAnswer.Hold && ds.Why.Contains(stuck.HoldWhy),
+        Program.Check(dn.Act == PlanPlaceAct.Defer && dn.Reason == PlanPlaceAnswer.NoSlot && dn.Key == "slot:station2x2" && dn.NoSlotState == PlanNoSlotState.Requested && dn.Why.Contains("설계 자리 없음(slot:station2x2, 재설계 요청함)") && ds.Act == PlanPlaceAct.Defer && ds.Reason == PlanPlaceAnswer.Hold && ds.Why.Contains(stuck.HoldWhy),
             $"BASEPLANSLOTS decide (3판 2.4-4): no slot → deferred at once (no 3 min wait; its S-slot key {dn.Key}); stuck / claude down (Hold) → deferred with its words: {dn.Why} / {ds.Why}");
+        var cap = A(); cap.NoSlotState = PlanNoSlotState.Capped; cap.CapWaitMin = 15;
+        var capZero = A(); capZero.NoSlotState = PlanNoSlotState.Capped; capZero.CapWaitMin = 0;
+        var notReq = A(); notReq.NoSlotState = PlanNoSlotState.NotRequested;
+        var dCap = AIBasePlanSlots.Decide(cap); var dCap0 = AIBasePlanSlots.Decide(capZero); var dNotReq = AIBasePlanSlots.Decide(notReq);
+        string capChat = AIBasePlanSlots.NoSlotCapText("WoodenWorkBench", 12);
+        string capChat0 = AIBasePlanSlots.NoSlotCapText("WoodenChest", 0);
+        Program.Check(dCap.Act == PlanPlaceAct.Defer && dCap.Reason == PlanPlaceAnswer.NoSlot && dCap.Key == "slot:station2x2" && dCap.NoSlotState == PlanNoSlotState.Capped && dCap.CapWaitMin == 15
+                      && dCap.Why.Contains("설계 자리 없음(slot:station2x2, 한 시간 기지 설계 한도 도달 — 약 15분 뒤 재설계 가능)")
+                      && dCap0.Why.Contains("약 1분 뒤 재설계 가능")
+                      && dNotReq.Act == PlanPlaceAct.Defer && dNotReq.Reason == PlanPlaceAnswer.NoSlot && dNotReq.Key == "slot:station2x2" && dNotReq.NoSlotState == PlanNoSlotState.NotRequested
+                      && dNotReq.Why.Contains("설계 자리 없음(slot:station2x2, 재설계 대기 — 아직 요청되지 않음)")
+                      && capChat == "작업대 놓을 설계 자리가 없는데 이번 한 시간 기지 설계 한도를 다 써서 약 12분 뒤에 다시 요청할게요."
+                      && capChat0 == "상자 놓을 설계 자리가 없는데 이번 한 시간 기지 설계 한도를 다 써서 약 1분 뒤에 다시 요청할게요.",
+            $"BASEPLANSLOTS NoSlot states: cap='{dCap.Why}' notReq='{dNotReq.Why}' chat='{capChat}'");
         var busy = A(); busy.SlotsBusy = true; busy.WaitedMs = 10_000; var busyOver = A(); busyOver.SlotsBusy = true; busyOver.WaitedMs = AIBasePlanSlots.JudgeWaitMs;
         var db = AIBasePlanSlots.Decide(busy); var dbo = AIBasePlanSlots.Decide(busyOver);
         Program.Check(db.Act == PlanPlaceAct.Wait && db.Key == "" && !db.Why.Contains("넓히기") && db.Why.Contains("지금 가거나 놓을 수 없음") && dbo.Act == PlanPlaceAct.Defer && dbo.Reason == PlanPlaceAnswer.Busy && dbo.Key == "" && !dbo.Why.Contains("넓히기"),
             $"BASEPLANSLOTS decide (review-b9 꼭 2 · 확인 6 · 3판): slots of the size there but none usable now → wait up to 3 min then deferred (busy), no S-slot key and no widening words: {db.Why} / {dbo.Why}");
+    }
+
+    static void DefersItemsAndSig()
+    {
+        var d = new PlanDefers();
+        Func<string, string, bool> busyYes = (id, m) => true, busyNo = (id, m) => false;
+        d.Note("Grok", "TinWorkbench", 1, 1, "slot:station1x1", PlanPlaceAnswer.NoSlot, 1000);
+        d.Note("Grok", "InventoryChest", 1, 1, "", PlanPlaceAnswer.Busy, 1000, new[] { "s1" });
+        d.Note("Grok", "Furnace", 1, 1, "slot:station1x1", PlanPlaceAnswer.Outside, 1000);
+        d.Note("Claude", "CopperAnvil", 1, 1, "slot:station1x1", PlanPlaceAnswer.Hold, 1000);
+        string sig = d.SigFor("Grok");
+        int countBefore = d.All.Count;
+        string sigOther = d.SigFor("Claude");
+        string sigEmpty = d.SigFor("Gemini");
+        bool pureRead = d.All.Count == countBefore;
+        var itemsLive = d.ItemsFor("Grok", 2000, busyYes);
+        var itemsBusyGone = d.ItemsFor("Grok", 2000, busyNo);
+        var itemsExpired = d.ItemsFor("Grok", 1000 + AIBasePlanSlots.DeferMs, busyYes);
+        string hook = NoComments(Src("AIBasePlanPlace.cs"));
+        bool wired = hook.Contains("ask.NoSlotState = AIBasePlan.NoSlotStatus(out int waitMin);")
+                     && hook.Contains("AIBasePlanSlots.NoSlotCapText(item.ToString(), a.CapWaitMin)")
+                     && hook.Contains("public static string DeferredSigFor(string member)")
+                     && hook.Contains("public static List<string> DeferredItemsFor(string member)")
+                     && hook.Contains("DesignSeen(slots, now, judge);");
+        Program.Check(sig == "TinWorkbench,InventoryChest" && sigOther == "CopperAnvil" && sigEmpty == "" && pureRead
+                      && itemsLive.Count == 2 && itemsLive[0] == "TinWorkbench" && itemsLive[1] == "InventoryChest"
+                      && itemsBusyGone.Count == 1 && itemsBusyGone[0] == "TinWorkbench" && itemsExpired.Count == 0 && wired,
+            $"BASEPLANSLOTS PlanDefers ItemsFor/SigFor: sig='{sig}' pure={pureRead} live={itemsLive.Count} busyGone={itemsBusyGone.Count} expired={itemsExpired.Count} wired={wired}");
     }
 
     static void PlanPlace()

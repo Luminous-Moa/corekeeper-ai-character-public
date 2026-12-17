@@ -19,15 +19,15 @@ public static class UpperPlanFixTests
         Program.Check(AIPlanRules.Hold("defer", false, "받음", true) == HoldMeaning.Stop, "N6: the report did not carry that instruction (a newer one came): stop");
         Program.Check(AIPlanRules.Hold("defer", true, "받음", false) == HoldMeaning.Stop, "N6: nothing running: stop (stands as before)");
         string brief = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
-        Program.Check(brief.Contains("그 hold는 그 지시 하나를 미룸·포기로 바꾸고 하던 목표·계획은 그대로 이어 간다")
-            && brief.Contains("하던 목표 자체를 그만두게 하는 방법은 set(다른 목표·계획으로 바꿈), keep·ask의 step.stop"),
+        Program.Check(brief.Contains("단 active 최신 지시가 '받음'이고 기존 목표가 있을 때 hold+order defer/drop은 그 지시만 미룸/포기하고 기존 목표 유지")
+            && brief.Contains("현 목표 중단은 set, keep·ask의 step.stop, 또는 일반 hold."),
             "N6: the brief states the refusal fact and the explicit ways to end the running goal");
         // S1 (독립 검수 2026-11-09): the host-order rule says the hold condition the code has (AIPlanRules.Hold: 받음 and work
         // running), not "every hold defer / drop goes on"; and the host_said "order is required" rule says what an order-less
         // hold does (ApplyHold: HoldPutsOff -> 미룸), so the two sentences agree
         Program.Check(!brief.Contains("keep이나 hold에 쓴 defer·drop은 그 지시만 미루거나 포기하고, 그 전부터 하던 목표·계획은 이어 간다")
-            && brief.Contains("hold에 쓴 defer·drop은 그 지시(active인 최신 지시)가 아직 받음(새로 받은 지시)이고 그 전부터 하던 목표·계획이 있을 때 그 지시 하나를 미루거나 포기하고 하던 일을 이어 간다. 그 밖의 hold는 하던 목표·계획을 내려놓는다")
-            && brief.Contains("**wake.trigger가 host_said면 반드시 쓴다**(order를 생략하면 그 지시는 받음 그대로 남는다. hold는 예외다: order를 생략한 hold는 그 지시를 미룸으로 바꾸므로")
+            && brief.Contains("keep 또는 새 '받음' 지시+기존 목표 상태의 hold에 쓴 defer·drop은 기존 목표 유지; 그 밖의 hold는 내려놓고 대기")
+            && brief.Contains("**wake.trigger가 host_said면 반드시 쓴다**(예외: order 생략 hold는 새 지시 미룸+하던 일 내려놓음)")
             && AIPlanRules.HoldPutsOff(null) && AIPlanRules.HoldPutsOff("") && !AIPlanRules.HoldPutsOff("follow"),
             "S1: the brief's hold + defer / drop sentence has the code's condition, and the order-less hold is stated as the exception to 'order required'");
 
@@ -70,7 +70,7 @@ public static class UpperPlanFixTests
         q.Set("a", new List<PlanStep> { new PlanStep("follow", null, 0), new PlanStep("follow", null, 0) }); q.Pause("x"); q.Set("b", new List<PlanStep> { new PlanStep("follow", null, 0) });
         Program.Check(q.Paused == null && q.Source == "b", "N7: a new plan (set) replaces the waiting one");
         Program.Check(AIPlanRules.Watching(false, false, true, false), "N7: the planner counts a waiting plan as a step about to start (watched)");
-        Program.Check(brief.Contains("plan_step_unused") && brief.Contains("keep이면 원래 다음 단계를 시작하고") && !brief.Contains("아니면 계획 끝에 {\"do\":\"store\",\"item\":\"CopperBar\"}처럼 store 단계를 넣어 기지 상자에 보관한다"),
+        Program.Check(brief.Contains("plan_step_unused로 1회 물음(keep=계속, set=교체)") && !brief.Contains("아니면 계획 끝에 {\"do\":\"store\",\"item\":\"CopperBar\"}처럼 store 단계를 넣어 기지 상자에 보관한다"),
             "N7: the brief names the call and states the facts instead of the store rule");
 
         // ---- LegacyCancelledBy disk-load compatibility and AIStepResult explicit outcomes for upper stop / chosen completion

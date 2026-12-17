@@ -42,6 +42,7 @@ internal static partial class TestGroups
         ("S9A-C3", Stage9aC3Tests.Run),   // AIDownLog, AIReportSlim.Downs, Vitals facts rendering, CombatPlayerDown, Failures owner, FullRejected, MeBodyFacts
         ("S9A-C4", Stage9aC4Tests.Run),   // FitTeamFacts/TeamBudgetMetrics, A-H2 value DTOs, A-D1/F1-33/F1-34/A-D5 cleanup
         ("M1-CUR", TimelineCursor4ZoneTests.Run),   // 4-zone timeline cursor, monotonic sequence, TryReload, DownLog/DownLoss, PartialRejects
+        ("GOAL-GROUND", GoalGroundTests.Run),
         ("FZ1-M2", FourZoneRenderTests.Run),   // 4-zone renderer, 17 timeline kinds, side-facts v6/v2/v5/stock-v2, temporary dual
         ("BRIEF-RULE", BriefRuleTests.Run),   // brief.md rule text vs code behavior checks
     };

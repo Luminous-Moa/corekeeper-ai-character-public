@@ -12,6 +12,7 @@ import {
 } from './memrender.mjs';
 
 import * as kg from '../knowledge/kg.mjs';
+import { itemQueryFields } from './item-names.mjs';
 import { randomUUID } from 'node:crypto';
 
 // Character budgets remain available to replay callers.
@@ -1391,13 +1392,10 @@ export const QUERY_NAMES = Object.keys(Q);
 // I6 (2026-11-12): a field written under another name is read as the right one (실기 4판: goal with "target", follow with
 // "target" cost a second round of 13~26 s). Only when the right field is missing; the reading is said in one line.
 const FIELD_ALIAS = {
-  about: { target: ['key', 'id', 'name', 'item', 'text', 'place'] },
-  goal: { key: ['target', 'id', 'goal', 'name'] },
-  follow: { id: ['target', 'key', 'event', 'run', 'e'] },
+  ...itemQueryFields,
   near: { place: ['target', 'tile', 'at', 'where', 'key'], radius: ['r', 'range', 'dist', 'distance'], show: ['sections', 'include', 'only', 'kinds', 'kind'] },   // show: near-선택조회
   find: { text: ['target', 'query', 'word', 'key', 'name', 'q2'] },
   when: { ago_min: ['ago', 'minutes', 'min', 'range', 'ago_mins'] },
-  game: { target: ['name', 'item', 'key', 'text'] },
 };
 function fixFields(q) {
   const al = FIELD_ALIAS[q.q];
@@ -1440,6 +1438,7 @@ export function runQuery(ctx, q, opts = {}) {
   finally { ctx._lines = before; }
 }
 function runQuery0(ctx, q, opts = {}) {
+  if (q?._nameError) return { text: typeof q._nameError === 'string' ? q._nameError : '품목 이름을 확인할 수 없음', hits: 0, err: 'name' };
   if (!opts.links) opts = recallOptions(ctx, opts);
   // A goal may be prepared before an earlier near. Each result is capped
   // independently, so a completion in one cannot consume another's note.
@@ -1556,7 +1555,7 @@ export function runQueries(ctx, queries, { maxQ = 3, sections = true, autoSpeech
   const prepared = autoSpeech && foldFarmGoals ? farmQueries(ctx, selected, opts) : null;
   selected.forEach((q, i) => {
     const r = prepared?.[i] ?? runQuery(ctx, q, opts);
-    const title = `(${i + 1}) ${JSON.stringify(q)}\n`;
+    const title = `(${i + 1}) ${JSON.stringify(q?._nameError ? { ...q, _nameError: undefined } : q)}\n`;
     const stripped = stripFailRefMarks(r.text, refTag, refEnd);
     let t = stripped.text;
     for (const id of stripped.ids) failIdSet.add(id);

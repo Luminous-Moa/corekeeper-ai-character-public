@@ -559,7 +559,7 @@ public static class FarmGroundFixTests
         var r1 = AIFarmBeds.Check(v, new[] { right }, fit, AIFarmBeds.StockOf(fit));
         var r2 = AIFarmBeds.Check(v, new[] { digits }, fit, AIFarmBeds.StockOf(fit));
         Program.Check(map.StartsWith("[밭 구역] x=14..17, y=-7..-5 (") && map.Contains("x는 x=14부터 한 칸에 1씩 센다") && map.Contains("\n       4567\n") && map.Contains("\n    -5 dddd\n")
-                      && p.Contains("[밭 구역] 지도의 월드 칸 좌표로 준다") && p.Contains("맨 윗줄의 끝자리 숫자를 그대로 좌표로 쓰지 않는다") && AIFarmPlanRules.PromptRev == 4
+                      && p.Contains("[밭 구역] 지도의 월드 칸 좌표로 준다") && p.Contains("맨 윗줄의 끝자리 숫자를 그대로 좌표로 쓰지 않는다") && AIFarmPlanRules.PromptRev == 5
                       && r1.Fixes.Count == 4 && r2.Fixes.Count == 0 && r2.Warnings.Exists(w => w.Contains("밭 구역 안에 쓸 칸이 없음")),
             $"GF42 밭 지도 x: the head names x=14..17 and counts from 14, the digits stand over their columns; the rules ask for world coordinates; a bed at 14..17 takes 4 fixes, one at the digits 4..7 is outside — {map.Split('\n')[0]}");
     }
@@ -723,7 +723,7 @@ public static class FarmGroundFixTests
             && FarmGroundFixBatchRules.AskCount(3, 0, out bool full0) == 0 && full0;
         string S(string n) => Repo.Read(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", n)).Replace("\r\n", "\n");
         string offer = Between(RunSrc(), "internal static void OfferForScript(", "internal static AISkill Make(");
-        string fetch = Between(S("AIFarmFetch.cs"), "internal static bool GroundFixBlockCandidate(", "// Restores missing farm-tool crafting material");
+        string fetch = Between(S("AIFarmFetch.cs"), "internal static bool GroundFixBlockCandidate(", "\n}");   // the last member of AIFarmFetch
         bool wired = offer.Contains("if (!plan.GroundHere.Contains((f.X, f.Y)) && !plan.GroundOut.Contains((f.X, f.Y))) continue;") && offer.Contains("needByTileset[ts] = curNeed + 1;")
             && offer.Contains("if (here) offers.Add(new ScriptOffer { Candidate = MakeFixCandidate(f) });")
             && offer.Contains("if (fetchByTileset.TryGetValue(ts, out var cached))")

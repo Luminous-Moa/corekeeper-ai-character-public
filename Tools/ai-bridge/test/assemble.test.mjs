@@ -15,7 +15,10 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { findGame, createMemoryOpener, memoryIndex } from '../memory.mjs';
 import { viewForCall } from '../select-retrieve.mjs';
+import { cutReport, BIG_CHARS } from '../select-report.mjs';
 import { createSelector } from '../select.mjs';
+import { splitBrief } from '../select-brief.mjs';
+import { createItemNames } from '../item-names.mjs';
 import { reportTurn } from '../recall-loop.mjs';
 import { assemble, BLOCK_ORDER } from '../assemble.mjs';
 import { drive, liveWorld, liveReports, briefRawOf, SCENES, W, NOW } from './assemble-drive.mjs';
@@ -27,17 +30,27 @@ let fails = 0, checks = 0;
 const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`  [FAIL] ${what}${extra ? `\n         ${extra}` : ''}`); } else console.log(`  [OK] ${what}`); };
 const { game } = findGame();
 if (!game) { console.log('assemble: needs the game graph (KG_DATA)'); process.exit(2); }
+const itemNames = createItemNames(game);
+const sections = JSON.parse(fs.readFileSync(path.join(HERE, '../brief-sections.json'), 'utf8'));
+const split = splitBrief(fs.readFileSync(path.join(HERE, '../brief.md'), 'utf8'), sections);
+const maintenance = itemNames.translateText(split.whole.split('\n')[109], { protectQuotes: false });
+ok(maintenance.includes('폐품 조각+재료') && !maintenance.includes('폐품 조각와'), 'salvage names the scrap and returned materials');
+ok(split.ok && split.whole.split('\n').length === 161 && split.chunks.length === 81
+  && split.chunks.every(({ id, raw }, i) => raw.startsWith(sections.chunks[i].start)
+    && raw.split('\n').length === (id === 'b.lasting' ? 7 : sections.chunks[i].lines)), 'brief: 161 lines, all 81 chunk starts and lengths');
 
 // ---- 1. the decisions against the 4-zone golden hashes on assemble-drive.mjs
 const GOLDEN = {
-  'host_said/none': 'ec47cd9f99b34a67', 'goal_done/none': 'a927726e20438a43', 'back_up/none': '3da939edd7d727b2', 'periodic/none': '3d1910f726944678',
-  'host_said/all': 'facb484a36620266', 'goal_done/all': '8cf690396e3c002e', 'back_up/all': '52f774e9071ac0ce', 'periodic/all': '48cc7adfe8b5f89e',
+  'host_said/none': '49bc9e4847499050', 'goal_done/none': 'bf226033324c58a8', 'back_up/none': '37aeefe7aec74a90', 'periodic/none': 'b37a52e4ef5d1f24',
+  'host_said/all': '5afdac0e5bff0506', 'goal_done/all': 'ab736020c9eabe8c', 'back_up/all': 'a568cb5ae72868a7', 'periodic/all': '59f5012636e19b6d',
 };
 const hash = (x) => crypto.createHash('sha256').update(`${x.brief}\n===== TURN =====\n${x.turn}`).digest('hex').slice(0, 16);
 const hashText = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
 const D = await drive();
 const briefHashes = new Set(D.map((x) => hashText(x.brief)));
 ok(D.length === 8 && briefHashes.size === 1, `plan.mjs 8 scenes share one fixed system brief hash (${[...briefHashes].join(',')})`);
+ok(D[0].brief.includes('"n:구리 광석"') && D[0].brief.includes('보고·기억에 나온 이름 그대로, 띄어쓰기·괄호 포함')
+  && !/CopperOre|ObjectID|한글 이름은 빠진다/.test(D[0].brief), 'the fixed brief uses the names shown in the report and memory');
 for (const x of D) {
   const k = `${x.label}/${x.blocks ? 'all' : 'none'}`;
   const got = hash(x);
@@ -45,8 +58,11 @@ for (const x of D) {
   const rep = JSON.parse(x.turn.split('이번 구간 보고(JSON):\n')[1].split('\n')[0]);
   ok(rep && rep.wake?.trigger === x.label && Array.isArray(rep.timeline) && !!rep.state?.work && !!rep.state?.body && !!rep.state?.world && !!rep.recent,
     `plan.mjs ${k}: sent report in turn is 4-zone (wake/timeline/state/recent)`);
+  ok(rep.state.body.me.bag['나무 곡괭이'] === 4 && !('WoodMiningPick' in rep.state.body.me.bag),
+    `plan.mjs ${k}: bag keys in the sent report use display names`);
 }
 { const t = D.find((x) => x.label === 'goal_done' && x.blocks).turn;
+  ok(t.includes('세운 목표 "craft 구리 곡괭이 1 station:구리 작업대@-44,16'), 'the quoted plan in memory uses display names');
   const at = ['prefetched (지난 판단', 'memory front block (goal_done)', `carried failures of ${W}/claude`, '이번 판단의 기억 찾아보기', 'lasting block of claude'].map((s) => t.indexOf(s));
   ok(at.every((i, k) => i > 0 && (k === 0 || i > at[k - 1])), `the blocks in the turn, in order: prefetch, front, carried failures, search note, lasting (${at.join(',')})`); }
 
@@ -72,6 +88,16 @@ function ref({ selector, body, briefOf, pk, report, ctx, name, index, noSearch, 
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'assemble-test-'));
 const root = liveWorld(path.join(T, 'AIPlayers'), game);
 const LIVE = liveReports(), briefRaw = briefRawOf(), whole = briefRaw.split('{{name}}').join('Claude');
+{
+  const body = { report_id: 1, goal_rev: 2, report: { state: { world: { host: { name: 'CopperOre' } }, body: { me: { bag: { Wood: 2 } } } } } };
+  const a = assemble({ body, itemNames, brief: whole, blocks: { front: 'n:Wood' }, index: 'p:CopperOre Wood',
+    searchNote: 'find CopperBar', resultChain: 'g:gather:Wood', lasting: 'lasting Wood' });
+  ok(a.brief.includes('"n:구리 광석"') && a.brief.includes('폐품 조각+재료 30~49% 회수') && a.turn.includes('"나무":2')
+    && a.turn.includes('g:gather:나무\n\np:CopperOre 나무\n\nn:나무\n\nfind 구리 주괴\n\nlasting Wood'),
+    'the brief ignores player collisions, the turn localizes facts and memory and preserves lasting');
+  ok(a.turnBody === body && body.report.state.body.me.bag.Wood === 2 && a.facts === 'g:gather:Wood' && a.prefetched === 'n:Wood',
+    'observation still receives the original report, facts and prefetched blocks');
+}
 const openMemory = createMemoryOpener(viewForCall);
 const noMs = (l) => (l ? { ...l, ms: 0 } : l);
 const sameOut = (a, b) => a.brief === b.brief && a.turn === b.turn && a.prefetched === b.prefetched && a.selErr === b.selErr && a.facts === b.facts
@@ -144,6 +170,17 @@ ok(!bad.length && n === SCENES.length * CFGS.length * 16 * 4, `assemble = the in
 // ---- 5. selected goal_stalled (ExecBlocked / Unconfirmed), valuable selection, and new report fields
 {
   const sel = createSelector({ game, briefRaw, cfg: {}, logsDir: null });
+  for (const present of [true, false]) {
+    const report = structuredClone(LIVE.r12.report);
+    if (present) report.state.work.goal_ground = { tiles: 1, in_view: 1, ground: 'GroundMossBlock' };
+    const a = assemble({ selector: sel, body: { member: 'claude', world: W, report_id: 90, goal_rev: 22, report }, brief: whole, itemNames },
+      { pk: W + '/claude', report, view: null, name: 'Claude', hostName: 'Luminous', recall: true, mem: null, nowSec: NOW,
+        goalFacts: goalFrom(report), eventsFacts: eventsFrom(report) });
+    ok(a.sel?.split && a.sel.log.varying_ids.includes('b.f.goal_ground') === present
+      && a.turn.includes('- state.work.goal_ground(있을 때):') === present
+      && a.turn.includes('"ground":"이끼 덩굴 바닥"') === present
+      && !a.brief.includes('state.work.goal_ground'), 'goal_ground description and translated value follow field presence: ' + present);
+  }
   const stalledCases = [
     {
       name: 'ExecBlocked',
@@ -167,9 +204,9 @@ ok(!bad.length && n === SCENES.length * CFGS.length * 16 * 4, `assemble = the in
     const a = assemble({ selector: sel, body, brief: whole, index: '', searchNote: '', lasting: '', blocks: {} },
       { pk: `${W}/claude`, report, view: null, name: 'Claude', hostName: 'Luminous', recall: true, mem: null, nowSec: NOW, goalFacts: body.goal_facts, eventsFacts: body.events_facts });
     ok(a.sel?.split === true && a.sel.log.varying_ids.includes('b.r.stalled')
-      && a.turn.includes('- goal_stalled는 목표가 막혔거나 실행 결과를 확인하지 못해 끝났다는 뜻이다. timeline의 step_end에서 결과와 까닭을 확인한다')
+      && a.turn.includes('- goal_stalled는 목표가 막혔거나 실행 결과를 확인하지 못해 끝났다는 뜻이다. timeline step_end에서 결과·까닭')
       && !a.brief.includes('- goal_stalled는 목표가 막혔거나')
-      && a.brief.includes('step.stop을 함께 쓰면 그 단계의 결과(막힘 또는 결과 모름)를 받아들이고 다음 단계부터 잇는다'),
+      && a.brief.includes('step.stop 병기 시 결과 수용 후 다음 단계로'),
       `goal_stalled (${sc.name}): selected brief exposes stalled rule in varying`);
   }
   const rv = structuredClone(LIVE.r12.report);
@@ -178,7 +215,8 @@ ok(!bad.length && n === SCENES.length * CFGS.length * 16 * 4, `assemble = the in
   const av = assemble({ selector: sel, body: { member: 'claude', world: W, report_id: 92, goal_rev: 24, report: rv }, brief: whole, blocks: {} },
     { pk: `${W}/claude`, report: rv, view: null, name: 'Claude', hostName: 'Luminous', recall: true, mem: null, nowSec: NOW, goalFacts: goalFrom(rv), eventsFacts: eventsFrom(rv) });
   ok(av.sel?.split === true && av.sel.log.varying_ids.includes('b.valuable')
-    && av.turn.includes('실행 규칙은 알리기만 하고 이것을 캐러 가지 않으니, 캐 오게 하려면 네가 gather·goto 단계를 준다')
+    && av.turn.includes('기본은 광석·귀중품·희귀 재료, 보유 최고 채굴 도구보다 낮은 광석은 희귀 이상만; 계획 품목은 상시 알림')
+    && av.turn.includes('알림 전용, 채집은 gather·goto로 지정')
     && !av.sel.varying.includes('행동 판단기'),
     'valuable selected scene exposes valuable section without legacy judge wording');
 
@@ -189,16 +227,26 @@ ok(!bad.length && n === SCENES.length * CFGS.length * 16 * 4, `assemble = the in
     bag_slots: [{ slot: 0, item: 'HealingPotion', count: 2, usable: true }, { slot: 1, item: 'WoodMiningPick', count: 1 }],
     operations: ['equip', 'unequip', 'hold', 'store', 'take', 'drop', 'give', 'use'],
   };
+  const piece = 'A'.repeat(310);
+  const line = piece + '[머리 착용] 부서짐(0/90) — ①수리 ScrapPart 5(아는 수리대 없음, 식으로 계산) · 가진 ScrapPart 가방 0·상자 몫 0·무덤 0 → 5 모자람'
+    + ' ②분해 뒤 수리: 분해할 후보 없음 ③이것 분해 뒤 새로: ScrapPart +10 ④새로 CopperBar 6(가방 0·상자 몫 0) ⑤수리대 짓기 Wood 15(가방 0·상자 몫 0)';
+  const setLine = `묶음: 닳은 2부위 수리 ScrapPart 5(가진 ScrapPart 가방 0·상자 몫 0·무덤 0) · 분해로 얻을 수 있는 것 +0(가방 후보) · 닳은 것 분해 +11(${piece}·CopperPantsArmor)`;
+  rNew.state.body.maintain_options = [line, setLine, ...Array.from({ length: 8 }, (_, i) => '기타'.repeat(180) + i)];
+  const cut = cutReport(rNew, {}).report.state.body.maintain_options;
+  ok(JSON.stringify(rNew.state.body.maintain_options).length > BIG_CHARS && cut.length < 10 && cut[0] === line && cut[1] === setLine,
+    'cutReport shortens the list and preserves both selected lines over 300 characters');
   const aNew = assemble({ selector: sel, body: { member: 'claude', world: W, report_id: 93, goal_rev: 25, report: rNew }, brief: whole, blocks: {} },
     { pk: `${W}/claude`, report: rNew, view: null, name: 'Claude', hostName: 'Luminous', recall: true, mem: null, nowSec: NOW, goalFacts: goalFrom(rNew), eventsFacts: eventsFrom(rNew) });
   const sentRep = JSON.parse(aNew.turn.split('이번 구간 보고(JSON):\n')[1].split('\n')[0]);
+  const sentOptions = sentRep.state.body.maintain_options;
+  ok(sentOptions[0] === line && sentOptions[1] === setLine, 'assemble carries both long maintain_options lines intact');
   ok(aNew.sel?.split === true
     && sentRep.state?.world?.can_do?.sleep === true
     && sentRep.state?.body?.inventory_actions?.bag_slots?.[0]?.usable === true
     && sentRep.state?.body?.inventory_actions?.operations?.includes('use')
-    && aNew.brief.includes('sleep: 지금 시야 안에 내 침대나 빈 침대가 있으면 true')
-    && aNew.brief.includes('bag_slots의 usable:true는 use로 입력을 시도할 수 있는 물건')
-    && aNew.brief.includes('장비·보관·사용 조작(operations; use 포함)')
+    && aNew.brief.includes('sleep: 시야 안 내/빈 침대 있으면 true')
+    && aNew.brief.includes('usable:true는 use 입력 가능 품목')
+    && aNew.brief.includes('goal.do 조작(operations; use 포함)')
     && !('sleep' in (LIVE.r12.report.state?.world?.can_do || {})),
     'separate input test carries can_do.sleep, bag_slots[].usable, and operations use while keeping past fixtures intact');
 }

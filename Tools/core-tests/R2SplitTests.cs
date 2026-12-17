@@ -67,7 +67,7 @@ public static class R2SplitTests
 
         RunR2SigScene();
 
-        // R2S4: Prep order in BuildCandidateSteps and CandBuild; ObserveView -> Travel.Compose -> ComposeCandidateMenus after b.Rebuilt
+        // R2S4: Prep order in BuildCandidateSteps and CandBuild; ObserveView -> Travel.Compose -> ComposeCandidateMenus
         bool buildOrder = RoslynRules.OrderOk(buildMethod,
             n => RoslynRules.CallSpan(n, "PrepareCandidateBuild"),
             n => RoslynRules.CallSpan(n, "b.PrepGoal"),
@@ -75,7 +75,6 @@ public static class R2SplitTests
             n => RoslynRules.CallSpan(n, "b.PrepHold"),
             n => RoslynRules.CallSpan(n, "CollectCandidateSteps"));
         bool composeOrder = RoslynRules.OrderOk(buildMethod,
-            n => RoslynRules.MemberAccessSpan(n, "b.Rebuilt"),
             n => RoslynRules.CallSpan(n, "AITravel.ObserveView"),
             n => RoslynRules.CallSpan(n, "AITravel.Compose"),
             n => RoslynRules.CallSpan(n, "ComposeCandidateMenus"));
@@ -94,7 +93,7 @@ public static class R2SplitTests
         bool declOrder = prepA.SpanStart < prepGoal.SpanStart && prepGoal.SpanStart < prepEdge.SpanStart && prepEdge.SpanStart < prepHold.SpanStart;
 
         Program.Check(buildOrder && composeOrder && travelOnce && travelCallsObserve && observeGuard && declOrder,
-            $"R2S4 AST: Prep build order ({buildOrder}), Rebuilt->ObserveView->Compose->Menus ({composeOrder}, travelOnce={travelOnce}), Travel.Compose calls ObserveView ({travelCallsObserve}), NextObserve guard ({observeGuard}), CandBuild decl order ({declOrder})");
+            $"R2S4 AST: Prep build order ({buildOrder}), ObserveView->Compose->Menus ({composeOrder}, travelOnce={travelOnce}), Travel.Compose calls ObserveView ({travelCallsObserve}), NextObserve guard ({observeGuard}), CandBuild decl order ({declOrder})");
 
         // R2S5: R2Split == 2 constant, R2Through checks job.Combat || AICombatChoices.On, and no literal `yield return 2;` in brain files
         var r2SplitField = prepRoot.DescendantNodes().OfType<VariableDeclaratorSyntax>()

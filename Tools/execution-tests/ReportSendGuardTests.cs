@@ -159,9 +159,86 @@ public static class ReportSendGuardTests
     public static void Run(Action<bool, string> check)
     {
         RunPathTableP01ToP18(check);
+        RunLimitRetry(check);
         RunHardeningH2ToH5AndG2H8(check);
         RunLegacyGuardsP3P4AndRouteBlocked(check);
         RunSleepUseReceipt(check);
+    }
+
+    private static void RunLimitRetry(Action<bool, string> check)
+    {
+        var w = Harness.World;
+        var p = Harness.Player;
+        const string stopText = "이 답은 명시 상한을 확정하지 못해 받지 않음(별도 즉시 재요청 없음).";
+        void AddStationOverlap()
+        {
+            var hit = new SiHit { Kind = "Furnace", BaseId = "main", Keys = { "Furnace@2,3" }, NewAt = { "@2,3" } };
+            hit.Removed.Add(StepRefFact.Of(new PlanStep("place", "Furnace", 1, "base")));
+            AIPlanner.Cur.SI.Pending = new SiPending { Hits = { hit } };
+        }
+        string Limit(int report) => AnswerJson("set", report, AIBrain.GoalRevision, extraFields:
+            "\"plan\":[{\"do\":\"gather\",\"item\":\"CopperOre\",\"count\":10,\"max_count\":10}]");
+        foreach (var path in new[] { "limit-limit", "parse-limit", "limit-keep-limit", "host-pending" })
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            Time.realtimeSinceStartup = 10f;
+            const string source = "llm:gemini#0";
+            AIPlanner.Orders.Add(new HostOrder { Id = 1, Text = "구리 최대 10개", State = "따름", Source = source }, null);
+            AIPlanner.Orders.Add(new HostOrder { Id = 2, Text = "나무도 모아줘", State = "따름", Source = source }, null);
+            AIPlanner.Cur.Plan.Set(source, new List<PlanStep> { new PlanStep("explore", null, 1) });
+            AIGoals.SetGoal(w, p, GoalKind.Explore, ObjectID.None, "", 1, source);
+            string station = null;
+            AIPlanner.TestStationIntentHook = at => station = at;
+            bool parse = path == "parse-limit";
+            QueueJson(parse ? "{\"error\":\"parse\",\"detail\":\"bad syntax\"}" : Limit(1));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            if (path == "host-pending")
+            {
+                AIPlanner.SetPendingTriggerForTest("host_said");
+                AIPlanner.RetryAtForTest = 20f;
+                AddStationOverlap();
+                int before = UnityWebRequest.SendCalls;
+                AIPlanner.FinishAnswerForTest(w, p, 11f);
+                AIPlanner.TickPending(w, p, 11f);
+                check(station == "LimitStop" && AIPlanner.AskedAgainForTest &&
+                    AIPlanner.PendingTriggerForTest == "host_said" && AIPlanner.RetryAtForTest == 20f &&
+                    AIPlanner.Cur.SI.Keys.Contains("Furnace@2,3") && !AIPlanner.Cur.SI.CallQueued &&
+                    AIPlanner.RejectedForTest?.Contains(stopText) == true &&
+                    UnityWebRequest.SendCalls == before && !AIPlanner.HasInFlightForTest,
+                    "first limit rejection with a station overlap preserves the host report without another send");
+                continue;
+            }
+            AIPlanner.FinishAnswerForTest(w, p, 11f);
+            check(AIPlanner.AskedAgainForTest && AIPlanner.PendingTriggerForTest == "retry" &&
+                AIPlanner.RetryAtForTest == 11f && (parse ? station == null : station == "LimitAsk"),
+                path + ": first rejection queues one immediate retry");
+
+            station = null;
+            bool keep = path == "limit-keep-limit";
+            QueueJson(keep ? AnswerJson("keep", 2, AIBrain.GoalRevision) : Limit(2));
+            AIPlanner.TickPending(w, p, 11f);
+            if (!keep) AddStationOverlap();
+            AIPlanner.FinishAnswerForTest(w, p, 12f);
+            if (keep)
+            {
+                check(!AIPlanner.AskedAgainForTest && !AIPlanner.Pending && AIPlanner.Cur.LastDecision?.Decision == "keep",
+                    path + ": an accepted answer resets the retry allowance");
+                QueueJson(Limit(3));
+                AIPlanner.ReportForTest(w, p, "periodic");
+                AIPlanner.FinishAnswerForTest(w, p, 13f);
+                check(station == "LimitAsk" && AIPlanner.AskedAgainForTest && AIPlanner.PendingTriggerForTest == "retry" &&
+                    AIPlanner.RetryAtForTest == 13f, path + ": the next limit rejection can retry once");
+                continue;
+            }
+            int sends = UnityWebRequest.SendCalls;
+            AIPlanner.TickPending(w, p, 12f);
+            check(station == "LimitStop" && AIPlanner.AskedAgainForTest && !AIPlanner.Pending &&
+                AIPlanner.Cur.SI.Keys.Contains("Furnace@2,3") && !AIPlanner.Cur.SI.CallQueued &&
+                AIPlanner.RejectedForTest?.Contains(stopText) == true &&
+                UnityWebRequest.SendCalls == sends && !AIPlanner.HasInFlightForTest,
+                path + ": a new station overlap is reported without a retry or station_taken call");
+        }
     }
 
     // sleep / use answers through the real reader, CheckReason and StepForm: taken goals keep their fields and words; a bad form or
@@ -238,6 +315,30 @@ public static class ReportSendGuardTests
     {
         var w = Harness.World;
         var p = Harness.Player;
+
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            Time.realtimeSinceStartup = 10f;
+            const string drops = "about 알 수 없는 품목 ‘미등록’. 보고·기억에 나온 이름을 그대로 씀 / base[0]의 note는 앞 120자만 유지했고 초과분은 잘림"
+                + " / base[1]의 알 수 없는 칸 \"note\" 뺌(쓸 수 있는 칸: do·at) / about[6] \"n:G\" 뺌(최대 6개까지만 받음) / about[7] \"o:007\" 뺌(최대 6개까지만 받음)"
+                + " / about[9] 1 뺌(글자가 아님) / about[10] 2 뺌(글자가 아님) / about[11] 3 뺌(글자가 아님) / 외 2개";
+            string reply = AnswerJson("keep", 1, AIBrain.GoalRevision);
+            QueueJson(reply.Insert(1, "\"shape_dropped\":" + JsonSerializer.Serialize(drops) + ","));
+            AIPlanner.ReportForTest(w, p, "goal_done");
+            AIPlanner.FinishAnswerForTest(w, p, 10f);
+
+            Time.realtimeSinceStartup = 20f;
+            QueueJson(AnswerJson("keep", 2, AIBrain.GoalRevision));
+            AIPlanner.ReportForTest(w, p, "goal_done");
+            using (var doc = JsonDocument.Parse(AIPlanner.LastRequestBody))
+            {
+                var details = TestExecInputs.TimelinePartialRejects(doc.RootElement.GetProperty("report"));
+                check(details.Count == 1 && details[0] == AIPlanRules.ShapeDroppedHead + drops,
+                    "RSG shape_dropped survives the reply reader and planner as one exact my_decision answer_partial_rejected detail");
+            }
+            AIPlanner.FinishAnswerForTest(w, p, 20f);
+        }
 
         // RSG-P01: 409 busy -> Lost, events/chat/alerts/farm/firstRepair/maint/expedition rolled back, RestoreTrigger + now+5f, H4 PauseSettle resumes
         {
@@ -2843,7 +2944,7 @@ public static class ReportSendGuardTests
             AIPlanner.AddEventRecord(EventRecord.PlanAllDone(2, "llm:a#1", unix: 1000, goalRev: 0), force: true, preserveGoalRev: true);
             AIPlanner.AddEventRecord(EventRecord.FromStepResult(new StepResult { Step = "gather Wood 5", Outcome = "끝남", Path = StepPath.Finished, Unix = 1001, GoalRev = 0 }), force: true, preserveGoalRev: true);
             AIPlanner.AddEventRecord(EventRecord.StorageBaseWidenNoChest("DirtWall", 10), force: true);
-            AIPlanner.AddEventRecord(EventRecord.CombatBossFled(7, "Glurch"), force: false);
+            AIPlanner.AddEventRecord(EventRecord.CombatBossFled("Glurch"), force: false);
             var recs = AIPlanner.PendingEventRecordsForTest();
             bool k1Ok = curRev > 0 && recs.Count == 5
                 && recs[0].Kind == EventKind.ExecutionObserved && recs[0].GoalRev == 0
@@ -2858,7 +2959,7 @@ public static class ReportSendGuardTests
                 EventRecord.StorageStashPlanRefused(1),
                 EventRecord.CraftSmeltAllCredited(1, "llm:a#1"),
                 EventRecord.BaseWorldDigFillNoBlock(1, 2, DigFillWhyKind.Other, "막힘"),
-                EventRecord.CombatBossFled(1, "Glurch"),
+                EventRecord.CombatBossFled("Glurch"),
                 EventRecord.ShareClaimsReleased(new ShareClaimsReleasedNote("Claude", "llm:a#1", 10, new[] { ("Wood", 5) }))
             };
             bool k4Ok = true;

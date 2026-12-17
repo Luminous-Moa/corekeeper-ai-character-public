@@ -340,7 +340,7 @@ public static class WayChoiceTests
         Check(keyOnlyOk && cellPlaceSayOk && headDiff.Count == 0 && unmappedKinds.Count == 0 && unmappedModes.Count == 0 && cellKeyOk && noCandHead,
             $"TX1b structural choice heads ({prodCases.Length} cases): keyOnly={keyOnlyOk}, cellPlaceSay={cellPlaceSayOk}, cellKey={cellKeyOk}, noCandHead={noCandHead}, unmappedKinds=[{string.Join(",", unmappedKinds)}], unmappedModes=[{string.Join(",", unmappedModes)}], diff={string.Join(" | ", headDiff)}");
         Check(bad.Count == 0 && exit == "출구 (12,3): 막다른 길 — 그 통로 둘레가 바뀌면(파거나 새로 보면) 다시 고름"
-              && dig == "기억한 광석 CopperOre (85,23): 길 못 찾음: 벽 — 지도가 바뀌거나(파기·놓기·새로 봄) 더 센 곡괭이를 쥐면 다시 재 보고 길이 나오면 다시 고름, 늦어도 142초 뒤"
+              && dig == "기억한 광석 CopperOre (85,23): 길 못 찾음: 벽 — 지도가 바뀌거나(파기·놓기·새로 봄) 더 센 캐는 도구를 쥐면 다시 재 보고 길이 나오면 다시 고름, 늦어도 142초 뒤"
               && WayNotes.PlaceSay("dig:5,5") == "파기 칸 (5,5)" && WayNotes.PlaceSay("inventory:errand_take:2,-12:7:0:1:1") == "상자 (2,-12)" && !WayNotes.PlaceSay("follow:9").Contains(":")
               && tx2 && tx3 && xpOk && RoslynRules.HasCall(afterBuild, "AIGoals.CheckAfterBuild"),
             $"TX1 · TX2 · TX3 the left-out facts in the policy's form ('{exit}', '{dig}'), every reason with what lets it go ({string.Join(" ", bad)}); goal_stalled carries them ({tx2}); the edge facts by the key ({tx3}); the expedition's left-out goal ways ({xpOk})");
@@ -736,8 +736,8 @@ public static class WayChoiceTests
         bool tagSites = RoslynRules.CountMemberAccess(RoslynRules.Parse("AIBase.cs"), "WalkTargetKind.Chest") == 2
             && RoslynRules.CountMemberAccess(RoslynRules.Parse("AIMaintenance.cs"), "WalkTargetKind.Maintenance")
                 + RoslynRules.CountMemberAccess(RoslynRules.Parse("AIMaintenance.Salvage.cs"), "WalkTargetKind.Maintenance") == 2
-            && RoslynRules.CountMemberAccess(RoslynRules.Parse("AICook.cs"), "WalkTargetKind.CookPot") == 1
-            && RoslynRules.CountMemberAccess(RoslynRules.Parse("AICraft.cs"), "WalkTargetKind.CraftStation") == 1
+            && RoslynRules.CountMemberAccess(RoslynRules.Parse("AICook.cs"), "WalkTargetKind.CookPot") == 2
+            && RoslynRules.CountMemberAccess(RoslynRules.Parse("AICraft.cs"), "WalkTargetKind.CraftStation") == 2
             && RoslynRules.CountMemberAccess(RoslynRules.Parse("AIBrain.Prep.cs"), "WalkTargetKind.CraftStation") == 1;
         bool noSkipAssign = cand.DescendantNodes().OfType<AssignmentExpressionSyntax>()
             .Any(a => RoslynRules.Compact(a.Left) == "noSkip"

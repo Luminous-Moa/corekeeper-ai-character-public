@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as kg from '../knowledge/kg.mjs';
+import { displayKo } from './item-names.mjs';
 import { listItems } from './select-report.mjs';
 import { withMemoryStore, orderLinker, runLine, atTime } from './memory.mjs';
 import { makeSideBundle, isSideBundle } from './sidefacts.mjs';
@@ -205,7 +206,8 @@ const modTexts = (r) => [
 
 // What this report adds to the character's view (one rule for the fact lines and for recall's game queries):
 //   seen: what it holds (bag, hand, worn) and has in sight or memory (stations, chests and their contents, the grave,
-//         the stations whose recipes state.world.can_do.craft lists) — opened as known.json's seen/held are
+//         the stations whose recipes state.world.can_do.craft lists, the stations of body.stock — the base board's too, which the
+//         report shows under state.world.team.base instead of places) — opened as known.json's seen/held are
 //   named: what the mod's wording names, structured craft_needed shortages omitted via obs_facts, and what the host said — the object itself only (kg.widenView named)
 export function reportKeys(game, r, goalFacts = null, eventsFacts = null, obsFacts = null, validatedSide = null) {
   const body = r?.state?.body || {}, world = r?.state?.world || {};
@@ -214,6 +216,7 @@ export function reportKeys(game, r, goalFacts = null, eventsFacts = null, obsFac
   // (a monster is never opened by its name: what the character saw of it is in known.json)
   const notMonster = (k) => game.nodes[k]?.type !== 'Creature' && !(game.nodes[k]?.role || []).includes('creature');
   const S0 = isSideBundle(validatedSide) ? validatedSide : null;
+  if (S0?.stock?.has) for (const s of S0.stock.stations) { const k = game.byName?.get(s.id); if (k) seen.push(k); }
   const of = S0 ? S0.obs : readObsFacts(obsFacts);
   const suppressed = of.known
     ? of.suppressedCraftItems.map((nm) => game.byName?.get(nm) || nameIndex(game).en.get(nm)).filter((k) => k && notMonster(k))
@@ -830,7 +833,7 @@ export function hostKnowledge(r, game, view, S, R, goalFacts = null, gearFacts =
     else p.push(!rc.exists && view.seen?.has(k) ? '만드는 레시피 없음(게임 자료)' : '만드는 법은 아직 모름');
     if (station) {
       const rec = view.stations.has(k) ? (game.in[k].crafted_at || []).map((e) => e[1]) : null;
-      p.push(rec ? `여기서 만드는 것 ${rec.length}가지(${rec.slice(0, 3).map((x) => game.nodes[x]?.ko || game.nodes[x]?.name).join(', ')}${rec.length > 3 ? ' 등' : ''})` : '제작대(레시피 목록은 아직 못 봄)');
+      p.push(rec ? `여기서 만드는 것 ${rec.length}가지(${rec.slice(0, 3).map((x) => displayKo(game.nodes[x]) || game.nodes[x]?.name).join(', ')}${rec.length > 3 ? ' 등' : ''})` : '제작대(레시피 목록은 아직 못 봄)');
     } else if (facility) p.push('여기서 만드는 레시피 목록은 없는 시설');
     const hostFull = `호스트 말의 "${m.w}" = ${label(game, k)} [${k}]: ${p.join(' · ')}`;
     if (hostFull.length <= HOST_LINE) for (const c of repairNoWays) recordNoWay(R._noWaySet, c);

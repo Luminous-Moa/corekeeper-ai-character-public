@@ -1756,6 +1756,51 @@ public static class WalkStage5aTests
                 abAndWalkOnlyOk = false;
         }
 
+        // Visible craft station & cooking pot 4-state alignment + RootStandTilesFor 2nd-pass fallback.
+        {
+            // Craft visible: in-range -> CanActNow=true; walkOnly blocked + RootStandTilesFor route -> CanActNow=false, RouteSteps=6; no route -> RouteSteps=-1
+            ApproachScene.SceneReset.All();
+            ApproachScene.AIVision.CanSeeFn = (_, __) => true;
+            var vsNear = new ApproachScene.AICraft.VisibleStation { entity = new ApproachScene.Entity { Index = 21 }, id = ApproachScene.ObjectID.CopperWorkbench, pos = new float3(2f, 0f, 0f) };
+            vsNear.recipes.Add(ApproachScene.ObjectID.Torch);
+            ApproachScene.AICraft.VisibleStations.Add(vsNear);
+            var pCraftNear = ApproachScene.AICraft.EvaluateCraftApproach(w, p, obs, new ApproachScene.AIGoal { kind = GoalKind.Craft, item = ApproachScene.ObjectID.Torch, count = 1, where = "station:CopperWorkbench@2,0", whereExplicit = true }, "", false, null, null, null);
+
+            ApproachScene.SceneReset.All();
+            ApproachScene.AIVision.CanSeeFn = (_, __) => true;
+            var vsFar = new ApproachScene.AICraft.VisibleStation { entity = new ApproachScene.Entity { Index = 22 }, id = ApproachScene.ObjectID.CopperWorkbench, pos = new float3(6f, 0f, 0f) };
+            vsFar.recipes.Add(ApproachScene.ObjectID.Torch);
+            ApproachScene.AICraft.VisibleStations.Add(vsFar);
+            ApproachScene.AICraft.StandTilesForFn = _ => new List<int2>();
+            ApproachScene.AICraft.RootStandTilesForFn = st => new List<int2> { st.tile + new int2(-1, 0) };
+            ApproachScene.AIApproach.Routes[new int2(5, 0)] = MakePlan(false, false, false, false, false);
+            var pCraftRoot = ApproachScene.AICraft.EvaluateCraftApproach(w, p, obs, new ApproachScene.AIGoal { kind = GoalKind.Craft, item = ApproachScene.ObjectID.Torch, count = 1, where = "station:CopperWorkbench@6,0", whereExplicit = true }, "", false, null, null, null);
+            ApproachScene.AIApproach.Routes.Clear();
+            var pCraftNoRoute = ApproachScene.AICraft.EvaluateCraftApproach(w, p, obs, new ApproachScene.AIGoal { kind = GoalKind.Craft, item = ApproachScene.ObjectID.Torch, count = 1, where = "station:CopperWorkbench@6,0", whereExplicit = true }, "", false, null, null, null);
+
+            // Cook visible: !needWalk -> CanActNow=true; needWalk + RootStandTilesFor route -> CanActNow=false, RouteSteps=6; needWalk + no route -> RouteSteps=-1
+            ApproachScene.SceneReset.All();
+            ApproachScene.AIVision.CanSeeFn = (_, __) => true;
+            ApproachScene.AICook.InViewPots.Add(new ApproachScene.AICook.PotView { id = ApproachScene.ObjectID.CookingPot, tile = new int2(6, 0) });
+            ApproachScene.AICook.VisibleNeedsWalk = false;
+            var pCookNow = ApproachScene.AICook.EvaluateCookApproach(w, p, obs, new ApproachScene.AIGoal { kind = GoalKind.Cook, mode = "put", where = "pot:CookingPot@6,0", whereExplicit = true }, "", false, null, null);
+            ApproachScene.AICook.VisibleNeedsWalk = true;
+            ApproachScene.AICraft.StandTilesForFn = _ => new List<int2>();
+            ApproachScene.AICraft.RootStandTilesForFn = st => new List<int2> { st.tile + new int2(-1, 0) };
+            ApproachScene.AIApproach.Routes[new int2(5, 0)] = MakePlan(false, false, false, false, false);
+            var pCookRoot = ApproachScene.AICook.EvaluateCookApproach(w, p, obs, new ApproachScene.AIGoal { kind = GoalKind.Cook, mode = "put", where = "pot:CookingPot@6,0", whereExplicit = true }, "", false, null, null);
+            ApproachScene.AIApproach.Routes.Clear();
+            var pCookNoRoute = ApproachScene.AICook.EvaluateCookApproach(w, p, obs, new ApproachScene.AIGoal { kind = GoalKind.Cook, mode = "put", where = "pot:CookingPot@6,0", whereExplicit = true }, "", false, null, null);
+
+            if (!(pCraftNear.Eligible && pCraftNear.CanActNow
+                && pCraftRoot.Eligible && !pCraftRoot.CanActNow && pCraftRoot.RouteSteps == 6
+                && pCraftNoRoute.Eligible && !pCraftNoRoute.CanActNow && pCraftNoRoute.RouteSteps == -1
+                && pCookNow.Eligible && pCookNow.CanActNow
+                && pCookRoot.Eligible && !pCookRoot.CanActNow && pCookRoot.RouteSteps == 6
+                && pCookNoRoute.Eligible && !pCookNoRoute.CanActNow && pCookNoRoute.RouteSteps == -1))
+                abAndWalkOnlyOk = false;
+        }
+
         // 2c) Real AIFarm.CanWalkReachStandForScript & AIFarm.GoOption via RoslynScene:
         //     walkOnly partial -> false; GoOption rejects bad partial, skips WayPlanSays.Found on valid edge partial, and writes Found on full plan.
         bool farmSceneOk;
@@ -1782,6 +1827,7 @@ namespace FarmWalkSceneNS
         public TunnelPlan(int steps) { for (int i = 0; i < steps; i++) path.Add(new int2(i, 0)); }
     }
     public sealed class AITileReader { public AITileReader(World w) { } }
+    public static class AIVision { public static bool CanSee(float3 me, int2 t) => true; }
     public static class AIPlayerSpikeMod { public static void Log(string s) { } }
     public static class AIBody { public static int2 TileOf(float3 p) => new int2((int)math.round(p.x), (int)math.round(p.z)); }
     public static class GroundFixSkill { public static bool TryNearestStand(World w, Entity p, AITileReader tr, float3 me, int2 target, out int2 stand) { stand = AIFarm.NextStand; return true; } }
@@ -1816,24 +1862,33 @@ namespace FarmWalkSceneNS
     }
     public static class AIFarm
     {
+        public struct Crop { public bool root, ripe; }
+        public static readonly Dictionary<int2, Crop> VisibleCrops = new Dictionary<int2, Crop>();
+        public static bool LastHit;
         static bool _lastGoBudgetExhausted;
         public static int2 NextStand = new int2(5, 0);
         static void NoteGoFail(string s) { }
+        static Dictionary<int2, Crop> CropsInView(World w, float3 me) => VisibleCrops;
         static List<int2> CollectGoStands(World w, Entity p, float3 me, int2 at) => new List<int2> { at + new int2(-1, 0) };
         static bool IsWalkingToGoTarget(string curKey, int2 at, List<int2> stands) => false;
-        static bool StandFor(World w, Entity p, AITileReader tr, float3 me, int2 target, out int2 stand, bool hit) { stand = NextStand; return true; }
+        static bool StandFor(World w, Entity p, AITileReader tr, float3 me, int2 target, out int2 stand, bool hit) { LastHit = hit; stand = NextStand; return true; }
         " + goOptionSrc + @"
         " + canWalkSrc + @"
         public static bool RunChecks()
         {
             var w = new World(); var p = new Entity();
-            // 1) CanWalkReachStandForScript rejects bad walkOnly partial and accepts full/edge-clean
+            // 1) CanWalkReachStandForScript rejects bad walkOnly partial, accepts full, and passes hit:true for visible ripe RootPlant
+            VisibleCrops.Clear();
             AIBrain.NextWalkOnly = new TunnelPlan(4) { partial = true, noCloser = true, FrontAtEdge = true, frontWords = ""물 막힘"" };
             bool walkNoCloser = CanWalkReachStandForScript(w, p, float3.zero, new int2(6, 0), FarmRole.Hoe);
             AIBrain.NextWalkOnly = new TunnelPlan(4) { partial = true, FrontAtEdge = false, frontWords = ""창 안"" };
             bool walkNotEdge = CanWalkReachStandForScript(w, p, float3.zero, new int2(6, 0), FarmRole.GroundOutWalk);
             AIBrain.NextWalkOnly = new TunnelPlan(4) { partial = false };
             bool walkFull = CanWalkReachStandForScript(w, p, float3.zero, new int2(6, 0), FarmRole.Hoe);
+            bool normalHitFalse = !LastHit;
+            VisibleCrops[new int2(6, 0)] = new Crop { root = true, ripe = true };
+            bool walkRoot = CanWalkReachStandForScript(w, p, float3.zero, new int2(6, 0), FarmRole.Harvest);
+            bool rootHitTrue = LastHit;
 
             // 2) GoOption: bad partial -> false + WayPlanSays.None; edge partial -> true + NO WayPlanSays.Found; full -> true + WayPlanSays.Found
             AIWayLayer.Memory.Recorded.Clear();
@@ -1851,7 +1906,7 @@ namespace FarmWalkSceneNS
             bool goFull = GoOption(w, p, float3.zero, new int2(20, 0), ""밭"", ""일구기"", """", out var cFull, out _);
             bool fullFound = AIWayLayer.Memory.Recorded.Count == 1 && AIWayLayer.Memory.Recorded[0] == WayPlanSays.Found && cFull != null;
 
-            return !walkNoCloser && !walkNotEdge && walkFull && !goBad && badRecordedNone && goEdge && edgeNoFound && goFull && fullFound;
+            return !walkNoCloser && !walkNotEdge && walkFull && normalHitFalse && walkRoot && rootHitTrue && !goBad && badRecordedNone && goEdge && edgeNoFound && goFull && fullFound;
         }
     }
 }
@@ -1876,17 +1931,78 @@ namespace FarmWalkSceneNS
             var goodPartial = new PlacePlanScene.TunnelPlan(7) { partial = true, FrontAtEdge = true };
             PlacePlanScene.AIBrain.WalkOnlyPlans[new int2(17, 0)] = goodPartial;
             var rGood = PlacePlanScene.AIBasePlanPlace.ProbePlanSlot(pw, pp, PlacePlanScene.ObjectID.Chest);
-            planSlotOk = rBad.Handled && rBad.RouteSteps == -1 && rGood.Handled && rGood.RouteSteps == 7;
+
+            // Base-place root-cut step: walkOnly missing, plain route to 4-directional side has 0 fills + visible non-protected big root -> routable; protected root or real wall -> rejected.
+            PlacePlanScene.AIBrain.WalkOnlyPlans.Clear();
+            var rootTile = new int2(15, 0);
+            PlacePlanScene.RootSkill.Roots.Add(rootTile);
+            var rootPlan = new PlacePlanScene.TunnelPlan(7);
+            rootPlan.walls.Add((rootTile, PlacePlanScene.ObjectID.None, 1));
+            rootPlan.breaks[rootTile] = (PathBreak.RootTile, PlacePlanScene.Entity.Null);
+            PlacePlanScene.AIBrain.Plans[new int2(15, 0)] = rootPlan;
+            var rRootCut = PlacePlanScene.AIBasePlanPlace.ProbePlanSlot(pw, pp, PlacePlanScene.ObjectID.Chest);
+
+            PlacePlanScene.AIEdge.ProtectedRoots.Add(rootTile);
+            var rProtRoot = PlacePlanScene.AIBasePlanPlace.ProbePlanSlot(pw, pp, PlacePlanScene.ObjectID.Chest);
+            PlacePlanScene.AIEdge.ProtectedRoots.Clear();
+
+            var wallPlan = new PlacePlanScene.TunnelPlan(7, wallCount: 1);
+            PlacePlanScene.AIBrain.Plans[new int2(15, 0)] = wallPlan;
+            var rWall = PlacePlanScene.AIBasePlanPlace.ProbePlanSlot(pw, pp, PlacePlanScene.ObjectID.Chest);
+
+            // Near-slot diagonal trap: all 4 cardinal sides of (3,0) are big roots while diagonal (2,1) has a 0-wall route -> TryBasePlaceRootCut ignores diagonal and emits cardinal root-cut candidate.
+            PlacePlanScene.SceneReset.All();
+            PlacePlanScene.AIBody.Bag[PlacePlanScene.ObjectID.Chest] = 1;
+            PlacePlanScene.AIBasePlan.On = true;
+            PlacePlanScene.AIBasePlan.Slots = new List<BasePlanSlot> { new BasePlanSlot { Id = "sNear", Item = "Chest", X = 3, Y = 0, W = 1, H = 1, State = BasePlanSlot.Free } };
+            PlacePlanScene.AIPlaceSpot.ForTileNoStandFn = _ => true;
+            foreach (var cr in new[] { new int2(2, 0), new int2(4, 0), new int2(3, -1), new int2(3, 1) })
+                PlacePlanScene.RootSkill.Roots.Add(cr);
+            PlacePlanScene.AIBrain.Plans[new int2(2, 1)] = new PlacePlanScene.TunnelPlan(2); // diagonal 0-wall trap
+            var nearRootPlan = new PlacePlanScene.TunnelPlan(2);
+            nearRootPlan.walls.Add((new int2(2, 0), PlacePlanScene.ObjectID.None, 1));
+            nearRootPlan.breaks[new int2(2, 0)] = (PathBreak.RootTile, PlacePlanScene.Entity.Null);
+            PlacePlanScene.AIBrain.Plans[new int2(2, 0)] = nearRootPlan;
+            var rNearProbe = PlacePlanScene.AIBasePlanPlace.ProbePlanSlot(pw, pp, PlacePlanScene.ObjectID.Chest);
+            var nearOpts = PlacePlanScene.AIBasePlanPlace.Options(pw, pp, PlacePlanScene.ObjectID.Chest, "head", "why", true, false, out _);
+            bool nearDiagOk = rNearProbe.Handled && rNearProbe.RouteSteps == 2
+                && nearOpts != null && nearOpts.Count == 1 && nearOpts[0].kind == "root" && math.all(nearOpts[0].tile == new int2(2, 0));
+
+            // Boundary gap parity: near root-blocked gap is probed consistently with BoundaryCandidates (both scan gaps[0..2]).
+            PlacePlanScene.SceneReset.All();
+            PlacePlanScene.AIBody.Bag[PlacePlanScene.ObjectID.Chest] = 1;
+            PlacePlanScene.AIPlaceGoal.BoundaryFlag = true;
+            PlacePlanScene.AIBasePlan.Boundary = new PlacePlanScene.AIBasePlan.BoundaryStatus { HasPlan = true };
+            PlacePlanScene.AIBasePlan.Boundary.Targets.Add(new int2(3, 0));
+            foreach (var cr in new[] { new int2(2, 0), new int2(4, 0), new int2(3, -1), new int2(3, 1) })
+                PlacePlanScene.RootSkill.Roots.Add(cr);
+            PlacePlanScene.AIBrain.Plans[new int2(2, 0)] = nearRootPlan;
+            var bTarget = new PlacePlanScene.AIPlaceGoal.PlaceTarget { Ref = new PlaceRef { Kind = "base" }, Label = "본 기지 경계", Center = new int2(3, 0) };
+            PlacePlanScene.AIPlaceGoal.CurrentTarget = bTarget;
+            var bProbe = PlacePlanScene.AIPlaceGoal.EvaluatePlaceApproach(pw, pp, new PlacePlanScene.AIObservation(),
+                new PlacePlanScene.AIGoal { kind = GoalKind.Place, item = PlacePlanScene.ObjectID.Chest, count = 1, where = "base" }, "", 0, 1);
+            bool boundaryGapOk = bProbe.Eligible && !bProbe.CanActNow && bProbe.RouteSteps == 2 && bProbe.X == 3 && bProbe.Y == 0;
+
+            planSlotOk = rBad.Handled && rBad.RouteSteps == -1 && rGood.Handled && rGood.RouteSteps == 7
+                && rRootCut.Handled && rRootCut.RouteSteps == 7
+                && rProtRoot.Handled && rProtRoot.RouteSteps == -1
+                && rWall.Handled && rWall.RouteSteps == -1
+                && nearDiagOk && boundaryGapOk;
         }
 
         // 4) Roslyn AST wiring across all 8 consumers + candidate selectors + craft OnHandback + farm RoutePartial guard.
         var invAppTree = RoslynRules.Parse("AIInventoryMenu.Approach.cs");
         var invM = RoslynRules.FindMethod(invAppTree, "ChestApproachRoute", "AIInventoryMenu");
-        var craftM = RoslynRules.FindMethod(RoslynRules.Parse("AICraft.cs"), "EvaluateCraftApproach", "AICraft");
+        var craftTree = RoslynRules.Parse("AICraft.cs");
+        var craftM = RoslynRules.FindMethod(craftTree, "EvaluateCraftApproach", "AICraft");
+        var craftTryM = RoslynRules.FindMethod(craftTree, "TryApproachPlan", "AICraft");
+        var craftVisM = RoslynRules.FindMethod(craftTree, "CanReachVisibleStationWalkOnly", "AICraft");
         var smeltTree = RoslynRules.Parse("AISmelt.Approach.cs");
         var smeltM = RoslynRules.FindMethod(smeltTree, "EvaluateSmeltApproach", "AISmelt");
         var smeltResolveM = RoslynRules.FindMethod(smeltTree, "ResolveOffscreenStation", "AISmelt");
-        var cookM = RoslynRules.FindMethod(RoslynRules.Parse("AICook.cs"), "EvaluateCookApproach", "AICook");
+        var cookTree = RoslynRules.Parse("AICook.cs");
+        var cookM = RoslynRules.FindMethod(cookTree, "EvaluateCookApproach", "AICook");
+        var cookVisM = RoslynRules.FindMethod(cookTree, "CanReachVisiblePotWalkOnly", "AICook");
         var placeTree = RoslynRules.Parse("AIPlaces.cs");
         var placeGoM = RoslynRules.FindMethod(placeTree, "ProbeGoRoute", "AIPlaceGoal");
         var placeCoreM = RoslynRules.FindMethod(placeTree, "EvaluatePlaceApproachCore", "AIPlaceGoal");
@@ -1911,10 +2027,17 @@ namespace FarmWalkSceneNS
 
         bool wiringOk = RoslynRules.HasCall(invM, "AIBrain.CanUseApproachPlan")
             && RoslynRules.CountCalls(invAppTree, "ChestApproachRoute") == 4
-            && RoslynRules.HasCall(craftM, "AIBrain.CanUseApproachPlan")
+            && RoslynRules.HasCall(craftTryM, "AIBrain.CanUseApproachPlan")
+            && RoslynRules.HasCall(craftVisM, "AIBrain.CanUseApproachPlan")
+            && RoslynRules.HasCall(craftVisM, "DirectWalkStandsFor")
+            && RoslynRules.HasCall(craftM, "TryApproachPlan")
+            && RoslynRules.HasCall(craftM, "CanReachVisibleStationWalkOnly")
             && RoslynRules.HasCall(smeltM, "AIBrain.CanUseApproachPlan")
             && RoslynRules.HasCall(smeltResolveM, "AIBrain.CanUseApproachPlan")
-            && RoslynRules.HasCall(cookM, "AIBrain.CanUseApproachPlan")
+            && RoslynRules.HasCall(cookVisM, "AIBrain.CanUseApproachPlan")
+            && RoslynRules.HasCall(cookVisM, "AICraft.DirectWalkStandsFor")
+            && RoslynRules.HasCall(maintVisM, "AICraft.DirectWalkStandsFor")
+            && RoslynRules.HasCall(cookM, "AICraft.TryApproachPlan")
             && RoslynRules.HasCall(placeGoM, "AIBrain.CanUseApproachPlan")
             && RoslynRules.HasCall(placeCoreM, "AIBrain.CanUseApproachPlan")
             && RoslynRules.HasCall(placeRealGoM, "AIBrain.CanUseApproachPlan")

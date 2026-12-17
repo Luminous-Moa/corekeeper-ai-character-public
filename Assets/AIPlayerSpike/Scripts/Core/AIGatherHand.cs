@@ -326,7 +326,7 @@ public sealed partial class GatherScriptState
     }
 
     static int HitsOf(GatherRow r) => r.Hits >= 0 ? r.Hits : r.Walls * 2;
-    internal static string AskTailOf() => "곡괭이 교체·회복 같은 준비가 필요하면 계획을 바꿔 주기 바람";
+    internal static string AskTailOf() => "캐는 도구 교체·회복 같은 준비가 필요하면 계획을 바꿔 주기 바람";
 
     // At the head of a look (before LastDecisionAt moves): the time the script was away does not count on the put-off clock
     void HandAway(GatherFacts f, GatherScriptParams P)
@@ -487,7 +487,7 @@ public sealed partial class GatherScriptState
             HandNo(ans, rows[target], f, P, nAll, hpFrac);
         }
         if (line1.Count > 0) pickOut = line1;
-        return note + $" [손 규칙 Q1 {(ans.Yes ? "예" : "아니오")}: 줄 {ans.Line}{(line1.Count > 0 ? $", 곡괭이 내구로 뺀 대상 {line1.Count}개" : "")}]";
+        return note + $" [손 규칙 Q1 {(ans.Yes ? "예" : "아니오")}: 줄 {ans.Line}{(line1.Count > 0 ? $", 캐는 도구 내구로 뺀 대상 {line1.Count}개" : "")}]";
     }
 
     void HandNo(HandAnswer a, GatherRow r, GatherFacts f, GatherScriptParams P, int n, float hpFrac)
@@ -496,7 +496,7 @@ public sealed partial class GatherScriptState
         StartDefer(a.Line, f); h.NoLine = a.Line;
         if (a.Line != "1" && a.Line != "4") return;
         string fact = a.Line == "1"
-            ? $"기억한 목표 대상 {n}곳: 곡괭이 내구 {f.PickDur} < 칠 횟수 {HitsOf(r)}이라 원정 안 감(가장 싼 원정 비용 {CostOf(r, P):F0}칸)"
+            ? $"기억한 목표 대상 {n}곳: 캐는 도구 내구 {f.PickDur} < 칠 횟수 {HitsOf(r)}이라 원정 안 감(가장 싼 원정 비용 {CostOf(r, P):F0}칸)"
             : $"기억한 목표 대상 {n}곳: 체력 {f.Hp}/{f.MaxHp}({P.Q1Hp * 100:F0}% 아래, {P.Q1HpBack * 100:F0}%까지 회복을 기다림)이고 가장 싼 원정 비용 {CostOf(r, P):F0}칸(>{P.Q1NearCost:F0})이라 원정 안 감";
         if (h.AskAt < 0f) { h.AskAt = now; h.AskSent = false; }
         h.AskText = fact;

@@ -176,9 +176,15 @@ public static class SmeltOverlapTests
             "SR5 (검수 중3) S1 passes over only a take that comes back by itself: put → gather → take yes; put → explore → take, follow → take no; a farm with a count yes; the deferred step not counted; another station no; a take naming neither yes");
         string so = Src("AIPlanner.SmeltOverlap.cs"), sm = Src("AISmelt.cs"), pl = Src("AIPlanner.cs");
         string rt = Between(so, "private static List<SmeltAlertEvent> SmeltReadyEvents(", "\n    }\n");
-        Program.Check(rt.Contains("if (!SmeltBatchesOn) return AISmelt.TakeReadyEvents();") && rt.Contains("if (SmeltDeferOn)\n        {\n            readyAt = l =>") && rt.Contains("b != null && b.Deferred ? WaitAt(") && Src(Path.Combine("Core", "AIReportWorld.cs")).Contains("지금 돌아가면 약 {SmeltOverlap.Sec(ev.BackWaitSec)}초 더 섬")
-            && pl.Contains("try { ready = SmeltReadyEvents(server, player); }") && sm.Contains("public static List<SmeltAlertEvent> TakeReadyEvents() => TakeReadyEvents(null, null, null);"),
-            "SR3 (S2, M7b) smelt_ready: with smeltdefer.on a deferred batch waits for WaitModel's end and says the wait; both switches off -> AISmelt.TakeReadyEvents() as before");
+        string ownFn = Between(so, "private static bool IsSmeltLoadOwned(", "\n    }\n");
+        Program.Check(!rt.Contains("if (!SmeltBatchesOn)")
+            && rt.Contains("AISmelt.TakeReadyEvents(readyAt, backWait, IsSmeltLoadOwned,")
+            && rt.Contains("if (SmeltDeferOn)") && rt.Contains("WaitAt(")
+            && ownFn.Contains("AISmeltRules.IsOwnedLoad(")
+            && Src(Path.Combine("Core", "AIReportWorld.cs")).Contains("지금 돌아가면 약 {SmeltOverlap.Sec(ev.BackWaitSec)}초 더 섬")
+            && pl.Contains("try { ready = SmeltReadyEvents(server, player); }")
+            && sm.Contains("AISmeltRules.ReadyNowOwned(") && sm.Contains("out markAlerted"),
+            "SR3. smelt_ready routes through IsSmeltLoadOwned/AISmeltRules.IsOwnedLoad and ReadyNowOwned with batch Alerted sync regardless of defer/overlap switches");
     }
 
     // ---------------------------------------------------------------- SO
@@ -439,8 +445,10 @@ public static class SmeltOverlapTests
             && pl.IndexOf("if (overlapAnswer) OverlapNotesAfterSet();") > pl.IndexOf("S.Plan.Set(src, steps); S.PlanTrigger = _reqTrigger;"),
             "SO10e G1 (the P1 walk of the answer's steps) then G2 before Set; G3 · G4 after it");
         string ready = Between(so, "private static List<SmeltAlertEvent> SmeltReadyEvents(", "\n    }\n");
-        Program.Check(ready.Contains("l => S.Plan.Keeps && SmeltOverlap.TakeAheadKnown(S.Plan.KeepsSteps(), S.Plan.KeepsIndex, l.Key, l.Output, Ov.Batches.Get(l.Key, l.Output)?.TakeStep));"),
-            "SR4 (S1, M7a; HEAD 결정 2026-11-15) with smeltdefer.on or smeltoverlap.on smelt_ready passes over (not marked) a load my plan still takes — the deferred take step itself not counted");
+        Program.Check(!ready.Contains("if (!SmeltBatchesOn)")
+            && ready.Contains("AISmelt.TakeReadyEvents(readyAt, backWait, IsSmeltLoadOwned,")
+            && ready.Contains("l => S.Plan.Active && SmeltOverlap.TakeAheadKnown(S.Plan.KeepsSteps(), S.Plan.KeepsIndex, l.Key, l.Output, SmeltBatchesOn ? Ov.Batches.Get(l.Key, l.Output)?.TakeStep : null));"),
+            "SR4. smelt_ready checks ownership and always suppresses active plans with deterministic take ahead (while still waking held plans and deferred/unbounded takes)");
         // the count's log (HEAD 결정 2026-11-15): a line when the wait moved more than 10 s; the first count and a count that calls always
         Program.Check(SmeltOverlap.SayCount(true, OverlapAct.Under, W(40f), -1f) && SmeltOverlap.SayCount(false, OverlapAct.Call, W(120f), 118f)
             && !SmeltOverlap.SayCount(false, OverlapAct.Same, W(110f), 100f) && SmeltOverlap.SayCount(false, OverlapAct.Same, W(110.5f), 100f) && !SmeltOverlap.SayCount(false, OverlapAct.Under, W(70f), 75f)

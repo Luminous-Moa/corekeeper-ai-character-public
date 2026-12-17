@@ -15,7 +15,6 @@ import { stockFrom, vitalsFrom, goalFrom, eventsFrom, worldFacts as WF } from '.
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const briefRaw = fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8');
-const S = splitBrief(briefRaw);
 const table = loadTable();
 
 let fails = 0, checks = 0;
@@ -291,10 +290,13 @@ for (const no_path_live of [null, 42, [42], [[42, 3]], [[0, 3, -7]], [[42, '3', 
   ok(dKnownCalm.has('b.do.cook') && !dHungry.has('b.do.cook') && dNegHunger.has('b.do.cook') && !dHasOut.has('b.do.cook'),
     'WF8 b.do.cook uses world_facts cook.has_output and food.hunger (39 kept, 40/60/-1 dropped) with zero cook.pots text fallback');
 
-  // 3-tier priority: !wf.known keeps b.do.cook < hints.drop drops it < ask keeps it
-  const bUnk = composeBrief(S, { report: calm, name: 'Claude', worldFacts: null });
-  const bHintDrop = composeBrief(S, { report: calm, name: 'Claude', worldFacts: null, hints: { drop: ['b.do.cook'] } });
-  const bAskWins = composeBrief(S, { report: calm, name: 'Claude', worldFacts: null, hints: { drop: ['b.do.cook'] }, ask: ['b.do.cook'] });
+  // 3-tier priority: !wf.known keeps b.do.cook < hints.drop drops it < ask keeps it (test with fixed stripped since b.do.cook/farm are fixed in production)
+  const mapWf = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'brief-sections.json'), 'utf8'));
+  for (const c of mapWf.chunks) delete c.fixed;
+  const Snf = splitBrief(briefRaw, mapWf);
+  const bUnk = composeBrief(Snf, { report: calm, name: 'Claude', worldFacts: null });
+  const bHintDrop = composeBrief(Snf, { report: calm, name: 'Claude', worldFacts: null, hints: { drop: ['b.do.cook'] } });
+  const bAskWins = composeBrief(Snf, { report: calm, name: 'Claude', worldFacts: null, hints: { drop: ['b.do.cook'] }, ask: ['b.do.cook'] });
   ok(bUnk.sections.includes('b.do.cook') && !bHintDrop.sections.includes('b.do.cook') && bAskWins.sections.includes('b.do.cook'),
     'WF9 b.do.cook 3-tier priority: !wf.known keeps < hints.drop overrides < ask overrides');
 
@@ -315,9 +317,9 @@ for (const no_path_live of [null, 42, [42], [[42, 3]], [[0, 3, -7]], [[42, '3', 
   ok(dFarmFalse.has('b.do.farm') && !dFarmTrue.has('b.do.farm') && !dFarmWord.has('b.do.farm'),
     'WF8b b.do.farm reads world_facts farm.has_work (zero r.farm text fallback) plus farm keywords');
 
-  const fUnk = composeBrief(S, { report: idleFarm, name: 'Claude', worldFacts: null });
-  const fHintDrop = composeBrief(S, { report: idleFarm, name: 'Claude', worldFacts: null, hints: { drop: ['b.do.farm'] } });
-  const fAskWins = composeBrief(S, { report: idleFarm, name: 'Claude', worldFacts: null, hints: { drop: ['b.do.farm'] }, ask: ['b.do.farm'] });
+  const fUnk = composeBrief(Snf, { report: idleFarm, name: 'Claude', worldFacts: null });
+  const fHintDrop = composeBrief(Snf, { report: idleFarm, name: 'Claude', worldFacts: null, hints: { drop: ['b.do.farm'] } });
+  const fAskWins = composeBrief(Snf, { report: idleFarm, name: 'Claude', worldFacts: null, hints: { drop: ['b.do.farm'] }, ask: ['b.do.farm'] });
   ok(fUnk.sections.includes('b.do.farm') && !fHintDrop.sections.includes('b.do.farm') && fAskWins.sections.includes('b.do.farm'),
     'WF9b b.do.farm 3-tier priority: !wf.known keeps < hints.drop overrides < ask overrides');
 

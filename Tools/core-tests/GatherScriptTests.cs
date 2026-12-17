@@ -34,6 +34,52 @@ public static class GatherScriptTests
         Order(); Weighted(); Danger(); Eating(); Hold(); Failures(); Stall(); Replan(); Keys(); Wiring(); Review1(); Live1(); Live2(); Live3Loop(); Live3Fight(); Play2Explosive();
         HaveDrop();   // 채집 얻음 셈 (have-fix, 2026-11-13)
         Stage2BlindAndPreferDig();
+        ToolShortBlock();   // R5t
+    }
+
+    // R5t: the step ends blocked when no goal target is left to take and the main goal's targets left are ones the tool cannot break
+    static void ToolShortBlock()
+    {
+        GatherFacts T(bool toolShort) { var f = F(0f); f.ToolShort = toolShort; return f; }
+        var vis = new List<GatherRow> { Mine(1, 0, 1f) };
+        var p9 = new GatherScriptState(1).Decide(vis, T(true), P);
+        Program.Check(!p9.Blocked && p9.Rule == "R6a-보이는대상", $"GS-R5t-9: a visible goal target is taken with the tool short ({p9.Rule})");
+        var exits = new List<GatherRow> { Exit(5, 5, true) };
+        var p10 = new GatherScriptState(1).Decide(exits, T(true), P);
+        Program.Check(p10.Blocked && p10.Rule == "R5t-도구부족막힘" && !p10.Replan && p10.Index < 0,
+            $"GS-R5t-10: no goal target and the tool short — the step ends blocked before exploring, no request upward ({p10.Rule}, replan={p10.Replan})");
+        var p11 = new GatherScriptState(1).Decide(exits, T(false), P);
+        Program.Check(!p11.Blocked && p11.Rule != "R5t-도구부족막힘", $"GS-R5t-11: no goal target, the tool not short — explores as before ({p11.Rule})");
+        // 12. goal targets only resting are targets: going on past the count, near an enemy, left out after a failure, a resume row
+        var fMore = T(true); fMore.More = true;
+        var pMore = new GatherScriptState(1).Decide(exits, fMore, P);
+        var near = Mine(1, 0, 1f); near.EnemyDist = 1f; near.OneHitEnemy = true;
+        var pNear = new GatherScriptState(1).Decide(new List<GatherRow> { near, Exit(5, 5, true) }, T(true), P);
+        var stOut = new GatherScriptState(1); var left = Mine(2, 0, 2f); stOut.Leave(left.ExKey, 60f, "failed", 0f);
+        var pOut = stOut.Decide(new List<GatherRow> { left, Exit(5, 5, true) }, T(true), P);
+        var pResume = new GatherScriptState(1).Decide(new List<GatherRow> { Row("expedition_resume", "resume:1", true), Exit(5, 5, true) }, T(true), P);
+        Program.Check(!pMore.Blocked && !pNear.Blocked && !pOut.Blocked && !pResume.Blocked,
+            $"GS-R5t-12: not blocked while going on past the count ({pMore.Rule}), with a goal target near an enemy ({pNear.Rule}), left out for a while ({pOut.Rule}), or a resume row ({pResume.Rule})");
+        // a remembered goal target the hand rules' Q1 puts off (line 1: the tool's durability 20 < the 60 hits of its way) is still a target:
+        // not blocked; with the durability for it (400) it is taken (R6b); with no such target the same look ends blocked
+        GatherRow Far() => new GatherRow { Kind = "dig", Key = "dig:0,90", ExKey = "dig:0,90", Progress = true, Remembered = true, HasPos = true, X = 0, Y = 90, Walk = 100, Walls = 10, Hits = 60, Dist = 100f, Seen = "1분_전" };
+        GatherFacts D(int dur) { var f = T(true); f.PickDur = dur; f.PickSpare = 0; f.BagEmpty = 20; f.GoalLeft = 5; f.HandQ2 = true; return f; }
+        var pNo = new GatherScriptState(1).Decide(new List<GatherRow> { Far(), Row("wait", "wait") }, D(20), P);
+        var pYes = new GatherScriptState(1).Decide(new List<GatherRow> { Far(), Row("wait", "wait") }, D(400), P);
+        var pNone = new GatherScriptState(1).Decide(new List<GatherRow> { Row("wait", "wait") }, D(20), P);
+        Program.Check(!pNo.Blocked && pNo.Rule != "R6b-기억한대상" && pNo.Why.Contains("캐는 도구 내구로 뺀 대상 1개") && pYes.Rule == "R6b-기억한대상" && pNone.Blocked,
+            $"GS-R5t-12c: Q1 line 1 'no' (durability 20 < 60 hits) leaves the target out but not blocked ({pNo.Rule}: {pNo.Why}); durability 400 takes it ({pYes.Rule}); none: blocked ({pNone.Rule})");
+        // a goal step to prepare while the targets rest (targetsOk false: R6p is not taken then) is not a block either
+        var stRest = new GatherScriptState(1); stRest.SkipTargetsUntil = 100f;
+        var pPrep = stRest.Decide(new List<GatherRow> { Row("craft", "craft:CopperMiningPick", true), Exit(5, 5, true) }, T(true), P);
+        var stRest2 = new GatherScriptState(1); stRest2.SkipTargetsUntil = 100f;
+        var pNoPrep = stRest2.Decide(new List<GatherRow> { Exit(5, 5, true) }, T(true), P);
+        Program.Check(!pPrep.Blocked && pNoPrep.Blocked, $"GS-R5t-12d: a goal step to prepare keeps R5t off while the targets rest ({pPrep.Rule}); without one, blocked ({pNoPrep.Rule})");
+        string core = Src(Path.Combine("Core", "AIGatherScript.cs"));
+        int count = core.IndexOf("int progressTargets = 0;", StringComparison.Ordinal), q1 = core.IndexOf("stepNote += HandQ1(", StringComparison.Ordinal);
+        int usableLoop = core.IndexOf("if (!r.Progress || !Usable(r) || r.DigMark != 0 || r.ExitMark != 0) continue;", StringComparison.Ordinal);
+        Program.Check(count > 0 && count < usableLoop && count < q1 && core.Contains("if (pick.Blocked) return pick;"),
+            "GS-R5t-12b: the goal targets are counted before the leave-outs and Q1; a blocked pick skips the request upward");
     }
 
     // 채집 얻음 셈 (have-fix 2026-11-13; have-drop.md): the goal count is the sum of the step's item and the materials the
@@ -945,7 +991,7 @@ namespace GatherBlindCostNS
     public struct int2 { public int x, y; public int2(int x, int y) { this.x = x; this.y = y; } }
     public sealed class TunnelPlan { public List<int2> path = new List<int2>(); public List<int2> walls = new List<int2>(); }
     public sealed class Cand { public string kind; public int2 tile; public bool digBlind, digAvoidExplosive; public int digMaxFills = -1; }
-    public sealed class Row { public int Walk, Walls; }
+    public sealed class Row { public int Walk, Walls; public IReadOnlyList<int2> Route; }
     public sealed class Ctx { public bool Trapped; public Dictionary<long, (float at, int2 from, TunnelPlan plan, string why)> Plans = new Dictionary<long, (float, int2, TunnelPlan, string)>(); }
     public sealed class Prep { public Ctx Context = new Ctx(); }
     public static class Harness

@@ -729,7 +729,7 @@ public static class CombatCloseoutTests
                 var bossFoe = new CombatCloseoutScene.AICombatSense.Foe { E = foeBoss, Id = CombatCloseoutScene.ObjectID.SlimeBoss, Name = "SlimeBoss", Dist = 6f, TargetsMe = true, Kind = new CombatCloseoutScene.AICombatSense.KindInfo { Boss = true, Jump = true } };
                 var senseBoss = new CombatCloseoutScene.AICombatSense.Reads(); senseBoss.Foes.Add(tgtB1); senseBoss.Foes.Add(bossFoe);
                 bool bossFled = skillBoss.RunGuardOnlyStep(w, pl, senseBoss, ref tgtB1, 2f, out _);
-                Program.Check(bossFled && runBoss.St.BossFlee && runBoss.St.Category == CombatFightCategory.SlimeBoss && skillBoss.LeaveCalls == 1,
+                Program.Check(bossFled && runBoss.St.BossFlee && runBoss.St.LeaveRule == "boss:leave" && runBoss.St.Category == CombatFightCategory.SlimeBoss && skillBoss.LeaveCalls == 1,
                     "CCO production guard priority: boss join takes precedence over weapon-broken");
             }
 
@@ -874,6 +874,7 @@ public static class CombatCloseoutTests
                 && !many.Contains("RestNoHealthLeave") && !many.Contains("CombatScriptFleeRestNow"),
                 "CCO C2 wiring (Skill/Flee/Many/Jump/Shoot): GuardOnlyStep 5-priority exit, EndGuardHelp for jump/ranged no-progress, health-flee RecoveryWait on start, EnsureEngageClock after pending");
         }
+        RunBossLeaveRecords(P);
     }
 
     static void RunC1T1()
@@ -1007,6 +1008,86 @@ public static class CombatCloseoutTests
             Program.Check(nonBossOk && bossSkips,
                 "CCO real CombatScriptLeave on LeaveAsk: non-boss Many equips ranged slot and returns LeaveNow; boss returns LeaveBoss and skips ManyTake");
         }
+    }
+
+    static void RunBossLeaveRecords(CombatScriptParams P)
+    {
+        var w = new CombatCloseoutScene.World();
+        var p = new CombatCloseoutScene.Entity { Index = 1, Version = 1 };
+        var boss = new CombatCloseoutScene.Entity { Index = 43, Version = 1 };
+
+        CombatCloseoutScene.CombatScriptRun Begin(int n)
+        {
+            var run = new CombatCloseoutScene.CombatScriptRun();
+            run.St.BeginFight(n, 0f);
+            CombatCloseoutScene.AIBrain.ResetBrain(run);
+            CombatCloseoutScene.AICombatChoices.Reset(on: true, n: n);
+            CombatCloseoutScene.AICombatArms.Reset(rangedSlot: -1, meleeSlot: 0);
+            return run;
+        }
+
+        void AddBoss(CombatCloseoutScene.CombatScriptRun run, int hp)
+        {
+            var sense = CombatCloseoutScene.AICombatSense.Cur;
+            sense.Hp = hp;
+            var threat = ThreatFromFacts(3003, 0, "BossLarva");
+            threat.BossAllowed = false;
+            run.Threats.Add(boss);
+            run.Mine.Add(threat);
+            run.MineEntity = boss;
+            run.MineFoes.Add(boss);
+            var foe = new CombatCloseoutScene.AICombatSense.Foe {
+                E = boss, Id = CombatCloseoutScene.ObjectID.BossLarva, Name = "BossLarva", Dist = 5f,
+                TargetsMe = true, Kind = new CombatCloseoutScene.AICombatSense.KindInfo { Boss = true }
+            };
+            sense.Foes.Add(foe);
+            sense.By[boss] = foe;
+        }
+
+        {
+            var run = Begin(6);
+            var st = run.St;
+            var input = new CombatHookIn { Supported = true, FightOn = true, FightN = 6, Event = true, Candidate = true, LightThreat = true, Now = 1f };
+            var first = new CombatObserved { FightOn = true, FightN = 6, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, Category = CombatFightCategory.Melee1 };
+            AICombatScript.Hook(input, st, P, _ => first, () => true, () => false);
+            Program.Check(st.InCharge, "CCO boss grace starts in an active fight");
+            st.EngageNoted = true; st.EngageRule = "interim:fight"; st.HpAtFight = 100; st.LeaveRule = "";
+            st.BossAllowed = true; st.BossAllowGraceUntil = 10f;
+            AddBoss(run, 80);
+            input.SkillMine = true;
+            input.Now = 6f;
+            var during = CombatCloseoutScene.AIBrain.RunCombatScriptLeave(w, p, 6f, run, taking: false, CombatSafety.ManyThreats, retakeWaits: false);
+            Program.Check(during.LeaveNow && during.LeaveBoss && st.LeaveRule == "", "CCO boss observation during grace leaves the record untouched");
+            var grace = AICombatScript.Hook(input, st, P, _ => during, () => true, () => false);
+            Program.Check(grace.Observed && !st.BossFlee && st.LeaveRule == "" && st.EngageRule == "interim:fight" && st.HpAtFight == 100,
+                "CCO boss grace keeps the original engage without recording a leave");
+
+            input.Now = 11f;
+            var after = CombatCloseoutScene.AIBrain.RunCombatScriptLeave(w, p, 11f, run, taking: false, CombatSafety.ManyThreats, retakeWaits: false);
+            Program.Check(after.LeaveNow && after.LeaveBoss && st.LeaveRule == "", "CCO boss observation after grace still waits for Hook");
+            var flight = AICombatScript.Hook(input, st, P, _ => after, () => true, () => false);
+            Program.Check(flight.LeaveTake && st.BossFlee && st.LeaveRule == "boss:leave" && st.EngageRule == "interim:fight" && st.HpAtFight == 100,
+                "CCO Hook records the boss leave after grace and preserves the engage");
+        }
+        {
+            var run = Begin(7);
+            var st = run.St;
+            st.EngageNoted = true; st.EngageRule = "interim:fight"; st.HpAtFight = 100; st.LeaveAsk = true;
+            AddBoss(run, 60);
+            CombatCloseoutScene.AIBrain.RunCombatScriptLeave(w, p, 6f, run, taking: true, CombatSafety.ManyThreats, retakeWaits: false);
+            Program.Check(st.LeaveRule == "boss:leave" && st.EngageRule == "interim:fight" && st.HpAtFight == 100,
+                "CCO boss retake preserves the original engage and health");
+        }
+        {
+            var run = Begin(8);
+            var st = run.St;
+            AddBoss(run, 95);
+            Program.Check(!st.EngageNoted && st.HpAtFight == -1, "CCO first boss take starts without an engage");
+            CombatCloseoutScene.AIBrain.RunCombatScriptLeave(w, p, 6f, run, taking: true, CombatSafety.ManyThreats, retakeWaits: false);
+            Program.Check(st.LeaveRule == "boss:leave" && st.EngageRule == "boss:leave" && st.HpAtFight == 95,
+                "CCO first boss leave records the rule and starting health");
+        }
+        CombatCloseoutScene.AIBrain.ResetBrain();
     }
 
     static void RunC3()

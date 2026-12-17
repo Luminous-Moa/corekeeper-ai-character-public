@@ -198,7 +198,7 @@ public static class GoalCountTests
         Program.Check(Src("AIBrain.cs").Contains("AIGoals.ResetEnded();"), "S10: a world entry clears the ended rows");
         // 검수 1 M1·S1: the brief says what the code does (a left-out count_is is total; a lower count ends the step)
         string brief = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
-        Program.Check(brief.Contains("count_is를 빼면 total로 센다") && !brief.Contains("다시 걸지 않는다") && !brief.Contains("작게는 못 하고") && !brief.Contains("호스트 목표는 more라서"),
+        Program.Check(brief.Contains("count_is(생략=total)") && !brief.Contains("다시 걸지 않는다") && !brief.Contains("작게는 못 하고") && !brief.Contains("호스트 목표는 more라서"),
             "M1/S1: brief: a left-out count_is is total; no 'do not set again' rule; a lower step.count is not refused");
     }
 

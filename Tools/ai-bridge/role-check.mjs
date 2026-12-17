@@ -21,7 +21,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { composeTurn, firstJson, lastCallSec } from './recall-loop.mjs';
+import { answerFields, composeTurn, firstJson, lastCallSec } from './recall-loop.mjs';
 import { sameWords, takeFields } from './lasting.mjs';
 import { shape } from './protocol.mjs';
 
@@ -81,21 +81,21 @@ export function parseVerdicts(text, n) {
 // anyway (others), the line says so and the role keeps only its own part; when nobody does it (or the checker did not say)
 // and the host gave the item, the line ends with telling the host, in say, what will not be done. An item the member
 // wrote on its own tells nobody.
-export function verdictLine(it, hostName = '') {
+export function verdictLine(it, hostName = '', display = s => s) {
   const host = hostName || '호스트';
   const from = it.host_text ? `(${host}의 말 "${it.host_text}")` : '(스스로 적음)';
   const tail = it.verdict === '가능' ? '' : `${it.verdict === '일부' && it.can ? ` 할 수 있는 부분: ${it.can}.` : ''}${it.why ? ` 까닭: ${it.why}` : ''}`;
   const tell = it.verdict === '가능' ? ''
     : it.others === 'others' ? ` → ${it.verdict === '일부' ? '못 하는 부분은' : '이 일은'} 모드의 다른 기능이 맡으니 역할에는 네가 할 수 있는 부분만 적는다.`
     : it.host_text ? ` → ${it.verdict === '일부' ? '못 맡는 부분을' : '이 일은 맡지 못한다는 것을'} say로 ${host}에게 알린다.` : '';
-  return `"${it.text}"${from}: ${it.verdict}.${tail}${tell}`;
+  return `"${it.text}"${from}: ${it.verdict}.${display(tail)}${tell}`;
 }
 
 // What is added to the member's last turn when it is asked once more. answer: its first answer (with its standing).
-export function reaskText(answer, items, hostName = '') {
+export function reaskText(answer, items, hostName = '', display) {
   return ['', `너의 앞선 답: ${JSON.stringify(answer)}`,
     '역할 검수 결과 — 앞선 답의 standing에 새로 적은 것이 네가 목표를 골라 해 나갈 수 있는 일인지 따로 확인했다:',
-    ...items.map((it) => `- ${verdictLine(it, hostName)}`),
+    ...items.map((it) => `- ${verdictLine(it, hostName, display)}`),
     '앞선 답은 아직 게임에 전해지지 않았고, 다시 쓴 답만 전해진다. 이 결과를 보고 답을 다시 쓴다(JSON 하나, say·order·standing을 포함해 답 전체). recall은 쓰지 않는다.'].join('\n');
 }
 
@@ -120,9 +120,9 @@ export function createRoleCheck({ on = () => true, call = null, lasting, logsDir
     settings: () => ({ ...set }),
     // loop: recallLoop's result (changed in place when the member's second answer is kept). chat(turn, sec): the member's
     // CLI as the loop called it. -> null (nothing to check) or { done(applied) }.
-    async run({ loop, chat, baseTurn, budget = 0, recvAt, deadlineMs, p90Sec = 10, aborted = () => false, signal = null, member, name = member, world, key = `${world}/${member}`, report = {}, goalFacts = null, side = null, reportId = null, hostName = '' }) {
+    async run({ loop, chat, itemNames, protectedNames, baseTurn, budget = 0, recvAt, deadlineMs, p90Sec = 10, aborted = () => false, signal = null, member, name = member, world, key = `${world}/${member}`, report = {}, goalFacts = null, side = null, reportId = null, hostName = '' }) {
       const first = loop?.answer;
-      if (!first || loop.error) return null;
+      if (!first || loop.error || loop.nameError) return null;
       let items;
       try { items = lasting.fresh({ world, member, answer: first, report, goalFacts, side }); } catch { items = []; }
       if (!items.length) return null;
@@ -172,7 +172,8 @@ export function createRoleCheck({ on = () => true, call = null, lasting, logsDir
         // ---- the member once more, when one more call fits before the deadline
         const sec = lastCallSec((deadline - now()) / 1000);
         if (!sec || sec < p90Sec) { L.not_asked = 'no_time'; L.left_s = Math.round((deadline - now()) / 1000); return handle; }
-        const turn = composeTurn(baseTurn, loop.rounds || [], { searchesLeft: 0, budget, forceFinal: false }) + `\n${reaskText(first, items, hostName)}`;
+        const display = s => itemNames ? itemNames.translateText(s, { protectedNames }) : s;
+        const turn = composeTurn(baseTurn, loop.rounds || [], { searchesLeft: 0, budget, forceFinal: false }) + `\n${reaskText(loop.raw ?? first, items, hostName, display)}`;
         L.say_first = typeof first.say === 'string' ? first.say : undefined;
         const r2 = await chat(turn, sec);
         loop.calls.push({ ms: r2?.ms, ok: !!r2?.ok, timeoutSec: sec, chars: turn.length, usage: r2?.usage || null, role_reask: true });
@@ -181,14 +182,13 @@ export function createRoleCheck({ on = () => true, call = null, lasting, logsDir
         const a2 = r2?.ok ? firstJson(r2.text) : null;
         // the second answer must pass the same shape check as any answer to the mod (on a copy, without the lasting fields);
         // if it does not, the first answer stays and the verdicts go into the next turn
-        const probe = a2 && a2.decision !== 'recall' ? structuredClone(a2) : null;
+        const next = a2 && a2.decision !== 'recall' ? answerFields(a2, r2, loop.calls, itemNames) : null;
+        const probe = next && !next.nameError ? structuredClone(next.answer) : null;
         if (probe) takeFields(probe);
-        const bad2 = probe ? shape(probe, [], []) : null;
+        const bad2 = probe ? shape(probe, [], []) : next?.nameError;
         if (!a2 || a2.decision === 'recall' || bad2) { L.reask_ok = false; L.reask_error = !r2?.ok ? String(r2?.detail || 'failed').slice(0, 200) : !a2 ? 'parse' : bad2 ? `shape: ${bad2}` : 'recall'; return handle; }
         L.reask_ok = true;
-        const answer = { ...a2 }; delete answer.recall; delete answer.prefetch;
-        loop.answer = answer; loop.last = r2;
-        loop.prefetch = Array.isArray(a2.prefetch) ? a2.prefetch.slice(0, 3) : null;
+        Object.assign(loop, next);
         L.say_final = typeof a2.say === 'string' ? a2.say : undefined;
         return handle;
       } catch (e) { L.error = String(e?.message || e).slice(0, 200); return handle; }

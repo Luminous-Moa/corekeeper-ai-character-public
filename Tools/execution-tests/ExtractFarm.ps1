@@ -69,9 +69,6 @@ foreach ($decl in @(
     'private static void LoadPlanRoomOutWalks\(',
     'private static LifeSelection SubReq\(',
     'private static HashSet<int2> FarmWorkTiles\(',
-    'private static void AnnotateExistingPrepRows\(',
-    'private static string ToolTargetForItem\(',
-    'private static string ToolTargetForMaterial\(',
     'private static void TrackFarmWalkForward\(',
     'private static bool IsFarmWalkingForward\(',
     'internal static void FarmScriptOnStarting\(',
@@ -80,6 +77,7 @@ foreach ($decl in @(
     'private static void FarmScriptFrame\(',
     'private static bool FarmScriptPickSafe\(',
     'private static void HandleFarmScriptError\(',
+    'private static void FarmMissingToolFacts\(',
     'private static void FarmScriptPick\(',
     'private static void FarmScriptApply\('))
 {

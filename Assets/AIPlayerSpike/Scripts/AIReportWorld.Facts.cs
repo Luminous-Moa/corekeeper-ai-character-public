@@ -191,9 +191,9 @@ internal static class AIReportWorldGather
                     });
                 }
             }
-            if (f.MemoryStations != null)
+            if ((f.PlanStations ?? f.MemoryStations) != null)
             {
-                foreach (var st in f.MemoryStations)
+                foreach (var st in f.PlanStations ?? f.MemoryStations)
                 {
                     if (potTiles.Contains(st.tile)) continue;
                     if (!AIPlaceGoal.IsCraftStation(server, st.id) && !AIMaintenanceRules.IsFacility(st.id.ToString())) continue;

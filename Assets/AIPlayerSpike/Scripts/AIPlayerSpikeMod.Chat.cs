@@ -217,7 +217,8 @@ public partial class AIPlayerSpikeMod
                 else AIBase.Command(server, _serverPlayer, parts);
                 break;
             case "kgdump":
-                AIKnowledge.Dump(server);   // test-only: game database -> AIPlayers/knowledge-dump.json
+                if (order > 0) break;
+                AIKnowledge.Dump(server);
                 break;
             case "farm":
             case "밭":

@@ -67,7 +67,8 @@ public sealed class AIWalkStep
     private bool _arrivedLogged;
     private bool _holdArriveLogged;
 
-    private HashSet<int2> _seenAtStart = new HashSet<int2>();
+    private int _seenGenAtStart = -1;
+    private int _seenSeqAtStart;
     private readonly HashSet<int2> _walkedTiles = new HashSet<int2>();
     private int _unknownSteps;
     private bool _knownPathAtStart;
@@ -91,6 +92,7 @@ public sealed class AIWalkStep
 
     private NoWayReach _noWayReach;
     private int _noWayEst = -1;
+    private string _noWayTool = "";   // the tool the estimate is for (AITunnel.PlannedDamage: the item, or "맨손")
 
     private void ObserveOnce(string key, string reason)
     {
@@ -170,7 +172,7 @@ public sealed class AIWalkStep
             NoWay = null;
             NavFail = NavFail.None;
             _noWayReach = null;
-            _noWayEst = -1;
+            _noWayEst = -1; _noWayTool = "";
             StuckCount = 0;
             Replans = 0;
             _walkStart = now;
@@ -188,7 +190,7 @@ public sealed class AIWalkStep
         _noPathRetry = true;
         _knownOnly = false;
         AITravel.ObserveView(server, player, true);
-        _seenAtStart = AITravel.SnapshotKnown();
+        AITravel.CaptureSeenMark(out _seenGenAtStart, out _seenSeqAtStart);
         _walkedTiles.Clear();
         _unknownSteps = 0;
         _leakLogged = false;
@@ -263,7 +265,7 @@ public sealed class AIWalkStep
             leadShape, string.IsNullOrEmpty(FailReasonShape) ? FailReason : FailReasonShape, NoWay?.KeyWords, tailShape,
             NoWay != null ? (leadTarget ?? tailTarget) : (leadTarget ?? FailReasonTarget ?? tailTarget));
 
-    private bool KnownAtStart(int2 t) => _seenAtStart.Contains(t);
+    private bool KnownAtStart(int2 t) => AITravel.WasKnownAt(_seenGenAtStart, _seenSeqAtStart, t);
 
     private bool KnownPathExists(int2 start, int2 goal)
         => AITravel.KnownPath(start, goal, n => !_objBlockedAtStart.Contains(n), Tolerance) != null;
@@ -940,8 +942,8 @@ public sealed class AIWalkStep
                 if (!reused)
                 {
                     _noWayReach = AINoWay.Explore((from.x, from.y), (Target.x, Target.y), rule, open, now);
-                    _noWayEst = -1;
-                    try { _noWayEst = AITunnel.PlannedDamage(server, player, out _, out _); } catch { }
+                    _noWayEst = -1; _noWayTool = "";
+                    try { _noWayEst = AITunnel.PlannedDamage(server, player, out _, out _, out _noWayTool); } catch { }
                 }
                 Func<int2, ObjectID, bool> placed = null;
                 try { placed = AIWayLayer.PlacedWallCloser(server, player); } catch { }
@@ -980,9 +982,10 @@ public sealed class AIWalkStep
                 bool hasMeta = AIWallData.TryGet(server, c.Wall.tileset, out int hp, out int red, out ObjectID obj);
                 try { baseWall = placed != null && placed(n, hasMeta ? obj : ObjectID.None); } catch { }
                 if (!hasMeta) return (baseWall ? NoWayBlock.BaseWall : NoWayBlock.Wall, "", "보이는 벽, 체력 모름");
-                string hits = est < 0 ? "지금 곡괭이로 몇 번 쳐야 하는지 모름"
-                    : est > red ? $"지금 곡괭이로 약 {(int)math.ceil(hp / (float)(est - red))}번 쳐야 부서짐: 한 번에 약 {est} 피해 중 벽이 {red}를 막음"
-                    : $"지금 곡괭이로는 쳐도 줄지 않음: 한 번에 약 {est} 피해를 벽이 {red}만큼 막음";
+                string withTool = _noWayTool == "맨손" ? "맨손으로" : $"{(string.IsNullOrEmpty(_noWayTool) ? "쥘 도구" : _noWayTool)}(으)로";
+                string hits = est < 0 ? $"지금 {withTool} 몇 번 쳐야 하는지 모름"
+                    : est > red ? $"지금 {withTool} 약 {(int)math.ceil(hp / (float)(est - red))}번 쳐야 부서짐: 한 번에 약 {est} 피해 중 벽이 {red}를 막음"
+                    : $"지금 {withTool}는 쳐도 줄지 않음: 한 번에 약 {est} 피해를 벽이 {red}만큼 막음";
                 return (baseWall ? NoWayBlock.BaseWall : NoWayBlock.Wall, obj.ToString(), $"보이는 벽, 체력 {hp}, {hits}");
             }
             if (c.HasRoot) return (NoWayBlock.Root, "", "보이는 것");

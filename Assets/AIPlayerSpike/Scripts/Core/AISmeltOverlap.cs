@@ -608,7 +608,7 @@ public enum SmeltOverlapAdjustKind
     PutReduced = 3
 }
 
-public sealed class SmeltOverlapAdjustEntry
+public sealed class SmeltOverlapAdjustEntry : IEventPayload
 {
     public SmeltOverlapAdjustKind Kind { get; }
     public StepRefFact StepRef { get; }
@@ -640,7 +640,7 @@ public enum SmeltOverlapAfterSetKind
     UnboundedBeforeTake = 2
 }
 
-public sealed class SmeltOverlapAfterSetEntry
+public sealed class SmeltOverlapAfterSetEntry : IEventPayload
 {
     public SmeltOverlapAfterSetKind Kind { get; }
     public int StepNo { get; }

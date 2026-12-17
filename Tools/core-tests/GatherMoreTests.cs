@@ -112,7 +112,7 @@ public static class GatherMoreTests
             && pl.Contains("EndByStop(server, player, now, g, _reqReport);") && w.Contains("row.MoreStop = run.StopCode ?? (off != null && off != \"kind\" ? off : end == \"completed\" ? AIGatherMore.Upper : end);"),
             "GM4. step.stop ends it as before (EndByStop → EndGoal); its recent_ended row says more_stop upper");
         string brief = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
-        Program.Check(brief.Contains("지금 진행(total이면 state.work.step.have, more면 state.work.step.acquired) 이하로 주면 바로 끝난다."), "GM4. brief step line kept: '진행 이하로 주면 바로 끝난다'");
+        Program.Check(brief.Contains("count는 gather·craft 완료 수량 변경(현재 진행 이하이면 즉시 완료, 상한 max_count)"), "GM4. brief step line kept: '현재 진행 이하이면 즉시 완료'");
     }
 
     // ---------------------------------------------------------------- GM5
@@ -291,9 +291,9 @@ public static class GatherMoreTests
             .Where(f => Regex.IsMatch(File.ReadAllText(f), @"\.More = |\.MoreOut = |\.MoreStop = ")).Select(Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal).ToList();
         Program.Check(setMore.SequenceEqual(new[] { "AIBrain.GatherMore.cs" }) && !sc.Contains("f.More = ") ,
             "GMW. GatherFacts.More, GatherRow.More / MoreOut and EndedRow.MoreStop are written only by the wiring: " + string.Join(", ", setMore));
-        Program.Check(w.Contains("AIEdge.RootJoinRefusal(t.tile) != null || AIEdge.AnyIsEdgeTile(t.tile)") && w.Contains("GatherPickDurability(server, player, out pickDur,")
+        Program.Check(w.Contains("AIEdge.IsProtectedRoot(t.tile) || AIEdge.IsProtectedWall(t.tile)") && w.Contains("GatherPickDurability(server, player, out pickDur,")
             && w.Contains("AITunnel.PlannedDamage(server, player, out _, out _, wall: false)") && w.Contains("AITunnel.PlannedBreakDamage(server, player, rootDmg, out _)") && w.Contains("planned.plan.totalHits"),
-            "GMW. a row's left-out facts: a base as rootfast's JoinRefusal (HEAD 결정 7), the pick durability the hand rules read, hits with the wall / root / object damage, a dig's planned hits");
+            "GMW. a row's left-out facts: protected base perimeter/door-side root or wall, the pick durability the hand rules read, hits with the wall / root / object damage, a dig's planned hits");
     }
 
     static void Brief()
@@ -313,10 +313,10 @@ public static class GatherMoreTests
             && HasLine("\"step\": {\"count\": <새로 꼭 필요해진 최소량>}", "\"extra\": [{\"item\": \"Wood\", \"count\": 30,")
             && HasLine("{\"do\":\"gather\",\"item\":\"Wood\",\"count\":<최소량>}", "\"item\":\"CopperBar\",\"count\":10,"),
             "GMB. gather examples request the minimum needed, including a count update and a smelting plan");
-        Program.Check(HasLine("count는 '이만큼은 있어야 다음 단계가 된다'는 최소량으로 주면 되고")
-            && HasLine("  - step(있을 때):", "more 이어 캐기 상태", "on 목표 수에 닿아 프로그램이 이어 캐는 중", "max_count 상한", "hand_end 손 규칙이 그 단계를 끝냄", "over 목표 수를 넘어 더 얻은 수")
-            && HasLine("- recent.ended(있을 때):", "over·more_stop", "bag 가방", "upper 네가 끝냄")
-            && HasLine("최소량으로 주는 편이 좋다", "total은 이미 가진 것도 세므로 가진 것이 count 이상이면 그 단계는 이어 캐기를 건너뛰고 바로 끝난다. 가진 것과 따로 더 캐 오게 하려면 count_is more를 쓰면 좋다."),
+        Program.Check(HasLine("count는 다음 단계 최소량으로 주면 충분하다(중단은 step.stop)")
+            && HasLine("  - step(있을 때):", "gather의 more(on 이어 캐는 중 / ready / off:까닭 — max_count·hand_end)와 over")
+            && HasLine("- recent.ended(있을 때):", "over·more_stop(이어 캐기 중단 까닭:", "bag/", "/upper/")
+            && HasLine("gather는 충족 뒤에도 이어 캐므로 최소량 권장", "이미 충족 시 이어 캐기 생략 즉시 완료", "\"more\"는 이 단계 시작 뒤 추가 확보≥count"),
             "GMB. the prompt explains gather progress, stopping reasons, minimum counts and an already-met total");
     }
 }

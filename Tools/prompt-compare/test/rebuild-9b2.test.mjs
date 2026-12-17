@@ -149,9 +149,10 @@ test('widened_at_memory ON with new furnace item widens view and index on new si
   assert.match(newTxt, new RegExp(`열린 물체 ${row.view_counts.new.open}`));
   assert.match(oldTxt, new RegExp(`열린 물체 ${row.view_counts.old.open}`));
   assert.doesNotMatch(oldTxt, new RegExp(`열린 물체 ${row.view_counts.new.open}`), 'old prompt must not inherit new widened index count');
-  assert.doesNotMatch(oldTxt, /ScarletBar/, 'old prompt must not contain new furnace item');
-  assert.ok(Array.isArray(row.brief_chunks.new) && row.brief_chunks.new.includes('b.do.cook'), 'new side sees cook.has_output=true');
-  assert.ok(Array.isArray(row.brief_chunks.old) && !row.brief_chunks.old.includes('b.do.cook'), 'old side must not inherit new world_facts cook.has_output=true');
+  assert.match(newTxt, /진홍 바/, 'new prompt shows the new furnace item');
+  assert.doesNotMatch(oldTxt, /ScarletBar|진홍 바/, 'old prompt must not contain new furnace item');
+  assert.ok(newTxt.includes('  - cook:') && Array.isArray(row.brief_chunks.new) && !row.brief_chunks.new.includes('b.do.cook'), 'b.do.cook stays fixed in new brief');
+  assert.ok(oldTxt.includes('  - cook:') && Array.isArray(row.brief_chunks.old) && !row.brief_chunks.old.includes('b.do.cook'), 'b.do.cook stays fixed in old brief');
   assert.deepEqual(row.flags, { frozen_report_dependent: ['index'] }, 'original flags preserved without erasing');
 
   // Original scene files on disk must be byte-for-byte untouched
@@ -167,6 +168,9 @@ test('widened_at_memory ON with new furnace item widens view and index on new si
   assert.equal(seenWorld.cook.has_output, false);
   assert.equal(seenGear.has_damaged_gear, false);
   assert.equal(rbOld.view.open.size, row.view_counts.old.open);
+  const rbNew = await rebuildScene(spy, run, id, scDual, 'new', { rebuildIndex: true });
+  assert.equal(seenWorld.cook.has_output, true, 'new side sees cook.has_output=true without leaking into old');
+  assert.equal(rbNew.view.open.size, row.view_counts.new.open);
 });
 
 test('widened_at_memory OFF, empty/off memoryIndex, dbSince/memTime/LINKS/baseChests parity', async () => {
@@ -423,7 +427,7 @@ test('v3 and v4 world_facts per-version isolation: real baseline commit 0b1faee2
   assert.match(oldTxt, /제련 중 2\(약 20초 뒤\), 시설 출력 4\(꺼내면 됨\) → 모자람 \d+\(시설 안 몫까지 합친 값/, 'real bc3672e56 side keeps v3 total readout');
   assert.doesNotMatch(oldTxt, /중 너 |칸 미확인/, 'real bc3672e56 side must never emit v4/v5 usable or unknown furnace wording');
   assert.match(newTxt, /상자 합 0\(남의 몫 포함\), 확인한 시설 출력 4 중 너 1, 제련 예정 2 중 너 1, 화로 1곳 칸 미확인 → 총부족 확정 못 함/, 'new side reads v5 usable [1,1] + unknown furnace independently');
-  assert.doesNotMatch(newTxt, /구리 주괴\(CopperBar\)[^\n]*→ 모자람 \d+/, 'new side must not confirm numeric shortage when unknown furnace exists');
+  assert.doesNotMatch(newTxt, /(?:구리 주괴|CopperBar)[^\n]*→ 모자람 \d+/, 'new side must not confirm numeric shortage when unknown furnace exists');
 
   // Cross-version negative check: real v3 input given to v5 tree (or v5 to real bc3672e56 tree) must NOT be converted
   const tOld = await loadTree(path.join(run, 'tree-old'), F.kg);

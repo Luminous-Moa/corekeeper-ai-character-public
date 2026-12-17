@@ -21,7 +21,7 @@ const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 // table: from table.mjs makeTable(). secrets: the readSecrets() object. proxy: {claude, codex} local recording proxy
 // addresses, given only by setup's verify for its own run. bins / apiFetch: tests only (a stand-in binary,
 // as a path or [binary, ...arguments]; a fetch for the SDKs). log(obj): what check() found worth a line.
-export function createLlm({ table, secrets = {}, home = bridgeHome(), cliDir = SETUP_DIR, log = () => {}, proxy = {}, bins = {}, apiFetch } = {}) {
+export function createLlm({ table, secrets = {}, home = bridgeHome(), cliDir = SETUP_DIR, log = () => {}, proxy = {}, bins = {}, apiFetch, codexSeed = true } = {}) {
   const bin = { claude: bins.claude ?? C.claudeBin(cliDir), codex: bins.codex ?? X.codexBin(cliDir) };
   const token = () => secretValue(secrets, 'claude_token');
   const hide = redactorOf(secrets);
@@ -31,7 +31,7 @@ export function createLlm({ table, secrets = {}, home = bridgeHome(), cliDir = S
 
   const ways = {
     'claude-cli': (o, cwd) => C.call({ ...o, bin: bin.claude, cwd, home, token: token(), proxy: proxy.claude }),
-    'codex-cli': (o, cwd) => X.call({ ...o, bin: bin.codex, cwd, home, proxy: proxy.codex }),
+    'codex-cli': (o, cwd) => X.call({ ...o, bin: bin.codex, cwd, home, proxy: proxy.codex, useSeed: codexSeed && !proxy.codex }),
     'anthropic-api': (o) => A.call({ ...o, key: secretValue(secrets, 'anthropic_key'), cliDir, fetch: apiFetch }),
     'openai-api': (o) => O.call({ ...o, key: secretValue(secrets, 'openai_key'), cliDir, fetch: apiFetch }),
   };
@@ -135,5 +135,13 @@ export function createLlm({ table, secrets = {}, home = bridgeHome(), cliDir = S
     return { 'claude-cli': await C.version({ bin: bin.claude, home }), 'codex-cli': await X.version({ bin: bin.codex, home }), '@anthropic-ai/sdk': sdk('@anthropic-ai/sdk'), openai: sdk('openai') };
   }
 
-  return { call, cancel, status, check, versions };
+  // Bridge-startup only: prune old codex seed sessions once the bridge owns its port (never called by read-only check/status).
+  function pruneSeeds(options) {
+    if (!waysOf(table).includes('codex-cli')) return { removed: 0, kept: 0, dirsRemoved: 0, seedTmpRemoved: 0 };
+    const p = X.pruneOldSeeds(home, options);
+    if (p.removed > 0 || p.dirsRemoved > 0 || p.seedTmpRemoved > 0) log({ event: 'codex_seeds_pruned', ...p });
+    return p;
+  }
+
+  return { call, cancel, status, check, versions, pruneSeeds };
 }

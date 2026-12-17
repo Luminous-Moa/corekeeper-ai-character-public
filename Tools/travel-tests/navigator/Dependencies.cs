@@ -34,6 +34,7 @@ public static class AIWallData
 public static class AITunnel
 {
     public static int PlannedDamage(World server, Entity player, out int eff, out string note) { eff = 0; note = ""; return 20; }
+    public static int PlannedDamage(World server, Entity player, out int eff, out string note, out string tool, bool wall = true) { eff = 0; note = ""; tool = "맨손"; return 20; }
 }
 
 public static class AIEdge

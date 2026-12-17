@@ -269,7 +269,7 @@ public static class GatherWayTests
         for (int i = 0; i < 6 && (p == null || !p.Replan); i++) { p = st.Decide(rows, F(31f + i * 10f, mem, me), P); if (p.Index >= 0) st.NoteEnd(rows[p.Index].Key, 2, "", 31.5f + i * 10f, P); }
         string w = p?.ReplanReason ?? "";
         Check(p != null && p.Replan && w.Contains("잠시 뺀 것 3개: 파기 칸 (9,9): 진척 없음 — ") && w.Contains("출구 (5,0): 막다른 길 — 그 통로 둘레가 바뀌면(파거나 새로 보면) 다시 고름")
-              && Regex.IsMatch(w, @"파기 칸 \(12,0\): 길 못 찾음: 도구 부족 벽 43개\(감소 54\) — 지도가 바뀌거나\(파기·놓기·새로 봄\) 더 센 곡괭이를 쥐면 다시 재 보고 길이 나오면 다시 고름, 늦어도 1\d\d초 뒤") && !w.Contains("dig:") && !w.Contains("exit:"),
+              && Regex.IsMatch(w, @"파기 칸 \(12,0\): 길 못 찾음: 도구 부족 벽 43개\(감소 54\) — 지도가 바뀌거나\(파기·놓기·새로 봄\) 더 센 캐는 도구를 쥐면 다시 재 보고 길이 나오면 다시 고름, 늦어도 1\d\d초 뒤") && !w.Contains("dig:") && !w.Contains("exit:"),
             "GWM5 · TX1 '잠시 뺀 것': the leave-out table's, then the memory's rows — where in game words, what blocked, what lets it go (no inner key) — " + w);
     }
 

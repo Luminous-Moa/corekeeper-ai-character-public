@@ -1,10 +1,12 @@
 // setup.mjs — the Core Keeper AI bridge's install and login commands (setup.cmd runs it). Node 24 is checked before
-// anything else is loaded. Commands: init, status, set, login, key, forget, verify (setup.cmd help).
+// anything else is loaded. List commands with setup.cmd help.
 import { pathToFileURL } from 'node:url';
 
 export const COMMANDS = {
   init: '고정 판 CLI·SDK 설치(npm ci)와 전용 폴더',
   status: '표와 연결마다 준비 상태(값 없이)',
+  port: '[번호|reset] — 브리지 포트 보기·바꾸기 (기본 8331)',
+  'kg-build': '[--game <폴더>] [--dump <파일>] [--no-catalog] — 내 PC 게임으로 지식 구축',
   set: '<캐릭터|role:front|role:roleCheck> <방식> [모델] [강도] — 표 고치기',
   login: 'claude | codex [--device-auth] — 사용자가 자기 창에서',
   key: 'anthropic | openai | celeris — 사용자가 자기 창에서',
@@ -32,6 +34,8 @@ export async function main(argv, ctx = null) {
   const mod = {
     init: () => import('./setup/init.mjs').then((m) => m.init), status: () => import('./setup/status.mjs').then((m) => m.status),
     set: () => import('./setup/table-cmd.mjs').then((m) => m.set),
+    port: () => import('./setup/port-cmd.mjs').then((m) => m.port),
+    'kg-build': () => import('./setup/kg-build.mjs').then((m) => m.kgBuild),
     login: () => import('./setup/secrets-cmd.mjs').then((m) => m.login), key: () => import('./setup/secrets-cmd.mjs').then((m) => m.key),
     forget: () => import('./setup/secrets-cmd.mjs').then((m) => m.forget), verify: () => import('./verify.mjs').then((m) => m.verify),
   }[cmd];

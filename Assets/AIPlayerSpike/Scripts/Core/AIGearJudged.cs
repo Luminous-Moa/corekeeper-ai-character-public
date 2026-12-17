@@ -261,7 +261,7 @@ public sealed class GearJudged
 public enum GearClearReason { Gone = 0, OtherPiece = 1, UsedSinceMark = 2, Guarded = 3 }
 
 // Immutable structured fact for a cleared gear mark event.
-public sealed class GearMarkClearedNote
+public sealed class GearMarkClearedNote : IEventPayload
 {
     public GearClearReason Reason { get; }
     public string Item { get; }

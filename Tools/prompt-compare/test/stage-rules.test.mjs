@@ -118,11 +118,16 @@ test('stage 6a rule: string stage "6a" tracks hunger.now 2 -> 1 and rebuildScene
 
   const t = await loadTree(REPO, null);
   const sc = makeRebuildScene();
-  const rebuilt = await rebuildScene(t, run, 's1', sc, 'new');
-  assert.ok(Array.isArray(rebuilt.chunks) && !rebuilt.chunks.includes('b.do.cook'), `expected b.do.cook dropped with world_facts, got ${JSON.stringify(rebuilt.chunks)}`);
+  const seenWf = [];
+  const spyT = { ...t, asm: { assemble: (o, si) => { seenWf.push(si.worldFacts); return t.asm.assemble(o, si); } } };
+  const rebuilt = await rebuildScene(spyT, run, 's1', sc, 'new');
+  assert.ok(rebuilt.brief.includes('  - cook:') && Array.isArray(rebuilt.chunks) && !rebuilt.chunks.includes('b.do.cook'), `expected b.do.cook fixed in brief and absent from varying chunks, got ${JSON.stringify(rebuilt.chunks)}`);
   const scNoWf = { ...sc, body: { ...sc.body, world_facts: undefined } };
-  const rebuiltNoWf = await rebuildScene(t, run, 's1', scNoWf, 'new');
-  assert.ok(Array.isArray(rebuiltNoWf.chunks) && rebuiltNoWf.chunks.includes('b.do.cook'), `expected b.do.cook kept when world_facts missing, got ${JSON.stringify(rebuiltNoWf.chunks)}`);
+  const rebuiltNoWf = await rebuildScene(spyT, run, 's1', scNoWf, 'new');
+  assert.ok(rebuiltNoWf.brief.includes('  - cook:') && Array.isArray(rebuiltNoWf.chunks) && !rebuiltNoWf.chunks.includes('b.do.cook'), `expected b.do.cook fixed even without world_facts, got ${JSON.stringify(rebuiltNoWf.chunks)}`);
+  assert.ok(seenWf[0]?.cook?.has_output === false && seenWf[1] === undefined, 'world_facts must reach assemble when present and stay undefined when missing');
+  const { dropRules } = await import('../../ai-bridge/select-brief.mjs');
+  assert.ok(dropRules(sc.body.report, { worldFacts: seenWf[0] }).has('b.do.cook') && !dropRules(sc.body.report, { worldFacts: seenWf[1] }).has('b.do.cook'), 'dropRules still drops b.do.cook with calm world_facts and keeps it when missing');
 });
 
 test('stage 6b rule: string stage "6b" allows find_alert change and expects c/d/e down', () => {
@@ -155,12 +160,19 @@ test('stage 6c rule: string stage "6c" allows farm change and rebuildScene selec
     world_facts,
   });
   const wfBase = worldFacts();
-  const rDrop = await rebuildScene(t, run, 's1', mkScene(wfBase), 'new');
-  const rKeep = await rebuildScene(t, run, 's2', mkScene({ ...wfBase, farm: { has_work: true } }), 'new');
-  const rUnk = await rebuildScene(t, run, 's3', mkScene(undefined), 'new');
-  assert.ok(Array.isArray(rDrop.chunks) && !rDrop.chunks.includes('b.do.farm'), `expected b.do.farm dropped when farm.has_work=false, got ${JSON.stringify(rDrop.chunks)}`);
-  assert.ok(Array.isArray(rKeep.chunks) && rKeep.chunks.includes('b.do.farm'), `expected b.do.farm kept when farm.has_work=true, got ${JSON.stringify(rKeep.chunks)}`);
-  assert.ok(Array.isArray(rUnk.chunks) && rUnk.chunks.includes('b.do.farm'), `expected b.do.farm kept when world_facts missing, got ${JSON.stringify(rUnk.chunks)}`);
+  const seenWf = [];
+  const spyT = { ...t, asm: { assemble: (o, si) => { seenWf.push(si.worldFacts); return t.asm.assemble(o, si); } } };
+  const rDrop = await rebuildScene(spyT, run, 's1', mkScene(wfBase), 'new');
+  const rKeep = await rebuildScene(spyT, run, 's2', mkScene({ ...wfBase, farm: { has_work: true } }), 'new');
+  const rUnk = await rebuildScene(spyT, run, 's3', mkScene(undefined), 'new');
+  for (const r of [rDrop, rKeep, rUnk]) {
+    assert.ok(r.brief.includes('  - farm: mode(') && Array.isArray(r.chunks) && !r.chunks.includes('b.do.farm'), `expected b.do.farm fixed in brief and absent from varying chunks, got ${JSON.stringify(r.chunks)}`);
+  }
+  const { dropRules } = await import('../../ai-bridge/select-brief.mjs');
+  const rep0 = mkScene(wfBase).body.report;
+  assert.ok(dropRules(rep0, { worldFacts: seenWf[0] }).has('b.do.farm'), 'dropRules drops b.do.farm when farm.has_work=false');
+  assert.ok(!dropRules(rep0, { worldFacts: seenWf[1] }).has('b.do.farm'), 'dropRules keeps b.do.farm when farm.has_work=true');
+  assert.ok(!dropRules(rep0, { worldFacts: seenWf[2] }).has('b.do.farm'), 'dropRules keeps b.do.farm when world_facts missing');
 });
 
 test('reverse guard: every FACTS.stage is either "none" or a defined stage key in stage-rules.json', () => {
@@ -493,10 +505,15 @@ test('stage 8b rebuildScene: different events_facts_old vs events_facts produce 
       events_facts: { v: 2, chat: [{ id: 1, from: 'ChatGPT', from_real: true, host: false, is_me: false, to_me: false, text: '구리 캘게' }] },
     },
   });
-  const rOld = await rebuildScene(t, run, 's1', sc, 'old');
-  const rNew = await rebuildScene(t, run, 's1', sc, 'new');
-  assert.ok(Array.isArray(rOld.chunks) && !rOld.chunks.includes('b.r.mates'), `expected old to drop b.r.mates, got ${JSON.stringify(rOld.chunks)}`);
-  assert.ok(Array.isArray(rNew.chunks) && rNew.chunks.includes('b.r.mates'), `expected new to keep b.r.mates, got ${JSON.stringify(rNew.chunks)}`);
+  const seenEf = [];
+  const spyT = { ...t, asm: { assemble: (o, si) => { seenEf.push(si.eventsFacts); return t.asm.assemble(o, si); } } };
+  const rOld = await rebuildScene(spyT, run, 's1', sc, 'old');
+  const rNew = await rebuildScene(spyT, run, 's1', sc, 'new');
+  assert.ok(rOld.brief.includes('- 동료 AI의 말은') && Array.isArray(rOld.chunks) && !rOld.chunks.includes('b.r.mates'), `expected b.r.mates fixed in old brief, got ${JSON.stringify(rOld.chunks)}`);
+  assert.ok(rNew.brief.includes('- 동료 AI의 말은') && Array.isArray(rNew.chunks) && !rNew.chunks.includes('b.r.mates'), `expected b.r.mates fixed in new brief, got ${JSON.stringify(rNew.chunks)}`);
+  const { dropRules } = await import('../../ai-bridge/select-brief.mjs');
+  assert.ok(dropRules(sc.body.report, { eventsFacts: seenEf[0] }).has('b.r.mates'), 'old events_facts_old (host only) drops b.r.mates in dropRules');
+  assert.ok(!dropRules(sc.body.report, { eventsFacts: seenEf[1] }).has('b.r.mates'), 'new events_facts (mate chat) keeps b.r.mates in dropRules');
   assert.match(rOld.turn, /"name":"Luminous"/, 'old events_facts_old host line must populate host.name');
   assert.doesNotMatch(rNew.turn, /"name":"Luminous"/, 'new events_facts has no host line');
 });

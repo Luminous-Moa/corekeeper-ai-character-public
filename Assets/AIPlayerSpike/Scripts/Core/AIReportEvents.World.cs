@@ -8,7 +8,8 @@ public enum BaseWorldEventKind
     FarmAskDone = 1,
     DigFillNoBlock = 2,
     DigFillDropped = 3,
-    HostDoorLeftOpen = 4
+    HostDoorLeftOpen = 4,
+    BasePlanSlotOpen = 5
 }
 
 public enum HostDoorOpenWhyKind
@@ -23,22 +24,13 @@ public enum CombatEventKind
 {
     BossFled = 1,
     SelfDefence = 2,
-    PlayerDown = 3
+    PlayerDown = 3,
+    UnwinnableFled = 4
 }
 
 public enum ShareClaimEventKind
 {
     ClaimsReleased = 1
-}
-
-public sealed class FarmAskDonePayload : IEventPayload
-{
-    public BasePlanFarmAskDone Done { get; }
-
-    public FarmAskDonePayload(BasePlanFarmAskDone done)
-    {
-        Done = done ?? new BasePlanFarmAskDone(false, null, null);
-    }
 }
 
 public sealed class DigFillNoBlockPayload : IEventPayload
@@ -103,20 +95,44 @@ public sealed class HostDoorLeftOpenPayload : IEventPayload
     }
 }
 
+public sealed class BasePlanSlotOpenPayload : IEventPayload
+{
+    public string Item { get; }
+    public bool Redesigned { get; }
+
+    public BasePlanSlotOpenPayload(string item, bool redesigned)
+    {
+        Item = item ?? "";
+        Redesigned = redesigned;
+    }
+}
+
 public sealed class BossFledPayload : IEventPayload
 {
-    public int BossId { get; }
     public string BossName { get; }
 
-    public BossFledPayload(int bossId, string bossName)
+    public BossFledPayload(string bossName)
     {
-        BossId = bossId;
         BossName = bossName ?? "";
     }
 }
 
+public sealed class UnwinnableFledPayload : IEventPayload
+{
+    public string FoeName { get; }
+    public int X { get; }
+    public int Y { get; }
+
+    public UnwinnableFledPayload(string foeName, int x, int y)
+    {
+        FoeName = foeName ?? "";
+        X = x;
+        Y = y;
+    }
+}
+
 // Immutable trigger fact for a no-goal self-defence episode.
-public sealed class SelfDefenceFact
+public sealed class SelfDefenceFact : IEventPayload
 {
     public bool IsHurt { get; }
     public int HpChange { get; }
@@ -129,16 +145,6 @@ public sealed class SelfDefenceFact
         HpChange = hpChange;
         EnemyId = enemyId ?? "";
         Dist = dist;
-    }
-}
-
-public sealed class SelfDefencePayload : IEventPayload
-{
-    public SelfDefenceFact Fact { get; }
-
-    public SelfDefencePayload(SelfDefenceFact fact)
-    {
-        Fact = fact ?? new SelfDefenceFact(false, 0, "", 0f);
     }
 }
 
@@ -172,20 +178,10 @@ public sealed class PlayerDownPayload : IEventPayload
     }
 }
 
-public sealed class ShareClaimsReleasedPayload : IEventPayload
-{
-    public ShareClaimsReleasedNote Note { get; }
-
-    public ShareClaimsReleasedPayload(ShareClaimsReleasedNote note)
-    {
-        Note = note ?? new ShareClaimsReleasedNote("", "", 0, null);
-    }
-}
-
 public sealed partial class EventRecord
 {
     public static EventRecord BaseWorldFarmAskDone(BasePlanFarmAskDone done, long unix = 0, int goalRev = 0)
-        => new EventRecord(EventKind.BaseWorldEvent, unix: unix, goalRev: goalRev, subKind: (int)BaseWorldEventKind.FarmAskDone, payload: new FarmAskDonePayload(done));
+        => new EventRecord(EventKind.BaseWorldEvent, unix: unix, goalRev: goalRev, subKind: (int)BaseWorldEventKind.FarmAskDone, payload: done ?? new BasePlanFarmAskDone(false, null, null));
 
     public static EventRecord BaseWorldDigFillNoBlock(int x, int y, DigFillWhyKind whyKind, string detail = "", long unix = 0, int goalRev = 0)
         => new EventRecord(EventKind.BaseWorldEvent, unix: unix, goalRev: goalRev, subKind: (int)BaseWorldEventKind.DigFillNoBlock, payload: new DigFillNoBlockPayload(x, y, whyKind, detail));
@@ -196,17 +192,23 @@ public sealed partial class EventRecord
     public static EventRecord BaseWorldHostDoorLeftOpen(HostDoorLeftOpenPayload payload, long unix = 0, int goalRev = 0)
         => new EventRecord(EventKind.BaseWorldEvent, unix: unix, goalRev: goalRev, subKind: (int)BaseWorldEventKind.HostDoorLeftOpen, payload: payload);
 
-    public static EventRecord CombatBossFled(int bossId, string bossName, long unix = 0, int goalRev = 0)
-        => new EventRecord(EventKind.CombatEvent, unix: unix, goalRev: goalRev, subKind: (int)CombatEventKind.BossFled, payload: new BossFledPayload(bossId, bossName));
+    public static EventRecord BaseWorldPlanSlotOpen(string item, bool redesigned, long unix = 0, int goalRev = 0)
+        => new EventRecord(EventKind.BaseWorldEvent, unix: unix, goalRev: goalRev, subKind: (int)BaseWorldEventKind.BasePlanSlotOpen, payload: new BasePlanSlotOpenPayload(item, redesigned));
+
+    public static EventRecord CombatBossFled(string bossName, long unix = 0, int goalRev = 0)
+        => new EventRecord(EventKind.CombatEvent, unix: unix, goalRev: goalRev, subKind: (int)CombatEventKind.BossFled, payload: new BossFledPayload(bossName));
+
+    public static EventRecord CombatUnwinnableFled(string foeName, int x, int y, long unix = 0, int goalRev = 0)
+        => new EventRecord(EventKind.CombatEvent, unix: unix, goalRev: goalRev, subKind: (int)CombatEventKind.UnwinnableFled, payload: new UnwinnableFledPayload(foeName, x, y));
 
     public static EventRecord CombatSelfDefence(SelfDefenceFact fact, long unix = 0, int goalRev = 0)
-        => new EventRecord(EventKind.CombatEvent, unix: unix, goalRev: goalRev, subKind: (int)CombatEventKind.SelfDefence, payload: new SelfDefencePayload(fact));
+        => new EventRecord(EventKind.CombatEvent, unix: unix, goalRev: goalRev, subKind: (int)CombatEventKind.SelfDefence, payload: fact ?? new SelfDefenceFact(false, 0, "", 0f));
 
     public static EventRecord CombatPlayerDown(DownCauseFact cause, long unix = 0, int goalRev = 0, long downId = 0, long timelineSeq = 0, string goalText = "")
         => new EventRecord(EventKind.CombatEvent, unix: unix, goalRev: goalRev, subKind: (int)CombatEventKind.PlayerDown, payload: new PlayerDownPayload(cause, downId, goalText), timelineSeq: timelineSeq);
 
     public static EventRecord ShareClaimsReleased(ShareClaimsReleasedNote note, long unix = 0, int goalRev = 0)
-        => new EventRecord(EventKind.ShareClaimEvent, unix: unix, goalRev: goalRev, causeId: note?.Source ?? "", subKind: (int)ShareClaimEventKind.ClaimsReleased, payload: new ShareClaimsReleasedPayload(note));
+        => new EventRecord(EventKind.ShareClaimEvent, unix: unix, goalRev: goalRev, causeId: note?.Source ?? "", subKind: (int)ShareClaimEventKind.ClaimsReleased, payload: note ?? new ShareClaimsReleasedNote("", "", 0, null));
 }
 
 public static partial class AIReportEvents
@@ -243,8 +245,8 @@ public static partial class AIReportEvents
         {
             case BaseWorldEventKind.FarmAskDone:
             {
-                var p = ev.Payload as FarmAskDonePayload;
-                return p == null ? "" : AIBasePlanFlow.FormatFarmAskDone(p.Done);
+                var p = ev.Payload as BasePlanFarmAskDone;
+                return p == null ? "" : AIBasePlanFlow.FormatFarmAskDone(p);
             }
             case BaseWorldEventKind.DigFillNoBlock:
             {
@@ -260,6 +262,14 @@ public static partial class AIReportEvents
             {
                 var p = ev.Payload as HostDoorLeftOpenPayload;
                 return p == null ? "" : $"남의 문 ({p.X},{p.Y})를 열어 둔 채 남김({FormatHostDoorWhy(p)})";
+            }
+            case BaseWorldEventKind.BasePlanSlotOpen:
+            {
+                var p = ev.Payload as BasePlanSlotOpenPayload;
+                if (p == null || string.IsNullOrEmpty(p.Item)) return "";
+                return p.Redesigned
+                    ? $"기지 재설계로 {p.Item} 놓을 자리가 생김"
+                    : $"기지 설계에 {p.Item} 놓을 자리가 비었음";
             }
             default:
                 return "";
@@ -277,13 +287,18 @@ public static partial class AIReportEvents
             }
             case CombatEventKind.SelfDefence:
             {
-                var p = ev.Payload as SelfDefencePayload;
-                return p == null ? "" : $"자기 방어({FormatSelfDefence(p.Fact)})";
+                var p = ev.Payload as SelfDefenceFact;
+                return p == null ? "" : $"자기 방어({FormatSelfDefence(p)})";
             }
             case CombatEventKind.PlayerDown:
             {
                 var p = ev.Payload as PlayerDownPayload;
                 return p == null ? "" : $"쓰러짐({p.Cause.CauseText})";
+            }
+            case CombatEventKind.UnwinnableFled:
+            {
+                var p = ev.Payload as UnwinnableFledPayload;
+                return p == null ? "" : $"({p.X},{p.Y}) 근처에서 감당 못 할 강적{(string.IsNullOrEmpty(p.FoeName) ? "" : $"({p.FoeName})")}을 만나 물러남({FightSpotParams.Default.DeferSeconds:F0}초 회피)";
             }
             default:
                 return "";
@@ -296,8 +311,8 @@ public static partial class AIReportEvents
         {
             case ShareClaimEventKind.ClaimsReleased:
             {
-                var p = ev.Payload as ShareClaimsReleasedPayload;
-                return p == null ? "" : ShareRegistry.FormatClaimsReleased(p.Note);
+                var p = ev.Payload as ShareClaimsReleasedNote;
+                return p == null ? "" : ShareRegistry.FormatClaimsReleased(p);
             }
             default:
                 return "";

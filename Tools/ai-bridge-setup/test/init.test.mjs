@@ -18,7 +18,7 @@ delete process.env.AI_BRIDGE_CONFIG;   // a developer shell's real config is nev
 process.env.AI_BRIDGE_HOME = path.join(T, 'home');
 const { makeCtx, shortPath } = await import('../setup/common.mjs');
 const { main } = await import('../setup.mjs');
-const { NPM_ARGS, BRIDGE_UP, bridgeUp } = await import('../setup/init.mjs');
+const { NPM_ARGS, BRIDGE_UP, bridgeUpMsg, bridgeUp } = await import('../setup/init.mjs');
 let fails = 0, checks = 0;
 const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`  [FAIL] ${what}${extra ? `\n         ${extra}` : ''}`); } else console.log(`  [OK] ${what}`); };
 const NPM = [process.execPath, path.join(HERE, 'fake-npm.mjs')];
@@ -67,12 +67,47 @@ async function initIn(mode, over = {}, args = []) {
 
 {
   const http = await import('node:http');
-  const srv = http.createServer((q, s) => s.end('{"ok":true}'));
+  let mode = 'bridge-ok';
+  const srv = http.createServer((q, s) => {
+    if (mode === '404') { s.writeHead(404); s.end('not found'); return; }
+    if (mode === 'other-json') { s.writeHead(200, { 'Content-Type': 'application/json' }); s.end('{"hello":"world"}'); return; }
+    s.writeHead(200, { 'Content-Type': 'application/json' });
+    s.end(JSON.stringify({ ok: mode === 'bridge-ok', members: { claude: { ok: mode === 'bridge-ok' } }, busy: [] }));
+  });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const port = srv.address().port;
-  ok(await bridgeUp(`http://127.0.0.1:${port}/v1/health`) === true, 'bridgeUp: a server answering on the port → true');
+  const healthUrl = `http://127.0.0.1:${port}/v1/health`;
+  ok(await bridgeUp(healthUrl) === true, 'bridgeUp: real bridge ok:true → true');
+  mode = 'bridge-login';
+  ok(await bridgeUp(healthUrl) === true, 'bridgeUp: real bridge ok:false (pre-login) → true');
+  mode = '404';
+  ok(await bridgeUp(healthUrl) === false, 'bridgeUp: another HTTP server 404 → false');
+  mode = 'other-json';
+  ok(await bridgeUp(healthUrl) === false, 'bridgeUp: non-bridge 200 JSON → false');
+
+  // init blocks when config.port has a running bridge (and reports that port) and proceeds when another server returns 404
+  const cfgHome = path.join(T, 'home-port-check');
+  fs.mkdirSync(cfgHome, { recursive: true });
+  fs.writeFileSync(path.join(cfgHome, 'config.json'), JSON.stringify({ port }) + '\n');
+  const setupDir = path.join(T, 'setup-port-check');
+  fs.mkdirSync(setupDir, { recursive: true });
+  for (const f of ['package.json', 'tested-versions.json']) fs.copyFileSync(path.join(SETUP, f), path.join(setupDir, f));
+  fs.writeFileSync(path.join(setupDir, 'fake-npm-mode.txt'), 'ok');
+
+  mode = 'bridge-ok';
+  const linesUp = [];
+  const rcUp = await main(['init'], makeCtx({ env: ENV(cfgHome), home: cfgHome, setupDir, npm: NPM, out: (l) => linesUp.push(l) }));
+  ok(rcUp === 1 && linesUp.join('|') === bridgeUpMsg(port) && !fs.existsSync(path.join(setupDir, 'fake-npm.json')),
+    'init: running bridge on config.port stops before npm ci with that port', linesUp.join(' | '));
+
+  mode = '404';
+  const lines404 = [];
+  const rc404 = await main(['init'], makeCtx({ env: ENV(cfgHome), home: cfgHome, setupDir, npm: NPM, out: (l) => lines404.push(l) }));
+  ok(rc404 === 0 && fs.existsSync(path.join(setupDir, 'fake-npm.json')),
+    'init: unrelated HTTP 404 on configured port does not block init', lines404.join(' | '));
+
   await new Promise((r) => srv.close(r));
-  ok(await bridgeUp(`http://127.0.0.1:${port}/v1/health`) === false, 'bridgeUp: nothing on the port → false');
+  ok(await bridgeUp(healthUrl) === false, 'bridgeUp: nothing on the port → false');
 }
 
 fs.rmSync(T, { recursive: true, force: true });

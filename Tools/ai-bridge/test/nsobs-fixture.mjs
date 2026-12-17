@@ -28,7 +28,7 @@ export function s015Report(extra = {}) {
         me: {
           hp: '124/124', hunger: 33, hand: 'CopperMiningPick — 닳음(내구도 81/400, 20%) — 곧 부서짐', core_dist: 52, tile: '1,52',
           bag: { WallDirtBlock: 31, CopperOre: 14, WoodSword: 1, WoodMiningPick: 1, CopperMiningPick: 1, Wood: 3 },
-          gear: '곡괭이 2자루 중 쓸 수 있는 것 2자루: WoodMiningPick[슬롯 5] 쓸 만함(내구도 82/200, 41%) · 캐기 피해 37(추정), CopperMiningPick[슬롯 6, 손] 닳음(내구도 81/400, 20%) — 곧 부서짐 · 캐기 피해 69(추정) / 근접 무기 1개 중 쓸 수 있는 것 1개: WoodSword[슬롯 3] 쓸 만함(내구도 68/88, 77%) · 무기 피해 33',
+          gear: '캐는 도구 2개 중 쓸 수 있는 것 2개: WoodMiningPick[슬롯 5] 쓸 만함(내구도 82/200, 41%) · 캐기 피해 37(추정), CopperMiningPick[슬롯 6, 손] 닳음(내구도 81/400, 20%) — 곧 부서짐 · 캐기 피해 69(추정) / 근접 무기 1개 중 쓸 수 있는 것 1개: WoodSword[슬롯 3] 쓸 만함(내구도 68/88, 77%) · 무기 피해 33',
         },
         inventory_actions: {
           bag_slots: [

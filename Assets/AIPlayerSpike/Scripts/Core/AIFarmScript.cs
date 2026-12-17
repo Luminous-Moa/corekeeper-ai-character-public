@@ -21,6 +21,7 @@ public enum FarmRole
     RootAuto,
     RootHoe,
     RootWaterOrPlant,
+    RootHarvest,
     Harvest,
     Plant,
     SeedFetch,
@@ -28,10 +29,6 @@ public enum FarmRole
     Water,
     Fill,
     FillWalk,
-    NeedToolCraft,
-    NeedToolTake,
-    NeedToolStationWalk,
-    NeedToolGather,
     Hoe,
     PlanRoomOutWalk,
     GroundFix,
@@ -54,7 +51,6 @@ public sealed class FarmRow : StepRow
     public int ChestX, ChestY;
     public bool IsDesignated;
     public bool IsFarmWait;
-    public string ToolTargetId = "";
 }
 
 public struct FarmProgressToken : IEquatable<FarmProgressToken>
@@ -126,7 +122,8 @@ public sealed class FarmScriptFacts : StepFacts
 
     public string SelectedPlantSeed = "";
     public bool AutoFillWater;
-    public string NeedToolItem = "";
+    public List<string> NeedToolItems = new List<string>();   // the tools a missing-tool block's facts name (the one chosen, a broken one)
+    public string CanItem = "";   // the water can carried
 
     public int BagSeedCount, BagBlockCount, BagToolCount, PlotsCount, HarvestedCount;
 
@@ -577,7 +574,7 @@ public static class FarmEndRule
         else if (code == "nocan")
         {
             blockWhy = StepWhy.NoItem;
-            relatedItems = RelatedItemList("WaterCan");
+            relatedItems = RelatedItemList(f.NeedToolItems.ToArray());
             writeEmptyAct = AIFarmPlotOrder.EmptyIsFail(code, f.GroundCutCount);
         }
         else if (code == "tool")
@@ -589,13 +586,13 @@ public static class FarmEndRule
         else if (code == "nowater")
         {
             blockWhy = StepWhy.NoSpot;
-            relatedItems = RelatedItemList("WaterCan");
+            relatedItems = RelatedItemList(f.CanItem);
             writeEmptyAct = AIFarmPlotOrder.EmptyIsFail(code, f.GroundCutCount);
         }
         else if (code == "full")
         {
             blockWhy = StepWhy.NothingToDo;
-            relatedItems = RelatedItemList("WaterCan");
+            relatedItems = RelatedItemList(f.CanItem);
             writeEmptyAct = AIFarmPlotOrder.EmptyIsFail(code, f.GroundCutCount);
         }
         else if (f.GroundCutCount > 0)
@@ -630,7 +627,8 @@ public static class FarmEndRule
         }
         else if (!string.IsNullOrEmpty(f.StallWhy))
         {
-            blockWhy = StepWhy.Stalled;
+            blockWhy = f.NeedToolItems.Count > 0 ? StepWhy.NoItem : StepWhy.Stalled;   // auto mode: the field's work waits for a missing tool
+            if (f.NeedToolItems.Count > 0) relatedItems = new List<string>(f.NeedToolItems);
             writeEmptyAct = false;
         }
         else
@@ -670,15 +668,7 @@ public static class FarmEndRule
 
     static List<string> ToolRelatedItems(FarmScriptFacts f)
     {
-        var explicitId = RelatedItemList(f.NeedToolItem);
-        if (explicitId != null) return explicitId;
-
-        string mode = f.Mode ?? "";
-        if (mode == "hoe") return RelatedItemList("WoodHoe");
-        if (mode == "water" || mode == "fill") return RelatedItemList("WaterCan");
-        if (mode == "plant") return RelatedItemList(f.Item, f.SelectedPlantSeed);
-        if (!f.HasHoe) return RelatedItemList("WoodHoe");
-        if (!f.HasCan) return RelatedItemList("WaterCan");
+        if (f.NeedToolItems.Count > 0) return new List<string>(f.NeedToolItems);
         return RelatedItemList(f.Item, f.SelectedPlantSeed);
     }
 
@@ -790,8 +780,6 @@ public sealed class FarmScriptState : StepScriptState
 
     static bool IsDirectNamedAction(FarmRow r, FarmScriptFacts f)
         => r.IsDesignated
-        || r.Role == FarmRole.NeedToolCraft || r.Role == FarmRole.NeedToolTake
-        || r.Role == FarmRole.NeedToolStationWalk || r.Role == FarmRole.NeedToolGather
         || (r.Role == FarmRole.SeedFetch && (r.Kind == "take" || f.BagSeedCount == 0));
 
     public FarmPick Decide(IList<FarmRow> rows, FarmScriptFacts f, FarmScriptParams P)
@@ -967,6 +955,8 @@ public sealed class FarmScriptState : StepScriptState
 
             bool WaitBreakRow(FarmRow r) => Usable(r)
                 && ((r.Role == FarmRole.Harvest && !r.IsFarmWait)
+                    || r.Role == FarmRole.RootHarvest
+                    || r.Role == FarmRole.RootAuto
                     || r.Role == FarmRole.DesignatedTileWalk
                     || r.Role == FarmRole.FieldWalk);
             bool switchFromWait = runningWait && PickFarmAction(rows, f, P, WaitBreakRow, allowFarmWait: false, out _, out _, out _, out _);
@@ -1091,30 +1081,6 @@ public sealed class FarmScriptState : StepScriptState
             return true;
         }
 
-        bool PickNeedTool(string requiredTool)
-        {
-            bool ToolOk(FarmRow r) => ToolMatchesAndNeeded(r, f, requiredTool);
-            if (PickRole(FarmRole.NeedToolCraft, "F-도구제작", "필요한 농사 도구 제작", ToolOk)) return true;
-            if (PickRole(FarmRole.NeedToolTake, "F-도구꺼내기", "필요한 농사 도구·재료 꺼내기", ToolOk)) return true;
-            if (PickRole(FarmRole.NeedToolStationWalk, "F-도구제작대로", "농사 도구 제작대로 이동", ToolOk)) return true;
-
-            int best = -1;
-            float bestDist = float.MaxValue;
-            for (int i = 0; i < rows.Count; i++)
-            {
-                var r = rows[i];
-                if (r.Role != FarmRole.NeedToolGather || !usable(r) || !ToolOk(r)) continue;
-                float d = r.Dist >= 0f ? r.Dist : float.MaxValue;
-                if (best < 0 || d < bestDist) { best = i; bestDist = d; }
-            }
-            if (best < 0) return false;
-            foundIdx = best;
-            foundRule = "F-도구재료채집";
-            foundWhy = "가장 가까운 농사 도구 재료 채집";
-            foundTier = FarmRole.NeedToolGather.ToString();
-            return true;
-        }
-
         bool PickFarmWait()
         {
             if (!allowFarmWait || f.HarvestWaitSec <= 0) return false;
@@ -1143,10 +1109,8 @@ public sealed class FarmScriptState : StepScriptState
                 || (f.HasHoe && PickRole(FarmRole.PlanRoomOutWalk, "F-계획일굴칸이동", "화면 밖 계획 일굴 칸으로 이동"))
                 || PickRole(FarmRole.GroundFix, "F-바닥고르기", "가방 블록으로 밭 바닥 고르기")
                 || PickRole(FarmRole.GroundFixTake, "F-바닥블록꺼내기", "상자에서 바닥 고르기 블록 꺼내기", r => r.Kind == "take")
-                || PickRole(FarmRole.NeedToolTake, "F-도구꺼내기", "필요한 농사 도구·재료 꺼내기", r => r.Kind == "take" && string.Equals(r.ToolTargetId, "WoodHoe", StringComparison.Ordinal) && !f.HasHoe)
                 || PickRole(FarmRole.GroundFixTake, "F-바닥블록꺼내기", "상자에서 바닥 고르기 블록 꺼내기")
                 || PickRole(FarmRole.GroundOutWalk, "F-바닥고르기이동", "화면 밖 바닥 고르기 칸으로 이동")
-                || PickNeedTool("WoodHoe")
                 || (!f.PlanActive && f.Want > 0 && PickRole(FarmRole.ZoneOnlyWalk, "F-농사구역이동", "지정 농사 구역으로 이동"))
                 || PickRole(FarmRole.FieldWalk, "F-밭으로이동", "화면 밖 밭으로 이동")
                 || (f.Want > 0 && PickRole(FarmRole.BaseHomeWalk, "F-기지복귀", "새 밭을 일구기 위해 기지로 이동"));
@@ -1167,7 +1131,6 @@ public sealed class FarmScriptState : StepScriptState
             matched = PickRole(FarmRole.DesignatedTileWalk, "F-지정칸이동", "지정 물주기 칸이 화면 밖이라 이동")
                 || PickRole(FarmRole.RootWaterOrPlant, "F-큰뿌리제거", "지정 물주기 범위의 큰 뿌리 제거")
                 || PickRole(FarmRole.Water, "F-물주기", "마른 작물·빈 판 땅 물주기")
-                || PickNeedTool("WaterCan")
                 || PickRole(FarmRole.FieldWalk, "F-밭으로이동", "화면 밖 밭으로 이동")
                 || PickRole(FarmRole.UncheckedPlotWalk, "F-미확인밭이동", "화면 밖 미확인 밭 확인 이동");
         }
@@ -1175,12 +1138,12 @@ public sealed class FarmScriptState : StepScriptState
         {
             matched = PickRole(FarmRole.DesignatedTileWalk, "F-지정물칸이동", "지정 물 칸이 화면 밖이라 이동")
                 || (f.CanWantsWater && PickRole(FarmRole.Fill, "F-물채우기", "보이는 물에서 물뿌리개 채우기"))
-                || (f.CanWantsWater && PickRole(FarmRole.FillWalk, "F-물칸이동", "기억한 물 칸으로 이동"))
-                || PickNeedTool("WaterCan");
+                || (f.CanWantsWater && PickRole(FarmRole.FillWalk, "F-물칸이동", "기억한 물 칸으로 이동"));
         }
         else if (mode == "harvest")
         {
             matched = PickRole(FarmRole.DesignatedTileWalk, "F-지정칸이동", "지정 수확 칸이 화면 밖이라 이동")
+                || PickRole(FarmRole.RootHarvest, "F-큰뿌리제거", "수확 접근을 막는 큰 뿌리 제거")
                 || PickRole(FarmRole.Harvest, "F-수확", "다 자란 작물 수확", r => !r.IsFarmWait)
                 || PickRole(FarmRole.FieldWalk, "F-밭으로이동", "화면 밖 밭으로 이동")
                 || PickFarmWait()
@@ -1199,7 +1162,6 @@ public sealed class FarmScriptState : StepScriptState
                 || PickRole(FarmRole.Water, "F-물주기", "마른 작물·빈 판 땅 물주기")
                 || (wantAutoFill && PickRole(FarmRole.Fill, "F-물채우기", "보이는 물에서 물뿌리개 채우기"))
                 || (wantAutoFill && PickRole(FarmRole.FillWalk, "F-물칸이동", "기억한 물 칸으로 이동"))
-                || PickNeedTool("")
                 || PickRole(FarmRole.Hoe, "F-일구기", "시야 내 새 밭 일구기")
                 || (f.HasHoe && PickRole(FarmRole.PlanRoomOutWalk, "F-계획일굴칸이동", "화면 밖 계획 일굴 칸으로 이동"))
                 || PickRole(FarmRole.GroundFix, "F-바닥고르기", "가방 블록으로 밭 바닥 고르기")
@@ -1218,17 +1180,6 @@ public sealed class FarmScriptState : StepScriptState
         why = foundWhy;
         tier = foundTier;
         return matched;
-    }
-
-    static bool ToolMatchesAndNeeded(FarmRow r, FarmScriptFacts f, string requiredTool)
-    {
-        string tid = r.ToolTargetId ?? "";
-        if (requiredTool.Length > 0 && tid.Length > 0 && !string.Equals(tid, requiredTool, StringComparison.Ordinal))
-            return false;
-        string effective = tid.Length > 0 ? tid : requiredTool;
-        if (effective == "WoodHoe") return !f.HasHoe;
-        if (effective == "WaterCan") return !f.HasCan;
-        return true;
     }
 
     bool HasExcludedEligibleRow(IList<FarmRow> rows, FarmScriptFacts f, FarmScriptParams P, float now, out float minRemaining)

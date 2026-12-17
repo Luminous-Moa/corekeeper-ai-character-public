@@ -129,6 +129,168 @@ ok(!leak.ok && leak.detail_raw.includes('[redacted]') && !JSON.stringify(all).in
   ok(hd.lock === 1 && hd.noLock === 2 && !hd.warn && fs.readdirSync(arg0).length === 3, 'codex helper folders counted (1 with .lock, 2 without), none touched');
 }
 
-fs.rmSync(T, { recursive: true, force: true });
+// ---------------------------------------------------------------- codex seed + fork caching
+{
+  X.clearSeedCache();
+  const callsLog = path.join(T, 'codex-home', 'fake-calls.jsonl');
+  const readCalls = () => (fs.existsSync(callsLog) ? fs.readFileSync(callsLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const clearCalls = () => { try { fs.rmSync(callsLog, { force: true }); } catch { /* */ } };
+
+  ok(!X.codexSeedArgs({ model: 'M', effort: 'E', outFile: 'O' }).includes('--ephemeral'), 'codexSeedArgs omits --ephemeral');
+  const fa = X.codexForkArgs({ model: 'M', effort: 'E', outFile: 'O', threadId: 't-seed-1' });
+  ok(fa[0] === 'exec' && fa[1] === 'fork' && fa.includes('--ephemeral') && fa[fa.length - 2] === 't-seed-1' && fa[fa.length - 1] === '-', 'codexForkArgs uses exec fork --ephemeral <threadId> -');
+  ok(JSON.stringify(X.deltaUsage({ input: 91000, cached: 45960, cache_write: null, output: 95, reasoning: 10 }, { input: 37000, cached: 8960, cache_write: null, output: 5, reasoning: 0 }))
+    === JSON.stringify({ input: 54000, cached: 37000, cache_write: null, output: 90, reasoning: 10 }), 'deltaUsage subtracts cumulative seed usage');
+
+  // 1) True cold-miss concurrent single-flight: 2 concurrent calls trigger exactly 1 seed creation and both fork from it
+  clearCalls();
+  const slowSys = 'SEEDMODE:sleep250\n' + SYSTEM;
+  const [c1, c2] = await Promise.all([codex({ useSeed: true, system: slowSys, turn: 'TURN_C1' }), codex({ useSeed: true, system: slowSys, turn: 'TURN_C2' })]);
+  const h1 = JSON.parse(c1.text || '{}'), h2 = JSON.parse(c2.text || '{}');
+  const calls1 = readCalls();
+  const seeds1 = calls1.filter((x) => x.kind === 'seed');
+  ok(c1.ok && c2.ok && seeds1.length === 1 && h1.isFork && h2.isFork && h1.forkTarget === seeds1[0].tid && h2.forkTarget === seeds1[0].tid
+    && h1.stdin === sha('TURN_C1') && h2.stdin === sha('TURN_C2') && c1.usage?.input === 54000 && c1.usage?.cached === 37000 && c1.usage?.output === 90,
+    'codex useSeed cold-miss single-flight: 2 concurrent calls run 1 seed, both fork with isolated turns and delta usage', JSON.stringify({ seeds: seeds1.length, t1: h1.forkTarget, t2: h2.forkTarget, u: c1.usage }));
+
+  // 2) Fork failure evicts seed, falls back to direct, and next call on same system re-seeds with a new thread_id
+  clearCalls();
+  const fb = await codex({ useSeed: true, system: slowSys, turn: 'MODE:forkfail\n' });
+  const hfb = JSON.parse(fb.text || '{}');
+  const afterEvict = await codex({ useSeed: true, system: slowSys, turn: 'TURN_RESEED' });
+  const hae = JSON.parse(afterEvict.text || '{}');
+  const calls2 = readCalls();
+  const newSeeds = calls2.filter((x) => x.kind === 'seed');
+  ok(fb.ok && hfb.isFork === false && hfb.stdin === sha(slowSys + '\n\n=====\n\nMODE:forkfail\n')
+    && afterEvict.ok && hae.isFork === true && newSeeds.length === 1 && hae.forkTarget === newSeeds[0].tid && hae.forkTarget !== seeds1[0].tid,
+    'codex useSeed: fork error evicts seed, falls back to direct, and next call re-seeds with new thread_id', JSON.stringify({ oldTid: seeds1[0].tid, newTid: hae.forkTarget, newSeeds: newSeeds.length }));
+
+  // 3) Seed login/limit error returns immediately without redundant direct 2nd call
+  clearCalls();
+  const slLogin = await codex({ useSeed: true, system: 'SEEDMODE:login\n' + SYSTEM, turn: 'TURN_SL1' });
+  const callsLogin = readCalls();
+  ok(!slLogin.ok && slLogin.error === 'login' && callsLogin.length === 1 && callsLogin[0].kind === 'seed',
+    'codex useSeed: seed 401 login returns immediately without direct fallback call', JSON.stringify({ err: slLogin.error, calls: callsLogin }));
+  clearCalls();
+  const slLimit = await codex({ useSeed: true, system: 'SEEDMODE:limit\n' + SYSTEM, turn: 'TURN_SL2' });
+  const callsLimit = readCalls();
+  ok(!slLimit.ok && slLimit.error === 'limit' && callsLimit.length === 1 && callsLimit[0].kind === 'seed',
+    'codex useSeed: seed 429 limit returns immediately without direct fallback call', JSON.stringify({ err: slLimit.error, calls: callsLimit }));
+
+  // 4) Non-fatal seed failure falls back to direct exec --ephemeral
+  clearCalls();
+  const sf = await codex({ useSeed: true, system: 'SEEDMODE:fail\n' + SYSTEM, turn: 'TURN_SF' });
+  const hsf = JSON.parse(sf.text || '{}');
+  ok(sf.ok && hsf.isFork === false && hsf.stdin === sha('SEEDMODE:fail\n' + SYSTEM + '\n\n=====\n\nTURN_SF'),
+    'codex useSeed: non-fatal seed failure falls back to direct exec --ephemeral', sf.detail);
+
+  // 5) Abort during seed kills shared child when last waiter aborts and does not cache a seed;
+  //    per-waiter timeout returns timeout promptly without killing a shared seed while another waiter remains
+  const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  X.clearSeedCache();
+  clearCalls();
+  const ac = new AbortController();
+  const tAbort0 = Date.now();
+  const abP = codex({ useSeed: true, system: 'SEEDMODE:sleep60000\n' + SYSTEM, turn: 'TURN_AB', signal: ac.signal });
+  setTimeout(() => ac.abort(), 250);
+  const abR = await abP;
+  const abCalls = readCalls();
+  ok(!abR.ok && abR.error === 'aborted' && Date.now() - tAbort0 < 3000 && abCalls.length === 1 && !pidAlive(abCalls[0].pid),
+    'codex useSeed: aborting sole waiter kills seed child promptly', `${abR.error} ${Date.now() - tAbort0}ms calls=${abCalls.length} alive=${abCalls[0] && pidAlive(abCalls[0].pid)}`);
+
+  clearCalls();
+  const sharedSys = 'SEEDMODE:sleep600\n' + SYSTEM;
+  const [shortTo, longOk] = await Promise.all([
+    codex({ useSeed: true, system: sharedSys, turn: 'TURN_SHORT', timeoutMs: 250 }),
+    codex({ useSeed: true, system: sharedSys, turn: 'TURN_LONG', timeoutMs: 5000 }),
+  ]);
+  const sharedSeeds = readCalls().filter((x) => x.kind === 'seed');
+  ok(!shortTo.ok && shortTo.error === 'timeout' && longOk.ok && JSON.parse(longOk.text || '{}').isFork === true && sharedSeeds.length === 1,
+    'codex useSeed: one waiter timing out does not abort shared seed for remaining waiter',
+    JSON.stringify({ shortErr: shortTo.error, longOk: longOk.ok, seeds: sharedSeeds.length }));
+
+  // 6) Short system (< MIN_SEED_CHARS) bypasses seed and runs direct
+  const sh = await codex({ useSeed: true, system: 'short system', turn: 'TURN_SH' });
+  const hsh = JSON.parse(sh.text || '{}');
+  ok(sh.ok && hsh.isFork === false && hsh.stdin === sha('short system\n\n=====\n\nTURN_SH'),
+    'codex useSeed: short system (< MIN_SEED_CHARS) runs direct without seeding');
+
+  // 7) pruneOldSeeds deletes rollout files older than maxAgeMs or beyond maxKeep, preserves active seedCache threadId and non-rollout files, removes empty date dirs, and cleans old seed tmp files
+  {
+    const now = Date.now();
+    const oldDay = path.join(T, 'codex-home', 'sessions', '2026', '12', '10');
+    const curDay = path.join(T, 'codex-home', 'sessions', '2026', '12', '17');
+    fs.mkdirSync(oldDay, { recursive: true });
+    fs.mkdirSync(curDay, { recursive: true });
+    const oldRollout = path.join(oldDay, 'rollout-2026-12-10-old1.jsonl');
+    const keepOther = path.join(curDay, 'keep-note.txt');
+    const fresh1 = path.join(curDay, 'rollout-2026-12-17-fresh1.jsonl');
+    const fresh2 = path.join(curDay, 'rollout-2026-12-17-fresh2.jsonl');
+    const fresh3 = path.join(curDay, 'rollout-2026-12-17-fresh3.jsonl');
+    fs.writeFileSync(oldRollout, '{}');
+    fs.utimesSync(oldRollout, new Date(now - 48 * 3600 * 1000), new Date(now - 48 * 3600 * 1000));
+    fs.writeFileSync(keepOther, 'keep');
+    fs.writeFileSync(fresh1, '{}'); fs.utimesSync(fresh1, new Date(now - 3000), new Date(now - 3000));
+    fs.writeFileSync(fresh2, '{}'); fs.utimesSync(fresh2, new Date(now - 2000), new Date(now - 2000));
+    fs.writeFileSync(fresh3, '{}'); fs.utimesSync(fresh3, new Date(now - 1000), new Date(now - 1000));
+    // Also populate an active seed in seedCache and give it an old rollout file matching its threadId
+    X.clearSeedCache();
+    const activeRes = await codex({ useSeed: true, system: SYSTEM, turn: 'TURN_PRUNE_ACTIVE' });
+    const activeTid = JSON.parse(activeRes.text || '{}').forkTarget;
+    const activeOldFile = path.join(oldDay, `rollout-2026-12-10-${activeTid}.jsonl`);
+    fs.writeFileSync(activeOldFile, '{}');
+    fs.utimesSync(activeOldFile, new Date(now - 48 * 3600 * 1000), new Date(now - 48 * 3600 * 1000));
+    const emptyDay = path.join(T, 'codex-home', 'sessions', '2026', '11', '01');
+    fs.mkdirSync(emptyDay, { recursive: true });
+    const emptyOld = path.join(emptyDay, 'rollout-2026-11-01-gone.jsonl');
+    fs.writeFileSync(emptyOld, '{}');
+    fs.utimesSync(emptyOld, new Date(now - 72 * 3600 * 1000), new Date(now - 72 * 3600 * 1000));
+    const seedTmpDir = path.join(T, 'codex-seed-cwd');
+    fs.mkdirSync(seedTmpDir, { recursive: true });
+    const staleTmp = path.join(seedTmpDir, 'seed-11111111-2222-3333-4444-555555555555.txt');
+    const freshTmp = path.join(seedTmpDir, 'seed-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.txt');
+    const manualTmp = path.join(seedTmpDir, 'seed-manual.txt');
+    fs.writeFileSync(staleTmp, 'x'); fs.utimesSync(staleTmp, new Date(now - 48 * 3600 * 1000), new Date(now - 48 * 3600 * 1000));
+    fs.writeFileSync(freshTmp, 'y'); fs.utimesSync(freshTmp, new Date(now - 1000), new Date(now - 1000));
+    fs.writeFileSync(manualTmp, 'z'); fs.utimesSync(manualTmp, new Date(now - 48 * 3600 * 1000), new Date(now - 48 * 3600 * 1000));
+    // Non-date folders under sessions/ must never be scanned or deleted
+    const nonDateDir = path.join(T, 'codex-home', 'sessions', 'backup');
+    const nonDateEmpty = path.join(T, 'codex-home', 'sessions', 'manual', 'empty');
+    fs.mkdirSync(nonDateDir, { recursive: true });
+    fs.mkdirSync(nonDateEmpty, { recursive: true });
+    const nonDateFile = path.join(nonDateDir, 'rollout-2020-01-01-keep.jsonl');
+    fs.writeFileSync(nonDateFile, '{}'); fs.utimesSync(nonDateFile, new Date(now - 96 * 3600 * 1000), new Date(now - 96 * 3600 * 1000));
+
+    const pr = X.pruneOldSeeds(T, { maxAgeMs: 24 * 3600 * 1000, maxKeep: 2, nowMs: now });
+    const prNull = X.pruneOldSeeds(T, null);
+    ok(pr.removed === 3 && pr.kept === 3 && pr.dirsRemoved === 2 && pr.seedTmpRemoved === 1
+      && !fs.existsSync(oldRollout) && !fs.existsSync(fresh1) && !fs.existsSync(emptyOld) && !fs.existsSync(emptyDay)
+      && fs.existsSync(fresh2) && fs.existsSync(fresh3) && fs.existsSync(activeOldFile) && fs.existsSync(keepOther)
+      && !fs.existsSync(staleTmp) && fs.existsSync(freshTmp) && fs.existsSync(manualTmp)
+      && fs.existsSync(nonDateFile) && fs.existsSync(nonDateEmpty) && prNull.removed === 0,
+      'pruneOldSeeds removes old/over-cap YYYY/MM/DD rollouts, empty date dirs, and stale UUID seed tmp while protecting active seedCache, non-date folders, non-UUID tmp, and null options',
+      JSON.stringify({ pr, prNull }));
+
+    // Root symlink/junction guard: linked sessions or codex-seed-cwd root must never be traversed
+    const linkHome = path.join(T, 'link-home');
+    const outsideDir = path.join(T, 'outside-target');
+    const outsideDay = path.join(outsideDir, '2025', '01', '01');
+    fs.mkdirSync(path.join(linkHome, 'codex-home'), { recursive: true });
+    fs.mkdirSync(outsideDay, { recursive: true });
+    const outsideRollout = path.join(outsideDay, 'rollout-2025-01-01-outside.jsonl');
+    fs.writeFileSync(outsideRollout, '{}'); fs.utimesSync(outsideRollout, new Date(now - 96 * 3600 * 1000), new Date(now - 96 * 3600 * 1000));
+    const outsideTmp = path.join(outsideDir, 'seed-11111111-2222-3333-4444-555555555555.txt');
+    fs.writeFileSync(outsideTmp, 'x'); fs.utimesSync(outsideTmp, new Date(now - 96 * 3600 * 1000), new Date(now - 96 * 3600 * 1000));
+    fs.symlinkSync(outsideDir, path.join(linkHome, 'codex-home', 'sessions'), 'junction');
+    fs.symlinkSync(outsideDir, path.join(linkHome, 'codex-seed-cwd'), 'junction');
+    const prLink = X.pruneOldSeeds(linkHome, { maxAgeMs: 0, maxKeep: 0, nowMs: now });
+    ok(prLink.removed === 0 && prLink.dirsRemoved === 0 && prLink.seedTmpRemoved === 0
+      && fs.existsSync(outsideRollout) && fs.existsSync(outsideTmp),
+      'pruneOldSeeds refuses symlink/junction root folders (sessions and codex-seed-cwd)', JSON.stringify(prLink));
+  }
+  X.clearSeedCache();
+}
+
+fs.rmSync(T, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 console.log(fails ? `${fails}/${checks} FAILED` : `LLM CLI: ALL ${checks} CHECKS OK`);
 process.exit(fails ? 1 : 0);

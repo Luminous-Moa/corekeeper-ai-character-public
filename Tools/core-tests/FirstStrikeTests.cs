@@ -65,10 +65,11 @@ public static class FirstStrikeTests
             && !AIFirstStrike.MayOpen(false, false, MateTarget.Ally, false)
             && !AIFirstStrike.MayOpen(false, false, MateTarget.None, true),
             "D2+. an unseen target or a visible enemy with no target is not a threat to a teammate");
-        Program.Check(reach.Contains("public static bool TargetsMe(World server, Entity e, Entity player) => Targets(server, e, t => t == player);")
-            && reach.Contains("ChaseStateCD>(e).targetEntity)") && reach.Contains("MeleeAttackStateCD>(e).aimingAtEntity)")
-            && reach.Contains("ChargeAttackStateCD>(e).targetEntity)") && reach.Contains("JumpAttackStateCD>(e).target)")
-            && reach.Contains("em.HasComponent<PlayerGhost>(t)") && reach.Contains("AIPlayerSpikeMod.IsAiPlayer(whom) ? MateTarget.Ally : MateTarget.Host"),
-            "D2+. TargetsMate reads the same four target fields as TargetsMe (one function); a player target is host or AI teammate");
+        Program.Check(reach.Contains("public static bool TargetsMe(World server, Entity e, Entity player)")
+            && reach.Contains("TryReadTarget(server.EntityManager, e, out var t, out _) && t == player")
+            && reach.Contains("ChaseStateCD>(e).targetEntity") && reach.Contains("MeleeAttackStateCD>(e).aimingAtEntity")
+            && reach.Contains("ChargeAttackStateCD>(e).targetEntity") && reach.Contains("JumpAttackStateCD>(e).target")
+            && reach.Contains("em.HasComponent<PlayerGhost>(whom)") && reach.Contains("AIPlayerSpikeMod.IsAiPlayer(whom) ? MateTarget.Ally : MateTarget.Host"),
+            "D2+. TargetsMate reads the same unified TryReadTarget fields as TargetsMe (one function); a player target is host or AI teammate");
     }
 }

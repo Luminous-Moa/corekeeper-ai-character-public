@@ -406,40 +406,6 @@ public sealed class SmeltOverlapAtTakePayload : IEventPayload
     }
 }
 
-public sealed class SmeltOverlapAdjustedPayload : IEventPayload
-{
-    public SmeltOverlapAdjustEntry Entry { get; }
-
-    public SmeltOverlapAdjustedPayload(SmeltOverlapAdjustEntry entry)
-    {
-        Entry = entry == null
-            ? new SmeltOverlapAdjustEntry(SmeltOverlapAdjustKind.MovedAfterTake, StepRefFact.None, StepRefFact.None, "", 0, 0)
-            : new SmeltOverlapAdjustEntry(entry.Kind, entry.StepRef, entry.TakeStepRef, entry.Item, entry.CutCount, entry.NewCount);
-    }
-}
-
-public sealed class SmeltOverlapAfterSetPayload : IEventPayload
-{
-    public SmeltOverlapAfterSetEntry Entry { get; }
-
-    public SmeltOverlapAfterSetPayload(SmeltOverlapAfterSetEntry entry)
-    {
-        Entry = entry == null
-            ? new SmeltOverlapAfterSetEntry(SmeltOverlapAfterSetKind.ExtraPutBetween, 0, 0, 0, StepRefFact.None)
-            : new SmeltOverlapAfterSetEntry(entry.Kind, entry.StepNo, entry.PutNo, entry.TakeNo, entry.StepRef);
-    }
-}
-
-public sealed class StationIntentTakenPayload : IEventPayload
-{
-    public SiEventSnap Snap { get; }
-
-    public StationIntentTakenPayload(SiEventSnap snap)
-    {
-        Snap = snap == null ? new SiEventSnap(false, null) : new SiEventSnap(snap.AllDropped, snap.Hits);
-    }
-}
-
 public sealed class SharePickupShortPayload : IEventPayload
 {
     public string Item { get; }
@@ -560,15 +526,15 @@ public sealed partial class EventRecord
 
     public static EventRecord CraftSmeltOverlapAdjusted(SmeltOverlapAdjustEntry entry, int answerReport = 0, long unix = 0, int goalRev = 0)
         => new EventRecord(EventKind.CraftSmeltEvent, unix: unix, goalRev: goalRev, answerReport: answerReport, subKind: (int)CraftSmeltEventKind.SmeltOverlapAdjusted,
-            payload: new SmeltOverlapAdjustedPayload(entry));
+            payload: entry ?? new SmeltOverlapAdjustEntry(SmeltOverlapAdjustKind.MovedAfterTake, StepRefFact.None, StepRefFact.None, "", 0, 0));
 
     public static EventRecord CraftSmeltOverlapAfterSet(SmeltOverlapAfterSetEntry entry, int answerReport = 0, long unix = 0, int goalRev = 0)
         => new EventRecord(EventKind.CraftSmeltEvent, unix: unix, goalRev: goalRev, answerReport: answerReport, subKind: (int)CraftSmeltEventKind.SmeltOverlapAfterSet,
-            payload: new SmeltOverlapAfterSetPayload(entry));
+            payload: entry ?? new SmeltOverlapAfterSetEntry(SmeltOverlapAfterSetKind.ExtraPutBetween, 0, 0, 0, StepRefFact.None));
 
     public static EventRecord CraftStationIntentTaken(SiEventSnap snap, int answerReport = 0, long unix = 0, int goalRev = 0)
         => new EventRecord(EventKind.CraftSmeltEvent, unix: unix, goalRev: goalRev, answerReport: answerReport, subKind: (int)CraftSmeltEventKind.StationIntentTaken,
-            payload: new StationIntentTakenPayload(snap));
+            payload: snap ?? new SiEventSnap(false, null));
 
     public static EventRecord CraftSharePickupShort(string item, int want, int got, long unix = 0, int goalRev = 0)
         => new EventRecord(EventKind.CraftSmeltEvent, unix: unix, goalRev: goalRev, subKind: (int)CraftSmeltEventKind.SharePickupShort,
@@ -677,18 +643,18 @@ public static partial class AIReportEvents
             }
             case CraftSmeltEventKind.SmeltOverlapAdjusted:
             {
-                var p = ev.Payload as SmeltOverlapAdjustedPayload;
-                return p == null ? "" : SmeltOverlap.FormatAdjust(p.Entry);
+                var p = ev.Payload as SmeltOverlapAdjustEntry;
+                return p == null ? "" : SmeltOverlap.FormatAdjust(p);
             }
             case CraftSmeltEventKind.SmeltOverlapAfterSet:
             {
-                var p = ev.Payload as SmeltOverlapAfterSetPayload;
-                return p == null ? "" : SmeltOverlap.FormatAfterSet(p.Entry);
+                var p = ev.Payload as SmeltOverlapAfterSetEntry;
+                return p == null ? "" : SmeltOverlap.FormatAfterSet(p);
             }
             case CraftSmeltEventKind.StationIntentTaken:
             {
-                var p = ev.Payload as StationIntentTakenPayload;
-                return p == null ? "" : StationIntentRules.EventText(p.Snap);
+                var p = ev.Payload as SiEventSnap;
+                return p == null ? "" : StationIntentRules.EventText(p);
             }
             case CraftSmeltEventKind.SharePickupShort:
             {

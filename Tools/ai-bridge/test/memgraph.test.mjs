@@ -87,7 +87,7 @@ has(aboutBrute.text, '가장 가까운 적 0', 'MushroomBrute was near, not near
 
 const goal = M.runQuery(ctx, { q: 'goal', key: 'g:gather:CopperOre' });
 has(goal.text, '막힘(도구 부족)', 'goal: the blocked run with its cause');
-has(goal.text, '그때 곡괭이 Lv1', 'goal: tool level then');
+has(goal.text, '그때 캐는 도구 Lv1', 'goal: tool level then');
 has(M.runQuery(ctx, { q: 'goal', key: 'gather:TinOre' }).text, '기록 없음', 'goal without runs: no record');
 // 검색 결과 보강 (2026-11-12): what happened inside the attempt, under its line
 has(goal.text, '\n  · 시작 [e:2] ', 'goal: the attempt shows its start event');

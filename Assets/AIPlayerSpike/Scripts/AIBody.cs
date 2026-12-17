@@ -335,6 +335,7 @@ public static partial class AIBody
     public static void Reset()
     {
         AIInventory.Reset();
+        AIBodyPlans.Reset();
         DropPress("AI 초기화", Time.realtimeSinceStartup);   // 합치기 전 수정 C2
         ForceClearDoorObs();
         S.suppressOwnDoorTrackTile = null;
@@ -709,7 +710,7 @@ public static partial class AIBody
     {
         "look", "보기", "inv", "가방", "goto", "가기", "mine", "캐기", "walktest", "dig", "파기", "mem", "기억",
         "where", "tiles", "plan", "hostto", "nonew", "heals", "give", "hp", "bridge", "craftinfo", "breaktest", "craft",
-        "place", "take", "findwall", "rmstation", "route", "buff", "arena", "hunger", "kgdump", "baseprobe", "edge",
+        "place", "take", "findwall", "rmstation", "route", "buff", "arena", "hunger", "baseprobe", "edge",
         "placetile", "placetilearea", "removetile", "removetilearea", "spawn", "hold", "tp",
         // 치트모드-전투보완 (2026-11-10)
         "equip", "fill", "hand", "upper", "nodeath", "invincible", "hostsafe", "mark", "run",
@@ -867,7 +868,7 @@ public static partial class AIBody
                 if (!mines) continue;
                 if (PlayerController.ItemIsBroken(buf[i].objectData)) { if (brokenPick < 0) brokenPick = i; continue; }
                 if (TryReadMiningCandidate(server, buf, i, i == held, false, wall, out var cand)
-                    && (!hasBest || AIHandCapabilities.IsBetterMining(cand, bestCand, wallReduction)))
+                    && (!hasBest || AIHandCapabilities.IsBetterMining(AIMiningData.Bare, cand, bestCand, wallReduction)))
                 {
                     bestCand = cand;
                     hasBest = true;
@@ -933,20 +934,6 @@ public static partial class AIBody
         bool gearOrHand = false, tools = false; for (int i = 0; i < 10 && i < buf.Length; i++) { if (!IsTool(buf[i])) gearOrHand = true; else if (i != HeldHotbarSlot(em, player)) tools = true; }
         return gearOrHand ? $"가방의 {tool}을(를) 가져올 핫바 칸이 없음 — 남은 핫바 칸이 손에 든 물품{(tools ? ", 장비(투구·갑옷·반지·방패 등), 다른 무기·도구" : "과 장비(투구·갑옷·반지·방패 등)")}뿐이라 맞바꾸지 않음(핫바 칸 하나를 비우면 됨)" : null;
     }
-    // V6 1: a working weapon among the carried slots (hotbar, bag, pouches)
-    internal static bool HasUsableWeapon(World server, Entity player)
-    {
-        var em = server.EntityManager; if (!em.HasBuffer<ContainedObjectsBuffer>(player)) return false;
-        var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
-        foreach (int i in AIInventory.CarriedSlots(server, player))
-        {
-            if (i < 0 || i >= buf.Length || buf[i].objectID == ObjectID.None) continue;
-            ObjectInfo info = PugDatabase.GetObjectInfo(buf[i].objectID, buf[i].variation);
-            if (info != null && AIHandCapabilities.IsWeapon(info.objectType.ToString()) && !PlayerController.ItemIsBroken(buf[i].objectData)) return true;
-        }
-        return false;
-    }
-
     private static int BagEmpty(DynamicBuffer<ContainedObjectsBuffer> buf, int end)
     {
         for (int i = 10; i < end; i++) if (buf[i].objectID == ObjectID.None) return i;
@@ -960,13 +947,40 @@ public static partial class AIBody
         for (int i = 10; i < end; i++)
         {
             if (TryReadMiningCandidate(server, buf, i, false, true, wall, out var cand)
-                && (!found || AIHandCapabilities.IsBetterMining(cand, best, wallReduction)))
+                && (!found || AIHandCapabilities.IsBetterMining(AIMiningData.Bare, cand, best, wallReduction)))
             {
                 best = cand;
                 found = true;
             }
         }
         return found;
+    }
+
+    // Read only: the best carried wall-mining tool (hotbar 0-9 and the main bag; broken ones and sort carries left out) for a wall
+    // of this reduction — the item, its slot and its mining bonus. Moves nothing. false: no carried mining tool. skip (id,
+    // variation): items left out.
+    internal static bool BestMiningFor(World server, Entity player, int wallReduction, out int slot, out ObjectID id, out int bonus, Func<ObjectID, int, bool> skip = null)
+    {
+        slot = -1; id = ObjectID.None; bonus = 0;
+        var em = server.EntityManager;
+        if (!em.HasBuffer<ContainedObjectsBuffer>(player)) return false;
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+        int end = MainEnd(em, player, buf.Length), held = HeldHotbarSlot(em, player);
+        bool found = false;
+        MiningToolCandidate best = default;
+        for (int i = 0; i < end && i < buf.Length; i++)
+        {
+            if (TryReadMiningCandidate(server, buf, i, i == held, i >= 10, true, out var cand)
+                && (skip == null || !skip(buf[i].objectID, buf[i].variation))
+                && (!found || AIHandCapabilities.IsBetterMining(AIMiningData.Bare, cand, best, wallReduction)))
+            {
+                best = cand;
+                found = true;
+            }
+        }
+        if (!found) return false;
+        slot = best.Slot; id = buf[best.Slot].objectID; bonus = best.MiningBonus;
+        return true;
     }
 
     private static int BagTool(DynamicBuffer<ContainedObjectsBuffer> buf, int end, ObjectType type, bool wall = true)
@@ -984,10 +998,14 @@ public static partial class AIBody
     // Read only: what the AI would hold to mine (forMining) or fight, and whether it can hold anything at all.
     // what = the tool's name or "맨손"; false with why when there is no tool and no hand slot can be made empty.
     internal static bool CanHold(World server, Entity player, bool forMining, out string what, out string why, bool wall = true, int wallReduction = -1, int keep = -1)
+        => CanHoldAt(server, player, forMining, out what, out why, out _, wall, wallReduction, keep);
+    // slot: the carried slot of what it would hold (-1: bare hands from a slot it empties, or none)
+    internal static bool CanHoldAt(World server, Entity player, bool forMining, out string what, out string why, out int slot, bool wall = true, int wallReduction = -1, int keep = -1)
     {
-        if (AIInventory.TryChosenHand(server, player, forMining, out int chosen, out what, out why, wall)) return chosen >= 0;
+        if (AIInventory.TryChosenHand(server, player, forMining, out int chosen, out what, out why, wall)) { slot = chosen; return chosen >= 0; }
         why = "";
         int s = ChooseSlot(server, player, forMining, out what, wall, wallReduction);
+        slot = s;
         var em = server.EntityManager;
         if (!em.HasBuffer<ContainedObjectsBuffer>(player)) return s >= 0;
         var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
@@ -999,20 +1017,39 @@ public static partial class AIBody
                 && TryBestBagMining(server, buf, end, wall, wallReduction, out var bagCand)
                 && HotbarRoom(em, player, buf, keep) >= 0
                 && (!TryReadMiningCandidate(server, buf, s, s == HeldHotbarSlot(em, player), false, wall, out var hotCand)
-                    || AIHandCapabilities.IsBetterMining(bagCand, hotCand, wallReduction)))
-                what = buf[bagCand.Slot].objectID.ToString();
+                    || AIHandCapabilities.IsBetterMining(AIMiningData.Bare, bagCand, hotCand, wallReduction)))
+            { what = buf[bagCand.Slot].objectID.ToString(); slot = bagCand.Slot; }
             return true;
         }
         int bt = forMining
             ? (TryBestBagMining(server, buf, end, wall, wallReduction, out var bagOnly) ? bagOnly.Slot : -1)
             : BagTool(buf, end, ObjectType.MeleeWeapon, wall);
-        if (bt >= 0 && (s >= 0 || HotbarRoom(em, player, buf, keep) >= 0)) { what = buf[bt].objectID.ToString(); return true; }
+        if (bt >= 0 && (s >= 0 || HotbarRoom(em, player, buf, keep) >= 0)) { what = buf[bt].objectID.ToString(); slot = bt; return true; }
         if (s >= 0) return true;   // a broken tool in the hotbar, or an empty hand slot (bare hands)
+        slot = -1;
         if (BagEmpty(buf, end) >= 0 && HotbarRoom(em, player, buf, keep) >= 0) { what = "맨손"; return true; }
         what = "";
         if (bt >= 0) { string gearOnly = GearOnlyHotbar(em, player, buf, buf[bt].objectID.ToString(), keep); if (gearOnly != null) { why = gearOnly; return false; } }
-        why = $"{(forMining ? "곡괭이" : "무기")}가 없고 손 칸 10칸이 모두 차 있으며 가방에도 빈 칸이 없어 {(forMining ? "맨손으로도 캘" : "맨손으로도 칠")} 수 없음(가방이나 손 칸을 비우면 됨)";
+        why = $"{(forMining ? "캐는 도구" : "무기")}가 없고 손 칸 10칸이 모두 차 있으며 가방에도 빈 칸이 없어 {(forMining ? "맨손으로도 캘" : "맨손으로도 칠")} 수 없음(가방이나 손 칸을 비우면 됨)";
         return false;
+    }
+
+    // Read only: the mining tool the hand would take to mine (CanHoldAt's slot): its item and variation (None: bare hands), whether
+    // the hand holds it now, whether it is broken (a broken one mines as bare hands), and the member's lasting mining bonus
+    // (AIBasePlan.LastingMining: skill · talents · worn gear, not timed buffs, not the hand's item). false: nothing can be held.
+    internal static bool PlannedMiningTool(World server, Entity player, bool wall, out string tool, out ObjectID id, out int variation, out bool held, out bool broken, out int lasting)
+    {
+        id = ObjectID.None; variation = 0; held = false; broken = false;
+        lasting = AIBasePlan.LastingMining(server, player);
+        bool can = CanHoldAt(server, player, true, out tool, out _, out int slot, wall);
+        var em = server.EntityManager;
+        if (!can || slot < 0 || !em.HasBuffer<ContainedObjectsBuffer>(player)) return can;
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+        if (slot >= buf.Length || buf[slot].objectID == ObjectID.None) return true;
+        id = buf[slot].objectID; variation = buf[slot].variation;
+        broken = PlayerController.ItemIsBroken(buf[slot].objectData);
+        held = slot == HeldHotbarSlot(em, player);
+        return true;
     }
 
     // Read only: whether an item lying on the ground could go into the bag (hotbar + bag, the extension included): an
@@ -1076,7 +1113,7 @@ public static partial class AIBody
         {
             bool bagBeats = hasBag
                 && (!TryReadMiningCandidate(server, buf, s, s == HeldHotbarSlot(em, player), false, wall, out var hotCand)
-                    || AIHandCapabilities.IsBetterMining(bagCand, hotCand, wallReduction));
+                    || AIHandCapabilities.IsBetterMining(AIMiningData.Bare, bagCand, hotCand, wallReduction));
             if (!bagBeats) return s;
         }
         if (hasBag)
@@ -1142,24 +1179,6 @@ public static partial class AIBody
         swap = $"moved {a.objectID} x{a.amount} from hotbar slot {h} into bag slot {j} for an empty hand";
         AIPlayerSpikeMod.Log($"BODY: {swap}");
         return h;
-    }
-
-    // A working mining pick (durability above 0) anywhere in the inventory.
-    internal static bool HasWorkingPick(World server, Entity player, out bool brokenOnly, bool wall = true)
-    {
-        brokenOnly = false;
-        var em = server.EntityManager;
-        if (!em.HasBuffer<ContainedObjectsBuffer>(player)) return false;
-        var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
-        for (int i = 0; i < buf.Length; i++)
-        {
-            if (buf[i].objectID == ObjectID.None) continue;
-            ObjectInfo info = PugDatabase.GetObjectInfo(buf[i].objectID, buf[i].variation);
-            if (info == null || !AIHandCapabilities.MinesTarget(info.objectType.ToString(), buf[i].objectID.ToString(), wall)) continue;   // V6 3: a mining weapon mines too (walls only: 실기결함 1)
-            if (!PlayerController.ItemIsBroken(buf[i].objectData)) return true;
-            brokenOnly = true;
-        }
-        return false;
     }
 
     // For fighting (user decision 2026-11-04: never fight bare-handed when a weapon is in the bag): a melee weapon in
@@ -1267,6 +1286,23 @@ public static partial class AIBody
         if (slot >= buf.Length) return ObjectID.None;
         broken = buf[slot].objectID != ObjectID.None && PlayerController.ItemIsBroken(buf[slot].objectData);
         return buf[slot].objectID;
+    }
+
+    internal static void FillInventoryCounts(World server, Entity player, Dictionary<ObjectID, int> dst)
+    {
+        dst.Clear();
+        var em = server.EntityManager;
+        if (!em.HasBuffer<ContainedObjectsBuffer>(player)) return;
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+        for (int i = 0; i < buf.Length; i++)
+        {
+            var id = buf[i].objectID;
+            if (id == ObjectID.None) continue;
+            ObjectInfo info = PugDatabase.GetObjectInfo(id, buf[i].variation);
+            int n = info != null && !info.isStackable ? 1 : buf[i].amount;
+            dst.TryGetValue(id, out int c);
+            dst[id] = c + n;
+        }
     }
 
     internal static Dictionary<ObjectID, int> InventoryCounts(World server, Entity player)

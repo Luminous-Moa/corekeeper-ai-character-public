@@ -22,6 +22,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readAssets } from './assets.mjs';
 import { readFacts, cacheFacts, loadFacts, verifyFacts, attachFacts } from './facts-source.mjs';
+import { isMiningToolNode } from './mining-tools.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const args = parseArgs(process.argv.slice(2));
@@ -225,8 +226,8 @@ if (dump) {
     if (o.descKo) n.desc = o.descKo;
   }
   if (dump.levelMax) levelMax = dump.levelMax;
-  // derived: which pick can mine which wall (estimate, like the mod's tunnel planner)
-  const tools = edges.filter((e) => e[0] === 'gives' && e[3].when === 'equip' && e[2] === `c:${COND_MINING}` && e[3].v > 0).map((e) => [e[1], e[3].v]);
+  // derived: which mining tool can mine which wall (estimate, like the mod's tunnel planner); worn gear with a mining bonus is no tool
+  const tools = edges.filter((e) => e[0] === 'gives' && e[3].when === 'equip' && e[2] === `c:${COND_MINING}` && e[3].v > 0 && isMiningToolNode(nodes[e[1]])).map((e) => [e[1], e[3].v]);
   for (const [wk, w] of Object.entries(nodes)) {
     if (!wk.startsWith('o:') || !(w.role || []).includes('wall') || !w.hp) continue;
     for (const [tk, bonus] of tools) {

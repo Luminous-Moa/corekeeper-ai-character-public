@@ -208,6 +208,29 @@ public static partial class AIPlanner
         S._planNext = false;
     }
 
+    // keep on the held step: the K3 side gather ends first (its goal cleared, noted), the idle work stops, the step gets its C5
+    // again as at its first start, and it starts again on the next tick (no start, no report here)
+    private static void ResumeHeldNow(World server, Entity player, float now, string by)
+    {
+        var held = S.Plan.HeldStep;
+        K3SideEnd(server, player, now, "keep");
+        if (S.Idle.Active) S.Idle.Stop("붙잡힌 단계를 다시 함");
+        S._c5Used.Remove(held);
+        S.Plan.ResumeHeld();
+        S._planNext = true;
+        AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: resumes held step {S.Plan.Index + 1}/{S.Plan.Count} '{held?.Text}' (next tick; {by})");
+    }
+
+    // a keep that waited (KeepWaits): its time has come — not while another goal than the K3 side gather runs, nor while an answer
+    // has arrived and is not applied yet (FinishAnswer later in this tick takes it first; a keep there starts the step at once)
+    private static void HeldResumeTick(World server, Entity player, float now)
+    {
+        if (!S.Plan.HeldResumeDue(now)) return;
+        if (AIBrain.Goal.IsReal && AIBrain.Goal.source != S.HeldK3Source) return;
+        if (S.Delivery != null && !S.Delivery.Held && S.Delivery.Req != null && S.Delivery.Req.isDone) return;
+        ResumeHeldNow(server, player, now, "the keep's wait ended");
+    }
+
     // A keep / ask answer to a held plan (an answer to a report sent before it was held does not count: Stay).
     // Never a start or a report inside Apply: again and accept move on at the next tick (StartNextStep).
     private static HeldAnswerOutcome HeldAnswer(World server, Entity player, float now, string decision, PlanAnswer an)
@@ -217,16 +240,19 @@ public static partial class AIPlanner
         var held = S.Plan.HeldStep;
         if (act == AIPlanHoldRules.HeldAct.RejectCount) { NoteRejected(AIPlanHoldRules.CountRefused); return HeldAnswerOutcome.Rejected; }
         if (AIBrain.Goal.IsReal && AIBrain.Goal.source != S.HeldK3Source) { NoteRejected(AIPlanHoldRules.OtherGoalRefused(AIBrain.Goal.Text)); return HeldAnswerOutcome.Rejected; }
-        K3SideEnd(server, player, now, act == AIPlanHoldRules.HeldAct.Resume ? "keep" : "accept");   // the K3 side gather ends first (its goal cleared, noted)
-        if (S.Idle.Active) S.Idle.Stop(act == AIPlanHoldRules.HeldAct.Resume ? "붙잡힌 단계를 다시 함" : "붙잡힌 단계를 받아들임");
         if (act == AIPlanHoldRules.HeldAct.Resume)
         {
-            S._c5Used.Remove(held);   // the held step gets its C5 again, as at its first start
-            S.Plan.ResumeHeld();
-            S._planNext = true;
-            AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: resumes held step {S.Plan.Index + 1}/{S.Plan.Count} '{held?.Text}' (next tick; report #{_reqReport})");
+            // a step blocked again and again: it stays held (the idle work goes on) and starts again later (HeldResumeTick)
+            if (S.Plan.KeepWaits(now))
+            {
+                AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: keep on held step '{held?.Text}' (block {S.Plan.Held.Result?.Nth ?? 0}) waits {S.Plan.Held.ResumeAt - now:F1}s, until {AIPlanHoldRules.RepeatWaitSeconds:F0}s after its last block (report #{_reqReport})");
+                return HeldAnswerOutcome.Resumed;
+            }
+            ResumeHeldNow(server, player, now, $"report #{_reqReport}");
             return HeldAnswerOutcome.Resumed;
         }
+        K3SideEnd(server, player, now, "accept");   // the K3 side gather ends first (its goal cleared, noted)
+        if (S.Idle.Active) S.Idle.Stop("붙잡힌 단계를 받아들임");
         var res = S.Plan.Held.Result; string src = S.Plan.Held.Source;
         if (res != null)
         {

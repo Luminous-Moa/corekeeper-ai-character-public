@@ -252,8 +252,11 @@ console.log('2. events_facts pre-cut id validation and cutReport sync');
   const bigRep = mkReport({ timeline: tlChat, recent: { chat: recentChat } });
   const bigEF = eventsFrom(bigRep);
 
-  // 2a. Valid pre-cut events_facts through selector.select
-  const selector = createSelector({ game, briefRaw });
+  // 2a. Valid pre-cut events_facts through selector.select (strip fixed so b.r.mates drop rule is exercised)
+  const { splitBrief: splitBriefSB } = await import('../select-brief.mjs');
+  const mapSB = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'brief-sections.json'), 'utf8'));
+  for (const c of mapSB.chunks) delete c.fixed;
+  const selector = createSelector({ game, briefRaw, split: splitBriefSB(briefRaw, mapSB) });
   const selCut = selector.select({
     report: bigRep,
     view: kg.openView(game, { seenId: ['Wood'].map(id), heldId: [], tiles: [], dropSrc: [], dropItem: [] }),
@@ -444,7 +447,7 @@ console.log('3. single validation per raw kind across plan, select, front; raw b
       'createPlan passes validated world_facts.noPathLive to failRecheck.run without re-reading body.world_facts');
     const w1 = seenWarns[0] || {};
     ok(seenWarns.length === 1 && Object.values(w1).every((x) => !x), `valid report #1 emits 0 side warnings (got ${JSON.stringify(w1)})`);
-    ok(seenTurns.length === 2 && /구리 주괴\(CopperBar\)/.test(seenTurns[1]),
+    ok(seenTurns.length === 2 && /o:\d+ 구리 주괴 \(how, 이 캐릭터가 본 범위\)/.test(seenTurns[1]),
       'report #1 opens CopperBar from validated obs_facts during recall');
 
     // Report #2 on the SAME plan + selector + front instance: missing/invalid/spoofed side facts -> 0 leakage from report #1
@@ -466,7 +469,7 @@ console.log('3. single validation per raw kind across plan, select, front; raw b
       world_facts: { known: true, no_path_live: ['station:Furnace@3,-7'] },
       obs_facts: { known: true, suppressed_craft_items: ['CopperBar'] },
     });
-    ok(seenTurns.length === 2 && seenTurns[1].includes("'CopperBar'를 하나로 정하지 못함 (열린 것 가운데 없음)"),
+    ok(seenTurns.length === 2 && seenTurns[1].includes("'구리 주괴'를 하나로 정하지 못함 (열린 것 가운데 없음)"),
       'report #2 after valid report #1 has 0 cache leakage: CopperBar is closed again');
     ok(seenNoPath.length === 1 && seenNoPath[0] === undefined,
       'report #2 with spoofed world_facts passes noPathLive=undefined (0 leakage from report #1)');

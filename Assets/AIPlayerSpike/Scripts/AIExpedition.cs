@@ -69,6 +69,27 @@ public static class AIExpedition
         public HashSet<(int x, int y)> OutTiles = new HashSet<(int x, int y)>(); public readonly HashSet<string> NotedThisBuild = new HashSet<string>(StringComparer.Ordinal);
         public float LastX, LastY;   // the body when last observed (Observe), tiles
         public float BuildStart;   // 재확인 R4: when this build began (ways planned in it are said by the route planning)
+        public Dictionary<ObjectID, int> ObsCounts = new Dictionary<ObjectID, int>();
+        public Dictionary<ObjectID, int> LastObsCounts = new Dictionary<ObjectID, int>();
+        public readonly Dictionary<string, int> ObsInv = new Dictionary<string, int>(StringComparer.Ordinal);
+        public readonly Dictionary<string, long> ObsBefore = new Dictionary<string, long>(StringComparer.Ordinal);
+        public bool HasLastObs;
+    }
+    private const int ItemNameCacheCap = 4096;
+    private static readonly Dictionary<ObjectID, string> _itemNames = new Dictionary<ObjectID, string>();
+    private static string ItemName(ObjectID id)
+    {
+        if (_itemNames.TryGetValue(id, out string name)) return name;
+        name = id.ToString();
+        if (_itemNames.Count < ItemNameCacheCap) _itemNames[id] = name;
+        return name;
+    }
+    private static bool SameCounts(Dictionary<ObjectID, int> a, Dictionary<ObjectID, int> b)
+    {
+        if (a.Count != b.Count) return false;
+        foreach (var kv in a)
+            if (!b.TryGetValue(kv.Key, out int v) || v != kv.Value) return false;
+        return true;
     }
     public sealed class RouteMemo { public float At; public bool Found; public string Why = "", Label = ""; public float FromX, FromY, TargetX, TargetY; public int Damage, Red; }
     static float Dist(float ax, float ay, float bx, float by) => (float)Math.Sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by));
@@ -136,7 +157,7 @@ public static class AIExpedition
         return rec != null && rec.At < s.BuildStart;
     }
     // 검수 고칠 것 4: the goal ways left out as dead ends, as one "갈 수 없는 대상" line ("" none), and the easiest tool-short
-    // reduction among them (0 none) for the better-pick preparation
+    // reduction among the main goal item's ones (0 none) for the tool-short block (R5t)
     public static string ExcludedGoalNote(ExpeditionQuery q)
     {
         var s = Sync(); var parts = new List<(ExpeditionTarget Target, string Part)>();
@@ -202,7 +223,7 @@ public static class AIExpedition
     {
         var s = Sync(); int red = 0;
         foreach (var t in q.Targets)
-            if (q.GoalItemOf(t) != null && s.Routes.TryGetValue(t.Key, out var m) && !m.Found && m.Red > 0 && s.OutTiles.Contains((t.X, t.Y)) && AIWayLayer.Memory.PlanNoneFact(new Unity.Mathematics.int2(t.X, t.Y), alsoTrip: false) != null)
+            if (q.GoalItemOf(t) == AIGoals.Goal.item.ToString() && s.Routes.TryGetValue(t.Key, out var m) && !m.Found && m.Red > 0 && m.Red >= AIBrain.PlanDamageNow && s.OutTiles.Contains((t.X, t.Y)) && AIWayLayer.Memory.PlanNoneFact(new Unity.Mathematics.int2(t.X, t.Y), alsoTrip: false) != null)
                 red = red == 0 ? m.Red : Math.Min(red, m.Red);
         return red;
     }
@@ -267,19 +288,25 @@ public static class AIExpedition
     public static void Observe(World server, Entity player)
     {
         var s = Sync(); s.Server = server; s.Player = player; { var bp = AIBody.Pos(server, player); s.LastX = bp.x; s.LastY = bp.z; }
-        var inv = new Dictionary<string, int>(); foreach (var kv in AIBody.InventoryCounts(server, player)) inv[kv.Key.ToString()] = kv.Value;
-        var before = new Dictionary<string,long>(); foreach (var kv in inv) before[kv.Key] = s.Ledger.Acquired(kv.Key);
-        s.Ledger.ObserveInventory(inv, s.Skill != null && Receives(s.Current));
-        foreach (var kv in before)
+        AIBody.FillInventoryCounts(server, player, s.ObsCounts);
+        bool receiving = s.Skill != null && Receives(s.Current);
+        if (!s.HasLastObs || !SameCounts(s.ObsCounts, s.LastObsCounts))
         {
-            long delta = s.Ledger.Acquired(kv.Key) - kv.Value;
-            if (delta <= 0) continue;
-            foreach (int owner in s.BodyOwners)
-            { string key = owner + "|" + kv.Key; s.OrderAcquired.TryGetValue(key,out long prior); s.OrderAcquired[key] = prior + delta; }
+            s.ObsInv.Clear();
+            foreach (var kv in s.ObsCounts) s.ObsInv[ItemName(kv.Key)] = kv.Value;
+            s.ObsBefore.Clear();
+            foreach (var kv in s.ObsInv) s.ObsBefore[kv.Key] = s.Ledger.Acquired(kv.Key);
+            s.Ledger.ObserveInventory(s.ObsInv, receiving);
+            foreach (var kv in s.ObsBefore)
+            {
+                long delta = s.Ledger.Acquired(kv.Key) - kv.Value;
+                if (delta <= 0) continue;
+                foreach (int owner in s.BodyOwners)
+                { string key = owner + "|" + kv.Key; s.OrderAcquired.TryGetValue(key, out long prior); s.OrderAcquired[key] = prior + delta; }
+            }
+            var tmp = s.LastObsCounts; s.LastObsCounts = s.ObsCounts; s.ObsCounts = tmp;
+            s.HasLastObs = true;
         }
-        // 3차 실기 작은 것: the same count as the goal line and the report's step.acquired (AIGoals.StepAcquired: the larger of the
-        // bag increase and the observed gathering), not the observed gathering alone ("실제 누적 1; 목표 부족 19" beside acquired 5)
-        // 목표 수 규칙: the same counts as AIGoals.StepProgress (one bag range for total and more)
         if (s.Work.TryGetValue(s.Goal, out var work) && ReferenceEquals(s.Goal, AIGoals.Goal) && AIGoals.StepProgress(server, player, out var gcHave, out long gcGot, out _, out _)) { work.Acquired = gcGot; work.HaveTotal = gcHave.Total; }
     }
     public static long Gathered(AIGoal goal, int net)
@@ -291,7 +318,7 @@ public static class AIExpedition
     // that has not come back into the bag
     private static long SecuredOf(State s, AIGoal goal)
     {
-        string item = goal.item.ToString();
+        string item = ItemName(goal.item);
         long gained = s.Ledger.Acquired(item) - (s.GoalStarts.TryGetValue(goal, out long begin) ? begin : 0);
         s.GoalLoss.TryGetValue(goal, out var loss);
         return StepLoss.Secured(gained, loss, s.Ledger.Returned(item));
@@ -421,8 +448,7 @@ public static class AIExpedition
         // Keep nearest visible targets of unfilled secondary goals direct (bounded: 3 main + 3 secondary).
         if (s.Goal.kind != GoalKind.None && ExtraGoalItems.Count > 0)
         {
-            bool Extra(AICandidate c) => c.gives != null && c.gives.Count > 0 ? c.gives.Exists(x => ExtraGoalItems.Contains(x.ToString())) : ExtraGoalItems.Contains(c.itemId.ToString());
-            var nearX = list.FindAll(c => !goalDirect.Contains(c) && query.Contains(c.key) && TargetKind(c) && Extra(c));
+            var nearX = list.FindAll(c => !goalDirect.Contains(c) && query.Contains(c.key) && TargetKind(c) && MatchesExtra(c, ExtraGoalItems));
             nearX.Sort((a, b) => D2(a).CompareTo(D2(b)));
             for (int i = 0; i < nearX.Count && i < DirectExtraTargets; i++) goalDirect.Add(nearX[i]);
         }
@@ -477,8 +503,10 @@ public static class AIExpedition
         {
             // User decision (2026-11-08, F2): before its interval a common kind is not a choice in any call while moving.
             // A choice without a known item or whose item/yield is relevant is never held back.
+            AIMiningData.EnsureOreToolTierCatalog(server);
+            int ownedMiningLevel = AIMiningData.BestOwnedMiningToolLevel(server, player);
             var planItems = PlanItems(s); float now = Time.realtimeSinceStartup;
-            list.RemoveAll(c => Gather(c) && c.itemId != ObjectID.None && !IsRelevantCandidate(c, planItems, s.Valuable) && !s.Pacer.Offerable(c.itemId.ToString(), now));
+            list.RemoveAll(c => Gather(c) && c.itemId != ObjectID.None && !IsRelevantCandidate(c, planItems, s.Valuable, ownedMiningLevel, ExtraGoalItems) && !s.Pacer.Offerable(c.itemId.ToString(), now));
         }
         if (query == null)
         {
@@ -630,23 +658,17 @@ public static class AIExpedition
         if (MainWork(c))
         { if (s.SideStarted >= 0) s.SideSeconds += now - s.SideStarted; s.SideStarted = -1; s.Suspended = null; AIWayLayer.Facts.ClearResume(); }
         else if (s.Goal.IsReal && s.SideStarted < 0) s.SideStarted = now;
-        Choosing(server, player, c);
         if (s.Goal.kind == GoalKind.Home || s.Goal.kind == GoalKind.Goto)
             s.ReturnContext = "목적 " + s.Goal.Text + "; 후속 " + PlanText() + "; 출발 " + s.LastLocation;
         s.Current = c; s.CurrentAt = chosenAt; s.Skill = skill;
         s.BodyOwners.Clear(); foreach (var owner in AIPlanner.Cur.Orders.Carried(s.Goal.source)) s.BodyOwners.Add(owner.Id);
     }
-    // A branch turn, continue, or a restart/reverse offered by the running corridor run keeps the same exploration
-    // around the current place. Only a new departure (a new exploration start, a destination walk, a return, an
-    // unseen target) is a choice to leave the site.
     private static IEnumerable<string> ResourceIds(AICandidate c)
     {
         if (c.resources != null && c.resources.Length > 0) return c.resources;
         string item = c.itemId == ObjectID.None && c.key != null && Sync().ObservedItems.TryGetValue(c.key, out string seen) ? seen : c.itemId.ToString();   // N13
         return new[] { item + "@" + c.tile.x + "," + c.tile.y };
     }
-    internal static bool SameExploration(AICandidate c) => c != null && (c.kind == "travel_turn" || c.kind == "continue"
-        || c.key != null && (c.key.StartsWith("travel:restart:", StringComparison.Ordinal) || c.key.StartsWith("travel:reverse:", StringComparison.Ordinal)));
     private static HashSet<string> PlanItems(State s)
     {
         var roots = new List<string>();
@@ -659,25 +681,6 @@ public static class AIExpedition
             foreach (var step in plan.Rest()) { Add(step.Item); Add(step.Second); }
         }
         return AIReportRelevance.PlanItems(roots);
-    }
-    public static void Choosing(World server, Entity player, AICandidate c)
-    {
-        var s = Sync();
-        if (SameExploration(c) || !Travel(c)) return;
-        bool leaving = c.kind == "explore" || c.kind == "travel" || c.kind == "retreat" || !AIVision.CanSee(AIBody.Pos(server, player), c.tile);
-        if (!leaving) return;
-        // Only goal/plan items and valuable kinds are reported; each opportunity is reported once until reviewed.
-        var planItems = PlanItems(s);
-        var fresh = new List<string>(); var reasons = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var fact in s.Opportunities)
-        {
-            if (s.Ledger.Reviewed(fact)) continue;
-            string item = AIReportRelevance.ItemOf(fact), why = AIReportRelevance.Why(item, planItems, s.Valuable);
-            if (why == null || !s.Ledger.ShouldReport("leave:" + fact)) continue;
-            fresh.Add(fact); reasons.Add(item + "=" + why);
-        }
-        if (fresh.Count > 0)
-            AIPlanner.RequestReplan(server, player, EventRecord.ReplanRareOpportunity(fresh, new List<string>(reasons), s.LastLocation), false);
     }
     public static void Ended(AISkill skill)
     {
@@ -729,10 +732,12 @@ public static class AIExpedition
         if (applied.Count > 0) SaveValuable(s);
         return string.Join(" ", applied);
     }
-    public static List<string> TravelSightings(float now, IEnumerable<(string item, int x, int y)> visible)
+    public static List<string> TravelSightings(float now, IEnumerable<(string item, int x, int y)> visible,
+        int ownedMiningToolLevel = 0, ISet<string> unfilledExtra = null)
     {
         var s = Sync(); s.Pacer.Sync(AIGoals.GoalRevision); var planItems = PlanItems(s);
-        return s.Pacer.Observe(now, visible, item => AIReportRelevance.Why(item, planItems, s.Valuable));
+        return s.Pacer.Observe(now, visible, item => AIReportRelevance.Why(item, planItems, s.Valuable, ownedMiningToolLevel)
+            ?? (unfilledExtra != null && unfilledExtra.Contains(item) ? "보조 목표" : null));
     }
     public static void LowerSent(List<AICandidate> sent)
     {
@@ -824,7 +829,7 @@ public static class AIExpedition
     }
 
     // Reads expedition observation facts without creating or mutating per-character state.
-    internal static ExpeditionObsFact PeekUpperObs(HashSet<string> planItems, IReadOnlyList<ExpeditionLimitFact> preparedLimits)
+    internal static ExpeditionObsFact PeekUpperObs(HashSet<string> planItems, IReadOnlyList<ExpeditionLimitFact> preparedLimits, int ownedMiningToolLevel = 0)
     {
         var cur = AIAgent.Cur;
         var s = cur != null && cur.Slots != null && AISlot.Expedition < cur.Slots.Length ? cur.Slots[AISlot.Expedition] as State : null;
@@ -835,7 +840,8 @@ public static class AIExpedition
         {
             var e = s.ObservedEntries[i];
             if (e == null || string.IsNullOrEmpty(e.Item) || string.Equals(e.Item, "None", StringComparison.Ordinal)) continue;
-            bool priority = AIReportRelevance.Why(e.Item, planItems, s.Valuable) != null || AnyYieldPriority(e.Yields, planItems, s.Valuable);
+            bool priority = AIReportRelevance.Why(e.Item, planItems, s.Valuable, ownedMiningToolLevel) != null
+                || AnyYieldPriority(e.Yields, planItems, s.Valuable, ownedMiningToolLevel);
             bool wall = AIReportObs.IsTerrainWallItem(e.Item, e.SourceKind);
             near.Add(new ExpeditionNearEntry(e.Item, e.SourceKind, e.X, e.Y, e.Dist, priority, wall));
         }
@@ -853,22 +859,33 @@ public static class AIExpedition
         return new ExpeditionObsFact(s.LastLocation ?? "", s.LastObservedUnix, near, limits, s.LimitOwnerErrorKind, s.LimitOwnerOrderId);
     }
 
-    private static bool IsRelevantCandidate(AICandidate c, HashSet<string> planItems, IDictionary<string, bool> valuable)
+    private static bool MatchesExtra(AICandidate c, HashSet<string> extraItems)
     {
-        if (AIReportRelevance.Why(c.itemId.ToString(), planItems, valuable) != null) return true;
+        if (extraItems.Count == 0) return false;
+        if (c.itemId != ObjectID.None && extraItems.Contains(c.itemId.ToString())) return true;
+        if (c.gives != null)
+            foreach (var id in c.gives) if (id != ObjectID.None && extraItems.Contains(id.ToString())) return true;
+        return false;
+    }
+
+    private static bool IsRelevantCandidate(AICandidate c, HashSet<string> planItems, IDictionary<string, bool> valuable,
+        int ownedMiningToolLevel, HashSet<string> extraItems)
+    {
+        if (MatchesExtra(c, extraItems)) return true;
+        if (AIReportRelevance.Why(c.itemId.ToString(), planItems, valuable, ownedMiningToolLevel) != null) return true;
         if (c.gives != null)
         {
             for (int i = 0; i < c.gives.Count; i++)
-                if (c.gives[i] != ObjectID.None && AIReportRelevance.Why(c.gives[i].ToString(), planItems, valuable) != null) return true;
+                if (c.gives[i] != ObjectID.None && AIReportRelevance.Why(c.gives[i].ToString(), planItems, valuable, ownedMiningToolLevel) != null) return true;
         }
         return false;
     }
 
-    private static bool AnyYieldPriority(IReadOnlyList<string> yields, HashSet<string> planItems, IDictionary<string, bool> valuable)
+    private static bool AnyYieldPriority(IReadOnlyList<string> yields, HashSet<string> planItems, IDictionary<string, bool> valuable, int ownedMiningToolLevel)
     {
         if (yields == null) return false;
         for (int i = 0; i < yields.Count; i++)
-            if (AIReportRelevance.Why(yields[i], planItems, valuable) != null) return true;
+            if (AIReportRelevance.Why(yields[i], planItems, valuable, ownedMiningToolLevel) != null) return true;
         return false;
     }
     // review 고칠 것-1: how many of the nearest visible goal targets stay direct choices, and the label of the deferred

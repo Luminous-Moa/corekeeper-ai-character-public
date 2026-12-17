@@ -343,13 +343,13 @@ public static class GraveAskTests
             Program.Check(calls == 0 && judged == 1, "grave (review HEAD C2): the help say is only ever the upper LLM's (one Judged call, on its judged say)");
         }
         string briefT = N(File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")));
-        Program.Check(briefT.Contains("그 say가 무덤 도움 요청으로 남는다") && briefT.Contains("decision은 무엇이든 된다: 따라가며 청하면 decision set에 goal.do follow, 그 자리에서 기다리며 청하면 decision hold")
+        Program.Check(briefT.Contains("그 say가 무덤 도움 요청으로 남는다") && briefT.Contains("따라가며 청하면 decision set + goal.do follow, 제자리 대기면 decision hold") && briefT.Contains("기요청 여부는 open_requests)")
                 && !briefT.Contains("- help(선택)") && !briefT.Contains("\"help\": \"grave\"") && !briefT.Contains("say와 follow로 호스트에게 도움을 청한다") && !briefT.Contains("따라가며 청하면 follow,"),
             "brief (chat ask, 2026-11-23): the 3-downs exception asks the host by say, whatever the decision; no \"help\" mark (the say is judged beside the answer)");
-        Program.Check(briefT.Contains("네 say는 늘 바로 채팅에 나간다. reply가 null인 동안 그 무덤의 도움을 청하는 say가 도움 요청으로 셈해질 때마다 times가 1 늘고 said가 그 말로 바뀌며 said_ago_s는 0부터 다시 센다")
-                && briefT.Contains("거절이면 그 답을 받아들이고 다른 길을 고른다") && !briefT.Contains("3분(180초)") && !briefT.Contains("3번까지") && !briefT.Contains("보류된다")
+        Program.Check(briefT.Contains("네 say는 늘 바로 채팅에 나가며, reply null 중 재요청 say마다 times+1·said 교체·said_ago_s=0")
+                && briefT.Contains("reply가 거절이면 수용 후 다른 길 선택") && !briefT.Contains("3분(180초)") && !briefT.Contains("3번까지") && !briefT.Contains("보류된다")
                 && !briefT.Contains("같은 부탁을 다시 하지 말고") && !briefT.Contains("5분 뒤 한 번만 더"),
-            "brief (2026-11-23, user decision B): open_requests states the facts — the say goes out at once, each counted say adds 1 to times and restarts said_ago_s; a reply is read, a refusal taken — no gap, cap or held say");
+            "brief (2026-11-23, user decision B): open_requests states the facts — say goes out immediately, each counted say adds 1 to times and resets said_ago_s; a reply is read, a refusal taken — no gap, cap or held say");
         {
             // the brief's open_requests line is a field line (b.f.open_requests, not the fixed part): the CLI's cached fixed part does not change
             string secs = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief-sections.json"));

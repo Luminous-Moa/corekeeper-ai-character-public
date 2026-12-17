@@ -14,7 +14,15 @@
 //   min(maxCallSec, time left - marginSec) and is the last one (no search: a recall after it is a parse error).
 // - recall / prefetch never go to the mod: the final answer is returned without them; prefetch separately.
 
+import { createItemNames } from './item-names.mjs';
+
 export const CAP_WORDS = '검색은 한 판단에';
+
+// Keep the raw and decoded versions of one reply together, including on a re-ask.
+export function answerFields(a, last, calls, itemNames = createItemNames(null), maxQ = 3) {
+  const { answer, raw, drops, error, prefetch } = itemNames.decodeAnswer(a, maxQ);
+  return { answer, raw, nameDrops: drops, nameError: error, prefetch, last, callIdx: calls.length - 1 };
+}
 
 export function firstJson(text) {
   const t = String(text || '').replace(/```(?:json)?/g, '');
@@ -77,6 +85,7 @@ export function composeTurn(baseTurn, rounds, { searchesLeft, budget, forceFinal
 export async function recallLoop({
   chat,                      // async (turnText, timeoutSec) -> {ok, text, ms, detail, usage}
   runQueries,                // (queries) -> {text, log}
+  itemNames = createItemNames(null), protectedNames = [],
   baseTurn,                  // the first turn (report, memory_index, prefetched)
   recvAt,                    // ms: when the bridge got the request
   now = () => Date.now(),
@@ -121,9 +130,7 @@ export async function recallLoop({
     const a = firstJson(r.text);
     if (!a || a.decision !== 'recall') {
       if (!a) return out({ answer: null, last: r });
-      const prefetch = Array.isArray(a.prefetch) ? a.prefetch.slice(0, maxQ) : null;
-      const answer = { ...a }; delete answer.recall; delete answer.prefetch;
-      return out({ answer, prefetch, last: r });
+      return out(answerFields(a, r, calls, itemNames, maxQ));
     }
     // a recall
     if (forceFinal) {
@@ -137,8 +144,9 @@ export async function recallLoop({
         : leftNow < p90Sec * 2 + reserveSec ? '남은 시간이 모자라 검색은 더 할 수 없다.' : '';
     if (why) { forceFinal = true; forceWhy = why; if (!noSearch && searchesLeft <= 0) capHit = true; continue; }
     const t0 = now();
-    const res = runQueries(a.recall, { maxQ });
-    rounds.push({ request: a.recall, result: res.text, log: res.log, ms: now() - t0, why: typeof a.why === 'string' ? a.why : '', failRefs: Array.isArray(res.failRefs) ? res.failRefs : [], sent: false });
+    const res = runQueries(itemNames.normalizeRecall(a.recall), { maxQ });
+    const result = itemNames.translateText(res.text, { protectedNames });
+    rounds.push({ request: a.recall, result, log: res.log, ms: now() - t0, why: typeof a.why === 'string' ? a.why : '', failRefs: Array.isArray(res.failRefs) ? res.failRefs : [], sent: false });
     searchesLeft--;
   }
 }

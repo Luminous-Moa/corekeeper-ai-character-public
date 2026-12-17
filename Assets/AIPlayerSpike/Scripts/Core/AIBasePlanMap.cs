@@ -94,6 +94,25 @@ public sealed class BasePlanGrid
     public bool InRange(int x, int y) => In.Range == null || In.Range.Contains((x, y));
 }
 
+public static class PlanHostNotes
+{
+    public const int MaxCount = 6, MaxChars = 600;
+
+    public static string Display(IList<string> raw)
+    {
+        if (raw == null || raw.Count == 0) return "없음";
+        var notes = new List<string>(); int chars = 0;
+        for (int i = raw.Count - 1; i >= 0 && notes.Count < MaxCount; i--)
+        {
+            string n = raw[i] ?? "";
+            if (chars + n.Length > MaxChars) n = n.Substring(0, Math.Max(0, MaxChars - chars));
+            if (n == "") break;
+            notes.Insert(0, n); chars += n.Length;
+        }
+        return notes.Count == 0 ? "없음" : string.Join(" / ", notes);
+    }
+}
+
 public static class AIBasePlanMap
 {
     // PromptRev 2 (B7): the digs item's user_walls, the 'U' mark (a person's wall) and H narrowed to the one layer / an unknown material
@@ -101,7 +120,7 @@ public static class AIBasePlanMap
     // words of rev 2 byte for byte, only the record's prompt_rev is 3)
     // PromptRev 4 (3판 3절): information only — [게임 사실] · [답 형식] with rows · [공간 표]; no instruction lines (Q1 · Q2 · Q3 · Q5, the
     // four zones a must, store 20 tiles, T2 · T4)
-    public const int MaxWindow = 64, Margin = 6, BandMargin = 12, NoZoneR = 20, PromptRev = 4, MaxFacts = 30, HostNoteChars = 600, HostNoteCount = 6;
+    public const int MaxWindow = 64, Margin = 6, BandMargin = 12, NoZoneR = 20, PromptRev = 4, MaxFacts = 30;
     // fixed marks of the commonest natural walls (설계 3.2: 1 Dirt · 2 Clay · 3 Stone · 4 Sand …); the others take the next marks
     static readonly string[] FixedMaterials = { "Dirt", "Clay", "Stone", "Sand", "Turf", "Meadow", "Nature", "Mold", "Desert" };
     const string MorePool = "abceijklmnoqstuvwyz";   // never d f g p r x (other marks) nor a capital
@@ -397,15 +416,7 @@ public static class AIBasePlanMap
         if (!string.IsNullOrEmpty(input.Signal))
             l.Add(input.Signal == SignalNow.FirstFarmKey ? "넓힐 까닭: 씨앗을 처음 심을 수 있는 밭이 아직 없음." :
                 input.Signal == "farm" ? "넓힐 까닭: 밭 계획 칸 수가 밭 구역 자리보다 큼" : $"넓힐 까닭: {input.Signal.Substring(5)} 크기 자리가 남지 않음");
-        var notes = new List<string>(); int chars = 0;
-        for (int i = input.HostNotes.Count - 1; i >= 0 && notes.Count < HostNoteCount; i--)
-        {
-            string n = input.HostNotes[i] ?? "";
-            if (chars + n.Length > HostNoteChars) n = n.Substring(0, Math.Max(0, HostNoteChars - chars));
-            if (n == "") break;
-            notes.Insert(0, n); chars += n.Length;
-        }
-        l.Add("호스트 말: " + (notes.Count == 0 ? "없음" : string.Join(" / ", notes)));
+        l.Add("호스트 말: " + PlanHostNotes.Display(input.HostNotes));
         if (l.Count > MaxFacts) { int cut = l.Count - MaxFacts + 1; l.RemoveRange(MaxFacts - 2, cut); l.Insert(MaxFacts - 2, $"(사실 {cut}줄 줄임)"); }
         return l;
     }
@@ -581,7 +592,7 @@ public static class AIBasePlanMap
         return sb.ToString();
     }
 
-    // the input's hash (late answers to a map that changed are dropped): the area's hash, the overlay, the range, the dug tiles, the signal
+    // A reread resets the retry state when the input hash changes.
     public static string InputHash(BasePlanGrid g)
     {
         ulong h = 14695981039346656037UL;
@@ -600,6 +611,7 @@ public static class AIBasePlanMap
             foreach (var row in g.In.Previous.Rows) Add(RowText(row));
         }
         Add(new string(g.Sym));
+        Add("host_notes"); Add(PlanHostNotes.Display(g.In.HostNotes));
         return h.ToString("x16", CultureInfo.InvariantCulture);
     }
 }

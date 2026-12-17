@@ -3,8 +3,8 @@
 // ("ko":"" for SlimeBoss, TheCore …). The game still has their names as I2 localization terms keyed by the same
 // ObjectID name: Names/<ObjectName> (bosses), Items/<ObjectName>, MapMarkers/<ObjectName> (the Core). This reads
 // those terms from the install's resources.assets (read only) for every object of the graph without a Korean name
-// and writes names-extra.json (in git: small, and the graph data/ is not). kg.mjs applies it on load when the
-// graph's build is the one the file was made from; a name the graph already has is never replaced.
+// and writes names-extra.json (locally built by setup.cmd kg-build in user deployments). kg.mjs applies matching
+// ObjectID names on load (warning if the file's build differs); a name the graph already has is never replaced.
 // Terms with other prefixes are left out on purpose: WeaponSecondary/<name> is a description, not a name.
 //
 // Usage: node names-extra.mjs [--data <Tools/knowledge/data>] [--game <Core Keeper install>] [--out <file>]
@@ -61,6 +61,13 @@ const doc = {
   build: g.game.steamBuildId, from: res, sha256: crypto.createHash('sha256').update(b).digest('hex'),
   made: new Date().toISOString(), prefixes: NAME_PREFIXES, names: out,
 };
-fs.writeFileSync(OUT, `${JSON.stringify(doc, null, 1)}\n`);
+fs.mkdirSync(path.dirname(OUT), { recursive: true });
+const tmpOut = `${OUT}.tmp.${process.pid}`;
+try {
+  fs.writeFileSync(tmpOut, `${JSON.stringify(doc, null, 1)}\n`);
+  fs.renameSync(tmpOut, OUT);
+} finally {
+  fs.rmSync(tmpOut, { force: true });
+}
 console.log(`names-extra: ${out.length} names for build ${doc.build} -> ${OUT}`);
 for (const x of out) console.log(`  ${x.k} ${x.name} = ${x.ko} (${x.term})`);

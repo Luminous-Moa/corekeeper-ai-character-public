@@ -1,8 +1,8 @@
-// AIKnowledge — game knowledge for the AI characters: (1) a test-only dump of the game's object database for the
+// AIKnowledge — game knowledge for the AI characters: (1) a dump of the game's object database for the
 // knowledge graph (Tools/knowledge/build.mjs), (2) per character, what it has seen or held, so the graph can show each
 // character only what is open to it. Design: work/2026-11/2026-11-04-게임-지식그래프/2-설계.md (session 코어키퍼-AI-캐릭터).
 //
-// - Dump: "/ai kgdump" (behind AIPlayers/testcmds.on). Walks DatabaseBankCD.objectInfos and each primary prefab's
+// - Dump: "/ai kgdump". Walks DatabaseBankCD.objectInfos and each primary prefab's
 //   components, writes <persistentDataPath>/AIPlayers/knowledge-dump.json (hand-written JSON; JsonUtility drops nested
 //   classes in mod-compiled code). Read-only on the game. Equipment (2026-11-09 장비지식-보강): equip conditions per
 //   level, bag/pouch slots, pet type, the condition table with its tooltip texts, set bonuses, item descriptions.
@@ -81,6 +81,25 @@ public static class AIKnowledge
     // bag counts read once; null reads them here, as before
     public static List<ObjectID> KnownItems(World world, Entity player, AIObservation withTiles, Dictionary<ObjectID, int> inv)
     {
+        if (inv == null) inv = AIBody.InventoryCounts(world, player);
+        var known = OpenStationKinds(world, player, withTiles, inv);
+        var recipes = new HashSet<ObjectID>(AICraft.HandRecipes(world, player));
+        foreach (var station in new List<ObjectID>(known)) foreach (var item in AICraft.PrefabRecipes(world, station)) recipes.Add(item);
+        foreach (var item in recipes)
+        {
+            known.Add(item);
+            foreach (var material in AICraft.Materials(world, player, item, 1, inv)) known.Add(material.id);
+        }
+        known.Remove(ObjectID.None);
+        var result = new List<ObjectID>(known);
+        result.Sort((a, b) => ((int)a).CompareTo((int)b));
+        return result;
+    }
+
+    // The kinds this character knows of whose recipes are open to it: seen, held, in the bag, in view, the walls and ores seen, and
+    // the stations remembered or on the base board (the same set the report's me.bag and places carry to the bridge's open view).
+    public static HashSet<ObjectID> OpenStationKinds(World world, Entity player, AIObservation withTiles = null, Dictionary<ObjectID, int> inv = null)
+    {
         Ensure();
         var known = new HashSet<ObjectID>();
         foreach (var id in S.seen.Keys) known.Add((ObjectID)id);
@@ -104,17 +123,8 @@ public static class AIKnowledge
                 else if (type == (int)TileType.wall && AIWallData.TryGet(world, tileset, out _, out _, out ObjectID block)) known.Add(block);
             }
         }
-        var recipes = new HashSet<ObjectID>(AICraft.HandRecipes(world, player));
-        foreach (var station in new List<ObjectID>(known)) foreach (var item in AICraft.PrefabRecipes(world, station)) recipes.Add(item);
-        foreach (var item in recipes)
-        {
-            known.Add(item);
-            foreach (var material in AICraft.Materials(world, player, item, 1, inv)) known.Add(material.id);
-        }
-        known.Remove(ObjectID.None);
-        var result = new List<ObjectID>(known);
-        result.Sort((a, b) => ((int)a).CompareTo((int)b));
-        return result;
+        foreach (var s in AICraft.KnownMemoryAndBaseStations(observation.pos)) known.Add(s.id);
+        return known;
     }
 
     private static bool Ensure()
@@ -273,7 +283,7 @@ public static class AIKnowledge
         catch (Exception e) { AIPlayerSpikeMod.LogError($"KNOWN: saving {s.path} failed", e); }
     }
 
-    // ------------------------------------------------------------------ dump (test-only)
+    // ------------------------------------------------------------------ dump
 
     public static string DumpPath => Path.Combine(Application.persistentDataPath, "AIPlayers", "knowledge-dump.json");
 

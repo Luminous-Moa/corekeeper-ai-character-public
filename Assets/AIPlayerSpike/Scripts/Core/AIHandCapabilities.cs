@@ -10,14 +10,6 @@ public struct MiningToolCandidate
     public bool IsBag;
 }
 
-public struct PickTierCandidate
-{
-    public string Id;
-    public int DataBonus;
-    public int RememberedBonus;
-    public bool HasRemembered;
-}
-
 // Holding is an inventory operation available to every actual main-inventory item. An attack still needs a weapon.
 // Use the game's type family rather than an allow-list of two historical types or particular item IDs.
 public static class AIHandCapabilities
@@ -58,10 +50,20 @@ public static class AIHandCapabilities
     // A beam weapon stops on wall tiles only and passes over big roots and objects.
     public static bool MinesTarget(string objectType, string objectId, bool wall) => wall ? Mines(objectType, objectId) : IsMiningTool(objectType);
 
+    // Gross mining damage of one hit: base damage + item mining bonus (never negative) + condition bonuses.
+    public static int Gross(int bare, int itemBonus, int conditionSum = 0) => bare + Math.Max(0, itemBonus) + conditionSum;
+
+    // One hit through a target's DamageReductionCD: damage less reduction, at most maxPerHit when it is above 0 (0: no cap),
+    // at least minPerHit. A weapon hit (AICombatFacts.Dealt) and a mining hit (NetHit) both use it.
+    public static int PerHit(int damage, int reduction, int maxPerHit, int minPerHit)
+        => Math.Max(minPerHit, Math.Min(damage - reduction, maxPerHit > 0 ? maxPerHit : int.MaxValue));
+    // Net mining damage of one hit: PerHit, not below 0.
+    public static int NetHit(int gross, int reduction, int maxPerHit, int minPerHit) => Math.Max(0, PerHit(gross, reduction, maxPerHit, minPerHit));
+
     // Wall-breaking efficiency (damage per second). When wallReduction >= 0, uses net damage above reduction.
-    public static float MiningEfficiency(int miningBonus, float cooldownSec, int wallReduction = -1)
+    public static float MiningEfficiency(int bare, int miningBonus, float cooldownSec, int wallReduction = -1)
     {
-        int gross = 20 + Math.Max(0, miningBonus);
+        int gross = Gross(bare, miningBonus);
         float cd = !float.IsNaN(cooldownSec) && !float.IsInfinity(cooldownSec) && cooldownSec > 0.05f
             ? cooldownSec
             : DefaultPickCooldownSec;
@@ -74,23 +76,23 @@ public static class AIHandCapabilities
     }
 
     // Compares two mining tool candidates without list allocation.
-    public static bool IsBetterMining(in MiningToolCandidate cur, in MiningToolCandidate best, int wallReduction = -1)
+    public static bool IsBetterMining(int bare, in MiningToolCandidate cur, in MiningToolCandidate best, int wallReduction = -1)
     {
-        float curEff = MiningEfficiency(cur.MiningBonus, cur.CooldownSec, wallReduction);
-        float bestEff = MiningEfficiency(best.MiningBonus, best.CooldownSec, wallReduction);
+        float curEff = MiningEfficiency(bare, cur.MiningBonus, cur.CooldownSec, wallReduction);
+        float bestEff = MiningEfficiency(bare, best.MiningBonus, best.CooldownSec, wallReduction);
         return IsBetterMiningCandidate(cur, curEff, best, bestEff, wallReduction);
     }
 
     // Picks the best mining slot: net wall DPS when wallReduction >= 0, else highest mining bonus then gross DPS.
-    public static int PickBestMiningSlot(IReadOnlyList<MiningToolCandidate> cands, int wallReduction = -1)
+    public static int PickBestMiningSlot(int bare, IReadOnlyList<MiningToolCandidate> cands, int wallReduction = -1)
     {
         if (cands == null || cands.Count == 0) return -1;
         MiningToolCandidate best = cands[0];
-        float bestEff = MiningEfficiency(best.MiningBonus, best.CooldownSec, wallReduction);
+        float bestEff = MiningEfficiency(bare, best.MiningBonus, best.CooldownSec, wallReduction);
         for (int i = 1; i < cands.Count; i++)
         {
             var cur = cands[i];
-            float curEff = MiningEfficiency(cur.MiningBonus, cur.CooldownSec, wallReduction);
+            float curEff = MiningEfficiency(bare, cur.MiningBonus, cur.CooldownSec, wallReduction);
             if (IsBetterMiningCandidate(cur, curEff, best, bestEff, wallReduction))
             {
                 best = cur;
@@ -117,66 +119,10 @@ public static class AIHandCapabilities
         return a.Slot < b.Slot;
     }
 
-    // Selects the lowest craftable mining tool stronger than bestOwnedBonus that beats needRed.
-    // Verified candidates (known bonus > 0) are evaluated before unknown-bonus candidates, and already-owned IDs are skipped.
-    public static string SelectNextPickTier(
-        int bestOwnedBonus,
-        bool hasOwnedTool,
-        int needRed,
-        IReadOnlyList<PickTierCandidate> craftableTiers,
-        out string note,
-        IReadOnlyCollection<string> ownedIds = null)
-    {
-        note = "";
-        if (hasOwnedTool && 20 + bestOwnedBonus > needRed)
-        {
-            note = $"추정 피해 {20 + bestOwnedBonus} > 감소 {needRed}";
-            return "";
-        }
-        if (craftableTiers == null || craftableTiers.Count == 0) return "";
-        var sorted = new List<PickTierCandidate>(craftableTiers.Count);
-        for (int i = 0; i < craftableTiers.Count; i++)
-            if (!string.IsNullOrEmpty(craftableTiers[i].Id)) sorted.Add(craftableTiers[i]);
-        sorted.Sort((x, y) =>
-        {
-            int bx = x.HasRemembered ? x.RememberedBonus : x.DataBonus;
-            int by = y.HasRemembered ? y.RememberedBonus : y.DataBonus;
-            int cmp = bx.CompareTo(by);
-            return cmp != 0 ? cmp : string.CompareOrdinal(x.Id, y.Id);
-        });
-        HashSet<string> ownedSet = null;
-        if (ownedIds != null && ownedIds.Count > 0) ownedSet = new HashSet<string>(ownedIds, StringComparer.Ordinal);
-
-        string unknownFallback = "";
-        for (int i = 0; i < sorted.Count; i++)
-        {
-            var t = sorted[i];
-            if (ownedSet != null && ownedSet.Contains(t.Id)) continue;
-            int bonus = t.HasRemembered ? t.RememberedBonus : t.DataBonus;
-            if (!t.HasRemembered && bonus <= 0)
-            {
-                if (unknownFallback.Length == 0) unknownFallback = t.Id;
-                continue;
-            }
-            if (hasOwnedTool && bonus <= bestOwnedBonus) continue;
-            if (20 + bonus > needRed)
-            {
-                note = $"{t.Id} {(t.HasRemembered ? "기억한" : "게임 자료")} 추정 피해 {20 + bonus} > 감소 {needRed}";
-                return t.Id;
-            }
-            note += $"{t.Id}(추정 {20 + bonus})는 모자람; ";
-        }
-        if (unknownFallback.Length > 0)
-        {
-            note += $"{unknownFallback}는 들어 본 적이 없어 피해 모름";
-            return unknownFallback;
-        }
-        return "";
-    }
     // the fact when the chosen beam weapon does not serve a root / object (the choice stays for walls)
-    public static string BeamNotForTarget(string objectId) => $"고른 {objectId}은(는) 광선 무기라 벽만 캠(광선은 벽 칸에서만 멈춰 뿌리·물체를 지나침) — 뿌리·물체는 곡괭이로";
+    public static string BeamNotForTarget(string objectId) => $"고른 {objectId}은(는) 광선 무기라 벽만 캠(광선은 벽 칸에서만 멈춰 뿌리·물체를 지나침) — 뿌리·물체는 캐는 도구(곡괭이·망치·드릴)로";
     // 검수 1 F2: the fact when an object (a crate, a crop hit to harvest) is hit with the pick / bare hands instead of the beam weapon
-    public static string BeamObjectText(string beam, string hand) => $"광선 무기 {beam}은(는) 물체를 지나쳐 {(string.IsNullOrEmpty(hand) ? "곡괭이" : hand)}(으)로 침";
+    public static string BeamObjectText(string beam, string hand) => $"광선 무기 {beam}은(는) 물체를 지나쳐 {(string.IsNullOrEmpty(hand) ? "캐는 도구" : hand)}(으)로 침";
     // 가방상자 실기결함 1: a root cut that has not cut in this long while swinging in reach ends as failed (the reason is
     // said) instead of going on: the live run continued 20 times after "12초 동안 휘둘러도 안 캐짐".
     public const float RootNoProgressSeconds = 12f;

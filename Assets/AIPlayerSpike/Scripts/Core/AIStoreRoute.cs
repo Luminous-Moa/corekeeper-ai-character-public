@@ -281,7 +281,7 @@ public sealed class StoreFullChests
 }
 
 // Immutable snapshot of a base store expansion blocked by full chests.
-public sealed class StoreNoRoomSnap
+public sealed class StoreNoRoomSnap : IEventPayload
 {
     private static readonly IReadOnlyList<(string Item, int Count)> EmptyLeft = Array.AsReadOnly(new (string, int)[0]);
 

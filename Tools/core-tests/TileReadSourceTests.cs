@@ -54,7 +54,7 @@ public static class TileReadSourceTests
         string tunJob = NoProgressTests.Src("AITunnel.Job.cs").Replace("\r\n", "\n");
         int fj = tun.IndexOf("public FrontierJob(World server, Entity player, Func<int2, ObjectID, bool> closeWall, bool allowEdge, int maxFills = MoveRunParams.DefaultDigBlindMaxFills, int fillSig = 0, FillCaps existingFillCaps = null, bool unlimitedWalls = false)", StringComparison.Ordinal);
         string evalCost = fj < 0 ? "" : Body(tun, "private int EvalCost(int2 t, out bool breaks, out bool isWall, out FillKind fillKind)", "\n        }\n", fj);
-        string fjStep = fj < 0 ? "" : Body(tun, "public bool Step(int n)", "\n        }\n", fj);
+        string fjStep = fj < 0 ? "" : Body(tun, "public bool Step(int n, double maxMs = 0)", "\n        }\n", fj);
         Program.Check(fj >= 0 && !tun.Contains("public FrontierJob(World server, Entity player, Func<int2, bool> skip)")
             && evalCost.Length > 0 && evalCost.Contains("_batch.Fact(t)") && evalCost.Contains("_batch.CostOf(f, _batch.Damage)")
             && evalCost.Contains("AIWallData.IsExplosive(_server, f.Object)") && evalCost.Contains("_batch.OpensEdge(t)")

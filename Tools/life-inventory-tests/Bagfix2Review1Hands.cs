@@ -98,6 +98,42 @@ static partial class Program
             int scSlot = BodyHands.HandSlot(w, p, true, out string scW, out string scSw, wall: true, wallReduction: 100);
             Check(scCan && scCanW == "MiningPick" && scSlot == 0 && scW == "MiningPick" && scSw == "" && b[15].objectID == ObjectID.Drill,
                 $"LH-body-4: SortCarried bag mining tool is ignored (can={scCanW} slot={scSlot} w={scW} sw='{scSw}')");
+            AIShare.TestSortCarried.Clear();
+
+            // The slot of the planned mining tool (CanHoldAt, what AITunnel.PlannedDamage prices): of two picks of one id, the one the
+            // choice takes — a weaker variation held and a stronger one in the bag: the bag's slot; the stronger one held: its slot
+            (w, p, b) = RealLayout(); Goal(w, p, new() { kind = GoalKind.Explore });
+            b[0] = Item(ObjectID.MiningPick, 0); b[15] = Item(ObjectID.MiningPick, 5); Held(w, p, 0, b[0]);
+            bool v1 = BodyHands.CanHoldAt(w, p, true, out string v1W, out _, out int v1Slot, wall: true);
+            (w, p, b) = RealLayout(); Goal(w, p, new() { kind = GoalKind.Explore });
+            b[0] = Item(ObjectID.MiningPick, 5); b[15] = Item(ObjectID.MiningPick, 0); Held(w, p, 0, b[0]);
+            bool v2 = BodyHands.CanHoldAt(w, p, true, out string v2W, out _, out int v2Slot, wall: true);
+            Check(v1 && v1W == "MiningPick" && v1Slot == 15 && b[15].variation == 0 && v2 && v2W == "MiningPick" && v2Slot == 0,
+                $"LH-body-5: of one id's two variations the planned tool's slot is the stronger one's (bag var5: slot {v1Slot}; held var5: slot {v2Slot})");
+            // only a broken pick: its slot is given (the damage reads it as broken: bare hands), the name says it is broken
+            (w, p, b) = RealLayout(); Goal(w, p, new() { kind = GoalKind.Explore });
+            b[2] = Item(ObjectID.MiningPick, 0, state: 0);
+            bool br = BodyHands.CanHoldAt(w, p, true, out string brW, out _, out int brSlot, wall: true);
+            Check(br && brSlot == 2 && brW.StartsWith("MiningPick(부서짐"), $"LH-body-6: a broken pick only: the slot is the broken pick's ({brSlot} '{brW}')");
+
+            // what AITunnel.PlannedDamage prices (PlannedMiningTool): the item and variation of that slot, held or not, broken, the lasting bonus
+            AIBasePlan.TestLasting = 7;
+            (w, p, b) = RealLayout(); Goal(w, p, new() { kind = GoalKind.Explore });
+            b[0] = Item(ObjectID.MiningPick, 0); b[15] = Item(ObjectID.MiningPick, 5); Held(w, p, 0, b[0]);
+            bool m1 = BodyHands.PlannedMiningTool(w, p, true, out string m1T, out ObjectID m1Id, out int m1Var, out bool m1Held, out bool m1Br, out int m1L);
+            (w, p, b) = RealLayout(); Goal(w, p, new() { kind = GoalKind.Explore });
+            b[0] = Item(ObjectID.MiningPick, 5); b[15] = Item(ObjectID.MiningPick, 0); Held(w, p, 0, b[0]);
+            bool m2 = BodyHands.PlannedMiningTool(w, p, true, out _, out ObjectID m2Id, out int m2Var, out bool m2Held, out bool m2Br, out _);
+            (w, p, b) = RealLayout(); Goal(w, p, new() { kind = GoalKind.Explore });
+            b[2] = Item(ObjectID.MiningPick, 0, state: 0);
+            bool m3 = BodyHands.PlannedMiningTool(w, p, true, out _, out ObjectID m3Id, out _, out _, out bool m3Br, out _);
+            (w, p, b) = RealLayout(); Goal(w, p, new() { kind = GoalKind.Explore });
+            bool m4 = BodyHands.PlannedMiningTool(w, p, true, out string m4T, out ObjectID m4Id, out _, out _, out bool m4Br, out int m4L);
+            Check(m1 && m1T == "MiningPick" && m1Id == ObjectID.MiningPick && m1Var == 5 && !m1Held && !m1Br && m1L == 7
+                  && m2 && m2Id == ObjectID.MiningPick && m2Var == 5 && m2Held && !m2Br
+                  && m3 && m3Id == ObjectID.MiningPick && m3Br && m4 && m4T == "맨손" && m4Id == ObjectID.None && !m4Br && m4L == 7,
+                $"LH-body-7: the planned tool's item: bag var5 ({m1Id} var {m1Var} held {m1Held} lasting {m1L}); held var5 ({m2Id} var {m2Var} held {m2Held}); a broken pick ({m3Id} broken {m3Br}); none ({m4T} {m4Id})");
+            AIBasePlan.TestLasting = 0;
         }
         finally
         {

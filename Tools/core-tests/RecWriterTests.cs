@@ -222,8 +222,8 @@ public static class RecWriterTests
             Program.Check(exp.Contains("Writer = AIRecords.Writer, Prof = AIRecords.Prof") && exp.Contains("AIRecords.WaitUnder(r.Dir, \"fight tally\")"),
                 "RW7b. the mod's recorders use the shared writer; the first fight tally read waits for the folder's writes");
             Program.Check(!mem.Contains("File.Delete(_path)") && mem.Contains("AIRecords.Writer.Replace(_path, json") && !known.Contains("File.Delete(s.path)") && known.Contains("AIRecords.Writer.Replace(s.path, json")
-                && travel.Contains("AIRecords.Writer.Replace(s.Path, json") && !travel.Contains("File.WriteAllText(s.Path"),
-                "RW7c. memory.json, known.json, travel-memory.json: JSON on the main thread, the file swapped in by the writer (no delete+move gap)");
+                && travel.Contains("AIRecords.Writer.Replace(s.Path, SerializeTravel(d)") && travel.Contains("() => JsonUtility.ToJson(d)") && !travel.Contains("File.WriteAllText(s.Path"),
+                "RW7c. memory.json, known.json, travel-memory.json: snapshot on the main thread, travel JSON serialized lazily on the writer with isolated closure, file swapped in by the writer (no delete+move gap)");
             Program.Check(mem.IndexOf("_dirty = false;", mem.IndexOf("string json = JsonUtility.ToJson(d);", StringComparison.Ordinal), StringComparison.Ordinal) > 0
                 && known.Contains("s.dirty = false;\r\n            s.lastSave") | known.Contains("s.dirty = false;\n            s.lastSave"),
                 "RW7d. the dirty flag goes down with the snapshot");

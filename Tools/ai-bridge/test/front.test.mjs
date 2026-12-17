@@ -649,6 +649,7 @@ const SR = {
   ok(createHash('sha256').update(F.querySystemAll('X')).digest('hex').slice(0, 16) === SYS_ALL_HASH, 'querySystemAll: the whole text as pinned (its hash)');
   ok(JSON.stringify(F.COUNT_N) === '{"about":20,"near":100,"when":100,"find":30,"goal":10,"follow":10}' && F.SAFE_MAX === 40000 && F.ENTRY_MAX === 1500, 'COUNT_N / SAFE_MAX / ENTRY_MAX defaults (M16)', JSON.stringify(F.COUNT_N));
   const fs1Rep = { ...SR.goal_stalled, wake: { trigger: 'host_said' } };
+  ok(F.speechFind('이끼 블록 어디 있어?', game) === '이끼 블록', 'speechFind keeps the shared name in a search for either block');
   const fs1 = F.fallbackQueries(fs1Rep, { host: 'Luminous', speech: true, utt: '@Gemini 구리 주괴 어디 뒀어?', game, ...side(fs1Rep) });
   ok(fs1.some((q) => q.q === 'goal' && q.key === 'g:smelt:CopperBar') && fs1[0].target === 'p:Luminous' && fs1.some((q) => q.q === 'find' && q.text === '구리 주괴'), 'fallback, the host\'s words (M17): about p:<host>, the goal, find of the game name in the words', JSON.stringify(fs1));
   ok(F.speechFind('@Gemini 아까 그 동굴 다시 가자') === '아까' && F.speechFind('@Gemini 어디야?') === '' && F.speechFind('@Gemini 구리 검 만들 수 있어?', game) === '구리 검', 'speechFind: a game name first, else the first content word, never an @name or a common word', [F.speechFind('@Gemini 아까 그 동굴 다시 가자'), F.speechFind('@Gemini 구리 검 만들 수 있어?', game)].join(' / '));
@@ -755,6 +756,20 @@ const SR = {
   const ecf = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1', MEM_FRONT_REUSE_SEC: '0', MEM_FRONT_ENTRY_MAX: '300' }, gate: async () => G(0.9, 0), call: async () => answer({ recall: [{ q: 'find', text: '막혔' }] }) });
   const r7 = await ecf.run({ member: 'gemini', name: 'Gemini', world: W7, reportId: 953, ctx: c7(), report: host7, ...side(host7) });
   ok(r7.log.entry_cut > 0 && lastLog().entry_cut === r7.log.entry_cut && r7.block.includes('자 줄임'), 'front.jsonl: entry_cut when an entry was cut (F23)', String(r7.log.entry_cut));
+}
+{
+  let gates = 0, queries = 0;
+  delete process.env.CELERIS_API_KEY;
+  const f = F.createFront({
+    readKey: true, env: { MEM_FRONT: '1', MEM_FRONT_ALL: '1' },
+    gate: async () => { gates++; return G(0, 0); },
+    call: async () => { queries++; return answer({ recall: [] }); },
+  });
+  for (const [mode, report] of [['speech', R], ['situation', SR.goal_stalled]]) {
+    const { log } = await runOf(f, report);
+    ok(log.mode === mode && log.need === true && log.why === 'no-key' && log.gate_err === undefined && log.self_filtered, `${mode} without Celeris: no gate error, query generation proceeds`);
+  }
+  ok(gates === 0 && queries === 2, 'without Celeris: no gate calls for speech or situation');
 }
 {
   // In parallel mode the gate and query model start together.

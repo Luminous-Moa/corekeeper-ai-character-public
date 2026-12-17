@@ -665,17 +665,6 @@ public static class AIPlaces
         return res;
     }
 
-    // §2.5: the craft check's sentence when no station the AI knows makes the item. station: the station that makes it
-    // (None/"" = not found); inBag: how many of that station the bag has; makeAt: where that station itself is made
-    // ("" = not known); stationMats: its materials text.
-    public static string CraftFact(string item, string station, int inBag, string makeAt, string stationMats)
-    {
-        if (string.IsNullOrEmpty(station)) return $"아는 제작법이 아님 '{item}' — 손 제작·보이는·기억한 제작대·가방 속 제작대 가운데 {item}을(를) 만드는 곳이 없음(game how로 만드는 곳을 찾아볼 수 있음)";
-        if (inBag > 0) return $"{item}은(는) {station}에서 만듦 — 가방에 {station} {inBag}개, 놓인 {station}은 모름. 먼저 place {station}(장소)로 놓은 뒤 craft {item}";
-        if (!string.IsNullOrEmpty(makeAt)) return $"{item}은(는) {station}에서 만듦 — {station}은(는) {makeAt}에서 만듦({stationMats}). 순서: craft {station} → place {station}(장소) → craft {item}";
-        return $"{item}을(를) 만드는 제작대({station})를 만들 곳을 모름";
-    }
-
     // §2.10: what placing on an edge tile does (Unity-free; the game side gives the tile's marks). "" when nothing.
     // gap: 1-based gap number (0 = no gap tile); openLeft: open tiles of that gap now (this one included); doorSpot: the
     // plan's door spot; doorSide: beside the door spot; walkable: the item is a walkable tile (floor, bridge); isDoor: the

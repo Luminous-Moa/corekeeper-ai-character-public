@@ -1,5 +1,5 @@
 {
-  "_about": "Hand-written bridge table: what the game knowledge graph does not hold. goals = the mod's goal kinds / answer fields -> the brief sections (brief-sections.json ids) that explain them. situations = a trigger or a state of the report -> goal kinds (state names are predicates in select-retrieve.mjs STATES). templates = fixed words the mod and the answers use for a goal kind (regex, goal kind); read on the goal, the plan, the last decision and the reject reason. Written after the misses of the 2026-11-10 selection simulation (work/2026-11/2026-11-10-그래프검색-추출/bridge.mjs); edit together with brief.md when a goal kind is added.",
+  "_about": "Hand-written bridge table: what the game knowledge graph does not hold. goals = the mod's goal kinds / answer fields -> the brief sections (brief-sections.json ids) that explain them. situations = a trigger or a state of the report -> goal kinds (state names are predicates in select-retrieve.mjs STATES). templates = fixed words the mod and the answers use for a goal kind (regex, goal kind); read on the goal, the plan, the last decision and the reject reason. Edit together with brief.md when a goal kind is added.",
   "goals": {
     "gather": { "ko": "모으기", "brief": ["b.do.count"] },
     "craft": { "ko": "제작", "brief": ["b.do.craft", "b.do.count"] },
@@ -29,7 +29,8 @@
     "smelt_alert": { "ko": "받아들여진 답이 없는 가공 계기", "when": { "state": "smelt_alert" }, "to": ["smelt"] },
     "smelt_overlap": { "ko": "같은 시설 줄 때문에 꺼내기에서 오래 서 있을 것으로 어림됨", "when": { "state": "smelt_overlap" }, "to": ["smelt"] },
     "smelt_deferred": { "ko": "게임 쪽이 결과물을 쓰지 않을 꺼내기를 미뤄 둠", "when": { "state": "smelt_deferred" }, "to": ["smelt"] },
-    "low_hp": { "ko": "체력이 낮음", "when": { "state": "low_hp" }, "to": ["eat"] }
+    "low_hp": { "ko": "체력이 낮음", "when": { "state": "low_hp" }, "to": ["eat"] },
+    "low_hunger": { "ko": "배고픔이 낮고 먹을 음식이 없음", "when": { "trigger": ["low_hunger"] }, "to": ["take", "cook", "gather"] }
   },
   "templates": [
     ["\\bcraft\\b|개 만들기", "craft"],

@@ -345,7 +345,7 @@ public static class AICombatArms
             }
             int dmg = k == held
                 ? AIWallData.EstimateMiningDamage(server, player, out _)
-                : (AITunnel.KnownBonus(server, it.objectID, it.variation, out int bonus, out _) ? 20 + bonus : 20);
+                : (AITunnel.KnownBonus(server, it.objectID, it.variation, out int bonus, out _) ? AIHandCapabilities.Gross(AIMiningData.Bare, bonus) : AIMiningData.Bare);
             if (dmg > bestDmg || (dmg == bestDmg && k < 10 && bestSlot >= 10))
             {
                 bestDmg = dmg;

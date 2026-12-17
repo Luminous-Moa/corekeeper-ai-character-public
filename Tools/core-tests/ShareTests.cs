@@ -553,6 +553,6 @@ public static class ShareTests
         string sh9 = Src("AIShare.Tidy.cs");
         Program.Check(sh9.Contains("res.Add(new PlanStep(\"store\", t.Item, 0, spot.Key, keep: t.Keep));") && sh9.Contains("if (trigger == \"T2\" && walk == null)"),
             "T8 wiring (커밋 9). TidySteps: the one surplus table over the bag, owed kept for the deposit, failed items left out, a chest per item, T2 needs the walk record");
-        Program.Check(File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")).Contains("(코드 단계로 plan에 '(코드: 맡기기/정리)'라고 보인다)"), "T8. the brief says the code steps (맡기기/정리) now that they exist");
+        Program.Check(File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")).Contains("'(코드: 맡기기/정리)'"), "T8. the brief says the code steps (맡기기/정리) now that they exist");
     }
 }

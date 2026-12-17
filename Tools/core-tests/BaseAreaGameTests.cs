@@ -136,7 +136,7 @@ public static class BaseAreaGameTests
         // the game side: AIBaseArea.On is the one reader — the Core rule on the file poll snapshot; nothing else reads a basearea
         // switch file (no "basearea.on" left in code; the file name only in Core OffFile; SwitchOn · OffPath called from AIBaseArea only)
         string s = NoComments(Src("AIBaseArea.cs"));
-        bool on = s.Contains("static string SwitchDir => Path.Combine(Application.persistentDataPath, \"AIPlayers\");")
+        bool on = s.Contains("static string SwitchDir") && s.Contains("_switchDir = Path.Combine(root, \"AIPlayers\");")
                   && s.Contains("public static bool On { get { try { return AIBaseAreaFlow.SwitchOn(SwitchDir, AIFileFlags.Exists); } catch { return false; } } }")
                   && s.Contains("public static string SwitchPath => AIBaseAreaFlow.OffPath(SwitchDir);")
                   && Regex.Matches(s, @"\bSwitchDir\b").Count == 5 && s.Contains("public static bool ShareOn { get { try { return AIBaseAreaFlow.ShareSwitchOn(SwitchDir, AIFileFlags.Exists); } catch { return false; } } }") && Regex.Matches(s, @"\bSwitchPath\b").Count == 1 && !Regex.IsMatch(s, @"AIFileFlags\.Exists\(")

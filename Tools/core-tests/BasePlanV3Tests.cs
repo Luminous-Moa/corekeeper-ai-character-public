@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 
 public static class BasePlanV3Tests
 {
-    public static void Run() { MainBase(); Rows(); RowKinds(); Turn2When(); Turns(); KeepPlaced(); FirstComing(); ScopeDefer(); Defers(); DefersRelease(); FirstNoDig(); Times(); Prompt(); Space(); OldRecord(); Keep(); MustZones(); FarmCount(); }
+    public static void Run() { MainBase(); Rows(); RowKinds(); Turn2When(); BasePlanFlowTests.OnlyClaude(Turns); KeepPlaced(); BasePlanFlowTests.OnlyClaude(FirstComing); ScopeDefer(); Defers(); DefersRelease(); FirstNoDig(); Times(); Prompt(); Space(); OldRecord(); Keep(); MustZones(); FarmCount(); }
 
     static BasePlanVerdict Check(BasePlanInput i, string raw, BasePlanAsk ask = null) => AIBasePlanRules.Check(AIBasePlanMap.Build(i), raw, ask);
     static string R(string zone, string kind, int x0, int y0, int x1, int y1, char f) => BasePlanMapTests.Row(zone, kind, x0, y0, x1, y1, f);
@@ -170,20 +170,23 @@ public static class BasePlanV3Tests
                       && !e.B.Pending(AIBasePlanFlow.BasePlan, "base") && !e.B.Notices.Exists(n => n.Key.StartsWith("judgefail:")),
             "BASEPLANV3 turns (2.2-5 · 6): turn 2 unreadable → Close (no ask again); turn 2's call failed → Close at once (no stand-in, no retry, no failure notice), turn 1's end work done");
         // the sends of the hour used up: turn 2 not sent → Close (turn 1 kept)
-        var c = new BasePlanFlowTests.W("llm"); c.B.Look(null, c.Look, c.Now);
-        var cs = BasePlanFlowTests.ReadSend(c);
-        for (int i = 0; i < 3 && cs != null; i++)
+        var c = new BasePlanFlowTests.W("llm");
+        for (int i = 0; i < AIBasePlanFlow.HourJudges - 1; i++)
         {
-            c.F.Replied(cs, BasePlanFlowTests.Err(429, "limit"), c.Now); c.Tick();
-            var d = c.Until(5 * 60_000);
-            if (d.Act == JudgeAct.Read) { c.F.MapRead(d.Job, AIBasePlanFlow.MapOf(c.In, c.Look, c.Ask), c.Now); d = c.Tick(); }
-            cs = d.Act == JudgeAct.Send ? d.Send : null;
+            c.B.Host(c.Rec, c.Look, c.Now, test: true, member: "claude");
+            var ts = BasePlanFlowTests.ReadSend(c);
+            if (ts != null) { c.Pass(1000); c.F.Replied(ts, BasePlanFlowTests.Ok(ts, Good), c.Now); c.B.Done(c.Set, c.Tick(), c.Look, c.Unix); }
+            c.Pass(1000);
         }
+        c.Set.Bases.Clear();
+        c.Pass(AIBasePlanFlow.AutoGapMs + 1000);
+        c.B.Look(null, c.Look, c.Now);
+        var cs = BasePlanFlowTests.ReadSend(c);
         if (cs != null) { c.Pass(5000); c.F.Replied(cs, BasePlanFlowTests.Ok(cs, warned), c.Now); }
         var cp = c.Tick(); c.B.Done(c.Set, cp, c.Look, c.Unix);
         var cc = c.Tick(); var crec = c.B.Done(c.Set, cc, c.Look, c.Unix);
-        Program.Check(cs != null && cp.Partial && cc.Act == JudgeAct.Close && cc.Why == "2턴 보냄 한도" && crec?.Digs.Count == 1 && c.F.SendsInHour("base_plan", c.Now) == 4,
-            "BASEPLANV3 turns (2.1 · 2.2-6): turn 2 past the hour's 4 base_plan sends → Close at once, turn 1 kept (its end work done)");
+        Program.Check(cs != null && cp.Partial && cc.Act == JudgeAct.Close && cc.Why == "2턴 보냄 한도" && crec?.Digs.Count == 1 && c.F.SendsInHour("base_plan", c.Now) == AIBasePlanFlow.HourJudges,
+            $"BASEPLANV3 turns (2.1 · 2.2-6): turn 2 past the hour's {AIBasePlanFlow.HourJudges} base_plan sends → Close at once, turn 1 kept (its end work done)");
         // a P3 judgement whose two turns both leave the signal standing → one try
         var p = new BasePlanFlowTests.W("llm");
         p.B.Look(null, p.Look, p.Now); p.B.Done(p.Set, BasePlanFlowTests.Judge(p, Good), p.Look, p.Unix);
@@ -251,7 +254,7 @@ public static class BasePlanV3Tests
         bool down = x.B.FirstComing(null, x.Look);
         var here = new BasePlanRecord { BaseId = "base" };
         Program.Check(!none0 && loading && area && due && pending && !down && !w.B.FirstComing(here, w.Look),
-            $"BASEPLANV3 first coming (N3): the range not ready and base_area judging or S4 loading → coming; base_plan due or pending → coming; claude down or a design there → not ({none0} {loading} {area} {due} {pending} {down})");
+            $"BASEPLANV3 first coming (N3): the range not ready and base_area judging or S4 loading → coming; base_plan due or pending → coming; the judge down or a design there → not ({none0} {loading} {area} {due} {pending} {down})");
         // two unreadable answers: the notice, not coming, asked again a minute after (not the 20 min auto gap)
         var u = new BasePlanFlowTests.W("llm"); u.B.Look(null, u.Look, u.Now);
         var end = BasePlanFlowTests.Judge(u, "모르겠다", "아직 모르겠다");
@@ -551,7 +554,8 @@ namespace BasePlanDeferSceneNS
         bool expired = Open("Grok", false, 3000 + AIBasePlanSlots.DeferMs).Count == 3;
         string why = PlanDefers.CraftHeldText("WoodenPickaxe", Wb), outWhy = AIBasePlanSlots.OutsideWhy(Wb);
         Program.Check(outside.SequenceEqual(new[] { "Torch", "CopperBar" }) && inside.Count == 3 && other.Count == 3 && any && noSlotNoHold && after.Count == 3 && expired
-                      && why.Contains("본 기지에 돌아가면") && outWhy.Contains("본 기지 밖이라 여기에는 놓지 않음") && outWhy.Contains("본 기지에 돌아가면 기지 설계 자리에 놓음") && !outWhy.Contains("기지로 돌아가 놓음"),
+                      && why.Contains("본 기지에 돌아가면") && outWhy.Contains("본 기지 밖이라 여기에는 놓지 않음") && outWhy.Contains("본 기지에 돌아가면 기지 설계 자리에 놓음") && !outWhy.Contains("기지로 돌아가 놓음")
+                      && why.Contains("여기에 놓으려면 place로 자리를 정함") && outWhy.Contains("여기에 놓으려면 place로 자리를 정함"),
             "BASEPLANV3 outside hold (검수 중요 2, A안): an outside-deferred workbench takes the crafts made by placing it out of the member's crafts outside the main base (not another member's, not other stations'); in the base they are back, and after the deferral ends or its 20 min; the why says it is placed when the member is back in the main base");
     }
 
@@ -602,8 +606,8 @@ namespace BasePlanDeferSceneNS
         string judge = BasePlanSources.Judge;
         Program.Check(AIBasePlanFlow.BasePlanBridgeSec == 240 && AIBasePlanFlow.BasePlanRequestSec == 260 && bp.LostMs == 280_000 && ba.LostMs == JudgeFlow.LostMs && JudgeFlow.LostMs == 180_000
                       && AIBasePlanFlow.FarmPlan.LostMs == 180_000 && judge.Contains("_req.timeout = d.Send.Kind == AIBasePlanFlow.BasePlan.Name ? (int)AIBasePlanFlow.BasePlanRequestSec : 160;")
-                      && bp.RetryMs.SequenceEqual(new[] { 60_000L }) && bp.RetryForever && bp.HourSends == 4 && AIBasePlanFlow.DownRetryMs == 60_000,
-            "BASEPLANV3 times (2.1): base_plan 240 < 260 < 280 s (the runner's lost by its kind), the others 150 < 160 < 180 s; base_plan retried every minute, 4 sends an hour");
+                      && bp.RetryMs.SequenceEqual(new[] { 60_000L, 60_000L, 120_000L, 300_000L }) && bp.RetryForever && bp.HourSends == 50 && AIBasePlanFlow.HourJudges == 50 && JudgeFlow.HourCalls == 50 && AIBasePlanFlow.DownRetryMs == 60_000,
+            "BASEPLANV3 times (2.1): base_plan 240 < 260 < 280 s (the runner's lost by its kind), the others 150 < 160 < 180 s; base_plan retried 1 → 1 → 2 → 5 min, 50 sends an hour");
         var w = new BasePlanFlowTests.W("llm"); w.B.Look(null, w.Look, w.Now);
         var s = BasePlanFlowTests.ReadSend(w);
         w.Pass(200_000); w.Tick(); bool alive = w.F.InFlight == s;

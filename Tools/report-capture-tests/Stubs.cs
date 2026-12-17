@@ -314,6 +314,8 @@ public static class AIFood
         new List<(ObjectID, int, int, int, string)>(BagFoodList);
 }
 
+public static class AIMiningData { public const int Bare = 20; }
+
 public static class AICraft
 {
     public sealed class Station
@@ -323,7 +325,8 @@ public static class AICraft
     }
     public sealed class Mat { public ObjectID id; public int need, have; }
     public static List<Mat> Materials(World server, Entity player, ObjectID id, int n, Dictionary<ObjectID, int> invAll) => new List<Mat>();
-    public static bool KnownRecipe(World server, Entity player, ObjectID id, out string at, bool recordWhy = true) { at = ""; return false; }
+    public static bool KnownRecipe(World server, Entity player, ObjectID id, out string at, bool recordWhy = true, ChainInput input = null) { at = ""; return false; }
+    internal static ChainInput ChainInputFor(World server, Entity player, AIObservation withTiles = null, Dictionary<ObjectID, int> inv = null) => new ChainInput();
 }
 
 public static class AIBody
@@ -331,6 +334,7 @@ public static class AIBody
     public static int2 TileOf(float3 p) => new int2((int)math.round(p.x), (int)math.round(p.z));
     public static float3 Pos(World server, Entity player) => default;
     public static Dictionary<ObjectID, int> MainCounts(World server, Entity player) => new Dictionary<ObjectID, int>();
+    public static Dictionary<ObjectID, int> InventoryCounts(World server, Entity player) => new Dictionary<ObjectID, int>();
 }
 
 public sealed class AIObservation
@@ -457,11 +461,13 @@ public sealed class SeenPlayer
 #pragma warning disable 0649
 internal sealed class ReportFacts
 {
+    public int OwnedMiningToolLevel;
     public List<(int id, int x, int y)> NoPathLive;
     public PeerBaseLivePayload PeerBaseLive;
     public ReportFailRefSnapshot FailRefs;
     public long Unix;
     public AIObservation O = new AIObservation();
+    public AIObservation OTiles;
     public bool HostInWorld = true;
     public float3 Host;
     public string HostName = "";
@@ -488,6 +494,7 @@ internal sealed class ReportFacts
     public Dictionary<string, SmeltUsablePair> SmeltUsable;
     public List<AICook.PotMem> KnownPots;
     public List<AIMemory.Station> MemoryStations;
+    public List<AIMemory.Station> PlanStations;
     public List<(string id, bool main, int x, int y, long unix, string by)> WorldBases;
     public string BaseText;
     public int2 BaseTile;
@@ -550,7 +557,7 @@ public static class AIBrain
 public static class AIExpedition
 {
     public static ExpeditionObsFact UpperObsResult = ExpeditionObsFact.Empty;
-    internal static ExpeditionObsFact PeekUpperObs(HashSet<string> planItems, List<ExpeditionLimitFact> limits) => UpperObsResult ?? ExpeditionObsFact.Empty;
+    internal static ExpeditionObsFact PeekUpperObs(HashSet<string> planItems, List<ExpeditionLimitFact> limits, int ownedMiningToolLevel) => UpperObsResult ?? ExpeditionObsFact.Empty;
 }
 public static class AILife
 {

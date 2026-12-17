@@ -140,7 +140,7 @@ public static class NoProgressFixTests
             string t = Src(f); int at = 0;
             while ((at = t.IndexOf("AIApproach.WalkCandidate(", at, StringComparison.Ordinal)) >= 0) { sites++; at++; }
         }
-        Program.Check(sites == 13, $"C wiring: the walk-to-a-stand choices include the salvage station and base boundary via AIApproach.WalkCandidate (found {sites})");
+        Program.Check(sites == 15, $"C wiring: the walk-to-a-stand choices include the salvage station and base boundary via AIApproach.WalkCandidate (found {sites})");
         Program.Check(aibase.Contains("objects.Contains(t) && !AIEdge.IsWalkDoorTile(t)"), "C wiring: a tile an object stands on is not chosen as the base stand");
         Program.Check(brain.Contains("InstantDoneNote(s, now);") && loop.Contains("candidates = InstantDoneHold(server, player, candidates);") && tunnel.Contains("if (_steps == 0) { ArrivedAtStart = true;"), "C wiring: a walk ended in its Start is noted and held in the next builds");
     }

@@ -700,9 +700,10 @@ public static class CombatCommitTests
             Program.Check(!AICombatCommit.KeepsHeld(true, true, 4f, 8f, 1f, true, CP) && AICombatCommit.KeepsHeld(true, true, 4f, 8f, 1f, false, CP),
                 "CMT 13 (확인 2): the held brute aimed at the host or a mate — no hold between its charges (the script takes only an enemy after me)");
             string cw = Src("AIChargeWatch.cs");
-            Program.Check(cw.Contains("b.curTarget = c.targetEntity; b.curTargetPlayer = c.targetEntity != Entity.Null && em.Exists(c.targetEntity) && em.HasComponent<PlayerGhost>(c.targetEntity);")
+            Program.Check(cw.Contains("var curTgt = AIJumpRead.Resolve(em, c.targetEntity);")
+                && cw.Contains("b.curTarget = curTgt; b.curTargetPlayer = curTgt != Entity.Null && em.Exists(curTgt) && em.HasComponent<PlayerGhost>(curTgt);")
                 && cw.Contains("v.targetsOther = b.curTargetPlayer && b.curTarget != player;") && Src("AIBrain.CombatScript.cs").Contains("var cv0 = CombatScriptSkill.CommitView(f, player, out _);"),
-                "CMT 13 wiring (확인 2): the watch reads its target every frame; another player is targetsOther; the light keep asks it");
+                "CMT 13 wiring (확인 2): the watch resolves its target every frame; another player is targetsOther; the light keep asks it");
 
             // 확인 3: an open spot (Room) is one the side pick can step from — the same walkable distance (free run − 0.45)
             int checkedSpots = 0, cellsOnly = 0; bool same = true; string bad = "";

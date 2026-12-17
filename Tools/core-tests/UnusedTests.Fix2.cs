@@ -43,13 +43,15 @@ public static partial class UnusedTests
             && !AIUnusedMove.Repick(mv) && AIUnusedMove.Repick(share) && AIUnusedMove.StepCheck(share, sh, false) == AIUnusedMove.StepWhy.Go
             && AIUnusedMove.StepWord(AIUnusedMove.StepWhy.UnusedFull) == "[안 씀] 상자에 자리 없음",
             "FIX2 중-2: an 안씀 step whose [안 씀] filled meanwhile → not put ('[안 씀] 상자에 자리 없음'), never re-picked into a gear chest; a 나눔 step may be re-picked");
-        // ---- 하-2 Q5 only when the place is skipped otherwise: another role full (the base allows) → its own role, not [안 씀]
+        // ---- 하-2 Q5 only when PlaceBase skips (!d.Allow): a base that already allows keeps normal role (-1), while a blocked base (non-empty <70% spare) with waiting pieces allows [안 씀]
         var (r2, t2) = Base(); r2.RemoveAll(c => c.Empty); foreach (var c in r2) c.Free = 0;
-        var want = new List<ChestWant> { new ChestWant { Item = "TinOre", Group = 1, N = 10, Stack = 9999 } };
-        var dOre = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, Count = 1, Chests = r2, Roles = t2, TableLive = true, BaseId = "main", UnusedWaiting = 2, Want = want });
-        var dNo = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, Count = 1, Chests = r2, Roles = t2, TableLive = true, BaseId = "main", UnusedWaiting = 2 });
-        Check(dOre.Allow && dOre.Group == 1 && dOre.Why.Contains("[광물]") && !dOre.Why.Contains("[안 씀]") && dNo.Allow && dNo.Group == AIUnusedMove.PlacedMark,
-            $"FIX2 하-2 HEAD: [광물] full and TinOre to put → the place keeps its [광물] role though 안씀 pieces wait ({dOre.Why}); skipped otherwise ('넣을 것 없음') → [안 씀]");
+        var dBaseAllows = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, Count = 1, Chests = r2, Roles = t2, TableLive = true, BaseId = "main", UnusedWaiting = 2 });
+        var r2Blocked = new List<SortChest>(r2); var sp = ChestSortTests.C(K(8, 7), 8, 7, ("Wood", 1)); sp.Free = 17; r2Blocked.Add(sp);
+        var dUnusedFallback = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, Count = 1, Chests = r2Blocked, Roles = t2, TableLive = true, BaseId = "main", UnusedWaiting = 2 });
+        var dBlockedNoWait = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, Count = 1, Chests = r2Blocked, Roles = t2, TableLive = true, BaseId = "main", UnusedWaiting = 0 });
+        Check(dBaseAllows.Allow && dBaseAllows.Group == -1 && !dBaseAllows.Why.Contains("[안 씀]")
+              && dUnusedFallback.Allow && dUnusedFallback.Group == AIUnusedMove.PlacedMark && !dBlockedNoWait.Allow,
+            $"FIX2 하-2 HEAD: allowed general chest keeps normal role (not hijacked by [안 씀]: '{dBaseAllows.Why}'); blocked by non-empty <70% spare with waiting pieces → [안 씀]");
         // ---- 하-1 a bag / chest not read: the marks are left (looked at again next time)
         j = new GearJudged(); j.Answer(Bag("CopperMiningPick", 7, 12), Judge.Unused, 60, "Grok", t0);
         var cm = P("CopperPickaxe", "MiningPick", 40, GearAt.Chest, "", 2, 12, 100, K(-5, -1), -5, -1); j.Answer(cm, Judge.Unused, 40, "Grok", t0);

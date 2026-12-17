@@ -109,9 +109,9 @@ internal static class Stage9aC1Tests
         var wornPick = new GearItem(0, "CopperMiningPick", 0, GearRole.Pick, 24, 90, true);
         string wornMissing = AIGearWear.AlertText(wornPick, false, new List<GearItem>(), missingFromBag: true);
 
-        Check(brokenMissingNoSpare == "곡괭이 CopperMiningPick[슬롯 0, 손] 0% 부서짐 — 효과 없음(내구도 0/최대 90) — 수리: 폐품 조각 1(가방 2·상자 몫 0) (지금 가방에 없음); 가방에 쓸 만한 같은 종류 없음"
-              && brokenMissingWithSpare == "곡괭이 CopperMiningPick[슬롯 0, 손] 0% 부서짐 — 효과 없음(내구도 0/최대 90) — 수리: 폐품 조각 1(가방 2·상자 몫 0) (지금 가방에 없음); 가방에 쓸 수 있는 같은 종류 1개 더(IronMiningPick[슬롯 5] 80%)"
-              && wornMissing == "곡괭이 CopperMiningPick[슬롯 0, 손] 26% 닳음 — 곧 부서짐(내구도 24/90) (지금 가방에 없음); 가방에 쓸 만한 같은 종류 없음"
+        Check(brokenMissingNoSpare == "캐는 도구 CopperMiningPick[슬롯 0, 손] 0% 부서짐 — 효과 없음(내구도 0/최대 90) — 수리: 폐품 조각 1(가방 2·상자 몫 0) (지금 가방에 없음); 가방에 쓸 만한 같은 종류 없음"
+              && brokenMissingWithSpare == "캐는 도구 CopperMiningPick[슬롯 0, 손] 0% 부서짐 — 효과 없음(내구도 0/최대 90) — 수리: 폐품 조각 1(가방 2·상자 몫 0) (지금 가방에 없음); 가방에 쓸 수 있는 같은 종류 1개 더(IronMiningPick[슬롯 5] 80%)"
+              && wornMissing == "캐는 도구 CopperMiningPick[슬롯 0, 손] 26% 닳음 — 곧 부서짐(내구도 24/90) (지금 가방에 없음); 가방에 쓸 만한 같은 종류 없음"
               && brokenPresent3Arg == brokenPresent4Arg,
             "S9A-C1 C21 AlertText places (지금 가방에 없음) after repair facts and before spare separator");
 
@@ -285,8 +285,8 @@ internal static class Stage9aC1Tests
             new GearItemFact { Slot = 4, ItemId = "CopperMiningPick", Variation = 0, Role = GearRole.Pick, Amount = 15, Max = 90, Held = false },
         };
 
-        const string expectedMissingV5 = "곡괭이 CopperMiningPick[슬롯 0, 손] 11% 닳음 — 곧 부서짐(내구도 10/90) (지금 가방에 없음); 가방에 쓸 수 있는 같은 종류 1개 더(CopperMiningPick[슬롯 4] 16%)";
-        const string expectedFallbackSlot4 = "곡괭이 CopperMiningPick[슬롯 4] 16% 닳음 — 곧 부서짐(내구도 15/90); 가방에 쓸 만한 같은 종류 없음";
+        const string expectedMissingV5 = "캐는 도구 CopperMiningPick[슬롯 0, 손] 11% 닳음 — 곧 부서짐(내구도 10/90) (지금 가방에 없음); 가방에 쓸 수 있는 같은 종류 1개 더(CopperMiningPick[슬롯 4] 16%)";
+        const string expectedFallbackSlot4 = "캐는 도구 CopperMiningPick[슬롯 4] 16% 닳음 — 곧 부서짐(내구도 15/90); 가방에 쓸 만한 같은 종류 없음";
 
         // 1) Confirmed StoredToChest / Dropped / MovedToStation blocks fallback to another slot's worn duplicate.
         foreach (var kind in new[] { GearSlotChangeKind.StoredToChest, GearSlotChangeKind.Dropped, GearSlotChangeKind.MovedToStation })
@@ -318,7 +318,7 @@ internal static class Stage9aC1Tests
             new GearItemFact { Slot = 7, ItemId = "CopperMiningPick", Variation = 0, Role = GearRole.Pick, Amount = 9, Max = 90, Held = false },
         };
         string movedRendered = AIReportGear.GearAlertField(MakeAlertReport(new List<GearAlertEvent> { evSlot0Worn.Clone() }, invSlot3And7, moveRing.Snapshot()));
-        Check(movedRendered == "곡괭이 CopperMiningPick[슬롯 3] 22% 닳음 — 곧 부서짐(내구도 20/90); 가방에 쓸 수 있는 같은 종류 1개 더(CopperMiningPick[슬롯 7] 10%)",
+        Check(movedRendered == "캐는 도구 CopperMiningPick[슬롯 3] 22% 닳음 — 곧 부서짐(내구도 20/90); 가방에 쓸 수 있는 같은 종류 1개 더(CopperMiningPick[슬롯 7] 10%)",
             "S9A-C1 MovedInBag without bag departure keeps baseline slot 3 fallback: " + movedRendered);
 
         // 3b) Repair/replacement identity break: 10/90 detected -> repaired & stored 90/90 -> another 8/90 taken & dropped.

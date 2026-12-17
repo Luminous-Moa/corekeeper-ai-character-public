@@ -183,7 +183,7 @@ public static class FillCrossTests
         int wallsAdd = planner.IndexOf("to.walls.Add((t, f.Object, hits));", StringComparison.Ordinal);
         Program.Check(planner.Contains("else if (FillCaps != null)") && planner.Contains("if (AIFillCross.Fillable(FillCaps, f.Fill, t.x, t.y)) { f.Break = PathBreak.Fill;")
             && planner.Contains("if (f.Break == PathBreak.Fill) return f.Cost;") && fillNext > 0 && fillBranch > fillNext && wallsAdd > fillBranch
-            && planner.Contains("&& Fill == other.Fill &&") && planner.Contains("(int damage, bool walkOnly, bool noExplosive, bool noFill)")
+            && planner.Contains("&& Fill == other.Fill &&") && planner.Contains("(int damage, bool walkOnly, bool noExplosive, bool noFill, bool allowEdge)")
             && planner.Contains("if (noFill) useShared = false;") && planner.Contains("if (noFill && f.Break == PathBreak.Fill) { visited.Add(t); return -1; }")
             && planner.Contains("if (noFill && f.Break == PathBreak.Fill) return -1;") && planner.Contains("(f.Break == PathBreak.None || f.Break == PathBreak.Fill)) { NoteFillWhy(x, y, f.Fill); if (f.WaterOverGround) (frontOverGround ?? (frontOverGround = new HashSet<(int x, int y)>())).Add((x, y)); return AIWindowLeg.Block.Water; }"),
             "FC12. X2 wiring: a fill tile only with the batch's caps, CostOf prices it, FillNext puts it in fills (never walls), Equals has its kind, noFill its own group and search");
@@ -250,12 +250,12 @@ public static class FillCrossTests
     static void X5()
     {
         string rep = S("AIPlanReport.cs"), bt = S("AIPlanner.BagTidy.cs"), coreTidy = S("Core/AIBagTidy.cs"), dec = S("AIDecisions.cs"), brief = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")), sel = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief-select.md"));
-        Program.Check(brief.Contains("블록은 건너기용으로 200개까지 들고 다님") && brief.Contains("넘는 것만 코드가 넣으며, stash로 넣으라 하면 따른다")
+        Program.Check(brief.Contains("블록은 건너기용으로 200개까지 들고 다님(초과분 자동 보관, stash 지정 우선)")
             && !coreTidy.Contains("HowFor(") && !coreTidy.Contains("HintJson(") && !coreTidy.Contains("StashHint"),
             "FC15. 200-block fill-keep rule lives in brief.md; report code drops tidy_ask.how and stash_hint prose");
         string rg = S("Core/AIReportGear.cs");
-        Program.Check(!rep.Contains("move_hint\\\":") && brief.Contains("기지 밖 물·구덩이는 가방의 블록(다리가 있으면 다리)으로 메우며 건넌다.") && brief.Contains("블록은 건너기용으로 200개까지 들고 다님")
-            && sel.Contains("기지 밖 물·구덩이는 가방의 블록으로 메우며 건넘")
+        Program.Check(!rep.Contains("move_hint\\\":") && brief.Contains("기지 밖 물은 다리 우선/블록, 구덩이는 블록 메우기") && brief.Contains("블록은 건너기용으로 200개까지 들고 다님")
+            && sel.Contains("기지 밖 물·구덩이 블록 메우기")
             && bt.Contains("Fallback = BagTidyFallbackKind.PutAndKept, PutRows = BagTidyDraft.CopyRows(put), KeptRows = TakeKept()")
             && rg.Contains("AIBagTidy.PutTopJson(draft.PutRows, E) + keptJson") && rg.Contains("AIBagTidy.PutPart(draft.PutRows, E)")
             && !dec.Contains("blockkeep."),

@@ -97,6 +97,9 @@ public static partial class AIBasePlanRules
     public static readonly string[] RowKinds = { "make", "smelt", "cook", "station", "chest" };
     public const int MaxRowTiles = 64;                        // a row longer than the window: not one row (dropped)
     static int Rank(string kind) => kind == "path" ? 0 : kind == "farm" ? 1 : kind == "craft" ? 2 : 3;
+    // the facility demand's order by the item's kind in the game data: chest 0, button station 1 (none of the others),
+    // automatic process station 2, cooking pot 3, repair station 4
+    public static int DemandRank(bool chest, bool repair, bool pot, bool process) => chest ? 0 : repair ? 4 : pot ? 3 : process ? 2 : 1;
     static readonly int[] Dx = { 1, -1, 0, 0 }, Dy = { 0, 0, 1, -1 };
 
     static void Warn(BasePlanVerdict v, string w) { if (!v.Warnings.Contains(w)) v.Warnings.Add(w); }

@@ -155,7 +155,7 @@ public static partial class AIBase
             stock.ChestAreaLinesAll = rest.Count == stock.Chests.Count ? stock.ChestAreaLines : BuildAreaLines(stock.Chests);
         }
 
-        // stations: 4-source union (f.Stations, AICook.KnownPots, AIMemory.AllStations craft/facility, f.Near)
+        // stations: 4-source union (f.Stations, AICook.KnownPots, the remembered and base board craft/facility stations, f.Near)
         var stationByKey = new Dictionary<string, StockStationRow>(StringComparer.Ordinal);
         void AddStation(string key, string kind, string id, int x, int y, bool inView)
         {
@@ -182,9 +182,9 @@ public static partial class AIBase
                 AddStation(AIPlaces.ObjectId("pot", p.id.ToString(), p.tile.x, p.tile.y), "pot", p.id.ToString(), p.tile.x, p.tile.y, false);
             }
         }
-        if (f.MemoryStations != null)
+        if ((f.PlanStations ?? f.MemoryStations) != null)
         {
-            foreach (var st in f.MemoryStations)
+            foreach (var st in f.PlanStations ?? f.MemoryStations)
             {
                 if (potTiles.Contains(st.tile)) continue;
                 if (!AIPlaceGoal.IsCraftStation(server, st.id) && !AIMaintenanceRules.IsFacility(st.id.ToString())) continue;

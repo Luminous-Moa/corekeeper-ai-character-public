@@ -17,7 +17,7 @@ internal static class AIReportObsGather
         for (int i = 0; i < planAndExtra.Count; i++) roots.Add(planAndExtra[i]);
         var planItems = AIReportRelevance.PlanItems(roots);
 
-        var expedition = AIExpedition.PeekUpperObs(planItems, f != null ? f.PreparedExpeditionLimits : null);
+        var expedition = AIExpedition.PeekUpperObs(planItems, f?.PreparedExpeditionLimits, f != null ? f.OwnedMiningToolLevel : 0);
         var life = AILife.PeekUpperObs();
         var goal = AIGoals.PeekObs();
         var execution = AIBrain.PeekExecutionObs(AIBrain.DigExploreSummary(server, player));

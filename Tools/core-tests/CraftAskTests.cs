@@ -110,6 +110,7 @@ public static class CraftAskTests
             var w = new K1LaterWorld
             {
                 Bag = new Dictionary<string, int> { { "CopperBar", 7 }, { "Wood", 3 }, { "CopperMiningPick", 1 }, { "Torch", 2 } }, Output = "CopperBar", Station = "station:Furnace@0,0", MeX = 0, MeY = 0,
+                Mines = id => id.EndsWith("MiningPick", StringComparison.Ordinal),
                 Recipe = (item, n) => item == "CopperHelm" ? new K1Recipe { Station = "CopperAnvil", Mats = { ("CopperBar", 5 * n) }, X = 3, Y = 4 }
                     : item == "WoodSword" ? new K1Recipe { Station = "손", Mats = { ("Wood", 2 * n) } } : null,
             };

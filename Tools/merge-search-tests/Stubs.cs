@@ -259,6 +259,7 @@ public static class AIEdge
     public static int PlanMutationVer => Sim.EdgeVersion;
     public static int2 StandTile(World server, float3 pos) => new int2((int)math.round(pos.x), (int)math.round(pos.z));
     public static bool OpensEdge(int2 t) { Sim.EdgeAsks.Add(t); return Sim.Cell(t, out var c) && c.Edge; }
+    public static bool IsProtectedRoot(int2 t) { Sim.EdgeAsks.Add(t); return Sim.Cell(t, out var c) && c.Edge; }
     public static bool IsWalkDoorTile(int2 t) => Sim.Cell(t, out var c) && c.Kind == K.Door;
     public static bool PassDoorTile(int2 t) => IsWalkDoorTile(t) || Sim.HostDoors.Contains(t);
     public static DoorView DoorAt(World server, int2 tile, float3 me) => Sim.Cell(tile, out var c) && c.DoorThere ? new DoorView() : null;
@@ -289,13 +290,20 @@ public static class AIBody
 {
     public static float3 Pos(World server, Entity player) => Sim.Pos;
     public static bool CanHold(World server, Entity player, bool mining, out string tool, out string why, bool wall = true) { tool = "곡괭이"; why = ""; return true; }
+    // the tool HandSlot would take (ToolShortCheck sets one; null: an unnamed tool priced as bare hands with the lasting bonus Sim.Effect)
+    public static (string Tool, ObjectID Id, int Variation, bool Held, bool Broken, int Lasting)? PlanTool;
+    public static bool PlannedMiningTool(World server, Entity player, bool wall, out string tool, out ObjectID id, out int variation, out bool held, out bool broken, out int lasting)
+    {
+        if (PlanTool is { } t) { tool = t.Tool; id = t.Id; variation = t.Variation; held = t.Held; broken = t.Broken; lasting = t.Lasting; return true; }
+        tool = "곡괭이"; id = ObjectID.None; variation = 0; held = false; broken = false; lasting = Sim.Effect; return true;
+    }
     public static bool CanHitObject(World server, Entity player, out string what, out string why) { what = "곡괭이"; why = ""; return true; }
     public static ObjectID FindWeapon(World server, Entity player, out bool broken) { broken = false; return ObjectID.None; }
     public static bool IsBeamWeapon(ObjectID w) => false;
     public static int WeaponSlotForAttack(World server, Entity player) => -1;
 }
 public static class AIVitals { public static bool WeaponData(World server, ObjectID w, out int damage, out float cooldown) { damage = 0; cooldown = 0; return false; } }
-public static class AIHandCapabilities { public static bool IsMiningWeaponId(string id) => false; }
+public static class AIMiningData { public const int Bare = 20; }
 public static class AIInventory { public static Entity Prefab(World server, ContainedObjectsBuffer b) => Entity.Null; }
 public static class AIGameData { public static Entity LevelEntity(EntityManager em, Entity prefab, int variation, out int level) { level = 0; return Entity.Null; } }
 public static class AIPlaceGoal { public static void LogChangedBy(string key, string result, string line) { Sim.PlaceLog.Add(key + " => " + result); } }

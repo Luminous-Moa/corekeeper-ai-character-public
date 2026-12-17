@@ -66,6 +66,34 @@ public static class ReportObs7aTests
         Check(!plantByName && plantByYield && copperDenied && copperPlanOverridesValuableFalse,
             "RO2. yield priority promotion lifts HeartBerryPlant via HeartBerry while explicit valuable=false is respected outside planItems");
 
+        var previousInfo = AIReportRelevance.Info;
+        try
+        {
+            AIReportRelevance.Info = id => id switch
+            {
+                "CopperOre" => new AIReportRelevance.ItemFacts { IsOre = true, OreToolLevel = 2 },
+                "TinOre" => new AIReportRelevance.ItemFacts { IsOre = true, OreToolLevel = 4 },
+                "IronOre" => new AIReportRelevance.ItemFacts { IsOre = true, Rarity = 1, OreToolLevel = 6 },
+                "GoldOre" => new AIReportRelevance.ItemFacts { IsOre = true, Rarity = 2, OreToolLevel = 6 },
+                "Crystal" => new AIReportRelevance.ItemFacts { IsOre = true },
+                "FakeOre" => new AIReportRelevance.ItemFacts(),
+                _ => null
+            };
+            foreach (int level in new[] { 0, 1, 2, 3, 4, 5, 6, 7, 9 })
+                Check(AIReportRelevance.ValuableKind("CopperOre", level) == (level <= 2 ? "광석" : null)
+                    && AIReportRelevance.ValuableKind("TinOre", level) == (level <= 4 ? "광석" : null)
+                    && AIReportRelevance.ValuableKind("IronOre", level) == (level <= 6 ? "광석" : null)
+                    && AIReportRelevance.ValuableKind("GoldOre", level) == "광석",
+                    "RO2 ore tiers at current tool level " + level);
+            Check(AIReportRelevance.ValuableKind("Crystal", 9) == "광석"
+                && AIReportRelevance.ValuableKind("FakeOre") == null && AIReportRelevance.ValuableKind("UnknownOre") == null
+                && AIReportRelevance.Why("TinOre", planItems, valuable, 9) == "상위 지정 값진 종류"
+                && AIReportRelevance.Why("CopperOre", planWithCopper, valuable, 9) == "계획 품목"
+                && AIReportRelevance.Why("CopperOre", planItems, valuable, 1) == null,
+                "RO2 tile classification, missing tier and plan/override precedence");
+        }
+        finally { AIReportRelevance.Info = previousInfo; }
+
         // Labels, 3-tier sort (priority -> non-wall -> terrain wall), exact float dist, tie-breaker X->Y, slim vs full, limits (order=-1), limit_error, no resume
         var entries = new List<ExpeditionNearEntry>
         {
@@ -355,7 +383,7 @@ public static class ReportObs7aTests
         var singlePlain = CraftPrepEntry.CraftShortage("CopperPick", "목표 품목", true, "", 0f, 0f, 0f, true, AIStockScope.NearKind.Hand, new[] { new CraftPrepShortageItem("CopperBar", 2) }, "", isPlainCurrentCraftShortage: true);
         var multiPlain = CraftPrepEntry.CraftShortage("CopperPick", "목표 품목", true, "", 0f, 0f, 0f, true, AIStockScope.NearKind.Hand, new[] { new CraftPrepShortageItem("CopperBar", 2), new CraftPrepShortageItem("Wood", 4) }, "", isPlainCurrentCraftShortage: true);
         var nonPlainExactWhy = CraftPrepEntry.CraftShortage("CopperPick", "목표 품목", false, "CopperWorkbench", 1f, 2f, 3.0f, false, AIStockScope.NearKind.Craft, new[] { new CraftPrepShortageItem("CopperBar", 2) }, "station:CopperWorkbench@1,2 못 닿음", isPlainCurrentCraftShortage: false);
-        var noStation = CraftPrepEntry.NoStationInView("CopperWorkbench", null);
+        var noStation = CraftPrepEntry.NoMakePlace("CopperWorkbench", "목표 품목", "CopperWorkbench은(는) TinWorkbench에서 만듦(재료 정보 없음)");
         string singleText = AIReportObs.RenderCraftPrepEntry(singlePlain);
         string nonPlainText = AIReportObs.RenderCraftPrepEntry(nonPlainExactWhy);
         string noStationText = AIReportObs.RenderCraftPrepEntry(noStation);
@@ -527,12 +555,10 @@ public static class ReportObs7aTests
         string pinnedWhy = AIReportObs.RenderCraftPrepEntry(CraftPrepEntry.PinnedWhereUnavailable("CopperPick", "목표 품목", "station:CopperWorkbench@4,5", "경로 차단"));
         string remWalk = AIReportObs.RenderCraftPrepEntry(CraftPrepEntry.RememberedStationWalkable("CopperPick", "목표 품목", "CopperWorkbench", 4, 5, 12.4f, 940, 1000, 14, false, mats));
         string remNoWay = AIReportObs.RenderCraftPrepEntry(CraftPrepEntry.RememberedStationNoWay("CopperPick", "목표 품목", "CopperWorkbench", 4, 5, 12.4f, 940, 1000, "벽 막힘", mats));
-        string placeBlocked = AIReportObs.RenderCraftPrepEntry(CraftPrepEntry.StationPlaceBlockedNote("CopperPick", "목표 품목", "놓을 빈 칸 없음"));
-        string upperBlocked = AIReportObs.RenderCraftPrepEntry(CraftPrepEntry.UpperStationPlaceBlocked("CopperPick", "목표 품목", "CopperWorkbench"));
-        string noStation = AIReportObs.RenderCraftPrepEntry(CraftPrepEntry.NoStationInView("CopperPick", mats));
+        string needsSpot = AIReportObs.RenderCraftPrepEntry(CraftPrepEntry.StationNeedsSpot("CopperPick", "목표 품목", "CopperWorkbench"));
+        string noPlace = AIReportObs.RenderCraftPrepEntry(CraftPrepEntry.NoMakePlace("CopperPick", "목표 품목", "CopperPick은(는) CopperWorkbench에서 만듦(재료 CopperBar 1/4 모자람 3) — CopperWorkbench을(를) 만드는 곳을 모름(본 제작대 레시피에 없음)"));
         string inBagOk = AIReportObs.RenderCraftPrepEntry(CraftPrepEntry.StationInBag("CopperPick", "목표 품목", "WoodenWorkBench", null, mats));
         string inBagNo = AIReportObs.RenderCraftPrepEntry(CraftPrepEntry.StationInBag("CopperPick", "목표 품목", "WoodenWorkBench", "자리 없음", mats));
-        string needCraft = AIReportObs.RenderCraftPrepEntry(CraftPrepEntry.StationNeedCraft("CopperPick", "목표 품목", "WoodenWorkBench", mats));
         string shortActual = AIReportObs.RenderCraftPrepEntry(CraftPrepEntry.CraftShortage("CopperPick", "목표 품목", false, "CopperWorkbench", 4f, 5f, 3.2f, true, AIStockScope.NearKind.Craft, new[] { new CraftPrepShortageItem("CopperBar", 2), new CraftPrepShortageItem("Wood", 4) }, "", true));
         string shortEst = AIReportObs.RenderCraftPrepEntry(CraftPrepEntry.CraftShortage("CopperPick", "목표 품목", true, "", 0f, 0f, 0f, false, AIStockScope.NearKind.Hand, new[] { new CraftPrepShortageItem("Wood", 3) }, "재료 확인 불가", false));
         string exactUnavail = AIReportObs.RenderCraftPrepEntry(CraftPrepEntry.CraftExactUnavailable("CopperPick", "목표 품목", false, "CopperWorkbench", 4f, 5f, 3.2f, ""));
@@ -545,16 +571,14 @@ public static class ReportObs7aTests
             && pinnedWhy == "CopperPick(목표 품목): 지정한 제작대 station:CopperWorkbench@4,5에서 만들 수 없음 — 경로 차단"
             && remWalk == "CopperPick(목표 품목): CopperWorkbench에서 만듦 — 지금 안 보이지만 기억한 CopperWorkbench (4,5) 12칸, 1분 전에 봄(지금은 화면 밖이라 지금 상태는 모름), 아는 길 14칸; 재료 먼저(Wood 3/8, CopperBar 1/4)"
             && remNoWay == "CopperPick(목표 품목): CopperWorkbench에서 만듦 — 기억한 CopperWorkbench (4,5) 12칸, 1분 전에 봄(지금은 화면 밖이라 지금 상태는 모름), 그러나 갈 길 없음(벽 막힘); 재료 Wood 3/8, CopperBar 1/4"
-            && placeBlocked == "CopperPick(목표 품목): 놓을 빈 칸 없음"
-            && upperBlocked == "CopperPick(목표 품목): 가방에 CopperWorkbench 있으나 상위 제작대라 자동 놓기 안 함 — place로 놓아야 함"
-            && noStation == "CopperPick: 손 제작 목록에 없고 이것을 만드는 제작대가 보이지 않음(재료 Wood 3/8, CopperBar 1/4)"
+            && needsSpot == "CopperPick(목표 품목): 가방에 CopperWorkbench 있으나 기지 설계가 없어 놓지 않음 — place로 자리를 정해야 함"
+            && noPlace == "CopperPick(목표 품목): 만들 곳 없음 — CopperPick은(는) CopperWorkbench에서 만듦(재료 CopperBar 1/4 모자람 3) — CopperWorkbench을(를) 만드는 곳을 모름(본 제작대 레시피에 없음)"
             && inBagOk == "CopperPick(목표 품목): WoodenWorkBench에서 만듦 — 가방에 WoodenWorkBench 있음, 놓으면 됨(재료 Wood 3/8, CopperBar 1/4)"
             && inBagNo == "CopperPick(목표 품목): WoodenWorkBench에서 만듦 — 자리 없음(재료 Wood 3/8, CopperBar 1/4)"
-            && needCraft == "CopperPick(목표 품목): WoodenWorkBench에서 만듦 — 보이는 WoodenWorkBench 없음, 먼저 WoodenWorkBench를 만들어 놓아야 함(재료 Wood 3/8, CopperBar 1/4)"
             && shortActual == $"CopperPick(목표 품목): 제작대 CopperWorkbench (4,5) 3.2칸 실제 레시피 재료 CopperBar 2개 더, Wood 4개 더 필요(가방·{AIStockScope.NearCraftLabel})"
             && shortEst == "CopperPick(목표 품목): 손에서(제작대 없이) 준비 추정 재료 Wood 3개 더 필요(가방)(실제 레시피 비용은 실행 후보에서 다시 확인); 실제 제작 선택지를 만들지 못한 이유 — 재료 확인 불가"
             && exactUnavail == "CopperPick(목표 품목): 제작대 CopperWorkbench (4,5) 3.2칸의 실제 제작 선택지를 만들지 못함 — 실제 레시피/비용/출력 공간 조건 미확인 또는 부족; 실행 가능하다고 추측하지 않음",
-            "RO43g. 9b-A22 structured CraftPrepEntry removes Text field and renders all 12 kinds byte-identically in Core");
+            "RO43g. 9b-A22 structured CraftPrepEntry removes Text field and renders all 10 kinds byte-identically in Core");
 
         // 2) ExecutionObsFact renders GoalRef/ActiveGoalRef (immutable StepRefFact copies) and DigExploreFact in Core.
         var goalRef = StepRefFact.Of(new GoalRefFact(GoalKind.Gather, "CopperOre", true, "구리 광석", 10, -1, -1, -1, -1, null, false, "", "", "", false));

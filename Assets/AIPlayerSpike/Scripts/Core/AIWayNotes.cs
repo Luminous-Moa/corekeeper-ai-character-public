@@ -300,9 +300,9 @@ public static partial class WayNotes
             case WayReason.DeadEnd: case WayReason.Loop: return "그 통로 둘레가 바뀌면(파거나 새로 보면) 다시 고름";
             case WayReason.DeadEndByThing: return sub == "loop" ? $"{n} 뒤 다시 고름" : $"{n} 뒤 다시 고름(막은 생물·물체가 비킬 수 있음)";
             case WayReason.SideNone: case WayReason.DarkEnd: return n != "" ? $"{n} 뒤, 그 뒤로는 그쪽 끝 둘레가 새로 보이면 다시 고름" : "그쪽 끝 둘레가 새로 보이면 다시 고름";
-            case WayReason.PlanNone: return $"지도가 바뀌거나(파기·놓기·새로 봄) 더 센 곡괭이를 쥐면 다시 재 보고 길이 나오면 다시 고름{(n != "" ? $", 늦어도 {n} 뒤" : "")}";
-            case WayReason.TripStop: return $"막힌 둘레가 바뀌거나 더 센 곡괭이를 쥐거나 그 대상에 닿으면 다시 고름{(n != "" ? $", 늦어도 {n} 뒤" : "")}";
-            case WayReason.NoPath: case WayReason.BlindDigFail: return "그 둘레가 바뀌거나 더 센 곡괭이를 쥐면 다시 고름";
+            case WayReason.PlanNone: return $"지도가 바뀌거나(파기·놓기·새로 봄) 더 센 캐는 도구를 쥐면 다시 재 보고 길이 나오면 다시 고름{(n != "" ? $", 늦어도 {n} 뒤" : "")}";
+            case WayReason.TripStop: return $"막힌 둘레가 바뀌거나 더 센 캐는 도구를 쥐거나 그 대상에 닿으면 다시 고름{(n != "" ? $", 늦어도 {n} 뒤" : "")}";
+            case WayReason.NoPath: case WayReason.BlindDigFail: return "그 둘레가 바뀌거나 더 센 캐는 도구를 쥐면 다시 고름";
             case WayReason.Failed: case WayReason.ActFailed: return $"그 대상을 해내면 바로, 아니면 {n} 뒤 다시 고름";
             case WayReason.ZeroStep: return $"다른 칸에 서면, 아니면 {n} 뒤 다시 고름";
             case WayReason.GroundMismatch: return "그 칸의 땅이 바뀌면 다시 고름";

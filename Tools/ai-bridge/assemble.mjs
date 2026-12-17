@@ -4,7 +4,7 @@
 // rebuilds, so the order of the parts lives here only. Nothing here reads files, the memory or the clock beyond what select
 // reads from the values it is given; nothing here logs.
 //
-//   assemble({ selector, body, brief, blocks, index, searchNote, lasting }, select)
+//   assemble({ selector, body, brief, blocks, index, searchNote, lasting, resultChain, itemNames }, select)
 //     selector    select.mjs createSelector(...) or null (no selection)
 //     body        the body the turn is built from when the selection is off or failed ({report_id, goal_rev, report, …})
 //     brief       the whole brief (the slim one for a slim report) — kept when the selection is off or failed
@@ -61,7 +61,7 @@ function reportNoWayChestsOf(side, report, sel, facts) {
   return [...out];
 }
 
-export function assemble({ selector = null, body, brief, blocks = {}, index = '', searchNote = '', lasting = '', resultChain = '' }, select = {}) {
+export function assemble({ selector = null, body, brief, blocks = {}, index = '', searchNote = '', lasting = '', resultChain = '', itemNames = null }, select = {}) {
   let sel = null, selErr = '', error = null, turnBody = body, facts = '', lead = '', numberLast = false, out = brief;
   if (selector?.on()) {
     try {
@@ -76,6 +76,17 @@ export function assemble({ selector = null, body, brief, blocks = {}, index = ''
   const noWayChests = reportNoWayChestsOf(activeSide, turnBody?.report, sel, facts);
   const prefetched = BLOCK_ORDER.map((k) => blocks[k]).filter(Boolean).join('\n\n');
   const outFacts = [facts, resultChain].filter(Boolean).join('\n\n');
-  const turn = reportTurn(turnBody, { index, prefetched, searchNote, facts: outFacts, lead, numberLast, lasting });
+  // Only the copies sent to the model use display names. Observation reads the originals.
+  let displayTurnBody = turnBody;
+  const parts = { index, prefetched, searchNote, facts: outFacts, lead, numberLast, lasting };
+  if (itemNames?.enabled) {
+    const protectedNames = new Set([...itemNames.protectedNames(body.report), select.hostName, select.name].filter(Boolean));
+    out = itemNames.translateText(out, { protectedNames: [], protectQuotes: false });
+    displayTurnBody = { ...turnBody, report: itemNames.translateReport(turnBody.report, { protectedNames }) };
+    for (const key of ['index', 'prefetched', 'searchNote', 'facts', 'lead']) {
+      parts[key] = itemNames.translateText(parts[key], { protectedNames, protectQuotes: key !== 'lead' });
+    }
+  }
+  const turn = reportTurn(displayTurnBody, parts);
   return { brief: out, turn, prefetched, sel, selErr, error, turnBody, facts: outFacts, failRefs, noWayChests };
 }

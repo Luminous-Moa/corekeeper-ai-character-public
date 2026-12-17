@@ -553,7 +553,7 @@ public static partial class AIBrain
                 return "";
             case GoalKind.Place:
                 if ((k == "place" || k == "placetiles") && c.progress) return CraftRole.PlaceTile;
-                if (k == "dig" && c.progress) return CraftRole.StationWalk;   // the walk to the place (AIPlaceGoal)
+                if ((k == "dig" || k == "root") && c.progress) return CraftRole.StationWalk;   // the walk or root clear to the place (AIPlaceGoal)
                 return "";
             case GoalKind.Store: case GoalKind.Take:
                 if (AIInventoryMenu.IsGoalChestDirect(c) || _csLoaded.Contains(c.key ?? "") && c.inventory != null && AIInventory.Errand(c.inventory.mode)) return CraftRole.Chest;
@@ -690,6 +690,7 @@ public static partial class AIBrain
     // in view or remembered, whichever is nearer
     private static void CraftStationFacts(World server, Entity player, AIObservation o, Entity read, bool hand, string where, int2? memTile, ObjectID memId, CraftFacts f, string exhaustedTargetKey = null)
     {
+        f.BagStation = AICraft.HasBagStation(server, player, Goal.item);
         void AppendPrepNotes()
         {
             string extra = "";
@@ -724,7 +725,7 @@ public static partial class AIBrain
         float memDist = mem.HasValue ? math.distance(o.pos.xz, (float2)mem.Value.tile) : float.MaxValue;
         if (seen != null && seen.dist <= memDist) { f.StationKnown = true; f.StationId = seen.id.ToString(); f.StationNote = Seen(nearest); AppendPrepNotes(); return; }
         if (mem.HasValue) { var m = mem.Value; f.StationKnown = true; f.StationId = m.id.ToString(); f.StationNote = Kept(nearest, AIPlaces.ObjectId("station", m.id.ToString(), m.tile.x, m.tile.y), m.tile); AppendPrepNotes(); return; }
-        f.StationNote = $"막힌 때 {Goal.item}을(를) 만드는 제작대를 보지도 기억하지도 않았음";
+        f.StationNote = $"막힌 때 {Goal.item}을(를) 만드는 제작대를 보지도 기억하지도 않았음" + (S._craftBlockedStationKind == ObjectID.None ? $" — {AICraft.ChainFact(server, player, Goal.item)}" : "");
         AppendPrepNotes();
     }
 

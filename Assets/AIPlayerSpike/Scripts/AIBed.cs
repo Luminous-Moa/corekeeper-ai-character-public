@@ -1,7 +1,7 @@
 // AIBed — sleeping in a bed as a life choice (2026-11-08 선택지 공백 M2; session 코어키퍼-AI-캐릭터,
 // work/2026-11/2026-11-08-선택지누락점검/agreement.md). Graph: game:bed-sleep (Bed 4760, acceptance:B-world-tools122).
 //
-// Game rules (decompile C:\Dev\_ref\corekeeper-decomp):
+// Game rules (decompiled game code):
 // - ClaimBedSystem: a player standing within 0.4 tiles (lengthsq < 0.16) of a bed's sleeping point (bed position +
 //   OccupiableCD offset for the bed's DirectionCD, Sleep.GetOffsetAndFacingDirectionFromOccupiable) claims the bed when it
 //   is unclaimed (ClaimedByPlayerGuidCD.playerGuid = the player's PlayerGuidCD) and, with no enemy within 15 tiles

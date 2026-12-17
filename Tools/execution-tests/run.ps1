@@ -152,7 +152,7 @@ $apply += Get-SourceMembers 'AIBrain.Loop.Motion' @(
 $apply += Get-SourceMembers 'AIBrain.Loop.Build' @(
     'private sealed partial class State\b', 'private static string _blockNote\b',
     'internal static void SetBlockNote\(string', 'internal static void SetBlockNote\(IReadOnlyList',
-    'private static bool ToolShortRule\(', 'internal static bool BlocksWantToolRebuild\(', 'internal static bool _inCombat\b',
+    'internal static bool _inCombat\b',
     'internal static string Trim\(', 'private static void BuildFailed\(', 'private static void ResetBuildFailures\(', 'private static void BuildFinished\(',
     'private static long R2Sig\(')
 $apply += "}`npublic static partial class AIEdge {`n"
@@ -232,6 +232,9 @@ foreach ($decl in @(
 {
     $planner += Get-Member $plannerLines $decl 'planner member'
 }
+$planner += Get-SourceMembers 'AIPlanner.StationIntent' @(
+    'private enum SiAt\b', 'private static long SiNowMs\b', 'private static string SiSig\(',
+    'private static void StationIntentTaken\(World server, Entity player, float now, SiAt at, ref string note\)')
 $chestSortLines = Get-Content -LiteralPath (Join-Path $repoRoot 'Assets/AIPlayerSpike/Scripts/AIPlanner.ChestSort.cs') -Encoding utf8
 $planner += Get-Member $chestSortLines 'private static bool ChestFirstSkip\(' 'first step deferral'
 $bagTidyLines = (Get-Content -LiteralPath (Join-Path $repoRoot 'Assets/AIPlayerSpike/Scripts/AIPlanner.BagTidy.cs') -Raw -Encoding utf8) -split "`r?`n"
@@ -260,6 +263,8 @@ $planShortLines = (Get-Content -LiteralPath (Join-Path $repoRoot 'Assets/AIPlaye
 $planner += Get-Member $planShortLines 'internal static List<string> PeekPlanAndExtraItems\(' 'plan-short PeekPlanAndExtraItems'
 $nextLine = @($plannerLines | Where-Object { $_.Contains('if (S._planNext) { S._planNext = false; ') -and $_.Contains('StartNextStep(') })   # the line may time StartNextStep in a frame-profiler section
 if ($nextLine.Count -ne 1) { throw 'Actual next-step scheduler changed' }
+$resumeLine = @($plannerLines | Where-Object { $_.Contains('HeldResumeTick(server, player, now);') })   # a waiting keep on a held step starts it again just before the next-step line
+if ($resumeLine.Count -ne 1) { throw 'Actual held-resume tick changed' }
 $orphanAt = @(for ($i = 0; $i -lt $plannerLines.Count; $i++) { if ($plannerLines[$i].Contains('using (AIFrameProf.S("pl.orphan"))')) { $i } })
 if ($orphanAt.Count -ne 1) { throw 'Actual orphan branch in Tick changed' }
 $orphanBlock = Get-Member $plannerLines '    using \(AIFrameProf\.S\("pl\.orphan"\)\)' 'orphan branch in Tick'
@@ -273,7 +278,7 @@ for ($j = $heldAt[0]; $j -lt $plannerLines.Count; $j++) {
 }
 if ($heldEnd -lt 0) { throw 'Unbalanced held-report branch in Tick' }
 $heldBranch = ($plannerLines[$heldAt[0]..$heldEnd] -join "`n") -replace '\breturn;', 'return true;'
-$planner += "public static void TickNextStep(World server, Entity player, float now) {`n" + $nextLine[0] + "`n}`npublic static void TickOrphanBranchForTest(World server, Entity player) {`n" + $orphanBlock + "`n}`npublic static bool TickHeldBranchForTest(float? nowOverride = null) { float now = nowOverride ?? Time.realtimeSinceStartup;`n" + $heldBranch + "`nreturn false;`n}`n}"
+$planner += "public static void TickNextStep(World server, Entity player, float now) {`n" + $resumeLine[0] + "`n" + $nextLine[0] + "`n}`npublic static void TickOrphanBranchForTest(World server, Entity player) {`n" + $orphanBlock + "`n}`npublic static bool TickHeldBranchForTest(float? nowOverride = null) { float now = nowOverride ?? Time.realtimeSinceStartup;`n" + $heldBranch + "`nreturn false;`n}`n}"
 $plannerAll = $plannerLines
 $pendingAt = @(for ($i = 0; $i -lt $plannerAll.Count; $i++) { if ($plannerAll[$i].Contains('if (_pendingTrigger != null && now >= _retryAt)')) { $i } })
 if ($pendingAt.Count -ne 1) { throw 'Actual pending report scheduler changed' }
@@ -330,7 +335,7 @@ $taken = @(0..$headEnd) + $setAt + @($captureAt..$sourceAt) + @($startGoal..($bi
 $exits = @(for ($i = 0; $i -lt $bindLines.Count; $i++) { if ($taken -notcontains $i -and (($bindLines[$i] -replace '//.*$', '') -match '\breturn\b|(AppendRejected|NotePartialReject)\(|_pendingTrigger\s*=')) { $bindLines[$i].Trim() } })
 if ($exits.Count -ne 6 -or @($exits | Where-Object { $_ -notmatch '^return;' }).Count -ne 0) { throw "Actual accepted-plan side branches changed ($($exits.Count) return/refusal lines not taken, 6 known): $($exits -join ' | ')" }
 $bind = $bindLines[$taken] -join "`n"
-$planner = $planner.Substring(0, $planner.LastIndexOf('}')) + "public static void ApplyPlanForTest(World server, Entity player, float now, List<PlanStep> steps, List<HostOrder> followed, string src) { var a = new {why = `"fixture accepted reasoning`", decision = `"set`"}; if (S.LastDecision == null) S.LastDecision = new DecisionFacts { Decision = `"set`", Why = a.why, Report = _reqReport, At = now, Unix = UnixNow, AppliedSeq = AITimelineSeq.Next() };`n" + $bind + "`n}`n}"
+$planner = $planner.Substring(0, $planner.LastIndexOf('}')) + "public static void ApplyPlanForTest(World server, Entity player, float now, List<PlanStep> steps, List<HostOrder> followed, string src) { bool askedBefore = _askedAgain; _askedAgain = false; var a = new {why = `"fixture accepted reasoning`", decision = `"set`"}; if (S.LastDecision == null) S.LastDecision = new DecisionFacts { Decision = `"set`", Why = a.why, Report = _reqReport, At = now, Unix = UnixNow, AppliedSeq = AITimelineSeq.Next() };`n" + $bind + "`n}`n}"
 # The keep / ask answer branch from AIPlanner.cs: order application (OnOrder), HeldAnswer, bindSrc selection, and BindKeepFollow.
 $keepStart = $plannerSource.IndexOf('        if (a.decision == "keep" || a.decision == "ask")')
 $keepEnd = $plannerSource.IndexOf('        if (a.decision == "hold")', $keepStart)

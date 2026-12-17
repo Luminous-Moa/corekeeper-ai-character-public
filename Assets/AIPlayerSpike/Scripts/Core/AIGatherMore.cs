@@ -81,7 +81,7 @@ public static class AIGatherMore
             case OneHit: return "한 대에 쓰러뜨리는 적이 가까이 있음";
             case Retreat: return "위험해 물러남";
             case None: return $"캘 대상이 없음(보이는 것·가는 비용 {NearCost:F0}칸 안 기억한 것)";
-            case Hits: return $"남은 대상이 타격 {MaxHits}번을 넘거나 곡괭이 내구가 모자라 뺌";
+            case Hits: return $"남은 대상이 타격 {MaxHits}번을 넘거나 캐는 도구 내구가 모자라 뺌";
             case Upper: return "위쪽이 수량을 진행 이하로 줌";
             case MaxS: return "제작이 기다리는 단계의 시간 상한(max_s)";
         }

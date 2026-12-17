@@ -4,7 +4,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { makeTable, defaults, configPath, readConfig, wayDefault, modelWarning } from '../../ai-bridge/llm/table.mjs';
 
-const writeConfig = (f, cfg) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(cfg, null, 2) + '\n'); };
+export function writeConfig(f, cfg) {
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const tmp = `${f}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2) + '\n');
+    fs.renameSync(tmp, f);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
 export const tableLines = (t) => [
   ...Object.entries(t.characters).map(([id, e]) => `  ${id.padEnd(15)} ${e.way.padEnd(14)} ${e.model} ${e.effort}`),
   ...Object.entries(t.roles).map(([id, e]) => `  ${`role:${id}`.padEnd(15)} ${e.way.padEnd(14)} ${e.model} ${e.effort}`),

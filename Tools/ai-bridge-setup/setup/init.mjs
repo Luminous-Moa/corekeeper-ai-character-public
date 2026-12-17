@@ -8,14 +8,15 @@ import path from 'node:path';
 import { run } from '../../ai-bridge/llm/run.mjs';
 import { platformProblem } from '../../ai-bridge/llm/home.mjs';
 import { loadSdk } from '../../ai-bridge/llm/api-common.mjs';
-import { configPath } from '../../ai-bridge/llm/table.mjs';
+import { DEFAULT_PORT, configPath, readConfig, resolvePort } from '../../ai-bridge/llm/table.mjs';
 import * as C from '../../ai-bridge/llm/claude-cli.mjs';
 import * as X from '../../ai-bridge/llm/codex-cli.mjs';
 import { makeHome, shortPath, readJson } from './common.mjs';
 
 export const NPM_ARGS = ['ci', '--omit=dev', '--include=optional', '--ignore-scripts=false', '--no-audit', '--no-fund'];
 const NPM_MS = 60 * 60e3;
-export const BRIDGE_UP = '브리지가 켜져 있습니다(127.0.0.1:8331) — 브리지 창(start-bridge)을 끈 뒤 setup.cmd init을 다시 실행하세요.';
+export const bridgeUpMsg = (port = DEFAULT_PORT) => `브리지가 켜져 있습니다(127.0.0.1:${port}) — 브리지 창(start-bridge)을 끈 뒤 setup.cmd init을 다시 실행하세요.`;
+export const BRIDGE_UP = bridgeUpMsg(DEFAULT_PORT);
 
 // npm as [node, npm-cli.js] next to this node (npm.cmd cannot start without a shell).
 export function npmOf(ctx) {
@@ -24,9 +25,25 @@ export function npmOf(ctx) {
   return fs.existsSync(cli) ? [process.execPath, cli] : null;
 }
 
-// Whether a bridge answers on its port (npm ci would then find claude.exe / codex.exe in use and stop half way).
-export async function bridgeUp(url = `http://127.0.0.1:${process.env.AI_BRIDGE_PORT || 8331}/v1/health`) {
-  try { await fetch(url, { signal: AbortSignal.timeout(1500) }); return true; } catch { return false; }
+function isBridgeHealth(body) {
+  return !!body && typeof body === 'object' && !Array.isArray(body)
+    && typeof body.ok === 'boolean'
+    && !!body.members && typeof body.members === 'object' && !Array.isArray(body.members);
+}
+
+// Whether our bridge answers /v1/health on its port (npm ci would meet its running claude.exe / codex.exe).
+export async function bridgeUp(url) {
+  let target = url;
+  if (!target) {
+    let port = DEFAULT_PORT;
+    try { port = resolvePort(process.env.AI_BRIDGE_PORT, readConfig(process.env).port); } catch { /* fallback to default */ }
+    target = `http://127.0.0.1:${port}/v1/health`;
+  }
+  try {
+    const res = await fetch(target, { signal: AbortSignal.timeout(1500) });
+    if (res.status !== 200) return false;
+    return isBridgeHealth(await res.json());
+  } catch { return false; }
 }
 
 const tailLines = (s, n) => String(s || '').trim().split(/\r?\n/).filter(Boolean).slice(-n);
@@ -36,7 +53,17 @@ export async function init(ctx, args = []) {
   const plat = platformProblem(ctx.platform || process);
   if (plat) { ctx.out(plat.replace(/^spawn: /, '')); return 1; }
   const npmRun = !args.includes('--skip-npm');
-  if (npmRun && await (ctx.bridgeUp || bridgeUp)()) { ctx.out(BRIDGE_UP); return 1; }
+  if (npmRun) {
+    let port = DEFAULT_PORT;
+    try {
+      port = resolvePort(ctx.env?.AI_BRIDGE_PORT, readConfig(ctx.env).port);
+    } catch (e) {
+      ctx.out(e.message);
+      return 1;
+    }
+    const healthUrl = `http://127.0.0.1:${port}/v1/health`;
+    if (await (ctx.bridgeUp || bridgeUp)(healthUrl)) { ctx.out(bridgeUpMsg(port)); return 1; }
+  }
   makeHome(ctx.home);
   const cfg = configPath(ctx.env);
   if (!fs.existsSync(cfg)) { fs.writeFileSync(cfg, '{}\n'); ctx.out(`빈 설정을 만듦: ${cfg}`); }

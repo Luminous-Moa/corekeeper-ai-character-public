@@ -11,7 +11,7 @@ public static class FarmScriptTests
 {
     static readonly FarmScriptParams P = FarmScriptParams.Default;
 
-    static FarmRow Row(FarmRole role, string key, string kind = "farm", float dist = 1f, int seedRank = int.MaxValue, bool useSeeder = false, string toolTarget = "", bool isFarmWait = false, int cx = 0, int cy = 0)
+    static FarmRow Row(FarmRole role, string key, string kind = "farm", float dist = 1f, int seedRank = int.MaxValue, bool useSeeder = false, bool isFarmWait = false, int cx = 0, int cy = 0)
         => new FarmRow
         {
             Role = role,
@@ -21,7 +21,6 @@ public static class FarmScriptTests
             Dist = dist,
             SeedRank = seedRank,
             UseSeeder = useSeeder,
-            ToolTargetId = toolTarget,
             IsFarmWait = isFarmWait,
             ChestX = cx,
             ChestY = cy,
@@ -56,7 +55,7 @@ public static class FarmScriptTests
         FS7_DestApproachAndStage2Contracts();
     }
 
-    // FS1: mode == "" full priority chain (pairwise & full drain), bare watering, auto fill without dry crops, PlantOut, NeedTool order.
+    // FS1: mode == "" full priority chain (pairwise & full drain), bare watering, auto fill without dry crops, PlantOut.
     static void FS1_AutoPriorityAndNeedTool()
     {
         Program.Check(
@@ -80,10 +79,6 @@ public static class FarmScriptTests
             ("water", Row(FarmRole.Water, "water")),
             ("fill", Row(FarmRole.Fill, "fill")),
             ("fill_walk", Row(FarmRole.FillWalk, "fill_walk", kind: "dig")),
-            ("tool_craft", Row(FarmRole.NeedToolCraft, "tool_craft", kind: "craft", toolTarget: "WaterCan")),
-            ("tool_take", Row(FarmRole.NeedToolTake, "tool_take", kind: "take", toolTarget: "WaterCan")),
-            ("tool_station", Row(FarmRole.NeedToolStationWalk, "tool_station", kind: "dig", toolTarget: "WaterCan")),
-            ("tool_gather", Row(FarmRole.NeedToolGather, "tool_gather", kind: "mine", dist: 4f, toolTarget: "WaterCan")),
             ("hoe", Row(FarmRole.Hoe, "hoe")),
             ("room_out", Row(FarmRole.PlanRoomOutWalk, "room_out", kind: "dig")),
             ("ground_fix", Row(FarmRole.GroundFix, "ground_fix", kind: "groundfix")),
@@ -200,23 +195,6 @@ public static class FarmScriptTests
             var p = st.Decide(rows, f, P);
             Program.Check(p.Kind == FarmPickKind.Action && PickKey(rows, p) == "water:1",
                 "FS1: excluded PlantOutWalk falls through to Water in same build: " + PickKey(rows, p));
-        }
-
-        // NeedToolGather selects shortest distance; already-owned tool target is skipped.
-        {
-            var f = Facts(now: 1f, mode: "");
-            f.HasHoe = false;
-            f.HasCan = true;
-            var rows = new List<FarmRow>
-            {
-                Row(FarmRole.NeedToolCraft, "can:craft", "craft", toolTarget: "WaterCan"),
-                Row(FarmRole.NeedToolGather, "wood:far", "mine", dist: 9.5f, toolTarget: "WoodHoe"),
-                Row(FarmRole.NeedToolGather, "wood:near", "mine", dist: 2.5f, toolTarget: "WoodHoe"),
-                Row(FarmRole.NeedToolGather, "wood:mid", "mine", dist: 5.0f, toolTarget: "WoodHoe"),
-            };
-            var p = new FarmScriptState(1).Decide(rows, f, P);
-            Program.Check(p.Kind == FarmPickKind.Action && PickKey(rows, p) == "wood:near",
-                "FS1: NeedTool skips owned WaterCan and picks shortest-distance NeedToolGather: " + PickKey(rows, p));
         }
     }
 
@@ -338,30 +316,29 @@ public static class FarmScriptTests
     // FS3: mode == "hoe" + GroundFix absorption, !HasHoe independence, K5 exclusion fallback, BaseHome Want > 0, harvest FarmWait.
     static void FS3_HoeAndGroundFix()
     {
-        // 1. !HasHoe still picks GroundFix (and GroundFixTake / GroundOutWalk) before NeedTool(WoodHoe).
+        // 1. !HasHoe still picks GroundFix, then GroundFixTake, then GroundOutWalk (no tool preparation row).
         {
             var f = Facts(now: 1f, mode: "hoe");
             f.HasHoe = false;
             var rows = new List<FarmRow>
             {
-                Row(FarmRole.NeedToolCraft, "craft:hoe", "craft", toolTarget: "WoodHoe"),
                 Row(FarmRole.GroundOutWalk, "ground:out", "dig"),
                 Row(FarmRole.GroundFixTake, "ground:take", "take"),
                 Row(FarmRole.GroundFix, "ground:fix", "groundfix"),
             };
             var p1 = new FarmScriptState(1).Decide(rows, f, P);
             Program.Check(p1.Kind == FarmPickKind.Action && PickKey(rows, p1) == "ground:fix",
-                "FS3: hoe with !HasHoe picks GroundFix before NeedToolCraft: " + PickKey(rows, p1));
-
-            rows.RemoveAt(3);
-            var p2 = new FarmScriptState(1).Decide(rows, f, P);
-            Program.Check(p2.Kind == FarmPickKind.Action && PickKey(rows, p2) == "ground:take",
-                "FS3: hoe with !HasHoe picks GroundFixTake before GroundOutWalk/NeedTool: " + PickKey(rows, p2));
+                "FS3: hoe with !HasHoe picks GroundFix: " + PickKey(rows, p1));
 
             rows.RemoveAt(2);
+            var p2 = new FarmScriptState(1).Decide(rows, f, P);
+            Program.Check(p2.Kind == FarmPickKind.Action && PickKey(rows, p2) == "ground:take",
+                "FS3: hoe with !HasHoe picks GroundFixTake before GroundOutWalk: " + PickKey(rows, p2));
+
+            rows.RemoveAt(1);
             var p3 = new FarmScriptState(1).Decide(rows, f, P);
             Program.Check(p3.Kind == FarmPickKind.Action && PickKey(rows, p3) == "ground:out",
-                "FS3: hoe with !HasHoe picks GroundOutWalk before NeedTool: " + PickKey(rows, p3));
+                "FS3: hoe with !HasHoe picks GroundOutWalk: " + PickKey(rows, p3));
         }
 
         // 2. K5: PlanRoomOutWalk excluded -> same build immediately chooses GroundFix.
@@ -512,6 +489,7 @@ public static class FarmScriptTests
             fFillCount.Remaining = 1;
             fFillCount.IsCountless = false;
             fFillCount.EmptyCode = "full";
+            fFillCount.CanItem = "WaterCan";
             var pFillCount = FarmEndRule.Resolve(fFillCount);
             Program.Check(pFillCount.Kind == FarmPickKind.Block
                 && pFillCount.BlockedKind == StepWhy.NothingToDo
@@ -581,6 +559,7 @@ public static class FarmScriptTests
                 fNoCan.IsCountless = true;
                 fNoCan.HasCan = false;
                 fNoCan.EmptyCode = fillCode;
+                fNoCan.NeedToolItems.Add("WaterCan");
                 var pNoCan = FarmEndRule.Resolve(fNoCan);
                 Program.Check(asked && fillCode == "nocan" && pNoCan.Kind == FarmPickKind.Block
                     && pNoCan.BlockedKind == StepWhy.NoItem
@@ -643,12 +622,13 @@ public static class FarmScriptTests
 
         // 6. EmptyCode -> StepWhy, MoveBlocked, RelatedItems (ASCII ObjectID only), WriteEmptyAct table verification.
         {
-            void CheckCode(string code, string mode, StepWhy expWhy, bool expMove, string expItem, bool expAct, string needTool = "", string item = "")
+            void CheckCode(string code, string mode, StepWhy expWhy, bool expMove, string expItem, bool expAct, string needTool = "", string item = "", string canItem = "")
             {
                 var f = Facts(now: 1f, mode: mode);
                 f.IsCountless = true;
                 f.EmptyCode = code;
-                f.NeedToolItem = needTool;
+                if (needTool != "") f.NeedToolItems.Add(needTool);
+                f.CanItem = canItem;
                 f.Item = item;
                 var p = FarmEndRule.Resolve(f);
                 bool itemOk = expItem == null
@@ -661,11 +641,20 @@ public static class FarmScriptTests
             CheckCode("noplot", "water", StepWhy.WrongWhere, false, null, true);
             CheckCode("away", "water", StepWhy.Stalled, true, null, true);
             CheckCode("noway", "fill", StepWhy.Stalled, true, null, true);
-            CheckCode("nocan", "fill", StepWhy.NoItem, false, "WaterCan", true);
-            CheckCode("tool", "hoe", StepWhy.NoItem, false, "WoodHoe", true);
-            CheckCode("tool", "water", StepWhy.NoItem, false, "WaterCan", true);
+            CheckCode("nocan", "fill", StepWhy.NoItem, false, "WaterCan", true, needTool: "WaterCan");
+            CheckCode("nocan", "fill", StepWhy.NoItem, false, null, true);
+            CheckCode("tool", "hoe", StepWhy.NoItem, false, "CopperHoe", true, needTool: "CopperHoe");
+            CheckCode("tool", "water", StepWhy.NoItem, false, "WaterCan", true, needTool: "WaterCan");
             CheckCode("tool", "plant", StepWhy.NoItem, false, "HeartBerrySeed", true, item: "HeartBerrySeed#v0");
-            CheckCode("nowater", "fill", StepWhy.NoSpot, false, "WaterCan", true);
+            CheckCode("nowater", "fill", StepWhy.NoSpot, false, "WaterCan", true, canItem: "WaterCan");
+
+            // auto mode: a stall block carrying missing tool facts is classed NoItem with those tools (the facts come from the farm wiring,
+            // execution-tests FarmBoundaryTests 'farm auto …'); with none, a stall as before
+            var fs = Facts(now: 1f, mode: ""); fs.IsCountless = true; fs.StallWhy = "할 수 있는 밭 일이 없음";
+            var ps = FarmEndRule.Resolve(fs);
+            fs.NeedToolItems.Add("CopperHoe"); var pt = FarmEndRule.Resolve(fs);
+            Program.Check(ps.BlockedKind == StepWhy.Stalled && ps.RelatedItems == null && pt.BlockedKind == StepWhy.NoItem && pt.RelatedItems != null && string.Join(",", pt.RelatedItems) == "CopperHoe",
+                $"FS4 auto stall: Stalled without tools ({ps.BlockedKind}), NoItem with the missing tools as related items ({pt.BlockedKind})");
 
             // Korean text must never leak into RelatedItems.
             var fKo = Facts(now: 1f, mode: "plant");
@@ -876,9 +865,36 @@ public static class FarmScriptTests
 
                 var fieldReady = new List<FarmRow> { Cont("farmwait:2"), Row(FarmRole.FieldWalk, "dig:3,3", "dig") };
                 var pSwitchField = stW.Decide(fieldReady, fW1, P);
+                var rootHarvestReady = new List<FarmRow> { Cont("farmwait:2"), Row(FarmRole.RootHarvest, "root:4,4", "root") };
+                var pSwitchRootH = stW.Decide(rootHarvestReady, fW1, P);
+                var rootAutoReady = new List<FarmRow> { Cont("farmwait:2"), Row(FarmRole.RootAuto, "root:4,5", "root") };
+                var fWAuto = Facts(now: 11f, mode: "");
+                fWAuto.RunningKey = "farmwait:2"; fWAuto.RunningFarmWait = true; fWAuto.HarvestWaitSec = 2;
+                var pSwitchRootA = stW.Decide(rootAutoReady, fWAuto, P);
                 Program.Check(pKeep.Kind == FarmPickKind.Action && pKeep.Rule == "F-대기유지"
-                    && pSwitchField.Kind == FarmPickKind.Action && PickKey(fieldReady, pSwitchField) == "dig:3,3",
-                    $"FS5: farmwait ignores UncheckedPlotWalk ({pKeep.Rule}) but switches on FieldWalk ({PickKey(fieldReady, pSwitchField)})");
+                    && pSwitchField.Kind == FarmPickKind.Action && PickKey(fieldReady, pSwitchField) == "dig:3,3"
+                    && pSwitchRootH.Kind == FarmPickKind.Action && PickKey(rootHarvestReady, pSwitchRootH) == "root:4,4" && pSwitchRootH.Rule == "F-큰뿌리제거"
+                    && pSwitchRootA.Kind == FarmPickKind.Action && PickKey(rootAutoReady, pSwitchRootA) == "root:4,5" && pSwitchRootA.Rule == "F-큰뿌리제거",
+                    $"FS5: farmwait ignores UncheckedPlotWalk ({pKeep.Rule}) but switches on FieldWalk ({PickKey(fieldReady, pSwitchField)}), RootHarvest ({pSwitchRootH.Rule}), and RootAuto ({pSwitchRootA.Rule})");
+            }
+
+            // mode == "harvest" priority: DesignatedTileWalk > RootHarvest > Harvest.
+            {
+                var hRows = new List<FarmRow>
+                {
+                    Row(FarmRole.Harvest, "farm:harvest:2,2"),
+                    Row(FarmRole.RootHarvest, "root:2,1", "root"),
+                    Row(FarmRole.DesignatedTileWalk, "dig:9,9", "dig"),
+                };
+                var pDesig = new FarmScriptState(1).Decide(hRows, Facts(now: 12f, mode: "harvest"), P);
+                hRows.RemoveAt(2);
+                var pRoot = new FarmScriptState(1).Decide(hRows, Facts(now: 12f, mode: "harvest"), P);
+                hRows.RemoveAt(1);
+                var pHarv = new FarmScriptState(1).Decide(hRows, Facts(now: 12f, mode: "harvest"), P);
+                Program.Check(pDesig.Kind == FarmPickKind.Action && PickKey(new List<FarmRow> { Row(FarmRole.Harvest, "farm:harvest:2,2"), Row(FarmRole.RootHarvest, "root:2,1", "root"), Row(FarmRole.DesignatedTileWalk, "dig:9,9", "dig") }, pDesig) == "dig:9,9"
+                    && pRoot.Kind == FarmPickKind.Action && pRoot.Rule == "F-큰뿌리제거"
+                    && pHarv.Kind == FarmPickKind.Action && pHarv.Rule == "F-수확",
+                    $"FS5: mode==harvest chooses DesignatedTileWalk ({pDesig.Rule}) > RootHarvest ({pRoot.Rule}) > Harvest ({pHarv.Rule})");
             }
 
             // Control check: non-wait running farm skill holds continue instead of switching to another row.
@@ -1281,7 +1297,7 @@ public static class FarmScriptTests
                 $"FS6-7: fetch cancel clean ({seedAClean}), TakeSkill route fail releases on MapRev ({blockedBeforeBump}->{releasedAfterBump}), single settler ({fetchSingleSettler}), PendingStart ref+rev bound ({pendingStartBound})");
         }
 
-        // 8. Wiring invariants: DownLossPending defer, OfferForScript propagation, FarmBox reset, Ban defer, root gather, ClearGoal stats, unified tool slots, dual plant supply.
+        // 8. Wiring invariants: DownLossPending defer, OfferForScript propagation, FarmBox reset, Ban defer, no farm tool preparation rows, ClearGoal stats, unified tool slots, dual plant supply.
         {
             bool toolSlots = farmSrc.Contains("AIInventory.MainStart(server, player)")
                 && farmSrc.Contains("if (PlayerController.ItemIsBroken(buf[i].objectData)) continue;")
@@ -1294,7 +1310,7 @@ public static class FarmScriptTests
                 && !farmGf.Contains("groundfix: script offer failed");
             bool auxWire = loopBuild.Contains("if (_buildingJob != null) _buildingJob.FarmBox = null;")
                 && farmGf.Contains("if (run || bud) continue;")
-                && farmBrain.Contains("c.kind == \"root\"")
+                && !farmBrain.Contains("AnnotateExistingPrepRows")
                 && goals.Contains("AIBrain.FarmScriptOnGoalEnded(")
                 && farmSrc.Contains("MakePlantCandidatesForScript(")
                 && farmBrain.Contains("MakePlantCandidatesForScript(");
@@ -1309,17 +1325,16 @@ public static class FarmScriptTests
         }
 
         // 9. Live-run regression guards (C5/C6): out-of-view GroundOut chest fetch beats PlanRoomOutWalk(!HasHoe) and GroundOutWalk
-        // (no farm<->chest ping-pong), ToolMaterialCandidates runs after GroundFixTake/SeedFetch (shared dig:x,y key),
+        // (no farm<->chest ping-pong), no farm tool material fetch is offered,
         // designated where excludes base-plan GroundFix/walks, and direct take SeedFetch beats DesignatedTileWalk.
         {
             // Core Pick: standing at far chest with !HasHoe, RoomOut and GroundOut tiles, and no block in bag
-            // -> GroundFixTake wins over PlanRoomOutWalk, GroundOutWalk, and NeedToolTake.
+            // -> GroundFixTake wins over PlanRoomOutWalk and GroundOutWalk.
             var rows = new List<FarmRow>
             {
                 Row(FarmRole.PlanRoomOutWalk, "dig:18,-3", "dig"),
                 Row(FarmRole.GroundFixTake, "take:chest:WallDirtBlock", "take"),
                 Row(FarmRole.GroundOutWalk, "dig:16,-4", "dig"),
-                Row(FarmRole.NeedToolTake, "take:chest:Wood", "take", toolTarget: "WoodHoe"),
             };
             var fHoeNoBlock = Facts(now: 1f, mode: "hoe");
             fHoeNoBlock.IsCountless = true;
@@ -1342,10 +1357,8 @@ public static class FarmScriptTests
             var pSeedTake = new FarmScriptState(1).Decide(plantRows, fPlant, P);
 
             bool gfOutFetch = farmGf.Contains("bool outTile = !here && plan.GroundOut.Contains((f.X, f.Y));");
-            int gfIdx = farmBrain.IndexOf("AIFarmGroundFixRun.OfferForScript(", StringComparison.Ordinal);
-            int seedIdx = farmBrain.IndexOf("AIFarmFetch.SeedFetchCandidates(", StringComparison.Ordinal);
-            int toolIdx = farmBrain.IndexOf("AIFarmFetch.ToolMaterialCandidates(", StringComparison.Ordinal);
-            bool toolAfterFetch = gfIdx >= 0 && seedIdx >= 0 && toolIdx > gfIdx && toolIdx > seedIdx;
+            bool toolAfterFetch = farmBrain.Contains("AIFarmGroundFixRun.OfferForScript(") && farmBrain.Contains("AIFarmFetch.SeedFetchCandidates(")
+                && !farmBrain.Contains("ToolMaterialCandidates") && !farmFetch.Contains("ToolMaterialCandidates");
             bool designatedGuard = farmBrain.Contains("if (!designated && snap.plan != null && snap.plan.GroundTodo > 0)")
                 && farmBrain.Contains("if (!designated && box.HasHoe && snap.plan != null && snap.plan.Want > 0 && snap.plan.RoomOut.Count > 0)")
                 && farmBrain.Contains("if (!designated && snap.plan != null && snap.plan.PlantOut.Count > 0)");
@@ -1353,10 +1366,10 @@ public static class FarmScriptTests
                 && pWalk.Kind == FarmPickKind.Action && pWalk.Rule == "F-계획일굴칸이동"
                 && pSeedTake.Kind == FarmPickKind.Action && pSeedTake.Rule == "F-씨앗꺼내기"
                 && gfOutFetch && toolAfterFetch && designatedGuard,
-                $"FS6-9: !HasHoe GroundFixTake ({pTake.Rule}), HasHoe PlanRoomOutWalk ({pWalk.Rule}), direct SeedFetch ({pSeedTake.Rule}), GroundOut fetch ({gfOutFetch}), ToolMaterial after Seed/GF ({toolAfterFetch}), !designated+hasHoe guard ({designatedGuard})");
+                $"FS6-9: !HasHoe GroundFixTake ({pTake.Rule}), HasHoe PlanRoomOutWalk ({pWalk.Rule}), direct SeedFetch ({pSeedTake.Rule}), GroundOut fetch ({gfOutFetch}), no tool material fetch ({toolAfterFetch}), !designated+hasHoe guard ({designatedGuard})");
         }
 
-        // 10. Ground-fix batch fetch rules, hoe immediate take priority (WoodHoe & !HasHoe only), and AIFarmFetch AST pins.
+        // 10. Ground-fix batch fetch rules, the hoe chain without a hoe, and AIFarmFetch AST pins.
         {
             int askFull = FarmGroundFixBatchRules.AskCount(2, 9999, out bool bfFull);
             int askClamp = FarmGroundFixBatchRules.AskCount(5, 2, out bool bfClamp);
@@ -1384,7 +1397,6 @@ public static class FarmScriptTests
             {
                 Row(FarmRole.GroundOutWalk, "dig:groundout", "dig"),
                 Row(FarmRole.GroundFixTake, "dig:chest", "dig"),
-                Row(FarmRole.NeedToolTake, "take:wood", "take", toolTarget: "WoodHoe"),
                 Row(FarmRole.GroundFixTake, "take:block", "take"),
                 Row(FarmRole.GroundFix, "ground:fix", "groundfix"),
             };
@@ -1398,36 +1410,7 @@ public static class FarmScriptTests
                 hoeOrder.Add(hoeChain[p.Index].Key);
                 hoeChain.RemoveAt(p.Index);
             }
-            bool hoeOrderOk = hoeOrder.SequenceEqual(new[] { "ground:fix", "take:block", "take:wood", "dig:chest", "dig:groundout" });
-
-            var fNoHoe = Facts(now: 1f, mode: "hoe");
-            fNoHoe.HasHoe = false;
-            var emptyToolRows = new List<FarmRow>
-            {
-                Row(FarmRole.NeedToolTake, "take:unknown", "take", toolTarget: ""),
-                Row(FarmRole.GroundOutWalk, "dig:groundout", "dig"),
-            };
-            var pEmptyTool = new FarmScriptState(1).Decide(emptyToolRows, fNoHoe, P);
-
-            var waterCanRows = new List<FarmRow>
-            {
-                Row(FarmRole.NeedToolTake, "take:canmat", "take", toolTarget: "WaterCan"),
-                Row(FarmRole.GroundOutWalk, "dig:groundout", "dig"),
-            };
-            var pWaterCan = new FarmScriptState(1).Decide(waterCanRows, fNoHoe, P);
-
-            var fHasHoe = Facts(now: 1f, mode: "hoe");
-            fHasHoe.HasHoe = true;
-            var ownedHoeRows = new List<FarmRow>
-            {
-                Row(FarmRole.NeedToolTake, "take:wood", "take", toolTarget: "WoodHoe"),
-                Row(FarmRole.GroundOutWalk, "dig:groundout", "dig"),
-            };
-            var pOwnedHoe = new FarmScriptState(1).Decide(ownedHoeRows, fHasHoe, P);
-
-            bool toolGuardOk = PickKey(emptyToolRows, pEmptyTool) == "dig:groundout"
-                && PickKey(waterCanRows, pWaterCan) == "dig:groundout"
-                && PickKey(ownedHoeRows, pOwnedHoe) == "dig:groundout";
+            bool hoeOrderOk = hoeOrder.SequenceEqual(new[] { "ground:fix", "take:block", "dig:chest", "dig:groundout" });
 
             var autoTakeRows = new List<FarmRow>
             {
@@ -1463,8 +1446,8 @@ public static class FarmScriptTests
                     && lit.Token.ValueText == "1");
             bool fetchAstOk = callsAsk && callsCmp && callsRoom && forceOneAssigns == 0 && !farmFetch.Contains("cand.itemCount = 1;");
 
-            Program.Check(askOk && chestPriorityOk && hoeOrderOk && toolGuardOk && autoTakeOk && fetchAstOk,
-                $"FS6-10: AskCount ({askOk}), CompareChestPriority ({chestPriorityOk}), hoe chain ({hoeOrderOk}: {string.Join(">", hoeOrder)}), WoodHoe+!HasHoe guard ({toolGuardOk}), auto GroundFixTake(take) ({autoTakeOk}), AIFarmFetch AST ({fetchAstOk}: ask={callsAsk}, cmp={callsCmp}, room={callsRoom}, force1={forceOneAssigns})");
+            Program.Check(askOk && chestPriorityOk && hoeOrderOk && autoTakeOk && fetchAstOk,
+                $"FS6-10: AskCount ({askOk}), CompareChestPriority ({chestPriorityOk}), hoe chain ({hoeOrderOk}: {string.Join(">", hoeOrder)}), auto GroundFixTake(take) ({autoTakeOk}), AIFarmFetch AST ({fetchAstOk}: ask={callsAsk}, cmp={callsCmp}, room={callsRoom}, force1={forceOneAssigns})");
         }
 
         // 11. Structured TileFailures.Added whyCode wiring and removal of capped tunnel/approach/reason helpers.
@@ -1563,21 +1546,10 @@ public static class FarmScriptTests
             Program.Check(p.Kind == FarmPickKind.RequestApproach && p.Rule == "F-지정목적지접근" && p.Tier == "dest-approach",
                 $"FS7-1a: direct-named bypasses non-designated/budget/excluded -> kind={p.Kind} rule={p.Rule} tier={p.Tier}");
 
-            // Direct-named still runs direct designated rows and required tool preparation before approaching.
+            // Direct-named still runs direct designated rows before approaching.
             var directRow = Row(FarmRole.Hoe, "farm:hoe:20,5", "farm");
             directRow.IsDesignated = true;
             var pDirect = new FarmScriptState(1).Decide(new List<FarmRow> { Row(FarmRole.FieldWalk, "dig:9,9", "dig"), directRow }, f, P);
-
-            var fNoHoe = Facts(now: 11f, mode: "hoe");
-            fNoHoe.HasHoe = false;
-            fNoHoe.HasApproachTarget = true;
-            fNoHoe.ApproachDirectNamed = true;
-            fNoHoe.ApproachRole = FarmRole.DesignatedHoeWalk;
-            fNoHoe.ApproachTargetLabel = "지정 일굴 칸 (20,5)";
-            var craftRows = new List<FarmRow> { Row(FarmRole.NeedToolCraft, "craft:WoodHoe", "craft", toolTarget: "WoodHoe") };
-            var takeRows = new List<FarmRow> { Row(FarmRole.NeedToolTake, "take:Wood", "take", toolTarget: "WoodHoe") };
-            var pCraft = new FarmScriptState(1).Decide(craftRows, fNoHoe, P);
-            var pTake = new FarmScriptState(1).Decide(takeRows, fNoHoe, P);
 
             // SeedFetch for direct-named plant: kind=="take" or BagSeedCount==0 runs before approach; walk with BagSeedCount>0 enters approach.
             var fPlantBag = Facts(now: 11f, mode: "plant");
@@ -1600,12 +1572,10 @@ public static class FarmScriptTests
 
             Program.Check(
                 pDirect.Kind == FarmPickKind.Action && pDirect.Rule == "F-일구기"
-                && pCraft.Kind == FarmPickKind.Action && pCraft.Rule == "F-도구제작"
-                && pTake.Kind == FarmPickKind.Action && pTake.Rule == "F-도구꺼내기"
                 && pSeedTake.Kind == FarmPickKind.Action && pSeedTake.Rule == "F-씨앗꺼내기"
                 && pSeedWalkHasBag.Kind == FarmPickKind.RequestApproach && pSeedWalkHasBag.Rule == "F-지정목적지접근"
                 && pSeedWalkNoBag.Kind == FarmPickKind.Action && pSeedWalkNoBag.Rule == "F-씨앗꺼내기",
-                $"FS7-1b: direct-named action/tool/SeedFetch precedence (direct={pDirect.Rule} craft={pCraft.Rule} take={pTake.Rule} seedTake={pSeedTake.Rule} walkHasBag={pSeedWalkHasBag.Rule} walkNoBag={pSeedWalkNoBag.Rule})");
+                $"FS7-1b: direct-named action/SeedFetch precedence (direct={pDirect.Rule} seedTake={pSeedTake.Rule} walkHasBag={pSeedWalkHasBag.Rule} walkNoBag={pSeedWalkNoBag.Rule})");
         }
 
         // 2. Non-direct target enters RequestApproach only at the end of the priority chain (never before usable/transient/excluded rows).

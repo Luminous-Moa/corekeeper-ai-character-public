@@ -61,6 +61,13 @@ namespace ChestSortProbeScene
         public static IDisposable S(string name) => new Dummy();
     }
 
+    public static class AIRecords
+    {
+        public static readonly AIRecordWriter Writer = new AIRecordWriter(sync: true);
+        public static bool WaitPathResult = true;
+        public static bool WaitPath(string path, string what, int timeoutMs = 5000, bool full = false) => WaitPathResult;
+    }
+
     public static class AIChestSortBase
     {
         public static ShareBase Base;
@@ -138,6 +145,7 @@ namespace ChestSortProbeScene
             _rolesDirty = false;
             _rolesMemoryOnly = false;
             _rolesRetryMs = 0;
+            AIRecords.WaitPathResult = true;
             _placedG.Clear();
             NowMsValue = 1_000_000L;
             UnixValue = 1_700_000_000L;

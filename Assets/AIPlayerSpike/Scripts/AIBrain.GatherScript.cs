@@ -143,12 +143,12 @@ public static partial class AIBrain
             {
                 if (t.digBlind)
                 {
-                    if (TryBlindCachedPlan(prepared.Context.Plans, t.tile, prepared.Context.Trapped, out var blindPlan, t.digMaxFills)) { r.Walk = blindPlan.path.Count; r.Walls = blindPlan.walls.Count; }
+                    if (TryBlindCachedPlan(prepared.Context.Plans, t.tile, prepared.Context.Trapped, out var blindPlan, t.digMaxFills)) { r.Walk = blindPlan.path.Count; r.Walls = blindPlan.walls.Count; r.Route = blindPlan.path; }
                 }
                 else
                 {
-                    if (prepared.Context.Plans.TryGetValue(((long)t.tile.x << 32) ^ (uint)t.tile.y, out var planned) && planned.plan != null) { r.Walk = planned.plan.path.Count; r.Walls = planned.plan.walls.Count; }
-                    if (t.kind == "dig" && t.digAvoidExplosive && prepared.Context.Plans.TryGetValue(NoExplosiveKey(((long)t.tile.x << 32) ^ (uint)t.tile.y), out var round) && round.plan != null) { r.Walk = round.plan.path.Count; r.Walls = round.plan.walls.Count; }
+                    if (prepared.Context.Plans.TryGetValue(((long)t.tile.x << 32) ^ (uint)t.tile.y, out var planned) && planned.plan != null) { r.Walk = planned.plan.path.Count; r.Walls = planned.plan.walls.Count; r.Route = planned.plan.path; }
+                    if (t.kind == "dig" && t.digAvoidExplosive && prepared.Context.Plans.TryGetValue(NoExplosiveKey(((long)t.tile.x << 32) ^ (uint)t.tile.y), out var round) && round.plan != null) { r.Walk = round.plan.path.Count; r.Walls = round.plan.walls.Count; r.Route = round.plan.path; }
                 }
             }
             // a walking exit: what a walk through its gate reaches without coming back through the space it was offered for
@@ -203,10 +203,11 @@ public static partial class AIBrain
             rows.Add(r);
         }
         var f = new GatherFacts { Now = now, X = o.pos.x, Y = o.pos.z, Hp = o.health, MaxHp = o.maxHealth, Hunger = o.hunger, ReplanPending = AIPlanner.ReplanPending, HeadWalk = Math.Max(-1, headWalk) };
+        f.ToolShort = Goal.kind == GoalKind.Gather && _toolShortRed > 0;   // the build found main goal targets or ways the tool cannot break
         StepFoodFill(server, player, o, cands, rows, f);   // 체력 먹기 · 배고픔 먹기 순서: R3's heal numbers, R4's order facts
         AIApproachRules.FillStepEnemies(o, f, P);   // EnemyDist / OneHitNear as before, EnemyDistWay (R1 while careful), EnemyDistAware (R3)
-        // 검수 1-5: progress is what the build wants gathered — the step's item and its missing materials (S._wantedNow: the
-        // wood for a better pick too); the bag taking no more of the goal item is its own fact
+        // 검수 1-5: progress is what the build wants gathered — the step's item and its missing materials (S._wantedNow); the
+        // bag taking no more of the goal item is its own fact
         try
         {
             var inv = AIBody.InventoryCounts(server, player); var counted = new HashSet<ObjectID>();
@@ -270,6 +271,7 @@ public static partial class AIBrain
             if (!StepScriptBlockedByCombat && !S._inCombat) { _needCall = true; _needReason = "채집 스크립트 선택 버림(상태가 바뀜)"; }
             return;
         }
+        if (d.Blocked) { GatherToolBlocked(server, player, now); return; }
         if (d.Replan)
         {
             run.UpperCalls++;
@@ -286,5 +288,25 @@ public static partial class AIBrain
             return;
         }
         run.ApplyPick(server, player, now, c, row, d.Rule);
+    }
+
+    // R5t: the gather step ends blocked with the tool facts (the goal checked first: a step just done is not ended blocked).
+    private static void GatherToolBlocked(World server, Entity player, float now)
+    {
+        AIGoals.CheckSoon();
+        if (AIGoals.CheckDone(server, player, now)) return;
+        string why = AIToolFacts.MiningShort(server, player, _toolShortRed, out var rel, out int haveGross);
+        if (haveGross > _toolShortRed)
+        {
+            // the tool now breaks the wall the build counted (a tool taken or mended since): no block, look again
+            AIPlayerSpikeMod.Log($"SCRIPT-BLOCKED skipped: planned damage {haveGross} > reduction {_toolShortRed} now area=gather");
+            _needCall = true; _needReason = "채집 스크립트: 지금 도구로 캘 수 있어 다시 살핌";
+            return;
+        }
+        string shortItem = rel.Count > 0 ? rel[0] : Goal.item.ToString();
+        int againN = AIPlanner.BlockedAgain(shortItem, now);
+        string again = BlockRepeat.Phrase(againN);
+        AIPlayerSpikeMod.Log($"SCRIPT-BLOCKED step='{Goal.Text}' why='{why}{(again != null ? " · " + again : "")}' recheck=none area=gather");
+        AIGoals.EndBlocked(server, player, now, why, StepWhy.ToolWeak, againN, again, false, rel);
     }
 }

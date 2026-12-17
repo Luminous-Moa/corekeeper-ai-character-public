@@ -240,7 +240,7 @@ public static class ReportGearTests
             Items = new List<GearAlertItemFact> { new GearAlertItemFact { Slot = 0, ItemId = "CopperMiningPick", Role = GearRole.Pick, Broken = true, AmountAtEvent = 0, MaxAtEvent = 90, HeldAtEvent = true } }
         });
         string multiBroken = AIReportGear.GearAlertField(fMulti);
-        Check(multiBroken.StartsWith("곡괭이 CopperMiningPick[슬롯 6] 0% 부서짐", StringComparison.Ordinal) && !multiBroken.Contains("수리됨"),
+        Check(multiBroken.StartsWith("캐는 도구 CopperMiningPick[슬롯 6] 0% 부서짐", StringComparison.Ordinal) && !multiBroken.Contains("수리됨"),
             "RG3-1 multiple candidates ignore full duplicate and pick matching broken slot: " + multiBroken);
 
         // Case 4: Negative event slot skips exact-slot match; NoDurability (Max <= 0) in another slot is not matched
@@ -574,7 +574,7 @@ public static class ReportGearTests
         var nullDoc = JsonDocument.Parse(AIReportGear.BridgeJson(fNullInv, Esc)).RootElement;
         string nullAlert = AIReportGear.GearAlertField(fNullInv);
         Check(AIReportGear.GearSummary(fNullInv) == "장비 상태를 읽지 못함"
-              && nullAlert == "곡괭이 CopperMiningPick[슬롯 0, 손] 부서짐(내구도 0/최대 90) 감지 (현재 가방 상태를 읽지 못함)"
+              && nullAlert == "캐는 도구 CopperMiningPick[슬롯 0, 손] 부서짐(내구도 0/최대 90) 감지 (현재 가방 상태를 읽지 못함)"
               && !nullAlert.Contains("(지금 가방에 없음)") && !nullAlert.Contains("지금 그 칸에 없음")
               && nullDoc.GetProperty("v").GetInt32() == 2
               && nullDoc.GetProperty("has_damaged_gear").ValueKind == JsonValueKind.Null

@@ -77,16 +77,6 @@ public sealed class DepositWaitFailedPayload : IEventPayload
     }
 }
 
-public sealed class ChestPlacePayload : IEventPayload
-{
-    public ChestSkipNote Note { get; }
-
-    public ChestPlacePayload(ChestSkipNote note)
-    {
-        Note = note ?? ChestSkipNote.Silent;
-    }
-}
-
 public sealed class StationPlaceReducedPayload : IEventPayload
 {
     private static readonly IReadOnlyList<(string Kind, int X, int Y)> EmptyStations = Array.AsReadOnly(new (string, int, int)[0]);
@@ -139,16 +129,6 @@ public sealed class StashAppliedPayload : IEventPayload
             Taken = Array.AsReadOnly(copy);
         }
         Refused = EventLists.Of(refused, new StashRefusal("", StashRefuseKind.BadForm));
-    }
-}
-
-public sealed class OwedStoreHeldPayload : IEventPayload
-{
-    public OwedStoreHeldFact Fact { get; }
-
-    public OwedStoreHeldPayload(OwedStoreHeldFact fact)
-    {
-        Fact = fact ?? OwedStoreHeldFact.Error;
     }
 }
 
@@ -286,16 +266,6 @@ public sealed class StoreDeferDonePayload : IEventPayload
     }
 }
 
-public sealed class GearMarkClearedPayload : IEventPayload
-{
-    public GearMarkClearedNote Note { get; }
-
-    public GearMarkClearedPayload(GearMarkClearedNote note)
-    {
-        Note = note ?? new GearMarkClearedNote(GearClearReason.Gone, "", false, -1);
-    }
-}
-
 public sealed class GearAnswerAppliedPayload : IEventPayload
 {
     private static readonly IReadOnlyList<(string U, Judge Judge, string RawWord)> EmptyTaken = Array.AsReadOnly(new (string, Judge, string)[0]);
@@ -356,16 +326,6 @@ public sealed class UnusedCarryStoredPayload : IEventPayload
         DestWhere = destWhere ?? "";
         PlannedChest = plannedChest ?? "";
         MatchedPlanned = matchedPlanned;
-    }
-}
-
-public sealed class GearMoveDeferredPayload : IEventPayload
-{
-    public GearMoveDeferredNote Note { get; }
-
-    public GearMoveDeferredPayload(GearMoveDeferredNote note)
-    {
-        Note = note ?? new GearMoveDeferredNote(GearDeferKind.ShareNoRoom, "", -1);
     }
 }
 
@@ -507,16 +467,6 @@ public sealed class DepositOverflowPayload : IEventPayload
     }
 }
 
-public sealed class StoreNoRoomPayload : IEventPayload
-{
-    public StoreNoRoomSnap Snap { get; }
-
-    public StoreNoRoomPayload(StoreNoRoomSnap snap)
-    {
-        Snap = snap ?? new StoreNoRoomSnap(false, null, 0, ChestTableAge.None, StoreFullChests.None);
-    }
-}
-
 public sealed class TidyNoChestPayload : IEventPayload
 {
     public string Item { get; }
@@ -581,7 +531,7 @@ public sealed partial class EventRecord
         StorageEventKind sub = n.Kind == ChestPlaceEventKind.Allowed ? StorageEventKind.ChestPlaceAllowed
             : n.Kind == ChestPlaceEventKind.PlacingLost ? StorageEventKind.ChestPlacingLost
             : StorageEventKind.ChestPlaceSkipped;
-        return new EventRecord(EventKind.StorageEvent, unix: unix, goalRev: goalRev, causeId: causeId ?? "", subKind: (int)sub, payload: new ChestPlacePayload(n));
+        return new EventRecord(EventKind.StorageEvent, unix: unix, goalRev: goalRev, causeId: causeId ?? "", subKind: (int)sub, payload: n);
     }
 
     public static EventRecord StorageStationPlaceReduced(
@@ -614,7 +564,7 @@ public sealed partial class EventRecord
         => new EventRecord(EventKind.StorageEvent, unix: unix, goalRev: goalRev, answerReport: answerReport, subKind: (int)StorageEventKind.StashApplied, payload: new StashAppliedPayload(taken, refused));
 
     public static EventRecord StorageOwedStoreHeld(OwedStoreHeldFact fact, string causeId = "", long unix = 0, int goalRev = 0)
-        => new EventRecord(EventKind.StorageEvent, unix: unix, goalRev: goalRev, causeId: causeId ?? "", subKind: (int)StorageEventKind.OwedStoreHeld, payload: new OwedStoreHeldPayload(fact));
+        => new EventRecord(EventKind.StorageEvent, unix: unix, goalRev: goalRev, causeId: causeId ?? "", subKind: (int)StorageEventKind.OwedStoreHeld, payload: fact ?? OwedStoreHeldFact.Error);
 
     public static EventRecord StorageOwedStoreSplitHeld(IReadOnlyList<(string Item, int Held, int Own)> heldList, string causeId = "", long unix = 0, int goalRev = 0)
         => new EventRecord(EventKind.StorageEvent, unix: unix, goalRev: goalRev, causeId: causeId ?? "", subKind: (int)StorageEventKind.OwedStoreSplitHeld, payload: new OwedStoreSplitHeldPayload(heldList));
@@ -635,7 +585,7 @@ public sealed partial class EventRecord
         => new EventRecord(EventKind.StorageEvent, unix: unix, goalRev: goalRev, causeId: causeId ?? "", subKind: (int)StorageEventKind.StoreDeferDone, payload: new StoreDeferDonePayload(items));
 
     public static EventRecord StorageGearMarkCleared(GearMarkClearedNote note, long unix = 0, int goalRev = 0)
-        => new EventRecord(EventKind.StorageEvent, unix: unix, goalRev: goalRev, subKind: (int)StorageEventKind.GearMarkCleared, payload: new GearMarkClearedPayload(note));
+        => new EventRecord(EventKind.StorageEvent, unix: unix, goalRev: goalRev, subKind: (int)StorageEventKind.GearMarkCleared, payload: note ?? new GearMarkClearedNote(GearClearReason.Gone, "", false, -1));
 
     public static EventRecord StorageGearAnswerApplied(
         int answerReport,
@@ -655,7 +605,7 @@ public sealed partial class EventRecord
         => new EventRecord(EventKind.StorageEvent, unix: unix, goalRev: goalRev, subKind: (int)StorageEventKind.UnusedCarryStored, payload: new UnusedCarryStoredPayload(item, destWhere, plannedChest, matchedPlanned));
 
     public static EventRecord StorageGearMoveDeferred(GearMoveDeferredNote note, long unix = 0, int goalRev = 0)
-        => new EventRecord(EventKind.StorageEvent, unix: unix, goalRev: goalRev, subKind: (int)StorageEventKind.GearMoveDeferred, payload: new GearMoveDeferredPayload(note));
+        => new EventRecord(EventKind.StorageEvent, unix: unix, goalRev: goalRev, subKind: (int)StorageEventKind.GearMoveDeferred, payload: note ?? new GearMoveDeferredNote(GearDeferKind.ShareNoRoom, "", -1));
 
     public static EventRecord StorageUnusedNoRoom(int waitingCount, long unix = 0, int goalRev = 0)
         => new EventRecord(EventKind.StorageEvent, unix: unix, goalRev: goalRev, subKind: (int)StorageEventKind.UnusedNoRoom, payload: new UnusedNoRoomPayload(waitingCount));
@@ -688,7 +638,7 @@ public sealed partial class EventRecord
         => new EventRecord(EventKind.StorageEvent, unix: unix, goalRev: goalRev, subKind: (int)StorageEventKind.DepositOverflow, payload: new DepositOverflowPayload(group, item, x, y, destRole));
 
     public static EventRecord StorageStoreNoRoom(StoreNoRoomSnap snap, string causeId = "", long unix = 0, int goalRev = 0)
-        => new EventRecord(EventKind.StorageEvent, unix: unix, goalRev: goalRev, causeId: causeId ?? "", subKind: (int)StorageEventKind.StoreNoRoom, payload: new StoreNoRoomPayload(snap));
+        => new EventRecord(EventKind.StorageEvent, unix: unix, goalRev: goalRev, causeId: causeId ?? "", subKind: (int)StorageEventKind.StoreNoRoom, payload: snap ?? new StoreNoRoomSnap(false, null, 0, ChestTableAge.None, StoreFullChests.None));
 
     public static EventRecord StorageTidyNoChest(string item, int count, ShareBaseWord baseWord, long unix = 0, int goalRev = 0)
         => new EventRecord(EventKind.StorageEvent, unix: unix, goalRev: goalRev, subKind: (int)StorageEventKind.TidyNoChest, payload: new TidyNoChestPayload(item, count, baseWord));
@@ -717,8 +667,8 @@ public static partial class AIReportEvents
             case StorageEventKind.ChestPlaceAllowed:
             case StorageEventKind.ChestPlacingLost:
             {
-                var p = ev.Payload as ChestPlacePayload;
-                return p == null ? "" : AIChestSort.FormatPlace(p.Note);
+                var p = ev.Payload as ChestSkipNote;
+                return p == null ? "" : AIChestSort.FormatPlace(p);
             }
             case StorageEventKind.StationPlaceReduced:
             {
@@ -737,8 +687,8 @@ public static partial class AIReportEvents
             }
             case StorageEventKind.OwedStoreHeld:
             {
-                var p = ev.Payload as OwedStoreHeldPayload;
-                return p == null ? "" : "store: " + AIOwedStore.FormatHeldFact(p.Fact);
+                var p = ev.Payload as OwedStoreHeldFact;
+                return p == null ? "" : "store: " + AIOwedStore.FormatHeldFact(p);
             }
             case StorageEventKind.OwedStoreSplitHeld:
             {
@@ -788,8 +738,8 @@ public static partial class AIReportEvents
             }
             case StorageEventKind.GearMarkCleared:
             {
-                var p = ev.Payload as GearMarkClearedPayload;
-                return p == null ? "" : GearJudged.FormatCleared(p.Note);
+                var p = ev.Payload as GearMarkClearedNote;
+                return p == null ? "" : GearJudged.FormatCleared(p);
             }
             case StorageEventKind.GearAnswerApplied:
             {
@@ -819,8 +769,8 @@ public static partial class AIReportEvents
             }
             case StorageEventKind.GearMoveDeferred:
             {
-                var p = ev.Payload as GearMoveDeferredPayload;
-                return p == null ? "" : AIUnusedMove.FormatDeferred(p.Note);
+                var p = ev.Payload as GearMoveDeferredNote;
+                return p == null ? "" : AIUnusedMove.FormatDeferred(p);
             }
             case StorageEventKind.UnusedNoRoom:
             {
@@ -881,8 +831,8 @@ public static partial class AIReportEvents
             }
             case StorageEventKind.StoreNoRoom:
             {
-                var p = ev.Payload as StoreNoRoomPayload;
-                return p == null ? "" : AIStoreRoute.FormatNoRoom(p.Snap);
+                var p = ev.Payload as StoreNoRoomSnap;
+                return p == null ? "" : AIStoreRoute.FormatNoRoom(p);
             }
             case StorageEventKind.TidyNoChest:
             {

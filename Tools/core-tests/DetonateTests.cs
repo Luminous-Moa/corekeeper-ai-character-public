@@ -16,7 +16,7 @@ public static class DetonateTests
         var f = new AIDetonateRules.Facts
         {
             Explosive = true, ClusterCount = 1, StandFound = true, RetreatFound = true, RetreatTiles = 3,
-            HpFrac = 1f, ToolFound = true, ToolMeasured = true, ToolHit = 3, WallHp = 287,
+            HpFrac = 1f, ToolFound = true, ToolId = "CopperMiningPick", WallReduction = 26, ToolGross = 29, WallHp = 287,
         };
         f.People.Add(new AIDetonateRules.Person { Name = "호스트(사람)", Read = true, Dist = 30f });
         return f;
@@ -51,6 +51,14 @@ public static class DetonateTests
         var r = AIDetonateRules.PickRetreat((-1, 0), walk, one, 3.75f, 4.4f, null);
         Program.Check(r != null && r.Count == 3 && r[r.Count - 1].Equals((-4, 0)) && AIDetonateRules.MinDist(-4, 0, one) >= 3.75f,
             "retreat: from the stand beside a lone wall, 3 cells straight back to 4.0 tiles");
+        {
+            // TCD1-5 (합의 1-8①): a desert explosive wall (blast radius 4.5) needs 6.25 tiles; the walk budget 4.4 never gets there
+            // on an open floor — the judge refuses it as '물러날 자리 없음' (no hit), so its unlit path is only reached here in core-tests
+            var rd = AIDetonateRules.PickRetreat((-1, 0), walk, one, AIDetonateRules.DSafe(4.5f), AIDetonateRules.MaxRetreatTiles, null);
+            var fd = OkFacts(); fd.Radius = 4.5f; fd.RetreatFound = rd != null; fd.WallId = "WallDesertExplosiveBlock"; fd.ToolGross = 65; fd.WallReduction = 0; fd.WallMaxPerHit = 1; fd.WallHp = 988;
+            Program.Check(Math.Abs(AIDetonateRules.DSafe(4.5f) - 6.25f) < 1e-4 && rd == null && !AIDetonateRules.Judge(fd, out string dwhy) && dwhy.Contains("물러날 자리가 없음") && dwhy.Contains("6.25칸"),
+                "TCD1-5 a desert explosive wall (R 4.5, D_safe 6.25) on an open floor: no retreat within 4.4 tiles -> the judge refuses it ('물러날 자리 없음')");
+        }
         // a dead-end corridor (D3): walls all round except toward the explosive wall
         var box = new HashSet<(int x, int y)> { (0, 0) };
         for (int x = -6; x <= 1; x++) { box.Add((x, 1)); box.Add((x, -1)); }
@@ -93,14 +101,59 @@ public static class DetonateTests
         f = OkFacts(); f.EnemyNearest = 6f; Program.Check(!AIDetonateRules.Judge(f, out why) && why.Contains("적"), "S1: an enemy within 8 tiles -> refused");
         f = OkFacts(); f.InCombat = true; Program.Check(!AIDetonateRules.Judge(f, out why) && why.Contains("전투"), "S1: in combat -> refused");
         f = OkFacts(); f.HpFrac = 0.6f; Program.Check(!AIDetonateRules.Judge(f, out why) && why.Contains("체력"), "health under 70% -> refused");
-        f = OkFacts(); f.ToolMeasured = false; Program.Check(!AIDetonateRules.Judge(f, out why) && why.Contains("실측"), "S3: no measured hit for this tool and wall -> refused");
-        f = OkFacts(); f.WallHp = 5; Program.Check(!AIDetonateRules.Judge(f, out why) && why.Contains("한 번에"), "S3: a wall that one or two hits may break -> refused");
-        Program.Check(AIDetonateRules.MeasuredHit("CopperMiningPick", "WallNaturalExplosiveBlock", out int hit) && hit == 3 && !AIDetonateRules.MeasuredHit("TinMiningPick", "WallNaturalExplosiveBlock", out _),
-            "S3: 1차 measured only the copper pick on the natural explosive wall");
+        f = OkFacts(); Program.Check(AIDetonateRules.Judge(f, out why), "S3: the best carried tool (CopperMiningPick, net 3 on reduction 26) on a 287 wall -> a hit");
+        f = OkFacts(); f.ToolFound = false; f.ToolId = ""; f.ToolGross = 0; Program.Check(!AIDetonateRules.Judge(f, out why) && why == "가진 캐는 도구가 없음", "S3: no carried mining tool -> refused");
+        f = OkFacts(); f.ToolId = "TinMiningPick"; f.ToolGross = 40; f.WallReduction = 40; Program.Check(!AIDetonateRules.Judge(f, out why) && why.Contains("줄지 않음(추정 한 번 피해 40 ≤ 감소 40)"), "S3: the best tool does not lower the wall -> refused");
+        f = OkFacts(); f.WallHp = 3; Program.Check(!AIDetonateRules.Judge(f, out why) && why.Contains("한 번에"), "S3: a wall one hit breaks (net 3 on 3 left) -> refused");
+        f = OkFacts(); f.WallHp = 5; Program.Check(AIDetonateRules.Judge(f, out _), "TCD1 1-8①: two hits that may break it are no refusal (net 3 on 5 left)");
+        Program.Check(AIDetonateRules.ToolWhy(false, "", 0, "", 0, 0, 0, 0, 287) == "가진 캐는 도구가 없음", "ToolWhy: no tool");
+        Program.Check(AIDetonateRules.ToolWhy(true, "TinMiningPick", 0, "W", 40, 40, 0, 0, 287) == "가진 캐는 도구 가운데 가장 나은 TinMiningPick(으)로도 이 벽이 줄지 않음(추정 한 번 피해 40 ≤ 감소 40)", "ToolWhy: the net hit is 0");
+        Program.Check(AIDetonateRules.ToolWhy(true, "CopperMiningPick", 0, "W", 29, 26, 0, 0, 3) == "한 번에 부서질 수 있음(추정 한 번 피해 3 ≥ 벽 체력 3)", "ToolWhy: one hit breaks it");
+        Program.Check(AIDetonateRules.ToolWhy(true, "CopperMiningPick", 0, "W", 29, 26, 0, 0, 287) == null && AIDetonateRules.ToolWhy(true, "CopperMiningPick", 0, "W", 29, 26, 0, 0, -1) == null, "ToolWhy: all hold (an unread hp passes the break check)");
+
+        // ---- TCD1 1-8①: the net hit through the wall's DamageReductionCD (TCD1 실측: 폭발벽-게임규칙-조사 3절), the fuse, the unlit memory
+        Program.Check(AIHandCapabilities.NetHit(65, 0, 1, 0) == 1 && AIHandCapabilities.NetHit(203, 0, 1, 0) == 1,
+            "1-8① natural explosive wall (hp 287, reduction 0, maxDamagePerHit 1): copper 65 and iron 203 both take 1 a hit");
+        Program.Check(AIDetonateRules.ToolWhy(true, "IronMiningPick", 0, "WallNaturalExplosiveBlock", 203, 0, 1, 0, 287) == null,
+            "1-8① iron (203) on a natural explosive wall (287, max 1): net 1 < 287 -> no refusal (the old hit × 2 ≥ hp refused it)");
+        Program.Check(AIHandCapabilities.NetHit(65, 1, 0, 0) == 64 && AIDetonateRules.ToolWhy(true, "CopperMiningPick", 0, "WallDirtBlock", 65, 1, 0, 0, 135) == null,
+            "1-8① a dirt wall (135, reduction 1, no cap) with copper: net 64 as measured — max 0 is no cap");
+        {
+            bool same = true;
+            for (int g = 0; g <= 300; g += 7) for (int rd = 0; rd <= 120; rd += 13) if (AIHandCapabilities.NetHit(g, rd, 0, 0) != Math.Max(0, g - rd)) same = false;
+            Program.Check(same, "1-8① with no per-hit bounds (max 0, min 0) the net hit is gross − reduction (not below 0), as ordinary wall mining reckons it");
+        }
+        Program.Check(AIHandCapabilities.NetHit(10, 40, 0, 5) == 5 && AIHandCapabilities.NetHit(10, 40, 0, 0) == 0, "1-8① minDamagePerHit lifts the net hit");
+        Program.Check(AIDetonateRules.FuseState(-1, 286, 287, 0.18f) == AIDetonateRules.Fuse.Lit && AIDetonateRules.FuseState(-1, -1, 287, 0.3f) == AIDetonateRules.Fuse.Waiting
+            && AIDetonateRules.FuseState(-1, -1, 287, 0.49f) == AIDetonateRules.Fuse.Waiting && AIDetonateRules.FuseState(-1, -1, 287, 0.5f) == AIDetonateRules.Fuse.Unlit
+            && AIDetonateRules.FuseState(-1, 287, 287, 0.3f) == AIDetonateRules.Fuse.Waiting && AIDetonateRules.FuseState(-1, 287, 287, 0.5f) == AIDetonateRules.Fuse.Unlit,
+            "1-8① the fuse: first damage +0.18 s (TCD1) is lit; no tile damage 0.5 s after the swing is unlit; a tile entity at full health (made, not hurt: TCD1-4) is no damage");
+        {
+            // TCD1 t6d·t6e: copper on a desert explosive wall (988, max 1) — net 1 by the data, no first damage in the game
+            Program.Check(AIDetonateRules.ToolWhy(true, "CopperMiningPick", 0, "WallDesertExplosiveBlock", 65, 0, 1, 0, 988) == null, "1-8① desert × copper passes the data rule before it was tried");
+            AIDetonateRules.UnlitWorld("tcd1-world-a");
+            if (AIDetonateRules.FuseState(-1, -1, 988, 0.5f) == AIDetonateRules.Fuse.Unlit) AIDetonateRules.NoteUnlit("CopperMiningPick", 0, "WallDesertExplosiveBlock");
+            string uw = AIDetonateRules.ToolWhy(true, "CopperMiningPick", 0, "WallDesertExplosiveBlock", 65, 0, 1, 0, 988);
+            Program.Check(uw == AIDetonateRules.UnlitText("CopperMiningPick", 0, "WallDesertExplosiveBlock") && uw.Contains("불이 안 붙었음") && uw.Contains("0.5초"),
+                "1-8① after the unlit hit the same tool on the same wall is refused for the run");
+            Program.Check(AIDetonateRules.ToolWhy(true, "TinMiningPick", 0, "WallDesertExplosiveBlock", 106, 0, 1, 0, 988) == null
+                && AIDetonateRules.ToolWhy(true, "CopperMiningPick", 1, "WallDesertExplosiveBlock", 65, 0, 1, 0, 988) == null
+                && AIDetonateRules.ToolWhy(true, "CopperMiningPick", 0, "WallNaturalExplosiveBlock", 65, 0, 1, 0, 287) == null,
+                "1-8① only that (tool id + variation, wall) pair: tin on desert, another variation, copper on natural still pass");
+            var uf = OkFacts(); uf.ToolId = "CopperMiningPick"; uf.ToolVariation = 0; uf.WallId = "WallDesertExplosiveBlock"; uf.ToolGross = 65; uf.WallReduction = 0; uf.WallMaxPerHit = 1; uf.WallHp = 988;
+            Program.Check(uf.ToolHit == 1 && !AIDetonateRules.Judge(uf, out string ujw) && ujw.Contains("불이 안 붙었음"), "1-8① the judge refuses the remembered pair (net 1 in its facts)");
+            AIDetonateRules.UnlitWorld("tcd1-world-a");
+            bool sameWorldKeeps = AIDetonateRules.Unlit("CopperMiningPick", 0, "WallDesertExplosiveBlock");
+            AIDetonateRules.UnlitWorld("tcd1-world-b");
+            Program.Check(sameWorldKeeps && !AIDetonateRules.Unlit("CopperMiningPick", 0, "WallDesertExplosiveBlock")
+                && AIDetonateRules.ToolWhy(true, "CopperMiningPick", 0, "WallDesertExplosiveBlock", 65, 0, 1, 0, 988) == null,
+                "TCD1-4 the unlit memory is per world: the same world again keeps it, another world forgets it");
+        }
 
         // ---- first damage (M3), end (M6), move filter (R2)
-        Program.Check(AIDetonateRules.FirstDamage(-1, 284) && AIDetonateRules.FirstDamage(287, 284) && !AIDetonateRules.FirstDamage(284, 284) && !AIDetonateRules.FirstDamage(-1, -1),
-            "M3: no tile entity before the hit (-1) then a value is the first damage; a lower value too");
+        Program.Check(AIDetonateRules.FirstDamage(-1, 284, 287) && AIDetonateRules.FirstDamage(287, 284, 287) && !AIDetonateRules.FirstDamage(284, 284, 287) && !AIDetonateRules.FirstDamage(-1, -1, 287)
+            && !AIDetonateRules.FirstDamage(-1, 287, 287) && AIDetonateRules.FirstDamage(-1, 287, 0),
+            "M3: no tile entity before the hit (-1) then a value below full health is the first damage (TCD1-4: full health is not; unknown max: any value); a lower value too");
         Program.Check(AIDetonateRules.EndState(3, 3, 0f, 3f, 3.3f, 4.2f) == AIDetonateRules.End.Running && AIDetonateRules.EndState(3, 3, 0f, 3f, 3.7f, 4.2f) == AIDetonateRules.End.AllGone,
             "M6: all walls gone -> done 0.6 s after the last one (gone -> damage 0.5 s)");
         Program.Check(AIDetonateRules.EndState(3, 1, 0f, 2.7f, 5f, 4.2f) == AIDetonateRules.End.Running && AIDetonateRules.EndState(3, 1, 0f, 2.7f, 6.95f, 4.2f) == AIDetonateRules.End.Quiet,
@@ -133,6 +186,64 @@ public static class DetonateTests
         Program.Check(det.Contains("if (minD >= dSafe && !otherLit)") && det.Contains("AIDetonate.Unlock(server, player, now, \"arrived\");"), "R3: arrived = standing D_safe from every cluster wall; the lock goes then");
         Program.Check(det.Contains("tp-moved") && det.Contains("if (s.Locked && now - s.LockAt > (s.LockKind == \"dodge\" ? Math.Max(AIDetonateRules.FailSafe, s.LockGuard + 0.5f) : AIDetonateRules.FailSafe))"), "R3: a teleport drops the planned way; the time guard is the breakdown guard only");
         Program.Check(cmd.Contains("case \"detonate\":") && cmd.Contains("case \"detprobe\":") && body.Contains("\"detonate\", \"detprobe\","), "1-2: the two TEST-ONLY commands are registered");
+        {
+            string b1Rules = Src("Core/AIDetonateRules.cs");
+            bool b1Old = true;
+            foreach (var b1s in new[] { "CopperMiningPick", "WallNaturalExplosiveBlock", "구리 곡괭이", "MeasuredHit", "ToolMeasured" }) if (det.Contains(b1s) || b1Rules.Contains(b1s)) b1Old = false;
+            Program.Check(b1Old, "B1: no copper pick × natural explosive wall pair, no measured table in AIDetonate / AIDetonateRules");
+            string b1Row = DetBody(det, "internal static bool ScriptRow(");
+            Program.Check(b1Row.Contains("AIDetonateRules.ToolWhy(") && b1Row.Contains("TileEntityHealth"), "B1: the gather script's row uses the judge's tool conditions on the wall's data (net hit, hp)");
+            int b1Ap = det.IndexOf("case Phase.Approach:"), b1An = b1Ap < 0 ? -1 : det.IndexOf("case Phase.Announce:", b1Ap);
+            string b1Approach = b1Ap < 0 || b1An < 0 ? "" : det.Substring(b1Ap, b1An - b1Ap);
+            int b1Sw = det.IndexOf("case Phase.Swing:", b1An < 0 ? 0 : b1An);
+            string b1Announce = b1An < 0 || b1Sw < 0 ? "" : det.Substring(b1An, b1Sw - b1An);
+            string b1Holds = DetBody(det, "private bool HoldsPlanTool(");
+            int b1Judge = b1Announce.IndexOf("AIDetonate.Judge("), b1Check = b1Announce.IndexOf("if (!HoldsPlanTool(server, player))"), b1Lock = b1Announce.IndexOf("AIDetonate.Lock(Run, now);");
+            Program.Check(b1Approach.Contains("if (!HoldsPlanTool(server, player))") && b1Judge >= 0 && b1Check > b1Judge && b1Lock > b1Check
+                && b1Holds.Contains("item.objectID == _plan.Tool && item.variation == _plan.ToolVariation") && b1Holds.Contains("PlayerController.ItemIsBroken(item.objectData)")
+                && det.Contains("plan.ToolVariation = f.ToolFound && AIInventory.Read(server, player, toolSlot, out var toolItem) ? toolItem.variation : 0;"),
+                "B1: the hand slot must hold the tool the judge priced (id and variation, not broken) before the hit and again after the last judge before the lock, else cancelled");
+            Program.Check(det.Contains("inHand.objectID != id || inHand.variation != variation") && det.Contains("AIDetonate.StartProbe(server, player, _t, _mode, now, id, variation, b, red, lasting, est, maxPerHit, AIHandCapabilities.NetHit(gross, red, maxPerHit, minPerHit));")
+                && det.Contains("tool={tool} variation={variation} bonus={bonus}"),
+                "B1: DETPROBE swings the item it priced (id and variation) and records its variation");
+        }
+
+        // ---- TCD1 1-8①: the wiring of the net hit and the unlit end
+        {
+            string tile = Src("AITileReader.cs");
+            Program.Check(tile.Contains("reduction = dr.reduction; maxPerHit = dr.maxDamagePerHit; minPerHit = dr.minDamagePerHit;"), "1-8① the wall data reads reduction, maxDamagePerHit and minDamagePerHit from the same prefab DamageReductionCD");
+            string judgeR = DetBody(det, "internal static bool Judge(World server");
+            Program.Check(judgeR.Contains("out wallRed, out wallMax, out wallMin, out ObjectID obj") && judgeR.Contains("f.WallMaxPerHit = wallMax; f.WallMinPerHit = wallMin; f.WallId = plan.Wall;")
+                && judgeR.Contains("f.ToolVariation = plan.ToolVariation;") && !judgeR.Contains("- f.WallReduction") && judgeR.Contains("max={f.WallMaxPerHit}") && judgeR.Contains("net={f.ToolHit}"),
+                "1-8① the judge's facts carry the wall's per-hit bounds, its id and the tool's variation; its line shows max and net");
+            string row = DetBody(det, "internal static bool ScriptRow(");
+            Program.Check(row.Contains("AIDetonateRules.ToolWhy(has, tid.ToString(), tvar, wallObj.ToString(), gross, red, maxPerHit, minPerHit, hp)"), "1-8① the gather script's row asks the same tool conditions with the bounds, variation and wall");
+            string pick = DetBody(det, "private static bool PickTool(");
+            string body2 = Src("AIBody.cs"), best = DetBody(body2, "internal static bool BestMiningFor(");
+            string approach = DetBody(det, "case Phase.Approach:");
+            Program.Check(row.Contains("bool has = PickTool(server, player, red, wallObj.ToString(),") && judgeR.Contains("f.ToolFound = PickTool(server, player, f.WallReduction, plan.Wall,")
+                && pick.Contains("(o, v) => AIDetonateRules.Unlit(o.ToString(), v, wall))") && pick.Contains("|| AIBody.BestMiningFor(server, player, red, out slot, out id, out bonus);")
+                && best.Contains("(skip == null || !skip(buf[i].objectID, buf[i].variation))")
+                && approach.IndexOf("AIItems.ToHotbar(server, player, _plan.Tool, _plan.ToolVariation, out string moved)") > approach.IndexOf("AIBody.HandSlot(")
+                && approach.IndexOf("AIItems.ToHotbar(") < approach.IndexOf("_hand = new AIHandLease("),
+                "TCD1-4 the judge and the row pick the best tool that did not fail this wall (only those carried: the best, refused as unlit); the hand takes the priced tool to the hotbar when the hand rule picks another");
+            Program.Check(Src("AIMemory.cs").Contains("AIBlastWatch.Clear(); AIDetonateRules.UnlitWorld(w);"), "TCD1-4 another world forgets the unlit hits (AIMemory's world change)");
+            Program.Check(det.Contains("max={maxPerHit} net={net}"), "1-8① the DETPROBE start line shows max and net");
+            Program.Check(det.Contains("            default:\n                WatchFuse(server, now);\n                return Walk(server, player, now, pos);"),
+                "1-8① while walking out the fuse is watched");
+            string fuse = DetBody(det, "private void WatchFuse(");
+            Program.Check(fuse.Contains("_fuse = AIDetonateRules.FuseState(_tileHpFirst, hp, _plan.WallMaxHp, now - _swingAt);") && DetBody(det, "case Phase.Swing:").Contains("WatchFuse(server, now);")
+                && fuse.IndexOf("AIDetonateRules.NoteUnlit(_plan.Tool.ToString(), _plan.ToolVariation, _plan.Wall);") > fuse.IndexOf("else if (_fuse == AIDetonateRules.Fuse.Unlit)")
+                && DetBody(det, "internal static bool Judge(World server").Contains("plan.WallMaxHp = maxHp;"),
+                "1-8①·TCD1-4 the swing and the walk out keep the fuse by the one rule (FirstDamage below the wall's full health, 0.5 s); unlit is remembered when it is known");
+            string walkSrc = DetBody(det, "private BodyInput Walk(World server, Entity player, float now, float3 pos)");
+            int safe = walkSrc.IndexOf("if (minD >= dSafe && !otherLit)"), wait = walkSrc.IndexOf("if (_fuse == AIDetonateRules.Fuse.Waiting) return new BodyInput { slot = _slot };"),
+                eu = walkSrc.IndexOf("if (_fuse == AIDetonateRules.Fuse.Unlit) return EndUnlit(server, player, now);"), dn = walkSrc.IndexOf("var done = Finish(SkillStatus.Done,");
+            string unlit = DetBody(det, "private BodyInput EndUnlit(");
+            int cz = unlit.IndexOf("AIDetonate.CloseUnlit(now);"), fi = unlit.IndexOf("Finish(SkillStatus.Failed, \"불 안 붙음: \""), ul = unlit.IndexOf("AIDetonate.Unlock(server, player, now, \"unlit\");");
+            Program.Check(safe >= 0 && wait > safe && eu > wait && dn > eu && cz >= 0 && fi > cz && ul > fi && CountOf(det, "EndUnlit(server, player, now)") == 1,
+                "TCD1-4 unlit ends the hit only at the safe distance (the zone closes, the skill fails '불 안 붙음', then the lock goes); arrived before the fuse is known: it stands until it is");
+        }
 
         // ---- 검수 1 (detonate-impl-review-1.md 5절): F1~F4 and the public judge
         {
@@ -617,5 +728,15 @@ public static class DetonateTests
             "fix13 2-6: no way out in time: the dodge walks to the farthest reachable cell (DODGE farthest)");
         Program.Check(det.Contains("Math.Max(0, em.GetComponentData<HealthCD>(player).health) : -1;"), "fix13: a down that reads below 0 (L8 69 -> -21) is down (no dodge restarts while down)");
         Program.Check(cb.Contains("if (!x.cameFromBomb) ev.BlastBy = AIBlastWatch.LitByNear("), "fix13: a wall's own blast (no cameFromExplosive) is looked up among the lit clusters; a bomb is not");
+    }
+
+    static int CountOf(string src, string call) { int n = 0, i = 0; while ((i = src.IndexOf(call, i, StringComparison.Ordinal)) >= 0) { n++; i += call.Length; } return n; }
+    static string DetBody(string src, string head)
+    {
+        int i = src.IndexOf(head, StringComparison.Ordinal);
+        if (i < 0) return "";
+        int b = src.IndexOf('{', i), d = 0;
+        for (int j = b; j < src.Length; j++) { if (src[j] == '{') d++; else if (src[j] == '}' && --d == 0) return src.Substring(i, j - i + 1); }
+        return src.Substring(i);
     }
 }

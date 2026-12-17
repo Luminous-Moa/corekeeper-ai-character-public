@@ -230,14 +230,14 @@ public static class NoCutTests
             var f = new NoWayFacts { Start = (0, 0), Goal = (30, 0), Closest = (12, 0), CloseDist = 18, StartDist = 30, Reached = 400, Capped = true };
             var kinds = new[] { NoWayBlock.Wall, NoWayBlock.Water, NoWayBlock.Unseen, NoWayBlock.Root, NoWayBlock.Lava, NoWayBlock.Object, NoWayBlock.Pit, NoWayBlock.Door, NoWayBlock.Other };
             for (int i = 0; i < n; i++)
-                f.Blocks.Add((kinds[i], i == 0 ? "WallDirtBlock" : "", $"보이는 것 {i}번, 체력 135, 지금 곡괭이로 약 {i + 3}번 쳐야 부서짐", new System.Collections.Generic.List<(int x, int y)> { (13, i), (13, i + 10), (14, i) }));
+                f.Blocks.Add((kinds[i], i == 0 ? "WallDirtBlock" : "", $"보이는 것 {i}번, 체력 135, 지금 맨손으로 약 {i + 3}번 쳐야 부서짐", new System.Collections.Generic.List<(int x, int y)> { (13, i), (13, i + 10), (14, i) }));
             return f;
         }
         var many = F(9);
         string text = many.Text(), reason = many.Reason("길 없음"), shortText = many.ShortText(), tight = many.Text(80);
         string all = text + reason + shortText + tight;
         bool counted = System.Text.RegularExpressions.Regex.IsMatch(text, @" 외 \d+종$") && System.Text.RegularExpressions.Regex.IsMatch(shortText, @" 외 \d+종, 찾기 400칸에서 멈춤$");
-        Check(!all.Contains("…") && counted && text.Length <= 360 && shortText.Length <= 200 && text.Contains("찾기를 400칸에서 멈춤") && text.Contains("벽 WallDirtBlock(보이는 것 0번, 체력 135, 지금 곡괭이로 약 3번 쳐야 부서짐)")
+        Check(!all.Contains("…") && counted && text.Length <= 360 && shortText.Length <= 200 && text.Contains("찾기를 400칸에서 멈춤") && text.Contains("벽 WallDirtBlock(보이는 것 0번, 체력 135, 지금 맨손으로 약 3번 쳐야 부서짐)")
               && reason.StartsWith("길 없음(막는 것: 벽·물·아직 못 본 땅 등) — 내가 보거나") && tight.Contains("벽 WallDirtBlock(보이는 것 0번") && tight.EndsWith(" 외 8종"),
             $"NC2 no-way words: nine blocks over the size — the nearest whole, the rest counted, nothing cut ({text.Length}/360, {shortText.Length}/200; one block at least when even that is over: {tight.Length}): {text} | {shortText}");
         var few = F(2);

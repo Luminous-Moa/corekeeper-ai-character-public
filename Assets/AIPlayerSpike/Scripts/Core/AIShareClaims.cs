@@ -762,7 +762,7 @@ public sealed class ShareRegistry
 }
 
 // Immutable snapshot of plan claims released after no progress.
-public sealed class ShareClaimsReleasedNote
+public sealed class ShareClaimsReleasedNote : IEventPayload
 {
     private static readonly IReadOnlyList<(string Item, int Count)> EmptyClaims = Array.AsReadOnly(new (string, int)[0]);
 

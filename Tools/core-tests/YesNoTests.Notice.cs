@@ -7,7 +7,7 @@ public static partial class YesNoTests
     // a rig whose engine's decisions go to a notice; Lines: what would be said in chat
     sealed class NoticeRig
     {
-        public Rig R; public AIYesNoNotice N = new AIYesNoNotice { KeyVariable = () => "CELERIS_API_KEY", CapUsd = () => 20 };
+        public Rig R; public AIYesNoNotice N = new AIYesNoNotice { CapUsd = () => 20 };
         public List<string> Lines = new List<string>();
         public NoticeRig(System.Func<int, bool, Plan> reply)
         {
@@ -100,12 +100,12 @@ public static partial class YesNoTests
         var k = new NoticeRig((i, yf) => new Plan { P = 0.9 });
         k.R.E.KeyMissing = () => true;
         k.Ask("a"); k.Ask("b"); k.Ask("c", "m2");
-        Program.Check(k.Lines.Count == 1 && k.Lines[0] == "AI: CELERIS_API_KEY 가 없어 Celeris 예/아니오 판단을 쉬고 기본값으로 진행합니다." && k.R.Calls.Count == 0,
-            "notice: no key → one line naming the key variable, not repeated by every question");
+        Program.Check(k.Lines.Count == 0 && k.R.Calls.Count == 0,
+            "notice: no key falls back silently without making a call");
         k.R.E.KeyMissing = null; k.R.E.OverBudget = () => true; k.R.T += 1; k.Ask("d");
-        Program.Check(k.Lines.Count == 2 && k.Lines[1] == "AI: 이달 Celeris 비용 상한($20)에 닿아 예/아니오 판단을 쉬고 기본값으로 진행합니다.", "notice: another kind (the cost cap) is told at once, with its own line");
+        Program.Check(k.Lines.Count == 1 && k.Lines[0] == "AI: 이달 Celeris 비용 상한($20)에 닿아 예/아니오 판단을 쉬고 기본값으로 진행합니다.", "notice: the cost cap is reported immediately");
         k.R.E.OverBudget = null; k.Ask("e");
-        Program.Check(k.Lines.Count == 3 && k.Lines[2] == "AI: Celeris 예/아니오 판단이 다시 됩니다.", "notice: the key or the cap fixed → 'works again' at the first call that works");
+        Program.Check(k.Lines.Count == 2 && k.Lines[1] == "AI: Celeris 예/아니오 판단이 다시 됩니다.", "notice: the cap lifted → 'works again' at the first call that works");
 
         var t = new NoticeRig((i, yf) => new Plan { Never = true });
         t.Ask("a"); t.Ask("b");

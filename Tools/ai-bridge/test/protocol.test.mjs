@@ -10,7 +10,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { shape, dropsText, cliErr, envelope, errUnknownMember, errBusy, errSpawn, errLogin, errAuth, errNotFound, errBridge } from '../protocol.mjs';
+import { createItemNames } from '../item-names.mjs';
+import { aboutKey, aboutKeys, shape, dropsText, cliErr, envelope, errUnknownMember, errBusy, errSpawn, errLogin, errAuth, errNotFound, errBridge } from '../protocol.mjs';
 import { createPlan } from '../plan.mjs';
 import { createPreflight } from '../preflight.mjs';
 
@@ -224,7 +225,24 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
     [{ decision: 'keep', order: 'done', base: [{ do: 'area_redo', note: '남쪽 굴' }, 'x', { do: 'move_main', at: ' ' }, { at: 'here' }] },
       ['base[1] "x" 뺌(객체가 아님)', 'base[2] {"do":"move_main","at":" "} 뺌(at은 비지 않은 장소 글)', 'base[3] {"at":"here"} 뺌(do는 move_main·add_outpost·remove_outpost·area_stop·area_start·area_redo)'],
       { base: [{ do: 'area_redo', note: '남쪽 굴' }] }],
-    [{ decision: 'keep', order: 'done', base: [{ do: 'area_redo', note: 5, why: 'x' }] }, [], { base: [{ do: 'area_redo' }] }],   // an entry's other keys and a non-string note go without a line (as avoid's why)
+    [{ decision: 'keep', order: 'done', base: [{ do: 'area_redo', note: 5, why: 'x' }] },
+      ['base[0]의 알 수 없는 칸 "why" 뺌(쓸 수 있는 칸: do·at·note)', 'base[0]의 note 5 뺌(글자가 아님)'], { base: [{ do: 'area_redo' }] }],
+    ...[null, undefined, '', ' '].map(note => [{ decision: 'keep', base: { do: 'area_redo', note } },
+      note == null ? [] : [`base의 note "${note}" 뺌(비지 않은 글자)`], { base: [{ do: 'area_redo' }] }]),
+    ...['가'.repeat(120), '가'.repeat(119) + '😀'].flatMap(note => ['', 'x'].map(tail => [
+      { decision: 'keep', base: { do: 'area_redo', note: ' ' + note + tail + ' ' } },
+      tail ? ['base의 note는 앞 120자만 유지했고 초과분은 잘림'] : [], { base: [{ do: 'area_redo', note }] }])),
+    ...['x', null].map(note => [{ decision: 'keep', base: { do: 'area_stop', note } },
+      ['base의 알 수 없는 칸 "note" 뺌(쓸 수 있는 칸: do·at)'], { base: [{ do: 'area_stop' }] }]),
+    [{ decision: 'keep', about: null }, [], { about: undefined }],
+    [{ decision: 'keep', about: ['n:A', 'n: A', 'o:007', 'o:7'] }, [], { about: ['n:A', 'o:7'] }],
+    [{ decision: 'keep', about: 'n:A' }, ['about "n:A" 뺌(목록이 아님: ["o:번호", "n:이름", "area:바이옴", "p:이름"] 꼴)'], { about: undefined }],
+    [{ decision: 'keep', about: [1, 'N:a', 'p: ', 'o:1a', 'n:' + '가'.repeat(59)] },
+      ['about[0] 1 뺌(글자가 아님)', 'about[1] "N:a" 뺌(접두사는 o:·n:·area:·p: 가운데 하나)', 'about[2] "p: " 뺌(접두사 뒤 이름이 비어 있음)',
+        'about[3] "o:1a" 뺌(o: 뒤는 숫자만 씀)', `about[4] "n:${'가'.repeat(59)}" 뺌(60자 초과)`], { about: undefined }],
+    [{ decision: 'keep', about: ['n:A', 'n:B', 'n:C', 'n:D', 'n:E', 'n:F', 'n:G', 'n:G', 'o:007', 'o:7'] },
+      ['about[6] "n:G" 뺌(최대 6개까지만 받음)', 'about[8] "o:007" 뺌(최대 6개까지만 받음)'], { about: ['n:A', 'n:B', 'n:C', 'n:D', 'n:E', 'n:F'] }],
+    [{ decision: 'keep', about: ['x'.repeat(78) + '😀z'] }, [`about[0] "${'x'.repeat(78)}😀… 뺌(접두사는 o:·n:·area:·p: 가운데 하나)`], { about: undefined }],
   ];
   const bad = [];
   for (const [a, wantDrops, wantFields] of D) {
@@ -594,6 +612,24 @@ ok(same(keys(eDrop), [...ENVELOPE_KEYS.slice(0, -1), 'memdb_note', 'shape_droppe
   && same(keys(envelope({ ...base, error: null, answer: { decision: 'keep' }, bad: null, shapeDropped: undefined })), ENVELOPE_KEYS)
   && same(keys(envelope({ ...base, error: 'parse', answer: null, bad: 'bad decision', shapeDropped: 'x' })), ENVELOPE_KEYS),
   'L20: shape_dropped just before recall_summary; none or an error: the keys as before');
+{
+  const max = 'p:' + '😀'.repeat(29);
+  ok(aboutKey(max) === max && aboutKey(max + 'x') === null
+    && same(aboutKeys(['\u0085n: A', 'n:A', 'n:a', 'o:007', 'o:7']), ['n:A', 'n:a', 'o:7']), 'about preserves case, whitespace rules and UTF-16 limit');
+  const names = createItemNames({ nodes: { 'o:1': { name: 'Wood', ko: '나무' } } });
+  const { answer, drops: nameDrops, error } = names.decodeAnswer({
+    decision: 'keep', base: [{ do: 'area_redo', note: '가'.repeat(121) }, { do: 'area_stop', note: null }, { do: 'area_redo', note: null }],
+    about: ['n:미등록', 'n:나무', 'n:Wood', 'n:B', 'n:C', 'n:D', 'n:E', 'n:F', 'n:G', 'n:G', 'o:007', 'o:7', 1, 2, 3, 4, 5],
+  });
+  const drops = [...nameDrops];
+  const bad = shape(answer, [], drops);
+  const out = envelope({ ...base, error, answer, bad, shapeDropped: dropsText(drops) });
+  const expected = ['about 알 수 없는 품목 ‘미등록’. 보고·기억에 나온 이름을 그대로 씀', 'base[0]의 note는 앞 120자만 유지했고 초과분은 잘림',
+    'base[1]의 알 수 없는 칸 "note" 뺌(쓸 수 있는 칸: do·at)', 'about[6] "n:G" 뺌(최대 6개까지만 받음)', 'about[7] "o:007" 뺌(최대 6개까지만 받음)',
+    'about[9] 1 뺌(글자가 아님)', 'about[10] 2 뺌(글자가 아님)', 'about[11] 3 뺌(글자가 아님)', '외 2개'].join(' / ');
+  ok(!bad && out.ok && nameDrops.length === 1 && out.shape_dropped === expected && out.answer.about[0] === 'n:Wood'
+    && out.answer.base[0].note === '가'.repeat(120), 'name drops precede shape drops in a single capped envelope field', out.shape_dropped);
+}
 const eParse = envelope({ ...base, error: 'parse', answer: { decision: 'nope' }, bad: 'bad decision' });
 ok(eParse.ok === false && eParse.answer === null && eParse.detail === 'bad decision' && same(keys(eParse), ENVELOPE_KEYS), 'parse: answer null, detail = the shape error, same keys');
 const eLoop = envelope({ ...base, error: 'timeout', answer: null, bad: null, loop: { ...loopOk, error: 'timeout', detail: '판단 마감' } });

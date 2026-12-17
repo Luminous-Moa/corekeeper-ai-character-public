@@ -12,7 +12,7 @@ public static class TileFailureTests
     public static void Run()
     {
         var a = new TileFailures("일굴 칸");
-        string detail = "사이를 막는 것 벽 WallDirtBlock(보이는 벽, 체력 135, 지금 곡괭이로 약 3번 쳐야 부서짐: 한 번에 약 84 피해 중 벽이 39를 막음)";
+        string detail = "사이를 막는 것 벽 WallDirtBlock(보이는 벽, 체력 135, 지금 맨손으로 약 3번 쳐야 부서짐: 한 번에 약 84 피해 중 벽이 39를 막음)";
         var blockA = new[] { (23, 7), (23, 8) }; var blockB = new[] { (23, 8), (23, 9) };
         int k = 0;
         foreach (var t in new[] { (21, 9), (20, 9), (20, 8), (19, 8), (19, 7), (19, 9) }) a.Add(t.Item1, t.Item2, Cause, detail, k % 2 == 0 ? (24, 8) : (24, 9), k++ % 2 == 0 ? blockA : blockB, Key, "벽");
@@ -120,7 +120,7 @@ public static class ReportDedupTests
     {
         // a pocket x 0..2, y -1..1; a wall column at x = 3, unseen ground past it; the goal (5,0)
         Func<(int x, int y), bool> open = t => t.x >= 0 && t.x <= 2 && Math.Abs(t.y) <= 1 || t == (5, 0);   // the goal tile itself walkable
-        const string seenWall = "보이는 벽, 체력 135, 지금 곡괭이로 약 3번 쳐야 부서짐: 한 번에 약 84 피해 중 벽이 39를 막음";
+        const string seenWall = "보이는 벽, 체력 135, 지금 맨손으로 약 3번 쳐야 부서짐: 한 번에 약 84 피해 중 벽이 39를 막음";
         Func<(int x, int y), (NoWayBlock, string, string)> what = t => t.x == 3 ? (NoWayBlock.Wall, "WallDirtBlock", seenWall) : t.x < 0 ? (NoWayBlock.Water, "", "기억") : (NoWayBlock.Unseen, "", "");
         var f = Diag((0, 0), (5, 0), 0.45f, open, what);
         string text = f.Text(), reason = f.Reason("길 없음");
@@ -171,7 +171,7 @@ public static class ReportDedupTests
     static void WalkKeys()
     {
         Func<(int x, int y), bool> open = t => t.x >= 0 && t.x <= 2 && Math.Abs(t.y) <= 1 || t == (5, 0);
-        var seen = Diag((0, 0), (5, 0), 0.45f, open, t => t.x == 3 ? (NoWayBlock.Wall, "WallDirtBlock", "보이는 벽, 체력 135, 지금 곡괭이로 약 3번 쳐야 부서짐: 한 번에 약 84 피해 중 벽이 39를 막음") : (NoWayBlock.Unseen, "", ""));
+        var seen = Diag((0, 0), (5, 0), 0.45f, open, t => t.x == 3 ? (NoWayBlock.Wall, "WallDirtBlock", "보이는 벽, 체력 135, 지금 맨손으로 약 3번 쳐야 부서짐: 한 번에 약 84 피해 중 벽이 39를 막음") : (NoWayBlock.Unseen, "", ""));
         var remembered = Diag((-1, 0), (-5, -3), 0.45f, t => t.x <= -1 && t.x >= -2 && Math.Abs(t.y) <= 1 || t == (-5, -3), t => (NoWayBlock.Wall, "", "기억, 종류 모름"));
         var stuck = Diag((0, 0), (5, 0), 0.45f, t => t == (5, 0), t => (NoWayBlock.Critter, "Firefly", "보이는 것"));
         WalkFailWords Walk(NoWayFacts f, string lead, string tail = "") { string words = f.Reason("길 없음"); return WalkFailWords.Of(lead, words, f.KeyWords, f.VisibleHead, tail); }
@@ -298,9 +298,9 @@ public static class ReportDedupTests
         (NoWayBlock, string, string) What((int x, int y) t, (int x, int y) me)
         {
             bool inView = Math.Abs(t.x - me.x) <= 15 && Math.Abs(t.y - me.y) <= 9;   // the view rectangle round the body
-            if (Ring(t)) return inView ? (NoWayBlock.Wall, "WallDirtBlock", "보이는 벽, 체력 135, 지금 곡괭이로 약 2번 쳐야 부서짐: 한 번에 약 84 피해 중 벽이 1를 막음") : (NoWayBlock.Wall, "", "기억, 종류 모름");
+            if (Ring(t)) return inView ? (NoWayBlock.Wall, "WallDirtBlock", "보이는 벽, 체력 135, 지금 맨손으로 약 2번 쳐야 부서짐: 한 번에 약 84 피해 중 벽이 1를 막음") : (NoWayBlock.Wall, "", "기억, 종류 모름");
             if (t == bench) return (NoWayBlock.Object, "WoodenWorkBench", "보이는 것");
-            if (Temple(t)) return (NoWayBlock.Wall, "WallDesertTempleBlock2", "보이는 벽, 체력 988, 지금 곡괭이로는 쳐도 줄지 않음");
+            if (Temple(t)) return (NoWayBlock.Wall, "WallDesertTempleBlock2", "보이는 벽, 체력 988, 지금 맨손으로는 쳐도 줄지 않음");
             if (Statue(t)) return (NoWayBlock.Object, "TheCore", "보이는 것");
             return (NoWayBlock.Other, "", "막힌 칸으로 기억, 까닭 모름");
         }

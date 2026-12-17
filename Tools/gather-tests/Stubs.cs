@@ -216,12 +216,10 @@ internal static class RootPull
 public static partial class AIEdge
 {
     public static readonly HashSet<int2> Edge=new HashSet<int2>(); public static bool IsEdgeTile(int2 t)=>Edge.Contains(t); public static bool AnyIsEdgeTile(int2 t)=>IsEdgeTile(t); public static bool IsProtectedWall(int2 t)=>Edge.Contains(t);
-    // 검수 F1: the real one asks Core AIBaseGuard.RootJoinRefusal on the character's base shape (core-tests RF10 on real shapes)
-    // 재검수 N1: the same one line as AIEdge.Guard.cs — the Core rule AIRootFast.JoinRefusal over this member's plan (Refuse stands
-    // for the shape's reading) and the shared bases (Shared stands for AIShare.InSharedBase)
     public static bool PlanActive=true; public static readonly HashSet<int2> Shared=new HashSet<int2>();
     public static readonly Dictionary<int2,string> Refuse=new Dictionary<int2,string>();
-    public static string RootJoinRefusal(int2 t)=>AIRootFast.JoinRefusal(PlanActive,PlanActive&&Refuse.TryGetValue(t,out var w)?w:null,!PlanActive&&Shared.Contains(t));
+    public static string RootJoinRefusal(int2 t)=>PlanActive&&Refuse.TryGetValue(t,out var w)?w:null;
+    public static bool IsProtectedRoot(int2 t)=>RootJoinRefusal(t)!=null||AnyIsEdgeTile(t);
 }
 public partial class TunnelPlan
 {

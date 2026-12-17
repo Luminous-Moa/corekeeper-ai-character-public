@@ -117,8 +117,22 @@ const got = (r) => { try { return JSON.parse(r.text); } catch { return {}; } };
   const lines = [];
   const l2 = createLlm({ table, secrets: { claude_token: { value: TOKEN } }, home: T, bins, log: (o) => lines.push(o) });
   const stale = path.join(T, 'work', 'gpt', 'left-behind'); fs.mkdirSync(stale, { recursive: true });
+  const oldSeedDir = path.join(T, 'codex-home', 'sessions', '2025', '01', '01');
+  fs.mkdirSync(oldSeedDir, { recursive: true });
+  const oldSeed = path.join(oldSeedDir, 'rollout-2025-01-01-old.jsonl');
+  fs.writeFileSync(oldSeed, '{"type":"session_meta"}\n');
+  const oldTime = new Date(Date.now() - 48 * 3600 * 1000);
+  fs.utimesSync(oldSeed, oldTime, oldTime);
   const c = await l2.check();
   ok(lines.some((o) => o.event === 'work_left' && o.calls === 1) && fs.existsSync(stale), 'check: a call folder left behind is counted and logged, not removed');
+  ok(!lines.some((o) => o.event === 'codex_seeds_pruned') && fs.existsSync(oldSeed), 'check: read-only check does NOT prune codex seed sessions (protects running bridge from setup.cmd status)');
+  const pr1 = l2.pruneSeeds();
+  ok(pr1.removed === 1 && pr1.dirsRemoved === 3 && !fs.existsSync(oldSeed) && lines.some((o) => o.event === 'codex_seeds_pruned' && o.removed === 1 && o.dirsRemoved === 3), 'pruneSeeds: bridge-startup pruning removes old codex seed sessions and logs codex_seeds_pruned', JSON.stringify(pr1));
+  const emptyDateOnly = path.join(T, 'codex-home', 'sessions', '2024', '02', '03');
+  fs.mkdirSync(emptyDateOnly, { recursive: true });
+  const linesBeforeEmpty = lines.length;
+  const prDirs = l2.pruneSeeds();
+  ok(prDirs.removed === 0 && prDirs.dirsRemoved === 3 && lines.slice(linesBeforeEmpty).some((o) => o.event === 'codex_seeds_pruned' && o.dirsRemoved === 3), 'pruneSeeds: logs codex_seeds_pruned when empty date dirs alone are removed', JSON.stringify(prDirs));
   fs.rmSync(path.join(T, 'work'), { recursive: true, force: true });
   ok(c['claude-cli'].ok && c['codex-cli'].ok && Object.keys(c).length === 2, 'check: auth status / login status of the two ways the table uses', JSON.stringify(c));
   ok(lines.some((o) => o.event === 'codex_helpers' && o.noLock === 0), 'check: the codex helper folders counted and logged');
@@ -131,9 +145,16 @@ const got = (r) => { try { return JSON.parse(r.text); } catch { return {}; } };
 
   // partial check([way]) and preflight transient timeout recovery (cooldown after completion + concurrent coalescing)
   const linesBeforePartial = lines.length;
+  const partialSeedDir = path.join(T, 'codex-home', 'sessions', '2025', '01', '02');
+  fs.mkdirSync(partialSeedDir, { recursive: true });
+  const partialSeed = path.join(partialSeedDir, 'rollout-2025-01-02-old.jsonl');
+  fs.writeFileSync(partialSeed, '{"type":"session_meta"}\n');
+  fs.utimesSync(partialSeed, oldTime, oldTime);
   const onlyC = await l2.check(['claude-cli']);
   const onlyX = await l2.check(['codex-cli']);
-  ok(Object.keys(onlyC).join(',') === 'claude-cli' && onlyC['claude-cli'].ok && Object.keys(onlyX).join(',') === 'codex-cli' && !lines.slice(linesBeforePartial).some((o) => o.event === 'codex_helpers'), 'check([way]): rechecks only the requested way without overwriting others or repeating codex_helpers log', JSON.stringify({ onlyC, onlyX }));
+  ok(Object.keys(onlyC).join(',') === 'claude-cli' && onlyC['claude-cli'].ok && Object.keys(onlyX).join(',') === 'codex-cli'
+    && !lines.slice(linesBeforePartial).some((o) => o.event === 'codex_helpers' || o.event === 'codex_seeds_pruned') && fs.existsSync(partialSeed),
+    'check([way]): rechecks only the requested way without overwriting others or repeating startup helper/seed pruning', JSON.stringify({ onlyC, onlyX }));
   const { createPreflight } = await import('../preflight.mjs');
   let calls = 0, claudeSt = { way: 'claude-cli', model: 'm', effort: 'low', ready: false, error: 'timeout', detail: 'timeout: slow' };
   const fakeLlm = {

@@ -3,7 +3,7 @@
 // Both include the host's words the member followed and any correction whose success can be attributed to it.
 import fs from 'node:fs';
 import path from 'node:path';
-import { composeTurn, firstJson, lastCallSec } from './recall-loop.mjs';
+import { answerFields, composeTurn, firstJson, lastCallSec } from './recall-loop.mjs';
 import { takeFields } from './lasting.mjs';
 import { shape, goalShape } from './protocol.mjs';
 import { readFarmPlots } from './memstore.mjs';
@@ -1436,7 +1436,7 @@ function segWords(seg, store) {
   return `${seg.completed ? '완료' : '완료 아님'}: ${done}`;
 }
 
-function chainLines(g, store, nowSec, hostName, shown) {
+function chainLines(g, store, nowSec, hostName, shown, display = s => s) {
   if (g.source === 'peer') return [];
   const c = g.chain, out = [];
   const again = (l, kind) => { const k = `${kind}|${l.chat.id}|${l.seg?.run || ''}`; if (shown.links.has(k)) return true; shown.links.add(k); return false; };
@@ -1445,11 +1445,11 @@ function chainLines(g, store, nowSec, hostName, shown) {
   if (c.fixed || c.open.length) {
     out.push(`- 그 뒤 ${host}가 너에게 한 말과 네가 적은 지시 상태:`);
     if (c.fixed) out.push(again(c.fixed, 'fixed') ? `  · 바로잡아 성공으로 이어진 말: 위 기록에 적은 보고 ${c.fixed.order.report}의 말과 같음.`
-      : `  · 바로잡아 성공으로 이어진 말: ${said(c.fixed)}. 그 답의 계획 "${stepText(c.fixed.step)}" → ${segWords(c.fixed.seg, store)}.`);
-    for (const l of c.open) out.push(again(l, 'open') ? `  · 따랐으나 그때 해결 못 함: 위 기록에 적은 보고 ${l.order.report}의 말과 같음.` : `  · 따랐으나 그때 해결 못 함: ${said(l)}. 그 답의 계획 "${l.plan.goal}"`);
+      : `  · 바로잡아 성공으로 이어진 말: ${said(c.fixed)}. 그 답의 계획 "${display(stepText(c.fixed.step))}" → ${display(segWords(c.fixed.seg, store))}.`);
+    for (const l of c.open) out.push(again(l, 'open') ? `  · 따랐으나 그때 해결 못 함: 위 기록에 적은 보고 ${l.order.report}의 말과 같음.` : `  · 따랐으나 그때 해결 못 함: ${said(l)}. 그 답의 계획 "${display(l.plan.goal)}"`);
   } else if (c.doneElse) {
     const k = `done|${c.doneElse.run}`;
-    out.push(shown.links.has(k) ? '- 그 뒤 같은 일이 된 기록: 위 기록에 적은 것과 같음' : `- 그 뒤 같은 일이 된 기록: ${segWords(c.doneElse, store)}`);
+    out.push(shown.links.has(k) ? '- 그 뒤 같은 일이 된 기록: 위 기록에 적은 것과 같음' : `- 그 뒤 같은 일이 된 기록: ${display(segWords(c.doneElse, store))}`);
     shown.links.add(k);
   }
   return out;
@@ -1480,7 +1480,7 @@ export function resultHostChain({ store, report, goalFacts = null, side = null, 
 const stepText = (s) => `${s.do}${s.item ? ` ${s.item}` : ''}${s.count ? ` ${s.count}` : ''}${s.where ? ` ${s.where}` : ''}${s.mode ? ` mode=${s.mode}` : ''}${s.second ? ` second=${s.second}` : ''}`;
 
 // Renders the facts block together with structured exposure refs for the groups actually shown.
-export function renderFacts(groups, { store, nowSec = Date.now() / 1000, hostName = '', carried = false, world = '', member = '' } = {}) {
+export function renderFacts(groups, { store, nowSec = Date.now() / 1000, hostName = '', carried = false, world = '', member = '', display = s => s } = {}) {
   const lines = [];
   const refs = [];
   if (carried) {
@@ -1498,13 +1498,14 @@ export function renderFacts(groups, { store, nowSec = Date.now() / 1000, hostNam
   }
   for (const { step, source, gs } of buckets) {
     const kindWord = gs[0]?.placeOnly ? '자리' : '일';
+    const words = display(stepWords(step));
     lines.push(source === 'peer'
-      ? `지난 동료 실패 사실(기지 안 참고 — 네 경험이 아니며 위치·도구에 따라 다를 수 있음) — 앞선 답의 단계 "${stepWords(step)}"과 같은 ${kindWord}에서 동료가 전에 안 된 기록이 있다. 모드가 기록한 사실이고, 이번 보고에는 없던 것이다:`
-      : `지난 실패 사실 — 앞선 답의 단계 "${stepWords(step)}"과 같은 ${kindWord}에서 전에 안 된 기록이 있다. 모드가 기록한 사실과 호스트가 한 말이고, 이번 보고에는 없던 것이다:`);
+      ? `지난 동료 실패 사실(기지 안 참고 — 네 경험이 아니며 위치·도구에 따라 다를 수 있음) — 앞선 답의 단계 "${words}"과 같은 ${kindWord}에서 동료가 전에 안 된 기록이 있다. 모드가 기록한 사실이고, 이번 보고에는 없던 것이다:`
+      : `지난 실패 사실 — 앞선 답의 단계 "${words}"과 같은 ${kindWord}에서 전에 안 된 기록이 있다. 모드가 기록한 사실과 호스트가 한 말이고, 이번 보고에는 없던 것이다:`);
     for (const g of gs) {
       const rendered = groupLine(g, store, nowSec, shown);
-      lines.push(rendered.text);
-      lines.push(...chainLines(g, store, nowSec, hostName, shown));
+      lines.push(display(rendered.text));
+      lines.push(...chainLines(g, store, nowSec, hostName, shown, display));
       const scope = { ...(world ? { world } : {}), ...(member ? { member } : {}) };
       if (g.source === 'peer') {
         if (g.facility) {
@@ -1757,9 +1758,9 @@ export function createFailRecheck({ on = () => true, logAnswer = () => false, me
       try { return ctx?.store ? resultHostChain({ store: ctx.store, report, goalFacts, side, nowSec, hostName }) : ''; }
       catch { return ''; }
     },
-    async run({ loop, chat, baseTurn, budget = 0, recvAt, deadlineMs, p90Sec = 10, aborted = () => false, member, world, key = `${world}/${member}`, ctx = null, reportId = null, trigger, hostName = '', shown = null, noPathLive = null, peerBaseLive = null, memberNames = null, getPeerStores = null }) {
+    async run({ loop, chat, itemNames, protectedNames, baseTurn, budget = 0, recvAt, deadlineMs, p90Sec = 10, aborted = () => false, member, world, key = `${world}/${member}`, ctx = null, reportId = null, trigger, hostName = '', shown = null, noPathLive = null, peerBaseLive = null, memberNames = null, getPeerStores = null }) {
       const first = loop?.answer;
-      if (!first || loop.error || first.decision !== 'set' || !ctx?.store) return null;
+      if (!first || loop.error || loop.nameError || first.decision !== 'set' || !ctx?.store) return null;
       const firstProbe = structuredClone(first);
       takeFields(firstProbe);
       if (shape(firstProbe, [], [])) return null;
@@ -1845,7 +1846,8 @@ export function createFailRecheck({ on = () => true, logAnswer = () => false, me
         const left = groups.filter(g => selected.has(g));
         if (!left.length) { L.not_asked = 'present'; return handle; }
         const nowSec = (ctx.recvAt > 0 ? ctx.recvAt : now()) / 1000;
-        const facts = renderFacts(left, { store: ctx.store, nowSec, hostName, world, member }).text;
+        const display = s => itemNames ? itemNames.translateText(s, { protectedNames, protectQuotes: false }) : s;
+        const facts = renderFacts(left, { store: ctx.store, nowSec, hostName, world, member, display }).text;
         L.facts_chars = facts.length; L.asked_groups = left.map((g) => g.key);
         L.facts_text = facts;   // the block as the member reads it (fail-recheck.jsonl only; the prompt dump keeps the first turn)
         const deadline = recvAt + deadlineMs;
@@ -1855,25 +1857,25 @@ export function createFailRecheck({ on = () => true, logAnswer = () => false, me
           carry.set(key, makeCarry(left, { store: ctx.store, nowSec, hostName, memberNames, world, member })); L.next_turn = true;
           return handle;
         }
-        const turn = `${turn0}\n${reaskText(first, facts)}`;
+        const turn = `${turn0}\n${reaskText(loop.raw ?? first, facts)}`;
         const r2 = await chat(turn, sec);
         loop.calls.push({ ms: r2?.ms, ok: !!r2?.ok, timeoutSec: sec, chars: turn.length, usage: r2?.usage || null, fail_reask: true });
         L.reasked = true; L.reask_ms = r2?.ms;
         if (gone()) return handle;
         const a2 = r2?.ok ? firstJson(r2.text) : null;
         // the second answer passes the same shape check as any answer to the mod (on a copy, without the lasting fields)
-        const probe = a2 && a2.decision !== 'recall' ? structuredClone(a2) : null;
+        const next = a2 && a2.decision !== 'recall' ? answerFields(a2, r2, loop.calls, itemNames) : null;
+        const probe = next && !next.nameError ? structuredClone(next.answer) : null;
         if (probe) takeFields(probe);
-        const bad2 = probe ? shape(probe, [], []) : null;
+        const bad2 = probe ? shape(probe, [], []) : next?.nameError;
         if (!a2 || a2.decision === 'recall' || bad2) {
           L.reask_ok = false; L.reask_error = !r2?.ok ? String(r2?.detail || 'failed').slice(0, 200) : !a2 ? 'parse' : bad2 ? `shape: ${bad2}` : 'recall';
           carry.set(key, makeCarry(left, { store: ctx.store, nowSec, hostName, memberNames, world, member })); L.next_turn = true;
           return handle;
         }
         L.reask_ok = true;
-        const answer = { ...a2 }; delete answer.recall; delete answer.prefetch;
-        loop.answer = answer; loop.last = r2;
-        loop.prefetch = Array.isArray(a2.prefetch) ? a2.prefetch.slice(0, 3) : null;
+        Object.assign(loop, next);
+        const { answer } = next;
         handle.facts = facts;
         try { if (shouldLogAnswer()) L.reask_answer = String(r2.text || '').slice(0, 2000); } catch {}
         L.first = stepsOf(first); L.final = stepsOf(answer);

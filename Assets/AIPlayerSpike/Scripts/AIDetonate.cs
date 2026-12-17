@@ -139,6 +139,7 @@ public static class AIDetonate
     }
 
     internal static void NoteFirstDamage(bool seen) { if (AIAgent.Cur != null) S.FirstDamageSeen = seen; }
+    internal static void CloseUnlit(float now) { if (AIAgent.Cur != null) CloseZone(now, "unlit"); }
     internal static void NoteRetreat(string note) { if (AIAgent.Cur != null) S.RetreatNote = note ?? ""; }
 
     private static void CloseZone(float now, string result)
@@ -363,29 +364,29 @@ public static class AIDetonate
     // ------------------------------------------------------------------ 2차 C5: the gather script's lighting (3절)
 
     // The cheap preconditions of an Explosive dig row (S10: the judge runs only at the skill's start): the wall E is the
-    // explosive wall nearest on the planned way (TunnelPlan.walls are in way order), its kind measured with the copper
-    // pick, the copper pick in the bag, no fight, health at least 70%, the cluster known (R5: not overflowing the read
-    // square — its key would change with E). clusterKey: "cluster:x,y" of the first of its sorted cells.
+    // explosive wall nearest on the planned way (TunnelPlan.walls are in way order), no fight, health at least 70%, the
+    // judge's tool conditions on its data (AIDetonateRules.ToolWhy: a carried mining tool whose net hit lowers it, one hit
+    // does not break it, and it did not fail to light this wall in this run), the cluster known (R5: not overflowing the read square — its key would change with E).
+    // clusterKey: "cluster:x,y" of the first of its sorted cells.
     internal static bool ScriptRow(World server, Entity player, TunnelPlan plan, AIObservation o, out int2 e, out string clusterKey, out string why)
     {
         e = default; clusterKey = ""; why = "";
         if (plan == null) { why = "길 없음"; return false; }
         var tr = new AITileReader(server);
         float rt = Time.realtimeSinceStartup;
-        bool found = false; ObjectID obj = ObjectID.None;
-        foreach (var w in plan.walls) if (ExplosiveAt(server, tr, (w.p.x, w.p.y), rt)) { e = w.p; obj = w.obj; found = true; break; }
+        bool found = false;
+        foreach (var w in plan.walls) if (ExplosiveAt(server, tr, (w.p.x, w.p.y), rt)) { e = w.p; found = true; break; }
         if (!found) { why = "길에 폭발 벽 없음"; return false; }
-        if (!AIDetonateRules.MeasuredHit("CopperMiningPick", obj.ToString(), out _)) { why = $"{obj}: 실측 없음"; return false; }
         if (AIBrain.CombatModeOn || AIBrain.InCombatNow) { why = "전투 중"; return false; }
         if (o != null && o.maxHealth > 0 && (float)o.health / o.maxHealth < AIDetonateRules.HpMin) { why = "체력"; return false; }
-        var em = server.EntityManager;
-        bool pick = false;
-        if (em.HasBuffer<ContainedObjectsBuffer>(player))
-        {
-            var buf = em.GetBuffer<ContainedObjectsBuffer>(player);
-            for (int i = 0; i < buf.Length; i++) if (buf[i].objectID == ObjectID.CopperMiningPick && !PlayerController.ItemIsBroken(buf[i].objectData)) { pick = true; break; }
-        }
-        if (!pick) { why = "구리 곡괭이 없음"; return false; }
+        if (!tr.HasWall(e, out TileCD tc, out _, out _) || !AIWallData.TryGet(server, tc.tileset, out int maxHp, out int red, out int maxPerHit, out int minPerHit, out ObjectID wallObj)) { why = "벽 자료 못 읽음"; return false; }
+        int th = AIWallData.TileEntityHealth(server, e);
+        int hp = th >= 0 ? th : maxHp;
+        bool has = PickTool(server, player, red, wallObj.ToString(), out int tslot, out ObjectID tid, out int tb);
+        int gross = has ? AIHandCapabilities.Gross(AIMiningData.Bare, tb, AIBasePlan.LastingMining(server, player)) : 0;
+        int tvar = has && AIInventory.Read(server, player, tslot, out var titem) ? titem.variation : 0;
+        string tw = AIDetonateRules.ToolWhy(has, tid.ToString(), tvar, wallObj.ToString(), gross, red, maxPerHit, minPerHit, hp);
+        if (tw != null) { why = tw; return false; }
         var cl = AIDetonateRules.Cluster((e.x, e.y), c => ExplosiveAt(server, tr, c, rt), AIDetonateRules.RLink(AIDetonateRules.DefaultRadius), AIDetonateRules.ScanRadius, out bool overflow);
         if (overflow) { why = "무리가 읽은 범위 밖까지 이어짐"; return false; }
         clusterKey = AIDetonateRules.ClusterKey(cl);
@@ -473,7 +474,9 @@ public static class AIDetonate
 
     internal sealed class Plan
     {
-        public int2 E; public string Wall = ""; public int WallHp = -1; public float Radius = AIDetonateRules.DefaultRadius;
+        public int2 E; public string Wall = ""; public int WallHp = -1, WallMaxHp; public float Radius = AIDetonateRules.DefaultRadius;
+        // the tool the judge priced the hit with (the hit must be swung with this one: its id and variation), the wall's reduction
+        public ObjectID Tool; public int ToolVariation, WallRed;
         public List<(int x, int y)> Cluster = new List<(int x, int y)>();
         public (int x, int y) Stand; public List<(int x, int y)> Retreat;
         public readonly AIDetonateRules.Facts F = new AIDetonateRules.Facts();
@@ -494,7 +497,8 @@ public static class AIDetonate
         var ec = (e.x, e.y);
         // the wall
         f.Explosive = false; f.IgnoreExploding = false;
-        if (tr.HasWall(e, out TileCD w, out _, out _) && AIWallData.TryGet(server, w.tileset, out int maxHp, out _, out ObjectID obj))
+        int wallRed = 0, wallMax = 0, wallMin = 0;
+        if (tr.HasWall(e, out TileCD w, out _, out _) && AIWallData.TryGet(server, w.tileset, out int maxHp, out wallRed, out wallMax, out wallMin, out ObjectID obj))
         {
             plan.Wall = obj.ToString();
             var prefab = AIGameData.PrimaryPrefab(em, obj, 0);
@@ -506,10 +510,11 @@ public static class AIDetonate
                 if (xp != Entity.Null && em.HasComponent<ExplosionCD>(xp)) { float r = em.GetComponentData<ExplosionCD>(xp).radius; if (r > 0.1f) { plan.Radius = Math.Max(r, AIDetonateRules.DefaultRadius); plan.RadiusFrom = $"게임 자료({ix.explosionID}) {r:F1}, 측정 2.0보다 작으면 2.0"; } }
             }
             int th = AIWallData.TileEntityHealth(server, e);
-            plan.WallHp = th >= 0 ? th : maxHp;
+            plan.WallHp = th >= 0 ? th : maxHp; plan.WallMaxHp = maxHp;
         }
         f.Radius = plan.Radius;
         f.WallHp = plan.WallHp;
+        f.WallReduction = wallRed; f.WallMaxPerHit = wallMax; f.WallMinPerHit = wallMin; f.WallId = plan.Wall; plan.WallRed = wallRed;
         float rl = AIDetonateRules.RLink(plan.Radius), dSafe = AIDetonateRules.DSafe(plan.Radius);
         if (!f.Explosive || f.IgnoreExploding) { AIDetonateRules.Judge(f, out why); return false; }
         // the cluster and the other clusters near it (their reach is no way back, D8)
@@ -599,19 +604,23 @@ public static class AIDetonate
         }
         f.InCombat = AIBrain.CombatModeOn || AIBrain.InCombatNow;
         f.HpFrac = o.maxHealth > 0 ? (float)o.health / o.maxHealth : 1f;
-        // the tool (S3): the copper pick, unbroken, in the bag or the hotbar
-        f.ToolFound = false;
-        if (em.HasBuffer<ContainedObjectsBuffer>(player))
-        {
-            var buf = em.GetBuffer<ContainedObjectsBuffer>(player);
-            for (int i = 0; i < buf.Length; i++)
-                if (buf[i].objectID == ObjectID.CopperMiningPick && !PlayerController.ItemIsBroken(buf[i].objectData)) { f.ToolFound = true; break; }
-        }
-        f.ToolMeasured = AIDetonateRules.MeasuredHit("CopperMiningPick", plan.Wall, out f.ToolHit);
+        // the tool: the best carried mining tool for this wall and its estimated gross hit (base + its bonus + the lasting bonus);
+        // the net hit is f.ToolHit (through the wall's reduction and per-hit bounds)
+        f.ToolFound = PickTool(server, player, f.WallReduction, plan.Wall, out int toolSlot, out ObjectID tool, out int bonus);
+        f.ToolId = f.ToolFound ? tool.ToString() : "";
+        f.ToolGross = f.ToolFound ? AIHandCapabilities.Gross(AIMiningData.Bare, bonus, AIBasePlan.LastingMining(server, player)) : 0;
+        plan.Tool = f.ToolFound ? tool : ObjectID.None; plan.ToolVariation = f.ToolFound && AIInventory.Read(server, player, toolSlot, out var toolItem) ? toolItem.variation : 0;
+        f.ToolVariation = plan.ToolVariation;
         bool ok = AIDetonateRules.Judge(f, out why);
-        AIPlayerSpikeMod.Log($"DETONATE judge {(ok ? "ok" : "no " + why)} E=({e.x},{e.y}) wall={plan.Wall} hp={plan.WallHp} R={plan.Radius:F1}({plan.RadiusFrom}) cluster={plan.Cluster.Count}{(overflow ? "+" : "")} stand=({plan.Stand.x},{plan.Stand.y}) retreat={(plan.Retreat == null ? "none" : plan.Retreat.Count + " tiles")} others={others.Count} people=[{PeopleText(f.People)}] base={(f.BaseNearest < 0 ? "-" : f.BaseNearest.ToString("F1") + " " + f.BaseWhat)} rail={(f.RailNearest < 0 ? "-" : $"({f.RailX},{f.RailY}) " + AIFmt.F(f.RailNearest, 1))} enemy={f.EnemyNearest:F1} combat={f.InCombat} hp={f.HpFrac * 100:F0}% tool={f.ToolFound}");
+        AIPlayerSpikeMod.Log($"DETONATE judge {(ok ? "ok" : "no " + why)} E=({e.x},{e.y}) wall={plan.Wall} hp={plan.WallHp} R={plan.Radius:F1}({plan.RadiusFrom}) cluster={plan.Cluster.Count}{(overflow ? "+" : "")} stand=({plan.Stand.x},{plan.Stand.y}) retreat={(plan.Retreat == null ? "none" : plan.Retreat.Count + " tiles")} others={others.Count} people=[{PeopleText(f.People)}] base={(f.BaseNearest < 0 ? "-" : f.BaseNearest.ToString("F1") + " " + f.BaseWhat)} rail={(f.RailNearest < 0 ? "-" : $"({f.RailX},{f.RailY}) " + AIFmt.F(f.RailNearest, 1))} enemy={f.EnemyNearest:F1} combat={f.InCombat} hp={f.HpFrac * 100:F0}% tool={f.ToolId} variation={plan.ToolVariation} bonus={bonus} gross={f.ToolGross} red={f.WallReduction} max={f.WallMaxPerHit} min={f.WallMinPerHit} net={f.ToolHit}");
         return ok;
     }
+
+    // The best carried mining tool for this wall leaving out the ones that did not light it in this run (AIDetonateRules.Unlit);
+    // when only those are carried, the best of them (the judge then refuses it as unlit).
+    private static bool PickTool(World server, Entity player, int red, string wall, out int slot, out ObjectID id, out int bonus)
+        => AIBody.BestMiningFor(server, player, red, out slot, out id, out bonus, (o, v) => AIDetonateRules.Unlit(o.ToString(), v, wall))
+            || AIBody.BestMiningFor(server, player, red, out slot, out id, out bonus);
 
     // 2차 C1 (G11): a wall tile whose id someone can make is a built wall (natural walls — dirt, stone, ore, explosive —
     // are not made by any recipe; 추정, live D5 d)
@@ -631,7 +640,10 @@ public static class AIDetonate
 
     // ------------------------------------------------------------------ the probe (1-1, D0)
 
-    internal static void StartProbe(World server, Entity player, int2 target, string mode, float now)
+    // tool / bonus / red / lasting / est / max / net: the mining tool the probe swings, its bonus, the target wall's reduction, the
+    // member's lasting mining bonus, the hit less the reduction, the wall's maxDamagePerHit (0: no cap) and the net hit through
+    // the wall's DamageReductionCD — logged on the start line beside the per-hit tileHp lines
+    internal static void StartProbe(World server, Entity player, int2 target, string mode, float now, ObjectID tool, int variation, int bonus, int red, int lasting, int est, int maxPerHit, int net)
     {
         var s = S;
         s.ProbeUntil = now + 10f; s.ProbeLast = 0f; s.ProbeTarget = target; s.ProbeMode = mode; s.ProbeSwingAt = -1f;
@@ -639,15 +651,15 @@ public static class AIDetonate
         var tr = new AITileReader(server);
         for (int dx = -5; dx <= 5; dx++) for (int dy = -5; dy <= 5; dy++) { var c = (target.x + dx, target.y + dy); if (ExplosiveAt(server, tr, c, now)) s.ProbeWalls[c] = true; }
         var em = server.EntityManager;
-        var sb = new StringBuilder($"DETPROBE start mode={mode} target=({target.x},{target.y}) explosive walls within 5: {s.ProbeWalls.Count} [");
+        var sb = new StringBuilder($"DETPROBE start mode={mode} target=({target.x},{target.y}) tool={tool} variation={variation} bonus={bonus} red={red} lasting={lasting} est={est} max={maxPerHit} net={net} explosive walls within 5: {s.ProbeWalls.Count} [");
         foreach (var kv in s.ProbeWalls) sb.Append($"({kv.Key.x},{kv.Key.y}) ");
         sb.Append("]");
         // the explosive wall's prefab data (the target or the nearest explosive wall)
         foreach (var kv in s.ProbeWalls)
         {
-            if (!tr.HasWall(new int2(kv.Key.x, kv.Key.y), out TileCD w, out _, out _) || !AIWallData.TryGet(server, w.tileset, out int mh, out int red, out ObjectID obj)) continue;
+            if (!tr.HasWall(new int2(kv.Key.x, kv.Key.y), out TileCD w, out _, out _) || !AIWallData.TryGet(server, w.tileset, out int mh, out int wr, out ObjectID obj)) continue;
             var prefab = AIGameData.PrimaryPrefab(em, obj, 0);
-            sb.Append($" | wall {obj} maxHp {mh} reduction {red}");
+            sb.Append($" | wall {obj} maxHp {mh} reduction {wr}");
             if (prefab != Entity.Null)
             {
                 if (em.HasComponent<IsExplosiveCD>(prefab)) { var ix = em.GetComponentData<IsExplosiveCD>(prefab); sb.Append($" IsExplosiveCD{{damage {ix.damage} tileDamage {ix.tileDamage} explosionID {ix.explosionID} ignore {ix.ignoreExploding} killedByAnother {ix.wasKilledByAnotherExplosive}}}");
@@ -996,6 +1008,7 @@ public class DetonateSkill : AISkill
     private int _slot = -1; private AIHandLease _hand;
     private int _pathIdx; private bool _greedy; private (int x, int y) _greedyCell;
     private float3 _lastPos, _stuckAnchor; private int _tileHpFirst = -2; private bool _firstDamage; private float _moveStartAt = -1f;
+    private AIDetonateRules.Fuse _fuse = AIDetonateRules.Fuse.Waiting;
     private float2 _face;
 
     public DetonateSkill(int2 e) { Name = "폭발벽터뜨리기"; _e = e; SetWorkKey($"detonate:{e.x},{e.y}", FailureWorkKeyFact.AtTile("detonate:#,#", e.x, e.y)); }
@@ -1031,6 +1044,11 @@ public class DetonateSkill : AISkill
         return sb.ToString();
     }
 
+    // the hand slot holds the tool the judge priced: its id and variation, not broken
+    private bool HoldsPlanTool(World server, Entity player)
+        => _slot >= 0 && AIInventory.Read(server, player, _slot, out var item) && item.objectID == _plan.Tool && item.variation == _plan.ToolVariation
+            && !PlayerController.ItemIsBroken(item.objectData);
+
     public override BodyInput Tick(World server, Entity player, float now)
     {
         float3 pos = AIBody.Pos(server, player);
@@ -1044,9 +1062,12 @@ public class DetonateSkill : AISkill
                 _walk.Stop();
                 // the second look at the stand (people's approach now has a history)
                 if (!AIDetonate.Judge(server, player, _e, now, _plan, out _plan, out string why)) return Finish(SkillStatus.Failed, "취소: " + why);
-                _slot = AICraft.HotbarSlotFor(server, player, ObjectID.CopperMiningPick, out string swap);
+                _slot = AIBody.HandSlot(server, player, true, out string what, out string swap, wall: true, wallReduction: _plan.WallRed);
                 if (!string.IsNullOrEmpty(swap)) Facts.Add(swap);
-                if (_slot < 0) return Finish(SkillStatus.Failed, "취소: 구리 곡괭이를 손 칸에 둘 수 없음");
+                // the judge may price another tool than the hand rule's best (the best did not light this wall): that one to the hotbar
+                if (!HoldsPlanTool(server, player)) { int planSlot = AIItems.ToHotbar(server, player, _plan.Tool, _plan.ToolVariation, out string moved); if (planSlot >= 0) { _slot = planSlot; if (moved != "") Facts.Add(moved); } }
+                if (!HoldsPlanTool(server, player))
+                    return Finish(SkillStatus.Failed, $"취소: {_plan.Tool}을(를) 손 칸에 둘 수 없음(쥘 도구 {what})");
                 _hand = new AIHandLease(server, player, _slot, true);
                 _slotSince = AIBody.HeldSlot == _slot ? now - 1f : now;
                 var st = _plan.Stand;
@@ -1063,6 +1084,8 @@ public class DetonateSkill : AISkill
                 // one second after the warning (the approach of people is measured over it) and the tool held for 0.6 s
                 if (now - _phaseStart < 1.0f || !handReady || now - _slotSince < 0.6f) return new BodyInput { face = _face, slot = _slot };
                 if (!AIDetonate.Judge(server, player, _e, now, _plan, out _plan, out string why)) return Finish(SkillStatus.Failed, "취소(알림 뒤): " + why);
+                // the last look may price another tool (one picked up meanwhile): the hand must hold that one, else no swing
+                if (!HoldsPlanTool(server, player)) return Finish(SkillStatus.Failed, $"취소(알림 뒤): 손 칸의 도구가 판정한 {_plan.Tool}(변형 {_plan.ToolVariation})이 아님");
                 // M1·M3: from this input on the fuse counts as lit — whatever happens, the body backs off
                 AIDetonate.Lock(Run, now);
                 AIDetonate.OpenZone(server, player, _plan.Cluster, _e, _plan.Wall, AIDetonateRules.DSafe(_plan.Radius), AIDetonateRules.TWait(0f), now);
@@ -1074,10 +1097,9 @@ public class DetonateSkill : AISkill
             }
             case Phase.Swing:
             {
-                int hp = AIWallData.TileEntityHealth(server, _e);
-                if (!_firstDamage && AIDetonateRules.FirstDamage(_tileHpFirst, hp)) { _firstDamage = true; AIDetonate.NoteFirstDamage(true); AIPlayerSpikeMod.Log($"DETONATE first-damage seen +{now - _swingAt:F2}s tileHp {_tileHpFirst}->{hp}"); }
+                WatchFuse(server, now);
                 if (now - _swingAt < 0.3f) return new BodyInput { face = _face, slot = _slot, primary = true };
-                if (!_firstDamage) AIPlayerSpikeMod.Log("DETONATE first-damage not-seen (backing off anyway)");
+                if (!_firstDamage) AIPlayerSpikeMod.Log("DETONATE first-damage not-seen yet (backing off)");
                 if (FailAfterSwing) { AIPlayerSpikeMod.Log("DETONATE failswing (TEST ONLY): failing after the swing"); return Finish(SkillStatus.Failed, "시험용 failswing: 휘두른 뒤 실패로 끝냄"); }
                 _phase = Phase.Retreat; _phaseStart = now; _pathIdx = 0; _greedy = false; _lastPos = pos; _stuckSince = now; _stuckAnchor = pos; _lastMoveCheck = now;
                 AIDetonate.SetRetreatWalking(Run);
@@ -1085,8 +1107,35 @@ public class DetonateSkill : AISkill
                 return Walk(server, player, now, pos);
             }
             default:
+                WatchFuse(server, now);
                 return Walk(server, player, now, pos);
         }
+    }
+
+    // The first damage on E after the swing (M3), kept in _fuse: Lit once seen, Unlit when none came within
+    // AIDetonateRules.FirstDamageWait of the swing (this tool — id and variation — on this wall is then remembered for the run,
+    // so the judge does not pick it again: AIDetonateRules.ToolWhy), else Waiting.
+    private void WatchFuse(World server, float now)
+    {
+        if (_fuse != AIDetonateRules.Fuse.Waiting) return;
+        int hp = AIWallData.TileEntityHealth(server, _e);
+        _fuse = AIDetonateRules.FuseState(_tileHpFirst, hp, _plan.WallMaxHp, now - _swingAt);
+        if (_fuse == AIDetonateRules.Fuse.Lit) { _firstDamage = true; AIDetonate.NoteFirstDamage(true); AIPlayerSpikeMod.Log($"DETONATE first-damage seen +{now - _swingAt:F2}s tileHp {_tileHpFirst}->{hp}"); }
+        else if (_fuse == AIDetonateRules.Fuse.Unlit)
+        {
+            AIDetonateRules.NoteUnlit(_plan.Tool.ToString(), _plan.ToolVariation, _plan.Wall);
+            AIPlayerSpikeMod.Log($"DETONATE first-damage not-seen +{now - _swingAt:F2}s tileHp {_tileHpFirst}->{hp}: unlit — {_plan.Tool} variation {_plan.ToolVariation} on {_plan.Wall} not picked again in this run");
+        }
+    }
+
+    // Not lit, standing at the safe distance: the zone closes, the skill fails, then the lock goes.
+    private BodyInput EndUnlit(World server, Entity player, float now)
+    {
+        AIDetonate.SetRetreatWalking(0);
+        AIDetonate.CloseUnlit(now);
+        var done = Finish(SkillStatus.Failed, "불 안 붙음: " + AIDetonateRules.UnlitText(_plan.Tool.ToString(), _plan.ToolVariation, _plan.Wall));
+        AIDetonate.Unlock(server, player, now, "unlit");
+        return done;
     }
 
     // The own walk out (M2·R3): along the planned cells; done as soon as the body stands dSafe from every cluster wall.
@@ -1099,6 +1148,9 @@ public class DetonateSkill : AISkill
         bool otherLit = !AITestSwitches.DodgeOff && AIBlastWatch.InsideAny(pos.x, pos.z, _plan.Cluster);
         if (minD >= dSafe && !otherLit)
         {
+            // at the safe distance before the fuse is known: stand until it is (FirstDamageWait after the swing)
+            if (_fuse == AIDetonateRules.Fuse.Waiting) return new BodyInput { slot = _slot };
+            if (_fuse == AIDetonateRules.Fuse.Unlit) return EndUnlit(server, player, now);
             string note = $"물러남 +{now - _swingAt:F2}s, 무리에서 {minD:F2}칸{(_greedy ? "(막혀서 한 칸씩)" : "")}";
             AIPlayerSpikeMod.Log($"DETONATE retreat done t=+{now - _swingAt:F2}s dist={minD:F2} greedy={_greedy}");
             AIDetonate.NoteRetreat(note);
@@ -1168,15 +1220,23 @@ public class DetProbeSkill : AISkill
 
     public override bool Start(World server, Entity player, float now)
     {
-        _slot = AICraft.HotbarSlotFor(server, player, ObjectID.CopperMiningPick, out string swap);
+        var tr = new AITileReader(server);
+        if (!tr.HasWall(_t, out TileCD w, out _, out _) || !AIWallData.TryGet(server, w.tileset, out _, out int red, out int maxPerHit, out int minPerHit, out _)) { Status = SkillStatus.Failed; Reason = "벽 자료 못 읽음"; return false; }
+        if (!AIBody.BestMiningFor(server, player, red, out int bestSlot, out ObjectID id, out int b)) { Status = SkillStatus.Failed; Reason = "가진 캐는 도구가 없음"; return false; }
+        int variation = AIInventory.Read(server, player, bestSlot, out var best) ? best.variation : 0;
+        _slot = AIBody.HandSlot(server, player, true, out _, out string swap, wall: true, wallReduction: red);
         if (!string.IsNullOrEmpty(swap)) Facts.Add(swap);
-        if (_slot < 0) { Status = SkillStatus.Failed; Reason = "구리 곡괭이를 손 칸에 둘 수 없음"; return false; }
+        // the bonus and damage below are this item's (id and variation): the hand must hold it
+        if (_slot < 0 || !AIInventory.Read(server, player, _slot, out var inHand) || inHand.objectID != id || inHand.variation != variation || PlayerController.ItemIsBroken(inHand.objectData))
+        { Status = SkillStatus.Failed; Reason = $"{id}(변형 {variation})을(를) 손 칸에 둘 수 없음"; return false; }
+        int lasting = AIBasePlan.LastingMining(server, player);
+        int gross = AIHandCapabilities.Gross(AIMiningData.Bare, b, lasting), est = gross - red;
         _hand = new AIHandLease(server, player, _slot, true);
         _slotSince = AIBody.HeldSlot == _slot ? now - 1f : now;
         var pos = AIBody.Pos(server, player);
         var d = new float2(_t.x, _t.y) - pos.xz;
         _face = math.lengthsq(d) > 1e-4f ? math.normalize(d) : new float2(0f, -1f);
-        AIDetonate.StartProbe(server, player, _t, _mode, now);
+        AIDetonate.StartProbe(server, player, _t, _mode, now, id, variation, b, red, lasting, est, maxPerHit, AIHandCapabilities.NetHit(gross, red, maxPerHit, minPerHit));
         return true;
     }
 

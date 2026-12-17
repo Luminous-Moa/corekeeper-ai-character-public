@@ -261,9 +261,16 @@ public static partial class AIPlanner
     private static void BagTidyHeld() { }
     private static void PublishShareWalk(World server, Entity player, PlanWorld w = null) { }
     internal static void K3GoneNow(World server, Entity player, float now) { }
-    private enum SiAt { Set, Refused, LimitAsk, OverlapKeep }
-    private static void StationIntentTaken(World server, Entity player, float now, SiAt at) { TestStationIntentHook?.Invoke(at.ToString()); }
-    private static void StationIntentTaken(World server, Entity player, float now, SiAt at, ref string note) { TestStationIntentHook?.Invoke(at.ToString()); }
+    private static bool StationIntentOn => true;
+    private static void StationIntentRow(World server, Entity player, long ms) { }
+    private static bool SiMadeAt(World server, Entity player, string item, string kind) => false;
+    private static bool SiHasNow(string kind, string baseId) => false;
+    private static void StationIntentTaken(World server, Entity player, float now, SiAt at)
+    {
+        TestStationIntentHook?.Invoke(at.ToString());
+        string note = null;
+        StationIntentTaken(server, player, now, at, ref note);
+    }
     private static void K1TakeDone(float now) { }
     private static bool K1PutBack(World server, Entity player, float now, string end, K1PutBackKind kind, double elapsedSec = 0d, double leftAtStartSec = 0d, string trigger = "", string detail = "", bool orphaned = false) => false;
     private static bool C5Fill(World server, Entity player, PlanStep st, string why) => false;

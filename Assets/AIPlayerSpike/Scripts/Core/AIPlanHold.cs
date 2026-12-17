@@ -2,7 +2,8 @@
 // neither running (Active) nor a stopped record (Stopped*): the idle work runs, PlanOrphaned and StartNextStep see no plan, and
 // what the plan keeps (bag tidy names, the T3 keep, gear use, store routes, order numbers, station rows, smelt shares) is read
 // through Keeps* — the running plan or the held one. Unity-free (Tools/core-tests).
-//  - keep (again): the held step starts again on the next tick as it first did (RestartStep). keep or ask with step.stop
+//  - keep (again): the held step starts again on the next tick as it first did (RestartStep); from the RepeatWaitFrom-th block
+//    of its line it stays held (the idle work goes on) until RepeatWaitSeconds after that block (KeepWaits, HeldResumeDue). keep or ask with step.stop
 //    (accept): the next step on the next tick; the held step was the last — the plan closes, no call. step.count: refused.
 //    set: replaced. hold, host /ai goal: let go (a stopped record shown once). /ai stop, reset: cleared.
 //  - An answer to a report sent before the plan was held does not count as an answer to it (Seen).
@@ -17,6 +18,7 @@ public sealed class PlanHeld
     public StepResult Result; public float At;
     public int FirstReport;       // the first report that carried the held plan (0: none yet)
     public long Done;             // work already done on the held step before ClearGoal (for plan.short)
+    public float ResumeAt = -1f;  // a keep that waits: the held step starts again at this time (-1: none)
 }
 
 public sealed partial class AIPlanQueue
@@ -62,6 +64,19 @@ public sealed partial class AIPlanQueue
         Restore();
         RestartStep = Current;
     }
+
+    // keep on the held step: true — it waits, still held, until Held.ResumeAt (AIPlanHoldRules.ResumeAt); false — it starts
+    // again now (ResumeHeld)
+    public bool KeepWaits(float now)
+    {
+        if (Held == null) return false;
+        float at = AIPlanHoldRules.ResumeAt(Held.Result?.Nth ?? 0, Held.At, now);
+        if (at <= now) return false;
+        Held.ResumeAt = at;
+        return true;
+    }
+    // a waiting keep whose time has come
+    public bool HeldResumeDue(float now) => Held != null && Held.ResumeAt >= 0f && now >= Held.ResumeAt;
 
     // keep / ask with step.stop: the plan runs again from the held step (the next StartNextStep moves on). False: the held step was
     // the last — the plan is cleared now
@@ -140,6 +155,7 @@ public sealed partial class AIPlanQueue
             held.At = src.Held.At;
             held.FirstReport = src.Held.FirstReport;
             held.Done = src.Held.Done;
+            held.ResumeAt = src.Held.ResumeAt;
             copy.Held = held;
         }
         copy.RestartStep = Map(src.RestartStep);
@@ -201,6 +217,21 @@ public static class AIPlanHoldRules
         if (hasStep) return HeldAct.RejectCount;
         return decision == "keep" ? HeldAct.Resume : HeldAct.Stay;
     }
+
+    // keep on a step held again and again: from its line's RepeatWaitFrom-th block (the n of 'n번째 막힘') it starts again
+    // RepeatWaitSeconds after that block (heldAt), else now
+    public const int RepeatWaitFrom = 3;
+    public const float RepeatWaitSeconds = 30f;
+    public static float ResumeAt(int nth, float heldAt, float now)
+    {
+        if (nth < RepeatWaitFrom) return now;
+        float at = heldAt + RepeatWaitSeconds;
+        return at > now ? at : now;
+    }
+
+    // the held plan's why while a keep waits: when it starts again (left: seconds to Held.ResumeAt)
+    public static string WaitWords(float left)
+        => $"keep 받음 — 같은 단계 {RepeatWaitFrom}번째 이상 막힘이라 마지막 막힘 {(int)RepeatWaitSeconds}초 뒤(약 {(int)System.Math.Ceiling(left > 0f ? left : 0f)}초 뒤) 다시 시작, 그동안 대기 일";
 
     // a set whose first step is the held step's text goes on with the held step's line (its n-th block counts on)
     public static bool SameLine(PlanStep held, PlanStep first) => held != null && first != null && held.Text == first.Text;

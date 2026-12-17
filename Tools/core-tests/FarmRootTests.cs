@@ -183,6 +183,20 @@ public static class FarmRootTests
         Program.Check(offered && left.All(x => x == "cut") && spent == "캔 뒤 다시 덮임(3번 캠)" && failed == "캐기 실패(곡괭이를 휘둘러도 큰 뿌리가 줄지 않음)" && fresh
                       && words == ", 큰 뿌리 덮인 밭 칸 (16,-5) 캔 뒤 다시 덮임(3번 캠), (17,-5) 캐기 실패(곡괭이 없음) — 이 단계 셈에서 뺌" && FarmRootWords.Left(new List<(int2, string)>()) == "",
             $"FARMROOT book. a plot is cut again while covered again, up to {AIFarmRootRule.MaxCuts} cuts in a goal step, then left out ({spent}); a failed cut leaves it out ({failed}); a new goal step starts over; the end words name them ({words})");
+
+        // Protected perimeter/door-side roots are placed into left with ProtectedRootWhy and excluded from cut by the single Sort source.
+        var protCut = new List<int2>();
+        var protLeft = new List<(int2 t, string why)>();
+        var protTile = new int2(20, 0);
+        var freeTile = new int2(21, 0);
+        b.Sort(2, new[] { protTile, freeTile }, null, protCut, protLeft, p => p.Equals(protTile));
+        var protOnlyCut = new List<int2>();
+        var protOnlyLeft = new List<(int2 t, string why)>();
+        b.Sort(2, new[] { protTile }, null, protOnlyCut, protOnlyLeft, p => p.Equals(protTile));
+        Program.Check(protCut.Count == 1 && protCut[0].Equals(freeTile)
+                      && protLeft.Count == 1 && protLeft[0].t.Equals(protTile) && protLeft[0].why == FarmRootBook.ProtectedRootWhy
+                      && protOnlyCut.Count == 0 && protOnlyLeft.Count == 1,
+            $"FARMROOT protected sort: protected root routed to left ({FarmRootBook.ProtectedRootWhy}), cut count={protCut.Count}, protOnly cut={protOnlyCut.Count}");
     }
 
     static string Src(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
@@ -196,7 +210,9 @@ public static class FarmRootTests
                     && roots.Contains("if (!AIFarmRootRule.Covered(true, true, crop)) { s.rootCrops.Add(t); return false; }")
                     && farm.Contains("if (s.roots.Count > 0) s.rootNoHand = AIFarmRoots.NoHand(server, player);")
                     && roots.Contains("if (!AIBody.CanHold(w, p, true, out _, out string mine))") && roots.Contains("if (!AIBody.CanHold(w, p, true, out _, out string root, wall: false))")
-                    && roots.Contains("Book.Sort(AIGoals.GoalRevision, s.roots, s.rootNoHand, cut, left);")
+                    && roots.Contains("Book.Sort(AIGoals.GoalRevision, s.roots, s.rootNoHand, cut, left, AIEdge.IsProtectedRoot);")
+                    && Src("AIFarm.Memory.cs").Contains("internal static void CollectObstacleRoots(World server, Entity player, float3 me, string mode, string item, string where, string upper, Snap snap, HashSet<int2> outRoots, out string noHand)")
+                    && Src("AIFarm.Memory.cs").Contains("foreach (var t in snap.bare)")
                     && farm.Contains("ft.Root = ft.Tilled && AIFarmRoots.Covered(tr, t, inView, ft.Crop);") && farm.Contains("ft.Seen = AIFarmSeedFetch.SeenEmpty(t, inView, ft.Tilled && !ft.Crop && !ft.Root);")
                     && farm.Contains("AIFarmSeedFetch.Failures(input);");
         string obsCore = Src("Core/AIReportObs.cs");
@@ -209,7 +225,7 @@ public static class FarmRootTests
                    && farm.Contains("if (AIFarmRoots.ToCut(s).Count > 0) return null;")
                    && book.Contains("public static string EndFacts(AIFarm.Snap s) => AIFarmRoots.LeftFact(s) + AIFarmSeedFetch.NoSeedFact(s);");
         string script = Src("AIBrain.FarmScript.cs"), farmFetch = Src("AIFarmFetch.cs");
-        bool cands = script.Contains("AIFarmRoots.ScriptCandidatesFor(server, player, o, curKey, snap.roots, snap.rootNoHand, rootCands);")
+        bool cands = script.Contains("AIFarmRoots.ScriptCandidatesFor(server, player, o, curKey, allRoots, rootNoHand, rootCands, preferOuter);")
                      && script.Contains("AIFarmFetch.SeedFetchCandidates(server, player, o, curKey, ranked, box.FarmPlanExists, seedOffers,") && script.Contains("AIFarmSeedFetch.NoteNoWalk(rev, pt, \"가는 길 없음\");")
                      && script.Contains("if (!designated && snap.plan != null && snap.plan.PlantOut.Count > 0)")
                      && script.Contains("TryFarmApproach(server, player, o.pos, pt, \"기억한 빈 계획 칸\",")
@@ -217,7 +233,7 @@ public static class FarmRootTests
                      && brain.Contains("AIFarmRoots.Ended(s);   // a root cut the farm goal offered: counted, or the plot left out of the step\n        AIFarmSeedFetch.Ended(s);")
                      && fetch.Contains("if (skill == null || skill.Status != SkillStatus.Failed || AIAgent.Cur == null) return;");
         bool cut = roots.Contains("result.Add(new AICandidate { kind = \"root\", key = key, tile = t, progress = true });") && roots.Contains("string key = $\"root:{t.x},{t.y}\";")
-                   && actions.Contains("[\"root\"] = new AIAction { Make = c => new RootSkill(c.tile) },")
+                   && actions.Contains("[\"root\"] = new AIAction { Make = c => new RootSkill(c.tile), Stale = RootStale },")
                    && brain.Contains("AIExpedition.Ended(s);\n        AIFarmRoots.Ended(s);") && roots.Contains("if (!b.WasOffered(rev, t)) return;")
                    && roots.Contains("if (skill.Status == SkillStatus.Done)") && roots.Contains("b.Fail(rev, t, skill.Reason);")
                    && gather.Contains("AIFarmRoots.Ended(_child);   // a field plot's root cut inside the group counts as the farm goal's own\n        _child.Cleanup(server); _child = null;");

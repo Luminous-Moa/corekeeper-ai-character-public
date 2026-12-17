@@ -81,6 +81,20 @@ public static class ListStallFlowTests
         var q5 = AIExpedition.BeginBuild(); q5.Add("remember:50,50", "travel", "dig", 50, 50, "기억한 광석 CopperOre (50,50)"); q5.SetGoal(new Dictionary<string, string> { ["CopperOre"] = "목표 품목" });
         string next = AIExpedition.ExcludedGoalNote(q5);
         check(same == "" && next.StartsWith("제외한 목표 길 1곳(길 없음 확인): 기억한 광석 CopperOre (50,50): 도구 부족"), "R4: the left-out line starts with the next build: '" + same + "' / '" + next + "'");
+        // a goal way left out as dead for a wall of reduction 40 counts as the build's tool-short reduction only while the planned damage
+        // does not pass it (as a visible wall's est <= red): planned at 62 (a pick then repaired), not; at 35, it does
+        {
+            float t0 = Time.realtimeSinceStartup; int dmg0 = AIBrain.PlanDamage;
+            Time.realtimeSinceStartup = 210; AIBrain.PlanDamage = 62;
+            ExpeditionQuery QRed() { var q = AIExpedition.BeginBuild(); q.Add("remember:95,50", "travel", "dig", 95, 50, "기억한 광석 CopperOre (95,50)"); q.SetGoal(new Dictionary<string, string> { ["CopperOre"] = "목표 품목" }); return q; }
+            QRed(); AIExpedition.RouteResult("remember:95,50", WayPlanSays.None, "도구 부족 벽 1개(감소 40)", 95, 50, "기억한 광석 CopperOre (95,50)", 40);
+            Time.realtimeSinceStartup = 211;
+            var qr = QRed();
+            int at62 = AIExpedition.ExcludedToolRed(qr);
+            AIBrain.PlanDamage = 35; int at35 = AIExpedition.ExcludedToolRed(qr);
+            check(at62 == 0 && at35 == 40, $"ExcludedToolRed: a dead goal way's reduction 40 is tool-short at damage 35 ({at35}), not at damage 62 ({at62})");
+            AIBrain.PlanDamage = dmg0; Time.realtimeSinceStartup = t0;
+        }
         // the gather script's '잠시 뺀 것' takes the targets of the line the build said (their key and cell, kept on the query), and its
         // request's "갈 수 없는 대상" keeps that line only for the targets '잠시 뺀 것' does not count, made again from the build's parts
         var cells5 = AIExpedition.LeftOutGoalCells(q5);

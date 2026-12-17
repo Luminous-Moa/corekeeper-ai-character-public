@@ -446,7 +446,11 @@ public static class AIDetonateRules
         public float EnemyNearest = -1f;    // nearest enemy in view to the AI, the stand, the way or the safe tile (-1 none)
         public bool InCombat;
         public float HpFrac = 1f;
-        public bool ToolFound; public bool ToolMeasured; public int ToolHit; public int WallHp = -1;
+        // the best carried mining tool (ToolId, ToolVariation), its estimated gross hit, and this wall (WallId) with its
+        // DamageReductionCD; ToolHit: the net damage of one hit (AIHandCapabilities.NetHit)
+        public bool ToolFound; public string ToolId = ""; public int ToolVariation; public int ToolGross; public string WallId = "";
+        public int WallReduction, WallMaxPerHit, WallMinPerHit; public int WallHp = -1;
+        public int ToolHit => AIHandCapabilities.NetHit(ToolGross, WallReduction, WallMaxPerHit, WallMinPerHit);
         public float Radius = DefaultRadius;
     }
 
@@ -502,11 +506,40 @@ public static class AIDetonateRules
         if (f.InCombat) { why = "전투 중"; return false; }
         if (f.EnemyNearest >= 0f && f.EnemyNearest <= EnemyNear) { why = $"적이 {f.EnemyNearest:F1}칸(한도 {EnemyNear:F0}칸)"; return false; }
         if (f.HpFrac < HpMin) { why = $"체력 {f.HpFrac * 100:F0}%(최소 {HpMin * 100:F0}%)"; return false; }
-        if (!f.ToolFound) { why = "가방에 구리 곡괭이가 없음"; return false; }
-        if (!f.ToolMeasured) { why = "이 벽 종류를 이 도구로 친 실측이 없음"; return false; }
-        if (f.WallHp >= 0 && f.ToolHit * 2 >= f.WallHp) { why = $"한 번에 부서질 수 있음(실측 한 번 {f.ToolHit} × 2 ≥ 벽 체력 {f.WallHp})"; return false; }
+        string tw = ToolWhy(f.ToolFound, f.ToolId, f.ToolVariation, f.WallId, f.ToolGross, f.WallReduction, f.WallMaxPerHit, f.WallMinPerHit, f.WallHp);
+        if (tw != null) { why = tw; return false; }
         return true;
     }
+
+    // The tool conditions of a hit (the judge and the gather script's row both use them): a carried mining tool, its net hit
+    // (gross through the wall's DamageReductionCD: AIHandCapabilities.NetHit) lowers the wall, one hit does not break it, and
+    // this tool (id and variation) did not fail to light this wall earlier in the run (Unlit). null: all hold.
+    public static string ToolWhy(bool found, string toolId, int variation, string wallId, int gross, int red, int maxPerHit, int minPerHit, int hp)
+    {
+        if (!found) return "가진 캐는 도구가 없음";
+        int net = AIHandCapabilities.NetHit(gross, red, maxPerHit, minPerHit);
+        if (net <= 0) return $"가진 캐는 도구 가운데 가장 나은 {toolId}(으)로도 이 벽이 줄지 않음(추정 한 번 피해 {gross} ≤ 감소 {red})";
+        if (hp >= 0 && net >= hp) return $"한 번에 부서질 수 있음(추정 한 번 피해 {net} ≥ 벽 체력 {hp})";
+        if (Unlit(toolId, variation, wallId)) return UnlitText(toolId, variation, wallId);
+        return null;
+    }
+
+    // The fuse after the swing: lit once the tile shows its first damage (FirstDamage); no damage FirstDamageWait seconds after
+    // the swing: not lit.
+    public const float FirstDamageWait = 0.5f;
+    public enum Fuse { Waiting, Lit, Unlit }
+    public static Fuse FuseState(int first, int now, int maxHp, float sinceSwing)
+        => FirstDamage(first, now, maxHp) ? Fuse.Lit : sinceSwing >= FirstDamageWait ? Fuse.Unlit : Fuse.Waiting;
+
+    // The (tool id, variation, wall id) hits that did not light in this world in this run, kept in memory only (not saved).
+    private static readonly HashSet<(string tool, int variation, string wall)> _unlit = new HashSet<(string, int, string)>();
+    private static string _unlitWorld;
+    // another world: the remembered hits go
+    public static void UnlitWorld(string world) { if (world != _unlitWorld) { _unlit.Clear(); _unlitWorld = world; } }
+    public static void NoteUnlit(string toolId, int variation, string wallId) => _unlit.Add((toolId ?? "", variation, wallId ?? ""));
+    public static bool Unlit(string toolId, int variation, string wallId) => _unlit.Contains((toolId ?? "", variation, wallId ?? ""));
+    public static string UnlitText(string toolId, int variation, string wallId)
+        => $"{toolId}(변형 {variation})(으)로 {wallId}을(를) 쳤을 때 이번 실행에서 불이 안 붙었음(첫 휘두름 뒤 {AIFmt.F(FirstDamageWait, 1)}초 안에 피해 없음)";
 
     // 폭발 벽 2차 C1 (detonate2-design 4-2): an object in the blast judge's reach is one people placed when any of these
     // holds: a container / inventory (chests), a recipe list (stations), a door or gate, an id someone can make (hand or
@@ -519,16 +552,9 @@ public static class AIDetonateRules
         return false;   // naturalMark or nothing known: nature (an uncraftable thing someone carried here is missed: 4-2 남는 위험)
     }
 
-    // Measured single-hit damage per (tool, wall): 1차 only the copper pick on the natural explosive wall (2~3, e2a).
-    public static bool MeasuredHit(string tool, string wall, out int hit)
-    {
-        hit = 0;
-        if (tool == "CopperMiningPick" && wall == "WallNaturalExplosiveBlock") { hit = 3; return true; }
-        return false;
-    }
-
-    // M3: the first damage on the tile: no tile entity before the first hit (-1), a value after; or a lower value.
-    public static bool FirstDamage(int first, int now) => first < 0 && now >= 0 || first >= 0 && now >= 0 && now < first;
+    // M3: the first damage on the tile: no tile entity before the first hit (-1) and a value below the wall's full health after it
+    // (maxHp 0 or less: not known — any value); or a lower value than before.
+    public static bool FirstDamage(int first, int now, int maxHp) => first < 0 ? now >= 0 && (maxHp <= 0 || now < maxHp) : now >= 0 && now < first;
 
     // M6: the zone's end. All walls gone: done SettleAfterAll after the last one. Otherwise quiet: no new wall gone for
     // tWait since the last one went (or since the first swing when none went).

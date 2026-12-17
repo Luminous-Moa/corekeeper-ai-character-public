@@ -3,7 +3,7 @@ using Unity.Mathematics;
 using System.Collections.Generic;
 using Unity.Entities;
 
-public enum FarmFetchLedger { Seed, Block, Tool }
+public enum FarmFetchLedger { Seed, Block }
 public static partial class AIFarm
 {
     public sealed class Selection
@@ -22,6 +22,7 @@ public static partial class AIFarm
         public int Want;
         public bool SeedsAvail;
         public int plots;
+        public ObjectID can;
     }
     sealed class ExactRead { public Snap snap; public int eligible; public List<int2> held = new List<int2>(); }
     public static int KnownWaterCount;
@@ -167,7 +168,6 @@ public sealed class GroundFixSkill : ProbeSkill { public GroundFixSkill(string k
 public static partial class AIBrain
 {
     internal static void RunFarmApplyForTest(World server, Entity player, float now) => FarmScriptApply(server, player, now);
-    internal static void RunFarmAnnotatePrepForTest(List<AICandidate> cands, FarmBuildBox box, string mode) => AnnotateExistingPrepRows(cands, box, mode);
     internal static void RunFarmCombatAwayForTest(string member) => FarmScriptCombatAway(member);
     internal static void RunFarmTrackWalkForTest(AISkill cur, float2 pos, float now) => TrackFarmWalkForward(FsRun, cur, pos, now);
     internal static bool FarmIsWalkingForwardForTest(AISkill cur, float now) => IsFarmWalkingForward(FsRun, cur, now);

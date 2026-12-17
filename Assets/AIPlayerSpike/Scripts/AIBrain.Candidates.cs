@@ -17,7 +17,6 @@ public static partial class AIBrain
         public int _toolShortRed;
         public string _blockNote = "";
         public readonly List<string> _blockedTargets = new List<string>();
-        public bool _blockToolShort;
         public string _blockLogged = "";
         public readonly Dictionary<long, (float at, int2 from, TunnelPlan plan, string why)> _plans = new Dictionary<long, (float, int2, TunnelPlan, string)>();
         public readonly Dictionary<long, bool> _planUnseen = new Dictionary<long, bool>();
@@ -67,7 +66,6 @@ public static partial class AIBrain
     {
         World server; Entity player; AIObservation o;
         readonly bool breachCall;
-        public bool Rebuilt;   // 사실 수정 2026-11-09: the tool-short rebuild ran the whole build inside (its choices are final)
         AITileReader tr; AISkill cur; string curKey; int est; string estNote; int2 me; HashSet<int2> reach;
         HashSet<(int x, int y)> doorReach;   // 이동 문 고침 M1b (DoorReachable)
         List<AICandidate> lCraft; List<ObjectID> wanted; bool canMine, canFight, canRoot, canBreak; string noMine, noFight, noRoot, noBreak;
@@ -266,11 +264,11 @@ public static partial class AIBrain
             lCombat = new List<AICandidate>();
         }
 
-        bool Reachable(int2 t) => reach.Contains(t);
-        bool StandReachable(int2 w) => StandReachableIn(reach, w);   // 제작K3-기지벽 검수 M1: one test, the craft side's K3 reads it too
+        internal bool Reachable(int2 t) => reach.Contains(t);
+        internal bool StandReachable(int2 w) => StandReachableIn(reach, w);
         // 이동 문 고침 M1b (R1-3b): reached, or next to a tile reached, by the in-view flood that also passes the closed doors the walk may
         // pass (PassDoorTile) — the shared reach (ReachableInView, its walk lengths) is as it was; this one is made once per build on its first ask
-        bool DoorReachable(int2 t) { if (doorReach == null) doorReach = ReachableInViewDoors(tr, o, me, objB); return AIDoorPass.ReachedOrBeside(doorReach, t.x, t.y); }
+        internal bool DoorReachable(int2 t) { if (doorReach == null) doorReach = ReachableInViewDoors(tr, o, me, objB); return AIDoorPass.ReachedOrBeside(doorReach, t.x, t.y); }
         bool NeedsPick(AICandidate c) => c.kind == "mine" || c.kind == "root" || (c.kind == "dig" && (PlanC(server, player, c.tile, out _)?.walls.Count ?? 1) > 0);
         // 첫채집 (2026-11-27): a pick-hand break (sea shell, wingcover, feather) needs the root hand (a pick or a free hand), not a weapon
         bool BodyCan(AICandidate c) => c.kind == "continue" || ((canMine || !NeedsPick(c)) && (canFight || c.kind != "break" || c.pickHand)
@@ -368,17 +366,9 @@ public static partial class AIBrain
             { string xn = AIExpedition.ExcludedGoalNote(query); if (xn != "") blocks.Add(xn); }
             _toolShortRed = toolRed;
             blocks.AddRange(AIPlaceSpot.TakeNoSpot(player));
-            // the blocked targets with their tool-short mark, and whether a tool-short block appeared that asks for one rebuild
-            bool toolRebuild = BlocksWantToolRebuild(query, blocks);
+            // the blocked targets
+            SetBlockNote(blocks);
             if (AIInputTrim.LogChanged(ref S._blockLogged, _blockNote)) AIPlayerSpikeMod.Log($"BRAIN: blocked targets: {_blockNote}");
-            // Rebuild once when a tool-short block first appears so the better-pick preparation runs immediately.
-            if (toolRebuild)
-            {
-                AIPlayerSpikeMod.Log("BRAIN: tool-short block appeared; rebuilding candidates with the better-pick preparation");
-                _rebuildingForTool = true; Rebuilt = true;   // 사실 수정: the inner build hands finished choices (BuildCandidateSteps returns them as they are)
-                try { foreach (var step in BuildCandidateSteps(server, player, o, breachCall, complete)) yield return step; } finally { _rebuildingForTool = false; }
-                yield break;
-            }
 
             var wait = new AICandidate { kind = "wait", key = "wait" };
             if (Goal.kind == GoalKind.Follow && _followHost.Known && _followHost.Near)

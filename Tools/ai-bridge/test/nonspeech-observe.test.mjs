@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { MemIndex } from '../memgraph.mjs';
-import { idxState, connsOf, orderGroups, blockedTakes, observe, createNsObserve, deepFreeze, reportLines, pairsOf, cueA, LOG_FILE, MARK, MARK_OFF } from '../nonspeech-observe.mjs';
+import { idxState, connsOf, orderGroups, blockedTakes, observe, createNsObserve, deepFreeze, reportLines, pairsOf, cueA, gearRoles, LOG_FILE, MARK, MARK_OFF } from '../nonspeech-observe.mjs';
 import { s015Report, s015Memory, ev, NOW_UNIX } from './nsobs-fixture.mjs';
 import { lastJoinHint } from '../lastjoin.mjs';
 
@@ -340,18 +340,18 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
   const failImport = async () => { imports++; throw Object.assign(new Error('Cannot find module memdb.mjs'), { code: 'ERR_MODULE_NOT_FOUND' }); };
   const cfg = { aiPlayers: aip };
   const ns = createNsObserve({ cfg, logsDir: logs, importDb: failImport });
-  ok(ns.on() === true, 'on by default (2026-11-17)');
-  fs.writeFileSync(path.join(logs, MARK_OFF), '');
-  ok(ns.on() === false, `off while logs/${MARK_OFF} exists`);
+  ok(ns.on() === false, 'off by default');
+  const configured = (nonSpeechObserve) => createNsObserve({ cfg: { aiPlayers: aip, nonSpeechObserve }, logsDir: logs, importDb: failImport });
+  ok(!configured({ aReportFixed: true }).on(), 'aReportFixed alone leaves observation off');
+  const enabled = configured({ on: true });
+  ok(enabled.on(), 'config on:true enables observation');
   fs.writeFileSync(path.join(logs, MARK), '');
-  ok(ns.on() === false && ns.status().mark_off === true, `${MARK_OFF} wins over ${MARK}`);
-  fs.rmSync(path.join(logs, MARK_OFF));
-  const nsCfgOff = createNsObserve({ cfg: { aiPlayers: aip, nonSpeechObserve: { on: false } }, logsDir: logs, importDb: failImport });
-  ok(nsCfgOff.on() === true, `config on:false, but logs/${MARK} exists: on`);
+  ok(ns.on() && configured({ on: false }).on(), 'the on mark enables observation even with config on:false');
+  fs.writeFileSync(path.join(logs, MARK_OFF), '');
+  ok(!ns.on() && ns.status().mark_off === true, 'the off mark overrides the on mark');
   fs.rmSync(path.join(logs, MARK));
-  ok(nsCfgOff.on() === false && ns.on() === true, 'config on:false without the mark: off; default config: on');
-  const nsPartial = createNsObserve({ cfg: { aiPlayers: aip, nonSpeechObserve: { aReportFixed: true } }, logsDir: logs, importDb: failImport });
-  ok(nsPartial.on() === true, 'config without on (only aReportFixed): on by default');
+  ok(!enabled.on(), 'the off mark overrides config on:true');
+  fs.rmSync(path.join(logs, MARK_OFF));
   fs.writeFileSync(path.join(logs, MARK), '');
   const ctx = makeCtx({ events: [ev(1, 'session_start', 0)], mem: s015Memory(REPAIR) });
   fs.writeFileSync(path.join(aip, 'memsql.off'), '');
@@ -413,6 +413,28 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
     const left = ['-wal', '-shm'].filter((x) => fs.existsSync(file + x));
     ok(!left.length, `real reader: no connection held — the writer closing last leaves no ${left.join(' / ') || '-wal / -shm'} (the live R4a)`);
   }
+}
+
+// TCD1 1-8③: me.gear names the mining-tool role '캐는 도구' (a drill or a sledge is one); its items are tools by the role, not by the name
+{
+  const roles = gearRoles('캐는 도구 2개 중 쓸 수 있는 것 1개: DrillTool[슬롯 2] 새것(내구도 250/250) · 캐기 피해 105(추정), IronSledge[슬롯 4, 손] 닳음(내구도 12/300, 4%) — 곧 부서짐 · 캐기 피해 90(추정) / 캐는 무기 1개 중 쓸 수 있는 것 1개 — 무기이면서 벽을 캠: CopperMiningBeam[슬롯 7] 쓸 만함(내구도 50/100, 50%) · 캐기 피해 40(추정) · 무기 피해 20 / 근접 무기 1개 중 쓸 수 있는 것 1개: WoodSword[슬롯 3] 새것(내구도 88/88)');
+  ok(roles.get(2)?.role === 'tool' && roles.get(4)?.role === 'tool' && roles.get(4)?.held === true && roles.get(7)?.role === 'weapon' && roles.get(3)?.role === 'weapon',
+    `gearRoles: '캐는 도구' items (a drill, a sledge) are tools, '캐는 무기' and '근접 무기' weapons (${JSON.stringify([...roles])})`);
+  const c = cueA({ wake: { trigger: 'gear_worn' }, state: { body: { me: { hand: 'IronSledge', gear: '캐는 도구 1개 중 쓸 수 있는 것 1개 — 모두 닳아 곧 부서짐: IronSledge[슬롯 4, 손] 닳음(내구도 12/300, 4%) — 곧 부서짐 · 캐기 피해 90(추정)' }, inventory_actions: { bag_slots: [{ slot: 4, item: 'IronSledge', variation: 0, state: '닳음(내구도 12/300, 4%)', count: 1 }] } } } });
+  ok(c?.worn_kind === 'tool' && c.slots[0].kind === 'tool', `a worn sledge counts as a tool by its me.gear role (the name alone would say weapon) (${JSON.stringify(c)})`);
+}
+
+// TCD1-2: an older log ('곡괭이 n자루') and a part whose items all broke ('쓸 수 있는 … 없음') keep the role; a mining weapon stays a weapon
+{
+  const sledge = (gear) => cueA({ wake: { trigger: 'gear_broken' }, state: { body: { me: { hand: 'IronSledge', gear }, inventory_actions: { bag_slots: [{ slot: 4, item: 'IronSledge', variation: 0, state: '부서짐(내구도 0/최대 300)', count: 1 }, { slot: 5, item: 'WoodMiningPick', variation: 0, state: '쓸 만함(내구도 82/200, 41%)', count: 1 }] } } } });
+  const old = sledge('곡괭이 2자루 중 쓸 수 있는 것 1자루: IronSledge[슬롯 4, 손] 부서짐(내구도 0/최대 300) — 들고 쳐도 도구 효과 없음(캐기는 맨손 수준) · 캐기 피해 90(추정), WoodMiningPick[슬롯 5] 쓸 만함(내구도 82/200, 41%) · 캐기 피해 37(추정)');
+  ok(old?.worn_kind === 'tool' && old.slots[0].kind === 'tool' && old.spare_ok === true, `an older log '곡괭이 2자루 …': the broken sledge is a tool and the wood pick its spare (${JSON.stringify(old)})`);
+  const none = sledge('쓸 수 있는 캐는 도구 없음 — 가진 1개가 부서짐; 캐기는 맨손 수준: IronSledge[슬롯 4, 손] 부서짐(내구도 0/최대 300) · 캐기 피해 90(추정)');
+  ok(none?.worn_kind === 'tool' && none.slots[0].kind === 'tool', `'쓸 수 있는 캐는 도구 없음 …': the broken sledge is still a tool (${JSON.stringify(none)})`);
+  const noneOld = sledge('쓸 수 있는 곡괭이 없음 — 1자루가 부서짐; 캐기는 맨손 수준: IronSledge[슬롯 4, 손] 부서짐(내구도 0/최대 300)');
+  ok(noneOld?.worn_kind === 'tool', `an older '쓸 수 있는 곡괭이 없음 …' too (${JSON.stringify(noneOld)})`);
+  const beam = cueA({ wake: { trigger: 'gear_worn' }, state: { body: { me: { hand: 'LaserDrillTool', gear: '캐는 도구 1개 중 쓸 수 있는 것 1개: WoodMiningPick[슬롯 5] 쓸 만함(내구도 82/200, 41%) · 캐기 피해 37(추정) / 캐는 무기 1개 중 쓸 수 있는 것 1개 — 모두 닳아 곧 부서짐 — 무기이면서 벽을 캠(…): LaserDrillTool[슬롯 6, 손] 닳음(내구도 5/100, 5%) — 곧 부서짐 · 캐기 피해 40(추정) · 무기 피해 20' }, inventory_actions: { bag_slots: [{ slot: 5, item: 'WoodMiningPick', variation: 0, state: '쓸 만함(내구도 82/200, 41%)', count: 1 }, { slot: 6, item: 'LaserDrillTool', variation: 0, state: '닳음(내구도 5/100, 5%)', count: 1 }] } } } });
+  ok(beam?.worn_kind === 'weapon' && beam.spare_ok === false, `a worn mining weapon (LaserDrillTool, 'Drill' in its name) stays a weapon with no weapon spare (${JSON.stringify(beam)})`);
 }
 
 // cueA alone: broken armor worn

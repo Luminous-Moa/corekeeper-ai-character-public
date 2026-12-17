@@ -242,7 +242,7 @@ const OFF = { lastJoin: { on: () => false, maxGapHours: () => 72 } };
   await b.call(WB, 10); await b.call(WB, 11, { ...REPORT, wake: { trigger: 'periodic' } });
   await b0.call(WB, 10); await b0.call(WB, 11, { ...REPORT, wake: { trigger: 'periodic' } });
   ok(a.turns.length === 4 && a.turns[1].includes('(1) {"q":"find","text":"구리"}'), 'off: the calls ran with recall results (find, about, when) and the front block', a.turns.length);
-  ok(a.turns[1].includes('결과: [r:s.5] gather:CopperOre×10 → 막힘 3/10'), 'off: sourced start and inventory baseline preserve the old copper result');
+  ok(a.turns[1].includes('결과: [r:s.5] gather:구리 광석×10 → 막힘 3/10'), 'off: sourced start and inventory baseline preserve the old copper result');
   ok(JSON.stringify(strip(a.turns)) === JSON.stringify(strip(b.turns)), 'F1 off: with the join-end records = without them, byte for byte (brief, turn, recall, front, memoryIndex)');
   ok(JSON.stringify(strip(b0.turns)) === JSON.stringify(strip(b.turns)), 'off: lastJoin absent = lastJoin off');
   ok(a.logs.every((o) => !('last_join' in o)) && !a.turns.some((t) => t.includes('지난 접속에서 못 끝낸')), 'off: no block, no last_join field in the plan log');
@@ -256,6 +256,14 @@ const OFF = { lastJoin: { on: () => false, maxGapHours: () => 72 } };
     const fp = path.join(BR, `plan-lj-base-${process.pid}.tmp.mjs`), fm = path.join(BR, `memgraph-lj-base-${process.pid}.tmp.mjs`);
     fs.writeFileSync(fm, baseMem);
     fs.writeFileSync(fp, basePlan
+      .replace('const baseTurn = reportTurn(turnBody, { index, prefetched, searchNote, facts, lead, numberLast });', `
+        const { createItemNames } = await import('./item-names.mjs');
+        const itemNames = createItemNames(game);
+        const display = itemNames.translateText;
+        brief = display(brief, { protectQuotes: false });
+        const baseTurn = reportTurn(turnBody, { index: display(index), prefetched: display(prefetched), searchNote,
+          facts: display(facts), lead: display(lead, { protectQuotes: false }), numberLast });`)
+      .replace('await recallLoop({', 'await recallLoop({ itemNames,')
       .replace("from './memgraph.mjs'", `from './${path.basename(fm)}'`)
       .replace(', errLimit', '')
       .replace('report.me?.tile', 'report.state?.body?.me?.tile')

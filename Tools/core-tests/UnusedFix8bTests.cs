@@ -27,7 +27,7 @@ public static class UnusedFix8bTests
         string bagLine = brief.Split('\n').FirstOrDefault(x => x.StartsWith("- state.world.bag_storable:", StringComparison.Ordinal)) ?? "";
         int gearAt = bagLine.IndexOf("답 \"gear\":", StringComparison.Ordinal);
         string gearPart = gearAt >= 0 ? bagLine.Substring(gearAt) : "";
-        Check(gearPart == "답 \"gear\":{\"u1\":\"keep\"|\"share\"|\"unused\"}: keep=그대로 둠(가방 조각은 내가 가짐), share=장비 상자로 옮김(다른 멤버가 꺼내 씀), unused=[안 씀] 상자로 옮김(누구나 꺼내 씀). 상자 조각: keep=그대로 둠(누구나 꺼내 씀), unused=[안 씀]으로 옮김(share는 keep과 같음). 부서진(내구 0) 장비는 분해 및 수리 작업대에서 폐품 조각으로 수리하면 효과·세트 효과가 돌아옴.",
+        Check(gearPart == "답 \"gear\":{\"u1\":\"keep\"|\"share\"|\"unused\"}: keep=그대로 둠(가방 조각은 내가 가짐), share=장비 상자(타 멤버 사용), unused=[안 씀] 상자(공용). 상자 조각: keep=그대로 둠(누구나 꺼내 씀), unused=[안 씀]으로 옮김(share는 keep과 같음). 부서진(내구 0) 장비는 분해 및 수리 작업대에서 폐품 조각으로 수리하면 효과·세트 효과가 돌아옴.",
             "1 the gear rule sentence in brief.md, word for word: " + gearPart);
         Check(!gearPart.Contains("keep=내가 씀") && !gearPart.Contains("상자 조각은 keep/unused만"), "1 keep is 'as it is' (그대로 둠), no longer 'mine' (내가 씀); the chest pieces' answers spelt out");
         Check(!gearPart.Contains("아님") && !gearPart.Contains("하지 마") && !gearPart.Contains("안 씀(") && !gearPart.Contains("효과가 없지만") && !gearPart.Contains("이보다 못한"),

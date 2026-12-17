@@ -16,7 +16,7 @@
 //
 // logs/front.jsonl records gate values, verdicts, generated queries, timings, injected character counts and skips.
 // Its query_gen_* fields describe the query generation call for the configured front model, including token usage.
-// The gate reads CELERIS_API_KEY from the process or the Windows user environment and removes it from process.env.
+// The gate reads CELERIS_API_KEY from the process environment and removes it from process.env.
 //
 // Gate and query handling
 //   A. The gate averages concurrent calls (MEM_FRONT_GATE_N / memFrontGateN, default GATE.N = 10).
@@ -67,7 +67,6 @@
 //     caps the total character count. The log marks this cut as safe_cut.
 //   - memFrontQuerySec sets the query timeout (default 8 s).
 //   - front.jsonl records mode, trigger, fallback, parallel_drop, count_cut and safe_cut.
-import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -195,10 +194,35 @@ export function namesOthers(text, member, members = DEFAULT_MEMBERS) {
   return !m.all && m.ids.length > 0 && !m.ids.includes(member) ? m.ids : null;
 }
 
+const minePatterns = new WeakMap();
+const fallbackMinePattern = /채굴|광석|광맥|(?:돌|옥타린)(?:을|를)?캤던/;
+
+function mineExcludeRe(game) {
+  if (!game?.nodes) return fallbackMinePattern;
+  if (minePatterns.has(game)) return minePatterns.get(game);
+  const terms = new Set();
+  for (const [k, n] of Object.entries(game.nodes)) {
+    if (!k.startsWith('o:') || !Array.isArray(n?.role) || !n.role.includes('ore') || typeof n.ko !== 'string') continue;
+    const name = n.ko.replace(/\s+/g, '');
+    const stem = name.replace(/광석$/, '');
+    if (name) terms.add(name);
+    if (stem) terms.add(stem);
+  }
+  let pattern = fallbackMinePattern;
+  if (terms.size) {
+    for (const word of ['돌', '옥타린']) terms.add(word);
+    const names = [...terms].sort((a, b) => b.length - a.length)
+      .map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+    pattern = new RegExp('채굴|광석|광맥|(?:' + names + ')(?:을|를)?캤던');
+  }
+  minePatterns.set(game, pattern);
+  return pattern;
+}
+
 // A quantity, even a number of tiles, doesn't ask for the positions of those tiles.
-function farmLocation(sentence) {
+function farmLocation(sentence, game) {
   const s = sentence.replace(/\s+/g, '');
-  if (!s || /채굴|광석|광맥|(?:구리|주석|철|금|돌|진홍|옥타린|팔색석|갈락사이트|태양석|팬더리움|렐루사이트)(?:을|를)?캤던/.test(s)) return false;
+  if (!s || mineExcludeRe(game).test(s)) return false;
   // A request to avoid planting on past tiles still needs them. Declining the location itself does not.
   if (/(?:위치|좌표|어딘지|곳|자리|(?:어디|어느)[^,;]*(?:는지|은지|인지|을지))(?:는|도|은|를|을)?(?:(?:(?:알려|말해|보여)줄)?필요(?:[가는]?없|하지않)|안(?:알려|말해|보여|표시해)|말고|빼|제외|묻지|됐(?:고|어))/.test(s)) return false;
   if (/(?:알려주|알리|말하|말해주|표시하|보여주|찾아주)지(?:는)?(?:마|말|않)/.test(s)) return false;
@@ -213,11 +237,11 @@ function farmLocation(sentence) {
 }
 
 // The front already checked its addressee. Direct recall also works with the front switched off.
-export function wantTilesFor(report, member, members = DEFAULT_MEMBERS, { goalFacts, eventsFacts, side = null, signal, addressedText } = {}) {
+export function wantTilesFor(report, member, members = DEFAULT_MEMBERS, { goalFacts, eventsFacts, side = null, signal, addressedText, game } = {}) {
   if (report?.wake?.trigger !== 'host_said' || signal?.aborted) return false;
   const text = addressedText ?? hostUtterance(report, member, members, { goalFacts, eventsFacts, side });
   if (!text || (addressedText == null && namesOthers(text, member, members))) return false;
-  return text.split(/[.!?。！？\r\n]+/).some(farmLocation);
+  return text.split(/[.!?。！？\r\n]+/).some(sentence => farmLocation(sentence, game));
 }
 
 // Only a single request to replant on harvested tiles may narrow a nearby goal history.
@@ -565,12 +589,10 @@ export function gateMean(rs, n = rs.length) {
 }
 
 let celerisKey;
-const PS_EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 // read once, then removed from process.env so the members' CLIs (spawned later from this process) never inherit it
 export function celerisKeyOf() {
   if (celerisKey !== undefined) return celerisKey;
-  let v = process.env.CELERIS_API_KEY || '';
-  if (!v && process.platform === 'win32') { try { v = execFileSync(PS_EXE, ['-NoProfile', '-Command', "[Environment]::GetEnvironmentVariable('CELERIS_API_KEY','User')"], { encoding: 'utf8', windowsHide: true, timeout: 3000 }).trim(); } catch { v = ''; } }
+  const v = process.env.CELERIS_API_KEY || '';
   delete process.env.CELERIS_API_KEY;
   return (celerisKey = v);
 }
@@ -1224,42 +1246,52 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
   // Keep the decision for reuse if the gate answered and any requested query generation succeeded.
   // all (B2): the one system of both turns
   async function decide({ member, name, ctx, report, side, utt, host, replant, L, signal = null }) {
-    const gateChat = gateChatN > 0 ? chatLinesFromValidated(side.events, utt, gateChatN) : [];
-    const decision = gateDecOn() ? decisionLineFromValidated(side.goal) : '';
-    const req = gateRequest({ member: gateWho === 'name' ? (name || member) : member, host, utt, neutral: gateWho === 'neutral', chat: gateChat, decision });
-    const b = gateBatch(req);
-    const g = await b.p;
-    const v = verdict(g, utt, T);
-    Object.assign(L, { ...gateLog(g, b), gate_who: gateWho === 'id' ? undefined : gateWho, gate_chat: gateChat.length || undefined, gate_decision: decision ? true : undefined, need: v.need, why: v.why, word: v.wordPass || undefined });
-    if (!v.need) return { v, qs: null, keep: g.ok };
+    let v = { need: true, why: 'no-key' }, keep = true;
+    if (hasKey !== false) {
+      const gateChat = gateChatN > 0 ? chatLinesFromValidated(side.events, utt, gateChatN) : [];
+      const decision = gateDecOn() ? decisionLineFromValidated(side.goal) : '';
+      const req = gateRequest({ member: gateWho === 'name' ? (name || member) : member, host, utt, neutral: gateWho === 'neutral', chat: gateChat, decision });
+      const b = gateBatch(req);
+      const g = await b.p;
+      v = verdict(g, utt, T);
+      keep = g.ok;
+      Object.assign(L, gateLog(g, b), { gate_who: gateWho === 'id' ? undefined : gateWho, gate_chat: gateChat.length || undefined, gate_decision: decision ? true : undefined, word: v.wordPass || undefined });
+    }
+    Object.assign(L, { need: v.need, why: v.why });
+    if (!v.need) return { v, qs: null, keep };
     const chat = chatOn() ? chatLinesFromValidated(side.events, utt) : [];
     L.chat_lines = chat.length;
     // Build prompt parts before acquiring a query slot so errors here never leak a slot.
     const { system, turn } = queryParts(ctx, name, utt, { chat, replant });
     const o = await askQueries(system, turn, L, signal);
     if (!o.ok) return { v, qs: null, keep: false, failed: true };
-    return { v, qs: o.qs, why: o.why, keep: g.ok };
+    return { v, qs: o.qs, why: o.why, keep };
   }
   // Situation gate + query-gen flow (sequential by default; parallel starts queries alongside the gate and drops on "no").
   async function decideSit({ member, name, ctx, report, side, L, signal = null }) {
-    const reqs = situationRequests(gateWho === 'name' ? (name || member) : member, report, gateN, { side });
     const chat = chatOn() ? chatLinesFromValidated(side.events, '') : [];
     const partsOf = () => situationParts(ctx, name, report, { chat, side });
     const O = {};
     const queryPromise = parallel ? (() => { const p = partsOf(); return askQueries(p.system, p.turn, O, signal); })() : null;
     if (queryPromise) queryPromise.catch(() => {});   // a throw in the dropped call is not unhandled
-    const b = gateBatch(reqs);
-    const g = await b.p;
-    const v = verdictSit(g, TS);
-    Object.assign(L, { ...gateLog(g, b), gate_flip: Math.floor(gateN / 2) || undefined, need: v.need, why: v.why, parallel: parallel || undefined });
-    if (!v.need) { if (queryPromise) L.parallel_drop = true; return { v, qs: null, keep: g.ok }; }
+    let v = { need: true, why: 'no-key' }, keep = true;
+    if (hasKey !== false) {
+      const reqs = situationRequests(gateWho === 'name' ? (name || member) : member, report, gateN, { side });
+      const b = gateBatch(reqs);
+      const g = await b.p;
+      v = verdictSit(g, TS);
+      keep = g.ok;
+      Object.assign(L, gateLog(g, b), { gate_flip: Math.floor(gateN / 2) || undefined });
+    }
+    Object.assign(L, { need: v.need, why: v.why, parallel: parallel || undefined });
+    if (!v.need) { if (queryPromise) L.parallel_drop = true; return { v, qs: null, keep }; }
     L.chat_lines = chat.length;
     const tw = now();
     const o = await (queryPromise || (() => { const p = partsOf(); return askQueries(p.system, p.turn, O, signal); })());
     if (queryPromise) L.query_gen_wait_ms = now() - tw;   // time spent waiting for queries after the gate
     Object.assign(L, O);
     if (!o.ok) return { v, qs: null, keep: false, failed: true };
-    return { v, qs: o.qs, why: o.why, keep: g.ok };
+    return { v, qs: o.qs, why: o.why, keep };
   }
   // Situation decision reuse key across resends/retries within SIT.REUSE_MS.
   const sitMemo = new Map();
@@ -1323,12 +1355,12 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
         Object.assign(L, { need: d.v.need, why: 'code' });
       } else if (!sit) {
         L.utt = utt.slice(0, 300);
-        // E: a line for other members only — nothing to look up for this one
+        // a line for other members only — nothing to look up for this one
         const others = namesOthers(utt, member, members);
         if (others) { L.skipped = 'names-other'; L.to = others; L.total_ms = now() - t0; write(L); return { block: '', log: L, failRefs: [] }; }
-        wantTiles = wantTilesFor(report, member, members, { addressedText: utt, signal });
+        wantTiles = wantTilesFor(report, member, members, { addressedText: utt, signal, game: ctx.game });
         replant = wantTiles && speech.addressed && replantOnly(utt, member, members);
-        // D: the same words again within the window → the earlier decision (waited for when still running)
+        // the same words again within the window → the earlier decision (waited for when still running)
         const latestOrder = latestOrderOf(gf);
         const oid = latestOrder && String(latestOrder.text || '').trim() === utt ? latestOrder.id : '';
         const mk = `${world}|${member}|${oid}|${normUtt(utt)}`;

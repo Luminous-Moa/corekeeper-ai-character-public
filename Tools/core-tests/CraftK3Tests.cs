@@ -258,6 +258,7 @@ public static class CraftK3Tests
         var w = new K1LaterWorld
         {
             Bag = new Dictionary<string, int> { { "CopperMiningPick", 1 } }, Output = "CopperBar", Station = "station:Furnace@0,0", MeX = 0, MeY = 0,
+            Mines = id => id.EndsWith("MiningPick", StringComparison.Ordinal),
             NearestSource = item => item == "CopperOre" ? ((double, string)?)(20.0, "기억한 CopperOre 광맥(보고 0초 전 기준)") : null,
             Way = item => item == "CopperOre" ? way : null,
         };

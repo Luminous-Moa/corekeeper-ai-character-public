@@ -205,6 +205,7 @@ public static class CraftAskReviewTests
         var w = new K1LaterWorld
         {
             Bag = new Dictionary<string, int> { { "CopperMiningPick", 1 } }, Output = "CopperBar", Station = "station:Furnace@0,0", MeX = 0, MeY = 0,
+            Mines = id => id.EndsWith("MiningPick", StringComparison.Ordinal),
             NearestSource = item => item == "CopperOre" ? ((double, string)?)(20.0, "기억한 CopperOre 광맥(보고 0초 전 기준)") : null,
             FarmAt = st => (6, 8),
         };
@@ -230,7 +231,7 @@ public static class CraftAskReviewTests
     public static void RunH1()
     {
         K1LaterWorld W(bool pick) => new K1LaterWorld { Bag = pick ? new Dictionary<string, int> { { "CopperMiningPick", 1 } } : new Dictionary<string, int> { { "Wood", 2 } },
-            Output = "CopperBar", MeX = 0, MeY = 0, NearestSource = item => ((double, string)?)(12.0, "기억한 TinOre 광맥(보고 0초 전 기준)") };
+            Output = "CopperBar", MeX = 0, MeY = 0, Mines = id => id.EndsWith("MiningPick", StringComparison.Ordinal), NearestSource = item => ((double, string)?)(12.0, "기억한 TinOre 광맥(보고 0초 전 기준)") };
         var later = new List<PlanStep> { new PlanStep("gather", "TinOre", 10) };
         var none = K1Later.Rows(later, W(false)); var has = K1Later.Rows(later, W(true));
         var f = new K1Facts { Left = 40, Output = "CopperBar", Enemies = 0, Hp = 100, HpMax = 100, Later = none };
@@ -239,5 +240,9 @@ public static class CraftAskReviewTests
         var g = new K1Facts { Left = 40, Output = "CopperBar", Enemies = 0, Hp = 100, HpMax = 100, Later = has };
         Program.Check(K1Rule.Allowed(has[0], "CopperBar") && K1Rule.Screen(g, K1Rule.Pick(g)).Verdict == K1Verdict.Do, "K1R H1: with a pickaxe it is (40 s ≥ 2 × 7 s)");
         Program.Check(K1Rule.Allowed(new K1Row { Kind = "gather", Item = "Wood", CanNow = true }, "CopperBar"), "K1R H1: a gather that is not of an ore says nothing of a pickaxe — allowed as before");
+        var sledge = K1Later.Rows(later, new K1LaterWorld { Bag = new Dictionary<string, int> { { "SledgeHammer", 1 }, { "Wood", 2 } }, Output = "CopperBar", MeX = 0, MeY = 0,
+            Mines = id => id == "SledgeHammer", NearestSource = item => ((double, string)?)(12.0, "기억한 TinOre 광맥(보고 0초 전 기준)") });
+        Program.Check(sledge[0].HasPick && sledge[0].Pick == true && K1Rule.Allowed(sledge[0], "CopperBar"),
+            "K1R H1: a mining tool by game data (Mines: SledgeHammer yes, Wood no) counts as the tool for an ore gather");
     }
 }

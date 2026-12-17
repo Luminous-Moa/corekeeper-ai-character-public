@@ -1499,6 +1499,40 @@ public static class Program
                 && uInProc["CopperBar"].Out == 0 && uInProc["CopperBar"].Pending == 1
                 && !offNoPlan.mine && offNoPlan.left == 0,
                 "B4-1+2. Real ECS base read produces v4 smelt.usable [1,1] without mutating execution Stations, clamps in-process to physical pending, and PutBackedOffForReport ignores load without planTakes");
+
+            // Owned 4-arg TakeReadyEvents continuous-tick test: multi-station completion wait + partial skip/busy sibling Alerted sync + all-skip Hold recovery
+            AISmelt.ClearMemory();
+            long tNow = 5000;
+            AISmelt.Clock = () => tNow;
+            var d = new AIMemory.Data
+            {
+                smeltText = new[] { "station:Furnace@1,0", "CopperBar", "CopperOre", "station:Furnace@2,0", "CopperBar", "CopperOre", "station:Furnace@3,0", "CopperBar", "CopperOre" },
+                smeltNum = new long[] { 5, 40, 4, 4900, 5000, 0, 5, 40, 4, 4900, 5100, 0, 5, 40, 4, 4900, 5000, 0 },
+            };
+            AISmelt.Import(d);
+            Func<SmeltLoad, bool> isOwned = l => l.Key != "station:Furnace@3,0";
+            tNow = 5050;
+            var evEarly = AISmelt.TakeReadyEvents(null, null, isOwned, null);
+            tNow = 5100;
+            var evPartial = AISmelt.TakeReadyEvents(null, null, isOwned, l => l.Key == "station:Furnace@1,0");
+            tNow = 5102;
+            var evAfterSkip = AISmelt.TakeReadyEvents(null, null, isOwned, null);
+            // Reset and test all-skipped -> Hold wake once
+            AISmelt.ClearMemory();
+            AISmelt.Import(d);
+            tNow = 5100;
+            var evAllSkip = AISmelt.TakeReadyEvents(null, null, isOwned, _ => true);
+            tNow = 5102;
+            var evHoldWake = AISmelt.TakeReadyEvents(null, null, isOwned, null);
+            tNow = 5104;
+            var evHoldAgain = AISmelt.TakeReadyEvents(null, null, isOwned, null);
+            Check(evEarly.Count == 0
+                && evPartial.Count == 1 && evPartial[0].StationKey == "station:Furnace@2,0"
+                && evAfterSkip.Count == 0
+                && evAllSkip.Count == 0
+                && evHoldWake.Count == 2
+                && evHoldAgain.Count == 0,
+                "B4-3. 4-arg AISmelt.TakeReadyEvents enforces ownership, waits for full owned batch, syncs sibling Alerted on partial skip, and wakes once after all-skip Hold transition");
         }
         finally
         {

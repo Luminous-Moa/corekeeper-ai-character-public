@@ -68,13 +68,17 @@ public static class SceneOffTests
             string head = brace < 0 ? "" : log.Substring(brace, Math.Min(160, log.Length - brace));
             Program.Check(at >= 0 && head.Contains("if (_off"), "SCENE-OFF: AISceneLog." + entry.Substring(entry.IndexOf("void ", StringComparison.Ordinal) + 5).TrimEnd('(') + " returns while recording is off");
         }
-        Program.Check(log.Contains("if (off) Close(\"scenes.off\");")
+        Program.Check(log.Contains("if (off) Close(hasOff ? \"scenes.off\" : \"scenes.on removed\");")
             && log.Contains("else { OffLine(\"recording on again\"); AIWState.ResetAll(); AIWTiles.Reset(); }"),
             "SCENE-OFF: switching off closes the file and switching on restarts all journals");
-        Program.Check(log.Contains("File.Exists(Path.Combine(_root, \"scenes.off\"))") && Regex.Matches(log, "scenes\\.off\"").Count >= 2
+        Program.Check(log.Contains("static bool _off = true")
+            && log.Contains("bool wantOn = File.Exists(Path.Combine(_root, \"scenes.on\")) && !File.Exists(Path.Combine(_root, \"scenes.off\"));")
+            && log.Contains("_off = !wantOn;")
+            && log.Contains("bool hasOff = AIFileFlags.Exists(Path.Combine(_root, \"scenes.off\"));")
+            && log.Contains("bool off = hasOff || !AIFileFlags.Exists(Path.Combine(_root, \"scenes.on\"));")
             && !Directory.GetFiles(Scripts, "*.cs", SearchOption.AllDirectories).Where(p => !p.EndsWith("AISceneLog.cs", StringComparison.Ordinal))
-                .Any(p => File.ReadAllText(p).Contains("scenes.off\"")),
-            "SCENE-OFF: AIPlayers/scenes.off is the one switch (read only by AISceneLog)");
+                .Any(p => Regex.IsMatch(File.ReadAllText(p), "\"scenes\\.(on|off)\"")),
+            "SCENE-OFF: only AISceneLog reads the switches, default off and scenes.off overrides scenes.on");
     }
 
     // the value pinning does not depend on recording: the window's observation snapshot and its pinned answers

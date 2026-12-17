@@ -38,15 +38,35 @@ export function packageOf(g) {
   return { id, text, fileSha: sha256(Buffer.from(text, 'utf8')), dataHash, counts: doc.counts };
 }
 
-// write <out>/<id>.json and <out>/current.txt (the package file first, so current.txt never names a missing file)
+// write <out>/<id>.json and <out>/current.txt (the package file first, so current.txt never names a missing file).
+// When <out>/<id>.json already holds a valid package with the same data_hash and counts, keep its bytes and SHA so
+// rebuilding an unchanged graph with a newer timestamp never changes file_sha256 for the same catalog_id.
 export function writePackage(g, out) {
   const p = packageOf(g);
   fs.mkdirSync(out, { recursive: true });
-  const file = path.join(out, `${p.id}.json`), tmp = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, p.text); fs.renameSync(tmp, file);
+  const file = path.join(out, `${p.id}.json`);
+  let text = p.text, fileSha = p.fileSha, reused = false;
+  if (fs.existsSync(file)) {
+    try {
+      const existingBuf = fs.readFileSync(file);
+      const existingText = existingBuf.toString('utf8');
+      const existing = JSON.parse(existingText);
+      if (existing && existing.format === FORMAT && existing.catalog_id === p.id
+        && existing.data_hash === p.dataHash
+        && existing.counts?.nodes === p.counts.nodes && existing.counts?.edges === p.counts.edges) {
+        text = existingText;
+        fileSha = sha256(existingBuf);
+        reused = true;
+      }
+    } catch { /* damaged file will be rewritten */ }
+  }
+  if (!reused) {
+    const tmp = `${file}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, text); fs.renameSync(tmp, file);
+  }
   const cur = path.join(out, 'current.txt'), ctmp = `${cur}.tmp-${process.pid}`;
-  fs.writeFileSync(ctmp, `${p.id} ${p.fileSha}\n`); fs.renameSync(ctmp, cur);
-  return { ...p, file };
+  fs.writeFileSync(ctmp, `${p.id} ${fileSha}\n`); fs.renameSync(ctmp, cur);
+  return { ...p, text, fileSha, file };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {

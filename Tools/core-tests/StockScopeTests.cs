@@ -334,8 +334,8 @@ public static class StockScopeTests
             "STK-open no open-chest role, rule or loading left in the craft rules");
         string brief = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")).Replace("\r\n", "\n");
         Program.Check(!brief.Contains("열어 본 적 없는 가장 가까운 기지 상자를 열어 보러 간다")
-                      && brief.Contains("직접 지목한 where chest:x,y take는 다른 상자·제련으로 대신 채우지 않고 그 상자의 결과와 다른 상자 사실로 막힘을 보고한다.")
-                      && brief.Contains("안을 모르는 상자는 where에 그 상자(chest:x,y)를 준 take로 가서 열면 안다."),
+                      && brief.Contains("지목 chest:x,y는 실시간/기지 표 확정 부족 외엔 가서 확인, 다른 상자·제련 대체 안 함")
+                      && brief.Contains("chest:x,y take로 열면 확인"),
             "STK-open brief.md's take line: direct-named take does not replace with other chests/smelt, unseen chest opened via named take");
         var unseen = new List<StockChest> { Chest(-32, -1, "", false) };
         string withUnseen = AIStockWords.TakeBlockNote(AIStockScope.KnowLabel, 9, "Wood", true, false, null, new List<string> { "상자 (2,3)에 Wood 4 있으나 다른 멤버의 몫이라 꺼낼 몫 없음" }, unseen);
@@ -561,11 +561,19 @@ namespace ChestWaySceneNS
     }
     public static class AIBrain
     {
+        public sealed class SyncBatchScope : IDisposable
+        {
+            public static int Created, Disposed;
+            public SyncBatchScope() { Created++; }
+            public void Dispose() { Disposed++; }
+        }
         public static List<(int x, AITunnel.MaterialPlans owner)> Calls = new List<(int, AITunnel.MaterialPlans)>();
+        public static List<SyncBatchScope> SyncBatches = new List<SyncBatchScope>();
         public static Func<int2, TunnelPlan> Search;
-        public static TunnelPlan PlanC(World w, Entity p, int2 tile, out string why, bool walkOnly, AITunnel.MaterialPlans materialPlans)
+        public static TunnelPlan PlanC(World w, Entity p, int2 tile, out string why, bool walkOnly, AITunnel.MaterialPlans materialPlans, SyncBatchScope syncBatch = null)
         {
             Calls.Add((tile.x, materialPlans));
+            SyncBatches.Add(syncBatch);
             why = Search == null ? AIApproach.NextWhy : ""stand "" + tile.x;
             return Search == null ? AIApproach.NextPlan : Search(tile);
         }
@@ -701,7 +709,31 @@ namespace ChestWaySceneNS
             if (pKnow.Count(""Wood"") != 12 || pMain.Count(""Wood"") != 5 || pMain.Label != ""꺼낼 상자(where base:main)"")
             { detail = $""TakeIn failed: know={pKnow.Count(""Wood"")} main={pMain.Count(""Wood"")}""; return false; }
 
-            detail = ""Reaches+ErrandRoute(reach/full/partial/pocket)+Check(miss/hit)+TakeIn(know/where)"";
+            // 9. FirstCached(materialPlans): multi-stand shares 1 SyncBatchScope and disposes on return/exception; single-stand or materialPlans uses null.
+            AIBrain.SyncBatchScope.Created = 0; AIBrain.SyncBatchScope.Disposed = 0; AIBrain.SyncBatches.Clear();
+            var s3 = new List<int2> { new int2(1, 0), new int2(2, 0), new int2(3, 0) };
+            AIBrain.Search = t => t.x == 3 ? new TunnelPlan { path = new List<int2> { t } } : null;
+            var fp3 = AIApproach.FirstCached(null, default, s3, out int2 st3, out _, null);
+            bool sameScope = fp3 != null && st3.x == 3 && AIBrain.SyncBatchScope.Created == 1 && AIBrain.SyncBatchScope.Disposed == 1
+                && AIBrain.SyncBatches.Count == 3 && AIBrain.SyncBatches[0] != null
+                && ReferenceEquals(AIBrain.SyncBatches[0], AIBrain.SyncBatches[1]) && ReferenceEquals(AIBrain.SyncBatches[0], AIBrain.SyncBatches[2]);
+            AIBrain.SyncBatchScope.Created = 0; AIBrain.SyncBatchScope.Disposed = 0; AIBrain.SyncBatches.Clear();
+            var fp1 = AIApproach.FirstCached(null, default, new List<int2> { new int2(3, 0) }, out _, out _, null);
+            bool singleNoScope = fp1 != null && AIBrain.SyncBatchScope.Created == 0 && AIBrain.SyncBatchScope.Disposed == 0 && AIBrain.SyncBatches.Count == 1 && AIBrain.SyncBatches[0] == null;
+            AIBrain.SyncBatchScope.Created = 0; AIBrain.SyncBatchScope.Disposed = 0; AIBrain.SyncBatches.Clear();
+            using (var mp = new AITunnel.MaterialPlans())
+                AIApproach.FirstCached(null, default, s3, out _, out _, mp);
+            bool mpNoScope = AIBrain.SyncBatchScope.Created == 0 && AIBrain.SyncBatchScope.Disposed == 0 && AIBrain.SyncBatches.Count == 3 && AIBrain.SyncBatches[0] == null;
+            AIBrain.SyncBatchScope.Created = 0; AIBrain.SyncBatchScope.Disposed = 0; AIBrain.SyncBatches.Clear();
+            AIBrain.Search = t => { if (t.x == 2) throw new InvalidOperationException(""boom""); return null; };
+            bool threw = false;
+            try { AIApproach.FirstCached(null, default, s3, out _, out _, null); } catch (InvalidOperationException) { threw = true; }
+            AIBrain.Search = null;
+            bool excDisposed = threw && AIBrain.SyncBatchScope.Created == 1 && AIBrain.SyncBatchScope.Disposed == 1;
+            if (!sameScope || !singleNoScope || !mpNoScope || !excDisposed)
+            { detail = $""FirstCached SyncBatchScope failed: same={sameScope} single={singleNoScope} mp={mpNoScope} exc={excDisposed}""; return false; }
+
+            detail = ""Reaches+ErrandRoute(reach/full/partial/pocket)+Check(miss/hit)+TakeIn(know/where)+FirstCached(SyncBatchScope)"";
             return true;
         }
     }

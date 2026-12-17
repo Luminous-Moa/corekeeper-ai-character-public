@@ -166,40 +166,35 @@ public static class RootFastTests
             $"RF7 고침 결함 ①. drops landing in one frame share the room in turn (2 + 1 in of room 3, 1 lost), one dropped from the pull is lost whole: in={sumIn} lost={sumLost}");
     }
 
-    // ---------------------------------------------------------------- RF10 검수 F1: no root taken in inside the base or on its edge
-    // AIBaseGuard.RootJoinRefusal on real shapes (AIBaseGuard.Shape, as AIEdge.ShapeNow builds it): the reading of the
-    // candidate's words (EdgeTileNote) plus the inside. The old MayJoin read only IsEdgeTile, whose natural-tile rule is "not
-    // inside, a 4-neighbour inside" — false for every inside tile, so a group outside following roots diagonally past the
-    // base's corner took the inside roots in.
+    // AIBaseGuard.RootJoinRefusal / SharedRootJoinRefusal / TunnelBreakProtectedRootStop:
+    // base interior roots are allowed so base pathing is not blocked; perimeter and hung-door-side roots remain protected.
     static void BaseRefusal()
     {
         var inside = new List<(int x, int y)>(); for (int x = 0; x < 3; x++) for (int y = 0; y < 3; y++) inside.Add((x, y));
         var shape = AIBaseGuard.Shape(inside, null);
         bool OldEdge((int x, int y) t) => !shape.Inside(t.x, t.y) && (shape.Inside(t.x + 1, t.y) || shape.Inside(t.x - 1, t.y) || shape.Inside(t.x, t.y + 1) || shape.Inside(t.x, t.y - 1));
-        // the diagonal past the corner: (4,4) outside → (3,3) outside the corner → (2,2) inside → (1,1) inside
         var path = new[] { (4, 4), (3, 3), (2, 2), (1, 1) };
         var now = path.Select(t => AIBaseGuard.RootJoinRefusal(shape, t)).ToList();
-        var old = path.Select(t => OldEdge(t) ? "edge" : null).ToList();
-        Program.Check(now[0] == null && now[1] == null && now[2] == "기지 안 칸" && now[3] == "기지 안 칸" && old.All(x => x == null),
-            "RF10 검수 F1. past the base's corner: the outside roots (4,4), (3,3) may join, the inside ones (2,2), (1,1) may not — the old reading let all four in");
+        Program.Check(now.All(x => x == null),
+            "RF10. outside and interior roots (4,4), (3,3), (2,2), (1,1) are not refused by RootJoinRefusal");
         string edge = AIBaseGuard.RootJoinRefusal(shape, (2, 3)), side = AIBaseGuard.RootJoinRefusal(shape, (3, 1));
         Program.Check(edge != null && edge == AIBaseGuard.EdgeTileNote(shape, (2, 3), "큰 뿌리") && side != null && OldEdge((2, 3)),
-            "RF10 검수 F1. an edge tile is refused with the candidate's own words: " + edge);
-        // a hung door's side (live-run fix 5): the candidate's words say the door falls — not taken in
+            "RF10. an edge tile is refused with EdgeTileNote words: " + edge);
         var door = AIBaseGuard.Shape(inside, null, null, (1, 3), true);
         string ds = AIBaseGuard.RootJoinRefusal(door, (2, 3)), ds2 = AIBaseGuard.RootJoinRefusal(door, (0, 3));
         Program.Check(ds != null && ds.Contains("기지 문 (1,3) 옆 큰 뿌리") && ds2 != null && AIBaseGuard.RootJoinRefusal(null, (2, 2)) == null,
-            "RF10 검수 F1. a root beside the hung door is refused (" + ds + "); no shape: nothing refused by the shape");
-        // 재검수 N1: a member with no base plan of its own does not know the edge of the shared base (only one member may have
-        // picked it) — it takes no root in within a shared base's radius (AIShare.InSharedBase = AIShareBases.InAny round the main
-        // base and the outposts). A root group just outside the core base (0,0), radius 20: (19,0) / (14,14) in, (21,0) / (15,15) out
-        var bases = new List<ShareBase> { AIShareBases.Core };
-        string Join(bool plan, (int x, int y) t) => AIRootFast.JoinRefusal(plan, plan ? AIBaseGuard.RootJoinRefusal(shape, t) : null, !plan && AIShareBases.InAny(bases, t.x, t.y));
-        var noPlan = new[] { (21, 0), (19, 0), (15, 15), (14, 14) }.Select(t => Join(false, t)).ToList();
-        Program.Check(noPlan[0] == null && noPlan[1] == AIRootFast.NoPlanSharedBase && noPlan[2] == null && noPlan[3] == AIRootFast.NoPlanSharedBase
-            && Join(true, (2, 2)) == "기지 안 칸" && Join(true, (3, 3)) == null && Join(true, (19, 0)) == null
-            && AIRootFast.JoinRefusal(false, "x", false) == null && AIRootFast.JoinRefusal(true, null, true) == null,
-            "RF10 재검수 N1. no base plan: no root taken in within a shared base's radius ((19,0), (14,14) refused; (21,0), (15,15) may); with a plan the shape decides (inside refused, outside the edge may, even in the radius)");
+            "RF10. a root beside a hung door is refused (" + ds + "); no shape refuses nothing");
+        var sharedPlans = new[] { (door, (0, 0)) };
+        bool sharedOk = AIBaseGuard.SharedRootJoinRefusal((1, 1), sharedPlans) == null
+            && AIBaseGuard.SharedRootJoinRefusal((2, 3), sharedPlans) != null
+            && AIBaseGuard.SharedRootJoinRefusal((19, 0), sharedPlans) == null
+            && AIBaseGuard.SharedRootJoinRefusal((2, 2), null) == null;
+        bool stopOk = AIBaseGuard.TunnelBreakProtectedRootStop(false, false, false) == null
+            && AIBaseGuard.TunnelBreakProtectedRootStop(true, false, false) != null
+            && AIBaseGuard.TunnelBreakProtectedRootStop(true, true, false) == null
+            && AIBaseGuard.TunnelBreakProtectedRootStop(true, false, true) == null;
+        Program.Check(sharedOk && stopOk,
+            $"RF10. SharedRootJoinRefusal protects perimeter/door-side only ({sharedOk}); TunnelBreakProtectedRootStop ({stopOk})");
     }
 
     // ---------------------------------------------------------------- RF8 root group timing scenes
@@ -501,11 +496,12 @@ public static class RootFastTests
             && ga.Contains("if (_allRoots && recovery != null && !_world.DropLeft(server, player, _targets[_index])) recovery = null;")
             && ga.Contains("if (_allRoots && AIRootFast.SettleOver(_world.DropLeft(server, player, _targets[_index]), now, _settleUntil)) _settleUntil = now;")
             && ga.Contains("if (_allRoots && _hasCut) PickNext(server, player);") && ga.Contains("if (_allRoots && report) Joinable(observation);")
-            && ga.Contains("public bool MayJoin(World server, Entity player, AIGatherTarget target) => target.Kind == \"root\" && Check(server, player, target) == null && AIEdge.RootJoinRefusal(target.Tile) == null && !AIEdge.AnyIsEdgeTile(target.Tile) && AIExpedition.ActiveLimits().Count == 0;")
+            && ga.Contains("public bool MayJoin(World server, Entity player, AIGatherTarget target) => target.Kind == \"root\" && Check(server, player, target) == null && !AIEdge.IsProtectedRoot(target.Tile) && AIExpedition.ActiveLimits().Count == 0;")
             && Src("AIEdge.Guard.cs").Contains("public static string RootJoinRefusal(int2 t) => SharedRootJoinRefusal(t);")
+            && Src("AITunnel.Batch.cs").Contains("AIEdge.IsProtectedRoot(t)")
             && !ga.Contains("_picked") && ga.Contains("if (_allRoots && _joinedKeys.Contains(_targets[_index].Key)) { _skipped++;") && ga.Contains("if (_allRoots && !success && _joinedKeys.Contains(_targets[_index].Key)) { _skipped++;")
             && ga.Contains("(_joinedKeys.Contains(_targets[_index].Key) ? \"+join\" : \"\")") && ga.Contains("_taken++; _joinedKeys.Add(t.Key);"),
-            "RF9. the group: an all-roots group; no walk to drops flying in; the settle ends when none is left; the next root picked; touching roots taken in (검수 F1: not inside the base, not an edge tile in the candidate's words — the same shape as EdgeTileNote —, no user ceiling)");
+            "RF9. the group: an all-roots group; no walk to drops flying in; the settle ends when none is left; the next root picked; protected perimeter/door-side roots blocked");
     }
 
     // ---------------------------------------------------------------- RF13 뿌리 남은 결함 (rootfix2-20261115)

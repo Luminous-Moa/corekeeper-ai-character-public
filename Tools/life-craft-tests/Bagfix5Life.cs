@@ -31,6 +31,18 @@ partial class Program {
   // the ring one tile out (walled2): the inner tiles are walkable stands, no wall stand is asked
   AITileReader.Walls=t=>Math.Max(Math.Abs(t.x+47),Math.Abs(t.y-13))==2;
   Check(AICraft.StandTilesFor(world,player,chest).Count==8&&AICraft.WallTilesFor(world,player,chest).Count==0,"실기4 결함 6: with the ring one tile out the eight tiles round the chest are walkable stands");
+  // diagonal-only corner next to blocked cardinals (e.g. Furnace + bigRoot): StandTilesFor keeps the corner, DirectWalkStandsFor rejects it
+  var pot=new AIMemory.Station{id=ObjectID.Chest,tile=new int2(7,-7)};
+  AITileReader.Walls=t=>(t.x==7&&t.y==-8)||(t.x==8&&t.y==-7)||(t.x==8&&t.y==-8)||(t.x>=6&&t.x<=8&&t.y==-6);
+  AIObjects.TestBlocked=new System.Collections.Generic.HashSet<int2>{new int2(6,-7)};
+  var rawStands=AICraft.StandTilesFor(world,player,pot);
+  var directStands=AICraft.DirectWalkStandsFor(world,player,ObjectID.Chest,pot.tile,AICraft.StationRange);
+  Check(rawStands.Contains(new int2(6,-8))&&directStands.Count==0,$"direct walk stands exclude object-blocked and corner-pinched diagonal tiles (raw={rawStands.Count} direct={directStands.Count})");
+  // opening one cardinal side admits it as a direct walk stand
+  AITileReader.Walls=t=>(t.x==8&&t.y==-7)||(t.x==8&&t.y==-8)||(t.x>=6&&t.x<=8&&t.y==-6);
+  var openDirect=AICraft.DirectWalkStandsFor(world,player,ObjectID.Chest,pot.tile,AICraft.StationRange);
+  Check(openDirect.Contains(new int2(7,-8))&&!openDirect.Contains(new int2(6,-7))&&!openDirect.Contains(new int2(6,-8)),$"direct walk stands include open cardinal tile and still exclude object-blocked and half-pinched corner (open={openDirect.Count})");
+  AIObjects.TestBlocked=null;
   AITileReader.Walls=null;
  }
  // 실기5 고칠 것 6: under a store goal naming a place, a chest outside it is a separate action (no goal progress); under an area

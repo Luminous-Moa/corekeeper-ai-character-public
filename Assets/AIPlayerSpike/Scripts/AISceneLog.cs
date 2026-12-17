@@ -1,7 +1,7 @@
 // The main thread queues frozen observations and tile changes in order. The background writer makes
 // state and memory journal revisions, writes them alongside tile and calculation records, and keeps a
 // bounded mirror for file rotation. Each play file starts with defaults and current journal contents.
-// Recording is on by default. AIPlayers/scenes.off stops recording and closes the current file.
+// Recording is off by default. AIPlayers/scenes.on enables it unless AIPlayers/scenes.off exists.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -40,7 +40,7 @@ public static class AISceneLog
     static readonly Queue<string> _logs = new Queue<string>();
     static readonly AutoResetEvent _signal = new AutoResetEvent(false);
     static Thread _thread;
-    static bool _off, _quitHooked, _probeDone;
+    static bool _off = true, _quitHooked, _probeDone;
     static float _lastRefresh = -10f;
     static long _cap = DefaultCapBytes;
     static string _root, _build, _worldId, _worldHash;
@@ -61,8 +61,7 @@ public static class AISceneLog
 
     public static bool On { get { if (!_switchRead) ReadSwitch(); return !_off; } }
 
-    // S0 user play (기록 끄기): AIPlayers/scenes.off is the one switch of the recording. It is read before the first use
-    // (an AI joining before the first Refresh would otherwise warm and record one observation), then every 2 s (Refresh).
+    // Read both switches before the first observation, then every two seconds in Refresh.
     static bool _switchRead;
     static void ReadSwitch()
     {
@@ -70,7 +69,9 @@ public static class AISceneLog
         try
         {
             if (_root == null) _root = Path.Combine(Application.persistentDataPath, "AIPlayers");
-            if (File.Exists(Path.Combine(_root, "scenes.off"))) { _off = true; AIPlayerSpikeMod.Log("SCENES: recording OFF (scenes.off)"); }
+            bool wantOn = File.Exists(Path.Combine(_root, "scenes.on")) && !File.Exists(Path.Combine(_root, "scenes.off"));
+            _off = !wantOn;
+            if (wantOn) AIPlayerSpikeMod.Log("SCENES: recording ON (scenes.on)");
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("scenes: switch read failed", e); }
     }
@@ -108,12 +109,13 @@ public static class AISceneLog
             if (GameVersion == "") { try { GameVersion = Application.version + " " + Application.buildGUID; } catch { GameVersion = "unknown"; } }
             if (_root == null) _root = Path.Combine(Application.persistentDataPath, "AIPlayers");
             // logbg (log-stall.md 6절 1c): the switch files from the poll thread (Core/AIFileWatch.cs, ≤~0.5 s old), no file look here
-            bool off = AIFileFlags.Exists(Path.Combine(_root, "scenes.off"));
+            bool hasOff = AIFileFlags.Exists(Path.Combine(_root, "scenes.off"));
+            bool off = hasOff || !AIFileFlags.Exists(Path.Combine(_root, "scenes.on"));
             _switchRead = true;
             if (off != _off)
             {
-                _off = off; AIPlayerSpikeMod.Log($"SCENES: recording {(off ? "OFF (scenes.off)" : "ON")}");
-                if (off) Close("scenes.off");
+                _off = off; AIPlayerSpikeMod.Log($"SCENES: recording {(off ? (hasOff ? "OFF (scenes.off)" : "OFF") : "ON (scenes.on)")}");
+                if (off) Close(hasOff ? "scenes.off" : "scenes.on removed");
                 else { OffLine("recording on again"); AIWState.ResetAll(); AIWTiles.Reset(); }   // S0w: the journals missed what changed while off: they start again
             }
             if (!_off) RefreshRefs(now);

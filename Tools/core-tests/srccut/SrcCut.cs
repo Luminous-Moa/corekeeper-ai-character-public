@@ -813,6 +813,8 @@ public class SrcCut : Task
                 foreach (var h in new[] {
                     "internal static bool IsMaterialShortAt(",
                     "internal static List<AIMemory.Station> RememberedStationsFor(",
+                    "internal static bool CanReachVisibleStationWalkOnly(",
+                    "internal static bool TryApproachPlan(",
                     "internal static DestApproachProbe EvaluateCraftApproach(",
                 })
                     sb.Append(Member(cr, h) ?? throw new InvalidOperationException("ApproachScene AICraft " + h)).Append("\n");
@@ -878,6 +880,8 @@ public class SrcCut : Task
                 foreach (var h in new[] {
                     "public static List<AICandidate> Options(",
                     "static AICandidate Walk(",
+                    "static AICandidate RootCutCandidate(",
+                    "internal static bool TryBasePlaceRootCut(",
                 })
                     sb.Append(Member(bp, h) ?? throw new InvalidOperationException("PlacePlanScene AIBasePlanPlace " + h)).Append("\n");
                 sb.Append(Member(bpProbe, "internal static PlanSlotProbeResult ProbePlanSlot(") ?? throw new InvalidOperationException("PlacePlanScene ProbePlanSlot")).Append("\n");

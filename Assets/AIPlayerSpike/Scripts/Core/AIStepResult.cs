@@ -12,7 +12,7 @@ using System.Text;
 public enum StepPath { Finished, UpperStop, ExecBlocked, Unconfirmed, CannotStart, Orphaned, AreaEnd, SoftFail, EmptyPass, Defer, Cleared }
 public enum StepHandling { None = 0, SoftSkipped, EmptyPassed, K1PutBack, RetriedOtherChest }
 public enum StepWhy { None, MaterialShort, NoChestRoom, NotInChest, NoRecipient, NotTaken, NoSpot, NoItem, Stalled,
-                      NothingToDo, RuleGap, GroundMismatch, HeldTiles, GoalLost, Unconfirmed, WrongWhere, RootCovered }
+                      NothingToDo, RuleGap, GroundMismatch, HeldTiles, GoalLost, Unconfirmed, WrongWhere, RootCovered, ToolWeak }
 
 // The facts an end path fills in (values only)
 public struct StepEndIn
@@ -535,6 +535,7 @@ public static partial class AIStepResult
             case StepWhy.HeldTiles: return "held_tiles";
             case StepWhy.WrongWhere: return "wrong_where";
             case StepWhy.RootCovered: return "root_covered";
+            case StepWhy.ToolWeak: return "tool_weak";
             default: return "";
         }
     }

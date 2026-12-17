@@ -176,7 +176,7 @@ public static class K3Rule
         if (enough != null && enough.BagEnough) return No("bag", $"가방의 {enough.Raw} {enough.BagRaw}개로 {enough.Item} 모자람 {enough.Missing}개를 메울 수 있어 캘 것 없음(막힘은 원료가 아니라 제련 넣기·꺼내기를 끼우지 못한 것)");
         if ((f.Enemies ?? 0) > K3Params.MaxEnemies) return No("enemy", $"보이는 적 {f.Enemies}");
         if (f.Hp.HasValue && f.HpMax.HasValue && f.HpMax.Value > 0 && f.Hp.Value < K3Params.MinHpFrac * f.HpMax.Value) return No("hp", $"체력 {f.Hp}/{f.HpMax} < {K3Params.MinHpFrac * 100:F0}%");
-        if (string.IsNullOrEmpty(f.Pick)) return No("pick", "가방에 곡괭이 없음");
+        if (string.IsNullOrEmpty(f.Pick)) return No("pick", "가방에 캐는 도구 없음");
         var t = f.Target;
         if (f.SharedItem >= t.Missing) return No("share", $"공용으로 메울 수 있음({t.Item}: 계획 걷기가 세지 못한 쓸 수 있는 공용 몫 {f.SharedItem} ≥ 모자람 {t.Missing})");
         if (t.Smelted && f.SharedRaw >= t.RawNeed) return No("share", $"공용으로 메울 수 있음({t.Raw}: 계획 걷기가 세지 못한 쓸 수 있는 공용 몫 {f.SharedRaw} ≥ 캘 수 {t.RawNeed})");

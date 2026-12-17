@@ -48,6 +48,7 @@ public static class SessionReplay
     static void LeaveWidenSession() => trace.Add("detach " + (_world == null) + " " + (_build == null) + " " + _text.Count + " " + _gearAt + " " + _slotNow.Count);
     static class AIPlacedWallBook { public static void FlushNow() => trace.Add("ledger"); }
     static class AIBaseTidyRun { public static void Tell(string message) => trace.Add(message); }
+    static class AIBasePlanPlace { public static void ResetSession() { } }
     static void WidenEnded(BasePlanDig job) => trace.Add("ended " + job.Id);
     static class Writes
     {

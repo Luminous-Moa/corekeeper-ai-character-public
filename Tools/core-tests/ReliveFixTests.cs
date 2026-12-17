@@ -85,7 +85,7 @@ public static class ReliveFixTests
         string s2planner = Src("AIPlanner.cs");
         string s2brief = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
         Program.Check(s2planner.Contains("count in the whole carried slot buffer (AIBody.InventoryCounts") && !s2planner.Contains("count in the bag (main inventory, AIBody.InventoryCounts)")
-            && s2brief.Contains("have 지금 지닌 수(착용 칸·본 가방 밖 칸 포함; state.body.me.bag과 다를 수 있음)") && s2brief.Contains("have가 count에 닿으면 filled가 된다"),
+            && s2brief.Contains("extra(있을 때): 보조 목표(item, count, have 착용·가방 밖 포함, filled, why)"),
             "S2: the extra.have comment and the brief say the whole carried buffer, not the main inventory");
 
         string body = Src("AIBody.cs"), cmd = Src("AIBody.Commands.cs"), report = Src("Core/AIReportFourZone.cs");
@@ -280,7 +280,5 @@ namespace ExploreFactsSceneNS
             && buildSrc.Contains("AIPlanner.AddBuildFallbackEvent(server, player, s._buildFails, s._buildFailType, s._buildFailFrame)")
             && buildSrc.Contains("if (!AIBuildFallback.Report(s._buildFails)) return;"),
             "N1. the preparation counts failures and successes and reports through the shared threshold");
-        int rebuild = cand.IndexOf("_rebuildingForTool = true;"), recursive = cand.IndexOf("try { foreach (var step in BuildCandidateSteps(server, player, o, breachCall, complete)) yield return step; } finally { _rebuildingForTool = false; }");
-        Program.Check(rebuild > 0 && recursive > rebuild, "S3: the recursive build runs with _rebuildingForTool set");
     }
 }

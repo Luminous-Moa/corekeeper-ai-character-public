@@ -49,6 +49,10 @@ export default async function (member, brief, turn, sec) {
   fs.appendFileSync(${JSON.stringify(path.join(T, 'calls.jsonl'))}, JSON.stringify({ member, rid, fail, role, sec, turn }) + '\\n');
   const j = (o) => ({ ok: true, text: JSON.stringify({ for: { report: rid, goal_rev: 1 }, ...o }), ms: 20, detail: '', usage: { input: 1, output: 1 } });
   const FARM = ${JSON.stringify(FARM)}, RECT = ${JSON.stringify(RECT)};
+  if (rid === 32) return j({ decision: 'set', goal: { ...FARM, item: '원기 베리 씨앗' }, extra: [{ item: '없는물건', count: 1 }] });
+  if (rid === 33) return j({ decision: 'set', goal: { ...FARM, item: '이끼 블록' } });
+  if (rid === 34) return fail ? j({ decision: 'set', goal: { ...FARM, item: '없는물건' } })
+    : j({ decision: 'set', goal: FARM, valuable: { '구리 광석': true } });
   if (rid === 920) return j({ decision: 'set', goal: { do: 'goto', where: 'tile:0,0' } });
   if (rid === 921 || rid === 922 || rid === 923) return j({ decision: 'set', goal: fail ? { do: 'store', item: 'Wood' } : { do: 'store', item: 'Wood', where: 'chest:42,10' } });
   if (rid === 924) return j({ decision: 'set', goal: { do: 'store', item: 'Wood', where: 'chest:42,10' } });
@@ -124,6 +128,7 @@ ok(/fail recheck ON \(config failRecheck\.on, default on; file fail-recheck\.off
   ok(count(t2, '너의 앞선 답') === 1 && t2.includes('지난 실패 사실 — 앞선 답의 단계') && !t2.includes('앞선 답은 아직 게임에 전해지지 않았고, 다시 쓴 답만 전해진다. 이 사실을 보고') && t2.includes('"where":"rect:-18,-5,-12,1"'), '(k) the role re-ask: the facts block only, its own "앞선 답" (the second answer, where rect) once', t2.slice(-900));
   ok(a.out.answer.goal?.where === 'rect:-18,-5,-12,1' && !('standing' in a.out.answer), 'the mod gets the answer after both re-asks', JSON.stringify(a.out.answer));
   const p = pl(10);
+  ok(p.item_names.call_idx === 2, 'the accepted role re-ask is the third call');
   ok(p.fail_recheck?.groups === 1 && p.fail_recheck.reasked && p.fail_recheck.reask_ok && p.fail_recheck.changed === true && p.fail_recheck.kept_place === false && p.calls.length === 3 && p.calls[1].fail_reask === true && p.calls[2].role_reask === true && p.role_check?.reasked,
     'plan.jsonl: fail_recheck and role_check, the calls marked', JSON.stringify(p.fail_recheck));
   const f = jl('fail-recheck.jsonl').at(-1);
@@ -143,6 +148,20 @@ console.log('2. not asked: the place where it was done, every pick asked again')
   ok(!('reask_answer' in logs.find(x => x.report_id === 30)), 'default log omits the raw second answer');
   ok(logs.find(x => x.report_id === 31)?.reask_answer?.includes('원기베리 심을게!'), 'prompt-dump.on records the second answer');
   ok(b.cs.length === 2 && c.cs.length === 2 && b.cs[1].fail && c.cs[1].fail, 'where farm again: asked again in each decision (no cap)');
+  const repeated = await ask(32), kept = pl(32);
+  ok(repeated.cs.length === 2 && repeated.cs[1].turn.includes('없는물건') && repeated.out.shape_dropped?.includes('없는물건')
+    && !repeated.out.answer.extra && repeated.out.answer.goal.item === 'HeartBerrySeed' && kept.item_names.drops === 1
+    && kept.item_names.call_idx === 1 && kept.item_names.raw.goal.item === '원기 베리 씨앗' && kept.item_names.raw.extra[0].item === '없는물건'
+    && kept.calls.every((call, i) => call.chars === repeated.cs[i].turn.length),
+    'a repeated invalid extra stays in the raw reply and shape_dropped, the mod receives the decoded goal');
+  const rejected = await ask(33);
+  ok(rejected.cs.length === 1 && rejected.out.error === 'parse' && !rejected.out.answer
+    && rejected.out.detail.includes('이끼 블록(토양)') && pl(33).item_names.error === rejected.out.detail && pl(33).item_names.call_idx === null,
+    'an ambiguous required item rejects the answer without re-asking inside the decision');
+  const fallback = await ask(34), saved = pl(34);
+  ok(fallback.out.ok && saved.calls.length === 2 && saved.item_names.call_idx === 0
+    && saved.item_names.raw.valuable['구리 광석'] === true && saved.answer.valuable.CopperOre === true,
+    'a failed re-ask retains the initial call and both versions of valuable');
 }
 
 {
@@ -374,22 +393,22 @@ console.log('6. F7: successful farm locations and the 7b failures seen by the fi
     if (area) {
       const visible = [68, 78].includes(rid);
       const key = 'farm.' + goal.mode + '|' + (goal.item || '') + '|' + goal.where;
-      const phrase = area.synthetic ? '수확 2칸' : '심기 RootSeed 2칸';
+      const phrase = area.synthetic ? '수확 2칸' : '심기 뿌리 씨앗 2칸';
       const progress = turn.split('\n').find(l => l.includes(`[r:${run}]`) && l.includes(phrase));
-      ok(turn.includes(area.evidence) && !!progress === (rid !== 66) && (scene.entry || !progress?.includes('x='))
+      ok(turn.includes(area.evidence.replace('RootSeed', '뿌리 씨앗')) && !!progress === (rid !== 66) && (scene.entry || !progress?.includes('x='))
         && !/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|■/.test(turn),
         `F7 #${rid}: report evidence and only the requested progress reach the member`, turn.slice(-1500));
-      if (rid === 68 || rid === 69) ok(cut ? auto.count_cut === 1 && !turn.includes('[e:545]') : turn.includes('[e:545]') && turn.includes('farm.plant RootSeed 막힘'),
+      if (rid === 68 || rid === 69) ok(cut ? auto.count_cut === 1 && !turn.includes('[e:545]') : turn.includes('[e:545]') && turn.includes('farm.plant 뿌리 씨앗 막힘'),
         `F7 #${rid}: the actual area failure ${cut ? 'was cut' : 'is present'}`);
       if (direct) ok(!first.includes(phrase) && turn.slice(first.length).includes(phrase), 'the item came from direct recall');
       if (scene.prefetch) ok(log.prefetch_used && first.includes('prefetched (') && first.includes(phrase), 'the item came from the previous decision’s prefetch');
       if (scene.entry) ok(auto.entry_cut > 0 && progress?.includes('…(이 항목'), 'the success summary is itself partially cut', progress);
       if (scene.safe) ok(auto.safe_cut && first.includes('…(줄임:'), 'the overall front cap was applied');
-      if (rid === 71 || rid === 75) ok(count(turn, phrase) >= 2 && (rid === 71 ? turn.includes(source.body.report.state.work.host_orders[0].text) : turn.includes('[e:547]')),
+      if (rid === 71 || rid === 75) ok(count(turn, phrase) === 1 && count(turn, '심기 RootSeed 2칸') === 1 && (rid === 71 ? turn.includes(source.body.report.state.work.host_orders[0].text) : turn.includes('[e:547]')),
         'a host quote identical to the generated progress stays in turn without falsely suppressing 545');
-      if (rid === 76) ok(turn.includes('[e:546]') && turn.includes('farm:RootSeed'), 'goal_end key alone stays in turn without falsely suppressing 545');
+      if (rid === 76) ok(turn.includes('[e:546]') && turn.includes('farm:뿌리 씨앗'), 'goal_end key alone stays in turn without falsely suppressing 545');
       if (rid === 78) ok(turn.includes(source.body.report.state.work.host_orders[0].text)
-        && turn.includes('목표 막힘: 농사 심기 RootSeed · where=rect:9,-6,10,-4 — 범위 안 심을 빈 칸 0(한 칸 제외, Crystal)')
+        && turn.includes('목표 막힘: 농사 심기 뿌리 씨앗 · where=rect:9,-6,10,-4 — 범위 안 심을 빈 칸 0(한 칸 제외, Crystal)')
         && source.body.goal_facts?.shown_fail_refs?.[0]?.id === 545
         && f?.not_asked === 'present', 'positive pair: detailed C# failure event and matching goal_facts.shown_fail_refs for 545 suppress re-ask');
       ok(f?.groups.length === 1 && f.groups[0].key === key && isDeepStrictEqual(f.groups[0].ids, [545])

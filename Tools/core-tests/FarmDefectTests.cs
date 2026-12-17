@@ -60,7 +60,7 @@ public static class FarmDefectTests
             && !AIFarmPlotOrder.CanWantsWater(true, 100, 100) && !AIFarmPlotOrder.CanWantsWater(true, 120, 100) && !AIFarmPlotOrder.CanWantsWater(false, 0, 100);
         bool oneRule = script.Contains("if (AIFarmPlotOrder.CanWantsWater(box.HasCan, box.CanWater, box.CanMax)")
             && script.Contains("box.HasCan = AIFarm.WaterCan(server, player, out _, out box.CanWater, out box.CanMax, out _);")
-            && farm.Contains("if (S.water.ContainsKey(t) && AIFarmPlotOrder.CanWantsWater(WaterCan(w, p, out _, out int cw, out int cm, out _), cw, cm))")
+            && farm.Contains("if ((S.water.ContainsKey(t) || AIFarmPlotOrder.HasNearbyWater(S.water, t)) && AIFarmPlotOrder.CanWantsWater(WaterCan(w, p, out _, out int cw, out int cm, out _), cw, cm))")
             && farm.Contains("CanFull = snap.can != ObjectID.None && !AIFarmPlotOrder.CanWantsWater(true, snap.water, snap.waterMax),")
             && !farm.Contains("snap.waterMax > 0 && snap.water >= snap.waterMax");
         Program.Check(can && oneRule, $"FD1f. CanWantsWater: a can not full (or of unknown capacity) wants water, a full can or none does not ({can}); the fill walk, the remembered water's tile walk and the empty step's 'can full' fact all ask it, no other fullness check ({oneRule})");
@@ -143,7 +143,7 @@ public static class FarmDefectTests
             && farm.Contains("var end = AIFarmPlotOrder.AreaDone(false, area.Count, seen, left, held.Count, worked, waitSec, rootLeft.Count);")
             && farm.Contains("fact = FarmGoalDoneFact.Area(")
             && obsCore.Contains("AIFarmPlotOrder.AreaEndText(f.Mode, f.Where, f.Hoe, f.AreaCount, heldText, f.GrowingCount, f.NextRipe, f.OutsideCount);");
-        bool words = brief.Contains("mode를 준 farm 단계(count 생략·count>0·fill 포함)는 농사 규칙이 바로 실행하며, 미확인 밭이 없고 60초 안 대기할 작물도 없이 더 할 칸이 0칸이면 프로그램이 즉시 끝낸다:")
+        bool words = brief.Contains("mode 지정 단계는 미확인 밭·60초 내 대기 작물 없이 할 칸 0이면 즉시 종료:")
             && !brief.Contains("count가 없으면 유지관리 질의다.");
         Program.Check(wire && words, $"FD7c. the game side: the area step is measured and GoalDone ends it by AreaDone (wiring {wire}); brief.md states farm script immediate end contract (words {words})");
     }
@@ -181,8 +181,10 @@ public static class FarmDefectTests
             && wt == "범위 다 봄 — mode water, rect:-83,30,-77,36 지금 할 칸 0(범위 안 밭 8칸 모두 보임), 범위 밖 같은 일 2칸(이 단계 밖)"
             && ho == "범위 다 봄 — mode hoe, rect:-78,33,-77,34 지금 할 칸 0(범위 4칸 모두 보임), 잠시 뺀 칸 1((1,1); …)";
         string brief = File.Exists(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")) ? File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")) : "";
-        bool words = brief.Contains("harvest는 지금 다 자란 칸이 0칸이면 바로 끝난다(범위 안 다음 다 자람이 60초 안이면 곁에서 기다렸다 거둠). 범위 안 공용 밭이 0칸이면(hoe는 일군 칸 0인 채 기지 밭 자리(계획 칸 또는 기지 범위 안 땅)에 일굴 칸이 다 떨어지면) 막힘으로 보고된다.")
-            && brief.Contains("farm 단계는 농사 규칙이 맡아 할 칸이 0칸이 되면 프로그램이 끝낸다") && brief.Contains("cook·farm은 프로그램이 끝냄");
+        bool words = brief.Contains("harvest는 다 자란 칸 0이면 즉시 종료(60초 내 익을 작물 있으면 곁 대기).")
+            && brief.Contains("처음부터 0칸·진행 불가·count>0인데 잔여 0(fill count:1 이미 가득 포함)은 goal_stalled.")
+            && brief.Contains("farm·cook(count 생략)은 할 일이 끝나면 프로그램이 완료한다")
+            && brief.Contains("farm은 농사 규칙");
         Program.Check(wait && empty && text && words, $"FDM2. area end: harvest within the minute waits {wait}; no plot in the area is Empty (a block) {empty}; the words (growing, next ripe, outside the area) {text}; brief: harvest ends at once and farm script owns end (words {words})");
     }
     // M3: the hoe area end reads the area's tiles only (each once), and EmptyFacts takes what the farm script's build read
