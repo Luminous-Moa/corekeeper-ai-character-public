@@ -275,7 +275,7 @@ test('render-writes-allow.json: no wildcards, valid metadata, zero stage9 defers
   assert.deepEqual(parsed.invalid, []);
   const stage9Defers = [...parsed.entries.entries()].filter(([, v]) => v.defer === 'stage9').map(([k]) => k);
   assert.deepEqual(stage9Defers, []);
-  assert.equal(parsed.entries.size, 180);
+  assert.equal(parsed.entries.size, 176);
 });
 
 test('dualcheck: a call on an effect→value line is not followed; an unmarked one to a changed function or a side effect fails', () => {

@@ -43,6 +43,11 @@ export function replaySelectInput(c, { view = null, name = 'Gemini', hostName = 
     world_facts: c?.world_facts ?? src.world_facts,
     obs_facts: c?.obs_facts ?? src.obs_facts,
   }, report);
+  const rawCanRecall = typeof c?.select_in?.canRecall === 'boolean'
+    ? c.select_in.canRecall
+    : typeof c?.canRecall === 'boolean'
+      ? c.canRecall
+      : undefined;
   return {
     pk: '',
     report,
@@ -52,6 +57,7 @@ export function replaySelectInput(c, { view = null, name = 'Gemini', hostName = 
     mem,
     nowSec: replayNowSec(c, nowFallback),
     side,
+    ...(rawCanRecall !== undefined ? { canRecall: rawCanRecall } : {}),
   };
 }
 

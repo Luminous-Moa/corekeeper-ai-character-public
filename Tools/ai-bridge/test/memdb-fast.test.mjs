@@ -149,12 +149,11 @@ step('after the third talk part', { stores: true });
 step('nothing new (the kept lists given again)');
 w.batch('grok', (b, seq, t) => { const ev = b.event('grok', 'exit_taken', { key: 'g:3,3:E' }); b.cell('grok', 'seen', 9, 9, ev, t); b.obs('grok', 39, 'presence', ev, t, 3, 4); say('fast.y1', { from_id: 'grok', from: 'Grok' }, [['claude', 3003], ['gpt', 102]]); });
 step('a batch of another member');
-// Immutable Set/Map across delta turns, exact fresh-read order on negative/reverse inserts,
+// In-place incremental Set/Map across delta turns, sorted equality with fresh read,
 // and state='seen' filter against same-size/same-coord visited rows and first_utc=NULL seen rows
 {
   const before = S.NEW.readDb({ ...args, member: 'claude' });
   const prevSeen = before.spatial.seen, prevCellAt = before.spatial.cellAt;
-  const prevSeenOrder = [...prevSeen], prevCellAtOrder = [...prevCellAt];
   w.batch('claude', (b, seq, t) => {
     const ev = b.event('claude', 'cells_seen', {});
     b.cell('claude', 'seen', -100, 5, ev, t, 1);
@@ -165,24 +164,52 @@ step('a batch of another member');
   S.NEWF._dropCaches();
   const after = S.NEW.readDb({ ...args, member: 'claude' });
   const fresh = S.NEWF.readDb({ ...args, member: 'claude' });
+  const sortEntries = (m) => [...m].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   ok(
-    after.spatial.seen !== prevSeen && after.spatial.cellAt !== prevCellAt
-    && prevSeen.size === prevSeenOrder.length && JSON.stringify([...prevSeen]) === JSON.stringify(prevSeenOrder)
-    && !prevSeen.has('-100,5') && !prevSeen.has('-200,-30')
-    && prevCellAt.size === prevCellAtOrder.length && JSON.stringify([...prevCellAt]) === JSON.stringify(prevCellAtOrder)
-    && !prevCellAt.has('seen|-100,5'),
-    'previous decision Set/Map stay immutable (has/get/size/iteration) after delta turn'
+    after.spatial.seen === prevSeen && after.spatial.cellAt === prevCellAt,
+    'delta turn updates cached seen Set and cellAt Map in place'
   );
   ok(
-    JSON.stringify([...after.spatial.seen]) === JSON.stringify([...fresh.spatial.seen])
-    && JSON.stringify([...after.spatial.cellAt]) === JSON.stringify([...fresh.spatial.cellAt])
+    JSON.stringify([...after.spatial.seen].sort()) === JSON.stringify([...fresh.spatial.seen].sort())
+    && JSON.stringify(sortEntries(after.spatial.cellAt)) === JSON.stringify(sortEntries(fresh.spatial.cellAt))
     && after.spatial.seen.has('-100,5') && after.spatial.seen.has('-200,-30')
     && !after.spatial.seen.has('-300,-40')
     && after.spatial.cellAt.has('seen|-100,5') && !after.spatial.cellAt.has('seen|-200,-30')
     && ![...after.spatial.cellAt.keys()].some((k) => k.startsWith('visited|')),
-    'delta Set/Map match fresh read order, include first_utc=NULL seen (without cellAt), and exclude cell_size=1 visited rows'
+    'delta Set/Map match fresh read contents, include first_utc=NULL seen (without cellAt), and exclude cell_size=1 visited rows'
   );
   step('negative/null/visited cell batch');
+}
+// Incremental rare finds: first presence -> size change -> same size with non-monotonic earlier time -> absence -> rediscovery
+{
+  let f1;
+  w.batch('claude', (b, seq, t) => {
+    const ev = b.event('claude', 'find_seen', {});
+    f1 = b.entity('find', 'world', '4003:15,-20', 'CopperWorkbench');
+    b.link(f1, anvilKind);
+    b.obs('claude', f1, 'presence', ev, t + 100, 15, -20, { via: 'in_view', spanW: 1, spanH: 1, occ: 'find:4003:15,-20' });
+  });
+  step('find: first presence');
+  w.batch('claude', (b, seq, t) => {
+    const ev = b.event('claude', 'find_seen', {});
+    b.obs('claude', f1, 'presence', ev, t + 110, 15, -20, { via: 'in_view', spanW: 2, spanH: 3, occ: 'find:4003:15,-20' });
+  });
+  step('find: size change');
+  w.batch('claude', (b, seq, t) => {
+    const ev = b.event('claude', 'find_seen', {});
+    b.obs('claude', f1, 'presence', ev, t + 105, 15, -20, { via: 'in_view', spanW: 2, spanH: 3, occ: 'find:4003:15,-20' });
+  });
+  step('find: same size with non-monotonic earlier time');
+  w.batch('claude', (b, seq, t) => {
+    const ev = b.event('claude', 'find_gone', {});
+    b.obs('claude', f1, 'absence', ev, t + 120, 15, -20, { via: 'in_view', spanW: 2, spanH: 3, occ: 'find:4003:15,-20' });
+  });
+  step('find: absence');
+  w.batch('claude', (b, seq, t) => {
+    const ev = b.event('claude', 'find_seen', {});
+    b.obs('claude', f1, 'presence', ev, t + 130, 15, -20, { via: 'in_view', spanW: 2, spanH: 3, occ: 'find:4003:15,-20' });
+  });
+  step('find: rediscovery after absence', { stores: true });
 }
 w.close();
 

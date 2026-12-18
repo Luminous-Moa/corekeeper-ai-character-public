@@ -11,6 +11,8 @@ namespace Unity.Entities {
  public sealed class UpdateInGroupAttribute:Attribute{public UpdateInGroupAttribute(Type t){}}
  public sealed class UpdateBeforeAttribute:Attribute{public UpdateBeforeAttribute(Type t){}}
  public class DynamicBuffer<T>:IEnumerable<T> {readonly List<T> values=new();public int Length=>values.Count;public T this[int i]{get=>values[i];set=>values[i]=value;}public void Add(T x)=>values.Add(x);public IEnumerator<T> GetEnumerator()=>values.GetEnumerator();IEnumerator IEnumerable.GetEnumerator()=>GetEnumerator();}
+ public enum EntityQueryOptions {Default=0,IncludeDisabledEntities=2}
+ public sealed class EntityQueryDesc {public object[] All;public object[] None;public EntityQueryOptions Options;}
  public class EntityManager {
  public void CompleteAllTrackedJobs(){}
  readonly Dictionary<int,int> versions=new();readonly Dictionary<(int,Type),object> data=new();readonly HashSet<int> deleted=new();
@@ -22,6 +24,7 @@ namespace Unity.Entities {
  public T GetComponentData<T>(Entity e)=>(T)data[(e.Index,typeof(T))];
  public void Put<T>(Entity e,T x){versions[e.Index]=e.Version;data[(e.Index,typeof(T))]=x;}
  public void PutBuffer<T>(Entity e,DynamicBuffer<T> b){versions[e.Index]=e.Version;data[(e.Index,typeof(DynamicBuffer<T>))]=b;}
+ public Query CreateEntityQuery(EntityQueryDesc desc)=>new(this,(desc?.All??Array.Empty<object>()).Cast<Type>().ToArray());
  public Query CreateEntityQuery(params object[] x)=>new(this,x.Cast<Type>().ToArray());
  public Entity[] Find(Type[] types)=>data.Keys.Select(k=>k.Item1).Distinct().Where(i=>!deleted.Contains(i)&&types.All(t=>data.ContainsKey((i,t))||data.ContainsKey((i,typeof(DynamicBuffer<>).MakeGenericType(t))))).Select(i=>new Entity{Index=i,Version=versions.GetValueOrDefault(i)}).ToArray();
  }
@@ -29,7 +32,7 @@ namespace Unity.Entities {
  public sealed class TempEntities:IEnumerable<Entity>,IDisposable {readonly Entity[] items;public TempEntities(Entity[] x){items=x;}public IEnumerator<Entity> GetEnumerator()=>((IEnumerable<Entity>)items).GetEnumerator();IEnumerator IEnumerable.GetEnumerator()=>items.GetEnumerator();public void Dispose(){}}
  public class Query:IDisposable {readonly EntityManager em;readonly Type[] types;public Query(EntityManager e,Type[] t){em=e;types=t;}public int CalculateEntityCount()=>em.Find(types).Length;public T GetSingleton<T>()=>em.GetComponentData<T>(em.Find(types)[0]);public Entity GetSingletonEntity()=>em.Find(types)[0];public TempEntities ToEntityArray(Unity.Collections.Allocator a)=>new(em.Find(types));public void Dispose(){}}
 }
-public enum ObjectID {None,Wood,WallDirtBlock,CopperOre,TinOre,TinMiningPick,IronMiningPick,ScarletMiningPick,OctarineMiningPick,GalaxiteMiningPick,SolariteMiningPick,WoodenWorkBench,WoodSword,WoodMiningPick,CopperMiningPick,CopperBar,Furnace,Torch,SalvageAndRepairStation,CopperBreastArmor,CopperHelm,CopperSword,MiningPick,Chest,Ring,Pouch,Bag,UpgradeForge,Leash}
+public enum ObjectID {None,Wood,WallDirtBlock,CopperOre,TinOre,TinMiningPick,IronMiningPick,ScarletMiningPick,OctarineMiningPick,GalaxiteMiningPick,SolariteMiningPick,WoodenWorkBench,WoodSword,WoodMiningPick,CopperMiningPick,CopperBar,Furnace,Torch,SalvageAndRepairStation,CopperBreastArmor,CopperHelm,CopperSword,MiningPick,Chest,Ring,Pouch,Bag,UpgradeForge,Leash,LarvaBossStatue,SlimeBossStatue,LarvaHiveBossStatue,NatureBossStatue,LarvaBossCrystal,SlimeBossCrystal,HiveBossCrystal,RitualDagger,BirdBossScanner}
 public enum ObjectType {Helm,BreastArmor,PantsArmor,Necklace,Ring,Offhand,Bag,Lantern,Pouch,MiningPick,MeleeWeapon,NonUsable,Pet,Eatable,CastingItem,Instrument}
 public enum Rarity {Common,Legendary}
 public class ObjectInfo {public ObjectWithAmount[] requiredObjectsToCraft;public Unity.Mathematics.int2 prefabTileSize,prefabCornerOffset;public bool centerIsAtEntityPosition;public bool isStackable;public ObjectType objectType;public Rarity rarity;}
@@ -48,8 +51,9 @@ public struct UIActionBuffer {public Unity.NetCode.NetworkTick tick;public UIInp
 public struct UIActionsCD {public Unity.NetCode.NetworkTick lastActionTick;}
 public struct HealthCD {public int health;}
 public struct WorldInfoCD {public bool guestMode;}
+public struct BossStatueCD {public ObjectID acceptsCrystalID;public bool doneLoadingUp;public bool hasCrystal;}
 public struct PlayerGhost {public int adminPrivileges;}
-public enum CraftingType {Manual,ProcessResources,Cattle} public struct CraftingCD {public int outputSlotIndex;public CraftingType craftingType;public static bool IsProcessAutoCrafter(CraftingType t)=>t==CraftingType.ProcessResources;}
+public enum CraftingType {Manual,ProcessResources,Cattle,BossStatue,BiomeBossStatue,BiomeBossHydraStatue} public struct CraftingCD {public int outputSlotIndex;public CraftingType craftingType;public static bool IsProcessAutoCrafter(CraftingType t)=>t==CraftingType.ProcessResources;}
 public struct ObjectCategoryTagsCD {public ulong tagsBitMask;}
 public struct OverrideLegendaryForSlotRequirementsCD {}
 public struct ExtraInventoryCD {public int size;public ulong categoryTagsMask;}
@@ -60,16 +64,16 @@ public enum PickUpItemState {BlockPickupUntilReEnterStart,IsBeingPickedUp,ForceP
 public struct PickUpItemSystem {}
 public struct PickUpItemCD {public Unity.Entities.Entity targetEntity;public PickUpItemState state;}
 public static class LevelScaling {public static int GetMaxLevel()=>20;}
-public static class PugDatabase {public struct CraftingSettings {public ObjectCategoryTag canOnlyUseAnyMaterialsWithTag;}public struct EntityObjectInfo {public bool isStackable;public int initialAmount;public CraftingSettings CraftingSettings;public FakeArray<ObjectWithAmount> requiredObjectsToCraft;}public static EntityObjectInfo[] Data=new EntityObjectInfo[100];public static ref EntityObjectInfo GetEntityObjectInfo(ObjectID id,object bank)=>ref Data[(int)id];public static ref FakeArray<ObjectWithAmount> GetRequiredObjectsToCraft(ObjectID id,object bank)=>ref Data[(int)id].requiredObjectsToCraft;
+public static class PugDatabase {public struct CraftingSettings {public ObjectCategoryTag canOnlyUseAnyMaterialsWithTag;}public struct EntityObjectInfo {public bool isStackable;public int initialAmount;public CraftingSettings CraftingSettings;public FakeArray<ObjectWithAmount> requiredObjectsToCraft;}public static EntityObjectInfo[] Data=new EntityObjectInfo[128];public static ref EntityObjectInfo GetEntityObjectInfo(ObjectID id,object bank)=>ref Data[(int)id];public static ref FakeArray<ObjectWithAmount> GetRequiredObjectsToCraft(ObjectID id,object bank)=>ref Data[(int)id].requiredObjectsToCraft;
  public struct DatabaseBankCD {public object databaseBankBlob;}
- public static ObjectInfo GetObjectInfo(ObjectID id,int v=0)=>id==ObjectID.None?null:new(){requiredObjectsToCraft=id==ObjectID.Torch?new[]{new ObjectWithAmount{objectID=ObjectID.Wood,amount=1}}:null,isStackable=id==ObjectID.Wood||id==ObjectID.Torch,objectType=id==ObjectID.CopperBreastArmor?ObjectType.BreastArmor:id==ObjectID.CopperSword?ObjectType.MeleeWeapon:id==ObjectID.MiningPick?ObjectType.MiningPick:id==ObjectID.Wood?ObjectType.NonUsable:id==ObjectID.Ring?ObjectType.Ring:id==ObjectID.Pouch?ObjectType.Pouch:id==ObjectID.Bag?ObjectType.Bag:ObjectType.Helm};
+ public static ObjectInfo GetObjectInfo(ObjectID id,int v=0)=>id==ObjectID.None?null:new(){requiredObjectsToCraft=(int)id<Data.Length&&Data[(int)id].requiredObjectsToCraft.Values!=null?Data[(int)id].requiredObjectsToCraft.Values:(id==ObjectID.Torch?new[]{new ObjectWithAmount{objectID=ObjectID.Wood,amount=1}}:null),isStackable=id==ObjectID.Wood||id==ObjectID.Torch,objectType=id==ObjectID.CopperBreastArmor?ObjectType.BreastArmor:id==ObjectID.CopperSword?ObjectType.MeleeWeapon:id==ObjectID.MiningPick?ObjectType.MiningPick:id==ObjectID.Wood?ObjectType.NonUsable:id==ObjectID.Ring?ObjectType.Ring:id==ObjectID.Pouch?ObjectType.Pouch:id==ObjectID.Bag?ObjectType.Bag:ObjectType.Helm};
  public static Unity.Entities.Entity GetPrimaryPrefabEntity(ObjectID id,object blob,int variation)=>new(){Index=1000+(int)id};
 }
 public static class PlayerController {public static bool ItemIsBroken(ObjectDataCD d)=>d.amount==0;}
 public class AIGoal {public string Text=>kind.ToString();public GoalKind kind=GoalKind.None;public bool IsReal=>kind!=GoalKind.None;public bool byCode;public ObjectID item;public string source="host";public int slot=-1,keep=-1,count,startCount;public int[] slots;public bool all;public string where="",itemName="",mode="",second="",countIs="";public GoalRefFact Ref=>new GoalRefFact(kind,item.ToString(),item!=ObjectID.None,itemName,count,-1,-1,keep,slot,slots,all,where,mode,second,false);}
 // 목표 수 규칙 (13969afd): StepProgress as the mod counts it, with the main inventory of AICraft.MainCount as the bag (the fixture has no gear, broken or cursor slots)
 public static class AIGoals {public static int GoalRevision;public static AIGoal Goal=new AIGoal();public static bool StepProgress(Unity.Entities.World w,Unity.Entities.Entity p,out AIGoalCount.HaveResult have,out long acquired,out int bag,out long progress){have=null;acquired=0;bag=0;progress=0;if(Goal==null||(Goal.kind!=GoalKind.Gather&&Goal.kind!=GoalKind.Craft))return false;bag=AICraft.MainCount(w,p,Goal.item);have=new AIGoalCount.HaveResult{Total=bag,Bag=bag};acquired=Math.Max(0,bag-Goal.startCount);progress=AIGoalCount.Progress(Goal.countIs,have.Total,acquired);return true;}}
-public class AIAgent {public string Id=Guid.NewGuid().ToString();public object[] Slots=new object[1];public T Get<T>(int slot) {if(Slots[slot]==null)Slots[slot]=Activator.CreateInstance(typeof(T),true);return(T)Slots[slot];}public string Name="fixture";public static AIAgent Cur=new();}
+public class AIAgent {public string Id=Guid.NewGuid().ToString();public object[] Slots=new object[1];public T Get<T>(int slot) {if(Slots[slot]==null)Slots[slot]=Activator.CreateInstance(typeof(T),true);return(T)Slots[slot];}public string Name="fixture";public static AIAgent Cur=new();public static AIAgent Find(string token)=>null;}
 public class AIObservation {public static AIObservation Take(Unity.Entities.World w,Unity.Entities.Entity p,bool d)=>new(){pos=AIBody.Pos(w,p)};public Unity.Mathematics.float3 pos;}
 public class AICandidate {public string craftWalk="";public AICraftSelection craft;public Unity.Entities.Entity entity;public string targetLabel;public WalkTargetKind walkTarget;public string kind,actionMode,key;public LifeSelection life;public AIInventoryMove inventory;public string value;public ObjectID itemId;public int itemVariation,itemCount;public bool progress;}
 public static class AIBody {public static string HostName()=>"";public static ObjectID FindWeapon(Unity.Entities.World w,Unity.Entities.Entity p)=>ObjectID.CopperSword;public static ObjectID FindWeapon(Unity.Entities.World w,Unity.Entities.Entity p,out bool broken){broken=false;return FindWeapon(w,p);}public static Dictionary<ObjectID,int> InventoryCounts(Unity.Entities.World w,Unity.Entities.Entity p)=>new();public static int MainEnd(Unity.Entities.EntityManager em,Unity.Entities.Entity p,int len)=>Math.Min(40,len);public static Unity.Mathematics.float3 Pos(Unity.Entities.World w,Unity.Entities.Entity p)=>w.EntityManager.GetComponentData<Unity.Transforms.LocalTransform>(p).Position;public static Unity.Mathematics.int2 TileOf(Unity.Mathematics.float3 p)=>new((int)p.x,(int)p.z);}
@@ -83,10 +87,24 @@ namespace Inventory {
  public static InventoryChangeData MoveAmount(Unity.Entities.Entity a,int x,Unity.Entities.Entity b,int y,int end,int count,bool destroy)=>new(){mode="move",fromEntity=a,toEntity=b,from=x,to=y,count=count};
  public static InventoryChangeData DropItem(Unity.Entities.Entity a,int x,int count,Unity.Mathematics.float3 pos,Unity.Entities.Entity blocked)=>new(){mode="drop",fromEntity=a,from=x,count=count,pos=pos};
  }}
-public static class AIVision {public static bool CanSee(Unity.Mathematics.float3 p,Unity.Mathematics.int2 t)=>true;public static bool CanSee(Unity.Mathematics.float3 p,Unity.Mathematics.float2 t)=>true;public static AIViewRect ViewRect(Unity.Mathematics.float3 p)=>AIViewRect.Of(p.xz,new Unity.Mathematics.float2(15f,8.5f));}
+public static class AIVision {public static Func<Unity.Mathematics.float3,Unity.Mathematics.float2,bool> CanSeeFn;public static bool CanSee(Unity.Mathematics.float3 p,Unity.Mathematics.int2 t)=>CanSee(p,(Unity.Mathematics.float2)t);public static bool CanSee(Unity.Mathematics.float3 p,Unity.Mathematics.float2 t)=>CanSeeFn==null||CanSeeFn(p,t);public static AIViewRect ViewRect(Unity.Mathematics.float3 p)=>AIViewRect.Of(p.xz,new Unity.Mathematics.float2(15f,8.5f));}
 public static partial class AIMemory {public struct Station {public ObjectID id;public Unity.Mathematics.int2 tile;public long seenUnix;public bool placed;}public static string Ago(long x)=>"last seen";public static List<Station> Remembered=new();public static List<Station> RememberedStations(Unity.Mathematics.float3 p)=>Remembered;public static bool SeenTile(Unity.Mathematics.int2 p)=>true;}
 public class SeenPlayer {public Unity.Entities.Entity entity;public string name;public bool isAi;public int health=100,maxHealth=100;public Unity.Mathematics.float3 pos;}
-public static partial class AITeammates {public static List<SeenPlayer> Seen=new();public static List<SeenPlayer> Visible(Unity.Entities.World w,Unity.Entities.Entity p)=>Seen;}
+public static partial class AITeammates {
+    public static List<SeenPlayer> Seen = new();
+    public static List<SeenPlayer> Visible(Unity.Entities.World w, Unity.Entities.Entity p) => Seen;
+    public static bool IsHostToken(string where) => string.IsNullOrWhiteSpace(where) || string.Equals(where.Trim(), "host", StringComparison.OrdinalIgnoreCase) || where.Trim() == "호스트";
+    public static string NormalizeTargetWhere(string where) => IsHostToken(where) ? "" : where.Trim();
+    public static bool IsSelf(Unity.Entities.Entity player, string where) => false;
+    public static bool IsTargetAlive(Unity.Entities.World server, Unity.Entities.Entity target) => true;
+    public static bool MatchesSeenPlayer(string where, SeenPlayer p) => p != null && (IsHostToken(where) ? !p.isAi : string.Equals(p.name ?? "", where.Trim(), StringComparison.OrdinalIgnoreCase));
+    public static bool Target(Unity.Entities.World server, Unity.Entities.Entity player, string where, out Unity.Entities.Entity target, out Unity.Mathematics.float3 pos, out string name, out bool isAi, out bool live, out float seenAt)
+    {
+        var sp = Seen.Find(p => MatchesSeenPlayer(where, p));
+        if (sp != null) { target = sp.entity; pos = sp.pos; name = sp.name ?? ""; isAi = sp.isAi; live = true; seenAt = UnityEngine.Time.realtimeSinceStartup; return true; }
+        target = Unity.Entities.Entity.Null; pos = default; name = ""; isAi = false; live = false; seenAt = -1f; return false;
+    }
+}
 public static partial class AIApproach {
     internal static Route FirstCached(Unity.Entities.World w, Unity.Entities.Entity p, IList<Unity.Mathematics.int2> targets,
         out Unity.Mathematics.int2 stand, out string why, AITunnel.MaterialPlans materialPlans, bool walkOnly = false)
@@ -98,6 +116,7 @@ public static partial class AIBase {public static bool TestBlockedBaseStand;publ
  public class ChestView {public Unity.Entities.Entity entity;public ObjectID id;public Unity.Mathematics.float3 pos;public float dist;}
  public static List<ChestMem> OwnChests()=>new(Memories);
  public static float BaseDistTile(Unity.Mathematics.int2 t)=>Unity.Mathematics.math.distance(default,t);
+ internal static bool InWorldBase(Unity.Mathematics.int2 t)=>false;
  public static ChestMem Own(ChestView v)=>Memories.Find(m=>m.id==v.id&&Unity.Mathematics.math.all(m.tile==AIBody.TileOf(v.pos)));
  public static string ChestText(ChestMem m,Unity.Mathematics.float3 p)=>"known own chest";
  public static string ChestShape(ChestMem m)=>"known own chest";
@@ -130,7 +149,7 @@ public enum UIInputAction {Craft,InventoryChange}
 public struct UIInputActionData {public UIInputAction action;public Inventory.InventoryChangeData inventoryChangeData;public Inventory.CraftActionData craftActionData;}
 public struct EnemyCD {}
 public struct TileCD {}
-public static class AIPlayerSpikeMod {public static readonly List<string> Logs=new();public static void Log(string s){Logs.Add(s);}public static void LogError(string s,Exception e){}public static void Reply(string s){}}
+public static class AIPlayerSpikeMod {public static readonly List<string> Logs=new();public static void Log(string s){Logs.Add(s);}public static void LogError(string s,Exception e){}public static void Reply(string s){}internal static AIAgent AiAgentOf(Unity.Entities.Entity e)=>null;}
 public class AITileReader {public AITileReader(Unity.Entities.World w){}public IEnumerable<TopData> Layers(Unity.Mathematics.int2 p)=>Array.Empty<TopData>();public bool Walkable(Unity.Mathematics.int2 p)=>Walls==null||!Walls(p);/* 가방상자 실기4 결함 6: fixture walls */public static Func<Unity.Mathematics.int2,bool> Walls;public bool HasWall(Unity.Mathematics.int2 p,out TileCD wall,out bool hasOre,out int oreTileset){wall=default;hasOre=false;oreTileset=-1;return Walls!=null&&Walls(p);}public TopData Top(Unity.Mathematics.int2 p)=>new();public struct TopData {public object tileType;public int tileset;}}
 namespace Inventory {public struct CraftActionData {public ObjectID objectId;public int amount;public Unity.Entities.Entity craftingEntity;}}
 public static class AISlot {public const int LifeTree=0;}
@@ -146,7 +165,7 @@ public static partial class AIBrain {
  internal static string ApproachRouteRejectWhy(AIApproach.Route p,string fallback)=>AIDestApproachRules.FormatRouteRejectWhy(p!=null,p!=null&&p.noCloser,p!=null&&p.ShutLeg,p?.frontWords,fallback);
 }
 public static class AICook {public static List<(ObjectID id,string why)> ToolTargets(Unity.Entities.World w,Unity.Entities.Entity p)=>new();}
-public static class AITunnel {public sealed class MaterialPlans { } public static Dictionary<ObjectID,int> ToolBonus=new();/* production: the remembered bonus, else a mining weapon's game data (none in the fake DB) */public static bool KnownBonus(Unity.Entities.World w,ObjectID id,int variation,out int bonus,out string note){note="";return ToolBonus.TryGetValue(id,out bonus);}}
+public static class AITunnel {public sealed class MaterialPlans { } public static Dictionary<ObjectID,int> ToolBonus=new();/* production: the remembered bonus, else a mining weapon's game data (none in the fake DB) */public static bool KnownBonus(Unity.Entities.World w,ObjectID id,int variation,out int bonus,out string note){note="";return ToolBonus.TryGetValue(id,out bonus);} internal static ToolShortSealInfo CheckToolShortSeal(Unity.Entities.World w,Unity.Entities.Entity p,IList<Unity.Mathematics.int2> stands)=>default;}
 public static class AIPlaceSpot {public static void AddUnique(List<AICandidate> target,List<AICandidate> source)=>target.AddRange(source);}
 public static class AIBasePlanPlace {public static List<AICandidate> Options(Unity.Entities.World w,Unity.Entities.Entity p,ObjectID item,string head,string why,bool progress,bool toBlocks,out string none,Unity.Mathematics.int2? at=null,string onlyId=null,float reachR=0f){none=null;return null;}}
 // Maintenance request/receipt policy is covered by core-tests MaintenanceRulesTests; these unrelated-feature boundaries keep craft regression focused.
@@ -221,11 +240,11 @@ public sealed class TunnelSkill : AISkill
     public override string Progress(Unity.Entities.World w, Unity.Entities.Entity p) => "fixture";
 }
 
-public static class AIPlanner {public static bool Salvaging;/* a give run first (AIPlanner.SalvagingGoal): only then the give limits hold */internal static bool SalvagingGoal(AIGoal g)=>Salvaging&&g!=null;}
+public static class AIPlanner {public static bool Salvaging;/* a give run first (AIPlanner.SalvagingGoal): only then the give limits hold */internal static bool SalvagingGoal(AIGoal g)=>Salvaging&&g!=null;internal static void OnCoopItemDelivered(string fromId,string toId,string itemId,int count,float now){}}
 // AIWayLayer boundary (the failure memory's plan read): this fixture's route stub is a whole way, no plan is no way (AIWayMemory.PlanSays on its facts)
-public static class AIWayLayer {internal static class Memory {internal static WayPlanSays PlanResult(Unity.Mathematics.int2 t,AIApproach.Route p,string key,ref string why)=>AIWayMemory.PlanSays(p!=null,false,false,false);} internal static class Facts {internal static string ErrandRouteWords(Unity.Entities.World w,Unity.Entities.Entity p,Unity.Mathematics.int2 t,AIApproach.Route plan)=>$"아는 길 {plan.path.Count}칸";}}
-// AIChestWay boundary (the way record of a chest): ErrandRoute writes Found; this fixture's route stub is AIApproach.Route (a whole way)
-public static class AIChestWay {public static readonly List<Unity.Mathematics.int2> FoundAt=new();internal static void Found(Unity.Mathematics.int2 t)=>FoundAt.Add(t);public static bool Reaches(AIApproach.Route p)=>p!=null;public static ChestWay Of(Unity.Mathematics.int2 t)=>default;}
+public static class AIWayLayer {internal static class Memory {internal static WayPlanSays PlanResult(Unity.Mathematics.int2 t,AIApproach.Route p,string key,ref string why)=>AIWayMemory.PlanSays(p!=null,false,false,false);internal static void NoteChestToolSeal(Unity.Mathematics.int2 t,int need,int tested,(int x,int y)[] tiles,string why){}} internal static class Facts {internal static string ErrandRouteWords(Unity.Entities.World w,Unity.Entities.Entity p,Unity.Mathematics.int2 t,AIApproach.Route plan)=>$"아는 길 {plan.path.Count}칸";}}
+// AIChestWay boundary (the way record of a chest): ErrandRoute writes PlanFound; this fixture's route stub is AIApproach.Route (a whole way)
+public static class AIChestWay {public static readonly List<Unity.Mathematics.int2> FoundAt=new();public static readonly List<Unity.Mathematics.int2> PlanFoundAt=new();internal static void Found(Unity.Mathematics.int2 t)=>FoundAt.Add(t);internal static void PlanFound(Unity.Mathematics.int2 t)=>PlanFoundAt.Add(t);public static bool Reaches(AIApproach.Route p)=>p!=null;public static ChestWay Of(Unity.Mathematics.int2 t)=>default;}
 public sealed class AIWalkStep
 {
     public bool Active { get; private set; }
@@ -233,6 +252,7 @@ public sealed class AIWalkStep
     public string FailReason = "blocked";
     public SkillEnd FailCode;
     public void Start(Unity.Entities.World w, Unity.Entities.Entity p, Unity.Mathematics.int2 t, float r, float n, StallPolicy stall = default) { Active = true; }
+    public void Retarget(Unity.Entities.World w, Unity.Mathematics.int2 t, float n) { }
     public WalkStatus Step(Unity.Entities.World w, Unity.Entities.Entity p, float n, out BodyInput input, bool? arriveNow = null, bool bypassDoorWait = false, int holdSlot = -1, Func<bool> directOk = null, Unity.Mathematics.float2 directDir = default) { input = new BodyInput { slot = holdSlot }; return WalkStatus.Arrived; }
     public void Stop() { Active = false; }
     public WalkFailWords Words(string lead, string tail = "", string leadShape = null, string tailShape = null, string leadTarget = null, string tailTarget = null)

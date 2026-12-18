@@ -107,6 +107,8 @@ public static class FollowScriptTests
         HostDirectedDigAndOrder();
         ProgressAndCounterexample78();
         GraveAndWiringAst();
+        CoopFollowDangerAndHostStill();
+        CoopMultiHumanHostStillAndEscortPersistence();
     }
 
     static void RegistryAndFollowDigs()
@@ -500,7 +502,7 @@ public static class FollowScriptTests
             f0.Way = mem;
             stF.Decide(Rows(startRow, Ctl("wait")), f0, P);
             if (stF.CommitCat != expectCat) return false;
-            mem.NoteFled(new CombatReleased { Fled = true, FlightX = 5f, FlightY = 0f, FlightKind = CombatFleeCause.Boss, Why = CombatReleaseWhy.Escaped, At = 1f }, FightSpotParams.Default, 1);
+            mem.NoteFled(new CombatReleased { Fled = true, FlightX = 50f, FlightY = 50f, FlightKind = CombatFleeCause.Boss, Why = CombatReleaseWhy.Escaped, At = 1f }, FightSpotParams.Default, 1);
             var f1 = Facts(2f, 0f, 0f, hostVisible: true, hx: 10f, hy: 0f, runningKey: startRow.Key);
             f1.Way = mem;
             stF.Decide(Rows(Ctl("continue", startRow.Key), Ctl("wait")), f1, P);
@@ -629,5 +631,257 @@ public static class FollowScriptTests
 
         Program.Check(graveAndNoOre && scriptEnd && pickSafeSnapshot && singleSourceHost && directBlockerMatch && tunnelGuardsOk && choicesWaitKey && applyMarksReport && cancelOnChange && hostWatchKey && memWaitPrefix && suppressFollowAfterBuild,
             $"FLW-7 grave & wiring AST: grave={graveAndNoOre} ended={scriptEnd} safe={pickSafeSnapshot} host={singleSourceHost} blocker={directBlockerMatch} tunnel={tunnelGuardsOk} chWait={choicesWaitKey} apply={applyMarksReport} cancel={cancelOnChange} hwKey={hostWatchKey} memWait={memWaitPrefix} sup={suppressFollowAfterBuild}");
+    }
+
+    static void CoopFollowDangerAndHostStill()
+    {
+        // 1) AIGoalText for GoalKind.Follow with empty vs teammate where
+        var gHost = new GoalRefFact(GoalKind.Follow, "", false, "", 0, -1, -1, -1, -1, null, false, "", "", "", false);
+        var gMate = new GoalRefFact(GoalKind.Follow, "", false, "", 0, -1, -1, -1, -1, null, false, "Claude", "", "", false);
+        bool goalTextOk = AIGoalText.Format(gHost) == "호스트 따라가기" && AIGoalText.Format(gMate) == "Claude 따라가기";
+
+        // 2) M-따라가기위험대기 before M-최소유지 / M-따라가기계속 / M-따라가기막힘뚫기계속 + hysteresis + spot clear/expire + 1-shot replan
+        var mem = new AIWayMemory();
+        var unwSpot = mem.NoteFlight(10f, 0f, CombatFleeCause.Unwinnable, 10f, FightSpotParams.Default);
+        var st = new MoveRunState(801) { Way = mem };
+        var rStart = Rows(FollowRow("follow:2", dist: 25f), Ctl("wait"));
+        var fSafe = Facts(10f, 0f, 0f, hostVisible: true, hx: 25f, hy: 0f);
+        fSafe.Way = mem;
+        var pStart = st.Decide(rStart, fSafe, P);
+
+        // At t=11 (inside MinHoldSeconds=4s), target enters (12,0) inside 8f of Unwinnable spot (10,0) while AI at (0,0) is 10f > 8f outside
+        var rRun = Rows(Ctl("continue", "follow:2"), Ctl("stop_action", "control:stop:1"), FollowRow("follow:2", dist: 12f), Ctl("wait"));
+        var fEnter = Facts(11f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f, runningKey: "follow:2");
+        fEnter.Way = mem;
+        var pStopFollow = st.Decide(rRun, fEnter, P);
+        string spotReportKey = pStopFollow.FollowReportKey;
+        st.MarkFollowReported(spotReportKey);
+
+        // Consecutive tick inside spot: waits with Replan=false (1-shot keyed by spot identity)
+        var rWait = Rows(FollowRow("follow:2", dist: 12f), Ctl("wait"));
+        var fStay = Facts(13f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f);
+        fStay.Way = mem;
+        var pStay = st.Decide(rWait, fStay, P);
+
+        // Hysteresis: target at (20,0) is 10f from (10,0) (<= 8 + 3.5 = 11.5) -> stays waiting; at (22,0) is 12f (> 11.5) -> resumes!
+        var fHystHold = Facts(15f, 0f, 0f, hostVisible: true, hx: 20f, hy: 0f);
+        fHystHold.Way = mem;
+        var pHystHold = st.Decide(Rows(FollowRow("follow:2", dist: 20f), Ctl("wait")), fHystHold, P);
+
+        var fHystResume = Facts(17f, 0f, 0f, hostVisible: true, hx: 22f, hy: 0f);
+        fHystResume.Way = mem;
+        var pHystResume = st.Decide(Rows(FollowRow("follow:2", dist: 22f), Ctl("wait")), fHystResume, P);
+
+        // Deferral expiry (DeferUntil = 130f) resumes even when target is still at (12,0)
+        var fReenter = Facts(20f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f);
+        fReenter.Way = mem;
+        var pReenter = st.Decide(rWait, fReenter, P);
+        var fExpired = Facts(131f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f);
+        fExpired.Way = mem;
+        var pExpired = st.Decide(rWait, fExpired, P);
+
+        bool unwAndHystOk = pStart.Rule == "M-호스트따라가기"
+            && pStopFollow.Rule == "M-따라가기위험대기" && KeyOf(rRun, pStopFollow) == "control:stop:1"
+            && pStopFollow.FollowDangerWait && pStopFollow.FollowDangerSpotId == unwSpot.Id
+            && pStopFollow.Replan && spotReportKey == $"follow:2|danger_spot:{unwSpot.Id}"
+            && pStay.Rule == "M-따라가기위험대기" && !pStay.Replan
+            && pHystHold.Rule == "M-따라가기위험대기" && pHystHold.FollowDangerWait && !pHystHold.Replan
+            && pHystResume.Rule == "M-호스트따라가기" && !pHystResume.FollowDangerWait
+            && pReenter.Rule == "M-따라가기위험대기"
+            && pExpired.Rule == "M-호스트따라가기";
+
+        // Boss fled spot interrupts CatFollowBlock (beating M-따라가기막힘뚫기계속) and ClearBossFledNear resumes
+        var memBoss = new AIWayMemory();
+        var stBlk = new MoveRunState(802) { Way = memBoss };
+        var fBlk0 = Facts(10f, 0f, 0f, hostVisible: false, hx: 12f, hy: 0f);
+        fBlk0.Way = memBoss;
+        var pBlkStart = stBlk.Decide(Rows(BlockerRow("mine:4,0"), Ctl("wait")), fBlk0, P);
+        memBoss.NoteFlight(10f, 0f, CombatFleeCause.Boss, 11f, FightSpotParams.Default);
+        var rBlkRun = Rows(Ctl("continue", "mine:4,0"), Ctl("stop_action", "control:stop:2"), FollowRow("follow:2", dist: 12f), Ctl("wait"));
+        var fBlkDanger = Facts(12f, 0f, 0f, hostVisible: false, hx: 12f, hy: 0f, runningKey: "mine:4,0");
+        fBlkDanger.Way = memBoss;
+        var pBlkStop = stBlk.Decide(rBlkRun, fBlkDanger, P);
+        memBoss.ClearBossFledNear(10f, 0f, 4f, 15f);
+        var fBlkCleared = Facts(16f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f);
+        fBlkCleared.Way = memBoss;
+        var pBlkResume = stBlk.Decide(Rows(FollowRow("follow:2", dist: 12f), Ctl("wait")), fBlkCleared, P);
+        bool bossAndBlockOk = pBlkStart.Rule == "M-따라가기막힘뚫기"
+            && pBlkStop.Rule == "M-따라가기위험대기" && KeyOf(rBlkRun, pBlkStop) == "control:stop:2" && pBlkStop.Replan
+            && pBlkResume.Rule == "M-호스트따라가기";
+
+        // 3) OneHitEnemy blocks per-tick without 60s defer and resumes immediately when cleared
+        var stOneHit = new MoveRunState(803);
+        var rOneHit = Rows(new MoveRunRow { Kind = "follow", Key = "follow:2", ExKey = "follow:2", FollowHost = true, Progress = true, Dist = 12f, EnemyDist = 2f, OneHitEnemy = true }, Ctl("wait"));
+        var pOh1 = stOneHit.Decide(rOneHit, Facts(10f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f), P);
+        stOneHit.MarkFollowReported(pOh1.FollowReportKey);
+        var pOh2 = stOneHit.Decide(rOneHit, Facts(11f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f), P);
+        var rSafeNow = Rows(FollowRow("follow:2", dist: 12f), Ctl("wait"));
+        var pOhClear = stOneHit.Decide(rSafeNow, Facts(12f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f), P);
+        bool oneHitOk = pOh1.Rule == "M-따라가기위험대기" && pOh1.FollowDangerSpotId == -1
+            && pOh1.Replan && pOh1.FollowReportKey == "follow:2|danger_onehit"
+            && pOh2.Rule == "M-따라가기위험대기" && !pOh2.Replan
+            && !stOneHit.Excluded("follow:2", 12f)
+            && pOhClear.Rule == "M-호스트따라가기";
+
+        // 4) HostStillTracker: 1s sampling, < 30s omitted, >= 30s reported, 1.5-tile move & Reset clear
+        var tracker = new HostStillTracker();
+        tracker.Sample(2, 0f, 0f, 100f);
+        bool subSecIgnored = !tracker.SampleDue(100.5f);
+        tracker.Sample(2, 50f, 0f, 100.5f); // ignored due to 1s interval
+        bool under30Omitted = tracker.SampleDue(101f) && tracker.ReportStillSeconds(129.9f) == 0;
+        bool at30Reported = tracker.ReportStillSeconds(130f) == 30 && tracker.ReportStillSeconds(145.9f) == 45;
+        tracker.Sample(2, 1.0f, 0f, 146f); // < 1.5 tiles -> still stays anchored at 100f
+        bool smallMoveKept = Math.Abs(tracker.StillSince - 100f) < 1e-3f;
+        tracker.Sample(2, 1.5f, 0f, 147f); // >= 1.5 tiles -> resets
+        bool moveCleared = Math.Abs(tracker.StillSince - 147f) < 1e-3f && tracker.ReportStillSeconds(147f) == 0;
+        tracker.Reset(200f);
+        bool resetCleared = Math.Abs(tracker.StillSince - 200f) < 1e-3f && tracker.ReportStillSeconds(205f) == 0;
+        tracker.Clear();
+        bool clearOk = !tracker.HasSample && tracker.StillSince < 0f;
+        bool trackerOk = subSecIgnored && under30Omitted && at30Reported && smallMoveKept && moveCleared && resetCleared && clearOk;
+
+        // 5) 180s 1-shot HostAfkNotify in AIMoveRun without cancelling follow (host-only)
+        var stAfk = new MoveRunState(804);
+        var rHw = Rows(HostWaitRow("wait:host:2"), Ctl("wait"));
+        var fAfk179 = Facts(279f, 0f, 0f, hostVisible: true, hostNear: true, hx: 1.5f, hy: 0f);
+        fAfk179.HostStillSince = 100f; fAfk179.HostStillSeconds = 179f;
+        var pAfk179 = stAfk.Decide(rHw, fAfk179, P);
+
+        var fAfk180 = Facts(280f, 0f, 0f, hostVisible: true, hostNear: true, hx: 1.5f, hy: 0f);
+        fAfk180.HostStillSince = 100f; fAfk180.HostStillSeconds = 180f;
+        var pAfk180 = stAfk.Decide(rHw, fAfk180, P);
+
+        var fAfk220 = Facts(320f, 0f, 0f, hostVisible: true, hostNear: true, hx: 1.5f, hy: 0f);
+        fAfk220.HostStillSince = 100f; fAfk220.HostStillSeconds = 220f;
+        fAfk220.NotifiedHostStillSince = pAfk180.HostAfkStillSince;
+        var pAfk220 = new MoveRunState(806).Decide(rHw, fAfk220, P);
+
+        var fAiMate = Facts(320f, 0f, 0f, hostVisible: true, hostNear: true, hx: 1.5f, hy: 0f);
+        fAiMate.HostIsAi = true; fAiMate.HostStillSince = 100f; fAiMate.HostStillSeconds = 220f;
+        var pAiMate = new MoveRunState(805).Decide(rHw, fAiMate, P);
+
+        bool afkOk = pAfk179.Rule == "M-호스트곁대기" && !pAfk179.HostAfkNotify && !pAfk179.Replan
+            && pAfk180.Rule == "M-호스트곁대기" && pAfk180.HostAfkNotify && Math.Abs(pAfk180.HostAfkStillSince - 100f) < 1e-3f && pAfk180.Replan
+            && pAfk220.Rule == "M-호스트곁대기" && !pAfk220.HostAfkNotify && !pAfk220.Replan
+            && pAiMate.Rule == "M-호스트곁대기" && !pAiMate.HostAfkNotify && !pAiMate.Replan;
+
+        Program.Check(goalTextOk && unwAndHystOk && bossAndBlockOk && oneHitOk && trackerOk && afkOk,
+            $"FLW-8 follow where, M-따라가기위험대기 & HostStillTracker: text={goalTextOk} unwHyst={unwAndHystOk} bossBlk={bossAndBlockOk} oneHit={oneHitOk} tracker={trackerOk} afk={afkOk}");
+    }
+
+    static void CoopMultiHumanHostStillAndEscortPersistence()
+    {
+        // 1) Multi-human HostStillTracker stability: only the single canonical host updates _hostStill; other human players are ignored.
+        var world = new TeammateScene.Unity.Entities.World();
+        var em = world.EntityManager;
+        TeammateScene.Unity.Entities.Entity AddHuman(string name, float x)
+        {
+            var e = em.New();
+            em.Put(e, new TeammateScene.PlayerGhost { onlineName = name });
+            em.Put(e, new TeammateScene.Unity.Transforms.LocalTransform { Position = new Unity.Mathematics.float3(x, 0, 0) });
+            em.Put(e, new TeammateScene.HealthCD { health = 10, maxHealth = 10 });
+            return e;
+        }
+        var prevCur = TeammateScene.AIAgent.Cur;
+        var prevAll = TeammateScene.AIAgent.All;
+        var prevAi = TeammateScene.AIPlayerSpikeMod.AI;
+        float prevTime = TeammateScene.UnityEngine.Time.realtimeSinceStartup;
+        float prevOrtho = TeammateScene.Manager.camera.gameCamera.orthographicSize;
+        try
+        {
+            TeammateScene.AITeammates.ResetHostStill();
+            var selfAgent = new TeammateScene.AIAgent();
+            var selfEnt = AddHuman("self_ai", 0f);
+            TeammateScene.AIPlayerSpikeMod.StateOf(selfAgent)._serverPlayer = selfEnt;
+            TeammateScene.AIAgent.Cur = selfAgent;
+            TeammateScene.AIAgent.All = new[] { selfAgent };
+            TeammateScene.AIPlayerSpikeMod.AI = TeammateScene.Unity.Entities.Entity.Null;
+            TeammateScene.Manager.camera.gameCamera.orthographicSize = 25f;
+
+            var hostA = AddHuman("HostA", 2f);
+            var humanB = AddHuman("HumanB", 5f);
+
+            TeammateScene.UnityEngine.Time.realtimeSinceStartup = 100f;
+            TeammateScene.AITeammates.Visible(world, selfEnt);
+            bool anchorAt100 = Math.Abs(TeammateScene.AITeammates.HostStillSince - 100f) < 1e-3f;
+
+            // HumanB moves far away across multiple ticks; Visible, SampleWorldHost, and SampleHostStill(humanB) must NOT reset HostA's anchor.
+            bool multiHumanStable = anchorAt100;
+            for (int step = 1; step <= 4; step++)
+            {
+                float t = 100f + step * 10f;
+                var bPos = new Unity.Mathematics.float3(5f + step * 3f, 0, 0);
+                em.Put(humanB, new TeammateScene.Unity.Transforms.LocalTransform { Position = bPos });
+                TeammateScene.UnityEngine.Time.realtimeSinceStartup = t;
+                TeammateScene.AITeammates.Visible(world, selfEnt);
+                TeammateScene.AITeammates.SampleWorldHost(world, selfEnt, t);
+                TeammateScene.AITeammates.SampleHostStill(world, humanB, bPos, t);
+                if (Math.Abs(TeammateScene.AITeammates.HostStillSince - 100f) >= 1e-3f) multiHumanStable = false;
+            }
+            bool reported40s = TeammateScene.AITeammates.HostStillReportSeconds(140f) == 40;
+
+            // Moving canonical HostA >= 1.5 tiles resets the anchor.
+            em.Put(hostA, new TeammateScene.Unity.Transforms.LocalTransform { Position = new Unity.Mathematics.float3(4f, 0, 0) });
+            TeammateScene.UnityEngine.Time.realtimeSinceStartup = 142f;
+            TeammateScene.AITeammates.SampleWorldHost(world, selfEnt, 142f);
+            bool hostAMoveResets = Math.Abs(TeammateScene.AITeammates.HostStillSince - 142f) < 1e-3f
+                && TeammateScene.AITeammates.HostStillReportSeconds(142f) == 0;
+
+            TeammateScene.AITeammates.ResetHostStill();
+
+            // 2) EscortJoinStartedAt preserves the 120s absolute cap and unstarted grace across fresh MoveRunState (GoalRevision reset),
+            //    and EscortReportedKey suppresses duplicate replan across fresh MoveRunState.
+            var destRow = new MoveRunRow { Kind = "dig", Key = "dig:80,0", ExKey = "dig:80,0", Dest = true, Progress = true, X = 80, Y = 0 };
+            var waitRow = Ctl("wait");
+            MoveRunFacts MakeEscortFacts(float now, bool following, float maxDist, float joinStartedAt, string reportedKey = "")
+                => new MoveRunFacts
+                {
+                    Step = GoalKind.Grave,
+                    HasDest = true,
+                    DestX = 80f,
+                    DestY = 0f,
+                    Now = now,
+                    X = 0f,
+                    Y = 0f,
+                    Hp = 100,
+                    MaxHp = 100,
+                    Hunger = 80,
+                    SeenCells = 100,
+                    EscortWaitActive = true,
+                    EscortRequestId = "c1",
+                    EscortAllPartnersFollowing = following,
+                    EscortAllPartnersJoined = false,
+                    EscortMaxPartnerDist = maxDist,
+                    EscortJoinStartedAt = joinStartedAt,
+                    EscortReportedKey = reportedKey,
+                    EscortPartnerSummary = "Claude, Gemini",
+                };
+
+            var pCapFresh = new MoveRunState(901).Decide(Rows(destRow, waitRow), MakeEscortFacts(131f, true, 40f, joinStartedAt: 10f), P);
+            bool freshCap120 = pCapFresh.Rule == "M-호위합류대기" && pCapFresh.Replan && pCapFresh.EscortReportKey == "c1|timeout";
+
+            var pDupFresh = new MoveRunState(902).Decide(Rows(destRow, waitRow), MakeEscortFacts(135f, true, 35f, joinStartedAt: 10f, reportedKey: pCapFresh.EscortReportKey), P);
+            bool freshDupSuppressed = pDupFresh.Rule == "M-호위합류대기" && !pDupFresh.Replan;
+
+            var pUnstartedFresh = new MoveRunState(903).Decide(Rows(destRow, waitRow), MakeEscortFacts(31f, false, 40f, joinStartedAt: 10f), P);
+            bool freshUnstartedCap = pUnstartedFresh.Rule == "M-호위합류대기" && pUnstartedFresh.Replan && pUnstartedFresh.EscortReportKey == "c1|unstarted";
+
+            // 3) AST check: /ai goal 따라와 validates via AIPlanner.CheckFollowGoal before SetGoal.
+            var goalsTree = RoslynRules.Parse("AIGoals.cs");
+            var cmdMethod = RoslynRules.FindMethod(goalsTree, "HandleGoalCommand");
+            bool cmdValidatesFollow = RoslynRules.HasCall(cmdMethod, "AIPlanner.CheckFollowGoal");
+
+            Program.Check(multiHumanStable && reported40s && hostAMoveResets && freshCap120 && freshDupSuppressed && freshUnstartedCap && cmdValidatesFollow,
+                $"FLW-9 multi-human HostStill & Escort persistence & /ai goal follow check: multi={multiHumanStable} rep40={reported40s} resetA={hostAMoveResets} cap120={freshCap120} dupSup={freshDupSuppressed} unst={freshUnstartedCap} cmdFollow={cmdValidatesFollow}");
+        }
+        finally
+        {
+            TeammateScene.AITeammates.ResetHostStill();
+            TeammateScene.AIAgent.Cur = prevCur;
+            TeammateScene.AIAgent.All = prevAll;
+            TeammateScene.AIPlayerSpikeMod.AI = prevAi;
+            TeammateScene.UnityEngine.Time.realtimeSinceStartup = prevTime;
+            TeammateScene.Manager.camera.gameCamera.orthographicSize = prevOrtho;
+        }
     }
 }

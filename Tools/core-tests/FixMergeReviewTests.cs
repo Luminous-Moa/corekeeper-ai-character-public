@@ -213,6 +213,37 @@ public static class FixMergeReviewTests
         Program.Check(AIBaseGuard.HurtBy(80, 150, 60, 100), "S2a. health 80 of 150, the bonus ends (max 100) and a hit of 20: a hit");
         Program.Check(!AIBaseGuard.HurtBy(120, 150, 100, 100), "S2b. health 120 of 150, the max drops to 100 and the health with it: no hit");
         Program.Check(!AIBaseGuard.HurtBy(100, 100, 75, 75) && AIBaseGuard.HurtBy(75, 75, 50, 75), "S2c. hunger still no hit; a hit while starving still one");
+        Program.Check(AIBaseGuard.IsMaxHealthScaleDrop(186, 194, 162, 169, false)
+            && AIBaseGuard.IsMaxHealthScaleDrop(159, 171, 157, 169, false)
+            && AIBaseGuard.IsMaxHealthScaleDrop(186, 194, 161, 169, false)
+            && !AIBaseGuard.IsMaxHealthScaleDrop(186, 194, 162, 169, true)
+            && !AIBaseGuard.IsMaxHealthScaleDrop(186, 194, 140, 169, false)
+            && !AIBaseGuard.IsMaxHealthScaleDrop(186, 194, 0, 169, false)
+            && !AIBaseGuard.IsMaxHealthScaleDrop(186, 194, 162, 194, false),
+            "S2d. IsMaxHealthScaleDrop: proportional max-HP drops without a new damage tick are suppressed; real hits, downs, and unchanged max-HP are not");
+        bool RebaseHurt((float t, int hp, int mx)[] samples, int oldHp, int oldMax, int newHp, int newMax, float newT)
+        {
+            var hist = new List<(float t, int hp, int mx)>(samples);
+            AIBaseGuard.RebaseMaxHealthScale(hist.Count, i => hist[i].hp, i => hist[i].mx, (i, nh, nm) => hist[i] = (hist[i].t, nh, nm), oldHp, oldMax, newHp, newMax);
+            hist.Add((newT, newHp, newMax));
+            return AIBaseGuard.HurtWithin(hist.Count, i => hist[i].t, i => hist[i].hp, i => hist[i].mx, 2f, newT);
+        }
+        bool pureBuff = !RebaseHurt(new[] { (0f, 186, 194), (0.5f, 186, 194) }, 186, 194, 162, 169, 1.0f);
+        bool hungerScale = !RebaseHurt(new[] { (0f, 159, 171), (0.5f, 159, 171) }, 159, 171, 157, 169, 1.0f);
+        bool realHitThenBuff = RebaseHurt(new[] { (0f, 194, 194), (0.5f, 186, 194) }, 186, 194, 162, 169, 1.0f);
+        bool rounding1 = !RebaseHurt(new[] { (0f, 186, 194) }, 186, 194, 161, 169, 0.5f);
+        Program.Check(pureBuff && hungerScale && realHitThenBuff && rounding1,
+            "S2d-rebase. RebaseMaxHealthScale + HurtWithin: suppresses buff/hunger/rounding-1 scale drops while preserving real prior hits in the window");
+        string combat = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AICombat.cs"));
+        Program.Check(combat.Contains("AIBaseGuard.IsMaxHealthScaleDrop(_prevHp, prevMax, h.health, maxC, IsDamageTickNewNow(em, player))")
+            && combat.Contains("AIBaseGuard.RebaseMaxHealthScale(_hist.Count,")
+            && combat.Contains("if (serverTick < 0) return true;")
+            && combat.Contains("AIPlayerSpikeMod.LogError(\"vitals: damage tick read failed\", e); } return true;")
+            && combat.Contains("AIDownCause.DamageTickNew(")
+            && combat.Contains("AIHazardStep.IsDamageFloor(")
+            && combat.Contains("floor = DamageFloorNear(server, pos);")
+            && combat.Contains("maxHp {prevMax}->{maxC}"),
+            "S2e. AIVitals wiring: checks IsMaxHealthScaleDrop with RebaseMaxHealthScale, fail-safe IsDamageTickNewNow, reports damage floor in HurtWhy/DMGPROBE, and logs maxHp transition");
     }
 
     // S3: "cannot come" over remembered edge tiles says it rests on memory

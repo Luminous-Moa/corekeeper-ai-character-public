@@ -1683,3 +1683,27 @@ test('E2E dual 9-key wire payload -> scene-record -> pick -> build9b2 --stage 4z
   assert.equal(built.rows[0].origin_verified, true);
   assert.equal(hasMixedFourZoneKeys(dualBody.report), false);
 });
+
+test('report-shape: coop_event projects to canonical flat and counts/checks seq in checkTimelineBoundary', () => {
+  const prev = structuredClone(EXAMPLE_4Z);
+  prev.timeline = [
+    { kind: 'coop_event', seq: 20, ago_s: 3, id: 'c1', text: '[c1] Claude의 동행 요청' },
+  ];
+  const proj = toCanonicalFlat(prev);
+  assert.equal(proj.flat.coop_event, '[c1] Claude의 동행 요청');
+  assert.equal(proj.at.coop_event, 'timeline[kind=coop_event]');
+
+  const next = structuredClone(EXAMPLE_4Z);
+  next.timeline = [
+    { kind: 'coop_event', seq: 21, ago_s: 1, id: 'c1', text: '[c1] Grok 참여' },
+  ];
+  const okRes = checkTimelineBoundary(prev, next);
+  assert.equal(okRes.ok, true, JSON.stringify(okRes.violations));
+  assert.equal(okRes.checked.coop_event, 2);
+
+  const dup = structuredClone(next);
+  dup.timeline.push({ kind: 'coop_event', seq: 20, ago_s: 0, id: 'c1', text: 'dup' });
+  const dupRes = checkTimelineBoundary(prev, dup);
+  assert.equal(dupRes.ok, false);
+  assert.ok(dupRes.violations.some((v) => v.source === 'coop_event' && v.kind === 'reappeared_in_next_timeline' && v.id === 20));
+});

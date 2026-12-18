@@ -34,6 +34,7 @@ internal static partial class TestGroups
         ("CMY", CombatManyTests.Run),   // 여러 마리 원거리 ⑥r 2026-11-26 (design 3.1판 7절): the category and the shift, the escape with others, Core/AICombatMany.cs, the CSM many model, the wiring
         ("CMT", CombatCommitTests.Run),   // 전투 스크립트 2d-1a 2026-11-19: the charge body (좌우 회피 against MushroomBrute) — design-2d.md 개정 2 4.10   // 전투 스크립트 2c-p 2026-11-15: the fight category (16.2), the hand-back answers (8.3: hold and re-take, flee on no progress, fight on, the hold body), downBy= (11.3)
         ("CCO", CombatCloseoutTests.Run),   // 전투 스크립트 마감(P-049) 회귀·배선 시험 (C1~C5)
+        ("COHF", CombatOneHitFleeTests.Run), // 전투 한방컷·도주정책 개선(D1~D4) 단위·배선 시험
         ("GB", GuardBreachTests.Run),       // 전투 길 뚫고 돕기 Pure + 배선 시험 (C2~C4)
         ("HSN", HazardStepNonCombatTests.Run),   // 비전투 피해 바닥 비킴+회복 회귀·장면 시험
         ("CCH", CraftCombatHoldTests.Run),   // 전투 사건 등록 2026-11-14: the ① rules' Away by the combat script's Taken / Released (Core/AICraftScript.cs CraftCombatHold)

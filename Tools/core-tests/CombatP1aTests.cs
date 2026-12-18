@@ -239,7 +239,7 @@ public static class CombatP1aTests
             Program.Check(go.Start && g.St.RetreatToEnd && g.St.FleeOrder, "CSE P1a: the third flight's take marks RetreatToEnd");
         }
         string fl = Code(Src("AICombatScriptSkill.Flee.cs"));
-        Program.Check(fl.Contains("_st.EscapeEnd(now);\n        return EndSelf(CombatSelfEnd.Released, \"달아남: \" + why);") && !fl.Contains("_st.Release(\"달아남 — \" + why, now);")
+        Program.Check(fl.Contains("_st.EscapeEnd(now, \"달아남: \" + why, sense.Hp, sense.Measure.HitsCounted);\n        return EndSelf(CombatSelfEnd.Released, \"달아남: \" + why);") && !fl.Contains("_st.Release(\"달아남 — \" + why, now);")
             && fl.Contains("bool retreating = AICombatFlee.RetreatHolds(_st.RetreatToEnd, _fRetreatDone, _fHasRetreat);") && fl.Contains("COMBAT-SCRIPT flee retreat none fight=#") && fl.Contains("retreatPlanned = FleePlan(server, player, sense, chaser, now, false, false, out string rwhy, true);"),
             "CSE P1a wiring (G8, R2-S5): FleeEnd ends the stretch (no Release); RetreatToEnd plans the retreat point only, its aggro / clear ends wait, no way → 'retreat none'");
         string bh = Code(Src("AIBrain.CombatScript.cs"));
@@ -279,7 +279,7 @@ public static class CombatP1aTests
         Program.Check(bh.Contains("if (AIBody.Current is EatSkill es && es.Status == SkillStatus.Running && AICombatScript.LeaveWaitsForEat(true, es.HeldFor(now), P))") && ea.Contains("internal float HeldFor(float now) => _ateAt > 0f ? -1f : now - StartTime - 0.4f;")
             && bh.Contains("CancelPendingChoices(\"전투 스크립트가 맡음\");"),
             "CSW P1a wiring (3.5.1-5): takeover cancels pending choices after a nearly completed eat");
-        Program.Check(sk.Contains("_st.EscapeEnd(now);") && sk.Contains("why=offTarget — the enemy turned away from this character for"), "CSW P1a (G7): the hold body whose enemy turned away ends the stretch (no release)");
+        Program.Check(sk.Contains("_st.EscapeEnd(now, $\"버팀 끝: 적이 {P.HoldOffTargetSeconds:F0}초 넘게 나를 노리지 않음\", sense.Hp, sense.Measure.HitsCounted);") && sk.Contains("why=offTarget — the enemy turned away from this character for"), "CSW P1a (G7): the hold body whose enemy turned away ends the stretch (no release)");
 
         // ---- 검수 1 (code-review-1.md)
         // B1: the flight tried again never baits — its dodge stands, else back off within the zone + 1, else stand
@@ -319,7 +319,7 @@ public static class CombatP1aTests
         Program.Check(Math.Abs(AICombatScript.RetryKeepZone(2f, shR, false, P) - (shR + 1.5f - 1f)) < 1e-3f && AICombatScript.RetryKeepZone(2f, shR, true, P) == 2f && AICombatScript.RetryKeepZone(2f, 0f, false, P) == 2f,
             "CSE TPC 결함 1: the flight tried again keeps out of a ranged enemy's range while its line is open (its zone otherwise)");
         string fl = Code(Src("AICombatScriptSkill.Flee.cs"));
-        int iR = fl.IndexOf("var rn = RangedNear(sense, now);", StringComparison.Ordinal), iE = fl.IndexOf("_st.EscapeEnd(now);\n        return EndSelf(CombatSelfEnd.Released, \"달아남: \" + why);", StringComparison.Ordinal);
+        int iR = fl.IndexOf("var rn = RangedNear(sense, now);", StringComparison.Ordinal), iE = fl.IndexOf("_st.EscapeEnd(now, \"달아남: \" + why, sense.Hp, sense.Measure.HitsCounted);\n        return EndSelf(CombatSelfEnd.Released, \"달아남: \" + why);", StringComparison.Ordinal);
         Program.Check(iR > 0 && iE > iR && fl.Contains("case AICombatFlee.FlightEndStep.RangedClear: _fRangedWalk = false;") && fl.Contains("bool after = f.TargetsMe || now - Math.Max(f.TargetsMeAt, f.HitMeAt) <= P.RangedMemorySeconds;") && fl.Contains("COMBAT-SCRIPT flee ranged fight=#"),
             "CSE TPC 결함 1 wiring: every end of a flight (the 3 s aggro end, the 10-tile end, an arrival) waits while a ranged enemy after me has me in range and line — walking on away from it");
         // 결함 2: after an escape, while nobody targets me, the script holds the member for EscapeQuietSeconds

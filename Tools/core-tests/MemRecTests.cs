@@ -44,7 +44,8 @@ public static class MemRecTests
         Program.Check(exp.Contains("started ? EndExtra(s, r, g, recordOrders: true, stopOrders: end.Orders) : new ExpEndExtra()")
             && exp.Contains("GoalEnding(g, result.ToGoalEnd(), started: false);") && exp.Contains("if (r.GoalEnd(g, why, end.Outcome, end.Cls, got, c, WorkArea(s), x))"),
             "MR2a. a started goal's end (completed, blocked, cancelled) writes the end values, an unstarted step skips the observations");
-        Program.Check(exp.Contains("bool otherRun = p != null && (KeyOf(p) != KeyOf(g) || chestPoint && (p.where ?? \"\") != (g.where ?? \"\"));")
+        Program.Check(exp.Contains("bool splitWhere = chestPoint || g.kind == GoalKind.Follow;")
+            && exp.Contains("bool otherRun = p != null && (KeyOf(p) != KeyOf(g) || splitWhere && (p.where ?? \"\") != (g.where ?? \"\"));")
             && exp.Contains("p != null && r.Open != null && otherRun ? EndExtra(s, r, p, recordOrders: true) : null,"),
             "MR2b. a goal replaced by another: the replaced run gets its count, took, moved and tile (it ended got -1)");
         Program.Check(exp.Contains("EndExtra(s, s.rec, AIGoals.Goal != null && AIGoals.Goal.IsReal ? AIGoals.Goal : null));"),

@@ -59,6 +59,11 @@ namespace StoreRouteScene
             => AIBrain.TryItemPublic(word, out id, out name);
     }
 
+    public static class AITunnel
+    {
+        internal sealed class MaterialPlans { }
+    }
+
     public static class AIInventory
     {
         public static Dictionary<ObjectID, int> Bag = new Dictionary<ObjectID, int>();
@@ -66,6 +71,7 @@ namespace StoreRouteScene
         public static bool Read(World w, Entity p, int slot, out ContainedObjectsBuffer x) { x = default; return false; }
         public static int Available(World w, Entity p, ObjectID id) => Bag.TryGetValue(id, out int n) ? n : 0;
         public static void ErrandRoute(World w, Entity p, AIBase.ChestMem m, out int steps) { steps = 2; }
+        internal static void ErrandRoute(World w, Entity p, AIBase.ChestMem m, out int steps, out string noWayWhy, bool recordFound = true, AITunnel.MaterialPlans materialPlans = null) { steps = 2; noWayWhy = ""; }
     }
 
     public static class AIChestAreas

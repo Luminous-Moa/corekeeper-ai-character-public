@@ -18,6 +18,7 @@ import { reportTurn } from '../recall-loop.mjs';
 import { createSelector, FACTS_HEAD } from '../select.mjs';
 import { cutReport, cutMark, BIG_CHARS, situationTokens } from '../select-report.mjs';
 import { splitBrief, composeBrief, dropRules, isSlim } from '../select-brief.mjs';
+import { PLAN_PREF_TEXT_MAX } from '../protocol.mjs';
 import { retrieve, viewForCall, loadTable, findMentions, linkOrderRecords } from '../select-retrieve.mjs';
 import { vitalsFrom, worldFrom, goalFrom, eventsFrom, gearFacts, makePlanBody, makeSideBundle } from './report-fixture.mjs';
 
@@ -222,7 +223,8 @@ const S = splitBrief(briefRaw);
     const order = S.chunks.filter((c) => c.fixed).map((c) => a.brief.indexOf(c.text.split('{{name}}').join('Gemini')));
     ok(a.brief.startsWith(fx.split('{{name}}').join('Gemini')) && order.every((x, i) => x >= 0 && (i === 0 || x > order[i - 1])) && a.brief.includes('- state.world.host: 호스트 접속 여부') && /결과 뜻:[^\n]*\n- timeline\(fight\)[^\n]*\n답은 JSON 하나만 쓴다\./.test(a.brief), 'the fixed part: every fixed chunk at its own place, brief.md\'s blank lines kept'); }
   const promoted11 = ['b.do.farm', 'b.f.expedition', 'b.f.chat', 'b.r.mates', 'b.f.recent_ended', 'b.f.recent_fights', 'b.f.chests', 'b.do.maintain', 'b.do.cook', 'b.f.events', 'b.do.grave'];
-  ok(S.fixedIds.length === 40 && promoted11.every((id) => S.fixedIds.includes(id)) && S.fixedIds.every((id) => !a.varying.includes(S.chunks.find((c) => c.id === id).text.split('{{name}}').join('Gemini').split('\n')[0])), `no fixed chunk is repeated in the varying part (${S.fixedIds.length} fixed, incl. 11 promoted)`);
+  ok(S.fixedIds.length === 41 && S.fixedIds.includes('b.f.coop') && promoted11.every((id) => S.fixedIds.includes(id)) && S.fixedIds.every((id) => !a.varying.includes(S.chunks.find((c) => c.id === id).text.split('{{name}}').join('Gemini').split('\n')[0])), `no fixed chunk is repeated in the varying part (${S.fixedIds.length} fixed, incl. b.f.coop and 11 promoted)`);
+  ok(a.brief.includes('- state.world.team.coop · timeline(coop_event) · wake.trigger=coop_update:') && !a.varying.includes('- state.world.team.coop'), 'b.f.coop is always in the fixed brief and never duplicated in varying');
   ok(a.brief.startsWith('너는 Gemini다.') && !a.brief.includes('{{name}}') && !a.brief.includes('[['), 'the head starts as brief.md does; no marks left');
   ok(a.brief.slice(0, a.headChars).includes('goal.do 전체 목록') && a.brief.slice(0, a.headChars).includes('- 농사(farm):') && a.brief.slice(0, a.headChars).includes('위 설명에 없는 조건부 규칙은 해당 조건이 있을 때 보고 차례 맨 앞 "이번 보고에 맞춰 붙인 부분"에 붙는다.') && a.brief.includes('보고 차례 맨 앞의 "이번 보고에 맞춰 붙인 부분"'), 'the one-line list of every goal.do is in the fixed head, and the head says where the varying part is');
   const doStart = a.brief.indexOf('goal.do 전체 목록'), doEnd = a.brief.indexOf('위 설명에 없는 조건부 규칙은');
@@ -261,11 +263,11 @@ const S = splitBrief(briefRaw);
     ro.state.body.open_requests = [{ about: 'grave', grave: 'tile:1,1', asked_ago_s: 30, said_ago_s: 30, times: 1, downs: 3, said: '같이 가줄 수 있어?', reply: null }];
     const o = composeBrief(S, { report: ro, name: 'Gemini', recall: false });
     ok(o.varying.includes('- state.body.open_requests(있을 때):') && o.fields.includes('b.f.open_requests') && !a.varying.includes('- state.body.open_requests(있을 때):') && !a.brief.includes('- state.body.open_requests(있을 때):')
-      && a.brief.includes('한 무덤을 열려다 3번↑ 쓰러지면(grave.recover_downs) 그대로 recover_grave하지 말고') && a.brief.includes('기요청 여부는 open_requests'),
-      'open_requests: its description only with an open request (varying); the fixed down rule says 3 downs → gear, other work or the host help'); }
-  ok(!S.fixedIds.includes('b.help') && !a.brief.includes('- help(선택)') && !a.brief.includes('"help": "grave"')
-    && a.brief.includes('그 say가 무덤 도움 요청으로 남는다') && !a.brief.includes('따라가며 청하면 follow,'),
-    'help: no "help" field or mark in the brief; the down rule says the say stays as the grave help request');
+      && !a.brief.includes('한 무덤을 열려다 3번↑ 쓰러지면') && !a.brief.includes('기요청 여부는 open_requests'),
+      'open_requests: its description only with an open request (varying); 3-downs grave hold example removed from brief'); }
+  ok(!S.fixedIds.includes('b.help') && !S.selIds.includes('b.problem') && !S.selIds.includes('b.r.problem')
+    && !a.brief.includes('- help(선택)') && !a.brief.includes('"help": "grave"') && !a.brief.includes('- problem(선택)'),
+    'help & problem: no "help" or "problem" field/rule chunks in the brief');
   ok(a.brief.includes('- state.body.hunger_note:') && a.fields.includes('b.f.hunger_note') && !a.varyingIds.includes('b.f.hunger_note'), 'a fixed field description (hunger_note) is in the fixed part');
   { const rh = baseReport(); rh.state.work.host_orders = [{ id: 19, text: '@Gemini 여기를 전초기지로 하자', active: true, ago_s: 3, state: '받음' }];
     const c = composeBrief(S, { report: rh, name: 'Gemini' });
@@ -286,6 +288,35 @@ const S = splitBrief(briefRaw);
     const w = composeBrief(S, { report: rw, name: 'Gemini' });
     ok(c.varyingIds.includes('b.base') && c.varying.includes('area_redo') && n.varyingIds.includes('b.base') && n.varying.includes('area_notice') && !w.varyingIds.includes('b.base') && !(w.sections || []).includes('b.base'),
       'area_redo: the range words carry the base field; a line with no base word carries it with base.area_notice, not without'); }
+  {
+    const rPer = baseReport(); rPer.wake.trigger = 'periodic'; delete rPer.state.work.host_orders;
+    const per = composeBrief(S, { report: rPer, name: 'Gemini', vitalsFacts: vitalsFrom(rPer), worldFacts: worldFrom(rPer) });
+    const rClosed = baseReport(); rClosed.wake.trigger = 'periodic';
+    rClosed.state.work.host_orders = [{ id: 30, text: '@Gemini 북쪽에 밭 넓게 해줘', state: '끝남', closed: true, ago_s: 20 }];
+    const closedDrops = dropRules(rClosed);
+    const closed = composeBrief(S, { report: rClosed, name: 'Gemini', vitalsFacts: vitalsFrom(rClosed), worldFacts: worldFrom(rClosed) });
+    const rOpen = baseReport(); rOpen.wake.trigger = 'periodic';
+    rOpen.state.work.host_orders = [{ id: 31, text: '@Gemini 하트베리 많이 심자', state: '받음', active: true, ago_s: 3 }];
+    const open = composeBrief(S, { report: rOpen, name: 'Gemini', vitalsFacts: vitalsFrom(rOpen), worldFacts: worldFrom(rOpen) });
+    const rHost = baseReport(); rHost.wake.trigger = 'host_said'; delete rHost.state.work.host_orders;
+    const host = composeBrief(S, { report: rHost, name: 'Gemini', vitalsFacts: vitalsFrom(rHost), worldFacts: worldFrom(rHost) });
+    const rPrefs = baseReport(); rPrefs.state.world.base = { ...rPrefs.state.world.base, plan_prefs: [{ id: 'p1', text: '북쪽에 밭 넓게' }] };
+    const withPrefs = composeBrief(S, { report: rPrefs, name: 'Gemini', vitalsFacts: vitalsFrom(rPrefs), worldFacts: worldFrom(rPrefs) });
+    ok(per.dropped.includes('b.plan_pref') && !per.varying.includes('- plan_pref(선택') && !per.brief.includes('- plan_pref(선택')
+      && closedDrops.has('b.plan_pref') && !closedDrops.has('b.r.host') && closed.dropped.includes('b.plan_pref') && !closed.varying.includes('- plan_pref(선택')
+      && open.varyingIds.includes('b.plan_pref') && open.varying.includes('- plan_pref(선택, 호스트 지시일 때만):') && open.dropped.includes('b.base')
+      && host.varyingIds.includes('b.plan_pref') && host.varying.includes('- plan_pref(선택, 호스트 지시일 때만):')
+      && withPrefs.fields.includes('b.f.plan_prefs') && withPrefs.varying.includes('- state.world.base.plan_prefs(있을 때):') && !withPrefs.brief.includes('state.world.base.plan_prefs')
+      && !per.fields.includes('b.f.plan_prefs') && !per.varying.includes('state.world.base.plan_prefs'),
+      'plan_pref: dropped on periodic and closed-only host_orders (0 tokens), carried on open host orders without base words or host* trigger; b.f.plan_prefs follows state.world.base.plan_prefs');
+    const prefFieldText = S.chunks.find((c) => c.id === 'b.f.plan_prefs')?.text || '';
+    const prefAnsText = S.chunks.find((c) => c.id === 'b.plan_pref')?.text || '';
+    const PLAN_PREF_MAX_ITEMS = 6;
+    ok(PLAN_PREF_TEXT_MAX === 100
+      && prefFieldText.includes(`최대 ${PLAN_PREF_MAX_ITEMS}건·각 ${PLAN_PREF_TEXT_MAX}자`)
+      && prefAnsText.includes(`각 ${PLAN_PREF_TEXT_MAX}자·최대 ${PLAN_PREF_MAX_ITEMS}건`),
+      'brief plan_pref / plan_prefs limits match PLAN_PREF_TEXT_MAX (100) and 6-item cap');
+  }
   { const map = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'brief-sections.json'), 'utf8')); for (const c of map.chunks) delete c.fixed;
     const S0 = splitBrief(briefRaw, map), a0 = composeBrief(S0, { report: cutReport(baseReport(), {}).report, name: 'Gemini' });
     ok(S0.ok && !S0.fixedIds.length && a0.varying.includes('  - smelt(') && !a0.brief.includes('  - smelt(') && a0.brief.length < a.brief.length, 'no fixed flag: the conditional chunks all go to the varying part'); }

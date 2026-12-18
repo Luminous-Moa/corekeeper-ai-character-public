@@ -131,6 +131,7 @@ const report = {
     world: {
       host: { name: 'Bed' }, visible_players: [{ name: 'Wood', doing: 'CopperOre' }],
       team: { members: [{ name: 'Furnace' }] }, farm: { hoe: 'Slime' },
+      base: { plan_prefs: [{ id: 'p1', text: 'Wood와 CopperOre 창고는 북쪽, HeartBerrySeed 많이 심기' }] },
       can_do: { craft: { Slime: 1 }, gather: ['Slime'], smelt: { 'station:Furnace@1,2': 1 } },
     },
     work: { host_orders: [{ text: 'Wood', note: 'CopperOre' }], avoid: [{ why: 'CopperOre' }], extra: [{ why: 'CopperOre' }] },
@@ -153,6 +154,7 @@ assert.deepEqual(shown.state.body.open_requests, report.state.body.open_requests
 const { body, world } = shown.state;
 assert.deepEqual(world.host, report.state.world.host);
 assert.deepEqual(world.team, report.state.world.team);
+assert.deepEqual(world.base, report.state.world.base);
 assert.deepEqual(world.visible_players, [{ name: 'Wood', doing: '구리 광석' }]);
 assert.deepEqual(body.me.bag, { 슬라임: 2, 나무: 1 });
 assert.deepEqual(body.lost_on_down[0].items, { 애벌레: 1 });
@@ -227,6 +229,94 @@ assert.equal(shape(duplicate.answer, [], []), null);
 assert.deepEqual(duplicate.answer.valuable, { CopperOre: true, Wood: false });
 assert.deepEqual(duplicate.answer.stash, { Wood: 0, CopperOre: 9999 });
 assert.deepEqual(decodeAnswer({ decision: 'keep', base: [{ at: 'ore:없는물건' }], extra: [invalid], about: ['n:없는물건'] }).answer, { decision: 'keep' });
+
+// follow.where excluded from resolvePlaceToken; coop.item reverse-translated with non-fatal per-entry drops; team.coop & timeline coop_event protection
+{
+  const followTok = decodeAnswer({ decision: 'set', goal: { do: 'follow', where: 'station:없는이름' } });
+  assert.equal(followTok.error, null);
+  assert.deepEqual(followTok.drops, []);
+  assert.equal(followTok.answer.goal.where, 'station:없는이름');
+  const followPlan = decodeAnswer({ decision: 'set', plan: [{ do: 'follow', where: 'ore:Wood' }] });
+  assert.equal(followPlan.error, null);
+  assert.equal(followPlan.answer.plan[0].where, 'ore:Wood');
+
+  const coopSingleOk = decodeAnswer({ decision: 'keep', coop: { op: 'open', kind: 'help', what: '구리 좀', item: '구리 광석', count: 3 } });
+  assert.equal(coopSingleOk.error, null);
+  assert.deepEqual(coopSingleOk.drops, []);
+  assert.equal(coopSingleOk.answer.coop.item, 'CopperOre');
+
+  const coopSingleBad = decodeAnswer({ decision: 'set', goal: { do: 'home' }, coop: { op: 'open', kind: 'help', what: '모호', item: '이끼 블록' } });
+  assert.equal(coopSingleBad.error, null);
+  assert.equal(coopSingleBad.answer.goal.do, 'home');
+  assert.equal(coopSingleBad.answer.coop, undefined);
+  assert.equal(coopSingleBad.drops.length, 1);
+  assert.match(coopSingleBad.drops[0], /^coop\.item /);
+
+  const coopArr = decodeAnswer({ decision: 'keep', coop: [
+    { op: 'open', kind: 'help', what: '나무 부탁', item: '나무', count: 5 },
+    { op: 'open', kind: 'help', what: '없는것', item: '없는물건', count: 1 },
+  ] });
+  assert.equal(coopArr.error, null);
+  assert.equal(coopArr.drops.length, 1);
+  assert.match(coopArr.drops[0], /^coop\[1\]\.item /);
+  assert.deepEqual(coopArr.answer.coop, [{ op: 'open', kind: 'help', what: '나무 부탁', item: 'Wood', count: 5 }]);
+
+  // Non-open coop ops with stray/typo item are untouched by item-names so protocol/board preserve the op (no co-rejection bypass)
+  const coopAcceptStray = decodeAnswer({
+    decision: 'set',
+    goal: { do: 'give', item: '구리 광석', count: 2, where: 'Claude' },
+    coop: { op: 'accept', id: 'c1', item: '이끼 블록' },
+  });
+  assert.equal(coopAcceptStray.error, null);
+  assert.deepEqual(coopAcceptStray.drops, []);
+  assert.deepEqual(coopAcceptStray.answer.coop, { op: 'accept', id: 'c1', item: '이끼 블록' });
+  const acceptShapeDrops = [];
+  assert.equal(shape(coopAcceptStray.answer, [], acceptShapeDrops), null);
+  assert.deepEqual(coopAcceptStray.answer.coop, [{ op: 'accept', id: 'c1' }]);
+  assert.ok(acceptShapeDrops.some(d => d.includes('알 수 없는 칸')));
+
+  const coopArrAcceptStray = decodeAnswer({
+    decision: 'keep',
+    coop: [
+      { op: 'accept', id: 'c2', item: '없는물건' },
+      { op: 'open', kind: 'help', what: '구리', item: '구리 광석' },
+    ],
+  });
+  assert.equal(coopArrAcceptStray.error, null);
+  assert.deepEqual(coopArrAcceptStray.drops, []);
+  assert.deepEqual(coopArrAcceptStray.answer.coop, [
+    { op: 'accept', id: 'c2', item: '없는물건' },
+    { op: 'open', kind: 'help', what: '구리', item: 'CopperOre' },
+  ]);
+
+  const coopReport = translateReport({
+    state: {
+      world: {
+        team: {
+          coop: [{
+            id: 'c1', kind: 'help', state: 'open',
+            by: 'Wood', what: 'CopperOre 5개 부탁', where: 'ore:CopperOre@1,2',
+            item: 'CopperOre', count: 5,
+            to: ['Bed', 'Furnace'], partners: ['Bed'],
+            responses: [{ who: 'Bed', state: 'propose', note: 'Wood 캐고 갈게', rounds: 1 }],
+          }],
+        },
+      },
+    },
+    timeline: [
+      { kind: 'coop_event', seq: 9, ago_s: 2, id: 'Wood', text: '[c1] Wood가 CopperOre 요청' },
+    ],
+  });
+  const c = coopReport.state.world.team.coop[0];
+  assert.equal(c.item, '구리 광석');
+  assert.equal(c.by, 'Wood');
+  assert.equal(c.what, 'CopperOre 5개 부탁');
+  assert.equal(c.where, 'ore:CopperOre@1,2');
+  assert.deepEqual(c.to, ['Bed', 'Furnace']);
+  assert.deepEqual(c.partners, ['Bed']);
+  assert.deepEqual(c.responses, [{ who: 'Bed', state: 'propose', note: 'Wood 캐고 갈게', rounds: 1 }]);
+  assert.deepEqual(coopReport.timeline[0], { kind: 'coop_event', seq: 9, ago_s: 2, id: 'Wood', text: '[c1] Wood가 CopperOre 요청' });
+}
 
 const requests = [
   { q: 'goal', key: 'g:gather:구리 광석' }, { q: 'goal', target: 'take:진흙 블록' },

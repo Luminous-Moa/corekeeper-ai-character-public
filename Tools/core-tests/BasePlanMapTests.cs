@@ -19,7 +19,7 @@ public static class BasePlanMapTests
             "BASEPLAN widening does not select a protected passage for wall placement");
     }
 
-    public static void Run() { Marks(); Window(); Good(); R1(); R2(); R3(); R4(); R5(); R6(); R7(); R8(); R9(); R10(); R11(); R12(); DefaultIsB4(); UserWallItems(); DigTotal(); RailSlot(); RailFromArea(); OtherDoor(); CoreOnBase(); PadOrder(); ZoneCutOff(); ZoneCutOffWall(); ZoneRim(); BadJson(); Facts(); S2Dump(); NotWired(); OneByOne(); SignalKind(); CutOff1x1(); SealKeepsOpen(); LargestEmptyBox(); }
+    public static void Run() { Marks(); Window(); Good(); R1(); R2(); R3(); R4(); R5(); R6(); R7(); R8(); R9(); R10(); R11(); R12(); DefaultIsB4(); UserWallItems(); DigTotal(); RailSlot(); RailFromArea(); OtherDoor(); CoreOnBase(); PadOrder(); ZoneCutOff(); ZoneCutOffWall(); ZoneRim(); BadJson(); Facts(); PrevRowOpenSegments(); S2Dump(); NotWired(); OneByOne(); SignalKind(); CutOff1x1(); SealKeepsOpen(); LargestEmptyBox(); }
 
     static void LargestEmptyBox()
     {
@@ -642,16 +642,52 @@ public static class BasePlanMapTests
     {
         var input = Room();
         for (int i = 0; i < 10; i++) input.HostNotes.Add(new string('가', 100) + i);
-        for (int i = 0; i < 30; i++) input.FarmLines.Add($"작물 {i}: 심는 바닥 Dirt");
+        for (int i = 0; i < 15; i++) input.FarmLines.Add($"작물 {i}: 심는 바닥 Dirt");
+        for (int i = 0; i < 12; i++) Obj(input.Area, "WoodDoor", "door", -6 + i, -8);
         Obj(input.Area, "WorkBench", "station", -9, 5, 2, 2); input.PlacedBy[(-9, 5)] = "Gemini";
         Obj(input.Area, "WoodenChest", "chest", 9, 5);
+        for (int i = 0; i < 25; i++) Obj(input.Area, $"Chest{i}", "chest", 2 + (i % 5), 3 + (i / 5));
+        input.Previous = new BasePlanRecord { BaseId = "base" };
+        var z = new BasePlanZone { Id = "craft", Kind = "craft" }; z.Rects.Add((-9, 2, -2, 7)); input.Previous.Zones.Add(z);
+        input.Previous.Rows.Add(new BasePlanRow { Zone = "craft", Kind = "make", X0 = -6, Y0 = 7, X1 = -3, Y1 = 7, Front = 'S' });
+        input.Signal = "slot:chest1x1";
         var f = AIBasePlanMap.Facts(AIBasePlanMap.Build(input));
         string host = f.Find(l => l.StartsWith("호스트 말:")) ?? "";
-        Program.Check(f.Count <= AIBasePlanMap.MaxFacts && f.Contains("지금 기지 안 물건(옮기기 꺼짐 — 옮기지 않음):") && f.Contains("  WorkBench (-9,5) 2×2") && f.Contains("  WoodenChest (9,5) 1×1") && !f.Exists(l => l.Contains("놓음")) && host.Length <= 7 + 600 + 5 * 3 && host.Contains("가9"),
-            $"BASEPLANMAP facts: 30 lines at most ({f.Count}), the objects under '옮기기 꺼짐 — 옮기지 않음' with no owner, the host's newest words within 6 · 600 chars");
+        string doorsLine = f.Find(l => l.StartsWith("문: ")) ?? "";
+        bool allDoors = !doorsLine.Contains(" 외 ") && doorsLine.Contains("(-6,-8) 문") && doorsLine.Contains("(2,-8) 문") && doorsLine.Contains("(5,-8) 문");
+        bool allObjects = f.Contains("  WorkBench (-9,5) 2×2") && f.Contains("  WoodenChest (9,5) 1×1")
+            && f.Contains("  Chest0 (2,3) 1×1") && f.Contains("  Chest12 (4,5) 1×1") && f.Contains("  Chest24 (6,7) 1×1") && !f.Exists(l => l.StartsWith("  외 "));
+        Program.Check(f.Count > 30 && !f.Exists(l => l.Contains("줄 줄임"))
+            && allDoors && allObjects
+            && f.Contains("지금 기지 안 물건(옮기기 꺼짐 — 옮기지 않음):") && !f.Exists(l => l.Contains("놓음"))
+            && f.Exists(l => l.StartsWith("앞 설계: ")) && f.Exists(l => l.StartsWith("앞 설계 줄: ")) && f.Exists(l => l.StartsWith("넓힐 까닭: "))
+            && host.Length <= 7 + 600 + 5 * 3 && host.Contains("가9"),
+            $"BASEPLANMAP facts: no 30-line / 8-door / 10-object cap ({f.Count} lines), preserves prev zones/rows/signal, keeps host notes within 6 · 600 chars");
         string p = AIBasePlanMap.Prompt(AIBasePlanMap.Build(Room()));
         Program.Check(p.StartsWith(AIBasePlanMap.Intro) && p.Contains("[게임 사실]") && p.Contains("[답 형식]") && p.Contains("[사실]") && p.Contains("[지도]") && p.Contains("[공간 표]") && !p.Contains("[상황]") && !p.Contains("넓힐 까닭"),
             "BASEPLANMAP prompt (3판 3.1): the purpose, [게임 사실], [답 형식], [사실], the map, [공간 표]; no [상황] without a signal or '설계 다시'");
+    }
+
+    static void PrevRowOpenSegments()
+    {
+        var partial = Room();
+        Obj(partial.Area, "WoodenChest", "chest", -5, 7);
+        Obj(partial.Area, "WoodenChest", "chest", -3, 7);
+        partial.Previous = new BasePlanRecord { BaseId = "base" };
+        partial.Previous.Rows.Add(new BasePlanRow { Zone = "craft", Kind = "make", X0 = -6, Y0 = 7, X1 = -2, Y1 = 7, Front = 'S' });
+        partial.Previous.Rows.Add(new BasePlanRow { Zone = "craft", Kind = "make", X0 = -6, Y0 = 7, X1 = -2, Y1 = 7, Front = 'S' });
+        var fPartial = AIBasePlanMap.Facts(AIBasePlanMap.Build(partial));
+        string partialLine = fPartial.Find(l => l.StartsWith("앞 설계 줄: ")) ?? "";
+        Program.Check(partialLine == "앞 설계 줄: craft make [-6,7]→[-6,7] front S · craft make [-4,7]→[-4,7] front S · craft make [-2,7]→[-2,7] front S",
+            $"BASEPLANMAP OpenRowSegments partial: emits deduplicated unoccupied contiguous segments ({partialLine})");
+
+        var full = Room();
+        for (int x = 2; x <= 4; x++) Obj(full.Area, "WoodenChest", "chest", x, 7);
+        full.Previous = new BasePlanRecord { BaseId = "base" };
+        full.Previous.Rows.Add(new BasePlanRow { Zone = "store", Kind = "chest", X0 = 2, Y0 = 7, X1 = 4, Y1 = 7, Front = 'S' });
+        var fFull = AIBasePlanMap.Facts(AIBasePlanMap.Build(full));
+        Program.Check(!fFull.Exists(l => l.StartsWith("앞 설계 줄: ")),
+            "BASEPLANMAP OpenRowSegments full: omits '앞 설계 줄:' when every tile of every previous row holds an object");
     }
 
     static void S2Dump()

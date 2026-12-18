@@ -516,7 +516,7 @@ public static class CombatFleeTests
             int iRound = hk.IndexOf("CombatScriptRound(run, st, sense, now, cause.ToString());", StringComparison.Ordinal);
             int iHook = hk.IndexOf("if (run.Ep.FlightOn && run.Ep.FightN == run.OpenFight) CombatScriptFlightOver(", StringComparison.Ordinal);
             int iHookRound = hk.IndexOf("CombatScriptRound(run, st, sense, now, run.OpenStarts == 0 ? \"notTaken\" : \"fightEnded\");", StringComparison.Ordinal);
-            Program.Check(iEnd > 0 && iEnd < iRound && iHook > 0 && iHook < iHookRound && hk.Contains("escaped={(AICombatFlee.RoundEscaped(taken, run.Ep, st.FightN) ? 1 : 0)}"),
+            Program.Check(iEnd > 0 && iEnd < iRound && iHook > 0 && iHook < iHookRound && hk.Contains("bool escaped = AICombatFlee.RoundEscaped(taken, run.Ep, st.FightN);") && hk.Contains("escaped={(escaped ? 1 : 0)}"),
                 "D wiring: the flight ends before every round line (skill end, the hook's fightEnded); escaped= reads the one value");
             Program.Check(Count(fc, "COMBAT-SCRIPT flee end") == 0 && Count(hk, "COMBAT-SCRIPT flee end") == 0 && Count(fc, "AIBrain.CombatScriptFlightEnd(") == 3 && hk.Contains("if (run.Ep.Open && run.Ep.FlightOn) CombatScriptFlightOver(run, AICombatFlee.FlightEndFor(why)"),
                 "D wiring: one end line maker (AICombatFlee.FlightEndLine); the body's three ends (escaped, cannot flee, the limit) and the one release place go through it");
@@ -573,7 +573,7 @@ public static class CombatFleeTests
                 $"retreat: past the retreat point the open tile away does not go toward the base side (west {free.Dest} → north {kept.Dest})");
             string fc = Code(Src("AICombatScriptSkill.Flee.cs"));
             Program.Check(fc.Contains("if (!_fRetreatDone && AICombatFlee.RetreatReached(_fKind, _fFinal, sense.Me.x, sense.Me.z, _fRetreatTile, _fHasRetreat, P))") && fc.Contains("if (!stillNear) return FleeEnd(now, $\"{_fLabel} 도착\", sense);")
-                && fc.Contains("awayOnly || _fRetreatDone, retreatOnly && !_fRetreatDone, wide, _fRetreatDone, _fRetreatTile)") && fc.Contains("if (_fRetreatDone || !AICombatFlee.Retarget("),
+                && fc.Contains("awayOnly || _fRetreatDone, retreatOnly && !_fRetreatDone, wide, _fRetreatDone, _fRetreatTile, hasAvoidSpot, avoidX, avoidY, avoidR)") && fc.Contains("if (_fRetreatDone || !AICombatFlee.Retarget("),
                 "retreat wiring: reached with nobody near = escaped; still chased = away only, never nearer to it, no re-target back toward it");
         }
         // ---- a dead end on the way to the retreat point (live b4): the open tile away once (wide) before ①

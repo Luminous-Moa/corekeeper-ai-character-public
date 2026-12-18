@@ -282,8 +282,12 @@ public static class AIObjects
         return set;
     }
     internal static HashSet<int2> FrameBlocked;
+    internal static HashSet<int2> FrameOccupied;
     internal static Dictionary<int2, Breakable> FrameBreakables;
+    private static readonly HashSet<int2> EmptyOccupied = new HashSet<int2>();
     public static HashSet<int2> BlockedInView(World server, Entity player, out int n) { n = 0; return FrameBlocked ?? BlockedInViewAt(server, player, Sim.Pos, new Dictionary<int2, Breakable>()); }
+    public static HashSet<int2> OccupiedInView(World server, Entity player) => FrameOccupied ?? EmptyOccupied;
+    public static HashSet<int2> OccupiedInViewAt(World server, Entity player, float3 pos, HashSet<int2> blocked = null) => FrameOccupied ?? blocked ?? EmptyOccupied;
     public static Dictionary<int2, Breakable> BreakableInView(World server, Entity player) { if (FrameBreakables != null) return FrameBreakables; var d = new Dictionary<int2, Breakable>(); BlockedInViewAt(server, player, Sim.Pos, d); return d; }
 }
 public static class AIBody
@@ -309,7 +313,7 @@ public static class AIGameData { public static Entity LevelEntity(EntityManager 
 public static class AIPlaceGoal { public static void LogChangedBy(string key, string result, string line) { Sim.PlaceLog.Add(key + " => " + result); } }
 public static class AITestSwitches { public static bool WorldProbe => false; }
 public sealed class AILiveWorld { public static AILiveWorld Active; public void ProbeTile(int x, int y, int ts, int hp, int red, int bits) { } }
-public static class AIPlayerSpikeMod { public static void Log(string s) { } }
+public static class AIPlayerSpikeMod { public static void Log(string s) { } public static void LogError(string s, Exception e = null) { } }
 public static class AIFrameProf
 {
     public struct Scope : IDisposable { public void Dispose() { } }

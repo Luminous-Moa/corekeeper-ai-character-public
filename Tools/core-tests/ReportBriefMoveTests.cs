@@ -159,7 +159,7 @@ public static class ReportBriefMoveTests
         string line = Line(brief, "- state.body.inventory_actions:");
         Program.Check(AIBasePick.Desc(true, -89, 59, 114) == "본 기지 (-89,59) 114칸" && AIBasePick.Desc(false, 3, -4, 7) == "전초기지 (3,-4) 7칸",
             "RB20. the chest_ids desc of a base is its name, tile and distance");
-        Program.Check(line.Contains("chest_ids([{\"id\",\"desc\"}])의 id(chest:x,y·area·base:main·base:tile:x,y; 기지 desc는 기지 이름·좌표·거리)를 store/take where에 사용")
+        Program.Check(line.Contains("chest_ids([{\"id\",\"desc\"}])의 id(chest:x,y·area·base:main·base:tile:x,y; 기지 desc는 기지 이름·좌표·거리)나 recall로 찾은 chest:x,y를 store/take where에 사용")
             && line.Contains("기지 where는 그 기지 상자만 쓰고 부족 시 막힘")
             && line.Contains("base는 본 기지이며 자리 없으면 상자 배치·제작 가능"),
             "RB21. the brief's inventory_actions line says what chest_ids desc is and what a base where does (the base where rules)");

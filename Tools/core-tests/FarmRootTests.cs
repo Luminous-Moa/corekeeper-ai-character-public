@@ -12,7 +12,7 @@ using Unity.Mathematics;
 
 public static class FarmRootTests
 {
-    public static void Run() { SameCount(); FetchFailed(); EmptySeen(); RootTile(); RootOnCrop(); RootBook(); RootNoHand(); Wired(); }
+    public static void Run() { SameCount(); FetchFailed(); EmptySeen(); RootTile(); RootOnCrop(); RootBook(); RootNoHand(); ResolveOuter(); Wired(); }
 
     static BasePlanFarm TwoPatches()
     {
@@ -199,6 +199,39 @@ public static class FarmRootTests
             $"FARMROOT protected sort: protected root routed to left ({FarmRootBook.ProtectedRootWhy}), cut count={protCut.Count}, protOnly cut={protOnlyCut.Count}");
     }
 
+    static void ResolveOuter()
+    {
+        // Inner root (6,-6) blocked by outer cuttable root (5,-6) which is directly reachable; plus directly reachable (8,-6)
+        var roots = new HashSet<int2> { new int2(6, -6), new int2(5, -6), new int2(8, -6) };
+        var reachable = new HashSet<int2> { new int2(5, -6), new int2(8, -6) };
+        var r1 = AIFarmRootRule.ResolveOuterCuttable(new[] { new int2(6, -6), new int2(8, -6) }, roots.Contains, reachable.Contains);
+        bool case1 = r1.Count == 2 && r1.Contains(new int2(5, -6)) && r1.Contains(new int2(8, -6)) && !r1.Contains(new int2(6, -6));
+
+        // 2-step chain: (6,-6) -> (5,-6) -> (4,-6) reachable
+        var chain = new HashSet<int2> { new int2(6, -6), new int2(5, -6), new int2(4, -6) };
+        var reachChain = new HashSet<int2> { new int2(4, -6) };
+        var r2 = AIFarmRootRule.ResolveOuterCuttable(new[] { new int2(6, -6) }, chain.Contains, reachChain.Contains);
+        bool case2 = r2.Count == 1 && r2[0].Equals(new int2(4, -6));
+
+        // Protected/crop-bearing outer root (5,-6) blocks traversal even when a reachable cuttable root (4,-6) sits beyond it
+        var protBlocked = new HashSet<int2> { new int2(6, -6), new int2(4, -6) }; // (5,-6) protected (not cuttable)
+        var protIso = new List<int2>();
+        var r3 = AIFarmRootRule.ResolveOuterCuttable(new[] { new int2(6, -6) }, protBlocked.Contains, t => t.Equals(new int2(4, -6)), isolated: protIso);
+        bool case3 = r3.Count == 0 && protIso.Count == 1 && protIso[0].Equals(new int2(6, -6));
+
+        // Beyond maxDepth=4 (5 steps away) -> excluded & reported in isolated
+        var deep = new HashSet<int2>();
+        for (int x = 0; x <= 5; x++) deep.Add(new int2(x, 0));
+        var iso5 = new List<int2>();
+        var iso4 = new List<int2>();
+        var r4 = AIFarmRootRule.ResolveOuterCuttable(new[] { new int2(5, 0) }, deep.Contains, t => t.Equals(new int2(0, 0)), maxDepth: 4, isolated: iso5);
+        var r4b = AIFarmRootRule.ResolveOuterCuttable(new[] { new int2(4, 0) }, deep.Contains, t => t.Equals(new int2(0, 0)), maxDepth: 4, isolated: iso4);
+        bool case4 = r4.Count == 0 && iso5.Count == 1 && iso5[0].Equals(new int2(5, 0)) && r4b.Count == 1 && r4b[0].Equals(new int2(0, 0)) && iso4.Count == 0;
+
+        Program.Check(case1 && case2 && case3 && case4,
+            $"FARMROOT outer: inner->outer 1-step ({case1}), 2-step ({case2}), isolated/protected excluded ({case3}), maxDepth=4 boundary ({case4})");
+    }
+
     static string Src(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
 
     static void Wired()
@@ -225,7 +258,10 @@ public static class FarmRootTests
                    && farm.Contains("if (AIFarmRoots.ToCut(s).Count > 0) return null;")
                    && book.Contains("public static string EndFacts(AIFarm.Snap s) => AIFarmRoots.LeftFact(s) + AIFarmSeedFetch.NoSeedFact(s);");
         string script = Src("AIBrain.FarmScript.cs"), farmFetch = Src("AIFarmFetch.cs");
-        bool cands = script.Contains("AIFarmRoots.ScriptCandidatesFor(server, player, o, curKey, allRoots, rootNoHand, rootCands, preferOuter);")
+        bool cands = script.Contains("AIFarmRoots.ScriptCandidatesFor(server, player, o, curKey, resolvedRoots, rootNoHand, rootCands);")
+                     && farm.Contains("if (s.roots.Count > 0) AIFarmRoots.ResolveSnap(server, player, me, tr, s);")
+                     && farm.Contains("AIFarmRoots.SortReachable(")
+                     && script.Contains("b.DoorReachTile(st)")
                      && script.Contains("AIFarmFetch.SeedFetchCandidates(server, player, o, curKey, ranked, box.FarmPlanExists, seedOffers,") && script.Contains("AIFarmSeedFetch.NoteNoWalk(rev, pt, \"가는 길 없음\");")
                      && script.Contains("if (!designated && snap.plan != null && snap.plan.PlantOut.Count > 0)")
                      && script.Contains("TryFarmApproach(server, player, o.pos, pt, \"기억한 빈 계획 칸\",")

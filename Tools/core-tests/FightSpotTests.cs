@@ -219,13 +219,25 @@ public static class FightSpotTests
         var destDig = new MoveRunRow { Kind = "dig", Key = "dig:12,0", ExKey = "dig:12,0", X = 12, Y = 0, Dest = true, Progress = true, Way = AIWayRules.FromKnown(12, default, 0f, 0, 0f, 20f) };
         var fDest = new MoveRunFacts { Step = GoalKind.Goto, HasDest = true, DestX = 12, DestY = 0, Now = 20f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 100, Way = m };
         var pickDest = new MoveRunState(42).Decide(new List<MoveRow> { destDig, wait }, fDest, P);
-        Program.Check(pickDest.Index == 0 && !pickDest.Why.Contains("싸운 자리 근처라 뺀"),
-            $"WM-F dest dig not excluded by SpotOut: idx={pickDest.Index}, rule={pickDest.Rule}");
+        Program.Check(pickDest.Rule == StepScriptState.RuleDangerWait,
+            $"WM-F dest dig blocked by active danger zone (waits outside): idx={pickDest.Index}, rule={pickDest.Rule}");
+
+        var fHunt = new MoveRunFacts { Step = GoalKind.Hunt, HasDest = true, DestX = 12, DestY = 0, Now = 20f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 100, Way = m };
+        var pickHunt = new MoveRunState(420).Decide(new List<MoveRow> { destDig, wait }, fHunt, P);
+        Program.Check(pickHunt.Index == 0,
+            $"WM-F hunt dest dig exempt from danger zone block: idx={pickHunt.Index}, rule={pickHunt.Rule}");
 
         var followRow = new MoveRunRow { Kind = "follow", Key = "follow:host", ExKey = "follow:host", X = 12, Y = 0, FollowHost = true, Progress = true };
         var fFollow = new MoveRunFacts { Step = GoalKind.Follow, HostKnown = true, HostKey = "follow:host", HostVisible = true, HostX = 12, HostY = 0, Now = 20f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 100, Way = m };
         var pickFollow = new MoveRunState(43).Decide(new List<MoveRow> { followRow, wait }, fFollow, P);
-        Program.Check(pickFollow.Index == 0, $"WM-F FollowHost not excluded by SpotOut: idx={pickFollow.Index}, rule={pickFollow.Rule}");
+        Program.Check(pickFollow.Index == 1 && pickFollow.Rule == "M-따라가기위험대기" && pickFollow.FollowDangerWait && pickFollow.Replan,
+            $"WM-F FollowHost waits at safe distance when host is inside deferred Unwinnable fled spot: idx={pickFollow.Index}, rule={pickFollow.Rule}, wait={pickFollow.FollowDangerWait}, replan={pickFollow.Replan}");
+
+        var fFollowSafe = new MoveRunFacts { Step = GoalKind.Follow, HostKnown = true, HostKey = "follow:host", HostVisible = true, HostX = 22, HostY = 0, Now = 20f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 100, Way = m };
+        var followSafeRow = new MoveRunRow { Kind = "follow", Key = "follow:host", ExKey = "follow:host", X = 22, Y = 0, FollowHost = true, Progress = true };
+        var pickFollowSafe = new MoveRunState(45).Decide(new List<MoveRow> { followSafeRow, wait }, fFollowSafe, P);
+        Program.Check(pickFollowSafe.Index == 0 && pickFollowSafe.Rule == "M-호스트따라가기",
+            $"WM-F FollowHost outside lethal fled spot not excluded by SpotOut: idx={pickFollowSafe.Index}, rule={pickFollowSafe.Rule}");
 
         // M-돌아가기전먹기 triggers for exploration dig crossing an open-gate fled spot under GateHp (no fit food so gate opens at 70%)
         var mEat = new AIWayMemory();

@@ -43,7 +43,7 @@ public static partial class PerfCut2Tests
         Program.Check(rep.Contains("F.OTiles = AIObservation.Take(server, player, true);\n        F.O = F.OTiles.WithoutTiles();") && !rep.Contains("AIObservation.Take(server, player, false)")
             && rep.Contains("AIKnowledge.KnownItems(server, player, F.OTiles, F.InvAll)") && rep.Contains("AICraft.Materials(server, player, cid, 1, F.InvAll)")
             && kn.Contains("public static List<ObjectID> KnownItems(World world, Entity player) => KnownItems(world, player, null, null);") && kn.Contains("var observation = withTiles ?? AIObservation.Take(world, player, true);")
-            && kn.Contains("AICraft.Materials(world, player, item, 1, inv)") && cr.Contains("=> Materials(server, player, item, count, null);")
+            && kn.Contains("AICraft.AddMaterialIds(item, known)") && cr.Contains("public static void AddMaterialIds(ObjectID item, HashSet<ObjectID> into)") && cr.Contains("=> Materials(server, player, item, count, null);")
             && mat.Contains("if (inv == null) inv = AIBody.InventoryCounts(server, player);") && mat.Contains("inv.TryGetValue(r.objectID, out int have);") && !System.Text.RegularExpressions.Regex.IsMatch(mat, @"inv\[|inv\.(Add|Remove|Clear)"),
             "RP2. the report reads the view (with tiles) and the bag once for KnownItems and the can_do rows; KnownItems / Materials read them when not given; Materials only reads the bag counts (no write to the shared one)");
     }

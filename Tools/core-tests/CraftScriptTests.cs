@@ -624,6 +624,121 @@ public static class CookWorkScene
         f = F(GoalKind.Give, 0); f.InBag = false;
         Program.Check(new CraftScriptState(1).Decide(rows, f, P).Blocked, "give: the item not in the bag and not handed over → blocked (2-5 4)");
         Program.Check(K(rows, new CraftScriptState(1).Decide(rows, F(GoalKind.Drop, 0), P)) == "drop:CopperHelm", "drop: the drop row");
+        GiveTrack();
+    }
+
+    static void GiveTrack()
+    {
+        CraftFacts TrackFacts(float now, bool visible = false, bool trackable = true, float rx = 25f, float ry = 0f,
+            string running = "", string stepKey = "give-1", bool oneHit = false, string goneWhy = "")
+        {
+            var f = F(GoalKind.Give, now, running: running, stepKey: stepKey);
+            f.X = 0f; f.Y = 0f;
+            f.RecipientVisible = visible;
+            f.RecipientTrackable = trackable;
+            f.HasRecipientPos = true;
+            f.RecipientX = rx; f.RecipientY = ry;
+            f.RecipientOneHitEnemy = oneHit;
+            f.RecipientGoneWhy = goneWhy;
+            return f;
+        }
+
+        // 1) "follow:<id>" key match & C7-수령자추적 selection when !RecipientVisible && RecipientTrackable
+        var appRow = R(CraftRole.GiveApproach, "follow:42", "follow");
+        var giveRow = R(CraftRole.Give, "inventory:give:42", "inventory");
+        var stPick = new CraftScriptState(11);
+        var pApp = stPick.Decide(new List<CraftRow> { appRow, giveRow }, TrackFacts(0f), P);
+        string csSrc = Src("AIBrain.CraftScript.cs");
+        bool pickAndKeyOk = pApp.Index == 0 && pApp.Rule == "C7-수령자추적"
+            && stPick.CommitRunKey == "follow:42" && stPick.CommitTier == CraftRole.GiveApproach
+            && csSrc.Contains("if (k == \"follow\" && (_csLoaded.Contains(c.key ?? \"\") || c.progress)) return CraftRole.GiveApproach;");
+
+        // 2) FollowSafetyRules.CheckTargetDanger (Unwinnable / Boss fled spots & OneHitEnemy) blocks before pick AND while running GiveApproach
+        var memUnw = new AIWayMemory();
+        memUnw.NoteFlight(24f, 0f, CombatFleeCause.Unwinnable, 0f, FightSpotParams.Default);
+        var stUnw = new CraftScriptState(12) { Way = memUnw };
+        var pUnwPre = stUnw.Decide(new List<CraftRow> { appRow }, TrackFacts(5f, rx: 25f, ry: 0f), P);
+
+        var memBoss = new AIWayMemory();
+        memBoss.NoteFlight(24f, 0f, CombatFleeCause.Boss, 0f, FightSpotParams.Default);
+        var stBoss = new CraftScriptState(13) { Way = memBoss };
+        var pBossPre = stBoss.Decide(new List<CraftRow> { appRow }, TrackFacts(5f, rx: 25f, ry: 0f), P);
+
+        var oneHitRow = new CraftRow { Kind = "follow", Key = "follow:42", ExKey = "follow:42", Role = CraftRole.GiveApproach, OneHitEnemy = true };
+        var pOneHitPre = new CraftScriptState(14).Decide(new List<CraftRow> { oneHitRow }, TrackFacts(5f), P);
+
+        // Pre-guard while running GiveApproach (beats C-하던일계속)
+        var memRun = new AIWayMemory();
+        var stRunDanger = new CraftScriptState(15) { Way = memRun };
+        var pRunStart = stRunDanger.Decide(new List<CraftRow> { appRow }, TrackFacts(0f, rx: 25f, ry: 0f), P);
+        memRun.NoteFlight(24f, 0f, CombatFleeCause.Unwinnable, 2f, FightSpotParams.Default);
+        var pRunBlocked = stRunDanger.Decide(new List<CraftRow> { Cont("follow:42"), appRow }, TrackFacts(3f, rx: 25f, ry: 0f, running: "follow:42"), P);
+        bool dangerBlocksOk = pUnwPre.Blocked && pUnwPre.BlockedKind == StepWhy.NoRecipient && pUnwPre.BlockedWhy.Contains("치명 위협")
+            && pBossPre.Blocked && pBossPre.BlockedKind == StepWhy.NoRecipient
+            && pOneHitPre.Blocked && pOneHitPre.BlockedKind == StepWhy.NoRecipient
+            && pRunStart.Rule == "C7-수령자추적"
+            && pRunBlocked.Blocked && pRunBlocked.BlockedKind == StepWhy.NoRecipient && pRunBlocked.BlockedWhy.Contains("치명 위협");
+
+        // 3) 45s cumulative GiveTrackElapsed across multiple runs, preserved across combat Away(), reset only on StepKey change
+        var stBudget = new CraftScriptState(16);
+        stBudget.Decide(new List<CraftRow> { appRow }, TrackFacts(0f, stepKey: "g-budget"), P);
+        var pCont10 = stBudget.Decide(new List<CraftRow> { Cont("follow:42") }, TrackFacts(10f, running: "follow:42", stepKey: "g-budget"), P);
+        stBudget.NoteEnd("follow:42", 0, "", false, 20f, P); // 20s accumulated
+        stBudget.Away(); // combat interruption must NOT reset GiveTrackElapsed
+        var pAfterAway = stBudget.Decide(new List<CraftRow> { appRow }, TrackFacts(40f, stepKey: "g-budget"), P);
+        bool preservedAcrossAway = Math.Abs(stBudget.GiveTrackElapsed - 20f) < 1e-3f && pAfterAway.Rule == "C7-수령자추적";
+        var pCont55 = stBudget.Decide(new List<CraftRow> { Cont("follow:42") }, TrackFacts(55f, running: "follow:42", stepKey: "g-budget"), P); // 20 + 15 = 35s
+        float elapsedAt55 = stBudget.GiveTrackElapsed;
+        var pOver65 = stBudget.Decide(new List<CraftRow> { Cont("follow:42") }, TrackFacts(65f, running: "follow:42", stepKey: "g-budget"), P); // 35 + 10 = 45s -> Block!
+        var pNewStep = stBudget.Decide(new List<CraftRow> { appRow }, TrackFacts(66f, stepKey: "g-budget-2"), P);
+        bool budgetOk = pCont10.Rule == "C-하던일계속" && preservedAcrossAway
+            && pCont55.Rule == "C-하던일계속" && Math.Abs(elapsedAt55 - 35f) < 1e-3f
+            && pOver65.Blocked && pOver65.BlockedKind == StepWhy.NoRecipient && pOver65.BlockedWhy.Contains("45초")
+            && pNewStep.Rule == "C7-수령자추적" && Math.Abs(stBudget.GiveTrackElapsed) < 1e-3f;
+
+        // 4) Pre-send sight-loss FailRest exemption bounded by GiveSightLostRetries and 45s budget
+        var stSight = new CraftScriptState(17);
+        var pGive1 = stSight.Decide(new List<CraftRow> { giveRow, appRow }, TrackFacts(0f, visible: true, trackable: false, stepKey: "g-sight"), P);
+        stSight.NoteEnd(giveRow.Key, 1, "수령자 시야 이탈", false, 2f, P, preSendSightLost: true);
+        bool exemptFirst = !stSight.Excluded(giveRow.Key, 3f) && stSight.GiveSightLost == 1;
+        var pResumeApp = stSight.Decide(new List<CraftRow> { giveRow, appRow }, TrackFacts(3f, visible: false, trackable: true, stepKey: "g-sight"), P);
+        stSight.NoteEnd("follow:42", 0, "", false, 6f, P);
+        var pGiveAgain = stSight.Decide(new List<CraftRow> { giveRow, appRow }, TrackFacts(7f, visible: true, trackable: false, stepKey: "g-sight"), P);
+        // Exhaust remaining GiveSightLostRetries (1..5), then 6th failure applies FailRest defer
+        for (int i = 1; i < P.GiveSightLostRetries; i++)
+        {
+            stSight.NoteEnd(giveRow.Key, 1, "수령자 시야 이탈", false, 8f + i, P, preSendSightLost: true);
+            stSight.Decide(new List<CraftRow> { giveRow }, TrackFacts(8.5f + i, visible: true, trackable: false, stepKey: "g-sight"), P);
+        }
+        stSight.NoteEnd(giveRow.Key, 1, "수령자 시야 이탈", false, 20f, P, preSendSightLost: true);
+        bool cappedByRetries = stSight.Excluded(giveRow.Key, 21f);
+
+        // Also denied exemption when 45s budget is already exhausted
+        var stSightOver = new CraftScriptState(18);
+        stSightOver.Decide(new List<CraftRow> { giveRow }, TrackFacts(0f, visible: true, trackable: false, stepKey: "g-sight2"), P);
+        stSightOver.GiveTrackElapsed = AIGiveFacts.GiveTrackMaxSeconds;
+        stSightOver.NoteEnd(giveRow.Key, 1, "수령자 시야 이탈", false, 2f, P, preSendSightLost: true);
+        bool cappedByBudget = stSightOver.Excluded(giveRow.Key, 3f);
+        bool sightExemptOk = pGive1.Rule == "C7-건네기" && exemptFirst && pResumeApp.Rule == "C7-수령자추적"
+            && pGiveAgain.Rule == "C7-건네기" && cappedByRetries && cappedByBudget;
+
+        // 5) NoPath exclusion -> Block(NoRecipient, MoveBlocked=true); dead / >60 tiles / absent -> Block(RecipientGoneWhy, NoRecipient)
+        var stNoPath = new CraftScriptState(19);
+        stNoPath.Decide(new List<CraftRow> { appRow }, TrackFacts(0f, stepKey: "g-nopath"), P);
+        stNoPath.NoteEnd("follow:42", 1, "길 없음", false, 4f, P, walkFailure: true);
+        var pNoPath = stNoPath.Decide(new List<CraftRow> { appRow }, TrackFacts(5f, stepKey: "g-nopath"), P);
+        bool noPathOk = pNoPath.Blocked && pNoPath.BlockedKind == StepWhy.NoRecipient && pNoPath.MoveBlocked;
+
+        const string farWhy = "받는 사람 Claude이(가) 60칸 밖에 있어 추적 불가";
+        var pGonePre = new CraftScriptState(20).Decide(new List<CraftRow> { appRow }, TrackFacts(0f, visible: false, trackable: false, goneWhy: farWhy), P);
+        var stGoneRun = new CraftScriptState(21);
+        stGoneRun.Decide(new List<CraftRow> { appRow }, TrackFacts(0f, visible: false, trackable: true), P);
+        var pGoneRun = stGoneRun.Decide(new List<CraftRow> { Cont("follow:42") }, TrackFacts(3f, visible: false, trackable: false, running: "follow:42", goneWhy: "받는 사람 Claude이(가) 쓰러져 있음"), P);
+        bool goneOk = pGonePre.Blocked && pGonePre.BlockedKind == StepWhy.NoRecipient && pGonePre.BlockedWhy == farWhy
+            && pGoneRun.Blocked && pGoneRun.BlockedKind == StepWhy.NoRecipient && pGoneRun.BlockedWhy == "받는 사람 Claude이(가) 쓰러져 있음";
+
+        Program.Check(pickAndKeyOk && dangerBlocksOk && budgetOk && sightExemptOk && noPathOk && goneOk,
+            $"CS-GiveTrack: keyPick={pickAndKeyOk} danger={dangerBlocksOk} budget45={budgetOk} sightExempt={sightExemptOk} noPath={noPathOk} gone={goneOk}");
     }
 
     static void Equip()

@@ -70,17 +70,25 @@ namespace TakeScene
             foreach (var kv in m.items) if (kv.Value > 0) c.Items[kv.Key.ToString()] = kv.Value;
             return c;
         }
-        public static StockPart TakeIn(World w, Entity p, string where, ObjectID item) => AIStockScope.Part(AIStockScope.KnowKey, AIStockScope.KnowLabel, AIBase.Known.ConvertAll(Of), true);
+        public static HashSet<int2> VisibleChestTiles(World w, Entity p) => new HashSet<int2>(AIInventory.VisibleChests.Keys);
+        public static StockPart TakeIn(World w, Entity p, string where, ObjectID item, HashSet<int2> visibleTiles = null, long nowUnix = 0)
+            => AIStockScope.Part(AIStockScope.KnowKey, AIStockScope.KnowLabel, AIBase.Known.FindAll(m => !AIInventory.InactiveTiles.Contains(m.tile)).ConvertAll(Of), true);
         public static AIBase.ChestMem MemAt(int x, int y) => AIBase.Known.Find(m => m.tile.x == x && m.tile.y == y);
     }
+    public static class AITunnel { internal sealed class MaterialPlans { } }
     public static class AIInventory
     {
         public static int2 Named; public static bool HasNamed;
+        public static readonly HashSet<int2> InactiveTiles = new HashSet<int2>();
+        internal static HashSet<int2> VisibleChestTiles(World w, Entity p) => new HashSet<int2>(VisibleChests.Keys);
+        internal static bool IsActiveTakeChest(World w, Entity p, AIBase.ChestMem m, HashSet<int2> visibleTiles = null, long nowUnix = 0) => m != null && !InactiveTiles.Contains(m.tile);
         internal static string GoalChestWhere(string mode, out int2 tile) { tile = Named; return HasNamed ? $"chest:{Named.x},{Named.y}" : null; }
         internal static string TakeUnusedWhy(World w, Entity p, AIGoal g, AIBase.ChestMem m, int has) => null;
         public static int Routes;   // how often a way was planned
         public static readonly HashSet<int2> RouteNone = new HashSet<int2>();
-        internal static string ErrandRoute(World w, Entity p, AIBase.ChestMem m, out int steps) { Routes++; steps = RouteNone.Contains(m.tile) ? -1 : 5; return steps < 0 ? "길 없음" : ""; }
+        internal static string ErrandRoute(World w, Entity p, AIBase.ChestMem m, out int steps) => ErrandRoute(w, p, m, out steps, out _);
+        internal static string ErrandRoute(World w, Entity p, AIBase.ChestMem m, out int steps, out string noWayWhy, bool recordFound = true, AITunnel.MaterialPlans materialPlans = null)
+        { Routes++; steps = RouteNone.Contains(m.tile) ? -1 : 5; noWayWhy = steps < 0 ? "길 없음" : ""; return noWayWhy; }
         public static readonly Dictionary<int2, (Entity e, Dictionary<ObjectID, int> items)> VisibleChests = new Dictionary<int2, (Entity, Dictionary<ObjectID, int>)>();
         internal static Entity MenuVisibleChest(World w, Entity p, AIBase.ChestMem m) => m != null && VisibleChests.TryGetValue(m.tile, out var v) ? v.e : Entity.Null;
         internal static int ChestCount(World w, Entity chest, ObjectID item, int variation)
@@ -145,7 +153,7 @@ namespace TakeScene
         static void Reset()
         {
             AIBase.Known.Clear(); AIChestWay.NoWay.Clear(); AIChestWay.CheckNone.Clear(); AIChestWay.LastWhy = ""; AIShare.Allowed.Clear(); AIBasePlanPlace.Main.Clear();
-            AIInventory.HasNamed = false; AIInventory.Routes = 0; AIInventory.RouteNone.Clear(); AIInventory.VisibleChests.Clear(); AIWayLayer.Memory.Rank.Clear(); AIWayLayer.Memory.Facts.Clear(); AIApproach.Stands = true; AIApproach.FailWhy = "벽으로 막힘"; AIBaseTidyRun.Sight = null;
+            AIInventory.HasNamed = false; AIInventory.InactiveTiles.Clear(); AIInventory.Routes = 0; AIInventory.RouteNone.Clear(); AIInventory.VisibleChests.Clear(); AIWayLayer.Memory.Rank.Clear(); AIWayLayer.Memory.Facts.Clear(); AIApproach.Stands = true; AIApproach.FailWhy = "벽으로 막힘"; AIBaseTidyRun.Sight = null;
             AIBody.At = new float3(0, 0, 0); AITestSwitches.ChestSortActive = true;
         }
         static string Note(ObjectID item)
@@ -181,6 +189,31 @@ namespace TakeScene
             Reset();
             Chest(1, 1); AIInventory.HasNamed = true; AIInventory.Named = new int2(7, 7);
             C(!Note(ObjectID.Wood).Contains("있다고 본 곳 없음"), "TK1-5 a take naming a chest: no where-less seen list");
+            // default take blocked in active scope with far remembered chests holding the item -> nearest 4 hints with where guidance
+            Reset();
+            Chest(1, 1);
+            for (int i = 0; i < 5; i++)
+            {
+                var fc = Chest(50 + i * 10, 0, ObjectID.Wood, 3 + i);
+                AIInventory.InactiveTiles.Add(fc.tile);
+            }
+            string nFar = Note(ObjectID.Wood);
+            C(nFar.Contains("기지·시야 내 상자 가운데 Wood 없음") && nFar.Contains("chest:50,0(3개, ") && nFar.Contains("chest:80,0(6개, ") && !nFar.Contains("chest:90,0") && nFar.Contains("외 1곳") && nFar.Contains("where:\"chest:x,y\""),
+                "TK1-6 default take with inactive far remembered chests appends nearest 4 far hints: " + nFar);
+            // active noWay chest holds Wood + inactive far chest holds Wood -> non-contradictory far hint
+            Reset();
+            Chest(4, 4, ObjectID.Wood, 4); AIChestWay.NoWay.Add(new int2(4, 4));
+            var farNoWay = Chest(50, 0, ObjectID.Wood, 6); AIInventory.InactiveTiles.Add(farNoWay.tile);
+            string nFarNoWay = Note(ObjectID.Wood);
+            C(!nFarNoWay.Contains("기지·시야 내 상자 가운데 Wood 없음") && nFarNoWay.Contains("지금 꺼낼 수 있는 기지·시야 내 상자 없음") && nFarNoWay.Contains("chest:50,0(6개, ") && nFarNoWay.Contains("가는 길 없는 상자 (4,4)에 Wood 4"),
+                "TK1-7a active noWay chest + far chest uses non-contradictory far hint: " + nFarNoWay);
+            // active held-by-others chest holds Wood + inactive far chest holds Wood -> non-contradictory far hint
+            Reset();
+            var activeHeld = Chest(3, 3, ObjectID.Wood, 4); AIShare.Allowed[activeHeld.tile] = 0;
+            var farHeld = Chest(55, 0, ObjectID.Wood, 5); AIInventory.InactiveTiles.Add(farHeld.tile);
+            string nFarHeld = Note(ObjectID.Wood);
+            C(!nFarHeld.Contains("기지·시야 내 상자 가운데 Wood 없음") && nFarHeld.Contains("지금 꺼낼 수 있는 기지·시야 내 상자 없음") && nFarHeld.Contains("chest:55,0(5개, "),
+                "TK1-7b active held chest + far chest uses non-contradictory far hint: " + nFarHeld);
 
             // TK2 a stored chest item (WoodenChest) in the main base: chest A found with no way lately
             Reset();
@@ -298,8 +331,18 @@ namespace TakeScene
                 "TK4-4 unconfirmed named chest opens on take; confirmed or unnamed does not");
             string cs = global::NoProgressTests.Src("AIBrain.CraftScript.cs"), menu = global::NoProgressTests.Src("AIInventoryMenu.cs");
             C(cs.Contains("TakeOthersWords(server, player, t, nowUnix, \"where 없이 시키면 고를 상자\", item)") && cs.Contains("TakeOthersWords(server, player, t, nowUnix, \"아직 안 가 본 상자\", item)")
+                  && cs.Contains("string farHint = BuildFarTakeHint(server, player, Goal.item, AIBase.ErrandFailKind != ErrandFailKind.MissingItem);")
                   && menu.Contains("bool unopened = vis == Entity.Null && memory.openedUnix == 0;") && menu.Contains("int unseen = seen <= 0 ? AIBaseStockTake.UnseenNamedTakeCount(allowUnopened, confirmed, g.count, AIInventory.MovedForGoal(g)) : -1;"),
-                "TK4-5 wiring: the tried take's words (named and where-less) are these; the where-less pick tries chests seen holding it then unopened chests, and a named unconfirmed chest is gone to");
+                "TK4-5 wiring: tried take words preserve BuildFarTakeHint on ErrandFailed and keep unopened/named rules");
+            // named take recommending "where 없이 시키면 고를 상자" filters out inactive far outside chests
+            Reset(); AIGoals.Goal = new AIGoal { item = ObjectID.Wood, count = 5, where = "chest:2,-12" };
+            Chest(2, -12);
+            Chest(8, -4, ObjectID.Wood, 3);
+            var inactiveOther = Chest(300, 300, ObjectID.Wood, 9);
+            AIInventory.InactiveTiles.Add(inactiveOther.tile);
+            string activeOnly = TakeNoteCut.Others(new int2(2, -12), Now, "where 없이 시키면 고를 상자");
+            C(activeOnly.Contains("(8,-4)(Wood 3 있다고 봄") && !activeOnly.Contains("(300,300)"),
+                "TK4-6 named take recommendation excludes inactive far outside chest: " + activeOnly);
         }
     }
 }

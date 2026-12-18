@@ -192,6 +192,7 @@ public static class ReportEventsTests
         Ev14_Stage9bGrounds();
         Ev15_Stage9bStorageValues();
         Ev16_Stage9bB1FailRefs();
+        Ev17_BasePlanPref();
         WiringGuard();
     }
 
@@ -2304,5 +2305,17 @@ public static class ReportEventsTests
         bool boundsExact = shownRefs2.Contains(9007199254740991L) && !shownRefs2.Contains(9007199254740992L) && !shownRefs2.Contains(0L) && !shownRefs2.Contains(-1L);
         Check(areaEventOmitsBasis && boundsExact,
             "9b-B1 events 2. AreaEnd EventLine with coordinates only omits Basis; 4-zone shown_fail_refs enforces [1, 2^53-1]");
+    }
+
+    static void Ev17_BasePlanPref()
+    {
+        var evWithOrder = EventRecord.PolicyBasePlanPref(12, "추가 p1(북쪽 밭 넓게) · 기지 설계 다시 요청함", 7, 1000, 3);
+        var evNoOrder = EventRecord.PolicyBasePlanPref(0, "전체 비움(2건)", 8, 1005, 3);
+        string line1 = AIReportEvents.RenderEvent(evWithOrder, 0, 0);
+        string line2 = AIReportEvents.RenderEvent(evNoOrder, 0, 0);
+        Check(evWithOrder.Kind == EventKind.PolicyChanged && evWithOrder.SubKind == (int)PolicyEventKind.BasePlanPref
+            && line1 == "기지·밭 설계 선호 반영(호스트 지시 #12): 추가 p1(북쪽 밭 넓게) · 기지 설계 다시 요청함"
+            && line2 == "기지·밭 설계 선호 반영: 전체 비움(2건)",
+            $"EV-17 RenderPolicyChanged renders BasePlanPref with and without orderId ({line1} | {line2})");
     }
 }

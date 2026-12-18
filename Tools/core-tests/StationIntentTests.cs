@@ -411,7 +411,7 @@ public static class StationIntentTests
             && pl.Contains("public readonly StationIntentState SI = new StationIntentState();"),
             "SI wiring: the tick, the reset, the one State field");
         Check(Src("AIShare.cs").Contains("AIPlanner.StationBoard.Remove(member);") && Src("AIPlayerSpikeMod.cs").Contains("AIPlanner.StationBoard.Clear();")
-            && Src("AIPlaces.cs").Contains("shown, nowOfKind, AIPlanner.StationIntentCredit(g.source, kind, t.Center.x, t.Center.y));") && Src("AIShare.WorldBoard.cs").Contains("AIPlanner.StationBuildsFor, AIChestStock.Parts(), baseFurnaces);")
+            && Src("AIPlaces.cs").Contains("shown, nowOfKind, AIPlanner.StationIntentCredit(g.source, kind, t.Center.x, t.Center.y));") && Src("AIShare.WorldBoard.cs").Contains("AIPlanner.StationBuildsFor, AIChestStock.Parts(), baseFurnaces, coop);")
             && !Src("AIShare.WorldBoard.cs").Contains("r.Next"),
             "SI wiring: Withdraw, the world's clear, the place check's credit, builds into the team field, no next");
         Check(si.Contains("allWhy = null; S.SI.Pending = null;") && si.Contains("var si = S.SI; var p = si.Pending; si.Pending = null;") && si.Contains("else if (!PendingFree)") && si.Contains("else if (S._down != null)")
@@ -422,7 +422,7 @@ public static class StationIntentTests
         Check(note > 0 && places.IndexOf("AIPlanner.StationIntentPlaced(item, at);", note, StringComparison.Ordinal) > note && places.IndexOf("AIPlanner.StationIntentPlaced(item, at);", note, StringComparison.Ordinal) < places.IndexOf("\n    }\n", note, StringComparison.Ordinal)
             && si.Contains("|{S.SI.Placed.Count}\";") && si.Contains("var p = StationIntentRules.OnPlaced(StationBoard.Row(me), source, index, kind, at.x, at.y, SiNowMs, AIShare.StationsOfKind(kind));"),
             "SI wiring: the place record is taken in NotePlaced, and the place count in the row's signature puts the row again on the next tick");
-        Check(pl.Contains("private static bool PendingFree => _pendingTrigger == null || _pendingTrigger == SmeltOverlap.Trigger || _pendingTrigger == StationIntentParams.Trigger;")
+        Check(pl.Contains("private static bool PendingFree => _pendingTrigger == null || _pendingTrigger == SmeltOverlap.Trigger || _pendingTrigger == StationIntentParams.Trigger || _pendingTrigger == CoopTrigger;")
             && si.Contains("si.CallQueued = true;") && si.Contains("bool sent = HasWaitingRequest && S.Delivery.Trigger == StationIntentParams.Trigger;") && si.Contains("if (sent) StationIntentRules.NoteCall(si.Calls, ms / 1000.0);"),
             "SI wiring: a waiting station_taken leaves the inbox free; a call is counted when it is sent, not when another trigger took its place");
         Check(!si.Contains("EntityManager") && !si.Contains("AIBody."), "SI wiring: no direct ECS read in the partial (the position from AIShare, the bag through BagCount)");

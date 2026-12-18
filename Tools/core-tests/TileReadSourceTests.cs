@@ -39,7 +39,7 @@ public static class TileReadSourceTests
         string bench = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "core-tests", "monocheck", "TileReadBench.cs")).Replace("\r\n", "\n");
 
         // ---- PlanBatch.ReadFact (in-view live read vs out-of-view memory-only path)
-        string fact = Body(tunBatch, "private TileFact ReadFact(int2 t, HashSet<int2> blocked, TileFact? validated = null)", "\n        }\n");
+        string fact = Body(tunBatch, "private TileFact ReadFact(int2 t, HashSet<int2> blocked, HashSet<int2> occupied, TileFact? validated = null)", "\n        }\n");
         string seenPart = Body(fact, "if (f.Seen)\n            {", "\n            }\n");
         int seenEnd = fact.IndexOf("\n            }\n", StringComparison.Ordinal);
         string oovPart = seenEnd >= 0 ? fact.Substring(seenEnd) : "";
@@ -92,7 +92,7 @@ public static class TileReadSourceTests
             && InOrder(share, "AITravel.ObserveView(server, player, true);", "AIFillCrossGame.NearWalls(dx, dy)")
             && !tsk.Contains("KindAt(") && tsk.Contains("_kindFails.AnyOff && _kindFails.Off(k)") && tunJob.Contains("banFill(t, f.Fill)")
             && tsk.Contains("AIVision.CanSee(pos, p.path[i]) ? tr.HasWall(p.path[i], out _, out _, out _) : AITravel.MapWhy(p.path[i]) == AIMapWhy.Wall")
-            && exp.Contains("bool isWall = AIVision.CanSee(o.pos, f.t)") && exp.Contains("AITravel.MapWhy(f.t) == AIMapWhy.Wall")
+            && exp.Contains("if (AIVision.CanSee(o.pos, f.t))") && exp.Contains("mapWhy == AIMapWhy.Wall")
             && stepOf.Contains("if (AIVision.CanSee(o.pos, t))") && stepOf.Contains("AITravel.TryGetObservedTile(t, out var obs)")
             && trapCell.Contains("bool seen = AIVision.CanSee(pos, (float2)t, halfView);") && trapCell.IndexOf("bool seen =", StringComparison.Ordinal) < trapCell.IndexOf("tr.Read(", StringComparison.Ordinal)
             && trapCell.Contains("AITravel.TryGetObservedTile(t, out var obs)")

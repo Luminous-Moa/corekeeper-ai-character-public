@@ -55,7 +55,7 @@ public static class BaseStockPrincipleTests
             string move = Body(inv, "private static bool BaseTableTakeMove(");
             // 기지 선택 base 범위 (2026-11-26, 사용자 결정 "기지라고만 하면 코어쪽 우선", 재검수 중요 A): a store's base is now every main-base
             // chest (store true: AIBase.InMainBase), a take's as before (the chest in reach, or a table chest with basestock.on)
-            Program.Check(inv.Contains("internal static bool ChestWhere(World world, Entity player, string where, AIBase.ChestMem chest, ObjectID takeItem = ObjectID.None, bool store = false)")
+            Program.Check(inv.Contains("internal static bool ChestWhere(World world, Entity player, string where, AIBase.ChestMem chest, ObjectID takeItem = ObjectID.None, bool store = false, HashSet<int2> visibleTiles = null, long nowUnix = 0)")
                 && cw.Contains("if (IsBaseWhere(where)) return BaseTableTake(chest, takeItem) && BaseAreaHolds(where, chest.tile) || BaseWhereChest(world, player, store, where, chest.tile);")   // 보관base-통합 검수 사소 3: the one chest rule with the area
                 && inv.Contains("internal static bool BaseAreaHolds(string where, int2 tile) => !IsBaseWhere(where) || where == \"base\" || AIChestAreas.Holds(where.Substring(5), tile);")
                 && inv.Contains("internal static bool BaseWhereChest(World world, Entity player, bool store, int2 tile) => store ? AIBase.InMainBase(tile) : BaseChestContext(world, player, tile);")
@@ -140,20 +140,17 @@ public static class BaseStockPrincipleTests
                 "BSTP-entry. a take / store naming no chest: the ① rules' errand is the first supply's row (basestock.on); a named chest's own errand first; off as before");
         }
 
-        // BSTP-facility (s015-check 2026-11-15: the repair station is no crafting station — no recipe list — so the board left it out and
-        // team.base carried it for no one): the board takes a crafting station or a maintenance facility (repair station, upgrade forge);
-        // IsCraftStation itself, and the places / place-check callers of it, are as before
+        // BSTP-facility: shared base facilities (craft stations, maintenance facilities, power sources) use AIPlaceGoal.TryIsSharedBaseFacility / IsSharedBaseFacility on the board, gather, and place-check; IsCraftStation itself stays recipe-only.
         {
-            string share = Src("AIShare.WorldBoard.cs"), places = Src("AIPlaces.cs"), worldFacts = Src("AIReportWorld.Facts.cs");
+            string share = Src("AIShare.WorldBoard.cs"), places = Src("AIPlaces.cs"), worldFacts = Src("AIReportWorld.Facts.cs"), gather = Src("AIReportGather.cs");
             string craft = Body(places, "internal static bool IsCraftStation(World server, ObjectID id)");
             Program.Check(AIMaintenanceRules.IsFacility("SalvageAndRepairStation") && AIMaintenanceRules.IsFacility("UpgradeForge")
                 && !AIMaintenanceRules.IsFacility("Furnace") && !AIMaintenanceRules.IsFacility("WoodenWorkBench") && !AIMaintenanceRules.IsFacility("FishingNet") && !AIMaintenanceRules.IsFacility("")
-                && share.Contains("_boardKind[s.id] = board = AIPlaceGoal.IsCraftStation(server, s.id) || AIMaintenanceRules.IsFacility(s.id.ToString());")
-                && share.Contains("if (pot || !board) continue;") && !share.Contains("_craftKind")
+                && share.Contains("AIPlaceGoal.TryIsSharedBaseFacility(server, s.id, out bool board)") && !share.Contains("_boardKind") && !share.Contains("_craftKind")
                 && craft.Contains("foreach (var r in AICraft.PrefabRecipes(server, id)) if (!AICook.IsCookedFood(server, r, 0)) return true;") && !craft.Contains("IsFacility")
-                && worldFacts.Contains("if (!AIPlaceGoal.IsCraftStation(server, st.id) && !AIMaintenanceRules.IsFacility(st.id.ToString())) continue;")
-                && places.Contains("AIShareBoard.PlaceCheck(kind, s.ShareCount0, IsCraftStation(server, g.item), host,"),
-                "BSTP-facility. the shared board (team.base) and the places list carry the maintenance facilities too, whoever placed them; the crafting-station test and the place-check caller unchanged");
+                && gather.Contains("AIPlaceGoal.IsSharedBaseFacility(server, st.id) || AICraft.IsActiveBossStatueAt(server, st.id, st.tile)") && worldFacts.Contains("if (f.SharedStations != null)") && !worldFacts.Contains("AIMaintenanceRules.IsFacility")
+                && places.Contains("AIShareBoard.PlaceCheck(kind, s.ShareCount0, IsSharedBaseFacility(server, g.item), host,"),
+                "BSTP-facility. shared base facilities unified via AIPlaceGoal.IsSharedBaseFacility / TryIsSharedBaseFacility across board, gather, and place-check while IsCraftStation remains recipe-only");
         }
     }
 }

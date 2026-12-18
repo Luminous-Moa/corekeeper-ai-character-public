@@ -171,7 +171,7 @@ public static partial class AIBrain
 }
 
 // No remembered chests, recipes, pinned deliveries or shared deposits in the script selection fixture.
-public static partial class AIBasePlan { public static int WaitTicks; }
+public static partial class AIBasePlan { public static int WaitTicks; public static bool On; }
 public static partial class AIBase
 {
     public static int2 BaseTile;
@@ -184,6 +184,7 @@ public static partial class AIBase
         public readonly Dictionary<ObjectID, int> items = new Dictionary<ObjectID, int>();
     }
     internal static List<ChestMem> KnownChests() => new List<ChestMem>();
+    internal static bool InWorldBase(int2 tile) => false;
     internal static List<(int slot, ObjectID id)> Storable(World server, Entity player, ObjectID item) => new List<(int, ObjectID)>();
 }
 public static class AIChestAreas
@@ -196,7 +197,7 @@ public static class AIChestWay
 }
 public static partial class AIChestStock
 {
-    internal static StockPart TakeIn(World server, Entity player, string where, ObjectID item) => null;
+    internal static StockPart TakeIn(World server, Entity player, string where, ObjectID item, HashSet<int2> visibleTiles = null, long nowUnix = 0) => null;
     internal static AIBase.ChestMem MemAt(int x, int y) => null;
 }
 public static partial class AIShare
@@ -237,6 +238,8 @@ public static partial class AIInventory
     internal static Entity MenuVisibleChest(World server, Entity player, AIBase.ChestMem chest) => Entity.Null;
     internal static string ErrandRoute(World server, Entity player, AIBase.ChestMem chest, out int steps) { steps = -1; return ""; }
     internal static string TakeUnusedWhy(World server, Entity player, AIGoal goal, AIBase.ChestMem chest, int count) => null;
+    internal static List<int2> ChestStands(World server, Entity player, AIBase.ChestMem chest, out bool wall) { wall = false; return new List<int2>(); }
+    internal static bool UseKind(ObjectInfo info) => info != null && (info.objectType == ObjectType.Eatable || info.objectType == ObjectType.CastingItem || info.objectType == ObjectType.Instrument);
 }
 public static partial class AIPlanner
 {

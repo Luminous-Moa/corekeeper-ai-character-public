@@ -143,6 +143,43 @@ public static class NoProgressFixTests
         Program.Check(sites == 15, $"C wiring: the walk-to-a-stand choices include the salvage station and base boundary via AIApproach.WalkCandidate (found {sites})");
         Program.Check(aibase.Contains("objects.Contains(t) && !AIEdge.IsWalkDoorTile(t)"), "C wiring: a tile an object stands on is not chosen as the base stand");
         Program.Check(brain.Contains("InstantDoneNote(s, now);") && loop.Contains("candidates = InstantDoneHold(server, player, candidates);") && tunnel.Contains("if (_steps == 0) { ArrivedAtStart = true;"), "C wiring: a walk ended in its Start is noted and held in the next builds");
+
+        // Multi-key instant-done hold: alternating keys stay held together for HoldSeconds without overwriting each other
+        var multi = new InstantDoneMemory();
+        multi.Note("dig:55,84", 55f, 85f, 100f);
+        multi.Note("dig:55,86", 55f, 85f, 100.5f);
+        Program.Check(multi.Held("dig:55,84", 55f, 85f, 101f) && multi.Held("dig:55,86", 55f, 85f, 101f)
+            && !multi.Held("dig:55,84", 56f, 85f, 101f) && !multi.Held("dig:55,86", 56f, 85f, 101f)
+            && !multi.Held("dig:55,84", 55f, 85f, 130.1f) && multi.Held("dig:55,86", 55f, 85f, 130.1f)
+            && !multi.Held("dig:55,86", 55f, 85f, 130.6f),
+            "C multi-key: alternating dig:55,84 and dig:55,86 both stay held for 30s, release on move or expiry");
+
+        // BigRoot digWall (DigOutSteps-scoped, MAF-8), TargetDone wall/root guard, and DigStale trapped-escape wiring (MAF-6)
+        var exploreTree = RoslynRules.Parse("AIBrain.Candidates.Explore.cs");
+        var tunnelTree = RoslynRules.Parse("AITunnelSkill.cs");
+        var actionsTree = RoslynRules.Parse("AIActions.cs");
+        var digOutSteps = RoslynRules.FindMethod(exploreTree, "DigOutSteps");
+        var targetDone = RoslynRules.FindMethod(tunnelTree, "TargetDone");
+        var digStale = RoslynRules.FindMethod(actionsTree, "DigStale");
+        Program.Check(digOutSteps != null
+            && RoslynRules.HasMemberAccess(digOutSteps, ".HasRoot") && RoslynRules.HasMemberAccess(digOutSteps, "AIMapWhy.Root")
+            && digOutSteps.ToFullString().Contains("bool digWall = isWall || isRoot;")
+            && RoslynRules.HasMemberAccess(targetDone, ".HasRoot") && RoslynRules.HasMemberAccess(targetDone, ".walls")
+            && RoslynRules.HasMemberAccess(digStale, ".HasRoot")
+            && RoslynRules.HasCall(digStale, "MoveTrappedEdgeKey")
+            && RoslynRules.HasCall(digStale, "DigStaleReason"),
+            "C root wiring (MAF-6/8): DigOutSteps marks big roots with digWall = isWall || isRoot, TargetDone guards walls and roots, DigStale accepts big roots and trapped escape");
+
+        // MAF-6 unit check: DigStaleReason rejects protected wall/root/placed wall normally, allows trapped escape
+        Program.Check(
+            AIBaseGuard.DigStaleReason(false, false, false, false, false, false, false) != null
+            && AIBaseGuard.DigStaleReason(false, true, false, false, true, false, false) != null
+            && AIBaseGuard.DigStaleReason(false, true, false, false, true, true, false) == null
+            && AIBaseGuard.DigStaleReason(true, false, false, true, false, false, false) != null
+            && AIBaseGuard.DigStaleReason(true, false, false, true, false, true, false) == null
+            && AIBaseGuard.DigStaleReason(true, false, true, false, false, false, false) != null
+            && AIBaseGuard.DigStaleReason(true, false, true, false, false, false, true) == null,
+            "C DigStale trapped escape (MAF-6): normal protected root/wall/placed wall rejected; trapped escape allowed");
     }
 
     static string Src(string name) => NoProgressTests.Src(name);

@@ -374,8 +374,9 @@ public static class ActLogTests
         int geF = exp.IndexOf("AIActLog.FlushRunning(s.server, s.player);", ge, StringComparison.Ordinal), geE = exp.IndexOf("r.GoalEnd(g, why", ge, StringComparison.Ordinal);
         Program.Check(gs > 0 && gsF > gs && gsF < gsR && ge > 0 && geF > ge && geF < geE, "ACT-P1. GoalStarting and GoalEnding write the running skill's held failures first (FlushRunning), before the run ends");
         Program.Check(exp.Contains("bool acts = AITestSwitches.ActLog && g.kind == GoalKind.Farm;") && exp.Contains("bool chestPoint = AIChestPointRules.IsVerb(g.kind);")
-            && exp.Contains("acts ? g.mode ?? \"\" : null, acts || chestPoint ? g.where ?? \"\" : null, whereSplits: chestPoint"),
-            "ACT-P2. a farm goal's mode / where go to GoalStart only while the record is on; a look / sort_chest goal's where always, and another where is another run");
+            && exp.Contains("bool splitWhere = chestPoint || g.kind == GoalKind.Follow;")
+            && exp.Contains("acts ? g.mode ?? \"\" : null, acts || splitWhere ? g.where ?? \"\" : null, whereSplits: splitWhere"),
+            "ACT-P2. a farm goal's mode / where go to GoalStart only while the record is on; a look / sort_chest / follow goal's where always, and another where is another run");
         string acts = R("AIFarm.Acts.cs");
         int chk = acts.IndexOf("internal static void RecordEmptyActNow(", StringComparison.Ordinal), ea = chk < 0 ? -1 : acts.IndexOf("EmptyActWrite(w, p, actKey);", chk, StringComparison.Ordinal);
         Program.Check(chk > 0 && ea > chk && ea - chk < 900 && !farm.Contains("EmptyActWrite("), "ACT-P3. the range failure is written where the farm script records the empty step (RecordEmptyActNow), not in the candidate build");

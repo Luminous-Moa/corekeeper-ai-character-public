@@ -393,9 +393,14 @@ has(text(allLines), '플레이어의 거리 기반 겨냥 대상에서 빠짐', 
       x.sources.facts = null; return x; };
     const gNew = kg.indexGraph(bare()), gOld = old.indexGraph(bare());
     const known = [null, { seenId: [3050, 1500, 4004, 3000], heldId: [10, 8003] }, { seenId: Object.values(g.nodes).filter((x) => x.id > 0).map((x) => x.id), heldId: [] }];
+    const coreBossStatues = ['o:4101', 'o:4102', 'o:4103'];
     let cnt = 0, diffAt = null;
     for (const kn of known) {
-      const vN = kn ? kg.openView(gNew, kn) : null, vO = kn ? old.openView(gOld, kn) : null;
+      const vBase = kn ? kg.openView(gNew, kn) : null;
+      // Early core boss statues stay closed in openView until activated; reopen seen ones here to compare all other outputs against f57cd9e3.
+      const seenStatues = kn ? coreBossStatues.filter((k) => kn.seenId.includes(+k.slice(2))) : [];
+      const vN = vBase && seenStatues.length ? kg.widenView(gNew, vBase, seenStatues) : vBase;
+      const vO = kn ? old.openView(gOld, kn) : null;
       for (const k of Object.keys(gNew.nodes).filter((x) => x.startsWith('o:'))) for (const op of ['uses', 'how', 'station']) {
         // (the one intended change that does not depend on the facts: a seen monster's hp/attack line is open to a
         //  character — user decision 2026-11-10; the old code gave it to the developer only)

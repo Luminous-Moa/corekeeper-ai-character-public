@@ -185,11 +185,11 @@ public static class BaseCraftTests
             && pls.Contains("s.BasePin = AIBase.StandingBase(AIBody.Pos(server, player)); s.BaseRef = r;") && pls.Contains("public static string Resolve(World server, Entity player, PlaceRef r, out PlaceTarget t) => Resolve(server, player, r, out t, false);")
             && Src("Core/AIReportWorld.cs").Contains("Text = $\"base 본 기지 {p.BaseText}"),
             "BC 2 wiring: a place goal's base is the base it stood in when set (pinned), a goto / home base is the main base; the places line says base = the main base and the outposts follow");
-        string apply = Between(pn, "private static void ApplyBase(", "private static BaseAtFact ResolveBaseAt(");
+        string apply = Between(pn, "private static bool ApplyBase(", "private static BaseAtFact ResolveBaseAt(");
         int notice = apply.IndexOf("bool noticeOpen = from != null && acts.TrueForAll("), gate = apply.IndexOf("var gate = AIWorldBaseRules.Gate(from, _baseOrdersApplied, noticeOpen);"), change = apply.IndexOf("AIBase.ChangeWorldBase("), mark = apply.IndexOf("if (tried) _baseOrdersApplied.Add(AIWorldBaseRules.OrderKey(from));");
         Program.Check(pn.Contains("HostOrder baseOrder = an?.Base != null ? AIWorldBaseRules.OrderFor(a.order, a.orders, S.Orders, S._reqOrderSeq, _baseOrdersApplied) : null;")
             && pn.IndexOf("HostOrder baseOrder") < pn.IndexOf("try { followed = OnOrder(") && pn.Contains("ApplyBase(server, player, an?.Base, baseOrder);")
-            && notice > 0 && gate > notice && change > gate && mark > change && Between(apply, "if (gate != null)", "foreach").Contains("return;") && apply.Contains("AIBase.StandRadius") && !apply.Contains("_baseLineRemoved"),
+            && notice > 0 && gate > notice && change > gate && mark > change && Between(apply, "if (gate != null)", "foreach").Contains("return false;") && apply.Contains("AIBase.StandRadius") && !apply.Contains("_baseLineRemoved"),
             "BC 2 wiring: the base actions' host instruction is read before the answer changes the instructions; the gate (host instruction about a base, once per instruction) before any change, the instruction marked after; an outpost goes only within 20 of at");
         // 검수 1 B3 (탐침 D): one host instruction about a base changes the bases once, whichever member answers; an instruction
         // not about a base (follow me) does not; the words are the bridge brief rule's own (select-brief.mjs 'b.base')

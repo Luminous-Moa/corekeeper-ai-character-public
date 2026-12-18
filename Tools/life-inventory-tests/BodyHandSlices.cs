@@ -314,29 +314,134 @@ internal static int WeaponSlotForAttack(World server, Entity player, out string 
         AIPlayerSpikeMod.Log($"SKILL 공격: {swap}");
         return hot;
     }
+private static bool TryMeleeObjectSlot(World server, Entity player, bool execute, out int slot, out string what, out string meleeSwap, int keep = -1)
+    {
+        slot = -1; what = ""; meleeSwap = "";
+        var em = server.EntityManager;
+        if (!em.HasBuffer<ContainedObjectsBuffer>(player)) return false;
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(player, !execute);
+        int end = MainEnd(em, player, buf.Length);
+        int hotEnd = math.min(10, end);
+        for (int i = 0; i < hotEnd; i++)
+        {
+            var id = buf[i].objectID;
+            if (id == ObjectID.None || AIShare.SortCarried(buf, id) || PlayerController.ItemIsBroken(buf[i].objectData)) continue;
+            ObjectInfo info = PugDatabase.GetObjectInfo(id, buf[i].variation);
+            if (info != null && info.objectType == ObjectType.MeleeWeapon)
+            {
+                slot = i; what = id.ToString();
+                return true;
+            }
+        }
+        int bag = -1;
+        for (int i = 10; i < end; i++)
+        {
+            var id = buf[i].objectID;
+            if (id == ObjectID.None || AIShare.SortCarried(buf, id) || PlayerController.ItemIsBroken(buf[i].objectData)) continue;
+            ObjectInfo info = PugDatabase.GetObjectInfo(id, buf[i].variation);
+            if (info != null && info.objectType == ObjectType.MeleeWeapon) { bag = i; break; }
+        }
+        if (bag < 0) return false;
+        int hot = HotbarRoom(em, player, buf, keep);
+        if (hot < 0) return false;
+        if (!execute)
+        {
+            slot = bag; what = buf[bag].objectID.ToString();
+            return true;
+        }
+        var a = buf[hot]; var b = buf[bag];
+        AIQuickStack.SwapSlots(em, player, buf, hot, bag);
+        AIMaintenance.NoteSwap(hot, a, bag, b);
+        what = b.objectID.ToString();
+        meleeSwap = $"swapped {b.objectID} from bag slot {bag} into hotbar slot {hot} (moved {(a.objectID == ObjectID.None ? "nothing" : a.objectID.ToString())} to slot {bag})";
+        AIPlayerSpikeMod.Log($"BODY: melee for object hit: {meleeSwap}");
+        slot = hot;
+        return true;
+    }
+private static bool TryAttackNonMelee(World server, Entity player, out string nonMelee, out ObjectID nonMeleeId)
+    {
+        nonMelee = ""; nonMeleeId = ObjectID.None;
+        if (AIInventory.TryChosenHand(server, player, false, out int chosen, out string cw, out _))
+        {
+            if (chosen < 0) return false;
+            var cid = SlotItem(server, player, chosen, out _);
+            if (!IsNonMeleeWeapon(cid)) return false;
+            nonMelee = cw; nonMeleeId = cid;
+            return true;
+        }
+        int s = ChooseSlot(server, player, false, out string sw);
+        var em = server.EntityManager;
+        if (!em.HasBuffer<ContainedObjectsBuffer>(player)) return false;
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+        int end = MainEnd(em, player, buf.Length);
+        bool hotWeapon = s >= 0 && s < buf.Length && buf[s].objectID != ObjectID.None;
+        bool hotBroken = hotWeapon && PlayerController.ItemIsBroken(buf[s].objectData);
+        if (hotWeapon && !hotBroken)
+        {
+            var id = buf[s].objectID;
+            if (!IsNonMeleeWeapon(id)) return false;
+            nonMelee = sw; nonMeleeId = id;
+            return true;
+        }
+        int bag = -1;
+        for (int i = 10; i < end; i++)
+        {
+            if (buf[i].objectID == ObjectID.None) continue;
+            ObjectInfo info = PugDatabase.GetObjectInfo(buf[i].objectID, buf[i].variation);
+            if (info == null || !AIHandCapabilities.IsWeapon(info.objectType.ToString())) continue;
+            if (AIShare.SortCarried(buf, buf[i].objectID)) continue;
+            bool br = PlayerController.ItemIsBroken(buf[i].objectData);
+            if (!br) { bag = i; break; }
+            if (bag < 0 && !hotWeapon) bag = i;
+        }
+        if (bag >= 0)
+        {
+            var id = buf[bag].objectID;
+            if (!IsNonMeleeWeapon(id)) return false;
+            nonMelee = id.ToString(); nonMeleeId = id;
+            return true;
+        }
+        if (hotWeapon)
+        {
+            var id = buf[s].objectID;
+            if (!IsNonMeleeWeapon(id)) return false;
+            nonMelee = sw; nonMeleeId = id;
+            return true;
+        }
+        return false;
+    }
 internal static int ObjectHitSlot(World server, Entity player, out string what, out string swap, out string beamFact, int keep = -1)
     {
         beamFact = "";
-        int s; string beam;
-        if (CanHold(server, player, false, out string would, out _, keep: keep) && Enum.TryParse(would, out ObjectID wouldId) && IsBeamWeapon(wouldId)) { beam = would; swap = ""; }
-        else
+        swap = "";
+        if (!TryAttackNonMelee(server, player, out string nonMelee, out ObjectID nonMeleeId))
+            return WeaponSlotForAttack(server, player, out what, out swap, keep);
+        if (TryMeleeObjectSlot(server, player, true, out int meleeSlot, out string meleeWhat, out string meleeSwap, keep))
         {
-            s = WeaponSlotForAttack(server, player, out what, out swap, keep);
-            if (s < 0 || !IsBeamWeapon(SlotItem(server, player, s, out _))) return s;
-            beam = what;
+            what = meleeWhat;
+            swap = meleeSwap;
+            beamFact = IsBeamWeapon(nonMeleeId) ? AIHandCapabilities.BeamObjectText(nonMelee, what) : AIHandCapabilities.NonMeleeObjectText(nonMelee, what);
+            return meleeSlot;
         }
-        s = HandSlot(server, player, true, out what, out string pickSwap, wall: false, keep: keep);
-        if (!string.IsNullOrEmpty(pickSwap)) swap = string.IsNullOrEmpty(swap) ? pickSwap : swap + "; " + pickSwap;
-        beamFact = AIHandCapabilities.BeamObjectText(beam, s >= 0 ? what : "");
+        int s = HandSlot(server, player, true, out what, out string pickSwap, wall: false, keep: keep);
+        swap = pickSwap;
+        beamFact = IsBeamWeapon(nonMeleeId) ? AIHandCapabilities.BeamObjectText(nonMelee, s >= 0 ? what : "") : AIHandCapabilities.NonMeleeObjectText(nonMelee, s >= 0 ? what : "");
         return s;
     }
 internal static bool CanHitObject(World server, Entity player, out string what, out string why)
     {
-        if (!CanHold(server, player, false, out what, out why)) return false;
-        if (!Enum.TryParse(what, out ObjectID weapon) || !IsBeamWeapon(weapon)) return true;
+        if (!TryAttackNonMelee(server, player, out _, out _))
+            return CanHold(server, player, false, out what, out why);
+        if (TryMeleeObjectSlot(server, player, false, out _, out what, out _)) { why = ""; return true; }
         return CanHold(server, player, true, out what, out why, wall: false);
     }
 internal static bool IsBeamWeapon(ObjectID id) { if (id == ObjectID.None) return false; var info = PugDatabase.GetObjectInfo(id, 0); return info != null && info.objectType == ObjectType.BeamWeapon; }
+internal static bool IsNonMeleeWeapon(ObjectID id)
+    {
+        if (id == ObjectID.None) return false;
+        var info = PugDatabase.GetObjectInfo(id, 0);
+        return info != null && AIHandCapabilities.IsDistanceWeapon(info.objectType.ToString());
+    }
 internal static ObjectID SlotItem(World server, Entity player, int slot, out bool broken)
     {
         broken = false;

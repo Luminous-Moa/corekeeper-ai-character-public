@@ -102,8 +102,8 @@ public static class PlanMaterialsTests
 
         // ---- the short mark (지킬 것 7) and the Apply order (지킬 것 1~6), C5 (지킬 것 9)
         string inv = Src("AIInventory.cs"), places = Src("AIPlaces.cs"), smelt = Src("AISmelt.cs"), pl = Src("AIPlanner.cs"), pm = Src("AIPlanner.Materials.cs"), cs = Src("AIBrain.CraftScript.cs");
-        Program.Check(inv.Contains("if (none) { if (!unseen && slot < 0) AIStepShort.Mark(); return \"지정 물품/출발 슬롯이 가방에 없음\"; }") && !inv.Contains("GoalKind.Equip) AIStepShort") && inv.Split(new[] { "AIStepShort.Mark()" }, StringSplitOptions.None).Length == 2,
-            "short mark: give / drop with the bag lacking it — a give only with its recipient in view, never a named slot; equip / hold never (sentences unchanged)");
+        Program.Check(inv.Contains("if (none) { if (recipientErr == null && slot < 0) AIStepShort.Mark(); return \"지정 물품/출발 슬롯이 가방에 없음\"; }") && !inv.Contains("GoalKind.Equip) AIStepShort") && inv.Split(new[] { "AIStepShort.Mark()" }, StringSplitOptions.None).Length == 2,
+            "short mark: give / drop with the bag lacking it — a give with a valid trackable recipient, never a named slot; equip / hold never (sentences unchanged)");
         int pShort = places.IndexOf("string shortWhy = null;"), pResolve = places.IndexOf("string err = Resolve(server, player, r, out var t, true);", pShort), pMark = places.IndexOf("if (shortWhy != null) { AIStepShort.Mark(); return shortWhy; }");
         int sShort = smelt.IndexOf("string shortWhy = AIStockJudge.Short(r.PerOutput, bag, chests)"), sBlock = smelt.IndexOf("string block = AISmeltRules.PutBlock(k.view, r, use);", sShort), sMark = smelt.IndexOf("if (shortWhy != null) { AIStepShort.Mark(); return AIStepRefusal.ItemWords(shortWhy, r.Input, k.id.ToString()); }");
         Program.Check(pShort > 0 && pResolve > pShort && pMark > pResolve && sShort > 0 && sBlock > sShort && sMark > sBlock && places.Split(new[] { "return shortWhy;" }, StringSplitOptions.None).Length == 2 && smelt.Split(new[] { "return AIStepRefusal.ItemWords(shortWhy, r.Input, k.id.ToString());" }, StringSplitOptions.None).Length == 2,

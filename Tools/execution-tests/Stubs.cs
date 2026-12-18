@@ -38,6 +38,14 @@ namespace Unity.Entities
 }
 
 public enum ObjectID { None, WallDirtBlock, CopperOre, CopperBar, TinOre, Wood, CopperBreastArmor, YellowFirefly, HeartBerry, HeartBerryPlant, WoodHoe, WaterCan, HeartBerrySeed, GlowTulipSeed, CarrockSeed, SeedA, SeedB, SeedC, Torch, CopperWorkbench, Furnace, CookingPot, ScrapPart, SalvageAndRepairStation, UpgradeForge, IronPick, CopperSword, HealingPotion, CopperMiningPick }
+public enum ObjectType { NonUsable, Eatable, CastingItem, Instrument }
+public sealed class ObjectInfo { public ObjectType objectType; }
+public static class PugDatabase
+{
+    public static readonly Dictionary<ObjectID, ObjectInfo> InfoMap = new Dictionary<ObjectID, ObjectInfo>();
+    public static ObjectInfo GetObjectInfo(ObjectID id, int variation = 0) => InfoMap.TryGetValue(id, out var info) ? info : null;
+    public static void ResetForTest() => InfoMap.Clear();
+}
 // EdgeCandidateRole comes from the linked Core/AICandidateAssembler.cs (D5: AIBrain.OnSkillEnded records failures through it)
 // Life producers are exercised by the module adapters (life-craft-tests, life-cook-tests). This regression owns explicit controls.
 public sealed class TunnelPlan { public readonly List<int2> path = new List<int2>(), walls = new List<int2>(); public bool partial, ShutLeg, noCloser, FrontAtEdge, nearFront; public string frontWords = ""; }
@@ -47,6 +55,7 @@ public static class AITunnel
     {
         public void Dispose() { }
     }
+    internal static ToolShortSealInfo CheckToolShortSeal(World server, Entity player, IList<int2> stands) => default;
 }
 public static class AIApproach
 {
@@ -99,6 +108,7 @@ public static class AIWayLayer
         static IWayNow NowHere() => new Knows();
         internal static IWayNow NowFor((int x, int y) at, int room, float now) => NowHere();
         internal static void NotePlanNone(int2 t, string why, string key, bool fromBody) => Of().NotePlanNone(NowHere(), t.x, t.y, why, key, null, fromBody, 0);
+        internal static void NoteChestToolSeal(int2 t, int need, int tested, (int x, int y)[] tiles, string why) => Of().NoteChestToolSeal(NowHere(), t.x, t.y, need, tested, tiles, why);
         internal static void Planned(int2 t, WayPlanSays says, string why, string key) => Of().Planned(NowHere(), t.x, t.y, says, why, key, 0);
         internal static bool PlanNoneOut(int2 t, bool alsoTrip) => Of().PlanNoneOut(NowHere(), t.x, t.y, alsoTrip, out _);
         internal static HashSet<(int x, int y)> PlanNoneTiles(bool alsoTrip) => Of().PlanNoneTiles(NowHere(), alsoTrip);
@@ -109,6 +119,15 @@ public static class AIWayLayer
         internal static void NoteTripStop(int2 target, (int x, int y) stopAt) => Of().NoteTripStop(NowHere(), (target.x, target.y), stopAt, stopAt, 10, "구간 이동 멈춤", "dig:" + target.x + "," + target.y);
         internal static AIWayMemory Mem => Of();
         internal static IWayNow Here() => NowHere();
+        internal static bool HasFledSpots => Of().FledSpots.Count > 0;
+        internal static bool HasActiveDangerAt(float x, float y, float now, int hp, int maxHp, float hotLeft, bool hasHealFood)
+        {
+            var mem = Of();
+            if (mem.FledSpots.Count == 0) return false;
+            var fp = FightSpotParams.Default;
+            bool gateNow = AIWayMemory.EvalGate(hp, maxHp, hotLeft, false, hasHealFood, new StepScriptParams(), fp);
+            return mem.HasActiveDangerAt(x, y, gateNow, now, fp, out _, out _);
+        }
     }
     // the goal chest's direct errand asked as named (the game side's AIWayLayer.Choices.AskNamed, on the real Core)
     internal static class Choices
@@ -354,6 +373,8 @@ public static partial class AIInventory
 {
     public static Func<World, Entity, bool?> CarriedBagFullHook;
     internal static bool? CarriedBagFull(World world, Entity player) => CarriedBagFullHook != null ? CarriedBagFullHook(world, player) : false;
+    internal static HashSet<int2> VisibleChestTiles(World world, Entity player) => new HashSet<int2>();
+    internal static bool IsActiveTakeChest(World world, Entity player, AIBase.ChestMem chest, HashSet<int2> visibleTiles = null, long nowUnix = 0) => true;
     public static Func<World, Entity, (AICandidate row, string why)> ScriptUseRowHook;
     internal static AICandidate ScriptUseRow(World world, Entity player, out string why)
     {
@@ -420,6 +441,10 @@ public static partial class AIInventory
     }
     public static string StallNote(World world, Entity player) => "no current inventory choice";
     public static string CheckGoal(World world, Entity player, GoalKind kind, ObjectID item, int count, string where, int keep, int slot) => null;
+    public static Func<World, Entity, string, bool> RecipientVisibleHook;
+    internal static bool RecipientVisible(World world, Entity player, string name) => RecipientVisibleHook != null ? RecipientVisibleHook(world, player, name) : true;
+    internal static string CheckGiveRecipient(World world, Entity player, string where, out Entity target, out float3 pos, out string name, out bool live, out float dist)
+    { target = Entity.Null; pos = default; name = ""; live = false; dist = -1f; return null; }
     public static readonly Dictionary<(Entity, int), ContainedObjectsBuffer> TestSlots = new Dictionary<(Entity, int), ContainedObjectsBuffer>();
     internal static bool Read(World world, Entity entity, int slot, out ContainedObjectsBuffer value) => TestSlots.TryGetValue((entity, slot), out value);
     internal static bool Identity(ContainedObjectsBuffer a, ContainedObjectsBuffer b) => a.objectID == b.objectID && a.variation == b.variation;
@@ -568,7 +593,7 @@ public static partial class AIActions
         if (MakeHook != null) { var h = MakeHook(c); if (h != null) return h; }
         if (c.kind == "sleep") return new SleepSkill(c.key);
         if (c.kind == "inventory" && c.inventory != null && (c.inventory.mode == "use" || AIInventory.Errand(c.inventory.mode))) return new InventorySkill(c.inventory) { Key = c.key ?? "inventory:use" };
-        if (c.kind == "wait") return c.entity != Entity.Null ? (AISkill)new HostWatchSkill(c.entity) : new WaitSkill { Key = string.IsNullOrEmpty(c.key) ? "wait" : c.key };
+        if (c.kind == "wait") return c.entity != Entity.Null ? (AISkill)new HostWatchSkill(c.entity, c.targetLabel) : new WaitSkill { Key = string.IsNullOrEmpty(c.key) ? "wait" : c.key };
         if (c.kind == "farm") return new FarmSkill(c.key);
         if (c.kind == "maintain") return new MaintenanceStationSkill(c.key);
         return c.kind == "mine" || c.kind == "gather_group" || c.kind == "explore" || c.kind == "travel" || c.kind == "retreat" || c.kind == "away" || c.kind == "craft" || c.kind == "follow"
@@ -714,7 +739,25 @@ public static class AIApproachRules
     }
 }
 public static class AIMotion { public static bool AtBoundary = true; public static string Mid = ""; public static float SwingLeft; }
-public static class AITeammates { public static readonly List<object> Last = new List<object>(); public static string Summary(List<object> list) => ""; }
+public static class AITeammates
+{
+    public static readonly List<object> Last = new List<object>();
+    public static string Summary(List<object> list) => "";
+    public static float HostStillSince => -1f;
+    public static float HostStillSeconds(float now) => 0f;
+    public static int HostStillReportSeconds(float now) => 0;
+    public static void NoteHostActivity(float now) { }
+    public static void ResetHostStill() { }
+    public static void SampleHostStill(World server, Entity host, float3 pos, float now) { }
+    public static void SampleWorldHost(World server, Entity player, float now) { }
+    public static bool IsHostToken(string where) => string.IsNullOrEmpty(where) || string.Equals(where.Trim(), "host", StringComparison.OrdinalIgnoreCase) || where.Trim() == "호스트";
+    public static bool IsTargetAlive(World server, Entity target) => true;
+    public static bool IsSelf(Entity player, string where) => false;
+    public static string NormalizeTargetWhere(string where) => IsHostToken(where) ? "" : where.Trim();
+    public static string FollowTargetName(World server, Entity player, string where, string fallbackHostName) => IsHostToken(where) ? (fallbackHostName ?? "") : where.Trim();
+    public static bool Target(World server, Entity player, string where, out Entity target, out float3 pos, out string name, out bool isAi, out bool live, out float seenAt)
+    { target = Entity.Null; pos = default; name = ""; isAi = false; live = false; seenAt = -1f; return false; }
+}
 public sealed class AIWCapture { public double Ms, HookMs, StateMs, MemMs, TileMs; public AIWState.Frame Frame; }
 public static class AIWState { public static double HookMs; public sealed class Frame { public bool Reset; } }
 public sealed class AILiveWorld { public static AILiveWorld Active; public AIWCapture Capture; public double SnapMs; }
@@ -766,6 +809,11 @@ public static partial class AIBrain
         => PreparationStepsHookForTest != null ? PreparationStepsHookForTest(job, breach)
             : CompletePreparationSteps(job.World, job.Player, UnityEngine.Time.realtimeSinceStartup, job);
     private static void StepFoodFill(World server, Entity player, AIObservation o, List<AICandidate> cands, IEnumerable<StepRow> rows, StepFacts f) { }
+    private static void ReadLiveDangerInput(World server, Entity player, out int hp, out int maxHp, out float hotLeft, out bool hasHealFood)
+    { hp = 100; maxHp = 100; hotLeft = 0f; hasHealFood = false; }
+    internal static bool HasActiveDangerAtLive(World server, Entity player, float x, float y, float now) => false;
+    private static void NoteDangerWaitReport(string rule, int spotId, float now) { }
+    private static void StopSkillForDangerWait(World server, Entity player, float now) { }
     public static bool Verbose;
     public static AIGoal Goal => AIGoals.Goal;
     public static void SetCombatForTest(bool on) => _inCombat = on;
@@ -1018,7 +1066,7 @@ public sealed class WaitSkill : ProbeSkill { public WaitSkill() : base("wait") {
 public sealed class HostWatchSkill : ProbeSkill
 {
     public Entity Target { get; }
-    public HostWatchSkill(Entity host) : base("wait:host:" + host.Index) { Target = host; Name = "기다리기(호스트 곁)"; }
+    public HostWatchSkill(Entity host, string label = null) : base("wait:host:" + host.Index) { Target = host; Name = $"기다리기({(string.IsNullOrEmpty(label) ? "호스트" : label)} 곁)"; }
 }
 public sealed class LookSkill : ProbeSkill { public LookSkill() : base("look") { } }
 public sealed class InvSkill : ProbeSkill { public InvSkill() : base("inv") { } }
@@ -1106,7 +1154,7 @@ public static class Harness
         AIAgent.Cur = new AIAgent(); AIBody.Current = null; AIBody.Stops = 0; AIBody.KeepTailStops = 0; AIBody.Bag.Clear(); AIInventory.MovedForTake = 0;
         AIBody.SlotObjects.Clear();
         AIBody.ResetTail(); AIBody.StartSkillCalls = 0; AIEdge.TailAborts = AIEdge.TailStartCalls = 0; AIEdge.ResetTailHooksForTest(); AIBrain.ResetPending();
-        AIBed.ResetForTest(); AIActions.ResetForTest(); AIInventory.ScriptUseRowHook = null; AIInventory.CarriedBagFullHook = null; AIInventory.LastResultText = "";
+        AIBed.ResetForTest(); AIActions.ResetForTest(); AIInventory.ScriptUseRowHook = null; AIInventory.CarriedBagFullHook = null; AIInventory.RecipientVisibleHook = null; AIInventory.LastResultText = "";
         AIInventory.ResetChestPointForTest();
         AIBody.BagHasRoomForHook = null; RootPull.GoalBagFullHook = null;
         AIInventoryBulk.ResetForTest(); BagTidySkill.ResetForTest();
@@ -1162,6 +1210,7 @@ public static class Harness
         AIGoalFeatures.Done = false; AIGoalFeatures.StallNoteText = "no accessible facility"; AISmelt.Unused = null; Trace.Clear(); UnityEngine.Time.realtimeSinceStartup = 0;
         AILife.ResetForTest(); AIPlaceGoal.NoChoiceTextValue = ""; AIPlaceGoal.NoChoiceValue = PlaceNoChoiceFact.Empty;
         AIInventoryMenu.ResetForTest();
+        PugDatabase.ResetForTest();
     }
 }
 
@@ -1215,6 +1264,8 @@ internal sealed class BuiltReport
     public string MaintOptSigNext;
     public bool FarmFixNotesTaken;
     public bool FirstRepairCarried;
+    public bool HasMainBase;
+    public int MainBaseX, MainBaseY, MainBaseMoveVer;
     public GoalFacts Goal;
     public ReportGearFacts Gear;
     public ReportStockFacts Stock;
@@ -1348,6 +1399,10 @@ public static class AIPlanReport
             MaintOptSigNext = maintNextSig,
             FarmFixNotesTaken = farmNotes != null && farmNotes.Count > 0,
             FirstRepairCarried = firstRepairCarried,
+            HasMainBase = AIBase.BasesLoaded(AIPlayerSpikeMod.WorldId),
+            MainBaseX = AIBase.WorldBase().set ? AIBase.WorldBase().x : 0,
+            MainBaseY = AIBase.WorldBase().set ? AIBase.WorldBase().y : 0,
+            MainBaseMoveVer = AIBase.MainMoveVersion,
             Goal = rf.Goal,
             Gear = rf.Gear,
             Stock = stockFacts,

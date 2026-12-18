@@ -62,7 +62,7 @@ ok(!fs.existsSync(path.join(off.logs, 'scenes')), 'off: no logs/scenes folder, n
 const S = await on.scenes();
 ok(S.length === 3, `on: one scene file per decision (${S.length})`);
 const KEYS = ['v', 'at', 'recvAt', 'member', 'name', 'world', 'report_id', 'goal_rev', 'trigger', 'bridge', 'body', 'select_in', 'mem_state', 'blocks', 'lastjoin_in', 'out', 'mem_cut', 'flags'];
-const SEL = ['on', 'switches', 'memoryIndex', 'memTime', 'joinEnd', 'links', 'view0', 'widened_at_memory', 'hostName', 'memSrc', 'dbSince', 'lastKinds', 'lastLeft', 'prefetchedFlag', 'recall', 'nowSec', 'reportUnix'];
+const SEL = ['on', 'switches', 'memoryIndex', 'memTime', 'joinEnd', 'links', 'view0', 'widened_at_memory', 'hostName', 'memSrc', 'dbSince', 'lastKinds', 'lastLeft', 'prefetchedFlag', 'recall', 'canRecall', 'nowSec', 'reportUnix'];
 const sc = S.find((x) => x.report_id === 14);
 ok(sc && KEYS.every((k) => k in sc) && SEL.every((k) => k in sc.select_in), 'on: every top field and every select_in field', JSON.stringify(sc && KEYS.filter((k) => !(k in sc)).concat(SEL.filter((k) => !(k in sc.select_in)))));
 ok(sc.bridge.commit && /^[0-9a-f]{40}$/.test(sc.bridge.commit) && /^[0-9a-f]{40}$/.test(sc.bridge.gitTree?.bridge) && /^[0-9a-f]{40}$/.test(sc.bridge.gitTree?.knowledge) && /^[0-9a-f]{16}$/.test(sc.bridge.treeHash) && typeof sc.bridge.dirty === 'boolean' && sc.bridge.gameDir === KG && sc.bridge.steamBuildId === game.game?.steamBuildId && sc.bridge.kgCurrent && sc.bridge.cliVersions === null,

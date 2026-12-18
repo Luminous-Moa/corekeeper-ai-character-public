@@ -541,9 +541,41 @@ public static class SideFactsDumpTool
             Summed = 1,
             Items = new Dictionary<string, int>(StringComparer.Ordinal) { ["CopperOre"] = 10 },
         };
+        var baseChestRow = new TeamBaseRow
+        {
+            Kind = "chest",
+            Chest = true,
+            BaseId = "base",
+            Table = true,
+            ChestHead = "공용 상자 1개(0초 전 읽음)",
+            SumText = AIStockWords.SumPartItems(basePart),
+            ChestCount = 1,
+            OpenedCount = 1,
+            TotalFree = 10,
+            Items = { new TeamBaseItem { Key = "chest:InventoryChest@2,1", X = 2, Y = 1, Mine = true } },
+        };
+        var team = new TeamFacts(
+            keptBaseRows: new[] { baseChestRow },
+            headLines: new[] { new TeamChestHeadFact { Counted = true, Empty = 0, Unseen = 0 } },
+            shownIds: new[] { "chest:InventoryChest@2,1" });
         return new ReportStockFacts
         {
             AsOfUnix = 1700000100L,
+            Team = team,
+            StandingBaseId = "base",
+            BaseBounds = new List<StockBaseBound>
+            {
+                new StockBaseBound
+                {
+                    Id = "base",
+                    X = 0,
+                    Y = 0,
+                    R = 20,
+                    Boxes = new List<(int x1, int y1, int x2, int y2)> { (-10, -10, 10, 10) },
+                },
+            },
+            Targeted = new List<(int x, int y)> { (-20, 15) },
+            TargetedTakes = new List<(string item, int x, int y)> { ("TinOre", -20, 15) },
             Scopes = new List<StockPart> { knowPart, basePart, nearPart },
             OutsideLines = new List<StockOutsideLine>
             {
@@ -562,8 +594,41 @@ public static class SideFactsDumpTool
             },
             Chests = new List<StockChestRow>
             {
-                new StockChestRow { Key = "chest:InventoryChest@2,1", Id = "InventoryChest", X = 2, Y = 1, BaseId = "base" },
-                new StockChestRow { Key = "chest:InventoryChest@-20,15", Id = "InventoryChest", X = -20, Y = 15, BaseId = "" },
+                new StockChestRow
+                {
+                    Key = "chest:InventoryChest@2,1",
+                    Id = "InventoryChest",
+                    X = 2,
+                    Y = 1,
+                    BaseId = "base",
+                    Opened = true,
+                    FromTable = true,
+                    TableLive = true,
+                    TableStale = false,
+                    Free = 10,
+                    Slots = 18,
+                    OpenedUnix = 1700000095L,
+                    Role = ChestRoleFact.Group(ChestGroup.Mineral),
+                    RoleTag = "[광물]",
+                    ShownInTeam = true,
+                    Items = new Dictionary<string, int>(StringComparer.Ordinal) { ["CopperOre"] = 10 },
+                },
+                new StockChestRow
+                {
+                    Key = "chest:InventoryChest@-20,15",
+                    Id = "InventoryChest",
+                    X = -20,
+                    Y = 15,
+                    BaseId = "",
+                    Opened = true,
+                    FromTable = false,
+                    Free = 8,
+                    Slots = 12,
+                    OpenedUnix = 1700000040L,
+                    InView = true,
+                    GoalTargeted = true,
+                    Items = new Dictionary<string, int>(StringComparer.Ordinal) { ["TinOre"] = 7 },
+                },
             },
         };
     }

@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createItemNames } from '../item-names.mjs';
-import { aboutKey, aboutKeys, shape, dropsText, cliErr, envelope, errUnknownMember, errBusy, errSpawn, errLogin, errAuth, errNotFound, errBridge } from '../protocol.mjs';
+import { aboutKey, aboutKeys, shape, dropsText, cliErr, envelope, errUnknownMember, errBusy, errSpawn, errLogin, errAuth, errNotFound, errBridge, PLAN_PREF_TEXT_MAX } from '../protocol.mjs';
 import { createPlan } from '../plan.mjs';
 import { createPreflight } from '../preflight.mjs';
 
@@ -299,9 +299,171 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
   }
   ok(!bad.length, `shape() farm_plan table (${S.length} cases): "again" or true kept as "again", null/false no field, anything else dropped and told`, bad.join('; '));
 }
+// plan_pref: host base/farm preference updates and optional redesign request
+{
+  ok(PLAN_PREF_TEXT_MAX === 100, `PLAN_PREF_TEXT_MAX is 100 (${PLAN_PREF_TEXT_MAX})`);
+  const P = [
+    // [answer, expected plan_pref (undefined = deleted), expected drops]
+    [{ decision: 'keep', plan_pref: { add: ['  북쪽에 밭 넓게  ', '하트베리 많이'], set: { ' P1 ': ' 작업실 동쪽 ' }, remove: [' P2 ', 'p999999999'], clear: true, redesign: ' Both ' } },
+      { add: ['북쪽에 밭 넓게', '하트베리 많이'], set: { p1: '작업실 동쪽' }, remove: ['p2', 'p999999999'], clear: true, redesign: 'both' }, []],
+    [{ decision: 'keep', plan_pref: { add: '  북쪽에 밭 넓게  ', remove: ' P2 ', redesign: 'BASE' } },
+      { add: ['북쪽에 밭 넓게'], remove: ['p2'], redesign: 'base' }, []],
+    [{ decision: 'keep', plan_pref: { redesign: ' farm ' } }, { redesign: 'farm' }, []],
+    [{ decision: 'keep', plan_pref: null }, undefined, []],
+    [{ decision: 'keep', plan_pref: {} }, undefined, []],
+    [{ decision: 'keep', plan_pref: { clear: false, redesign: 'none' } }, undefined, []],
+    [{ decision: 'keep', plan_pref: { clear: null, remove: null, set: null, add: null, redesign: false } }, undefined, []],
+    [{ decision: 'keep', plan_pref: { redesign: '', add: [], remove: [], set: {} } }, undefined, []],
+    [{ decision: 'keep', plan_pref: { redesign: ' NONE ' } }, undefined, []],
+    [{ decision: 'keep', plan_pref: '북쪽에 밭' }, undefined, ['plan_pref "북쪽에 밭" 뺌(객체가 아님: {"add","set","remove","clear","redesign"} 꼴)']],
+    [{ decision: 'keep', plan_pref: ['북쪽에 밭'] }, undefined, ['plan_pref ["북쪽에 밭"] 뺌(객체가 아님: {"add","set","remove","clear","redesign"} 꼴)']],
+    [{ decision: 'keep', plan_pref: { add: ['북쪽', '', '   ', 7], remove: ['p1', 'p0', 'p01', 'p1000000000', 'x1', 5], set: { p1: '동쪽', p0: 'x', p2: ' ', p3: 5, bad: 'y' }, clear: 'true', redesign: 'all', extra: 1 } },
+      { add: ['북쪽'], remove: ['p1'], set: { p1: '동쪽' } },
+      [
+        'plan_pref의 알 수 없는 칸 "extra" 뺌(쓸 수 있는 칸: clear·remove·set·add·redesign)',
+        'plan_pref.clear "true" 뺌(true만 받음)',
+        'plan_pref.remove[1] "p0" 뺌(번호는 p1 꼴)',
+        'plan_pref.remove[2] "p01" 뺌(번호는 p1 꼴)',
+        'plan_pref.remove[3] "p1000000000" 뺌(번호는 p1 꼴)',
+        'plan_pref.remove[4] "x1" 뺌(번호는 p1 꼴)',
+        'plan_pref.remove[5] 5 뺌(번호는 p1 꼴)',
+        'plan_pref.set의 "p0": "x" 뺌(번호는 p1 꼴)',
+        'plan_pref.set의 "p2": " " 뺌(비지 않은 글자)',
+        'plan_pref.set의 "p3": 5 뺌(글자가 아님)',
+        'plan_pref.set의 "bad": "y" 뺌(번호는 p1 꼴)',
+        'plan_pref.add[1] "" 뺌(비지 않은 글자)',
+        'plan_pref.add[2] "   " 뺌(비지 않은 글자)',
+        'plan_pref.add[3] 7 뺌(글자가 아님)',
+        'plan_pref.redesign "all" 뺌(값은 base·farm·both 가운데 하나)',
+      ]],
+    [{ decision: 'keep', say: '응', plan_pref: { add: 123, remove: { p1: true }, set: ['p1'], clear: 1, redesign: true } },
+      undefined,
+      [
+        'plan_pref.clear 1 뺌(true만 받음)',
+        'plan_pref.remove {"p1":true} 뺌(목록이나 문자열이 아님: ["p1"] 꼴)',
+        'plan_pref.set ["p1"] 뺌(객체가 아님: {"p1": "내용"} 꼴)',
+        'plan_pref.add 123 뺌(목록이나 문자열이 아님: ["내용"] 꼴)',
+        'plan_pref.redesign true 뺌(값은 base·farm·both 가운데 하나)',
+      ]],
+    [{ decision: 'keep', plan_pref: { add: '   ', remove: 'bad' } },
+      undefined,
+      ['plan_pref.remove "bad" 뺌(번호는 p1 꼴)', 'plan_pref.add "   " 뺌(비지 않은 글자)']],
+    ...['가'.repeat(100), '가'.repeat(99) + '😀'].flatMap((txt) => ['', 'x'].map((tail) => [
+      { decision: 'keep', plan_pref: { add: ' ' + txt + tail + ' ', set: { p1: ' ' + txt + tail + ' ' } } },
+      { add: [txt], set: { p1: txt } },
+      tail ? [`plan_pref.set의 "p1"는 앞 ${PLAN_PREF_TEXT_MAX}자만 유지했고 초과분은 잘림`, `plan_pref.add는 앞 ${PLAN_PREF_TEXT_MAX}자만 유지했고 초과분은 잘림`] : [],
+    ])),
+    [{ decision: 'keep', plan_pref: { add: ['가'.repeat(105)] } },
+      { add: ['가'.repeat(100)] },
+      [`plan_pref.add[0]는 앞 ${PLAN_PREF_TEXT_MAX}자만 유지했고 초과분은 잘림`]],
+  ];
+  const bad = [];
+  for (const [a, wantPref, wantDrops] of P) {
+    const twin = JSON.parse(JSON.stringify(a)), drops = [];
+    const err = shape(a, [], drops); shape(twin);
+    if (err !== null || !same(a.plan_pref, wantPref) || !same(drops, wantDrops) || !same(a, twin)) {
+      bad.push(`${JSON.stringify(twin)} -> pref=${JSON.stringify(a.plan_pref)} drops=${JSON.stringify(drops)}`);
+    }
+  }
+  ok(!bad.length, `shape() plan_pref table (${P.length} cases): normal, single-string, partial drop, all-invalid, 100-codepoint truncation, redesign`, bad.join('; '));
+  const keepSay = { decision: 'keep', say: '기억할게', plan_pref: { redesign: 'now' } };
+  ok(shape(keepSay, [], []) === null && !('plan_pref' in keepSay) && keepSay.say === '기억할게', 'shape() all-invalid plan_pref is removed while keeping the rest of the answer');
+}
 { const a = { decision: 'keep', say: null, why: null, problem: null, order: null }; ok(shape(a) === null && !('say' in a) && !('problem' in a) && !('order' in a) && !('why' in a), 'shape() drops JSON null text fields (재검수 작은 지적 5)'); }
 { const a = { decision: 'set', goal: { do: 'explore' }, order: 'answered', orders: { 1: 'follow', 2: 'later', x: 'drop', '0': 'done', 3: 'defer' } }; ok(shape(a) === null && JSON.stringify(a.orders) === '{"1":"follow","3":"defer"}', 'shape() keeps orders entries with an id and a known value (재검수 R3)', JSON.stringify(a.orders)); }
 { const a = { decision: 'keep', orders: ['follow'] }; const b = { decision: 'keep', orders: { x: 'drop' } }; ok(shape(a) === null && !('orders' in a) && shape(b) === null && !('orders' in b), 'shape() drops orders that is not an object or has nothing left'); }
+
+// follow.where optional nonempty string
+{
+  const F = [
+    [{ do: 'follow' }, null, undefined],
+    [{ do: 'follow', where: null }, null, undefined],
+    [{ do: 'follow', where: 'Claude' }, null, 'Claude'],
+    [{ do: 'follow', where: ' Gemini ' }, null, 'Gemini'],
+    [{ do: 'follow', where: '' }, 'follow where must be a nonempty string', ''],
+    [{ do: 'follow', where: '   ' }, 'follow where must be a nonempty string', '   '],
+    [{ do: 'follow', where: 123 }, 'follow where must be a nonempty string', 123],
+  ];
+  const bad = [];
+  for (const [goal, wantErr, wantWhere] of F) {
+    const a = { decision: 'set', goal: structuredClone(goal) };
+    const err = shape(a);
+    if (err !== wantErr || (wantErr === null && a.goal.where !== wantWhere)) bad.push(`${JSON.stringify(goal)} -> err=${err} where=${JSON.stringify(a.goal.where)}`);
+  }
+  ok(!bad.length, `follow.where shape table (${F.length} cases)`, bad.join('; '));
+}
+
+// coop: 7 ops, single object or array <= 2, to string or array, bad entries dropped non-fatally into drops
+{
+  const validOps = [
+    { op: 'open', kind: 'escort', what: '무덤 같이 가자', to: 'Claude', need: 2, where: 'tile:10,-5' },
+    { op: 'open', kind: 'HELP', what: '수프 2개 부탁', to: ['Claude', 'Grok', 'Claude'], need: 1, item: 'CookedSoup', count: 2 },
+    { op: 'accept', id: 'c1', note: '바로 갈게' },
+    { op: 'propose', id: 'c1', note: '1분 뒤 가능' },
+    { op: 'propose', id: 'c1', note: '그럼 1분 뒤 보자', to: 'Grok' },
+    { op: 'decline', id: 'c1', note: '지금 멀리 있음' },
+    { op: 'start', id: 'c1', to: ['Claude'] },
+    { op: 'start', id: 'c1' },
+    { op: 'done', id: 'c1', note: '무덤 열었어' },
+    { op: 'cancel', id: 'c1', note: '취소할게' },
+  ];
+  const badValid = [];
+  for (const op of validOps) {
+    const a = { decision: 'keep', coop: structuredClone(op) }, drops = [];
+    const err = shape(a, [], drops);
+    if (err !== null || drops.length !== 0 || !Array.isArray(a.coop) || a.coop.length !== 1) badValid.push(`${JSON.stringify(op)} -> err=${err} drops=${JSON.stringify(drops)}`);
+  }
+  ok(!badValid.length, `coop valid 7 ops (${validOps.length} cases) normalize cleanly with 0 drops`, badValid.join('; '));
+  {
+    const a = { decision: 'keep', coop: { op: 'open', kind: 'escort', what: '동행', to: 'Claude' } };
+    shape(a);
+    ok(same(a.coop, [{ op: 'open', kind: 'escort', what: '동행', to: ['Claude'] }]), 'coop single object normalizes to 1-item array and string to -> array');
+  }
+  {
+    const a = { decision: 'keep', say: '응', coop: [
+      { op: 'accept', id: 'c1', extra_key: 'bad' },
+      { op: 'open', kind: 'badkind', what: 'x' },
+      { op: 'done', id: 'c2' },
+      { op: 'cancel', id: 'c3' },
+    ] };
+    const drops = [];
+    const err = shape(a, [], drops);
+    ok(err === null && a.say === '응' && a.coop.length === 2
+      && same(a.coop, [{ op: 'accept', id: 'c1' }, { op: 'done', id: 'c2' }])
+      && drops.some(d => d.includes('알 수 없는 칸')) && drops.some(d => d.includes('kind는')) && drops.some(d => d.includes('최대 2개')),
+      'coop drops bad entries, unknown keys, and >2 overflow non-fatally while keeping answer and valid entries', JSON.stringify({ coop: a.coop, drops }));
+  }
+  {
+    const a = { decision: 'hold', coop: [
+      'not-object',
+      { op: 'fly', id: 'c1' },
+      { op: 'open', kind: 'help', what: '   ' },
+      { op: 'open', kind: 'help', what: '도움', need: 4 },
+      { op: 'open', kind: 'help', what: '도움', item: 'bad item' },
+      { op: 'open', kind: 'help', what: '도움', count: 0 },
+      { op: 'open', kind: 'help', what: '도움', to: [] },
+      { op: 'propose', id: 'c1' },
+      { op: 'accept' },
+      { op: 'start', id: 'c1', to: [''] },
+    ] };
+    const drops = [];
+    const err = shape(a, [], drops);
+    ok(err === null && !('coop' in a) && drops.length === 10, 'coop all-invalid list is dropped cleanly with per-entry drop reasons', JSON.stringify(drops));
+  }
+  {
+    const a = { decision: 'keep', coop: { op: 'open', kind: 'escort', what: '가'.repeat(115) } }, drops = [];
+    ok(shape(a, [], drops) === null && a.coop[0].what.length === 100 && drops.length === 1 && drops[0].includes('앞 100자만'), 'coop what over 100 chars is truncated with drop note');
+  }
+  {
+    const a = { decision: 'keep', coop: { op: 'open', kind: 'escort', what: 'a'.repeat(99) + '😀😀' } }, drops = [];
+    ok(shape(a, [], drops) === null && Array.from(a.coop[0].what).length === 100 && a.coop[0].what.endsWith('😀') && drops.length === 1,
+      'coop what truncation preserves surrogate pairs on 100 code-point boundary', JSON.stringify({ what: a.coop?.[0]?.what, drops }));
+  }
+  {
+    const a = { decision: 'keep', coop: null }, drops = [];
+    ok(shape(a, [], drops) === null && !('coop' in a) && drops.length === 0, 'coop: null is silently omitted');
+  }
+}
 
 // The same goals are parsed by Core/AIPlanProtocol in GoalContractTests.
 {
@@ -653,6 +815,7 @@ let release = null;
 const fake = async (member, brief, turn) => {
   if (turn.includes('"trigger":"slow"')) await new Promise((r) => (release = r));
   if (turn.includes('"trigger":"cli_fail"')) return { ok: false, text: '', ms: 20, detail: 'not logged in: claude 토큰이 만료됨 — setup.cmd login claude', detail_raw: 'exit 1; 401 unauthorized', usage: null, model: 'fake-model', effort: 'low' };
+  if (turn.includes('"trigger":"pref_log"')) return { ok: true, text: JSON.stringify({ decision: 'keep', order: 'done', plan_pref: { add: '북쪽에 밭 넓게', redesign: 'base' }, say: '적어 둘게', why: '선호 반영' }), ms: 20, detail: '', usage: { input: 5, output: 1 }, model: 'fake-model', effort: 'low' };
   return { ok: true, text: JSON.stringify({ decision: 'hold', why: 'w', say: 's' }), ms: 20, detail: '', usage: { input: 5, output: 1 }, model: 'fake-model', effort: 'low' };
 };
 const busy = new Set();
@@ -675,6 +838,10 @@ const l200 = asLine(logs.at(-1));
 ok(same(keys(l200), PLAN_LOG_KEYS.filter((k) => k !== 'prefetch')) && l200.mem_note === 'memory: world id not usable' && l200.no_search === true && l200.trigger === 'goal_done',
   'plan.jsonl line: keys in order (mem_note set, no prefetch)', keys(l200).join(','));
 ok(recalls.length === 0, 'no recall.jsonl line without index, rounds or prefetch');
+const pPref = await plan(req('pref_log'));
+const lPref = asLine(logs.at(-1));
+ok(pPref.status === 200 && pPref.out.ok && same(pPref.out.answer.plan_pref, { add: ['북쪽에 밭 넓게'], redesign: 'base' }) && same(lPref.answer.plan_pref, { add: ['북쪽에 밭 넓게'], redesign: 'base' }),
+  'plan() shapes plan_pref and writes answer.plan_pref into plan.jsonl', JSON.stringify(lPref.answer));
 const pFail = await plan(req('cli_fail'));
 const lFail = asLine(logs.at(-1));
 ok(pFail.status === 200 && pFail.out.error === 'login' && !('detail_raw' in pFail.out) && lFail.detail_raw === 'exit 1; 401 unauthorized', 'detail_raw is written to plan.jsonl and not in the mod envelope');

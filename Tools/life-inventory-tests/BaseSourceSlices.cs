@@ -239,6 +239,7 @@ public class TakeSkill : AISkill
     private readonly int _amount;
     private readonly AIWalkStep _walk = new AIWalkStep();
     private bool _sent;
+    private bool _pendingNoted;
     private float _sentAt;
     private string _postedRun = "";
     private int _before, _expect, _bagBeforeSend, _chestBeforeSend;
@@ -257,7 +258,14 @@ public class TakeSkill : AISkill
         _tile = AIBody.TileOf(cp);
         Facts.Add($"take {_item} x{_amount} from chest at ({cp.x:F1},{cp.z:F1}); bag had {_before}");
         if (math.distance(AIBody.Pos(server, player).xz, cp.xz) > AIBase.ChestReach)
-            _walk.Start(server, player, AIBody.TileOf(cp), AIBase.ChestReach - 0.4f, now);
+        {
+            ObjectID chestId = em.HasComponent<ObjectDataCD>(_chest) ? em.GetComponentData<ObjectDataCD>(_chest).objectID : ObjectID.None;
+            var stands = AICraft.StandTilesFor(server, player, new AIMemory.Station { id = chestId, tile = _tile });
+            if (InventorySkill.TryPickFastStand(server, player, stands, cp, out int2 walkStand))
+                _walk.Start(server, player, walkStand, InventorySkill.FastChestStandTol, now);
+            else
+                _walk.Start(server, player, AIBody.TileOf(cp), AIBase.ChestReach - 0.4f, now);
+        }
         return true;
     }
 
@@ -275,6 +283,16 @@ public class TakeSkill : AISkill
         }
         if (!_sent)
         {
+            float reachDist = math.distance(AIBody.Pos(server, player).xz, cp.xz);
+            if (reachDist > AIBase.ChestReach)
+            {
+                string reachWhy = $"상자 ({_tile.x},{_tile.y}) 옆까지 걸었지만 손 닿는 거리({AIBase.ChestReach:0.#}칸) 안에 들지 못함(지금 {reachDist:0.0}칸)";
+                string reachShape = "상자 (#,#) 옆까지 걸었지만 손 닿는 거리(#칸) 안에 들지 못함(지금 #칸)";
+                var wf = WalkFailWords.Of("", reachWhy, null, null, "", NavFail.None, null, "", reachShape);
+                PreRecordedWayId = AIBase.StoredTakeNoRoute(server, _item, _tile, wf, SkillEnd.None, Key);
+                NoteWalk(wf);
+                return Finish(SkillStatus.Failed, wf.Reason, SkillEnd.None);
+            }
             var m = AIBase.NoteOpened(server, _chest);
             if (m == null) return Finish(SkillStatus.Failed, "상자로 열어 볼 수 없음");
             m.items.TryGetValue(_item, out int has);
@@ -315,7 +333,7 @@ public class TakeSkill : AISkill
         }
         if (now - _sentAt > 2f)
         {
-            AIBase.NoteOpened(server, _chest);
+            if (!_pendingNoted) { _pendingNoted = true; AIBase.NoteOpened(server, _chest); }
             ObserveOnce("take-pending", $"상자 이동 요청 결과 확인 중: {_item} {c - _before}/{_expect}개. 중복 요청 없이 계속 관측");
         }
         return BodyInput.Idle;

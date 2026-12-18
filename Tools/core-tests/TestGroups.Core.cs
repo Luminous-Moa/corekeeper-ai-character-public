@@ -33,6 +33,7 @@ internal static partial class TestGroups
         ("HS", HomeSlotsTests.Run),   // 모드성능 검수 2 M1·M2·L2·L3: the far and near home maps (built beside, swapped when complete), changes to every map, the wiring
         ("PL", PathLanesTests.Run),   // 모드성능 S3: the path worker lanes (combat first, borrows the prep share), the PATH line, AIPrepQueue.Borrow   // 모드성능 S3 (2026-11-24): the home distance map (Core/AIHomeMap.cs) = the forward walk search, built in steps, repairs = a fresh build
         ("PC2", PerfCut2Tests.Run),   // 모드성능 2차 R0·R1·R2 (design-2.md, impl-4.md): the same results with less work (veins, scans, report, home map blocks, steps)
+        ("P2B1", PerfStage2b1Tests.Run),
         ("AL", AllocTests.Run),   // 할당줄이기 alloc1 (impl-5.md): the same results with less garbage per decision preparation
         ("R2", R2SplitTests.Run),   // 모드성능2 R2 (impl-7-r2.md): split points in the preparation's big blocks — without them the sources are 9dacf6f6's
         ("PF", PrepBudgetTests.Run),   // 모드성능 S0/S1 (2026-11-23): the frame period, the budgets tied to it, the BUDGET line, the sync-search site tallies
@@ -55,6 +56,8 @@ internal static partial class TestGroups
         ("G3f3", FixRound3Tests.Run),
         ("G3m", MergeFixTests.Run),
         ("PG", PlaceGoalTests.Run),
+        ("PWF", PlaceWireFacilityTests.Run),
+        ("CASU", ChestAccessSealUseTests.Run),
         ("G3d", DoorSettleTests.Run),
         ("G3md", MyDoorTests.Run),
     };

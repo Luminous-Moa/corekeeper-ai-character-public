@@ -42,6 +42,33 @@ static partial class Program
         bool wallYes = BodyHands.CanHold(w, p, true, out _, out _), rootYes = BodyHands.CanHold(w, p, true, out _, out string noRoot, wall: false), objYes = BodyHands.CanHitObject(w, p, out _, out string noBreak);
         Check(wallYes && !rootYes && !objYes && noRoot != "" && noBreak != "",
             $"검수1 s3: beam only with no hand slot to free: walls yes, roots / objects no, with the reason ('{noRoot}')");
+        // RangeWeapon (e.g. Bow / StoneScepter) excluded from ObjectHitSlot / CanHitObject: prefers MeleeWeapon, else pick/bare
+        (w, p, b) = RealLayout(); Goal(w, p, new() { kind = GoalKind.Explore });
+        b[0] = Item(ObjectID.Bow); b[2] = Item(ObjectID.MiningPick); b[4] = Item(ObjectID.CopperSword); Held(w, p, 0, b[0]); HoldDone(w, p, 0);
+        int bowMelee = BodyHands.ObjectHitSlot(w, p, out string bowMeleeW, out _, out string bowMeleeFact);
+        Check(bowMelee == 4 && bowMeleeW == "CopperSword" && bowMeleeFact.Contains("Bow") && bowMeleeFact.Contains("CopperSword")
+              && BodyHands.CanHitObject(w, p, out string canBowMelee, out _) && canBowMelee == "CopperSword",
+            $"range weapon object hit prefers hotbar melee weapon ({bowMelee} {bowMeleeW} '{bowMeleeFact}')");
+        (w, p, b) = RealLayout(); Goal(w, p, new() { kind = GoalKind.Explore });
+        b[0] = Item(ObjectID.Bow); b[2] = Item(ObjectID.MiningPick); Held(w, p, 0, b[0]); HoldDone(w, p, 0);
+        int bowPick = BodyHands.ObjectHitSlot(w, p, out string bowPickW, out _, out string bowPickFact);
+        Check(bowPick == 2 && bowPickW == "MiningPick" && bowPickFact.Contains("Bow") && bowPickFact.Contains("MiningPick")
+              && BodyHands.CanHitObject(w, p, out string canBowPick, out _) && canBowPick == "MiningPick",
+            $"range weapon object hit falls back to pick when no melee weapon ({bowPick} {bowPickW} '{bowPickFact}')");
+        (w, p, b) = RealLayout(); Goal(w, p, new() { kind = GoalKind.Explore });
+        b[0] = Item(ObjectID.Bow); b[15] = Item(ObjectID.CopperSword); Held(w, p, 0, b[0]); HoldDone(w, p, 0);
+        bool canBowBag = BodyHands.CanHitObject(w, p, out string canBowBagW, out _);
+        int bowBag = BodyHands.ObjectHitSlot(w, p, out string bowBagW, out string bowBagSw, out _);
+        Check(canBowBag && canBowBagW == "CopperSword" && bowBag >= 0 && bowBag < 10 && bowBagW == "CopperSword" && bowBagSw.Contains("CopperSword from bag slot 15"),
+            $"range weapon object hit swaps bag melee weapon into hotbar (can={canBowBagW} slot={bowBag} sw='{bowBagSw}')");
+        // FF-4: broken ranged weapon in bag + 9 gear + 1 empty hotbar slot must NOT swap broken ranged into hotbar; bare hands succeeds
+        (w, p, b) = RealLayout(); Goal(w, p, new() { kind = GoalKind.Explore });
+        for (int i = 0; i < 9; i++) b[i] = Item(ObjectID.CopperHelm);
+        b[10] = Item(ObjectID.Bow, 0, state: 0); // broken ranged weapon in bag
+        bool canBrkRng = BodyHands.CanHitObject(w, p, out string canBrkRngW, out _);
+        int brkRngHit = BodyHands.ObjectHitSlot(w, p, out string brkRngHitW, out string brkRngSwap, out string brkRngFact);
+        Check(canBrkRng && canBrkRngW == "맨손" && brkRngHit == 9 && brkRngHitW == "맨손" && brkRngSwap == "" && b[9].objectID == ObjectID.None && b[10].objectID == ObjectID.Bow && brkRngFact.Contains("Bow"),
+            $"FF-4 broken bag ranged weapon not swapped into last empty hotbar slot (can={canBrkRng}/{canBrkRngW} hit={brkRngHit}/{brkRngHitW} swap='{brkRngSwap}' s9={b[9].objectID} s10={b[10].objectID})");
         // s4: no eligible swap target while the full hotbar contains only equipment and tools.
         (w, p, b) = RealLayout(); Goal(w, p, new() { kind = GoalKind.Explore });
         for (int i = 0; i < 10; i++) b[i] = Item(ObjectID.CopperHelm);

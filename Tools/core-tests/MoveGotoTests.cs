@@ -53,7 +53,7 @@ public static class MoveGotoTests
     public static void Run()
     {
         FightGate(); Registry(); DestWalk(); TowardDest(); Blocked(); Explosive(); Grave(); Progress(); Tidy(); Defer(); Wiring();
-        Review1(); Review2(); Review3(); RoundKeep(); HostDoor(); Review4(); Drift(); Drift2(); BlindDig(); BlindDig2(); BlindDig3(); BlindScenes(); BlockedWords(); TeamDoor(); HostDoorGather(); HostDoorOwed(); HostDoorEveryWalk(); TeamDoorWorld(); BlindFence(); Review2Fix(); HeldWalk(); DestRestNotify();
+        Review1(); Review2(); Review3(); RoundKeep(); HostDoor(); Review4(); Drift(); Drift2(); BlindDig(); BlindDig2(); BlindDig3(); BlindScenes(); BlockedWords(); TeamDoor(); HostDoorGather(); HostDoorOwed(); HostDoorEveryWalk(); TeamDoorWorld(); BlindFence(); Review2Fix(); HeldWalk(); DestRestNotify(); DestTakeoverMatch();
     }
 
     static void Registry()
@@ -262,8 +262,8 @@ public static class MoveGotoTests
         var g = G(2f, 0f, 0f); g.Way = m;
         var rows = L(Walk(58, 0, 40), Exit(21, 2, 10, 30, 0), Exit(-3, 0, 25, 40, 0), Ctl("wait"));
         var p = st.Decide(rows, g, P);
-        Program.Check(!X(st, "dig:58,0", 3f) && p.Index == 0 && p.Rule == "M-목적지로" && p.Replan && p.ReplanReason.Contains("두 번째 물러남") && !m.HasSay && p.Why.Contains("싸운 자리 근처라 뺀 선택지 1개"),
-            $"MVG fight spot [M-6]: a second flight — the destination walk not left out (walked on), the exit crossing the spot left out, said upward once: {p.Rule} / {p.ReplanReason}");
+        Program.Check(!X(st, "dig:58,0", 3f) && p.Rule == StepScriptState.RuleDangerWait && p.Replan && p.ReplanReason.Contains("두 번째 물러남") && !m.HasSay && p.Why.Contains("싸운 자리 근처라 뺀 선택지"),
+            $"MVG fight spot [M-6]: a second flight — goto crossing the deferred danger zone waits via H-위험구역대기 and reports upward once: {p.Rule} / {p.ReplanReason}");
         var g2 = G(130f, 0f, 0f); g2.Way = m;
         var p2 = st.Decide(L(Exit(21, 2, 10, 30, 0), Ctl("wait")), g2, P);
         Program.Check(p2.Index == 0, $"MVG fight spot: a goto step takes the exit through the spot once the deferral is over (the gate is the exploring's): {p2.Rule}");
@@ -1730,5 +1730,48 @@ public static class MoveGotoTests
         var stFresh = new MoveRunState(406);
         var pf = stFresh.Decide(L(Walk(58, 0, 40), Ctl("wait")), G(5f, 0f, 0f), P);
         Program.Check(pf.Rule == "M-목적지로" && !pf.Replan, $"MVG DestRest fresh state retries immediately: {pf.Rule}");
+    }
+
+    static void DestTakeoverMatch()
+    {
+        // Stale dig to old destination (85,-23) is not taken over when goal switches to recover_grave at (-85,63).
+        var stGrave = new MoveRunState(501);
+        var graveRows = L(Ctl("continue", "dig:85,-23", true), Walk(-85, 62, 120), Exit(-10, 10, 12, -40, 30), Ctl("wait"));
+        var pGrave = stGrave.Decide(graveRows, G(0f, 0f, 0f, GoalKind.Grave, -85f, 63f, running: "dig:85,-23"), P);
+        Program.Check(pGrave.Rule == "M-목적지로" && pGrave.Index == 1 && stGrave.CommitRunKey == "dig:-85,62",
+            $"MVG takeover mismatch (grave): stale dig:85,-23 is not taken over for grave (-85,63): {pGrave.Rule} {K(graveRows, pGrave)}");
+
+        // Stale dig to grave (-85,63) is not taken over when goal switches to home at (0,0).
+        var stHome = new MoveRunState(502);
+        var homeRows = L(Ctl("continue", "dig:-85,63", true), Walk(0, 1, 90), Exit(-5, 0, 10, -2, 0), Ctl("wait"));
+        var pHome = stHome.Decide(homeRows, G(0f, -40f, 20f, GoalKind.Home, 0f, 0f, running: "dig:-85,63"), P);
+        Program.Check(pHome.Rule == "M-목적지로" && pHome.Index == 1 && stHome.CommitRunKey == "dig:0,1",
+            $"MVG takeover mismatch (home): stale dig:-85,63 is not taken over for home (0,0): {pHome.Rule} {K(homeRows, pHome)}");
+
+        // Exact d.Dest key match is taken over even without HasDest / beyond tolerance.
+        var stExact = new MoveRunState(503);
+        var exactRows = L(Ctl("continue", "dig:40,-10", true), Walk(40, -10, 35), Exit(10, 0, 12, 30, 0));
+        var pExact = stExact.Decide(exactRows, G(0f, 0f, 0f, GoalKind.Goto, 0f, 0f, running: "dig:40,-10", hasDest: false), P);
+        Program.Check(pExact.Rule == "M-가던길계속" && pExact.Index == 0 && stExact.CommitRunKey == "dig:40,-10",
+            $"MVG takeover exact Dest row match: {pExact.Rule} {K(exactRows, pExact)}");
+
+        // Stand tile within DestTakeoverMatchTiles (6) is taken over; beyond 6 tiles with no matching Dest row is not.
+        var stNear = new MoveRunState(504);
+        var pNear = stNear.Decide(L(Ctl("continue", "dig:54,0", true), Exit(10, 0, 12, 30, 0)), G(0f, 2f, 0f, GoalKind.Goto, 60f, 0f, running: "dig:54,0"), P);
+        var stFar = new MoveRunState(505);
+        var pFar = stFar.Decide(L(Ctl("continue", "dig:53,0", true), Exit(10, 0, 12, 30, 0)), G(0f, 2f, 0f, GoalKind.Goto, 60f, 0f, running: "dig:53,0"), P);
+        Program.Check(pNear.Rule == "M-가던길계속" && pNear.Index == 0 && pFar.Rule != "M-가던길계속",
+            $"MVG takeover tolerance boundary ({MoveRunState.DestTakeoverMatchTiles}): near(6)={pNear.Rule}, far(7)={pFar.Rule}");
+
+        // MAF-1: rows containing ONLY [continue(stale dig:85,-23), stop_action, wait] under recover_grave (-85,63)
+        // must stop instead of falling into M-하던일유지 (and wait if no stop_action exists).
+        var stStopOnly = new MoveRunState(506);
+        var staleOnlyRows = L(Ctl("continue", "dig:85,-23", true), Ctl("stop_action", "dig:85,-23"), Ctl("wait"));
+        var pStopOnly = stStopOnly.Decide(staleOnlyRows, G(0f, 0f, 0f, GoalKind.Grave, -85f, 63f, running: "dig:85,-23"), P);
+        var stWaitOnly = new MoveRunState(507);
+        var pWaitOnly = stWaitOnly.Decide(L(Ctl("continue", "dig:85,-23", true), Ctl("wait")), G(0f, 0f, 0f, GoalKind.Grave, -85f, 63f, running: "dig:85,-23"), P);
+        Program.Check(pStopOnly.Rule == "M-탐색멈춤" && pStopOnly.Index == 1 && !pStopOnly.Replan
+            && pWaitOnly.Rule == "M-기다림" && pWaitOnly.Index == 1,
+            $"MVG takeover mismatch fallback (MAF-1): with stop={pStopOnly.Rule}#{pStopOnly.Index} replan={pStopOnly.Replan}, without stop={pWaitOnly.Rule}#{pWaitOnly.Index}");
     }
 }

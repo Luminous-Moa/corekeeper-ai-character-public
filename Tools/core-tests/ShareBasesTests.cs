@@ -12,9 +12,7 @@ public static class ShareBasesTests
     static BoardStation Fur(int x, int y, int coming = 0) => new BoardStation { Key = $"station:Furnace@{x},{y}", Kind = "Furnace", X = x, Y = y, SeenMs = 1, Process = true, StateKnown = true, InputItem = coming > 0 ? "CopperOre" : "", InputN = coming * 5, Coming = coming };
     static BoardChest Chest(int x, int y, string item = "Wood", int n = 5) => new BoardChest { Key = $"chest:{x},{y}", X = x, Y = y, Opened = true, Free = 3, Slots = 18, Items = new Dictionary<string, int> { [item] = n }, SeenBy = "Claude", SeenMs = 5, OpenedMs = 5 };
 
-    // BASES3 no-way words: four main-base chests with no way, each with a walk's words over 300 chars, and an outpost — over the base
-    // budget the words go from the last line (whole, never cut), before any outpost; the outpost that stayed with words of 80 stays;
-    // within the budget the words are said whole
+    // BASES3 no-way words: all no-way chests keep their full walk reasons and the outpost stays intact (no BaseBudget drop)
     static void NoWayWords()
     {
         const long now = 10000;
@@ -27,27 +25,23 @@ public static class ShareBasesTests
             {
                 var c = new StockChest { Key = $"chest:InventoryChest@-7{i},31", X = -70 - i, Y = 31, BaseId = "base", FromTable = true, Opened = true, Free = 11, Slots = 18, Items = { ["CopperBar"] = 5 },
                     Way = new ChestWay(true, now - 120, true, 1, -3, why(Why(i))) };
-                l.Add(new TeamBaseRow { Kind = "chest", Chest = true, Table = true, NoWay = true, WayChest = c, NowUnix = now, Base = "본 기지", Items = { new TeamBaseItem { Key = c.Key, X = c.X, Y = c.Y, Mine = true, SeenBy = "", State = "빈 칸 11/18" } } });
+                l.Add(new TeamBaseRow { Kind = "chest", Chest = true, Table = true, NoWay = true, WayChest = c, NowUnix = now, Base = "본 기지", BaseId = "base", Items = { new TeamBaseItem { Key = c.Key, X = c.X, Y = c.Y, Mine = true, SeenBy = "", State = "빈 칸 11/18" } } });
             }
-            l.Add(new TeamBaseRow { Kind = "Furnace", Base = "전초기지 tile:100,0", Outpost = true, Items = { new TeamBaseItem { Key = "station:Furnace@101,1", X = 101, Y = 1, Mine = true, SeenBy = "", State = "쉼" } } });
+            l.Add(new TeamBaseRow { Kind = "Furnace", Base = "전초기지 tile:100,0", BaseId = "tile:100,0", Outpost = true, Items = { new TeamBaseItem { Key = "station:Furnace@101,1", X = 101, Y = 1, Mine = true, SeenBy = "", State = "쉼" } } });
             return l;
         }
         var t = AIShareBoard.FitTeamFacts(null, Rows(w => w, 4), null, null, out var tmNoway);
-        var old = AIShareBoard.FitTeamFacts(null, Rows(w => w.Substring(0, 80), 4), null, null, out var oldM);
         var tBase = AIShareBoard.RenderBaseLines(t);
-        var tDropped = new List<string>(t.Dropped);
-        var oldDropped = new List<string>(old.Dropped);
         string all = string.Join(" | ", tBase);
-        var dropped = tDropped.FindAll(x => x.StartsWith("base.noway_words:", StringComparison.Ordinal));
-        bool firstWhole = tBase[0].EndsWith("길 못 찾음(" + Why(0) + ")"), restBare = tBase.FindAll(l => l.Contains("가는 길 없는 상자") && l.EndsWith("(1,-3)에서 길 못 찾음")).Count == dropped.Count;
-        Program.Check(Why(0).Length >= 300 && !oldDropped.Exists(x => x.StartsWith("base.outpost:")) && tmNoway.BaseChars <= AIShareBoard.BaseBudget && all.Contains("[전초기지 tile:100,0] Furnace 1개: station:Furnace@101,1")
-              && !tDropped.Exists(x => x.StartsWith("base.outpost:")) && dropped.Count > 0 && dropped.Count < 4 && dropped[0] == "base.noway_words:chest:InventoryChest@-73,31"
-              && firstWhole && restBare && !all.Contains("…") && t.HasShownId("chest:InventoryChest@-73,31"),
-            $"BASES3 no-way words: four no-way chests with {Why(0).Length}-char words and an outpost over the budget ({tmNoway.BaseChars}/{AIShareBoard.BaseBudget}) — the words go from the last line, whole ({string.Join(",", dropped)}), the first keeps its whole; the outpost stays as it did with 80-char words ({oldM.BaseChars}); the identifiers stay: {all}");
+        bool allWhole = tBase.Count == 5 && tBase[0].EndsWith("길 못 찾음(" + Why(0) + ")") && tBase[3].EndsWith("길 못 찾음(" + Why(3) + ")");
+        Program.Check(Why(0).Length >= 300 && t.Dropped.Count == 0 && tmNoway.BaseChars > 1000
+              && all.Contains("[전초기지 tile:100,0] Furnace 1개: station:Furnace@101,1")
+              && allWhole && !all.Contains("…") && t.HasShownId("chest:InventoryChest@-73,31") && t.HasShownId("station:Furnace@101,1"),
+            $"BASES3 no-way words: all four no-way chests keep full walk reasons and the outpost stays without BaseBudget drops ({tmNoway.BaseChars} chars): {all}");
         var one = AIShareBoard.FitTeamFacts(null, Rows(w => w, 1), null, null, out var oneM);
         var oneBase = AIShareBoard.RenderBaseLines(one);
         Program.Check(one.Dropped.Count == 0 && oneBase[0].EndsWith("길 못 찾음(" + Why(0) + ")") && oneBase.Count == 2,
-            $"BASES3 no-way words: within the budget the walk's words are said whole ({oneM.BaseChars}): {oneBase[0]}");
+            $"BASES3 no-way words: single no-way chest keeps full walk words ({oneM.BaseChars}): {oneBase[0]}");
     }
 
     public static void Run()
@@ -98,17 +92,20 @@ public static class ShareBasesTests
         var tBase = AIShareBoard.RenderBaseLines(t);
         string all = string.Join(" | ", tBase);
         Program.Check(string.Join(",", order) == "0,1,2" && string.Join(",", AIShareBases.ReportOrder(bases, -55, 0)) == "0,2,1"
-            && tBase.Count == 5 && tBase[0].StartsWith("[본 기지] Furnace 1개: station:Furnace@-79,29") && tBase[1].StartsWith("[본 기지] 공용 상자 1개(") && tBase[1].Contains("chest:-78,31")
-            && tBase[2].StartsWith("[전초기지 tile:100,0] Furnace 1개: station:Furnace@101,1") && tBase[3].StartsWith("[전초기지 tile:100,0] 공용 상자 1개(") && tBase[3].Contains("chest:104,2") && tBase[4].StartsWith("[전초기지 tile:-60,0] Furnace 1개: station:Furnace@-61,2")
-            && !all.Contains("@40,0") && t.HasShownId("station:Furnace@101,1") && t.ShownByKind["Furnace"].Count == 3,
-            "BASES3. team.base: the main base's rows first, then each outpost's by distance from me (95,0), each line headed by its base; outside every base not shown: " + all);
+            && tBase.Count == 5 && tBase[0].StartsWith("[본 기지] Furnace 1개: station:Furnace@-79,29")
+            && tBase[1] == "[본 기지] 공용 상자 1개(기억 값 — 아직 못 읽음) · 남은 칸 3: 본 기지 상자 합(상자 1개) Wood 5"
+            && tBase[2].StartsWith("[전초기지 tile:100,0] Furnace 1개: station:Furnace@101,1")
+            && tBase[3] == "[전초기지 tile:100,0] 공용 상자 1개(기억 값 — 아직 못 읽음) · 남은 칸 3: 전초기지 tile:100,0 상자 합(상자 1개) CopperOre 30"
+            && tBase[4].StartsWith("[전초기지 tile:-60,0] Furnace 1개: station:Furnace@-61,2")
+            && !all.Contains("@40,0") && t.HasShownId("station:Furnace@101,1") && t.HasShownId("chest:-78,31") && t.HasShownId("chest:104,2") && t.ShownByKind["Furnace"].Count == 3,
+            "BASES3. team.base: the main base's rows first, then each outpost's by distance from me (95,0), each chest line summarized with free slots and base sum; outside every base not shown: " + all);
         var onlyMain = new ShareBoard(); onlyMain.PutStation(Fur(-79, 29, 2)); onlyMain.PutChest(Chest(-78, 31)); onlyMain.PutStation(Fur(40, 0));
         var tm = AIShareBoard.BuildTeam(onlyMain, "Claude", mine, bases, 95, 0, new List<TeamSharedRow>(), null, null, out var tmM, 10);
         var told = AIShareBoard.BuildTeam(onlyMain, "Claude", mine, -80, 30, new List<TeamSharedRow>(), null, null, 10);
         var tmBase = AIShareBoard.RenderBaseLines(tm); var toldBase = AIShareBoard.RenderBaseLines(told);
         Program.Check(string.Join("|", tmBase) == string.Join("|", toldBase) && !string.Join("|", tmBase).Contains("[본 기지]") && tmM.BaseChars == AIShareBoard.MeasureTeam(told).BaseChars,
             "BASES3. only the main base has rows: the lines are those of the one shared base before, no label (no growth): " + string.Join(" | ", tmBase));
-        // the budget: details go first (as before, from the last row), then whole outposts from the farthest; the main base stays
+        // BaseBudget is removed: main base and all outposts stay intact without outpost drops
         var big = new ShareBoard();
         for (int i = 0; i < 4; i++) big.PutStation(Fur(-80 + i, 30, 1));
         big.PutChest(Chest(-78, 31));
@@ -116,32 +113,29 @@ public static class ShareBasesTests
         for (int i = 0; i < 6; i++) { big.PutChest(Chest(100 + i, 5, "CopperOre", 30 + i)); big.PutChest(Chest(-60 + i, 5, "TinOre", 10 + i)); }
         var bigMine = new HashSet<string>(); foreach (var k in big.Stations.Keys) bigMine.Add(k); foreach (var k in big.Chests.Keys) bigMine.Add(k);
         var rows = AIShareBoard.BaseRows(big, bigMine, bases, 95, 0, null, "Claude", 10);
-        var tf = AIShareBoard.FitTeamFacts(null, rows, null, null, out var tfM, 900, 700, 600);
-        var tfDropped = new List<string>(tf.Dropped);
+        var tf = AIShareBoard.FitTeamFacts(null, rows, null, null, out var tfM, 900, 600);
         string fl = string.Join(" | ", AIShareBoard.RenderBaseLines(tf));
-        Program.Check(tfM.BaseChars <= 700 && tfDropped.Exists(x => x.StartsWith("base.outpost:전초기지 tile:-60,0")) && fl.StartsWith("Furnace 4개") && !fl.Contains("[본 기지]") && fl.Contains("station:Furnace@-77,30")
-            && !tfDropped.Contains("base.chest_items")
-            && !tf.HasShownId("station:Furnace@-60,1") && new List<string>(tf.ShownByKind["Furnace"]).Contains("station:Furnace@-60,1") && tf.ShownByKind["Furnace"].Count == 16,
-            $"BASES3. over the base budget ({tfM.BaseChars}/700): whole outposts drop from the farthest (tile:-60,0 from (95,0)); the main base's rows stay; a dropped outpost's stations carry no identifier (places keeps them) but stay in the place check's snapshot: " + string.Join(",", tfDropped));
-        // 9b-A19 N3: the head row and mine_owed are values; the answer's station filter snapshot (ShownByKind, noted once per report and
-        // read back by source) and the report's dedup ids (ShownIds) stay apart — the budget-dropped outpost Furnace@-60,1 is in the
-        // first only. The head row's rendered length is taken off the base budget as the old line was (same drop order, same ids).
+        Program.Check(tf.Dropped.Count == 0 && fl.Contains("[본 기지] Furnace 4개") && fl.Contains("[전초기지 tile:100,0] 공용 상자 6개") && fl.Contains("[전초기지 tile:-60,0] 공용 상자 6개")
+            && fl.Contains("station:Furnace@-77,30") && tf.HasShownId("station:Furnace@-60,1")
+            && new List<string>(tf.ShownByKind["Furnace"]).Contains("station:Furnace@-60,1") && tf.ShownByKind["Furnace"].Count == 16,
+            $"BASES3. BaseBudget removed ({tfM.BaseChars} chars): main base and all outposts stay in team.base, ShownIds and ShownByKind without drops: " + string.Join(",", tf.Dropped));
+        // 9b-A19 N3: HeadLines and mine_owed are copied values; HeadLines length is included in metrics.BaseChars
         var n3Head = new List<TeamChestHeadFact> { new TeamChestHeadFact { Counted = true, Empty = 8, Unseen = 1, HostEvent = true } };
         var n3Owed = new List<TeamOwedFact> { new TeamOwedFact { Item = "CopperBar", Count = 3, ForMember = "Gemini" } };
         string n3HeadText = AIChestReport.HeadText(n3Head[0]);
-        var n3 = AIShareBoard.FitTeamFacts(null, rows, null, n3Owed, out var n3M, 900, 700 + n3HeadText.Length + 3, 600, n3Head);
+        var n3 = AIShareBoard.FitTeamFacts(null, rows, null, n3Owed, out var n3M, 900, 600, n3Head);
         var n3Base = AIShareBoard.RenderBaseLines(n3);
         var n3Hist = new ShareReportHistory(); n3Hist.Note(7, n3.CopyShownByKind()); n3Hist.Bind("llm:Claude#7");
         var n3Shown = n3Hist.ShownFor("llm:Claude#7", "Furnace");
         n3Head[0].Empty = 99; n3Owed[0].Count = 99;
         string n3Json = AIShareBoard.RenderTeamJson(n3, s => s);
         Program.Check(n3HeadText == "본 기지 상자: 빈 상자 8 / 못 본 상자 1 · 호스트 요청 변경 있음" && n3Base[0] == n3HeadText
-            && string.Join(",", n3.Dropped) == string.Join(",", tf.Dropped) && string.Join("|", n3Base.GetRange(1, n3Base.Count - 1)) == string.Join("|", AIShareBoard.RenderBaseLines(tf))
+            && n3.Dropped.Count == 0 && string.Join("|", n3Base.GetRange(1, n3Base.Count - 1)) == string.Join("|", AIShareBoard.RenderBaseLines(tf))
             && n3M.BaseChars == AIShareBoard.MeasureTeam(n3).BaseChars && n3M.BaseChars == tfM.BaseChars + n3HeadText.Length + 3
-            && n3.ShownIds.Count == tf.ShownIds.Count && !n3.HasShownId("station:Furnace@-60,1") && new List<string>(n3.ShownByKind["Furnace"]).Contains("station:Furnace@-60,1")
+            && n3.ShownIds.Count == tf.ShownIds.Count && n3.HasShownId("station:Furnace@-60,1") && new List<string>(n3.ShownByKind["Furnace"]).Contains("station:Furnace@-60,1")
             && n3Shown != null && new List<string>(n3Shown).Contains("station:Furnace@-60,1") && n3Shown.Count == n3.ShownByKind["Furnace"].Count
             && n3Json.Contains("\"base\":[\"본 기지 상자: 빈 상자 8 / 못 본 상자 1 · 호스트 요청 변경 있음\",") && n3Json.EndsWith(",\"mine_owed\":\"가방에 남의 몫 CopperBar 3(Gemini) — 기지 공용 상자에 맡길 것\"}"),
-            "9b-A19 N3. head row and mine_owed as values: the head's rendered length comes off the base budget (drops and ids as without it), ShownByKind (noted, read by source) keeps the dropped outpost station, ShownIds does not; the team keeps copies: " + n3Json);
+            "9b-A19 N3. head row and mine_owed as values: HeadLines prepends base[0] and adds its rendered length to metrics.BaseChars; ShownByKind and ShownIds stay consistent; copies are isolated: " + n3Json);
         var crowd = new ShareBoard();
         for (int i = 0; i < 36; i++) crowd.PutStation(Fur(-83 + i % 6, 27 + i / 6, 1));
         crowd.PutStation(Fur(101, 1));
@@ -157,35 +151,25 @@ public static class ShareBasesTests
         var go = PlaceAtOutpost(tc, crowd);
         crowd.PutStation(Fur(103, 3));
         var skip = PlaceAtOutpost(tc, crowd);
-        var tcDropped = new List<string>(tc.Dropped);
-        Program.Check(tcDropped.Exists(x => x.StartsWith("base.outpost:전초기지 tile:100,0")) && !string.Join("|", AIShareBoard.RenderBaseLines(tc)).Contains("@101,1") && !tc.HasShownId("station:Furnace@101,1")
+        Program.Check(tc.Dropped.Count == 0 && string.Join("|", AIShareBoard.RenderBaseLines(tc)).Contains("@101,1") && tc.HasShownId("station:Furnace@101,1")
             && new List<string>(tc.ShownByKind["Furnace"]).Contains("station:Furnace@101,1") && go.Go && !go.Text.Contains("건너뜀") && !skip.Go && skip.Text.Contains("건너뜀") && skip.Text.Contains("@103,3"),
-            $"BASES3. 검수 M1: the main base's lines over the budget drop the outpost's row; a place of a furnace at that outpost is still Go ({go.Log}), only a furnace put there after the report stops it ({skip.Log})");
-        AIShareBoard.FitTeamFacts(null, AIShareBoard.BaseRows(big, bigMine, bases, 95, 0, null, "Claude", 10), null, null, out var tfitM);
-        Program.Check(tfitM.BaseChars <= AIShareBoard.BaseBudget && AIShareBoard.BaseBudget == 1000,
-            $"BASES3. the base budget is the one before (1000, net zero): many outposts are fitted into it ({tfitM.BaseChars})");
+            $"BASES3. crowded main base keeps outpost row intact; place check at outpost stays Go until a new furnace is placed ({go.Log} / {skip.Log})");
+        Program.Check(typeof(AIShareBoard).GetField("BaseBudget") == null && typeof(AIShareBoard).GetProperty("BaseBudget") == null,
+            "BASES3. AIShareBoard.BaseBudget is removed");
         var two = new ShareBoard();
         two.PutStation(Fur(-79, 29)); two.PutStation(Fur(101, 1));
         two.PutStation(Fur(-61, 2)); two.PutStation(new BoardStation { Key = "station:Kiln@-58,3", Kind = "Kiln", X = -58, Y = 3, SeenMs = 1, Process = true, StateKnown = true });
         var twoMine = new HashSet<string>(two.Stations.Keys);
-        List<TeamBaseRow> TwoRows() => AIShareBoard.BaseRows(two, twoMine, bases, 95, 0, null, "Claude", 10);
-        AIShareBoard.FitTeamFacts(null, TwoRows(), null, null, out var fullM, 900, 100000, 600);
-        int full = fullM.BaseChars;
-        var near = TwoRows(); near.RemoveAll(r => r.Base == "전초기지 tile:-60,0");
-        AIShareBoard.FitTeamFacts(null, near, null, null, out var nearM, 900, 100000, 600);
-        int nearChars = nearM.BaseChars;
-        var t1 = AIShareBoard.FitTeamFacts(null, TwoRows(), null, null, 900, full - 1, 600);
-        var t2 = AIShareBoard.FitTeamFacts(null, TwoRows(), null, null, out var t2M, 900, nearChars - 1, 600);
+        var twoRows = AIShareBoard.BaseRows(two, twoMine, bases, 95, 0, null, "Claude", 10);
+        var tBoth = AIShareBoard.FitTeamFacts(null, twoRows, null, null, out var tBothM, 900, 600);
+        var tBothBase = AIShareBoard.RenderBaseLines(tBoth);
         var mainOnly = new ShareBoard(); mainOnly.PutStation(Fur(-79, 29));
         var tMain = AIShareBoard.BuildTeam(mainOnly, "Claude", twoMine, bases, 95, 0, new List<TeamSharedRow>(), null, null, out var tMainM, 10);
-        var t1Base = AIShareBoard.RenderBaseLines(t1); var t2Base = AIShareBoard.RenderBaseLines(t2); var tMainBase = AIShareBoard.RenderBaseLines(tMain);
-        string l1 = string.Join(" | ", t1Base), l2 = string.Join(" | ", t2Base);
-        Program.Check(t1Base.Count == 2 && !l1.Contains("-60,0") && !l1.Contains("Kiln") && !l1.Contains("@-61,2") && l1.StartsWith("[본 기지] Furnace 1개") && l1.Contains("[전초기지 tile:100,0] Furnace 1개")
-            && string.Join(",", t1.Dropped) == "base.outpost:전초기지 tile:-60,0" && new List<string>(t1.ShownByKind["Furnace"]).Contains("station:Furnace@-61,2") && new List<string>(t1.ShownByKind["Kiln"]).Contains("station:Kiln@-58,3"),
-            $"BASES3. 검수 L3: over the budget by a little ({full}/{full - 1}), the farthest outpost goes whole (its Furnace and Kiln rows), the nearer one keeps its head: {l1} ({string.Join(",", t1.Dropped)})");
-        Program.Check(t2Base.Count == 1 && l2 == string.Join(" | ", tMainBase) && !l2.Contains("[본 기지]") && t2M.BaseChars == tMainM.BaseChars
-            && string.Join(",", t2.Dropped) == "base.outpost:전초기지 tile:-60,0,base.outpost:전초기지 tile:100,0",
-            $"BASES3. 검수 L3: every outpost dropped — the main base's line without '[본 기지] ', the bytes of the main base alone: {l2}");
+        var tMainBase = AIShareBoard.RenderBaseLines(tMain);
+        Program.Check(tBoth.Dropped.Count == 0 && tBothBase.Count == 4 && tBothBase[0].StartsWith("[본 기지] Furnace 1개") && tBothBase[1].StartsWith("[전초기지 tile:100,0] Furnace 1개")
+            && tBothBase[2].StartsWith("[전초기지 tile:-60,0] Furnace 1개") && tBothBase[3].StartsWith("[전초기지 tile:-60,0] Kiln 1개")
+            && tMainBase.Count == 1 && !tMainBase[0].Contains("[본 기지]") && tMainM.BaseChars < tBothM.BaseChars,
+            $"BASES3. multiple outposts keep base labels in distance order while main-only omits '[본 기지] ': {string.Join(" | ", tBothBase)}");
         NoWayWords();
 
         // ---- B4: the wiring
@@ -197,7 +181,7 @@ public static class ShareBasesTests
             "BASES4. AIShare.SharedBase is the world's main base (AIBase.WorldBase, the core when not set); SharedBases the world's list; no member's BaseFact is read; InSharedBase is any base");
         Program.Check(ps.Contains("if (AIPlanShare.T1(true, S.Plan.HasNext, AtMainBase(server, player), kind))") && ps.Contains("var put = AIPlanShare.Before(leavesHere, leavesMain, shortLeave);") && ps.Contains("var tidy = put.tidy ? AIShare.TidySteps(rest, \"T2\") : null;") && AIPlanShare.Before(true, false, false).tidy == false && AIPlanShare.Before(false, true, false).tidy
             && ps.Contains("bool leavesMain = AIShare.InMainBase(me.x, me.z) && AIPlanShare.LeavesBase(st, mx, my, AIShareRules.TidyRadius);")
-            && tidy.Contains("var spot = DepositChestIn(w, p, id, m.X, m.Y, main);") && tidy.Contains("var main = AIShareBases.Main(SharedBases());") && !ps.Contains("AtSharedBase("),
+            && tidy.Contains("var spot = DepositChestIn(w, p, id, m.X, m.Y, main, maxRank: 0, onRankSkipped: v => skippedByRank = v);") && tidy.Contains("var main = AIShareBases.Main(SharedBases());") && !ps.Contains("AtSharedBase("),
             "BASES4. the tidy (T1 at the plan's end, T2 before leaving) only inside the main base, into the main base's chests — none at an outpost (the surplus is carried home)");
         Program.Check(ps.Contains("bool atBase = AtAnyBase(server, player);") && ps.Contains("if (AIPlanRules.IsHostTrigger(S.PlanTrigger) || !AtAnyBase(server, player)) return;")
             && ps.Contains("try { return AtAnyBase(server, player) ? AIShare.DepositSteps(true, true)")

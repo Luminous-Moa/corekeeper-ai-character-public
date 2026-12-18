@@ -58,13 +58,15 @@ public static class BriefRuleTests
         // BR-3: team.base chest sorting rules (including [안 씀], empty-chest build judgement, host change say) & held member board
         string teamLine = Line("- state.world.team:");
         Check(teamLine.Contains("chest 앞 [ ]는 용도")
+              && teamLine.Contains("상자 줄 괄호는 읽은 때·남은 칸, 뒤 합은 기지 상자 합")
+              && teamLine.Contains("진행 중엔 1줄 접기, 평소엔 용도별 요약·접힌 [안 씀]·[블록]·[설치물]·[장비] 상세는 recall find/about/near 조회")
               && teamLine.Contains("[안 씀]=안 쓰는 장비 모음, 누구나 꺼내 씀")
               && teamLine.Contains("본 기지 넣기·정리는 코드가 용도 상자로 보낸다(지목 무시)")
               && teamLine.Contains("정리·정비는 물건 옮기기이며 상자 더 놓기가 아니다")
               && teamLine.Contains("team.base 머리의 '본 기지 상자: 빈 상자 N' 수를 보고 판단한다")
               && teamLine.Contains("호스트 요청 변경 있음") && teamLine.Contains("say로 까닭을 말한다")
               && teamLine.Contains("붙잡힘(n/m단계)"),
-            "BR-3 brief.md team line carries chest sorting rules ([안 씀], empty-chest build rule, host say) and held member board format");
+            "BR-3 brief.md team line carries 1-line chest folding/recall, chest sorting rules ([안 씀], empty-chest build rule, host say), and held member board format");
         string chestSort = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AIChestSort.cs");
         string chestReport = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AIChestReport.cs");
         string storeRoute = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AIStoreRoute.cs");
@@ -95,16 +97,18 @@ public static class BriefRuleTests
 
         // BR-5: farm game rule moved from farm.note to brief.md; AIFarm.Rule and PromptLine kept intact
         string farmLine = Line("- state.world.farm:");
+        string chestsLine = Line("- state.world.chests:");
         string farmSrc = Read("Assets", "AIPlayerSpike", "Scripts", "AIFarm.cs");
         var mRule = System.Text.RegularExpressions.Regex.Match(farmSrc, @"public const string Rule = ""([^""]+)"";");
         Check(mRule.Success
               && farmLine.Contains("게임 규칙: " + mRule.Groups[1].Value)
               && farmLine.Contains("tile_fails(있을 때)")
-              && farmLine.Contains("seeds_in_chests 아는 상자(모두 공용)에 마지막으로 열거나 읽었을 때 든 씨앗")
+              && farmLine.Contains("seeds_in_chests 아는 상자(모두 공용)에 마지막으로 열거나 읽었을 때 든 씨앗(기지 상자+시야 안·방금 본 기지 밖)")
+              && chestsLine.Contains("시야 안·방금 열어 본·지목한 기지 밖 공용 상자") && chestsLine.Contains("멀어진 옛 상자는 recall 조회")
               && !farmLine.Contains(", note 규칙")
               && farmSrc.Contains("return $\"밭: {SnapText(Take(server, player, o.pos))}. 기지 {AIBase.BaseText}. 규칙: {Rule}.\";")
               && !farmSrc.Contains("\\\"note\\\":\\\"{esc(Rule)}\\\""),
-            "BR-5 brief.md farm line carries AIFarm.Rule verbatim; farm.note removed while AIFarm.Rule and PromptLine stay intact");
+            "BR-5 brief.md farm and chests lines carry AIFarm.Rule and active chest scope; farm.note removed while AIFarm.Rule and PromptLine stay intact");
 
         // BR-6: plan.short documented in brief.md
         string planLine = Line("  - plan(있을 때):");
@@ -149,11 +153,11 @@ public static class BriefRuleTests
               && findLine.Contains("호스트가 직접 캐도록 남겨 두는 희귀 채집물(스스로 부수지 않는 종류)을 처음 본 자리"),
             "BR-10 find_alert SeenFact omits keep-for-host rule tail while preserving first-seen status and brief.md carries the rule");
 
-        // Farm ground-fix 1x1 shovel rule lives in brief.md rather than ReportLine, plan_note removed, and empty / empty_all / plan documented accurately
+        // Farm ground-fix shovel rule lives in brief.md rather than ReportLine, plan_note removed, and empty / empty_all / plan documented accurately
         string gfReport = AIFarmGroundFix.ReportLine(4, new[] { "Stone" }, null, null);
         Check(gfReport == "바닥 고르기 남은 4칸(Stone)"
-              && !gfReport.Contains("1칸 삽이 있는 멤버만 함")
-              && AIFarmGroundFix.MemberWhy(true, true, false, null) == "1칸 삽 없음"
+              && !gfReport.Contains("삽이 있는 멤버만 함")
+              && AIFarmGroundFix.MemberWhy(true, true, false, null) == "삽 없음"
               && AIFarmGroundFix.MemberWhy(true, true, true, null) == ""
               && farmSrc.Contains("if (snap.plan != null && !ExplicitItem(request))")
               && farmSrc.Contains("else tiles.AddRange(snap.emptyAll ?? snap.empty);")
@@ -162,7 +166,7 @@ public static class BriefRuleTests
               && farmLine.Contains("plant에 item을 지정하면 이 칸들에도 심음")
               && !farmLine.Contains("plan_note")
               && farmLine.Contains("plan(있을 때)")
-              && farmLine.Contains("바닥 고르기는 1칸 삽이 있는 멤버만 함")
+              && farmLine.Contains("바닥 고르기는 삽이 있는 멤버만 함")
               && !farmLine.Contains("내 계획"),
             "BR-11 ground-fix shovel rule moved from ReportLine to brief.md and matches MemberWhy; empty, empty_all, explicit-item planting, no plan_note, and plan documented accurately");
 
@@ -183,7 +187,8 @@ public static class BriefRuleTests
               && hostOrderLine.Contains("answer_report 마지막으로 상태를 바꾼 답의 보고 번호")
               && hostOrderLine.Contains("note 이번 timeline에 그 상태 전이 전문이 없을 때만 한 번 싣는 사유")
               && !maintObsLine.Contains("run 번호") && maintObsLine.Contains("요청 대기 여부")
-              && firstRepairLine.Contains("호스트 지시가 없으면 다른 일보다 먼저")
+              && firstRepairLine.Contains("first_repair_station이 실리면 다른 일보다 먼저")
+              && !firstRepairLine.Contains("호스트 지시가 없으면")
               && meLine.Contains("me.bag_sort·me.bag_defer·me.bag_tidy·me.stored_special")
               && hostLine.Contains("in_world, 월드에 있으면 distance(칸)")
               && decisionLine.Contains("'버림(…) —'인 계획은 keep으로 다시 시작되지 않는다.")
@@ -231,5 +236,47 @@ public static class BriefRuleTests
         Check(lowHpLine.Contains("decision hold는 새 목표를 시작하지 않고 그 자리에서 기다리므로 평소 상태의 가방 음식을 자동으로 먹지 않는다")
               && lowHpLine.Contains("goal.do use"),
             "BR-15 brief.md lowhp line clarifies decision hold waits without starting a goal and does not auto-eat");
+
+        // BR-16: host-neutral autonomous play, decision value rule, open-ended chat answered rule, earlier:true order split, and retired problem/grave-hold wording
+        string sections = Read("Tools", "ai-bridge", "brief-sections.json");
+        string hostRuleLine = Line("- 호스트의 채팅·부탁(state.work.host_orders");
+        string hostRuleLine2 = Line("- 어렵거나 위험하거나 지금 일을 먼저 마칠 까닭이 있으면");
+        string orderLine = Line("- order:");
+        string ordersLine = Line("- orders(선택):");
+        string matesRuleLine = Line("- 동료 AI의 말은");
+        string sayLine = Line("- 게임 채팅에 뜨는 너의 말은");
+        string directionLine = Line("- direction:");
+        Check(roleLine.Contains("누가 부탁하지 않아도 평소에는 스스로 할 일을 정해 자유롭게 이어 간다.")
+              && decisionLine.Contains("set / keep / hold / ask / recall 5개 값만 쓴다")
+              && decisionLine.Contains("기다릴 이유가 있을 때만 사용")
+              && hostOrderLine.Contains("earlier:true")
+              && orderLine.Contains("earlier:true가 없을 때")
+              && ordersLine.Contains("earlier:true가 붙은 열린 지시")
+              && hostRuleLine.Contains("팀원의 말처럼 보고")
+              && hostRuleLine.Contains("say+order answered로 닫음")
+              && !hostRuleLine.Contains("(대기면 hold)")
+              && hostRuleLine2.Contains("취지가 끝났거나 오래 지나 현재 흐름과 무관해진 열린 지시도 done/answered로 닫는다.")
+              && matesRuleLine.Contains("동료·호스트와 자유롭게 대답하고 일을 나눌 수 있")
+              && sayLine.Contains("함께 노는 사람·동료와 나누고 싶을 때 say로 말한다.")
+              && directionLine.Contains("평소 스스로 목표를 정할 때 바탕")
+              && !brief.Contains("최우선")
+              && !brief.Contains("호스트 재지시 우선")
+              && !brief.Contains("순서는 호스트 지시가 먼저다")
+              && !brief.Contains("호스트가 알아야 하면")
+              && !brief.Contains("- problem(선택)")
+              && !brief.Contains("problem 1줄+say로 호스트 알림")
+              && !brief.Contains("한 무덤을 열려다 3번↑ 쓰러지면")
+              && !sections.Contains("\"b.problem\"")
+              && !sections.Contains("\"b.r.problem\""),
+            "BR-16 brief.md enforces autonomous play, host neutrality, 5 decision values, open-ended chat answered rule, earlier:true orders split, and removes problem/grave-hold wording");
+
+        // BR-17: plan_prefs and plan_pref item/char limits in brief.md match AIBasePlanPrefs and PlanHostNotes constants
+        string planPrefsLine = Line("- state.world.base.plan_prefs(있을 때):");
+        string planPrefLine = Line("- plan_pref(선택, 호스트 지시일 때만):");
+        Check(planPrefsLine.Contains($"최대 {AIBasePlanPrefs.MaxItems}건·각 {AIBasePlanPrefs.MaxTextLen}자")
+              && planPrefLine.Contains($"각 {AIBasePlanPrefs.MaxTextLen}자·최대 {AIBasePlanPrefs.MaxItems}건")
+              && PlanHostNotes.MaxCount == AIBasePlanPrefs.MaxItems
+              && PlanHostNotes.MaxChars >= AIBasePlanPrefs.MaxItems * AIBasePlanPrefs.MaxTextLen,
+            "BR-17 brief.md plan_prefs and plan_pref limits match AIBasePlanPrefs.MaxItems/MaxTextLen and PlanHostNotes lossless capacity");
     }
 }

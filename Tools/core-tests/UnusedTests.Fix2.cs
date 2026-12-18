@@ -63,7 +63,7 @@ public static partial class UnusedTests
     static void Fix2Wiring()
     {
         string gate = BagTidyTests.Src("AIPlanner.StoreRoute.cs"), mv = BagTidyTests.Src("AIPlanner.UnusedMove.cs"), carry = BagTidyTests.Src("AIPlanner.UnusedCarry.cs"), sort = BagTidyTests.Src("AIShare.ChestSortIdle.cs"), facts = BagTidyTests.Src("AIUnusedGearFacts.cs"), un = BagTidyTests.Src("AIPlanner.Unused.cs");
-        Check(gate.Contains("if (AIPlanShare.Soft(kind)) { if (UnusedStepGate(server, player, st, out bool keepWhere)) return true; if (!keepWhere) CodeStoreRecheck(server, player, st); return false; }")
+        Check(gate.Contains("if (AIPlanShare.Soft(kind)) { if (UnusedStepGate(server, player, st, out bool keepWhere)) return true; if (!keepWhere && CodeStoreRecheck(server, player, st, now)) return true; return false; }")
             && mv.Contains("keepWhere = !AIUnusedMove.Repick(mv);") && mv.Contains("var why = read ? AIUnusedMove.StepCheck(mv, now, room) : AIUnusedMove.StepWhy.Gone;")
             && mv.Contains("if (mv.Value == Judge.Share && !string.IsNullOrEmpty(st.Where)) mv.To = st.Where;"),
             "FIX2 wiring 중-1 · 중-2: a tidy step's start asks UnusedStepGate (StepCheck) before CodeStoreRecheck; an 안씀 step is never re-picked; a 나눔 step done says where it went");

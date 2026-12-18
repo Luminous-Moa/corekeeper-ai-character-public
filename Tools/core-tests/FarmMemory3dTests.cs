@@ -411,7 +411,7 @@ public static class FarmMemory3dTests
                 && obsCore.Contains("if (f.HeldTiles.Length > 0)")
                 && farm.Contains("if (rootToCut.Count > 0 || HasCuttableObstacleRoots(")
                 && Src("AIBrain.FarmScript.cs").Contains("var covered = AIFarm.RangeRootsForScript(server, player, o.pos, mode, request.Item, request.Where, snap, out string rNoHand);")
-                && Src("AIBrain.FarmScript.cs").Contains("AIFarmRoots.ScriptCandidatesFor(server, player, o, curKey, allRoots, rootNoHand, rootCands, preferOuter);")
+                && Src("AIBrain.FarmScript.cs").Contains("AIFarmRoots.ScriptCandidatesFor(server, player, o, curKey, resolvedRoots, rootNoHand, rootCands);")
                 && roots.Contains("public static void Sort(IEnumerable<int2> covered, string noHand, List<int2> cut, List<(int2 t, string why)> left)");
             Program.Check(doneHeld && wordsOk && wiring,
                 $"FM-C3. AreaDone rootLeft->DoneHeld ({doneHeld}), RangeBlocked wording ({wordsOk}), AreaJudge held.Count>0 & wiring ({wiring})");

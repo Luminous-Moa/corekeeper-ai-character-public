@@ -117,6 +117,165 @@ public static class CombatFactsTests
             "record: the outcome must distinguish engage, retreat and leave rules");
     }
 
+    static void TelemetryFixes()
+    {
+        // OutcomeReleased: non-taken, explicit release, escape/offTarget, emergency-stop, normal end
+        bool rNotTaken = AICombatDecide.OutcomeReleased(false, true, "w", true, true, "esc", true, "em", out string w0);
+        bool rExplicit = AICombatDecide.OutcomeReleased(true, true, "explicit", false, false, "", false, "", out string w1);
+        bool rEscapeWhy = AICombatDecide.OutcomeReleased(true, false, "", true, true, "달아남: 어그로 풀림", false, "", out string w2);
+        bool rEscapeBare = AICombatDecide.OutcomeReleased(true, false, "", false, true, "", false, "", out string w3);
+        bool rEndWhy = AICombatDecide.OutcomeReleased(true, false, "", true, false, "버팀 끝", false, "", out string w4);
+        bool rEndBare = AICombatDecide.OutcomeReleased(true, false, "", true, false, "", false, "", out string w5);
+        bool rEmergWhy = AICombatDecide.OutcomeReleased(true, false, "", false, false, "", true, "갈고리 오류", out string w6);
+        bool rEmergBare = AICombatDecide.OutcomeReleased(true, false, "", false, false, "", true, "", out string w7);
+        bool rNormal = AICombatDecide.OutcomeReleased(true, false, "", false, false, "", false, "", out string w8);
+        Program.Check(!rNotTaken && w0 == ""
+            && rExplicit && w1 == "explicit"
+            && rEscapeWhy && w2 == "달아남: 어그로 풀림"
+            && rEscapeBare && w3 == "escaped"
+            && rEndWhy && w4 == "버팀 끝"
+            && rEndBare && w5 == "released"
+            && rEmergWhy && w6 == "갈고리 오류"
+            && rEmergBare && w7 == "emergency-stop"
+            && !rNormal && w8 == "",
+            "OutcomeReleased: covers non-taken, explicit release, escape/offTarget, emergency-stop, and normal kill/down");
+
+        // OutcomeJson: fled & escaped fields with backward-compatible defaults
+        string ojDef = AICombatFacts.OutcomeJson(true, true, 2.5f, 150, 120, 1, false, false, "", "interim:fight", "", "");
+        string ojFlee = AICombatFacts.OutcomeJson(true, false, -1f, 150, 90, 2, false, true, "달아남: 3초", "interim:fight", "one-hit-down:leave", "one-hit-down:leave", fled: true, escaped: true);
+        var dj = JsonSerializer.Deserialize<JsonElement>(ojDef);
+        var fj = JsonSerializer.Deserialize<JsonElement>(ojFlee);
+        Program.Check(Strict(ojDef) && !dj.GetProperty("fled").GetBoolean() && !dj.GetProperty("escaped").GetBoolean()
+            && Strict(ojFlee) && fj.GetProperty("released").GetBoolean() && fj.GetProperty("releaseWhy").GetString() == "달아남: 3초"
+            && fj.GetProperty("fled").GetBoolean() && fj.GetProperty("escaped").GetBoolean(),
+            "OutcomeJson: emits fled and escaped flags with false defaults for legacy callers");
+
+        // EngageRecordKey & multi-stretch re-engage 1:1 code <-> note lifecycle (same enemy within 30s)
+        Program.Check(AICombatDecide.EngageRecordKey(100, 5, 0) == "engage:e100:5"
+            && AICombatDecide.EngageRecordKey(100, 5, 1) == "engage:e100:5#1"
+            && AICombatDecide.EngageRecordKey(100, 5, 2) == "engage:e100:5#2",
+            "EngageRecordKey: keeps legacy format for seq 0 and appends #seq for re-engages");
+
+        var rows = new List<string>();
+        var engine = new AIYesNoEngine { Record = rows.Add };
+        var st = new CombatScriptState(11);
+        var ep = new CombatEpisode();
+        st.BeginFight(9, 10f);
+        st.HeldId = 404;
+        st.TakeOver(10f);
+        ep.Take(9, 404, 10f, 0f, 0f);
+        string key0Open = AICombatDecide.BeginEngageStretch(st, 10f, 160, 0, "interim:fight", "");
+        engine.NoteCode("m1", key0Open, "combat.engage", "{}", true, 10.0);
+
+        // Stretch 0: kills first foe at t=12, takes 1 hit, decides one-hit-down leave, escapes at HP 110 / 1 hit
+        st.KilledAt = 12f;
+        st.EngageKilledAt = 12f;
+        st.LeaveRule = "one-hit-down:leave";
+        st.EngageLeaveRule = "one-hit-down:leave";
+        st.RetreatRule = "one-hit-down:leave";
+        st.EngageRetreatRule = "one-hit-down:leave";
+        st.HeldBackSaid = true;
+        ep.BeginFlight(12f, 0f, 0f);
+        ep.Fled = true;
+        ep.EndFlight(CombatFlightEnd.Escaped);
+        st.EscapeEnd(14f, "달아남: 어그로 풀림", 110, 1);
+        Program.Check(st.EndedByEscape && st.EscapeWhy == "달아남: 어그로 풀림" && st.EscapeHp == 110 && st.EscapeHits == 1,
+            "EscapeEnd records EscapeWhy, EscapeHp, and EscapeHits");
+
+        // Heals to HP 150, then re-engages same enemy within 5s (< 30s CodeRepeatSeconds); closes stretch 0 via production helper
+        bool taken0 = st.TookAt >= 0f;
+        bool fled0 = taken0 && ep.Fled && ep.FightN == st.FightN;
+        bool esc0 = AICombatFlee.RoundEscaped(taken0, ep, st.FightN);
+        bool rel0 = AICombatDecide.OutcomeReleased(taken0, st.Released, st.ReleaseWhy, st.EndedByEscape, esc0, st.EscapeWhy, st.EmergencyStopped || st.HadEmergencyStop, st.EmergencyStopWhy, out string rwhy0);
+        bool closed0 = AICombatDecide.CloseEngageStretch(st, closingPrior: true, taken0, -1f, st.FightSeenAt, 150, 1, downed: false, fled0, esc0, rel0, rwhy0, out string key0, out string json0);
+        engine.Note("m1", key0, json0, 15.0);
+        Program.Check(closed0 && st.EngageSeq == 1 && st.RetreatSaid == -1
+            && st.LeaveRule == "one-hit-down:leave" && st.RetreatRule == "one-hit-down:leave" && st.HeldBackSaid,
+            "CloseEngageStretch(closingPrior): increments EngageSeq and preserves fight-wide LeaveRule/RetreatRule/HeldBackSaid");
+
+        // Stretch 1: re-engage at HP 150 with 1 cumulative hit; ends downed with 0 additional hits and no kill in stretch 1
+        st.TakeOver(15f);
+        Program.Check(!st.EndedByEscape && st.EscapeWhy == "" && st.EscapeHp == -1 && st.EscapeHits == -1,
+            "TakeOver clears EscapeWhy, EscapeHp, and EscapeHits");
+        string key1Open = AICombatDecide.BeginEngageStretch(st, 15f, 150, 1, "interim:fight", "");
+        engine.NoteCode("m1", key1Open, "combat.engage", "{}", true, 15.0);
+        bool closed1 = AICombatDecide.CloseEngageStretch(st, closingPrior: false, taken: true, fightKilledAt: st.KilledAt, fightAt: st.FightSeenAt, hpNow: 0, hitsNow: 1, downed: true, fled: false, escaped: false, released: false, releaseWhy: "", out string key1, out string json1);
+        engine.Note("m1", key1, json1, 18.0);
+
+        var codeIds = new List<long>();
+        var noteIds = new List<long>();
+        foreach (string row in rows)
+        {
+            var el = JsonSerializer.Deserialize<JsonElement>(row);
+            string ev = el.GetProperty("ev").GetString();
+            long id = el.GetProperty("id").GetInt64();
+            if (ev == "code") codeIds.Add(id);
+            else if (ev == "note") noteIds.Add(id);
+        }
+        var note0Out = JsonSerializer.Deserialize<JsonElement>(rows[1]).GetProperty("outcome");
+        var note1Out = JsonSerializer.Deserialize<JsonElement>(rows[3]).GetProperty("outcome");
+        st.BeginFight(10, 20f);
+        Program.Check(closed1 && codeIds.Count == 2 && noteIds.Count == 2
+            && codeIds[0] != codeIds[1] && noteIds[0] == codeIds[0] && noteIds[1] == codeIds[1]
+            && note0Out.GetProperty("killed").GetBoolean() && note0Out.GetProperty("hits").GetInt32() == 1
+            && note0Out.GetProperty("hpStart").GetInt32() == 160 && note0Out.GetProperty("hpEnd").GetInt32() == 110
+            && note0Out.GetProperty("released").GetBoolean() && note0Out.GetProperty("fled").GetBoolean() && note0Out.GetProperty("escaped").GetBoolean()
+            && note0Out.GetProperty("leaveRule").GetString() == "one-hit-down:leave"
+            && !note1Out.GetProperty("killed").GetBoolean() && note1Out.GetProperty("hits").GetInt32() == 0
+            && note1Out.GetProperty("hpStart").GetInt32() == 150 && note1Out.GetProperty("hpEnd").GetInt32() == 0
+            && note1Out.GetProperty("downed").GetBoolean() && !note1Out.GetProperty("released").GetBoolean()
+            && note1Out.GetProperty("leaveRule").GetString() == ""
+            && st.EngageSeq == 0 && st.EscapeWhy == "" && st.EscapeHp == -1 && st.EscapeHits == -1
+            && st.EngageKilledAt < 0f && st.EngageLeaveRule == "" && st.EngageRetreatRule == "",
+            "production stretch lifecycle: isolates stretch 0 and stretch 1 kill/hits/hp/rules while preserving fight-wide rules and resetting in BeginFight");
+
+        // Emergency stop fact survives control-plane auto-clear until CombatScriptRound and resets in BeginFight
+        var es = new CombatScriptState(12);
+        var pDef = new CombatScriptParams();
+        es.BeginFight(15, 1f);
+        es.TakeOver(1f);
+        for (int k = 0; k < pDef.MaxEmergencyStops; k++)
+            es.ApplyEnd(CombatEndCause.Exception, pDef, 2f + k, "스킬 예외");
+        bool triggered = es.EmergencyStopped && es.HadEmergencyStop && es.EmergencyStopWhy == "스킬 예외";
+        es.EmergencyStopped = false;
+        bool relAfterClear = AICombatDecide.OutcomeReleased(true, es.Released, es.ReleaseWhy, es.EndedByEscape, false, es.EscapeWhy, es.EmergencyStopped || es.HadEmergencyStop, es.EmergencyStopWhy, out string esWhy);
+        es.BeginFight(16, 10f);
+        Program.Check(triggered && relAfterClear && esWhy == "스킬 예외" && !es.HadEmergencyStop && es.EmergencyStopWhy == "",
+            "emergency stop fact: persists across EmergencyStopped auto-clear for OutcomeReleased and resets in BeginFight");
+
+        // Wiring checks for swing/shot tracking, guard/leave engage recording, EscapeEnd snapshots, and prior-fight closeout
+        string Read(string name) => System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", name)).Replace("\r\n", "\n");
+        string sk = StripComments(Read("AICombatScriptSkill.cs"));
+        string jp = StripComments(Read("AICombatScriptSkill.Jump.cs"));
+        string mn = StripComments(Read("AICombatScriptSkill.Many.cs"));
+        string bs = StripComments(Read("AICombatScriptSkill.Boss.cs"));
+        string br = StripComments(Read("AIBrain.CombatScript.cs"));
+        string rl = StripComments(Read("AICombatRules.cs"));
+        string bossFightBody = MethodBody(bs, "private BodyInput BossFight(");
+        Program.Check(InOrder(MethodBody(sk, "private BodyInput Step("), "if (_firstTick < 0f)", "_swingSeqSaid = AIMotion.SwingSeq;")
+            && sk.Contains("private void TrackMeleeSwing(") && sk.Contains("private void TrackBossRangedShot(")
+            && jp.Contains("TrackMeleeSwing(server, player, eat.Active);")
+            && mn.Contains("TrackMeleeSwing(server, player, eat.Active);")
+            && bs.Contains("TrackMeleeSwing(server, player, eat.Active);") && bs.Contains("TrackBossRangedShot(server, player, eat.Active);")
+            && InOrder(bossFightBody, "if (boss == null || boss.Hp <= 0)", "TrackMeleeSwing(server, player, false);", "TrackBossRangedShot(server, player, false);", "HandleBossGone(server, player, em, now);"),
+            "wiring: JumpFight, ManyFight, and BossFight track melee swings and boss ranged shots including final-frame boss death");
+        Program.Check(sk.Contains("_st.EscapeEnd(now, \"다시 시도 끝: 적이 나를 노리지 않음\", sense.Hp, sense.Measure.HitsCounted);")
+            && mn.Contains("_st.EscapeEnd(now, \"여럿: 아무도 나를 노리지 않음\", sense.Hp, sense.Measure.HitsCounted);"),
+            "wiring: offTarget EscapeEnd call sites propagate concrete reasons and stretch HP/hit snapshots");
+        string obsBody = MethodBody(br, "private static CombatObserved CombatScriptObserve(");
+        string lvBody = MethodBody(br, "private static CombatObserved CombatScriptLeave(");
+        string stepBody = MethodBody(br, "private static bool CombatScriptStep(");
+        Program.Check(obsBody.Contains("AICombatRules.NoteGuardEngage(server, player, now, run.St, run.Held, run.Ep);")
+            && InOrder(lvBody, "if (taking)", "if (!st.EngageNoted || st.EndedByEscape)", "AICombatRules.NoteLeaveEngage(server, player, now, st, held, leaveRule, boss, why, run.Ep);", "st.LeaveRule = leaveRule;")
+            && MethodBody(rl, "public static void NoteGuardEngage(").Contains("CloseOpenEngage(st, sense, ep);")
+            && MethodBody(rl, "public static void NoteLeaveEngage(").Contains("CloseOpenEngage(st, sense, ep);")
+            && InOrder(stepBody, "bool newFight = AICombatChoices.On && st.FightN != AICombatChoices.N;",
+                "if (newFight && run.OpenFight >= 0 && run.OpenFight != AICombatChoices.N)",
+                "CombatScriptRound(run, st, sense, now, st.Downed ? \"Down\" : (run.OpenStarts == 0 ? \"notTaken\" : \"fightEnded\"));",
+                "if (newFight)"),
+            "wiring: guardOnly/leave record combat.engage, close prior open engage, and close unclosed prior fight before newFight reset");
+    }
+
     public static void Run()
     {
         var P = new CombatScriptParams();
@@ -364,7 +523,7 @@ public static class CombatFactsTests
             Program.Check(!ro.ReleasedNow && ro.Start && ro.Answered && !st.FleeOrder && !st.Released && st.InCharge && st.PassAnswer == CombatHandAnswer.FightOn,
                 "C3 hook: Pass without Flee takes via fallback CannotFleeAnswer (FightOn), never released");
             string bh = Src("AIBrain.CombatScript.cs"), kit = Src("AICombatScriptSkill.Kit.cs"), fl = Src("AICombatScriptSkill.Flee.cs"), sk2 = Src("AICombatScriptSkill.cs"), ru2 = Src("AICombatRules.cs");
-            int engAt = bh.IndexOf("pass = AICombatRules.Engage(server, player, now, run.St, run.Held, noMelee, out passWhy, out flee, out fleeHealth, out fleeUnwinnable, out fleeFoeName);", StringComparison.Ordinal);
+            int engAt = bh.IndexOf("pass = AICombatRules.Engage(server, player, now, run.St, run.Held, noMelee, out passWhy, out flee, out fleeHealth, out fleeUnwinnable, out fleeFoeName, run.Ep);", StringComparison.Ordinal);
             Program.Check(engAt > 0 && bh.Contains("SetCombatRecoveryWait(true, \"engage-health-flee\")") && sk2.Contains("AIBrain.SetCombatRecoveryWait(true, \"health-flee-start\")")
                 && ru2.Contains("RecoveryWait = AIBrain.CombatScriptRecoveryWait") && !ru2.Contains("SetCombatRecoveryWait(") && !bh.Contains("CombatScriptFleeRestNow"),
                 "RecoveryWait wiring: Engage reads CombatScriptRecoveryWait; health flee sets RecoveryWait only when flight starts (not inside Escape)");
@@ -390,6 +549,7 @@ public static class CombatFactsTests
         EngageRecords();
         OutcomeHealth();
         BossJoinsFight();
+        TelemetryFixes();
         var ff = new CombatFightFacts { Ok = true, Foe = "Cave\"ling\\x", FoeHp = 510, MyHp = 163, MyMaxHp = 172, HitsToKill = int.MaxValue, HitsICanTake = 2, Taken = new CombatHitTaken { OneHit = 83, Src = "calc", BaseSrc = "field", Ratio = -1f }, Dealt = new CombatDealt { Src = "unknown" }, Avoid = CombatAvoid.Avoidable, HasWeapon = true };
         string fj = AICombatFacts.FactsJson(ff, afterHit, false, 7);
         string oj = AICombatFacts.OutcomeJson(true, true, 1.52f, 163, 81, 1, false, false, "a \"quoted\"\nline", "interim:fight", "one-hit-down:leave-held");
@@ -402,24 +562,28 @@ public static class CombatFactsTests
         // ---- the wiring (Unity sources): where the decision points are called, the measure mode, the one leave place
         string Src(string name) => System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", name)).Replace("\r\n", "\n");
         string hook = Src("AIBrain.CombatScript.cs"), skill = Src("AICombatScriptSkill.cs"), rules = Src("AICombatRules.cs");
-        Program.Check(hook.Contains("if (taking && safety == CombatSafety.Ok && !retakeWaits) { try { pass = AICombatRules.Engage(server, player, now, run.St, run.Held, noMelee, out passWhy, out flee, out fleeHealth, out fleeUnwinnable, out fleeFoeName); }") && hook.Contains("Pass = pass, PassWhy = passWhy, Flee = flee, FleeHealth = fleeHealth, FleeUnwinnable = fleeUnwinnable, FleeFoeName = fleeFoeName"),
+        Program.Check(hook.Contains("if (taking && safety == CombatSafety.Ok && !retakeWaits) { try { pass = AICombatRules.Engage(server, player, now, run.St, run.Held, noMelee, out passWhy, out flee, out fleeHealth, out fleeUnwinnable, out fleeFoeName, run.Ep); }") && hook.Contains("Pass = pass, PassWhy = passWhy, Flee = flee, FleeHealth = fleeHealth, FleeUnwinnable = fleeUnwinnable, FleeFoeName = fleeFoeName"),
             "wiring: the engage decision runs at the heavy observation only when the fight would be taken (taking, the safety valve passed) — the watch never observes, so it never asks");
         string ruleCode = StripComments(rules), brainCode = StripComments(hook);
         string engageBody = MethodBody(ruleCode, "public static bool Engage(");
-        Program.Check(InOrder(engageBody, "if (AICombatSwitch.Measure) return false;", "st.EngageRule = Word(call, acts);",
-            "st.EngageNoteKey = Key(\"engage\", st);", "st.LeaveRule = AICombatDecide.LeaveRuleAfter(st.LeaveRule, call, acts);",
+        Program.Check(InOrder(engageBody, "if (AICombatSwitch.Measure) return false;", "CloseOpenEngage(st, sense, ep);",
+            "AICombatDecide.BeginEngageStretch(st, now, sense.Hp, sense.Measure.HitsCounted, Word(call, acts), engageLeave);",
+            "st.LeaveRule = AICombatDecide.LeaveRuleAfter(st.LeaveRule, call, acts);",
             "AIYesNo.NoteCode(AIAgent.Cur, st.EngageNoteKey, \"combat.engage\""),
-            "wiring: Engage skips measure mode and sets the rule, key and leave before recording");
+            "wiring: Engage skips measure mode, closes any open engage, and initializes the stretch before recording");
         Program.Check(MethodBody(ruleCode, "public static CombatCall Escape(").IndexOf(
             "AIYesNo.NoteCode(AIAgent.Cur, Key(\"retreat\", st), \"combat.retreat\"", StringComparison.Ordinal) >= 0,
             "wiring: Escape records the retreat decision");
         Program.Check(InOrder(MethodBody(ruleCode, "public static void NoteOutcome("),
-            "AICombatDecide.EngageOutcomeKey(st.EngageNoteKey, st.HeldId, st.FightN)", "st.EngageNoteKey = \"\";",
-            "AIYesNo.Note(AIAgent.Cur, key,", "st.EngageRule, st.RetreatRule, st.LeaveRule"),
-            "wiring: NoteOutcome consumes the engage key and records all three rules");
+            "AICombatDecide.CloseEngageStretch(st, closingPrior: false, taken, fightKilledAt, fightAt, hpEnd, hits, downed, fled, escaped, released, releaseWhy, out string key, out string outcomeJson)",
+            "AIYesNo.Note(AIAgent.Cur, key, outcomeJson);"),
+            "wiring: NoteOutcome closes the final engage stretch via CloseEngageStretch and records the outcome");
         Program.Check(InOrder(MethodBody(brainCode, "private static void CombatScriptRound("),
-            "int roundHp = downed ? 0 : sense.Hp;", "hp={roundHp} downed=", "AICombatRules.NoteOutcome(st, taken,", "roundHp, m.HitsCounted, downed);"),
-            "wiring: the round log and outcome use the same health, zero on down");
+            "int roundHp = downed ? 0 : sense.Hp;", "bool fled = ", "bool escaped = AICombatFlee.RoundEscaped(taken, run.Ep, st.FightN);",
+            "bool emergencyStopped = st.EmergencyStopped || st.HadEmergencyStop || run.BurstStopped;",
+            "bool released = AICombatDecide.OutcomeReleased(", "released={(released ? 1 : 0)}",
+            "hp={roundHp} downed=", "AICombatRules.NoteOutcome(st, taken, killedAt, run.FightAt, roundHp, m.HitsCounted, downed, fled, escaped, released, releaseWhy);"),
+            "wiring: the round log and outcome share health, flee/escape, persistent emergency stop, and OutcomeReleased");
 
         string leaveBody = MethodBody(brainCode, "private static CombatObserved CombatScriptLeave(");
         int takingBlock = leaveBody.IndexOf("if (taking)\n        {", StringComparison.Ordinal);

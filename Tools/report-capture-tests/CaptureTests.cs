@@ -409,10 +409,9 @@ public static class CaptureTests
             {
                 new AICook.PotMem { id = ObjectID.CookingPot, tile = new int2(2, 0), seenUnix = 980, avoidUse = new PotUse { Kind = PotUseKind.Avoid, Putting = true, By = "Grok" } },
             },
-            MemoryStations = new List<AIMemory.Station>
+            SharedStations = new List<AIMemory.Station>
             {
                 new AIMemory.Station { id = ObjectID.WoodenWorkBench, tile = new int2(2, 0), seenUnix = 980 }, // same tile as pot -> excluded
-                new AIMemory.Station { id = ObjectID.Torch, tile = new int2(3, 0), seenUnix = 980 }, // not craft/maintenance -> excluded
                 new AIMemory.Station { id = ObjectID.WoodenWorkBench, tile = new int2(4, 0), seenUnix = 970 }, // main base craft station
                 new AIMemory.Station { id = ObjectID.SalvageAndRepairStation, tile = new int2(22, 0), seenUnix = 960 }, // outpost maintenance facility
             },
@@ -427,16 +426,15 @@ public static class CaptureTests
             && placesSnap.Stations[1].Id == "SalvageAndRepairStation" && placesSnap.Stations[1].X == 22 && !placesSnap.Stations[1].InMain
             && placesSnap.Ores.Count == 1 && placesSnap.Ores[0].Ore == "CopperOre"
             && placesSnap.Waters.Count == 2,
-            "RC10 AIReportWorldGather.CapturePlaces excludes pot-tile and non-facility stations, separates main vs outpost InMain, and captures ores/water/farm");
-        // the base board's stations (PlanStations: my memory plus the stations only another member saw) go to places as well
-        rfPlaces.PlanStations = new List<AIMemory.Station>(rfPlaces.MemoryStations)
+            "RC10 AIReportWorldGather.CapturePlaces reads pre-filtered SharedStations, excludes pot-tile duplicates, separates main vs outpost InMain, and captures ores/water/farm");
+        // SharedStations carrying a board-only station (seen by another member) flows into places
+        rfPlaces.SharedStations = new List<AIMemory.Station>(rfPlaces.SharedStations)
         {
             new AIMemory.Station { id = ObjectID.WoodenWorkBench, tile = new int2(-9, 0), seenUnix = 990 }, // on the board only
         };
         var boardSnap = AIReportWorldGather.CapturePlaces(world, rfPlaces);
         Program.Check(boardSnap.Stations.Count == 3 && boardSnap.Stations.Exists(st => st.Id == "WoodenWorkBench" && st.X == -9 && st.InMain),
-            "RC10b CapturePlaces renders PlanStations (the base board's stations) when present, so the bridge opens what the mod counts as known");
-        rfPlaces.PlanStations = null;
+            "RC10b CapturePlaces renders SharedStations including board-only stations, so the bridge opens what the mod counts as known");
 
         // 4. WorldFactsGather (FarmFacts EmptyAll with/without plan, SeedsInChests = AIReportStock.FarmSeedsCount, CanHome/CanStore/CanCook)
         var pf = new BasePlanFarm { Total = 2 };

@@ -14,7 +14,7 @@
     <EmbeddedResource Include="fixtures/expedition-258.json" />
     <Compile Include="K6Probe.cs" />
     <Compile Include="Program.cs;Stubs.cs;GameBoundary.cs;PlannerBoundary.cs;TestExecInputs.cs;ExpeditionFlowTests.cs;ListStallFlowTests.cs;GoalCompletionTests.cs;ObservationReviewTests.cs;OrderCompletionTests.cs;UpperPlanTests.cs;CombatTrimTests.cs;ChoiceMemoryTests.cs;ReportSendGuardTests.cs;ObsBoundary7bTests.cs;FarmBoundaryTests.cs;MaintenanceBoundaryTests.cs;Stage9aC1ExecutionTests.cs;WalkStage5aExecutionTests.cs" />
-    <Compile Include="FarmStubs.cs;MoveStubs.cs;MaintenanceStubs.cs;ScriptBoundary.cs;ScriptExecutionTests.cs;JoinStartTests.cs;SleepUseExecutionTests.cs;ChestPointExecutionTests.cs;AutoBagTidyTests.cs" />
+    <Compile Include="FarmStubs.cs;MoveStubs.cs;MaintenanceStubs.cs;ScriptBoundary.cs;ScriptExecutionTests.cs;JoinStartTests.cs;SleepUseExecutionTests.cs;ChestPointExecutionTests.cs;AutoBagTidyTests.cs;CoopExecutionTests.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIBrain.StepPick.cs" Link="AIBrain.StepPick.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIBrain.GatherScript.cs" Link="AIBrain.GatherScript.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIBrain.NoneScript.cs" Link="AIBrain.NoneScript.cs" />

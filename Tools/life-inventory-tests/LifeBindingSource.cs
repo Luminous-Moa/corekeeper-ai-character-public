@@ -16,6 +16,7 @@ public static class AILife
         public LifeResultFact ResultFact;
         public int ResultRun;
         public long ResultUnix;
+        public long ResultTimelineSeq;
         public int ResultGoalRev = -1;
         public string FailKey = "", FailWhy = ""; public int FailRepeats;   // 가방상자 실기3 결함 4: the same execution failing for the same reason in a row
         public PendingReports ExecutionFailures = new PendingReports();
@@ -29,7 +30,7 @@ public static class AILife
         {
             s.Goal = AIGoals.Goal;
             s.Progress.Reset(s.Goal, AIGoals.GoalRevision);
-            s.ResultFact = null; s.ResultRun = 0; s.ResultUnix = 0; s.ResultGoalRev = -1; s.FailKey = s.FailWhy = ""; s.FailRepeats = 0;
+            s.ResultFact = null; s.ResultRun = 0; s.ResultUnix = 0; s.ResultTimelineSeq = 0; s.ResultGoalRev = -1; s.FailKey = s.FailWhy = ""; s.FailRepeats = 0;
             s.ExecutionFailures = new PendingReports();
         }
         return s;

@@ -227,7 +227,10 @@ public class SrcCut : Task
                 // ChestErrand asks it, as AIInventoryMenu.ChestErrand drops a row that is no progress), AIBase.InMainBase and StoreRoomChests (the
                 // old count's chests) as they are, AIChestAreas.Parse · Holds for its areas
                 string baseF = Read("AIBase.cs");
+                string scopeF = Read("AIInventory.StockScope.cs");
                 string cw = Member(invF, "internal static bool ChestWhere(World world, Entity player, string where, AIBase.ChestMem chest") ?? throw new InvalidOperationException("AIInventory.ChestWhere");
+                string tcbi = Member(scopeF, "internal static string TakeChestBaseId(") ?? throw new InvalidOperationException("AIInventory.TakeChestBaseId");
+                string iatc = Member(scopeF, "internal static bool IsActiveTakeChest(") ?? throw new InvalidOperationException("AIInventory.IsActiveTakeChest");
                 string imb = Member(baseF, "internal static bool InMainBase(") ?? throw new InvalidOperationException("AIBase.InMainBase");
                 string src = Member(baseF, "internal static List<ChestMem> StoreRoomChests(") ?? throw new InvalidOperationException("AIBase.StoreRoomChests");
                 // 보관base-통합 (2026-11-26): the one chest rule (AIInventory.BaseWhereChest, both forms), the one gate (AIInventory.AtBaseFor →
@@ -246,7 +249,7 @@ public class SrcCut : Task
                 _out.Append("namespace ErrandScene\n{\nusing global::Unity.Mathematics;\n")
                     .Append("public static partial class AIBase {\ninternal ").Append(brs).Append("\n").Append(scf).Append("\n").Append(imb).Append("\n").Append(src).Append("\n").Append(saw).Append("\n").Append(sst).Append("\n}\n")
                     .Append("public static partial class AIInventoryMenu {\n").Append(se).Append("\n").Append(sco).Append("\n").Append(pbe).Append("\n}\n")
-                    .Append("public static partial class AIInventory {\n").Append(owns).Append("\n").Append(gcw).Append("\n").Append(ibw).Append("\n").Append(cw).Append("\n").Append(bwc1).Append("\n").Append(bwc2).Append("\n").Append(bwc3).Append("\n").Append(bah).Append("\n").Append(abf).Append("\n}\n")
+                    .Append("public static partial class AIInventory {\n").Append(owns).Append("\n").Append(gcw).Append("\n").Append(ibw).Append("\n").Append(tcbi).Append("\n").Append(iatc).Append("\n").Append(cw).Append("\n").Append(bwc1).Append("\n").Append(bwc2).Append("\n").Append(bwc3).Append("\n").Append(bah).Append("\n").Append(abf).Append("\n}\n")
                     .Append("public static partial class AIChestAreas {\n").Append(gch).Append("\n").Append(isa).Append("\n").Append(apar).Append("\n").Append(ahol).Append("\n}\n}\n");
             }
             // On the take scene's stand-ins (TakeScene.cs): AIBrain.CraftScript's take block note as it is (the try body after its first line) and the
@@ -298,6 +301,7 @@ public class SrcCut : Task
                 var sb = new StringBuilder();
                 sb.Append("namespace StoreRouteScene\n{\nusing System;\nusing System.Collections.Generic;\nusing global::Unity.Mathematics;\npublic static partial class AIShare\n{\n")
                   .Append("    ").Append(roledMin.Value).Append("\n")
+                  .Append("    public static int ChestRolesVer { get; private set; }\n")
                   .Append("    ").Append(maxPlans.Value).Append("\n")
                   .Append("    private static readonly Dictionary<string, (List<SortChest> rows, ChestRoleTable roles, bool live, int ver, long ms)> _roledAt = new Dictionary<string, (List<SortChest>, ChestRoleTable, bool, int, long)>(StringComparer.Ordinal);\n")
                   .Append("    private static readonly HashSet<string> _overSaid = new HashSet<string>(StringComparer.Ordinal);\n");
@@ -305,6 +309,7 @@ public class SrcCut : Task
                     sb.Append(Member(sr, h) ?? throw new InvalidOperationException("StoreRouteScene " + h)).Append("\n");
                 sb.Append(Member(cr, "public static void ChestSortTeamPrep(") ?? throw new InvalidOperationException("StoreRouteScene ChestSortTeamPrep")).Append("\n");
                 sb.Append(Member(dp, "public static ShareChestSpot DepositChestIn(") ?? throw new InvalidOperationException("StoreRouteScene DepositChestIn")).Append("\n");
+                sb.Append(Member(dp, "internal static ShareChestSpot DepositChestInInternal(") ?? throw new InvalidOperationException("StoreRouteScene DepositChestInInternal")).Append("\n");
                 sb.Append(Member(dp, "internal static ShareChestSpot PickByWay(") ?? throw new InvalidOperationException("StoreRouteScene PickByWay")).Append("\n");
                 sb.Append(Member(ow, "internal static OwedStorePick OwedStoreTurn(") ?? throw new InvalidOperationException("StoreRouteScene OwedStoreTurn")).Append("\n");
                 sb.Append("}\n}\n");
@@ -340,9 +345,11 @@ public class SrcCut : Task
                 string[] bookMembers = new[]
                 {
                     "public static bool Note(",
+                    "static bool TryReadOccupancy(",
                     "public static void Adopt(",
                     "static List<ShareBase> BaseList(",
-                    "private static Func<int2, int> MakeBaseAt(",
+                    "private static Func<int2, int> MakeBaseAt(List<ShareBase> bases)",
+                    "private static Func<int2, int> MakeBaseAt(List<ShareBase> bases, out Func<int2, bool> mainFarm)",
                     "public static int BaseAt(",
                     "public static AIFarmScope.Pick Pick(",
                     "public static List<int2> Field(int2 me)",
@@ -475,6 +482,8 @@ public class SrcCut : Task
                 string manyEscOrder = Between(mn, "        // the escape rows with the other threats (3.10)\n", "\n        var eat = EatStep(") ?? throw new InvalidOperationException("CombatCloseoutScene ManyEscapeOrder");
                 string keepRanged5 = Member(sh, "private string KeepRanged(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, float now)") ?? throw new InvalidOperationException("CombatCloseoutScene KeepRanged/5");
                 string keepRanged6 = Member(sh, "private string KeepRanged(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, float now, out bool weaponLost)") ?? throw new InvalidOperationException("CombatCloseoutScene KeepRanged/6");
+                string tryKiteBreak = Member(sk, "private bool TryKiteBreakLeave(") ?? throw new InvalidOperationException("CombatCloseoutScene TryKiteBreakLeave");
+                string cannotFleeAns = Member(sk, "private BodyInput CannotFleeAnswer(") ?? throw new InvalidOperationException("CombatCloseoutScene CannotFleeAnswer");
                 string shootFight = Member(sh, "private BodyInput ShootFight(") ?? throw new InvalidOperationException("CombatCloseoutScene ShootFight");
                 string shooter = Member(rg, "internal static bool Shooter(") ?? throw new InvalidOperationException("CombatCloseoutScene Shooter");
                 string fleeCannot = Member(fl, "private BodyInput FleeCannot(") ?? throw new InvalidOperationException("CombatCloseoutScene FleeCannot");
@@ -527,6 +536,8 @@ public class SrcCut : Task
                   .Append(guardStep).Append("\n")
                   .Append(keepRanged5).Append("\n")
                   .Append(keepRanged6).Append("\n")
+                  .Append(tryKiteBreak).Append("\n")
+                  .Append(cannotFleeAns).Append("\n")
                   .Append(shootFight).Append("\n")
                   .Append(shooter).Append("\n")
                   .Append(fleeCannot).Append("\n")

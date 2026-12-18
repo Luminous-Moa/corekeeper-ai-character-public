@@ -1005,8 +1005,8 @@ public static partial class AIBrain
         AITunnel.PlanBatch.MergeOff = true;
         PlanC(world, player, new int2(49, 0), out _, materialPlans: plans);
         AITunnel.PlanBatch.MergeOff = false;
-        Program.Check(plans.Calls == 3 && AITunnel.Calls == 13,
-            "material: window edge, non-default policy or fill limit, window off and merge off use ordinary plans");
+        Program.Check(plans.Calls == 4 && AITunnel.Calls == 13,
+            "material: window-inside target shares materialPlans; non-default policy or fill limit, window off and merge off use ordinary plans");
 
         foreach (bool batch in new[] { false, true })
         {
@@ -1015,14 +1015,14 @@ public static partial class AIBrain
             var built = PlanC(world, player, far, out _, materialPlans: plans);
             var repeated = PlanC(world, player, far, out _, materialPlans: plans);
             Program.Check(built != null && !ReferenceEquals(fresh, built) && ReferenceEquals(built, repeated)
-                && _building.Plans.Count == 1 && AITunnel.Calls == calls + 1 && AITunnel.DirectCalls == direct + (batch ? 0 : 1) && plans.Calls == 3,
+                && _building.Plans.Count == 1 && AITunnel.Calls == calls + 1 && AITunnel.DirectCalls == direct + (batch ? 0 : 1) && plans.Calls == 4,
                 $"material: preparation owns its search and cache even with an owner supplied (batch={batch})");
             _building.Batch?.Release();
         }
         _building = null;
         plans.Dispose();
         PlanC(world, player, new int2(50, 0), out _, materialPlans: plans);
-        Program.Check(plans.Calls == 3 && AITunnel.Calls == 16, "material: a disposed owner cannot be reopened on a fresh miss");
+        Program.Check(plans.Calls == 4 && AITunnel.Calls == 16, "material: a disposed owner cannot be reopened on a fresh miss");
         _building = outer;
     }
 

@@ -225,15 +225,16 @@ foreach ($decl in @(
     'private static void NoteRejected\(', 'public static void OnBackUp\(', 'private static void AlertsSettled\(',
     'private static bool PendingFree\b',
     'private static void Answer\(', 'private static void Apply\(',
+    'private static void ApplyPlanPref\(', 'private static void MarkPlanPrefOrdersApplied\(',
     'internal static void ApplyStepExtras\(', 'private static void SetGoalFrom\(',
     'private static List<HostOrder> OnOrder\(', 'private static void ReportCompletionConflict\(',
-    'private static string CheckReason\(', 'private static string CraftRefused\(', 'private static string StepForm\(',
+    'private static string CheckReason\(', 'private static string UseRefused\(', 'private static string CraftRefused\(', 'private static string StepForm\(',
     'private static string Trim\('))
 {
     $planner += Get-Member $plannerLines $decl 'planner member'
 }
 $planner += Get-SourceMembers 'AIPlanner.StationIntent' @(
-    'private enum SiAt\b', 'private static long SiNowMs\b', 'private static string SiSig\(',
+    'private enum SiAt\b', 'private static long SiNowMs\b', 'private static string SiSig\(', 'private static void SyncSiRowKey\(',
     'private static void StationIntentTaken\(World server, Entity player, float now, SiAt at, ref string note\)')
 $chestSortLines = Get-Content -LiteralPath (Join-Path $repoRoot 'Assets/AIPlayerSpike/Scripts/AIPlanner.ChestSort.cs') -Encoding utf8
 $planner += Get-Member $chestSortLines 'private static bool ChestFirstSkip\(' 'first step deferral'
@@ -261,6 +262,14 @@ foreach ($decl in @('internal static string StoreStepKind\(', 'private static st
 }
 $planShortLines = (Get-Content -LiteralPath (Join-Path $repoRoot 'Assets/AIPlayerSpike/Scripts/AIPlanner.PlanShort.cs') -Raw -Encoding utf8) -split "`r?`n"
 $planner += Get-Member $planShortLines 'internal static List<string> PeekPlanAndExtraItems\(' 'plan-short PeekPlanAndExtraItems'
+$coopLines = (Get-Content -LiteralPath (Join-Path $repoRoot 'Assets/AIPlayerSpike/Scripts/AIPlanner.Coop.cs') -Raw -Encoding utf8) -split "`r?`n"
+foreach ($decl in @(
+    'public const string CoopTrigger\b',
+    'internal static bool CoopSendNow\(float now, ref string pendingTrigger, ref float retryAt\)',
+    'private static bool CoopSendNow\(float now\)'))
+{
+    $planner += Get-Member $coopLines $decl 'coop member'
+}
 $nextLine = @($plannerLines | Where-Object { $_.Contains('if (S._planNext) { S._planNext = false; ') -and $_.Contains('StartNextStep(') })   # the line may time StartNextStep in a frame-profiler section
 if ($nextLine.Count -ne 1) { throw 'Actual next-step scheduler changed' }
 $resumeLine = @($plannerLines | Where-Object { $_.Contains('HeldResumeTick(server, player, now);') })   # a waiting keep on a held step starts it again just before the next-step line
@@ -457,6 +466,7 @@ foreach ($decl in @(
     'private static void ApplyDirectBlocked\(',
     'private static void CraftScriptApply\(',
     'private static int ApplyEmptyTakeRecheckBranch\(',
+    'private static string BuildFarTakeHint\(',
     'internal static void CraftScriptBlockFromApproach\('))
 {
     $craftBlockPart += Get-Member $craftScriptLines $decl 'AIBrain.CraftScript member'

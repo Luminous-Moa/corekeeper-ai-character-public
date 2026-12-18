@@ -21,6 +21,7 @@ namespace FarmPlotScene
     {
         public static readonly List<string> Logs = new List<string>();
         public static void Log(string msg) => Logs.Add(msg);
+        public static void LogError(string msg, Exception e) => Logs.Add(msg + ": " + e?.Message);
     }
 
     public static class AIVision
@@ -32,9 +33,31 @@ namespace FarmPlotScene
     public static class AIFarm
     {
         public static readonly HashSet<int2> DugTiles = new HashSet<int2>();
+        public static readonly HashSet<int2> WateredTiles = new HashSet<int2>();
+        public static readonly Dictionary<int2, int> CropTiles = new Dictionary<int2, int>();
         public static readonly Dictionary<string, List<int2>> AreaMap = new Dictionary<string, List<int2>>(StringComparer.Ordinal);
         public static bool IsDug(AITileReader tr, int2 t) => DugTiles.Contains(t);
+        public static bool IsWatered(AITileReader tr, int2 t) => WateredTiles.Contains(t);
+        public static Dictionary<int2, int> CropsInView(World server, float3 pos) => CropTiles;
         public static List<int2> AreaTiles(string where) => AreaMap.TryGetValue(where ?? "", out var l) ? new List<int2>(l) : new List<int2>();
+    }
+
+    public static class AIObjects
+    {
+        public static readonly HashSet<int2> BlockedTiles = new HashSet<int2>();
+        public static readonly HashSet<int2> OccupiedTiles = new HashSet<int2>();
+        public static bool ThrowOnRead;
+        public static HashSet<int2> BlockedInView(World server, Entity player, out string note)
+        {
+            if (ThrowOnRead) throw new InvalidOperationException("simulated occupancy read failure");
+            note = "";
+            return BlockedTiles;
+        }
+        public static HashSet<int2> OccupiedInView(World server, Entity player)
+        {
+            if (ThrowOnRead) throw new InvalidOperationException("simulated occupancy read failure");
+            return OccupiedTiles;
+        }
     }
 
     public static class AIBase
@@ -98,6 +121,7 @@ namespace FarmPlotScene
     {
         public static AIFarmPlots _book = new AIFarmPlots();
         public static int SaveCalls;
+        static string _occErr;
         static AIFarmPlots Book() => _book;
         static void Save() => SaveCalls++;
         public static bool Has(int2 t) => _book.Has(t);
@@ -109,7 +133,13 @@ namespace FarmPlotScene
             _book = new AIFarmPlots();
             SaveCalls = 0;
             AIFarm.DugTiles.Clear();
+            AIFarm.WateredTiles.Clear();
+            AIFarm.CropTiles.Clear();
             AIFarm.AreaMap.Clear();
+            AIObjects.BlockedTiles.Clear();
+            AIObjects.OccupiedTiles.Clear();
+            AIObjects.ThrowOnRead = false;
+            _occErr = null;
             AIBase.Bases.Clear();
             AIBasePlan.On = true;
             AIBasePlan._world = "world1";

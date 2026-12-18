@@ -66,15 +66,32 @@ namespace ErrandScene
                 if (MainRoleChest.TryGetValue(it, out var t)) { var m = AIBase.Known.Find(c => math.all(c.tile == t)); if (m != null) picks.Add((m, it)); }
             return true;
         }
+        public static List<ShareBase> SharedBases()
+        {
+            var l = new List<ShareBase>();
+            foreach (var t in AIBase.BaseTiles)
+            {
+                bool main = t.x == -82 && t.y == 32;
+                l.Add(new ShareBase(main ? "base" : $"tile:{t.x},{t.y}", main, t.x, t.y));
+            }
+            return l;
+        }
     }
     public static partial class AIInventory
     {
         public static readonly HashSet<int2> CoreSide = new HashSet<int2>();
+        public static readonly HashSet<int2> VisibleTiles = new HashSet<int2>();
+        internal static Func<long, int2, bool> JustLookedAt;
+        internal static HashSet<int2> VisibleChestTiles(World world, Entity player) => new HashSet<int2>(VisibleTiles);
         static bool BaseTableTake(AIBase.ChestMem chest, ObjectID takeItem) => false;
         internal static bool BaseChestContext(World world, Entity player, int2 tile) => CoreSide.Contains(tile);
         static bool InArea(string area, AIBase.ChestMem chest) => AIChestAreas.Holds(area, chest.tile);
-        internal static Entity MenuVisibleChest(World world, Entity player, AIBase.ChestMem m) => Entity.Null;
-        internal static int ChestCount(World world, Entity chest, ObjectID id, int variation) => 0;
+        internal static Entity MenuVisibleChest(World world, Entity player, AIBase.ChestMem m) => m != null && VisibleTiles.Contains(m.tile) ? new Entity { Id = m.id } : Entity.Null;
+        internal static int ChestCount(World world, Entity chest, ObjectID id, int variation)
+        {
+            var m = AIBase.Known.Find(x => x.id == chest.Id);
+            return m != null && m.holds.TryGetValue(id, out int n) ? n : 0;
+        }
     }
     public static partial class AIChestAreas { }
     public static partial class AIInventoryMenu
@@ -99,7 +116,7 @@ namespace ErrandScene
         static void Reset(bool sortOn, bool rolesDecide)
         {
             AITestSwitches.ChestSortActive = sortOn; AIShare.RolesDecide = rolesDecide; AIShare.RoleChest.Clear(); AIShare.SortedTiles.Clear(); AIShare.MainRolesDecide = false; AIShare.MainRoleChest.Clear();
-            AIBase.Known.Clear(); AIBase.BaseTiles.Clear(); AIBase.Bag.Clear(); AIBase.PickTiles.Clear(); AIInventory.CoreSide.Clear();
+            AIBase.Known.Clear(); AIBase.BaseTiles.Clear(); AIBase.Bag.Clear(); AIBase.PickTiles.Clear(); AIInventory.CoreSide.Clear(); AIInventory.VisibleTiles.Clear(); AIInventory.JustLookedAt = null;
             AIBase.Known.Add(new AIBase.ChestMem { id = 1, tile = Ck });                                          // the base chest, far
             AIBase.Known.Add(new AIBase.ChestMem { id = 2, tile = Outside, holds = { [ObjectID.CopperOre] = 4 } });   // outside every base, near
             AIBase.BaseTiles.Add(Ck);
@@ -151,11 +168,26 @@ namespace ErrandScene
             C(Run(Bare()) == null, "F1-5 a bare store with nothing storable: no row");
             Reset(true, false); AIBase.Known.Find(m => math.all(m.tile == Ck)).full = true;
             C(Run(Bare()) == null, "F1-5 on, the base chest full and only an outside chest else: no row (not the outside chest)");
-            // 6. a take as before: with an item it goes to the chest that holds it, outside too; without an item none
+            // 6. default take (where omitted) uses active scope only; explicit chest/area/base still reaches outside chests
             Reset(true, false);
+            C(Run(new AIGoal { kind = GoalKind.Take, item = ObjectID.CopperOre }) == null,
+                "F1-6a default take without where skips out-of-view non-base chest");
+            C(Run(new AIGoal { kind = GoalKind.Take, item = ObjectID.CopperOre, where = "null" }) == null,
+                "F1-6b default take with where=\"null\" skips out-of-view non-base chest");
+            r = Run(new AIGoal { kind = GoalKind.Take, item = ObjectID.CopperOre, where = "area:-30,5,10" });
+            C(r != null && r.key.StartsWith("errand_take ", StringComparison.Ordinal) && math.all(r.tile == Outside),
+                "F1-6c explicit area take still reaches out-of-view outside chest");
+            AIInventory.VisibleTiles.Add(Outside);
             r = Run(new AIGoal { kind = GoalKind.Take, item = ObjectID.CopperOre });
-            C(r != null && r.key.StartsWith("errand_take ", StringComparison.Ordinal) && math.all(r.tile == Outside), "F1-6 a take of CopperOre: the outside chest that holds it (takes are not filtered)");
-            C(Run(new AIGoal { kind = GoalKind.Take }) == null, "F1-6 a take naming no item: no row (as before)");
+            C(r != null && r.key.StartsWith("errand_take ", StringComparison.Ordinal) && math.all(r.tile == Outside),
+                "F1-6d default take includes outside chest while in view");
+            AIInventory.VisibleTiles.Clear();
+            AIInventory.JustLookedAt = (unix, t) => math.all(t == Outside);
+            r = Run(new AIGoal { kind = GoalKind.Take, item = ObjectID.CopperOre });
+            C(r != null && r.key.StartsWith("errand_take ", StringComparison.Ordinal) && math.all(r.tile == Outside),
+                "F1-6e default take includes outside chest while just looked");
+            AIInventory.JustLookedAt = null;
+            C(Run(new AIGoal { kind = GoalKind.Take }) == null, "F1-6f a take naming no item: no row");
             // 7. another goal kind: none
             C(Run(new AIGoal { kind = GoalKind.Give, item = ObjectID.Wood }) == null && Run(new AIGoal { kind = GoalKind.None }) == null, "F1-7 a give / no goal: no row");
 

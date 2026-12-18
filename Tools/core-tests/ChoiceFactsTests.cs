@@ -67,7 +67,7 @@ public static class ChoiceFactsTests
         Program.Check(validationEnd >= 0 && !tunnelLf.Contains("MarkChanged(\"장애물 범위\")") && !tunnelLf.Contains("MarkChanged(\"장애물 위치\")")
             && !tunnelLf.Contains("MarkChanged(\"장애물 재관측 실패\")")
             && validationBody.Contains("tr = null;")
-            && validationBody.Contains("ReadFact(t, objBlocked, original)") && validationBody.Contains("MarkChanged(\"타일 (\"")
+            && validationBody.Contains("ReadFact(t, objBlocked, objOccupied, original)") && validationBody.Contains("MarkChanged(\"타일 (\"")
             && validationBody.Contains("MarkChanged(\"검증 중 위치\")"),
             "batch validation ignores moving objects, avoids eager tr creation out of view, and still cancels on in-view terrain, position, and tool change");
         Program.Check(tunnelLf.Contains("AITravel.TryGetObservedTile(t, out var obs)")

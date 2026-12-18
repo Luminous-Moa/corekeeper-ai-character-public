@@ -15,7 +15,7 @@ public static class MemKnownTickTests
     private static AISqlite Ro(string path) => AISqlite.Open(path, create: false, readOnly: true);
     private static List<string[]> Rows(string path, string sql, params object[] a) { using (var c = Ro(path)) return c.Rows(sql, a); }
 
-    public static void Run() { Ticks(); Wiring(); HoldWiring(); WalkingStation(); TwoTiles(); AvoidFromFile(); BeforeAttach(); }
+    public static void Run() { Ticks(); Wiring(); HoldWiring(); WalkingStation(); TwoTiles(); AvoidFromFile(); BeforeAttach(); ChestReadDedup(); }
 
     // known.json's dictionaries by AIKnowledge.Note's rule (insertion order kept: the file's seenId order)
     private sealed class FileModel
@@ -170,6 +170,49 @@ WHERE z.kind = 'avoid_zone' AND e.member_id = 'claude' AND e.kind = 'avoid_set' 
         C(kn.Contains("s.seen[(int)id] = unix; s.dirty = true; s.playKinds.Add(((int)id, false, unix));") && kn.Contains("s.held[(int)id] = unix; s.dirty = true; s.playKinds.Add(((int)id, true, unix));")
           && kn.Contains("s.playTiles.Add((wk, unix));") && kn.Contains("s.playTiles.Add((ok, unix));") && hooks.Contains("KnownBeforeAttach(m);") && hooks.Contains("m.feed.KnownBefore(kinds, tiles, KindName, m.kindsSeen, m.kindsHeld, m.tilesKnown);"),
             "MDB-K7 AIKnowledge.Note keeps this play's new kinds / tiles, AIMemSql.AttachSnapshot posts them");
+    }
+
+    private static void ChestReadDedup()
+    {
+        var guard = new AIMemChestReadGuard();
+        KeyValuePair<string, int> KV(string k, int n) => new KeyValuePair<string, int>(k, n);
+        var idsA = new[] { 100, 200 };
+        var itemsA = new[] { KV("Wood", 10), KV("CopperBar", 5) };
+        var idsAUnsorted = new[] { 200, 100 };
+        var itemsAUnsorted = new[] { KV("CopperBar", 5), KV("Wood", 10) };
+
+        bool first = guard.ShouldRecord("c1", "opened", 1000, 4, -1, 18, 16, idsA, itemsA);
+        bool sameSecDup = guard.ShouldRecord("c1", "opened", 1000, 4, -1, 18, 16, idsA, itemsA);
+        bool sameSecUnsortedDup = guard.ShouldRecord("c1", "reread", 1000, 4, -1, 18, 16, idsAUnsorted, itemsAUnsorted);
+        C(first && !sameSecDup && !sameSecUnsortedDup, "MDB-K8 AIMemChestReadGuard blocks identical chest contents in the same second");
+
+        bool nextSec = guard.ShouldRecord("c1", "opened", 1001, 4, -1, 18, 16, idsA, itemsA);
+        bool countChanged = guard.ShouldRecord("c1", "opened", 1001, 4, -1, 18, 16, idsA, new[] { KV("Wood", 9), KV("CopperBar", 5) });
+        bool kindChanged = guard.ShouldRecord("c1", "opened", 1001, 4, -1, 18, 16, new[] { 100, 300 }, new[] { KV("Wood", 9), KV("Fiber", 5) });
+        bool slotsChanged = guard.ShouldRecord("c1", "opened", 1001, 4, -1, 36, 16, new[] { 100, 300 }, new[] { KV("Wood", 9), KV("Fiber", 5) });
+        bool freeChanged = guard.ShouldRecord("c1", "opened", 1001, 4, -1, 36, 15, new[] { 100, 300 }, new[] { KV("Wood", 9), KV("Fiber", 5) });
+        bool tileChanged = guard.ShouldRecord("c1", "opened", 1001, 5, -1, 36, 15, new[] { 100, 300 }, new[] { KV("Wood", 9), KV("Fiber", 5) });
+        C(nextSec && countChanged && kindChanged && slotsChanged && freeChanged && tileChanged,
+            "MDB-K8 AIMemChestReadGuard allows different second, count, kind, slots, free, or tile");
+
+        bool placed1 = guard.ShouldRecord("c1", "placed", 1001, 5, -1, 36, 15, new[] { 100, 300 }, new[] { KV("Wood", 9), KV("Fiber", 5) });
+        bool placed2 = guard.ShouldRecord("c1", "placed", 1001, 5, -1, 36, 15, new[] { 100, 300 }, new[] { KV("Wood", 9), KV("Fiber", 5) });
+        bool otherChest = guard.ShouldRecord("c2", "opened", 1001, 5, -1, 36, 15, new[] { 100, 300 }, new[] { KV("Wood", 9), KV("Fiber", 5) });
+        bool otherChestDup = guard.ShouldRecord("c2", "opened", 1001, 5, -1, 36, 15, new[] { 100, 300 }, new[] { KV("Wood", 9), KV("Fiber", 5) });
+        C(placed1 && placed2 && otherChest && !otherChestDup,
+            "MDB-K8 AIMemChestReadGuard always allows via=placed and tracks chests independently");
+
+        guard.ClearTile(5, -1);
+        bool afterGone = guard.ShouldRecord("c1", "opened", 1001, 5, -1, 36, 15, new[] { 100, 300 }, new[] { KV("Wood", 9), KV("Fiber", 5) });
+        C(afterGone, "MDB-K8 ClearTile resets dedup state for chests on that tile");
+
+        string scripts = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "Assets", "AIPlayerSpike", "Scripts"));
+        string hooks = File.ReadAllText(Path.Combine(scripts, "AIMemSql.Hooks.cs"));
+        string bas = File.ReadAllText(Path.Combine(scripts, "AIBase.cs"));
+        C(hooks.Contains("if (!m.chestReadGuard.ShouldRecord(key, via, unix, t.x, t.y, v.slots, v.free, ids, items)) return;")
+          && hooks.Contains("m.chestReadGuard.ClearTile(t.x, t.y);")
+          && bas.Contains("if (!_pendingNoted) { _pendingNoted = true; AIBase.NoteOpened(server, _chest); }"),
+            "MDB-K8 AIMemSql.Hooks ChestRead/ChestGone and TakeSkill pending note wiring");
     }
     private const double AIMemSqlPresence = 30;   // AIMemSql.PresenceEverySecs (AIMemSql is not in the core tests)
 }

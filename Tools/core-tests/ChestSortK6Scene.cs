@@ -1,6 +1,4 @@
-// 기지 공용 상자 분류 정리 K6 시험 43 (design.md 8-1 43, 검수 review-k6 L4): the saved states whose report text with the switch off must stay
-// byte for byte what the build before K6 made. Only APIs older than K6 are used here, so this file builds on 5bd5291d's Core as it is — the
-// fixture (fixtures/sort-k6-off-report.txt) was written by it there (AllText), and SORT-K6 compares the text of today's Core with it.
+// Saved multi-base and chest states used by ChestSortK6Tests (main base, outpost, board, plan, events).
 using System;
 using System.Collections.Generic;
 using System.Text;

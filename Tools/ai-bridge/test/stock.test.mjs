@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { judge, unseenWords, readStock, inKnow, knowText, stationsOf, placedOf, baseChestKeys, STOCK_NONE, STOCK_V } from '../stock.mjs';
+import { judge, unseenWords, readStock, inKnow, knowText, stationsOf, placedOf, baseChestKeys, isInBaseBounds, STOCK_NONE, STOCK_V } from '../stock.mjs';
 import { findGame } from '../memgraph.mjs';
 import * as kg from '../../knowledge/kg.mjs';
 import { retrieve, viewForCall, loadTable } from '../select-retrieve.mjs';
@@ -89,6 +89,71 @@ console.log('ST2. body.stock v2 as the mod sent it');
     && stNoWay.has && stNoWay.warning === '' && JSON.stringify(stNoWay.nowayShown) === '{"base":[[42,10]],"chests":[[-32,-1,0]]}'
     && stBadNoWay.has && stBadNoWay.warning === '' && stBadNoWay.nowayShown.base.length === 0 && stBadNoWay.nowayShown.chests.length === 0,
     'readStock parses optional noway_shown and degrades malformed noway_shown to empty without warning');
+
+  // Optional v2 extended detail fields: bases, standing, base_lines, base_bounds, targeted, chest metadata, hasChestDetail, placedOf prompt_visible, isInBaseBounds
+  const detailed = {
+    ...stock,
+    standing: 'base',
+    base_lines: [{ base: 'base', line: 7, head: '공용 상자 2개(0초 전 읽음 · 남은 칸 10)', tail: '' }],
+    base_bounds: [
+      { id: 'base', x: 0, y: 0, r: 20, boxes: [[-10, -10, 10, 10]] },
+      { id: 'tile:200,0', x: 200, y: 0, r: 20, boxes: [] },
+    ],
+    targeted: [[2, -2], [-32, -1]],
+    chests: [
+      { key: 'chest:InventoryChest@2,-2', id: 'InventoryChest', x: 2, y: -2, base: 'base', opened: true, free: 10, slots: 18, opened_unix: 1700000100, noway: false, from_table: true, table_live: true, table_stale: false, prompt_visible: true, role: { kind: 'groups', groups: ['mineral'], tag: '[광물]' }, items: { CopperOre: 50 } },
+      { key: 'chest:InventoryChest@4,-2', id: 'InventoryChest', x: 4, y: -2, base: 'base', opened: false, free: 0, slots: 18, opened_unix: 0, noway: false, from_table: true, table_live: true, table_stale: false, prompt_visible: true, role: { kind: 'spare', groups: [], tag: '여분' } },
+      { key: 'chest:CopperChest@-32,-1', id: 'CopperChest', x: -32, y: -1, base: '', opened: true, free: 12, slots: 18, opened_unix: 1700000050, noway: false, from_table: false, table_live: false, table_stale: false, prompt_visible: false },
+    ],
+  };
+  const stDet = readStock(detailed);
+  ok(stDet.has && stDet.warning === '' && stDet.hasChestDetail === true
+    && stDet.standing === 'base'
+    && stDet.bases.get('base')?.items?.CopperOre === 50
+    && stDet.baseLines.length === 1 && stDet.baseLines[0].line === 7
+    && stDet.targeted.has('2,-2') && stDet.targeted.has('-32,-1')
+    && stDet.chests[0].role?.kind === 'groups' && stDet.chests[0].role.groups[0] === 'mineral' && stDet.chests[0].items?.CopperOre === 50
+    && stDet.chests[1].role?.kind === 'none' && stDet.chests[1].opened === false,
+    'readStock parses extended v2 detail fields and normalizes spare role to none');
+  ok(placedOf(stDet, 'InventoryChest').join(',') === 'chest:InventoryChest@2,-2,chest:InventoryChest@4,-2'
+    && !placedOf(stDet, 'InventoryChest').includes('chest:CopperChest@-32,-1'),
+    'placedOf filters out chests with promptVisible === false while legacy stock defaults to true');
+  ok(isInBaseBounds(stDet, 5, -5) && !isInBaseBounds(stDet, 15, 0)
+    && isInBaseBounds(stDet, 215, 0) && !isInBaseBounds(stDet, 225, 0),
+    'isInBaseBounds uses boxes when present (ignoring r) and radius r when boxes is empty');
+  const stLegacy = readStock(stock);
+  const stBrokenOpt = readStock({
+    ...detailed,
+    standing: 123,
+    base_lines: 'bad',
+    base_bounds: 'bad',
+    targeted: 'bad',
+    targeted_takes: [{ item: 'CopperBar', x: 80, y: -40 }, { item: '', x: 1, y: 1 }, { item: 'Wood', x: 'bad', y: 2 }, null],
+    chests: [{ key: 'chest:InventoryChest@2,-2', id: 'InventoryChest', x: 2, y: -2, base: 'base', opened: true, items: 'corrupt' }],
+  });
+  ok(!stLegacy.hasChestDetail && stBrokenOpt.has && stBrokenOpt.warning === '' && stBrokenOpt.know.items.CopperOre === 22 && !stBrokenOpt.hasChestDetail
+    && stBrokenOpt.targetedTakes.length === 1 && stBrokenOpt.targetedTakes[0].item === 'CopperBar' && stBrokenOpt.targetedTakes[0].x === 80 && stBrokenOpt.targetedTakes[0].y === -40,
+    'legacy v2 and corrupted optional detail fields keep has/know valid, parse valid targeted_takes, and fall back with hasChestDetail:false');
+
+  // Non-string labels and keys with null prototype / broken toString must never throw TypeError
+  const nullProto = Object.assign(Object.create(null), {});
+  const badToString = { toString: null };
+  const stHostile = readStock({
+    ...stock,
+    scopes: {
+      know: { ...stock.scopes.know, label: badToString },
+      'base:base': { label: nullProto, summed: 1, stale: false, items: { CopperOre: 5 }, unseen: [], noway: [] },
+      'base:tile:10,20': { label: badToString, summed: 1, stale: false, items: { Wood: 3 }, unseen: [], noway: [] },
+    },
+    stations: [{ key: badToString, kind: nullProto, id: 'Furnace', x: 1, y: 2, in_view: true }],
+    chests: [{ key: badToString, id: nullProto, x: 1, y: 2, base: badToString }],
+  });
+  ok(stHostile.has && stHostile.warning === ''
+    && stHostile.know.label === '아는 상자 합(남의 몫 포함)'
+    && stHostile.bases.get('base')?.label === ''
+    && stHostile.bases.get('tile:10,20')?.label === ''
+    && stHostile.stations[0].key === '' && stHostile.chests[0].base === '',
+    'readStock safely handles non-string label/key objects with null prototype or null toString without throwing');
 }
 
 const { game } = findGame();

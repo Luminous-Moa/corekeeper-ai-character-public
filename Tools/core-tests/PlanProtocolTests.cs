@@ -105,6 +105,20 @@ public static class PlanProtocolTests
         Program.Check(show(spaced) == "p:Mira|n:Copper Ore", $"plan answer: the 60 characters are counted after the white space is gone; white space inside a name stays ({show(spaced)})");
         var rest = AIPlanProtocol.Read("{\"ok\":true,\"answer\":{\"decision\":\"keep\",\"say\":\"응\",\"about\":\"bad\"}}").Answer;
         Program.Check(rest != null && rest.Decision == "keep" && rest.Say == "응" && rest.About == null, "plan answer: a bad about leaves the rest of the answer as it is");
+
+        // plan_pref raw reading (single string tolerance for add/remove; validation delegated to AIBasePlanPrefs)
+        var ppFull = AIPlanProtocol.Read("{\"ok\":true,\"answer\":{\"decision\":\"keep\",\"order\":\"done\",\"plan_pref\":{\"clear\":true,\"remove\":\"p1\",\"set\":{\"p2\":\"작업실 동쪽\"},\"add\":\"북쪽 밭 넓게\",\"redesign\":\"both\"}}}").Answer?.PlanPref;
+        var ppArr = AIPlanProtocol.Read("{\"ok\":true,\"answer\":{\"decision\":\"keep\",\"plan_pref\":{\"remove\":[\"p1\",\"bad\",7],\"add\":[\"하나\",\"둘\",null]}}}").Answer?.PlanPref;
+        var ppEmpty = AIPlanProtocol.Read("{\"ok\":true,\"answer\":{\"decision\":\"keep\",\"plan_pref\":{\"clear\":false,\"add\":[],\"redesign\":\"\"}}}").Answer?.PlanPref;
+        var ppBadType = AIPlanProtocol.Read("{\"ok\":true,\"answer\":{\"decision\":\"keep\",\"plan_pref\":[\"nope\"]}}").Answer?.PlanPref;
+        Program.Check(ppFull != null && ppFull.Clear
+            && ppFull.Remove != null && ppFull.Remove.Count == 1 && ppFull.Remove[0] == "p1"
+            && ppFull.Set != null && ppFull.Set.Count == 1 && ppFull.Set[0].Id == "p2" && ppFull.Set[0].Text == "작업실 동쪽"
+            && ppFull.Add != null && ppFull.Add.Count == 1 && ppFull.Add[0] == "북쪽 밭 넓게"
+            && ppFull.Redesign == "both"
+            && ppArr != null && ppArr.Remove.Count == 2 && ppArr.Remove[1] == "bad" && ppArr.Add.Count == 2
+            && ppEmpty == null && ppBadType == null,
+            "plan answer: plan_pref reads raw values with single-string add/remove tolerance and null when empty or non-object");
     }
 
     static IEnumerable<string> ByKey(Dictionary<string, int> d) { var l = new List<string>(); foreach (var kv in d) l.Add($"{kv.Key} {kv.Value}"); l.Sort(); return l; }

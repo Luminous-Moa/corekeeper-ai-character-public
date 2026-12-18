@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 
 public static class BasePlanV3Tests
 {
-    public static void Run() { MainBase(); Rows(); RowKinds(); Turn2When(); BasePlanFlowTests.OnlyClaude(Turns); KeepPlaced(); BasePlanFlowTests.OnlyClaude(FirstComing); ScopeDefer(); Defers(); DefersRelease(); FirstNoDig(); Times(); Prompt(); Space(); OldRecord(); Keep(); MustZones(); FarmCount(); }
+    public static void Run() { MainBase(); Rows(); RowKinds(); Turn2When(); BasePlanFlowTests.OnlyClaude(Turns); KeepPlaced(); BasePlanFlowTests.OnlyClaude(FirstComing); ScopeDefer(); Defers(); DefersRelease(); FirstNoDig(); Times(); Prompt(); Space(); OldRecord(); Keep(); MustZones(); FarmCount(); PrevRowFilledNoTurn2(); }
 
     static BasePlanVerdict Check(BasePlanInput i, string raw, BasePlanAsk ask = null) => AIBasePlanRules.Check(AIBasePlanMap.Build(i), raw, ask);
     static string R(string zone, string kind, int x0, int y0, int x1, int y1, char f) => BasePlanMapTests.Row(zone, kind, x0, y0, x1, y1, f);
@@ -94,9 +94,9 @@ public static class BasePlanV3Tests
                       && K("Furnace") == "smelt" && K("SmelterKiln") == "smelt" && K("CookingPot") == "cook" && K("InventoryChest") == "chest" && K(null) == "station",
             "BASEPLANV3 row kind (2.5): carpentry · alchemy → station; workbench · anvil · repair → make; furnace · smelter → smelt; cooking pot → cook; a chest → chest");
         string plan = BasePlanSources.Placement, judge = BasePlanSources.Judge;
-        Program.Check(plan.Contains("if (AICook.IsPotItem(server, id)) return \"cook\";") && plan.Contains("if (AISmelt.IsProcessStation(server, id)) return \"smelt\";")
+        Program.Check(plan.Contains("AICook.IsPotItem(server, id)") && plan.Contains("AISmelt.IsProcessStation(server, id)") && plan.Contains("AIFacilityRules.RowKindFor(")
                       && judge.Contains("string use = chest ? \"store\" : RowKindOf(item, server);") && Body(plan, "public static string PlaceUse(World server, Entity player, ObjectID item)").Contains("RowKindOf(item.ToString(), server)"),
-            "BASEPLANV3 row kind (2.5 · S8): the game's RowKindOf (pot · process station from the game data) for the hook's slot order and the facts' 시설 수요 line");
+            "BASEPLANV3 row kind (2.5 · S8): the game's RowKindOf (pot · process · electrical station from the game data via AIFacilityRules.RowKindFor) for the hook's slot order and the facts' 시설 수요 line");
         var input = BasePlanMapTests.Room(); input.ToPlace.Add(("GlassMaker", 1, 1)); input.ToPlace.Add(("Furnace", 1, 1));
         var v = Check(input, Ans("[" + R("craft", "make", -6, 7, -3, 7, 'S') + "," + R("craft", "smelt", -6, 4, -4, 4, 'N') + "]"), new BasePlanAsk { RowKindOf = i => i == "GlassMaker" ? "smelt" : null });
         Program.Check(v.Slots.Find(s => s.X == -6 && s.Y == 4).Item == "GlassMaker" && v.Slots.Find(s => s.X == -5 && s.Y == 4).Item == "Furnace" && v.Slots.Find(s => s.X == -6 && s.Y == 7).Item == "station",
@@ -761,5 +761,61 @@ namespace BasePlanDeferSceneNS
         fit.Zone.Add(new FarmZoneTile { X = 0, Y = 0, Code = '.' }); fit.Zone.Add(new FarmZoneTile { X = 1, Y = 0, Code = 'd', NearRail = true }); fit.Zone.Add(new FarmZoneTile { X = 2, Y = 0, Code = ',' });
         Program.Check(!v.SignalSolved && v.SignalWhy.StartsWith("밭 자리 70칸") && v.ZoneTiles["farm1"].Count == 94 && AIFarmPlanFacts.Room(fit, true) == 1 && BasePlanSources.Farm.Contains("NearRail = hard.Count > 0 && NearHard(p)"),
             $"BASEPLANV3 C4b (farm room): the zone keeps the tiles within 2 of laid floor (94) but the room counts them out (70 < 71); the game's fit the same ({v.SignalWhy})");
+    }
+
+    static void PrevRowFilledNoTurn2()
+    {
+        // 1) Re-echoing previous rows whose tiles are partially or fully filled by objects causes no Cut and no Turn 2.
+        var okIn = BasePlanMapTests.Room();
+        BasePlanMapTests.Obj(okIn.Area, "Anvil", "station", -6, 7);
+        BasePlanMapTests.Obj(okIn.Area, "Furnace", "station", -5, 7);
+        for (int x = 2; x <= 5; x++) BasePlanMapTests.Obj(okIn.Area, "WoodenChest", "chest", x, 7);
+        okIn.Previous = new BasePlanRecord { BaseId = "base" };
+        okIn.Previous.Rows.Add(new BasePlanRow { Zone = "craft", Kind = "make", X0 = -6, Y0 = 7, X1 = -3, Y1 = 7, Front = 'S' });
+        okIn.Previous.Rows.Add(new BasePlanRow { Zone = "store", Kind = "chest", X0 = 2, Y0 = 7, X1 = 5, Y1 = 7, Front = 'S' });
+        string okRows = "[" + string.Join(",",
+            R("craft", "make", -6, 7, -3, 7, 'S'),
+            R("store", "chest", 2, 7, 5, 7, 'S'),
+            R("store", "chest", 2, 4, 5, 4, 'S')) + "]";
+        var vOk = Check(okIn, Ans(okRows));
+        Program.Check(vOk.Result == BasePlanVerdict.Kind.Accept && vOk.Cuts.Count == 0 && !vOk.NeedsTurn2
+            && vOk.Slots.Exists(s => s.By == "llm" && s.X == -4 && s.Y == 7)
+            && vOk.Slots.Exists(s => s.By == "llm" && s.X == 2 && s.Y == 4),
+            $"BASEPLANV3 PrevRowFilled: filled tiles of previous rows skip silently without Cut or Turn 2 — cuts={vOk.Cuts.Count} warn={string.Join(" | ", vOk.Warnings)}");
+
+        // 2) Overlapping an existing object NOT in Previous.Rows still produces Cut("이미 물건이 있는 칸") and NeedsTurn2.
+        var newObjIn = BasePlanMapTests.Room();
+        BasePlanMapTests.Obj(newObjIn.Area, "Statue", "statue", -5, 5);
+        newObjIn.Previous = new BasePlanRecord { BaseId = "base" };
+        newObjIn.Previous.Rows.Add(new BasePlanRow { Zone = "craft", Kind = "make", X0 = -6, Y0 = 7, X1 = -3, Y1 = 7, Front = 'S' });
+        var vNew = Check(newObjIn, Ans("[" + R("craft", "make", -6, 5, -4, 5, 'S') + "]"));
+        Program.Check(vNew.Cuts.Exists(c => c.x == -5 && c.y == 5 && c.why == "이미 물건이 있는 칸") && vNew.NeedsTurn2,
+            $"BASEPLANV3 PrevRowFilled new overlap: object outside previous rows still triggers Cut and Turn 2 — {string.Join(" | ", vNew.Warnings)}");
+
+        // 3) Echoing only a fully filled previous row without satisfying Signal / ToPlace still triggers C12 and C9b warnings + Turn 2.
+        var unmetIn = BasePlanMapTests.Room();
+        for (int x = 2; x <= 4; x++) BasePlanMapTests.Obj(unmetIn.Area, "WoodenChest", "chest", x, 7);
+        unmetIn.Previous = new BasePlanRecord { BaseId = "base" };
+        unmetIn.Previous.Rows.Add(new BasePlanRow { Zone = "store", Kind = "chest", X0 = 2, Y0 = 7, X1 = 4, Y1 = 7, Front = 'S' });
+        unmetIn.Signal = "slot:chest1x1";
+        unmetIn.ToPlace.Add(("WoodenChest", 1, 1));
+        var vUnmet = Check(unmetIn, Ans("[" + R("store", "chest", 2, 7, 4, 7, 'S') + "]"));
+        Program.Check(vUnmet.Cuts.Count == 0 && !vUnmet.SignalSolved && vUnmet.Unplaced.Count == 1 && vUnmet.NeedsTurn2,
+            $"BASEPLANV3 PrevRowFilled unmet: C12/C9b still warn and request Turn 2 when only filled prev rows are returned — {string.Join(" | ", vUnmet.Warnings)}");
+
+        // 4) Overlapping a filled previous row tile with a DIFFERENT row Kind still produces Cut("이미 물건이 있는 칸") and NeedsTurn2 (map object and turn-2 Placed).
+        var diffKindIn = BasePlanMapTests.Room();
+        BasePlanMapTests.Obj(diffKindIn.Area, "WoodenChest", "chest", 2, 7);
+        diffKindIn.Previous = new BasePlanRecord { BaseId = "base" };
+        diffKindIn.Previous.Rows.Add(new BasePlanRow { Zone = "store", Kind = "chest", X0 = 2, Y0 = 7, X1 = 4, Y1 = 7, Front = 'S' });
+        var vDiffMap = Check(diffKindIn, Ans("[" + R("craft", "make", 2, 7, 4, 7, 'S') + "]"));
+        var placedAsk = new BasePlanAsk
+        {
+            Placed = () => new[] { new BasePlanSlot { Zone = "store", Item = "WoodenChest", X = 3, Y = 7, W = 1, H = 1, State = BasePlanSlot.Placed, Seen = "WoodenChest" } },
+        };
+        var vDiffPlaced = Check(diffKindIn, Ans("[" + R("craft", "make", 3, 7, 4, 7, 'S') + "]"), placedAsk);
+        Program.Check(vDiffMap.Cuts.Exists(c => c.x == 2 && c.y == 7 && c.why == "이미 물건이 있는 칸") && vDiffMap.NeedsTurn2
+            && vDiffPlaced.Cuts.Exists(c => c.x == 3 && c.y == 7 && c.why == "이미 물건이 있는 칸") && vDiffPlaced.NeedsTurn2,
+            $"BASEPLANV3 PrevRowFilled different Kind: cross-Kind overlap still produces Cut and Turn 2 — map={string.Join(" | ", vDiffMap.Warnings)} placed={string.Join(" | ", vDiffPlaced.Warnings)}");
     }
 }

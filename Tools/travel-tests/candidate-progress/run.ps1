@@ -47,7 +47,7 @@ $text=$header+$walkArea+@'
  public static AICandidate Walk(){var at=new int2(0,0);var next=new int2(1,0);string dir="east";var way=default(AIExploreJudge.ExitVerdict);return 
 '@+$walk+@'
  }
- public static AICandidate Frontier(){var f=(t:new int2(12,0),dir:"east");string k="frontier";bool isWall=true;float secs=0f;var plan=new{fills=new List<int2>()};int maxFills=16;return 
+ public static AICandidate Frontier(){var f=(t:new int2(12,0),dir:"east");string k="frontier";bool isWall=true;bool digWall=true;float secs=0f;var plan=new{fills=new List<int2>()};int maxFills=16;return 
 '@+$frontier+@'
  }
  public static AICandidate Ore(ObjectID id){var r=(p:new int2(20,0),o:(ore:id,seenUnix:0L));string k="ore";bool gatherOre=Goal.kind==GoalKind.Gather;var wanted=new HashSet<ObjectID>{Goal.item};return 

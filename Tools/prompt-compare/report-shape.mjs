@@ -379,7 +379,7 @@ export function toCanonicalFlat(report) {
       }
     } else if (kind === 'chat') {
       tlChats.push(chatRowToFlat(item));
-    } else if (kind === 'gear_alert' || kind === 'smelt_alert' || kind === 'find_alert' || kind === 'smelt_overlap') {
+    } else if (kind === 'gear_alert' || kind === 'smelt_alert' || kind === 'find_alert' || kind === 'smelt_overlap' || kind === 'coop_event') {
       flat[kind] = joinText(flat[kind], item.text);
       at[kind] = `timeline[kind=${kind}]`;
     } else if (kind === 'fight') {
@@ -734,7 +734,7 @@ function extractIds(list, key, source, where, violations) {
 // monotonic forward progression, and proper rollover from prev.timeline to next.recent without silent drops.
 export function checkTimelineBoundary(prevReport, nextReport, { refusedAll = false } = {}) {
   const violations = [];
-  const checked = { event: 0, fight: 0, down: 0, chat: 0 };
+  const checked = { event: 0, coop_event: 0, fight: 0, down: 0, chat: 0 };
   if (detectShape(prevReport) !== 'four_zone') {
     violations.push({ source: 'report', kind: 'invalid_shape', id: null, detail: 'prevReport is not four_zone' });
   }
@@ -758,20 +758,22 @@ export function checkTimelineBoundary(prevReport, nextReport, { refusedAll = fal
     return seen;
   };
 
-  // 1) Events (timeline-only, identified by seq)
-  const prevEvItems = prevReport.timeline.filter((x) => x?.kind === 'event');
-  const nextEvItems = nextReport.timeline.filter((x) => x?.kind === 'event');
-  const prevEvents = extractIds(prevEvItems, 'seq', 'event', 'prev.timeline', violations);
-  const nextEvents = extractIds(nextEvItems, 'seq', 'event', 'next.timeline', violations);
-  checked.event = prevEvItems.length + nextEvItems.length;
-  const prevEvSet = checkDupAndOrder(prevEvents, 'event', 'prev.timeline');
-  checkDupAndOrder(nextEvents, 'event', 'next.timeline');
-  const prevEvMax = prevEvents.length ? Math.max(...prevEvents) : -Infinity;
-  for (const seq of nextEvents) {
-    if (prevEvSet.has(seq)) {
-      violations.push({ source: 'event', kind: 'reappeared_in_next_timeline', id: seq, detail: `event seq ${seq} appeared in both prev and next timeline` });
-    } else if (seq <= prevEvMax) {
-      violations.push({ source: 'event', kind: 'non_monotonic_next_timeline', id: seq, detail: `event seq ${seq} <= prev max ${prevEvMax}` });
+  // 1) Events & coop_events (timeline-only, identified by seq)
+  for (const evKind of ['event', 'coop_event']) {
+    const prevEvItems = prevReport.timeline.filter((x) => x?.kind === evKind);
+    const nextEvItems = nextReport.timeline.filter((x) => x?.kind === evKind);
+    const prevEvents = extractIds(prevEvItems, 'seq', evKind, 'prev.timeline', violations);
+    const nextEvents = extractIds(nextEvItems, 'seq', evKind, 'next.timeline', violations);
+    checked[evKind] = prevEvItems.length + nextEvItems.length;
+    const prevEvSet = checkDupAndOrder(prevEvents, evKind, 'prev.timeline');
+    checkDupAndOrder(nextEvents, evKind, 'next.timeline');
+    const prevEvMax = prevEvents.length ? Math.max(...prevEvents) : -Infinity;
+    for (const seq of nextEvents) {
+      if (prevEvSet.has(seq)) {
+        violations.push({ source: evKind, kind: 'reappeared_in_next_timeline', id: seq, detail: `${evKind} seq ${seq} appeared in both prev and next timeline` });
+      } else if (seq <= prevEvMax) {
+        violations.push({ source: evKind, kind: 'non_monotonic_next_timeline', id: seq, detail: `${evKind} seq ${seq} <= prev max ${prevEvMax}` });
+      }
     }
   }
 

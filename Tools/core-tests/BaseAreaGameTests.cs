@@ -55,8 +55,6 @@ public static class BaseAreaGameTests
             "AIBasePlan.Farm.cs: AIBaseArea.ReadPlayer(server, out string reader);",   // the farm plan's read
             "AIBasePlan.Farm.cs: AIBaseArea.ReadPlayer(server, out _);",   // the farm look's seeds (FarmSeenNow)
             "AIBasePlan.Farm.cs: AIBaseArea.ReadPlayer(server, out _);",   // the first field's soil (FirstFarmSoil)
-            "AIBasePlan.Farm.cs: AIBaseArea.HostNotes(job.BaseId));",   // the farm plan's read: the host's words the range judge gets
-            "AIBasePlan.Judge.cs: AIBaseArea.HostNotes(job.BaseId));",   // the base plan's input: the host's words the range judge gets
             "AIBaseAreaStopApply.cs: AIBaseArea.StopArea(who?.Id ?? \"host\");",   // 묶음 4: the answer's area_stop
             "AIBaseAreaStopApply.cs: AIBaseArea.StartArea(who?.Id ?? \"host\");",   // 묶음 4: the answer's area_start
             "AIBaseAreaStopApply.cs: AIBaseArea.Redo(who?.Id, from, b?.Note);",   // the answer's area_redo (judged again with the host's words)
@@ -71,6 +69,7 @@ public static class BaseAreaGameTests
             "AIEdge.cs: AIBaseArea.DigTilesOut(b)) continue;",   // S4 C5b (6.7): the fill lines
             "AIPlayerSpikeMod.Chat.cs: AIBaseArea.HostSaid(server, _serverPlayer, a, text, all); } catch (Exception e) { LogError($\"basearea: host line for {a.Name} failed\", e); }",   // S4 C6 (9.3): the host's @line
             "AIPlayerSpikeMod.cs: AIBaseArea.Frame(hosted, server); } catch (Exception e) { LogError(\"basearea frame failed\", e); }",
+            "AIReportGather.cs: AIBaseArea.ShareBox(b);",
         };
         want.Sort(StringComparer.Ordinal);
         bool same = users.Count == want.Count; for (int i = 0; same && i < want.Count; i++) same = users[i] == want[i];
@@ -554,7 +553,7 @@ public static class BaseAreaGameTests
         string gat = Src("AIReportGather.cs"), stockCore = Src("Core/AIReportStock.cs"), facts = Src("AIBase.Facts.cs");
         Program.Check(Regex.IsMatch(rp, @"^\s*public static BaseAreaFact ReportFact\(\)\s*\{\s*if \(!On \|\| _set == null \|\| _world == null \|\| _world != AIPlayerSpikeMod.WorldId\) return null;") && rp.Contains("return rec == null ? null :")
                       && gat.Contains("F.BaseArea = AIBaseArea.ReportFact();") && Regex.Matches(gat, @"AIBaseArea\.ReportFact\(").Count == 1
-                      && facts.Contains("Area = f.BaseArea,") && stockCore.Contains("{outPart}{AIBaseAreaReport.FieldsOf(b.Area, esc)}}}"),
+                      && facts.Contains("Area = f.BaseArea,") && stockCore.Contains("{outPart}{AIBaseAreaReport.FieldsOf(b.Area, esc)}{prefPart}}}"),
             "BASEAREAGAME C7 report (11.1): the area fields go inside base, after outposts; with the switch off (basearea.off) or without a record of the base point ReportFact is null and FieldsOf gives \"\" (the report's bytes as before)");
         var rec = new AreaRecord { Source = "llm", Member = "claude", Unix = 1000 };
         rec.ZonesChosen.AddRange(new[] { "A", "B" }); rec.SetInside(new[] { (0, 0), (1, 0), (2, 0) });

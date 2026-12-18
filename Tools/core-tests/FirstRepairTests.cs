@@ -327,7 +327,7 @@ public static class FirstRepairTests
             "중-A wiring: a place SalvageAndRepairStation goal's end reaches the fail count — AIGoals.ClearGoal (every kind) beside AIExperience.GoalEnding, before the goal is cleared, not through RecordEnded (gather / craft only)");
         string rep = BagTidyTests.Src("AIPlanReport.cs"), fz = BagTidyTests.Src("Core/AIReportFourZone.cs");
         string gat = BagTidyTests.Src("AIReportGather.cs");
-        int gChests = gat.IndexOf("F.StockSnap = AIChestStock.SnapForReport();", StringComparison.Ordinal);
+        int gChests = gat.IndexOf("F.StockSnap = AIChestStock.SnapForReport(", StringComparison.Ordinal);
         Check(rep.Contains("AIReportFourZone.Render(input)")
             && fz.Contains("string firstRepair = TrimTrailingComma(AIReportGear.FirstRepairField(input.Gear, esc));")
             && fz.Contains("if (!string.IsNullOrEmpty(firstRepair)) parts.Add(firstRepair);")
@@ -345,7 +345,7 @@ public static class FirstRepairTests
         Check(io > 0 && bp.Substring(io, bp.IndexOf("return input;", io, StringComparison.Ordinal) - io).Contains("AIFirstRepair.PlanInput(input.ToPlace, job.BaseId);")
               && na > 0 && bp.Substring(na, 1200).Contains("if (input != null) foreach (var p in input.ToPlace) items.Add(p.item);"),
             "wiring: AIBasePlan.InputOf → PlanInput (S2, main base only), the row kinds' items take ToPlace (하-7, 3판 2.5)");
-        Check(bpp.Contains("near: AIFirstRepair.NearSlots(item, slots))") && fr.Contains("if (item != Station || slots == null || !On) return null;"), "wiring: the place hook's slot order takes NearSlots (S1; null for any other item)");
+        Check(bpp.Contains("near: NearSlotsFor(server, item, slots))") && bpp.Contains("var repair = AIFirstRepair.NearSlots(item, slots);") && fr.Contains("if (item != Station || slots == null || !On) return null;"), "wiring: the place hook's slot order takes NearSlots via NearSlotsFor (S1; null for any other item)");
         // 합본 ⑪ 실기 (수리대 자리 안 씀): the hook's first filter BaseItem takes the repair station (no recipe, not IsCraftStation) only while
         // firstrepair is on — else the hook returned null before S1 · S2; the hook and PlaceStopped both read this one BaseItem
         string bpc = ClockFixTests.NoComments(bpp);

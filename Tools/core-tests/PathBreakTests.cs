@@ -54,7 +54,7 @@ public static class PathBreakTests
         string cand = Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Candidates.cs"));
         string combat = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AICombat.cs"));
         string prep = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Preparation.cs"));
-        Program.Check(tun.Contains("if (walkOnly) { if (visited.Add(t) && !f.Known) unknown++; return f.Solid ? -1 : f.Cost; }")
+        Program.Check(tun.Contains("if (walkOnly) { if (visited.Add(t) && !f.Known) unknown++; if (f.Solid || f.Cost < 0) return -1; return f.Cost + batch.AvoidPenalty(t.x, t.y); }")
             && combat.Contains("AITunnel.BeginBodyPlan(server, player, opos, _point, walkOnly: true)") && combat.Contains("if (plan != null && !plan.Open && _oldOpen?.Result != null) plan = _oldOpen.Result;")   /* crossfill 검수 I1: Open = walls 0 and fills 0 */   // 모드성능 S5: the walk-only plan on the path worker
             && cand.Contains("var rp = OpenPlanC(server, player, spawn, out string rwhy);") && cand.Contains("var homeRoute = rp != null && rp.ShutLeg ? HomeWayPlan(me, spawn) : null;") && cand.Contains("bool hasOpenPlan = TunnelPlan.WalkOpen(rp, false) && rp.Open && rp.path.Count > 0;")   /* crossfill2 F1: far leg on, a pocket's leg is no open way (merge-search crossfill C10); 검수5 I1: after its old edge leg (RetreatWalk) */
             && cand.Contains("OpenPlanC(server, player, rsAhead.Point, out _);")

@@ -392,22 +392,24 @@ public static class CombatCloseoutTests
             Program.Check(latched1 && st1.NewFoeOneHitDown && !call1.Fight && call1.Health && call1.Rule == "new-foe-one-hit-down",
                 "CCO C2 new-threat scene 1: new foe B one-hit-down at join latches NewFoeOneHitDown and escapes under 10s");
 
-            // Scene 2: B joins safely (3 hits), later A drops HP so B would 1-hit -> NOT latched, held under 10s
+            // Scene 2: B joins safely (3 hits), later A drops HP so B would 1-hit -> NewFoeOneHitDown stays false, while <=1 immediate escape fires; 2-hit stays held under 10s
             var st2 = new CombatScriptState(102); st2.BeginFight(1, 0f);
             st2.BeginEngageClock(10f, new[] { keyA });
             bool joinSafe = st2.NoteNewThreat(keyB, 3, P);
             bool laterHit = st2.NoteNewThreat(keyB, 1, P);
             var call2 = AICombatDecide.EscapeRule(new CombatEscapeFacts { Threats = 2, TargetHitsToKill = 4, WorstHitsICanTake = 1, SumHitsToKill = 8, HasEngageClock = true, EngageElapsed = 5f, NewFoeOneHitDown = st2.NewFoeOneHitDown }, P);
-            Program.Check(!joinSafe && !laterHit && !st2.NewFoeOneHitDown && !call2.Decided,
-                "CCO C2 new-threat scene 2: B joined safely then A dropped HP -> NewFoeOneHitDown stays false and 10s hold suppresses escape");
+            var call2Two = AICombatDecide.EscapeRule(new CombatEscapeFacts { Threats = 2, TargetHitsToKill = 4, WorstHitsICanTake = 2, SumHitsToKill = 8, HasEngageClock = true, EngageElapsed = 5f, NewFoeOneHitDown = st2.NewFoeOneHitDown }, P);
+            Program.Check(!joinSafe && !laterHit && !st2.NewFoeOneHitDown && call2.Decided && !call2.Fight && call2.Rule == "one-hit-down" && !call2Two.Decided,
+                "CCO C2 new-threat scene 2: B joined safely then HP dropped -> NewFoeOneHitDown stays false, <=1 escapes immediately via one-hit-down, ==2 stays held under 10s");
 
-            // Scene 3 (independent negative): Only A (already in TakeFoes) drops HP to 1-hit under 10s -> never latches and EscapeRule holds
+            // Scene 3 (independent negative): Only A (already in TakeFoes) drops HP to 1-hit under 10s -> never latches NewFoeOneHitDown, escapes via one-hit-down; 2-hit stays held
             var st3 = new CombatScriptState(103); st3.BeginFight(1, 0f);
             st3.BeginEngageClock(10f, new[] { keyA });
             bool selfA = st3.NoteNewThreat(keyA, 1, P);
             var callA = AICombatDecide.EscapeRule(new CombatEscapeFacts { Threats = 1, TargetHitsToKill = 4, WorstHitsICanTake = 1, SumHitsToKill = 4, HasEngageClock = true, EngageElapsed = 5f, NewFoeOneHitDown = st3.NewFoeOneHitDown }, P);
-            Program.Check(!selfA && !st3.NewFoeOneHitDown && !callA.Decided,
-                "CCO C2 new-threat scene 3 (independent A-only negative): original A dropping to 1-hit under 10s does not latch and stays held");
+            var callATwo = AICombatDecide.EscapeRule(new CombatEscapeFacts { Threats = 1, TargetHitsToKill = 4, WorstHitsICanTake = 2, SumHitsToKill = 4, HasEngageClock = true, EngageElapsed = 5f, NewFoeOneHitDown = st3.NewFoeOneHitDown }, P);
+            Program.Check(!selfA && !st3.NewFoeOneHitDown && callA.Decided && !callA.Fight && callA.Rule == "one-hit-down" && !callATwo.Decided,
+                "CCO C2 new-threat scene 3 (independent A-only negative): original A dropping to 1-hit under 10s does not latch, escapes via one-hit-down; 2-hit stays held");
 
             // Separate state: same Index with bumped Version is recognized as a distinct new threat
             var st3b = new CombatScriptState(104); st3b.BeginFight(1, 0f);
@@ -1084,8 +1086,32 @@ public static class CombatCloseoutTests
             AddBoss(run, 95);
             Program.Check(!st.EngageNoted && st.HpAtFight == -1, "CCO first boss take starts without an engage");
             CombatCloseoutScene.AIBrain.RunCombatScriptLeave(w, p, 6f, run, taking: true, CombatSafety.ManyThreats, retakeWaits: false);
-            Program.Check(st.LeaveRule == "boss:leave" && st.EngageRule == "boss:leave" && st.HpAtFight == 95,
-                "CCO first boss leave records the rule and starting health");
+            Program.Check(st.LeaveRule == "boss:leave" && st.EngageRule == "boss:leave" && st.HpAtFight == 95
+                && CombatCloseoutScene.AICombatRules.LeaveEngageCalls == 1 && st.EngageNoted && st.EngageNoteKey == AICombatDecide.EngageRecordKey(st.HeldId, st.FightN, 0),
+                "CCO first boss leave records the rule, starting health, and observable NoteLeaveEngage state");
+        }
+        {
+            var run = Begin(9);
+            var st = run.St;
+            var guardFoe = new CombatCloseoutScene.Entity { Index = 77, Version = 1 };
+            CombatCloseoutScene.AICombatSense.Cur.Hp = 120;
+            CombatCloseoutScene.AICombatRules.EvaluateGuardHelpFn = e => e == guardFoe ? new CombatCloseoutScene.CombatGuardEval { UseRanged = false, ArmSlot = 0 } : (CombatCloseoutScene.CombatGuardEval?)null;
+            var guardList = new List<(CombatCloseoutScene.Entity e, CombatCloseoutScene.ObjectID id, Unity.Mathematics.float3 pos, float dist)>
+            {
+                (guardFoe, CombatCloseoutScene.ObjectID.Caveling, new Unity.Mathematics.float3(3f, 0f, 0f), 3f)
+            };
+            var oGuard = AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 9, Candidate = true, Now = 2f },
+                st, P, taking => CombatCloseoutScene.AIBrain.ObserveTail(w, p, 2f, run, taking, guardList), () => true, () => false);
+            bool guardNoted = oGuard.Start && st.GuardOnly && CombatCloseoutScene.AICombatRules.GuardEngageCalls == 1
+                && st.EngageNoted && st.EngageRule == "guard-help:fight" && st.HpAtFight == 120;
+            // Down followed by immediate newFight closeout before BeginFight resets prior fight state
+            st.ApplyEnd(CombatEndCause.Down, P, 4f, "사망");
+            bool closedDown = AICombatDecide.CloseEngageStretch(st, closingPrior: false, taken: st.TookAt >= 0f, fightKilledAt: -1f, fightAt: st.FightSeenAt, hpNow: 0, hitsNow: 2, downed: st.Downed, fled: false, escaped: false, released: false, releaseWhy: "", out string downKey, out string downJson);
+            st.BeginFight(10, 5f);
+            Program.Check(guardNoted && closedDown && downKey == AICombatDecide.EngageRecordKey(guardFoe.Index, 9, 0)
+                && downJson.Contains("\"downed\":true") && downJson.Contains("\"hpEnd\":0") && !st.Downed && !st.EngageNoted,
+                "CCO guard engage + Down closeout before newFight: NoteGuardEngage records stretch and death outcome is flushed before BeginFight resets state");
         }
         CombatCloseoutScene.AIBrain.ResetBrain();
     }

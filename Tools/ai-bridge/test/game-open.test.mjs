@@ -230,11 +230,62 @@ console.log('1. viewForCall: what a report opens');
   ok(viewOf(mk('@Gemini ScrapPart 있어?'), bare).open.has(SCRAP) && viewOf(mk('@Gemini 폐품 조각이 필요해'), bare).open.has(SCRAP), 'the host\'s words open what they name (ObjectID name, the game\'s Korean name)');
   const open2 = mk(null, { wake: { trigger: 'periodic' }, state: { work: { host_orders: [{ id: 3, text: '@Gemini 폐품 조각을 모아 줘', active: true, ago_s: 400, state: '따름' }, { id: 2, text: '@Gemini 구리 작업대를 놓아 줘', ago_s: 900, state: '끝남', closed: true }] } } });
   ok(viewOf(open2, bare).open.has(SCRAP) && !viewOf(open2, bare).open.has(key('CopperWorkbench')), 'an order still open counts; a closed one does not');
+  const prefOnly = mk(null, { wake: { trigger: 'periodic' }, state: { world: { base: { where: '코어 (0,0)', plan_prefs: [{ id: 'p1', text: 'ScrapPart 모아서 폐품 조각 상자 옆에 밭 넓게' }] } } } });
+  ok(!viewOf(prefOnly, bare).open.has(SCRAP) && !reportKeys(game, prefOnly, goalFactsOf(prefOnly), eventsFrom(prefOnly)).named.includes(SCRAP), 'state.world.base.plan_prefs alone does not open undisclosed items');
   // the same function twice, and the given view untouched
   const r = mk('@Gemini ScrapPart 있어?', { timeline: [{ kind: 'chat', id: 1, who: 'Luminous', to: 'Gemini', to_me: true, ago_s: 0, host: true, text: '@Gemini ScrapPart 있어?' }, { kind: 'maintenance_result', ago_s: 1, text: MAINT }] }), once = viewOf(r, bare), twice = viewForCall(game, once, r, goalFactsOf(r), eventsFrom(r));
   ok(once.open.size === twice.open.size && once.stations.size === twice.stations.size && once.recipes.size === twice.recipes.size && !v0.open.has(SCRAP), 'applied twice it changes nothing more; the known.json view is not touched');
   const K = reportKeys(game, r, goalFactsOf(r), eventsFrom(r));
   ok(K.named.includes(SCRAP) && !K.seen.includes(SCRAP), 'reportKeys: a named thing is "named", not "seen"');
+  // Early core boss statues stay out of openView.stations until activated; mid/late biome statues open normally.
+  {
+    const HIVE_ST = key('LarvaHiveBossStatue'), RITUAL = key('RitualDagger');
+    const NATURE_ST = key('NatureBossStatue'), BIRD_SCAN = key('BirdBossScanner');
+    const hiveKnown = { seenId: [id('LarvaHiveBossStatue')], heldId: [], tiles: [], dropSrc: [], dropItem: [] };
+    const vHive = kg.openView(game, hiveKnown);
+    ok(HIVE_ST && RITUAL && vHive.open.has(HIVE_ST) && !vHive.stations.has(HIVE_ST) && !vHive.recipes.has(RITUAL) && !vHive.open.has(RITUAL),
+      'openView: seen LarvaHiveBossStatue opens the statue itself, not its station recipes or RitualDagger');
+    const natureKnown = { seenId: [id('NatureBossStatue')], heldId: [], tiles: [], dropSrc: [], dropItem: [] };
+    const vNature = kg.openView(game, natureKnown);
+    ok(NATURE_ST && BIRD_SCAN && vNature.stations.has(NATURE_ST) && vNature.recipes.has(BIRD_SCAN) && vNature.open.has(BIRD_SCAN),
+      'openView: seen NatureBossStatue (BiomeBossStatue) opens its station recipes including BirdBossScanner');
+    const vHostMention = viewOf(mk('@Gemini LarvaHiveBossStatue 확인해 줘'), hiveKnown);
+    const vModMention = viewOf(mk(null, { timeline: [{ kind: 'gear_alert', ago_s: 1, text: 'LarvaHiveBossStatue 확인' }] }), hiveKnown);
+    ok(!vHostMention.stations.has(HIVE_ST) && !vHostMention.recipes.has(RITUAL) && !vHostMention.open.has(RITUAL)
+      && !vModMention.stations.has(HIVE_ST) && !vModMention.recipes.has(RITUAL) && !vModMention.open.has(RITUAL),
+      'viewForCall: mentioning LarvaHiveBossStatue in host chat or mod wording does not open RitualDagger');
+    const vCanDoCraft = viewOf(mk(null, { state: { world: { can_do: { craft: { LarvaHiveBossStatue: ['RitualDagger: IronBar 0/15, AncientGemstone 0/3'] }, smelt: {}, stations_in_view: [] } } } }), hiveKnown);
+    const vStationsInView = viewOf(mk(null, { state: { world: { can_do: { craft: {}, smelt: {}, stations_in_view: ['station:LarvaHiveBossStatue@8,5'] } } } }), hiveKnown);
+    ok(vCanDoCraft.stations.has(HIVE_ST) && vCanDoCraft.recipes.has(RITUAL) && vCanDoCraft.open.has(RITUAL)
+      && vStationsInView.stations.has(HIVE_ST) && vStationsInView.recipes.has(RITUAL) && vStationsInView.open.has(RITUAL),
+      'viewForCall: once activated and listed in can_do.craft or stations_in_view, LarvaHiveBossStatue opens as a station with RitualDagger');
+    const dumpOnlyNodes = Object.fromEntries(Object.entries(game.nodes).map(([k, n]) => {
+      const { facts: _facts, ...rest } = n;
+      return [k, rest];
+    }));
+    const dumpOnlyGraph = kg.indexGraph({ ...game, nodes: dumpOnlyNodes });
+    const vDumpHive = kg.openView(dumpOnlyGraph, hiveKnown);
+    const vDumpNature = kg.openView(dumpOnlyGraph, natureKnown);
+    ok(vDumpHive.open.has(HIVE_ST) && !vDumpHive.stations.has(HIVE_ST) && !vDumpHive.recipes.has(RITUAL) && !vDumpHive.open.has(RITUAL)
+      && vDumpNature.stations.has(NATURE_ST) && vDumpNature.recipes.has(BIRD_SCAN) && vDumpNature.open.has(BIRD_SCAN),
+      'openView (dump-only graph without facts): LarvaHiveBossStatue stays closed while NatureBossStatue opens normally');
+    const outOfViewRep = mk(null, { state: { world: { can_do: { craft: {}, smelt: {}, stations_in_view: [] } } } });
+    const activeStock = {
+      v: 2,
+      scopes: { know: { label: '아는 상자 합(남의 몫 포함)', items: {}, noway: [], unseen: [] } },
+      outside_lines: [],
+      chests: [],
+      stations: [{ key: 'station:LarvaHiveBossStatue@8,5', kind: 'station', id: 'LarvaHiveBossStatue', x: 8, y: 5, in_view: false }],
+    };
+    const inactiveStock = { ...activeStock, stations: [] };
+    const sideActive = readSideBundle({ stock: activeStock }, outOfViewRep);
+    const sideInactive = readSideBundle({ stock: inactiveStock }, outOfViewRep);
+    const vOutActive = viewForCall(game, kg.openView(game, hiveKnown), outOfViewRep, null, null, null, sideActive);
+    const vOutInactive = viewForCall(game, kg.openView(game, hiveKnown), outOfViewRep, null, null, null, sideInactive);
+    ok(vOutActive.stations.has(HIVE_ST) && vOutActive.recipes.has(RITUAL) && vOutActive.open.has(RITUAL)
+      && !vOutInactive.stations.has(HIVE_ST) && !vOutInactive.recipes.has(RITUAL) && !vOutInactive.open.has(RITUAL),
+      'viewForCall: out-of-view activated LarvaHiveBossStatue in body.stock.stations keeps RitualDagger open; absent when inactive stays closed');
+  }
 }
 
 // ---------------------------------------------------------------- 2. recall sees the same view (plan.mjs)

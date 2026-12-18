@@ -25,6 +25,7 @@ public static class MaterialPlanCheck
     {
         AIObjects.FrameBreakables = new Dictionary<int2, AIObjects.Breakable>();
         AIObjects.FrameBlocked = AIObjects.BlockedInViewAt(Server, Player, Sim.Pos, AIObjects.FrameBreakables);
+        AIObjects.FrameOccupied = null;
     }
 
     static void ResetObservation()
@@ -189,7 +190,8 @@ public static class MaterialPlanCheck
             var shortBag = Band(kind, 2, false);
             Require(shortBag.Result == null && shortBag.Reason.Contains("메우려면 블록"), $"{kind}: noFill failure missing");
             var empty = Band(kind, 0, false);
-            Require(empty.Result == null && empty.Reason.Contains("물·구덩이"), $"{kind}: missing blocked reason");
+            string expectedKind = kind == K.Water ? "메우지 않은 물 " : kind == K.Pit ? "메우지 않은 구덩이 " : "메우지 않은 용암 ";
+            Require(empty.Result == null && empty.Reason.Contains(expectedKind), $"{kind}: missing blocked reason");
         }
         var ground = Band(K.WaterGround, 3, false);
         Require(ground.Result == null && ground.Reason.Contains("바닥 위 물"), "water over ground: missing blocked reason");
@@ -289,6 +291,7 @@ public static class MaterialPlanCheck
         Change("edge", c => Sim.EdgeActive = true);
         Change("edge revision", c => Sim.EdgeVersion++);
         Change("obstacles", c => AIObjects.FrameBlocked = new HashSet<int2>());
+        Change("occupied", c => AIObjects.FrameOccupied = new HashSet<int2> { East(1) });
         Change("breakables", c => AIObjects.FrameBreakables = new Dictionary<int2, AIObjects.Breakable>());
         Change("bag count", c => c.Items[0] = new FillItem(1, 2, false, true, true, false));
         Change("bag id", c => c.Items[0] = new FillItem(2, 3, false, true, true, false));
@@ -384,7 +387,7 @@ public static class MaterialPlanCheck
         {
             Batch.FillCapsFor = null;
             Sim.Gen = null; Sim.BeforeRead = null; Sim.EdgeVersion = 0; Sim.ThrowAt = null;
-            AIObjects.FrameBlocked = null; AIObjects.FrameBreakables = null;
+            AIObjects.FrameBlocked = null; AIObjects.FrameOccupied = null; AIObjects.FrameBreakables = null;
             AIFrameProf.OnPlanSync = null;
         }
     }

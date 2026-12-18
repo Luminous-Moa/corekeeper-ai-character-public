@@ -15,7 +15,7 @@ namespace LookReportScene
         public ObjectID id = ObjectID.Chest; public int2 tile; public long seenUnix, openedUnix; public bool reread, tableLive, tableStale;
         public Dictionary<ObjectID, int> items = new Dictionary<ObjectID, int>();
     }
-    public sealed class Facts { public long Unix; public ICollection<string> TeamShown; public ICollection<string> ChestFoodItems; }
+    public sealed class Facts { public long Unix; public ICollection<string> TeamShown; public ICollection<string> ChestFoodItems; public List<ChestPeerSealFact> ChestPeerSeals; public int MyPlannedDamage = -1; }
     public static partial class AIBase
     {
         sealed class State { public int2 lookedTile; public long lookedUnix; }
@@ -32,15 +32,22 @@ namespace LookReportScene
         static string Head => AIChestPointRules.JustLookedHead;
 
         // n remembered chests nearest first, as the snapshot hands them over: one at (118,-42) opened at T0 with its contents, the
-        // others in a row (3,0), (6,0), … never opened
-        static List<(StockChest sc, ChestMem mem, float dist)> Known(int n, float3 pos)
+        // others in a row (3,0), (6,0), … never opened. All are marked InView unless inactiveOutside is true.
+        static List<(StockChest sc, ChestMem mem, float dist)> Known(int n, float3 pos, long unix, bool baseAll = false, bool inViewAll = true)
         {
+            bool hasLooked = AIBase.JustLooked(unix, out int2 lookedTile);
             var l = new List<(StockChest sc, ChestMem mem, float dist)>();
             for (int i = 0; i < n; i++)
             {
                 int x = i == 0 ? 118 : i * 3, y = i == 0 ? -42 : 0;
                 var mem = new ChestMem { tile = new int2(x, y), seenUnix = 10 };
-                var sc = new StockChest { Key = $"chest:Chest@{x},{y}", X = x, Y = y };
+                var sc = new StockChest
+                {
+                    Key = $"chest:Chest@{x},{y}", X = x, Y = y,
+                    BaseId = baseAll ? "base" : "",
+                    InView = inViewAll,
+                    JustLooked = hasLooked && x == lookedTile.x && y == lookedTile.y,
+                };
                 if (i == 0) { mem.openedUnix = T0; mem.items[ObjectID.CopperOre] = 12; mem.items[ObjectID.Wood] = 30; sc.Opened = true; sc.Free = 20; sc.Slots = 36; }
                 l.Add((sc, mem, math.distance(pos.xz, new float2(x, y))));
             }
@@ -50,7 +57,13 @@ namespace LookReportScene
         static ReportStockFacts Stock(int chests, long unix, params string[] teamShown)
         {
             var pos = new float3(0, 0, 0);
-            return AIBase.ChestRows(new Facts { Unix = unix, TeamShown = teamShown.Length > 0 ? new HashSet<string>(teamShown) : null }, Known(chests, pos), pos);
+            var list = Known(chests, pos, unix);
+            if (teamShown.Length > 0)
+            {
+                var shownSet = new HashSet<string>(teamShown);
+                foreach (var p in list) if (shownSet.Contains(p.sc.Key)) p.sc.BaseId = "base";
+            }
+            return AIBase.ChestRows(new Facts { Unix = unix, TeamShown = teamShown.Length > 0 ? new HashSet<string>(teamShown) : null }, list, pos);
         }
         static StockChestRow LookedRow(ReportStockFacts s) => s.Chests.Find(r => r.JustLooked);
         static bool AreaLine(string l) => l.StartsWith("\"상자 묶음 area:", StringComparison.Ordinal);
@@ -107,6 +120,25 @@ namespace LookReportScene
             Check(next.Chests.Count(r => r.JustLooked) == 1 && LookedRow(next).X == 3 && LookedRow(next).Y == 0 && lNext[lNext.Count - 1] == "\"" + Head + "Chest (3,0) 3칸: 안을 아직 못 봄\""
                 && lNext.Count(l => l.Contains(Head)) == 1,
                 $"LR6. the next look's chest takes the mark: one '방금 열어 본 상자' line, now of (3,0): {lNext[lNext.Count - 1]}");
+
+            // LR7. 50 ShownInTeam base chests + 3 inactive outside chests: filtered before 40-chest area split so chests/outside_lines stay empty
+            AIBase.Reset();
+            var mixPos = new float3(0, 0, 0);
+            var mixList = Known(50, mixPos, T0 + 60, baseAll: true, inViewAll: false);
+            var allBaseShown = new HashSet<string>(mixList.Select(p => p.sc.Key));
+            for (int i = 0; i < 3; i++)
+            {
+                int ox = 200 + i * 5;
+                var om = new ChestMem { tile = new int2(ox, 0), seenUnix = 10, openedUnix = T0 };
+                var osc = new StockChest { Key = $"chest:Chest@{ox},0", X = ox, Y = 0, BaseId = "", Opened = true, InView = false };
+                mixList.Add((osc, om, ox));
+            }
+            var mixStock = AIBase.ChestRows(new Facts { Unix = T0 + 60, TeamShown = allBaseShown }, mixList, mixPos);
+            var mixLines = AIReportStock.ChestLines(mixStock, Esc, includeTeamShown: false);
+            var mixFailLines = AIReportStock.ChestLines(mixStock, Esc, includeTeamShown: true);
+            Check(mixStock.ChestAreaLines == null && mixLines.Count == 0 && mixStock.OutsideLines.Count == 0
+                && mixStock.ChestAreaLinesAll != null && mixFailLines.All(AreaLine),
+                "LR7. 50 ShownInTeam base chests + 3 inactive outside chests produce 0 chest lines (no area split) while team-render failure recovers base area only");
             AIBase.Reset();
         }
     }

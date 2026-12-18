@@ -141,13 +141,13 @@ const validV1 = vitalsFrom({
 {
   const calmReport = { wake: { trigger: 'periodic' }, timeline: [], state: { work: {}, body: { me: { hp: '120/120' } }, world: {} }, recent: {} };
   const dropNormal = dropRules(calmReport, { vitalsFacts: validV1 });
-  ok(dropNormal.has('b.do.grave') && dropNormal.has('b.avoid') && dropNormal.has('b.problem') && dropNormal.has('b.r.problem'),
-    'VF10 known healthy vitals drops b.do.grave, b.avoid, b.problem, b.r.problem');
+  ok(dropNormal.has('b.do.grave') && dropNormal.has('b.avoid') && !dropNormal.has('b.problem') && !dropNormal.has('b.r.problem'),
+    'VF10 known healthy vitals drops b.do.grave and b.avoid (b.problem/b.r.problem retired)');
 
   // Missing or corrupted vitals_facts keeps safety chunks conservatively
   for (const [label, bad] of [['missing', null], ['wrong v', { ...validV1, v: 99 }], ['losses:{}', { ...validV1, losses: {} }], ['no can_recover_grave', { ...validV1, can_recover_grave: undefined }]]) {
     const d = dropRules(calmReport, { vitalsFacts: bad });
-    ok(!d.has('b.do.grave') && !d.has('b.avoid') && !d.has('b.problem') && !d.has('b.r.problem'),
+    ok(!d.has('b.do.grave') && !d.has('b.avoid'),
       `VF11 !vf.known (${label}) conservatively keeps safety chunks`, [...d].join(','));
   }
 

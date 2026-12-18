@@ -343,9 +343,9 @@ public static class GraveAskTests
             Program.Check(calls == 0 && judged == 1, "grave (review HEAD C2): the help say is only ever the upper LLM's (one Judged call, on its judged say)");
         }
         string briefT = N(File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")));
-        Program.Check(briefT.Contains("그 say가 무덤 도움 요청으로 남는다") && briefT.Contains("따라가며 청하면 decision set + goal.do follow, 제자리 대기면 decision hold") && briefT.Contains("기요청 여부는 open_requests)")
+        Program.Check(!briefT.Contains("그 say가 무덤 도움 요청으로 남는다") && !briefT.Contains("한 무덤을 열려다 3번↑ 쓰러지면")
                 && !briefT.Contains("- help(선택)") && !briefT.Contains("\"help\": \"grave\"") && !briefT.Contains("say와 follow로 호스트에게 도움을 청한다") && !briefT.Contains("따라가며 청하면 follow,"),
-            "brief (chat ask, 2026-11-23): the 3-downs exception asks the host by say, whatever the decision; no \"help\" mark (the say is judged beside the answer)");
+            "brief: no \"help\" mark and no 3-downs grave hold/help example");
         Program.Check(briefT.Contains("네 say는 늘 바로 채팅에 나가며, reply null 중 재요청 say마다 times+1·said 교체·said_ago_s=0")
                 && briefT.Contains("reply가 거절이면 수용 후 다른 길 선택") && !briefT.Contains("3분(180초)") && !briefT.Contains("3번까지") && !briefT.Contains("보류된다")
                 && !briefT.Contains("같은 부탁을 다시 하지 말고") && !briefT.Contains("5분 뒤 한 번만 더"),

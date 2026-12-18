@@ -47,7 +47,27 @@ public static partial class AIBase
     // the chest a look goal just opened (the report's line): what the craft rules noted
     public static int2 LookedTile; public static long LookedUnix;
     internal static void NoteLooked(int2 tile, long unix) { LookedTile = tile; LookedUnix = unix; }
-    public static void ResetForTest() { _states.Clear(); LookedTile = default; LookedUnix = 0; }
+    public static bool TestBasesLoaded = true;
+    public static AIWorldBaseSet TestBaseSet = new AIWorldBaseSet();
+    private static int _mainMoveVersion;
+    internal static int MainMoveVersion => _mainMoveVersion;
+    internal static bool BasesLoaded(string w) => TestBasesLoaded;
+    public static (bool set, int x, int y, long unix) WorldBase() => TestBaseSet.MainBase();
+    public static BaseChange TestMoveMain(int x, int y, bool core = false)
+    {
+        var c = AIWorldBaseRules.Apply(TestBaseSet, AIWorldBaseRules.MoveMain, x, y, core, AIPlanner.UnixNowForTest, "호스트", 20f);
+        if (AIWorldBaseRules.EffectiveMainMoved(c)) _mainMoveVersion++;
+        return c;
+    }
+    public static void ResetForTest()
+    {
+        _states.Clear();
+        LookedTile = default;
+        LookedUnix = 0;
+        TestBasesLoaded = true;
+        TestBaseSet = new AIWorldBaseSet();
+        _mainMoveVersion = 0;
+    }
 }   // the chest tree's needs + real errand-fail state extracted into DestApproachBoundary.cs
 public class StubWorkSkill : AISkill
 {
@@ -78,6 +98,7 @@ public sealed class InventorySkill : StubWorkSkill
 {
     public AIInventoryMove Move;
     public bool DirectUse => Move != null && Move.mode == "use" && Move.goal != null && Move.goal.kind == GoalKind.Use;
+    public bool PreSendSightLost;
     public bool UseInputSent;
     public int ConfirmedWork;
     public bool FailOnStart;
@@ -147,7 +168,7 @@ public static partial class AIShare
     internal static void DeferIdleYield() { }
     internal static void DeferIdleEnded(bool ok) { }
     internal static void TidyErrandYield(bool wait) { }
-    internal static void TidyErrandEnded(bool wait, bool done, TidyFailKind why, string reason = "") { }
+    internal static void TidyErrandEnded(bool wait, bool done, TidyFailKind why, string reason = "", ErrandFailKind errandFail = ErrandFailKind.Other) { }
     internal static void SortYield() { }
     internal static void SortEnded(bool done, string reason, float now) { }
     internal static void OwedStoreEnded(PlanStep cur, bool done) { }
@@ -155,7 +176,7 @@ public static partial class AIShare
     public static Func<PlanStep, int, string, ExpandResult> TestStoreRouteExpandHook;
     public static Func<PlanStep, bool> TestOwedStoreIsRoutedHook;
     public static string TestOwedStoreHeldText = "다른 멤버 몫 보유 중";
-    internal static ExpandResult StoreRouteExpand(World server, Entity player, PlanStep st, int moved, out StoreAsk ask, string skipWhere = null)
+    internal static ExpandResult StoreRouteExpand(World server, Entity player, PlanStep st, int moved, out StoreAsk ask, string skipWhere = null, ICollection<string> avoidedChests = null, bool clearNamedKey = false, bool forceUnused = false)
     {
         ask = null;
         return TestStoreRouteExpandHook != null ? TestStoreRouteExpandHook(st, moved, skipWhere) : null;
@@ -502,9 +523,32 @@ public static partial class AIBasePlan   // stage 8a farm fix notes 2-queue boun
     }
     public static FarmPlanNow FarmPlanAtResult;
     public static bool FarmPlanExistsOrPendingResult;
+    public static AIBasePlanSet TestPlanSet = new AIBasePlanSet();
+    public static int TestApplyPlanPrefCalls;
     public static FarmPlanNow FarmPlanAt(World server, Entity player, int2 meTile) => FarmPlanAtResult;
     internal static bool FarmPlanExistsOrPending() => FarmPlanExistsOrPendingResult;
-    public static void ResetForTest() { _pending.Clear(); _inFlight.Clear(); SettledLog.Clear(); FarmPlanAtResult = null; FarmPlanExistsOrPendingResult = false; }
+    public static bool ApplyMemberPlanPref(World server, PlanPrefInput input, out PlanPrefApplyResult result, out string redesignNote, out bool redesignTried, out string blockWhy)
+    {
+        TestApplyPlanPrefCalls++;
+        redesignNote = "";
+        redesignTried = false;
+        blockWhy = null;
+        var mb = AIBase.WorldBase();
+        int x = mb.set ? mb.x : 0, y = mb.set ? mb.y : 0;
+        AIBasePlanPrefs.SyncPrefBase(TestPlanSet, x, y, out _, out _);
+        result = AIBasePlanPrefs.Apply(TestPlanSet, input, x, y);
+        return true;
+    }
+    public static void ResetForTest()
+    {
+        _pending.Clear();
+        _inFlight.Clear();
+        SettledLog.Clear();
+        FarmPlanAtResult = null;
+        FarmPlanExistsOrPendingResult = false;
+        TestPlanSet = new AIBasePlanSet();
+        TestApplyPlanPrefCalls = 0;
+    }
 }
 public static class SmeltBoard { public static void Remove(string name) { } }
 public static class AIGoalCountSources   // the goal count's sources: the bag the tests fill (AIBody.Bag); no chests, no craft chests
@@ -544,4 +588,4 @@ public static partial class AIBrain   // gathermore, gather hand, the craft scri
     internal static HashSet<string> GatherHandOffOres(World server, List<AICandidate> list, Func<AICandidate, bool> movable, float px, float pz) => new HashSet<string>();
 }
 // body.stock is rendered from ReportStockFacts (Core/AIReportStock.BridgeJson v2); keep empty offline placeholder
-public static partial class AIChestStock { public static string BridgeJson() => AIReportStock.BridgeJson(null); }
+public static partial class AIChestStock { public static string BridgeJson() => AIReportStock.BridgeJson(null); internal static HashSet<int2> VisibleChestTiles(World world, Entity player) => new HashSet<int2>(); }

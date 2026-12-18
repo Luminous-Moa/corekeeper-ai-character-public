@@ -173,7 +173,7 @@ export function report(t) {
       const kv = (o) => Object.entries(o).map(([k, n]) => `${k} ${n}`).join(', ') || '-';
       out.push(`  R: shots at me ${c.rangeShots}, hit ${c.rangeHit} (${c.rangeShots ? (100 * c.rangeHit / c.rangeShots).toFixed(0) : '-'} %) · stepped out ${c.rangeMoved} (hit anyway ${c.rangeHitMoved}; forced ${c.rangeForced}) · by body [${kv(c.rangeByBody)}] hits by body [${kv(c.rangeHitByBody)}] · go lines ${c.rangeGo} (early ${c.rangeGoEarly}, back ${c.rangeGoBack}, forced ${c.rangeGoForced}) · hit gaps [${c.rangeHitGaps.join(', ') || '-'}] · round rangeShots ${c.roundRangeShots} rangeHits ${c.roundRangeHits}`);
     }
-    if (c.myShots || c.rangedTakes) {
+    if (c.myShots || c.rangedTakes || c.roundShots) {
       const kv = (o) => Object.entries(o).map(([k, n]) => `${k} ${n}`).join(', ') || '-';
       out.push(`  R1: ranged takes ${c.rangedTakes} · my shots ${c.myShots} (line shut ${c.myShotsShut}) · fates [${kv(c.myFates)}] · stop rules ${c.myStopRules} · wields [${kv(c.wieldTo)}] · round shots ${c.roundShots} hits ${c.roundShotHits}`);
     }
@@ -273,6 +273,13 @@ function selftest() {
       && parseArgs(['--who', 'Gemini', 'a.log']).file === 'a.log' && parseArgs(['a.log', '--scene']).error && parseArgs(['--scene', 'cs-x']).error
       && parseArgs(['a.log', 'b.log']).error && !!parseArgs(['a.log', '--nope']).error,
     all.rangedTakes === 1 && all.myShots === 2 && all.myShotsShut === 1 && all.myFates.hit === 1 && all.myFates.stopped === 1 && all.myStopRules === 1 && all.wieldTo['ranged:rangedOnly'] === 1 && all.wieldTo['melee:durability'] === 1 && report(tally(log)).includes('R1: ranged takes 1 · my shots 2 (line shut 1)'),
+    (() => {
+      const bossLog = '[AIPlayerSpike] t=1 @BossOnly COMBAT-SCRIPT round fight=#60 mode=fight how=ModeEnded taken=1 killed=1 downed=0 fled=0 holds=0 retakes=0 heldAtEnd=0 answers=0 stuckAnswers=0 cat=⑧boss mode=ranged:boss rangedWeapon=slot1 shots=7 shotHits=0 downByBoss=0 downBy=-';
+      const bt = tally(bossLog);
+      const b = bt.BossOnly;
+      const br = report(bt);
+      return b.myShots === 0 && b.rangedTakes === 0 && b.roundShots === 7 && br.includes('R1: ranged takes 0 · my shots 0') && br.includes('round shots 7 hits 0');
+    })(),
     all.commitRounds === 1 && all.commitKilled === 1 && all.chargesAfterTake === 4 && all.chargeHits === 1 && all.punishSwings === 6 && all.forced === 1 && all.relocations === 1
       && all.chargeGo === 2 && all.chargeGoForced === 1 && all.relocateStart === 1 && all.relocateArrived === 1 && all.relocateNone === 0 && all.relocateRetry === 1 && all.restPunishFar === 1 && report(tally(log)).includes('2d-1a: brute rounds taken 1 (killed 1) · charges after the take 4, hit 1 (25 %)') && report(tally(log)).includes('none 0 retry 1 (round 1)'),
   ];

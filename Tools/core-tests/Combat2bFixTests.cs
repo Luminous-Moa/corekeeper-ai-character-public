@@ -200,7 +200,7 @@ public static class Combat2bFixTests
         Program.Check(st2.LeaveRule == "", "낮-2 leaveRule: a new fight clears it");
 
         string rules = Code(Src("AICombatRules.cs")), hook = Code(Src("AIBrain.CombatScript.cs"));
-        int iEng = rules.IndexOf("st.EngageRule = Word(call, acts);"), iEngL = rules.IndexOf("st.LeaveRule = AICombatDecide.LeaveRuleAfter(st.LeaveRule, call, acts);"),
+        int iEng = rules.IndexOf("AICombatDecide.BeginEngageStretch(st, now, sense.Hp, sense.Measure.HitsCounted, Word(call, acts),"), iEngL = rules.IndexOf("st.LeaveRule = AICombatDecide.LeaveRuleAfter(st.LeaveRule, call, acts);"),
             iEsc = rules.IndexOf("var call = AICombatDecide.Escape(xf, P);"), iEscL = iEsc < 0 ? -1 : rules.IndexOf("st.LeaveRule = AICombatDecide.LeaveRuleAfter(st.LeaveRule, call, acts);", iEsc), iRec = rules.IndexOf("if (AICombatDecide.RetreatRecord(ref st.RetreatSaid, call, acts, out bool answer))");
         Program.Check(iEng > 0 && iEngL > iEng && iEngL < iEsc && iEscL > iEsc && iEscL < iRec,
             "낮-2 wiring: the engage's final call (after the cannot-flee recount) and every escape call that acts set leaveRule — outside the record's change gate");

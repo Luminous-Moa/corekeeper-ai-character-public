@@ -551,6 +551,7 @@ namespace CraftShare3SceneNS
         public static List<(ObjectID id, int2 tile)> KnownMemoryAndBaseStations(float3 pos) => AIMemory.RememberedStations(pos);
         public static List<(ObjectID id, int2 tile)> RememberedStationsFor(World s, Entity p, ObjectID item, string kindFilter = """") => new List<(ObjectID id, int2 tile)>();
         public static bool IsMaterialShortAt(World s, Entity p, ObjectID item, int2 at, string where) => false;
+        public static bool IsLockedByInactiveBossStatue(World s, Entity p, ObjectID item) => false;
     }
 
     public static class AIBrain

@@ -210,7 +210,7 @@ public static class BasePlanGameTests
     {
         string place = NoComments(Src("AIBasePlanPlace.cs")), plan = BasePlanSources.Placement;
         string pu = Body(plan, "public static string PlaceUse(World server, Entity player, ObjectID item)");
-        Program.Check(place.Contains("string use = slots != null ? AIBasePlan.PlaceUse(server, player, item) : null;") && Regex.Matches(place, @"AIBasePlanSlots\.Ordered\([^\n]*, use(, dig: dig)?(, near: AIFirstRepair\.NearSlots\(item, slots\))?\)").Count == 3   /* 기지 넓히기 W2 (2.4): the third asks for a slot on tiles still to dig; 수리대 챙기기 S1: the first takes near (FIRSTREPAIR) */
+        Program.Check(place.Contains("string use = slots != null ? AIBasePlan.PlaceUse(server, player, item) : null;") && Regex.Matches(place, @"AIBasePlanSlots\.Ordered\([^\n]*, use(, dig: dig)?(, near: NearSlotsFor\(server, item, slots\))?\)").Count == 3   /* 기지 넓히기 W2 (2.4): the third asks for a slot on tiles still to dig; near via NearSlotsFor */
                       && !place.Contains("AIBasePlanNear.Open(") && pu.Contains("RowKindOf(item.ToString(), server)") && pu.Contains("AIBase.IsChestItem(server, item) ? null"),
             "BASEPLANGAME place use (3판 2.5): the hook orders a station's slots by its row kind (a chest: none); no chest slot opened beside a station");
     }

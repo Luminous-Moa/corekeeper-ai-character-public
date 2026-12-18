@@ -26,6 +26,7 @@ public static class FourZoneRenderTests
         FiveItemHaveNowAndRecentFirstParity();
         MultiDownGoalsAndSlimPreservesUnacceptedTimeline();
         MultiTurnDecisionOrderTransitionsDedupAndObsParity();
+        ClosedHostOrderLifetimeTests();
     }
 
     private static void GoalGroundAtSend()
@@ -766,7 +767,7 @@ public static class FourZoneRenderTests
         var cOut = new StockChestRow
         {
             Key = "chest:CopperChest@20,5", Id = "CopperChest", X = 20, Y = 5, BaseId = "",
-            Opened = true, OpenedUnix = nowUnix - 10, Free = 5, Slots = 12, Dist = 20f, ShownInTeam = false,
+            Opened = true, OpenedUnix = nowUnix - 10, Free = 5, Slots = 12, Dist = 20f, InView = true, ShownInTeam = false,
             Way = new ChestWay(true, nowUnix - 2, false, 0, 0, "물"),
             Items = new Dictionary<string, int> { ["TinOre"] = 7 },
         };
@@ -1317,6 +1318,120 @@ public static class FourZoneRenderTests
                 && !canDoEmpty.TryGetProperty("gather", out _) && !canDoEmpty.TryGetProperty("hunt", out _)
                 && canDoFull.GetProperty("gather").GetArrayLength() == 1 && canDoFull.GetProperty("hunt").GetArrayLength() == 1,
                 "FZ1-M2-26 order follow/done/answered transitions emit, BaseGateRefused/StationIntentTaken dedup, empty gather/hunt omitted, and goal_observation handles real/absent ago_s without execution_observation duplicate");
+        }
+    }
+
+    private static void ClosedHostOrderLifetimeTests()
+    {
+        long nowUnix = 1770012000L;
+        var closedOrder = new HostOrder
+        {
+            Id = 9,
+            Text = "각자 할 일 진행해 줘",
+            At = 100f,
+            ClosedAt = 200f,
+            Unix = nowUnix - 100,
+            State = "포기",
+            NoteReport = 40,
+            NoteWhy = "진행 불가로 포기",
+        };
+        var copied = HostOrder.CopyOf(closedOrder);
+        Check(copied != null && copied.ClosedAt == 200f, "ClosedHostOrder: HostOrder.CopyOf preserves ClosedAt");
+
+        var orders = new AIHostOrders();
+        orders.Add(closedOrder, null);
+
+        FourZoneRenderResult RenderAt(int decisionReport, float nowT, AIHostOrders ord)
+        {
+            var dec = decisionReport > 0
+                ? new DecisionFacts { Report = decisionReport, Decision = "keep", Why = "계속", At = nowT - 10f, Unix = nowUnix, AppliedSeq = 6000L + decisionReport }
+                : null;
+            return AIReportFourZone.Render(new FourZoneInput
+            {
+                Trigger = "periodic",
+                Unix = nowUnix,
+                NowT = nowT,
+                LastAnsweredTimelineSeq = decisionReport > 0 ? 6000L + decisionReport - 1 : 0L,
+                Goal = new GoalFacts { NowT = nowT, Unix = nowUnix, Real = false, By = "none", Orders = ord, LastDecision = dec },
+                World = new ReportWorldFacts { Unix = nowUnix },
+                Stock = new ReportStockFacts { AsOfUnix = nowUnix },
+                Esc = Esc,
+            });
+        }
+
+        // Next turn after close (decisionReport == NoteReport + 1) and within 5 minutes -> shown once with closed:true
+        var rKeep = RenderAt(41, 260f, orders);
+        // Two turns after close (decisionReport > NoteReport + 1) within 5 minutes -> omitted
+        var rTurnExpired = RenderAt(42, 320f, orders);
+        // Next turn after close but over 5 minutes (nowT - ClosedAt > 300s) -> omitted
+        var rTimeExpired = RenderAt(41, 200f + AIReportFourZone.ClosedOrderKeepSeconds + 1f, orders);
+
+        // Fallback to At when ClosedAt == 0 and NoteReport == 0
+        var fallbackOrders = new AIHostOrders();
+        fallbackOrders.Add(new HostOrder { Id = 10, Text = "잠깐 멈춰", At = 100f, State = "멈춤", Note = "호스트가 멈춤" }, null);
+        var rFallbackKeep = RenderAt(0, 100f + AIReportFourZone.ClosedOrderKeepSeconds, fallbackOrders);
+        var rFallbackExpired = RenderAt(0, 100f + AIReportFourZone.ClosedOrderKeepSeconds + 1f, fallbackOrders);
+
+        // At is >300s old, but ClosedAt is recent -> kept until ClosedAt + 300s
+        var longOpenOrders = new AIHostOrders();
+        longOpenOrders.Add(new HostOrder { Id = 11, Text = "오래 걸린 부탁", At = 10f, ClosedAt = 400f, State = "끝남", NoteReport = 50, NoteWhy = "완료" }, null);
+        var rClosedAtKeep = RenderAt(51, 690f, longOpenOrders);
+        var rClosedAtExpired = RenderAt(51, 701f, longOpenOrders);
+
+        // Earlier open order #1 + closed latest #2: #1 carries earlier:true both before and after #2 expires, and closes via orders{"1":"done"}
+        var mixedOrders = new AIHostOrders();
+        mixedOrders.Add(new HostOrder { Id = 1, Text = "구리 20개 캐 와", At = 100f, State = "미룸", Note = "먼저 정리" }, null);
+        mixedOrders.Add(new HostOrder { Id = 2, Text = "지금 어디야?", At = 150f, ClosedAt = 160f, State = "답함", NoteReport = 60, NoteWhy = "위치 답변" }, null);
+        var rMixedBefore = RenderAt(61, 200f, mixedOrders);
+        var rMixedAfter = RenderAt(62, 500f, mixedOrders);
+        var mixedApplied = AIHostOrders.CloneOf(mixedOrders);
+        var ord1Ref = mixedApplied.Find(1);
+        mixedApplied.ApplyAnswer("done", null, "periodic", 62, false, OrderNoteValue.Of("singular"), "singular", null, null);
+        bool singularIgnoredEarlier = ord1Ref.Open && mixedApplied.Find(2).State == "답함";
+        mixedApplied.ApplyAnswer(null, new Dictionary<int, string> { [1] = "done" }, "periodic", 62, false, OrderNoteValue.Of("plural"), "plural", null, null);
+        bool pluralClosedEarlier = !ord1Ref.Open && ord1Ref.State == "끝남" && mixedApplied.Find(1) == null;
+
+        using (var dKeep = JsonDocument.Parse(rKeep.ReportJson))
+        using (var dTurn = JsonDocument.Parse(rTurnExpired.ReportJson))
+        using (var dTime = JsonDocument.Parse(rTimeExpired.ReportJson))
+        using (var dFbKeep = JsonDocument.Parse(rFallbackKeep.ReportJson))
+        using (var dFbExp = JsonDocument.Parse(rFallbackExpired.ReportJson))
+        using (var dCaKeep = JsonDocument.Parse(rClosedAtKeep.ReportJson))
+        using (var dCaExp = JsonDocument.Parse(rClosedAtExpired.ReportJson))
+        using (var dMixBefore = JsonDocument.Parse(rMixedBefore.ReportJson))
+        using (var dMixAfter = JsonDocument.Parse(rMixedAfter.ReportJson))
+        {
+            var wKeep = dKeep.RootElement.GetProperty("state").GetProperty("work");
+            var wTurn = dTurn.RootElement.GetProperty("state").GetProperty("work");
+            var wTime = dTime.RootElement.GetProperty("state").GetProperty("work");
+            var wFbKeep = dFbKeep.RootElement.GetProperty("state").GetProperty("work");
+            var wFbExp = dFbExp.RootElement.GetProperty("state").GetProperty("work");
+            var wCaKeep = dCaKeep.RootElement.GetProperty("state").GetProperty("work");
+            var wCaExp = dCaExp.RootElement.GetProperty("state").GetProperty("work");
+            var wMixBefore = dMixBefore.RootElement.GetProperty("state").GetProperty("work");
+            var wMixAfter = dMixAfter.RootElement.GetProperty("state").GetProperty("work");
+
+            var hoKeep = wKeep.GetProperty("host_orders").EnumerateArray().ToList();
+            var hoFbKeep = wFbKeep.GetProperty("host_orders").EnumerateArray().ToList();
+            var hoCaKeep = wCaKeep.GetProperty("host_orders").EnumerateArray().ToList();
+            var hoMixBefore = wMixBefore.GetProperty("host_orders").EnumerateArray().ToList();
+            var hoMixAfter = wMixAfter.GetProperty("host_orders").EnumerateArray().ToList();
+            string plannerSrc = Src("AIPlanner.cs");
+            string goalFactsSrc = Src("AIPlanner.GoalFacts.cs");
+
+            Check(hoKeep.Count == 1 && hoKeep[0].GetProperty("id").GetInt32() == 9 && hoKeep[0].GetProperty("closed").GetBoolean()
+                && !wTurn.TryGetProperty("host_orders", out _)
+                && !wTime.TryGetProperty("host_orders", out _)
+                && hoFbKeep.Count == 1 && hoFbKeep[0].GetProperty("id").GetInt32() == 10 && hoFbKeep[0].GetProperty("closed").GetBoolean()
+                && !wFbExp.TryGetProperty("host_orders", out _)
+                && hoCaKeep.Count == 1 && hoCaKeep[0].GetProperty("id").GetInt32() == 11 && hoCaKeep[0].GetProperty("closed").GetBoolean()
+                && !wCaExp.TryGetProperty("host_orders", out _)
+                && hoMixBefore.Count == 2 && hoMixBefore[0].GetProperty("id").GetInt32() == 1 && hoMixBefore[0].GetProperty("active").GetBoolean() && hoMixBefore[0].GetProperty("earlier").GetBoolean()
+                && hoMixAfter.Count == 1 && hoMixAfter[0].GetProperty("id").GetInt32() == 1 && hoMixAfter[0].GetProperty("active").GetBoolean() && hoMixAfter[0].GetProperty("earlier").GetBoolean()
+                && singularIgnoredEarlier && pluralClosedEarlier
+                && plannerSrc.Contains("if (!o.Open) o.ClosedAt = now;")
+                && goalFactsSrc.Contains("if (!o.Open) o.ClosedAt = Time.realtimeSinceStartup;"),
+                "ClosedHostOrder: closed latest appears for 1 turn within 5m, omitted past 2 turns or 5m, separates ClosedAt vs At, marks earlier open order with earlier:true for orders{}, and planner records ClosedAt");
         }
     }
 }

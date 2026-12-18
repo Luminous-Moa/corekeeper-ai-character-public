@@ -563,7 +563,7 @@ public static class GearSlotHistoryTests
 
         Check(inv.Contains("AIMaintenance.NoteInventoryMove(world, player, move);")
               && combatArms.Contains("AIMaintenance.NoteSwap(hot, a, from, b);")
-              && Regex.Matches(body, @"AIMaintenance\.NoteSwap\(hot, a, bag, b\);").Count == 2
+              && Regex.Matches(body, @"AIMaintenance\.NoteSwap\(hot, a, bag, b\);").Count == 3
               && craft.Contains("AIMaintenance.NoteSwap(hot, a, bag, b);")
               && combat.Contains("AIMaintenance.NoteSwap(hot, a, at, b);")
               && farm.Contains("AIMaintenance.NoteSwap(hot, held, _boundSlot, buffer[hot]);"),

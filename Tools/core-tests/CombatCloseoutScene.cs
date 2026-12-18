@@ -239,6 +239,7 @@ namespace CombatCloseoutScene
             public int Hp = 100;
             public bool HurtNow;
             public float Now, T;
+            public readonly CombatMeasure Measure = new CombatMeasure();
             public readonly List<Foe> Foes = new List<Foe>();
             public readonly Dictionary<Entity, Foe> By = new Dictionary<Entity, Foe>();
         }
@@ -330,6 +331,9 @@ namespace CombatCloseoutScene
         public static bool NextCannotFlee;
         public static CombatLeaveFacts NextLeaveCheck;
         public static bool NextPursued;
+        public static int GuardEngageCalls;
+        public static int LeaveEngageCalls;
+        public static readonly List<string> EngageNotes = new List<string>();
 
         public static void Reset()
         {
@@ -342,6 +346,9 @@ namespace CombatCloseoutScene
             NextCannotFlee = false;
             NextLeaveCheck = new CombatLeaveFacts { HitsICanTake = int.MaxValue, HitsToKill = int.MaxValue, TargetId = -1, WorstId = -1, Call = CombatCall.None };
             NextPursued = false;
+            GuardEngageCalls = 0;
+            LeaveEngageCalls = 0;
+            EngageNotes.Clear();
         }
 
         public static CombatLeaveFacts LeaveCheck(World server, Entity player, AICombatSense.Reads sense, IList<AICombatSense.Foe> mine, Func<int, int> seenOf, float now, bool sumAll = false)
@@ -365,10 +372,50 @@ namespace CombatCloseoutScene
             return false;
         }
 
-        public static bool Engage(World server, Entity player, float now, CombatScriptState st, Entity held, bool noMelee, out string passWhy, out bool flee, out bool fleeHealth, out bool fleeUnwinnable, out string fleeFoeName)
+        public static bool Engage(World server, Entity player, float now, CombatScriptState st, Entity held, bool noMelee, out string passWhy, out bool flee, out bool fleeHealth, out bool fleeUnwinnable, out string fleeFoeName, CombatEpisode ep = null)
         {
             passWhy = ""; flee = false; fleeHealth = false; fleeUnwinnable = false; fleeFoeName = "";
             return false;
+        }
+
+        public static void NoteGuardEngage(World server, Entity player, float now, CombatScriptState st, Entity held, CombatEpisode ep = null)
+        {
+            GuardEngageCalls++;
+            if (st == null) return;
+            var sense = AICombatSense.Cur;
+            int hp = sense != null ? sense.Hp : Math.Max(0, st.HpAtFight);
+            int hits = sense != null ? sense.Measure.HitsCounted : st.EngageHits0;
+            if (st.EngageNoted)
+            {
+                bool taken = st.TookAt >= 0f;
+                bool fled = taken && ep != null && ep.Fled && ep.FightN == st.FightN;
+                bool escaped = AICombatFlee.RoundEscaped(taken, ep, st.FightN);
+                bool released = AICombatDecide.OutcomeReleased(taken, st.Released, st.ReleaseWhy, st.EndedByEscape, escaped, st.EscapeWhy, st.EmergencyStopped || st.HadEmergencyStop, st.EmergencyStopWhy, out string rwhy);
+                if (AICombatDecide.CloseEngageStretch(st, closingPrior: true, taken, -1f, st.FightSeenAt, hp, hits, downed: false, fled, escaped, released, rwhy, out string key, out string json))
+                    EngageNotes.Add(key + "|" + json);
+            }
+            AICombatDecide.BeginEngageStretch(st, now, hp, hits, "guard-help:fight", "");
+        }
+
+        public static void NoteLeaveEngage(World server, Entity player, float now, CombatScriptState st, Entity held, string rule, bool boss, string why, CombatEpisode ep = null)
+        {
+            LeaveEngageCalls++;
+            if (st == null) return;
+            var sense = AICombatSense.Cur;
+            int hp = sense != null ? sense.Hp : Math.Max(0, st.HpAtFight);
+            int hits = sense != null ? sense.Measure.HitsCounted : st.EngageHits0;
+            if (st.EngageNoted)
+            {
+                bool taken = st.TookAt >= 0f;
+                bool fled = taken && ep != null && ep.Fled && ep.FightN == st.FightN;
+                bool escaped = AICombatFlee.RoundEscaped(taken, ep, st.FightN);
+                bool released = AICombatDecide.OutcomeReleased(taken, st.Released, st.ReleaseWhy, st.EndedByEscape, escaped, st.EscapeWhy, st.EmergencyStopped || st.HadEmergencyStop, st.EmergencyStopWhy, out string rwhy);
+                if (AICombatDecide.CloseEngageStretch(st, closingPrior: true, taken, -1f, st.FightSeenAt, hp, hits, downed: false, fled, escaped, released, rwhy, out string key, out string json))
+                    EngageNotes.Add(key + "|" + json);
+            }
+            string lr = rule ?? "";
+            st.LeaveRule = lr;
+            AICombatDecide.BeginEngageStretch(st, now, hp, hits, lr, lr);
         }
 
         public static bool CannotFleeNow(AICombatSense.Reads sense, CombatScriptState st, float now, bool quiet = false) => NextCannotFlee;
@@ -417,6 +464,7 @@ namespace CombatCloseoutScene
         public int ManySlot = -1;
         public string ManyWhy = "";
         public bool RecoveryWait;
+        public float RespawnGraceUntil = -99f;
         public readonly CombatEpisode Ep = new CombatEpisode();
         public int HealthEscCountFoe = -1, HealthEscCount;
         public float HealthEscFirstAt = -99f;
@@ -424,6 +472,7 @@ namespace CombatCloseoutScene
         public int RestartBurstStrikes;
         public float BurstCooldownUntil = -1f;
         public bool BurstStopped;
+        public string EmergencyWhy = "";
         public readonly Dictionary<Entity, (float firstAt, int count, float reportedAt)> RecoveryFleeRepeats = new Dictionary<Entity, (float, int, float)>();
         public readonly Dictionary<Entity, (float firstAt, int count, float reportedAt)> StuckRepeats = new Dictionary<Entity, (float, int, float)>();
         public readonly Dictionary<Entity, (float firstAt, int count, float reportedAt)> FleeLimitRepeats = new Dictionary<Entity, (float, int, float)>();
@@ -600,6 +649,7 @@ namespace CombatCloseoutScene
         {
             if (ActiveRun != null) CombatScriptFlightEndAt(ActiveRun, end, why, now, x, y, from);
         }
+        internal static void CombatScriptOnRespawnEvacuateDone() { }
         internal static void ReportCombatUpper(World server, Entity player, string text, bool immediate)
         {
             if (!string.IsNullOrEmpty(text)) UpperReports.Add((text, immediate));
@@ -644,7 +694,7 @@ namespace CombatCloseoutScene
         private float _interimAt = -99f, _armAt = -99f, _shKeepAt = -99f, _shSwapAt = -99f, _shLrAt = -99f, _shReachAt = -99f, _shStretchAt = -1f, _ceRuleAt = -99f;
         private float _swingLen, _shLastShotAt = -99f, _shUnderSince = -1f, _shUnderDist, _shBodyAt = -99f;
         private int _slot = -1, _shStretchShots, _ceStage, _turn, _swingSeqSaid, _shSeekX, _shSeekY;
-        private bool _shFarSaid, _fActive, _bodyStarted, _shStarted, _fPending, _fBack;
+        private bool _shFarSaid, _shLastWeaponLost, _fActive, _bodyStarted, _shStarted, _fPending, _fBack;
         private string _shWhySaid = "";
         private float3 _fFrom;
         private sealed class WalkStub { public void Stop() { } }
@@ -699,6 +749,9 @@ namespace CombatCloseoutScene
         private BodyInput ShootJump(World server, Entity player, float now, AICombatSense.Reads sense, AICombatSense.Foe target, EatOut eat, bool handReady, bool hurt, in FireLineOut line, uint start, BodyInput bi) => bi;
         private bool LineSeek(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, in FireLineOut line, float keepMin, float now) => false;
         private void Aim(ref BodyInput bi, AICombatSense.Reads sense, AICombatSense.Foe target) { }
+        private void UpdateKiteLineShut(bool lineOpen, float now) { }
+        public bool RunTryKiteBreakLeave(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, string why, bool weaponLost, float now, out BodyInput outIn)
+            => TryKiteBreakLeave(server, player, sense, target, why, weaponLost, now, out outIn);
         private EatOut EatStep(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, float now)
             => EatStepFn != null ? EatStepFn(now) : default;
         private ManyKind ManyKindOf(World server, AICombatSense.Foe f) => ManyKind.Melee;

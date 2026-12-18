@@ -383,6 +383,7 @@ export async function rebuildScene(t, run, id, sc, form = 'new', { strip = [], r
     : null;
   if (ctx) {
     ctx.baseChests = baseChestsOf(t, stock, side);
+    if (side?.stock) ctx.stock = side.stock;
     const view0 = viewFromJson(si.view0);
     ctx.view = si.widened_at_memory && t.game
       ? (side
@@ -401,7 +402,7 @@ export async function rebuildScene(t, run, id, sc, form = 'new', { strip = [], r
   const lastjoin = lastjoinOf();
   const a = t.asm.assemble({ selector: si.on ? selectorOf() : null, body: { report_id: sc.report_id, goal_rev: sc.goal_rev, report }, brief, index, searchNote: b.searchNote, lasting: b.lasting, resultChain: b.resultChain || '',
     itemNames: t.itemNames, blocks: { pf: b.pf, front: b.front, lastjoin, failCarried: b.failCarried } },
-    { pk, report, view: ctx?.view || null, name: sc.name, hostName: si.hostName || '', recall: !!si.recall, mem: ctx, nowSec, stock, goalFacts, eventsFacts, gearFacts, vitalsFacts, worldFacts, obsFacts, ...(side ? { side } : {}) });
+    { pk, report, view: ctx?.view || null, name: sc.name, hostName: si.hostName || '', recall: !!si.recall, ...(typeof si.canRecall === 'boolean' ? { canRecall: si.canRecall } : {}), mem: ctx, nowSec, stock, goalFacts, eventsFacts, gearFacts, vitalsFacts, worldFacts, obsFacts, ...(side ? { side } : {}) });
   if (a.error) throw a.error;   // a selection that throws stops the rebuild (the scene's own selection did not throw: select_in.on)
   return { brief: a.brief, turn: a.turn, sys_hash: sysHashOf(a.brief), report, index, view: ctx?.view || null, cut, chunks: a.sel ? a.sel.log?.varying_ids || a.sel.log?.sections || null : null };
 }

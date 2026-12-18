@@ -93,18 +93,18 @@ static partial class Program
                 $"W5a-inv-2b: visible chest variation room check allows matching variation stack and rejects mismatched variation (match={matchVarRoom} diffRejected={diffVarNoRoom})");
         }
 
-        // 3) Non-named Take with unopened offscreen chest (openedUnix == 0) -> both real ScriptChestErrand and real ProbeTakeApproach accept it!
+        // 3) Non-named Take with unopened offscreen base chest (openedUnix == 0) -> both real ScriptChestErrand and real ProbeTakeApproach accept it!
         {
             var (w, p, b) = Setup();
-            AIBase.Memories.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(25, 0), openedUnix = 0, slots = 36, free = 0 });
+            AIBase.Memories.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(15, 0), openedUnix = 0, slots = 36, free = 0 });
             var gTakeUnopened = new AIGoal { kind = GoalKind.Take, item = ObjectID.Wood, count = 3, where = "" };
             SetGoal(w, p, gTakeUnopened);
             var o = new AIObservation { pos = AIBody.Pos(w, p) };
             var candUnopened = AIInventoryMenu.ScriptChestErrand(w, p, o, "");
             var probeUnopened = AIInventoryMenu.ProbeTakeApproach(w, p, o, gTakeUnopened, "", null, null);
-            Check(candUnopened != null && candUnopened.inventory.errandTile.x == 25
-                && probeUnopened.Eligible && probeUnopened.TargetKey == "chest:25,0",
-                "W5a-inv-3: non-named take with unopened offscreen chest offers errand walk and eligible probe");
+            Check(candUnopened != null && candUnopened.inventory.errandTile.x == 15
+                && probeUnopened.Eligible && probeUnopened.TargetKey == "chest:15,0",
+                "W5a-inv-3: non-named take with unopened offscreen base chest offers errand walk and eligible probe");
         }
 
         // 4) Preferred-tile pinning (SetNextPreferredChest): even when closer chest B(3,0) sorts before A(20,0),
@@ -133,8 +133,8 @@ static partial class Program
                 "W5a-inv-4: SetNextPreferredChest pins farther A(20,0) ahead of closer B(3,0) for one build then returns to distance order");
         }
 
-        // 5) Read-only probe side-effect check: ErrandRoute(recordFound: false) / ProbeStoreApproach / ProbeTakeApproach call AIChestWay.Found 0 times
-        //    (contrast: default ErrandRoute calls AIChestWay.Found).
+        // 5) Read-only probe side-effect check: ErrandRoute(recordFound: false) / ProbeStoreApproach / ProbeTakeApproach record 0 Found/PlanFound
+        //    (contrast: default out-of-view ErrandRoute calls AIChestWay.PlanFound, keeping FoundAt untouched).
         {
             var (w, p, b) = Setup();
             b[10] = Item(ObjectID.Wood, 5);
@@ -142,6 +142,7 @@ static partial class Program
             AIBase.Memories.Add(mem);
             var o = new AIObservation { pos = AIBody.Pos(w, p) };
             AIChestWay.FoundAt.Clear();
+            AIChestWay.PlanFoundAt.Clear();
             AIBase.TestOutOfView = true;
             try
             {
@@ -152,12 +153,13 @@ static partial class Program
                 var gTake = new AIGoal { kind = GoalKind.Take, item = ObjectID.Wood, count = 3, where = "" };
                 SetGoal(w, p, gTake);
                 _ = AIInventoryMenu.ProbeTakeApproach(w, p, o, gTake, "", null, null);
-                int foundAfterProbes = AIChestWay.FoundAt.Count;
+                int foundAfterProbes = AIChestWay.FoundAt.Count + AIChestWay.PlanFoundAt.Count;
 
                 AIInventory.ErrandRoute(w, p, mem, out int rwSteps);
                 int foundAfterWrite = AIChestWay.FoundAt.Count;
-                Check(roSteps >= 0 && foundAfterProbes == 0 && rwSteps >= 0 && foundAfterWrite == 1,
-                    $"W5a-inv-5: ErrandRoute(recordFound:false) and Store/Take probes cause 0 AIChestWay.Found side effects (probes={foundAfterProbes} write={foundAfterWrite})");
+                int planFoundAfterWrite = AIChestWay.PlanFoundAt.Count;
+                Check(roSteps >= 0 && foundAfterProbes == 0 && rwSteps >= 0 && foundAfterWrite == 0 && planFoundAfterWrite == 1,
+                    $"W5a-inv-5: ErrandRoute(recordFound:false) and Store/Take probes cause 0 way side effects; default out-of-view ErrandRoute calls PlanFound (probes={foundAfterProbes} found={foundAfterWrite} planFound={planFoundAfterWrite})");
             }
             finally
             {
@@ -202,15 +204,16 @@ static partial class Program
             SetGoal(w, p, gStore);
             var o = new AIObservation { pos = AIBody.Pos(w, p) };
             AIChestWay.FoundAt.Clear();
+            AIChestWay.PlanFoundAt.Clear();
             AITestSwitches.ChestSortActive = true;
             ReviewBase.TestStoredChestKnown = true;
             AIBase.TestOutOfView = true;
             try
             {
                 bool hasAlt = ReviewBase.HasStorePrepAlternative(w, p, o, gStore);
-                int foundAfterAlt = AIChestWay.FoundAt.Count;
+                int foundAfterAlt = AIChestWay.FoundAt.Count + AIChestWay.PlanFoundAt.Count;
                 Check(hasAlt && foundAfterAlt == 0,
-                    $"W5a-N5: real HasStorePrepAlternative returns true with 0 AIChestWay.Found mutations on unselected chest (hasAlt={hasAlt} found={foundAfterAlt})");
+                    $"W5a-N5: real HasStorePrepAlternative returns true with 0 AIChestWay.Found/PlanFound mutations on unselected chest (hasAlt={hasAlt} found={foundAfterAlt})");
             }
             finally
             {
@@ -255,7 +258,7 @@ static partial class Program
             var reqs = new DynamicBuffer<InventorySlotRequirementBuffer>();
             reqs.Add(new InventorySlotRequirementBuffer { inventoryIndex = 1, slotIndex = 0, requirementAppliesToAllSlots = true, acceptsObjectsWithTags = 1UL, acceptsObjectIds = Array.Empty<ObjectID>() });
             w2.EntityManager.PutBuffer(p2, reqs);
-            AIBase.Memories.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(24, 0), openedUnix = 100, slots = 36, free = 20, items = new Dictionary<ObjectID, int> { [ObjectID.Wood] = 5 } });
+            AIBase.Memories.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(16, 0), openedUnix = 100, slots = 36, free = 20, items = new Dictionary<ObjectID, int> { [ObjectID.Wood] = 5 } });
             var gTakeOffscreen = new AIGoal { kind = GoalKind.Take, item = ObjectID.Wood, count = 3, where = "" };
             SetGoal(w2, p2, gTakeOffscreen);
             var o2 = new AIObservation { pos = AIBody.Pos(w2, p2) };
@@ -335,14 +338,14 @@ static partial class Program
             }
         }
 
-        // 11) Migrated from core-tests ApproachScene: non-named take with 2 unopened offscreen chests and no route
-        //     preserves stickyTargetKey ("chest:35,0") instead of jumping back to closer (25,0);
+        // 11) Migrated from core-tests ApproachScene: non-named take with 2 unopened offscreen base chests and no route
+        //     preserves stickyTargetKey ("chest:18,0") instead of jumping back to closer (14,0);
         //     also verifies byCode == true rejects both ProbeStoreApproach and ProbeTakeApproach on real AIInventoryMenu.
         {
             var (w, p, b) = Setup();
             b[10] = Item(ObjectID.Wood, 5);
-            AIBase.Memories.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(25, 0), openedUnix = 0, slots = 36, free = 5 });
-            AIBase.Memories.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(35, 0), openedUnix = 0, slots = 36, free = 5 });
+            AIBase.Memories.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(14, 0), openedUnix = 0, slots = 36, free = 5 });
+            AIBase.Memories.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(18, 0), openedUnix = 0, slots = 36, free = 5 });
             var o = new AIObservation { pos = AIBody.Pos(w, p) };
             AIBase.TestOutOfView = true;
             AIApproach.TestNoRoute = true;
@@ -351,11 +354,11 @@ static partial class Program
                 var gTakeUnopened = new AIGoal { kind = GoalKind.Take, item = ObjectID.Wood, count = 3, where = "" };
                 SetGoal(w, p, gTakeUnopened);
                 var pTakeUnopened = AIInventoryMenu.ProbeTakeApproach(w, p, o, gTakeUnopened, "", null, null);
-                var pTakeSticky = AIInventoryMenu.ProbeTakeApproach(w, p, o, gTakeUnopened, "chest:35,0", null, null);
+                var pTakeSticky = AIInventoryMenu.ProbeTakeApproach(w, p, o, gTakeUnopened, "chest:18,0", null, null);
                 Check(pTakeUnopened.Eligible && !pTakeUnopened.DirectNamed && !pTakeUnopened.HasAlternative
-                    && pTakeUnopened.RouteSteps < 0 && pTakeUnopened.TargetKey == "chest:25,0"
-                    && pTakeSticky.Eligible && pTakeSticky.RouteSteps < 0 && pTakeSticky.TargetKey == "chest:35,0",
-                    $"W5a-S6-sticky: non-named take with 2 unopened no-route chests preserves sticky chest:35,0 (default={pTakeUnopened.TargetKey} sticky={pTakeSticky.TargetKey})");
+                    && pTakeUnopened.RouteSteps < 0 && pTakeUnopened.TargetKey == "chest:14,0"
+                    && pTakeSticky.Eligible && pTakeSticky.RouteSteps < 0 && pTakeSticky.TargetKey == "chest:18,0",
+                    $"W5a-S6-sticky: non-named take with 2 unopened no-route base chests preserves sticky chest:18,0 (default={pTakeUnopened.TargetKey} sticky={pTakeSticky.TargetKey})");
 
                 var gStoreByCode = new AIGoal { kind = GoalKind.Store, item = ObjectID.Wood, count = 5, where = "", byCode = true };
                 SetGoal(w, p, gStoreByCode);
@@ -423,6 +426,7 @@ static partial class Program
                 });
                 var o = new AIObservation { pos = AIBody.Pos(w, p) };
                 AIChestWay.FoundAt.Clear();
+                AIChestWay.PlanFoundAt.Clear();
                 AIWayLayer.Memory.PlanResultCalls = 0;
                 AIBase.TestOutOfView = true;
                 AIApproach.TestPlanForStand = _ => tc.plan;
@@ -454,7 +458,7 @@ static partial class Program
                             : pr.RouteWhy.Contains(tc.plan.frontWords);
                     }
 
-                    bool memZero = AIChestWay.FoundAt.Count == 0 && AIWayLayer.Memory.PlanResultCalls == 0;
+                    bool memZero = AIChestWay.FoundAt.Count == 0 && AIChestWay.PlanFoundAt.Count == 0 && AIWayLayer.Memory.PlanResultCalls == 0;
                     if (!CheckProbe(psNamed) || !CheckProbe(psNon) || !CheckProbe(ptNamed) || !CheckProbe(ptNon) || !memZero)
                     {
                         allSixOk = false;
@@ -584,6 +588,74 @@ static partial class Program
             }
             Check(abChoiceOk && multiStandOk && prepAltOk,
                 $"W5a-inv-consistency: Store skips rejected A to pick B ({abChoiceOk}), multi-stand skips bad stand 1 ({multiStandOk}), HasStorePrepAlternative applies CanUseApproachPlan ({prepAltOk})");
+        }
+
+        // 14) CR-D2: omitted-where take excludes far inactive outside chest; explicit chest:/area:, JustLookedAt, and in-view reach it.
+        {
+            var (w, p, b) = Setup();
+            var farTile = new int2(50, 0);
+            AIBase.Memories.Add(new AIBase.ChestMem
+            {
+                id = ObjectID.Chest, tile = farTile, openedUnix = 100, slots = 36, free = 20,
+                items = new Dictionary<ObjectID, int> { [ObjectID.Wood] = 8 },
+            });
+            var o = new AIObservation { pos = AIBody.Pos(w, p) };
+            AIBase.TestOutOfView = true;
+            try
+            {
+                var gEmpty = new AIGoal { kind = GoalKind.Take, item = ObjectID.Wood, count = 3, where = "" };
+                SetGoal(w, p, gEmpty);
+                var candEmpty = AIInventoryMenu.ScriptChestErrand(w, p, o, "");
+                var probeEmpty = AIInventoryMenu.ProbeTakeApproach(w, p, o, gEmpty, "", null, null);
+
+                var gNull = new AIGoal { kind = GoalKind.Take, item = ObjectID.Wood, count = 3, where = "null" };
+                SetGoal(w, p, gNull);
+                var candNull = AIInventoryMenu.ScriptChestErrand(w, p, o, "");
+                var probeNull = AIInventoryMenu.ProbeTakeApproach(w, p, o, gNull, "", null, null);
+
+                var gNamed = new AIGoal { kind = GoalKind.Take, item = ObjectID.Wood, count = 3, where = "chest:50,0" };
+                SetGoal(w, p, gNamed);
+                var candNamed = AIInventoryMenu.GoalChestFirst(w, p, o, "");
+                var probeNamed = AIInventoryMenu.ProbeTakeApproach(w, p, o, gNamed, "", null, null);
+
+                var gArea = new AIGoal { kind = GoalKind.Take, item = ObjectID.Wood, count = 3, where = "area:32,0,32" };
+                SetGoal(w, p, gArea);
+                var candArea = AIInventoryMenu.ScriptChestErrand(w, p, o, "");
+                var probeArea = AIInventoryMenu.ProbeTakeApproach(w, p, o, gArea, "", null, null);
+
+                AIInventory.JustLookedAt = (unix, t) => math.all(t == farTile);
+                SetGoal(w, p, gEmpty);
+                var candLooked = AIInventoryMenu.ScriptChestErrand(w, p, o, "");
+                var probeLooked = AIInventoryMenu.ProbeTakeApproach(w, p, o, gEmpty, "", null, null);
+                AIInventory.JustLookedAt = null;
+
+                // In-view entity at (50,0) with TestOutOfView=false makes omitted-where take active
+                AIBase.TestOutOfView = false;
+                var visChest = new Entity { Index = 150 };
+                var visBuf = new DynamicBuffer<ContainedObjectsBuffer>();
+                for (int i = 0; i < 10; i++) visBuf.Add(default);
+                visBuf[0] = Item(ObjectID.Wood, 8);
+                w.EntityManager.PutBuffer(visChest, visBuf);
+                w.EntityManager.PutBuffer(visChest, new DynamicBuffer<InventoryBuffer> { new InventoryBuffer { startIndex = 0, size = 10, maxSize = 10 } });
+                w.EntityManager.Put(visChest, new ObjectDataCD { objectID = ObjectID.Chest });
+                w.EntityManager.Put(visChest, new InventoryAutoTransferEnabledCD());
+                w.EntityManager.Put(visChest, new LocalTransform { Position = new float3(50, 0, 0) });
+                SetGoal(w, p, gEmpty);
+                var candVisible = AIInventoryMenu.ScriptChestErrand(w, p, o, "");
+
+                Check(candEmpty == null && !probeEmpty.Eligible
+                    && candNull == null && !probeNull.Eligible
+                    && candNamed != null && candNamed.inventory.errandTile.x == 50 && probeNamed.Eligible
+                    && candArea != null && candArea.inventory.errandTile.x == 50 && probeArea.Eligible
+                    && candLooked != null && candLooked.inventory.errandTile.x == 50 && probeLooked.Eligible
+                    && candVisible != null && candVisible.inventory.errandTile.x == 50,
+                    $"CR-D2: omitted-where take excludes far inactive chest (empty={candEmpty == null}/{!probeEmpty.Eligible} null={candNull == null}/{!probeNull.Eligible} named={candNamed != null}/{probeNamed.Eligible} area={candArea != null}/{probeArea.Eligible} looked={candLooked != null}/{probeLooked.Eligible} vis={candVisible != null})");
+            }
+            finally
+            {
+                AIInventory.JustLookedAt = null;
+                AIBase.TestOutOfView = false;
+            }
         }
     }
 }

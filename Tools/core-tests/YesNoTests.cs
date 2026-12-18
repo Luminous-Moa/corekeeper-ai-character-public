@@ -787,6 +787,11 @@ public static partial class YesNoTests
         r.E.Note("m1", "interleave:3", "{}", r.T);
         Program.Check(same == 1 && changed == 2 && others == 4 && r.Records.Count == 6 && r.Records[0].Contains("\"facts\":{\"i\":0}") && r.Records[1].Contains("\"answer\":\"yes\"") && r.Records[5].Contains("\"ev\":\"note\",\"id\":5,"),
             "code note: called every tick while the rule holds, the same member + key + answer is one line; a new line when the answer changes, for another member or key, and after 30s — a Note carries the last line's id");
+        // After Note closes a code decision, a subsequent NoteCode with the same member + key + answer within 30s writes a fresh code id
+        r.E.NoteCode("m1", "interleave:3", "craft.interleave", null, true, r.T + 1);
+        r.E.Note("m1", "interleave:3", "{\"round\":2}", r.T + 2);
+        Program.Check(r.Records.Count == 8 && r.Records[6].Contains("\"ev\":\"code\",\"id\":6,") && r.Records[7].Contains("\"ev\":\"note\",\"id\":6,"),
+            "code note: Note clears the repeat guard for that member + key so a re-opened decision within 30s gets a fresh code id");
     }
 
     // the runaway guards: generous — normal use never meets them, a bug does

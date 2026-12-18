@@ -334,7 +334,7 @@ public static class ChestSortK7Tests
         Check(Body(body, "private static int BagTool(").Contains("AIShare.SortCarried(buf, buf[i].objectID)")
               && Body(arms, "public static List<CombatArm> Read(").Contains("AIShare.SortCarried(buf, it.objectID)") && Body(arms, "public static bool IsArm(").Contains("AIShare.SortCarried(buf, buf[slot].objectID)")
               && Body(maint, "private static List<SalvageOption> SalvageOptions(").Contains("AIShare.SortCarried(world, player, x.objectID)") && Body(maintSalvage, "private static string SalvageSlot(").Contains("AIShare.SortCarried(world, player, item.objectID)")
-              && Count(body, "AIShare.SortCarried(") == 6 && Body(body, "private static bool TryReadMiningCandidate(").Contains("AIShare.SortCarried(buf, item.objectID)")
+              && Count(body, "AIShare.SortCarried(") == 9 && Body(body, "private static bool TryReadMiningCandidate(").Contains("AIShare.SortCarried(buf, item.objectID)") && Body(body, "private static bool TryMeleeObjectSlot(").Contains("AIShare.SortCarried(buf, id)") && Body(body, "private static bool TryAttackNonMelee(").Contains("AIShare.SortCarried(buf, buf[i].objectID)")
               && Count(arms, "AIShare.SortCarried(") == 4 && Body(arms, "public static List<CombatRangedArm> ReadRanged(").Contains("AIShare.SortCarried(buf, it.objectID)") && Body(arms, "internal static bool PeekPick(").Contains("AIShare.SortCarried(buf, it.objectID)") &&
               Count(maint, "AIShare.SortCarried(") + Count(maintSalvage, "AIShare.SortCarried(") == 2,
             "review-k7 F2: the bag tool fetch (BagTool), the combat script's arms and the salvage pass over a carry");
@@ -480,7 +480,7 @@ public static class ChestSortK7Tests
         Check(facts.Contains("AITestSwitches.ChestSortActive ? \"[시험용] /ai sort facts [물건] — 상자 분류(6갈래)에 쓰는 게임 사실. 다시 정리: /ai <멤버> sort now|plan|off\" : \"[시험용] /ai sort facts [물건] — 상자 분류(6갈래)에 쓰는 게임 사실. 정리 동작(now·plan·off)은 아직 없음\""),
             "42: the facts command's usage words as before while off");
         // 검수 B10: a carried item is no weapon / tool of mine (the three hand picks), the report's bag says '정리 운반 중'
-        Check(Count(body, "AIShare.SortCarried(") == 6 && Body(body, "internal static ObjectID FindWeapon(World server, Entity player, out bool broken)").Contains("AIShare.SortCarried(buf, buf[i].objectID)")
+        Check(Count(body, "AIShare.SortCarried(") == 9 && Body(body, "internal static ObjectID FindWeapon(World server, Entity player, out bool broken)").Contains("AIShare.SortCarried(buf, buf[i].objectID)")
               && Body(body, "internal static int WeaponSlotForAttack(").Contains("AIShare.SortCarried(buf, buf[i].objectID)") && Body(body, "internal static int ChooseSlot(").Contains("!AIShare.SortCarried(buf, buf[held].objectID)"),
             "검수 B10: FindWeapon, WeaponSlotForAttack's bag and ChooseSlot (held and hotbar) pass over a sort carry");
         string gear = Src("Core/AIReportGear.cs");

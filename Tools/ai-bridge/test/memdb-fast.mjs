@@ -31,7 +31,7 @@ export function norm(r) {
     boundary: r.boundary, newEvents: r.newEvents, rejected: r.rejected, rejectedShared: r.rejectedShared, lastCommitUtc: r.lastCommitUtc, since: r.since,
     known: r.known && { input: r.known.input, seen: [...r.known.seen], held: [...r.known.held], viewNote: r.known.viewNote },
     points: r.points, pointTimes: entries(r.pointTimes), goneAt: entries(r.goneAt),
-    spatial: sp && { ...Object.fromEntries(Object.entries(sp).map(([k, v]) => [k, v instanceof Set ? [...v] : v])), exitAt: [...sp.exits.at], cellAt: [...sp.cellAt], changeAt: entries(sp.changeAt) },
+    spatial: sp && { ...Object.fromEntries(Object.entries(sp).map(([k, v]) => [k, v instanceof Set ? [...v].sort() : v])), exitAt: [...sp.exits.at], cellAt: entries(sp.cellAt), changeAt: entries(sp.changeAt) },
     heard: h && { lines: h.lines.map((l) => [l.h, l.n, l.play]), lastT: h.lastT, extraCount: h.extraCount, extra: h.extra().map((l) => [l.h, l.n, l.play]), extraFrom: h.extraFrom(), lost: h.lost(), notices: h.notices() },
     preLine: r.preLine, talkPending: r.talkPending, nearby: entries(r.nearby),
   }, noNamed);
@@ -86,9 +86,9 @@ export function writer(file) {
         member, sess, source, sid, kind, t, t, play, seq, JSON.stringify(d)).lastInsertRowid);
     },
     role(ev, entity, role) { const o = Number(one('SELECT COALESCE(MAX(ord) + 1, 0) AS o FROM event_entities WHERE event_id = ?', ev).o); run('INSERT INTO event_entities(event_id, ord, entity_id, role) VALUES(?,?,?,?)', ev, o, entity, role); },
-    obs(member, entity, aspect, ev, t, x, y, { via = 'live', slots = null, free = null, items = [] } = {}) {
-      const id = Number(run('INSERT INTO observations(member_id, entity_id, aspect, evidence_event, observed_utc, complete, via, coord_sys, x, y, occupancy_key, identity, slots, free, committed_sequence) VALUES(?,?,?,?,?,1,?,\'world\',?,?,?,\'stable\',?,?,?)',
-        member, entity, aspect, ev, t, via, x, y, `tile:${x},${y}`, slots, free, seq).lastInsertRowid);
+    obs(member, entity, aspect, ev, t, x, y, { via = 'live', slots = null, free = null, items = [], spanW = 1, spanH = 1, occ = null } = {}) {
+      const id = Number(run('INSERT INTO observations(member_id, entity_id, aspect, evidence_event, observed_utc, complete, via, coord_sys, x, y, span_w, span_h, occupancy_key, identity, slots, free, committed_sequence) VALUES(?,?,?,?,?,1,?,\'world\',?,?,?,?,?,\'stable\',?,?,?)',
+        member, entity, aspect, ev, t, via, x, y, spanW, spanH, occ ?? `tile:${x},${y}`, slots, free, seq).lastInsertRowid);
       items.forEach(([k, amount], i) => run('INSERT INTO observation_items(observation_id, slot, kind_entity, amount) VALUES(?,?,?,?)', id, i, k, amount));
       return id;
     },

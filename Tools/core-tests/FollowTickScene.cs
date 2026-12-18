@@ -101,6 +101,15 @@ namespace FollowScene
         }
     }
 
+    public static class AIWayLayer
+    {
+        public static class Memory
+        {
+            public static AIWayMemory Current;
+            public static AIWayMemory Of() => Current;
+        }
+    }
+
     // Controllable TunnelSkill stand-in backed by real DigFillWalk so production FollowSkill.Tick runs verbatim.
     public class TunnelSkill : AISkill
     {
@@ -225,6 +234,7 @@ namespace FollowScene
             AITravel.MapRev = 1;
             AITravel.ObserveCalls = 0;
             AIObjects.Blocked.Clear();
+            AIWayLayer.Memory.Current = null;
             AIBrain.GatherScriptGoal = false;
             AIGoals.Goal.kind = GoalKind.Follow;
             AIBrain.DestApproachWalkOnly = false;
@@ -302,6 +312,7 @@ namespace FollowScene
             TestN6_RealPickupAndGotoCallersRejectBlocked();
             TestFarNoDigStartAnd49To51Abort();
             TestW5a_WalkOnlyForBodyGuardsFollowChild();
+            TestLethalFledDangerStopsFollowImmediately();
         }
 
         // Sideways step then stationary while host orbits must not unlock grace; genuine multi-tick 0.2x3 approach unlocks.
@@ -904,6 +915,37 @@ namespace FollowScene
             AIBrain.DestApproachWalkOnlyForBody = false;
             Program.Check(nonWoStarted && abortedZeroTicks && newTunnelWalkOnly && bodyFalseAllowed,
                 $"W5a-N3/C1. FollowSkill DestApproachWalkOnlyForBody guard (nonWo={nonWoStarted} abortZeroTick={abortedZeroTicks} inheritWo={newTunnelWalkOnly} bodyFalseAllowed={bodyFalseAllowed})");
+        }
+
+        // FollowSkill.Tick immediately ends with Done when the followed target enters a lethal fled zone (unless Holding).
+        static void TestLethalFledDangerStopsFollowImmediately()
+        {
+            ResetScene(new float3(0, 0, 0), new float3(25, 0, 0));
+            OpenBox(-2, -2, 28, 2);
+            var mem = new AIWayMemory();
+            mem.NoteFlight(10f, 0f, CombatFleeCause.Unwinnable, 10f, FightSpotParams.Default);
+            AIWayLayer.Memory.Current = mem;
+            TunnelSkill.OnFastTick = (c, t) => BodyInput.Idle;
+
+            var f = StartFollow(10f);
+            StepTick(f, 10.5f); // target at (25,0), safe -> stays Running
+            bool safeRunning = f.Status == SkillStatus.Running;
+
+            // Target moves into (12,0) inside 8f of Unwinnable spot (10,0) while door is held -> keeps Running until hold ends.
+            World.EntityManager.SetPos(Host, new float3(12, 0, 0));
+            TunnelSkill.LastCreated.TestHoldsDoor = true;
+            StepTick(f, 11.0f);
+            bool heldWhileDoor = f.Status == SkillStatus.Running;
+
+            // Door hold clears -> stops immediately with Done so AIMoveRun enters safe wait on next tick without WayLost.
+            TunnelSkill.LastCreated.TestHoldsDoor = false;
+            StepTick(f, 11.2f);
+            bool stoppedDone = f.Status == SkillStatus.Done
+                && f.Reason != null && f.Reason.StartsWith("안전 거리 유지:", StringComparison.Ordinal);
+
+            AIWayLayer.Memory.Current = null;
+            Program.Check(safeRunning && heldWhileDoor && stoppedDone,
+                $"FollowTick lethal danger stop: safeRun={safeRunning} heldDoor={heldWhileDoor} stoppedDone={stoppedDone}");
         }
     }
 }

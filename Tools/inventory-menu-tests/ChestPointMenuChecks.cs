@@ -13,6 +13,7 @@ static partial class Program
         AIBase.Memories.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = tile, openedUnix = 0, slots = 36, free = 36 });   // never opened, nothing known inside
         SetGoal(w, p, new AIGoal { kind = GoalKind.Look, where = "chest:14,0" });
         AIChestWay.FoundAt.Clear();
+        AIChestWay.PlanFoundAt.Clear();
         AIBase.TestOutOfView = true;
         try
         {
@@ -21,7 +22,7 @@ static partial class Program
                 && probe.TargetKey == "chest:14,0" && probe.Prefix == "지목 상자 접근" && probe.TargetLabel == "지목 상자 (14,0)"
                 && probe.RouteSteps >= 0 && probe.RouteWhy == "";
             Check(shape, $"CP-menu 1: the pointed chest's probe is eligible with a full bag and a never-opened chest (no item, room or contents check): steps={probe.RouteSteps} key={probe.TargetKey} label='{probe.TargetLabel}'");
-            Check(AIChestWay.FoundAt.Count == 0, $"CP-menu 2: the probe asks the way without recording it as found (AIChestWay.Found calls {AIChestWay.FoundAt.Count})");
+            Check(AIChestWay.FoundAt.Count == 0 && AIChestWay.PlanFoundAt.Count == 0, $"CP-menu 2: the probe asks the way without recording it as found (Found={AIChestWay.FoundAt.Count} PlanFound={AIChestWay.PlanFoundAt.Count})");
 
             var refused = AIInventoryMenu.ProbeChestPointApproach(w, p, tile, t => false);
             var allowed = AIInventoryMenu.ProbeChestPointApproach(w, p, tile, t => t.x == 14 && t.y == 0);
@@ -31,7 +32,7 @@ static partial class Program
 
             AICraft.TestNoStands = true; AICraft.TestWallStands = null;   // no walkable tile and no known wall round the chest
             var noWay = AIInventoryMenu.ProbeChestPointApproach(w, p, tile, null);
-            Check(noWay.Eligible && noWay.RouteSteps < 0 && !string.IsNullOrEmpty(noWay.RouteWhy) && noWay.TargetKey == "chest:14,0" && AIChestWay.FoundAt.Count == 0,
+            Check(noWay.Eligible && noWay.RouteSteps < 0 && !string.IsNullOrEmpty(noWay.RouteWhy) && noWay.TargetKey == "chest:14,0" && AIChestWay.FoundAt.Count == 0 && AIChestWay.PlanFoundAt.Count == 0,
                 $"CP-menu 4: with no known way the probe stays eligible with the way's words (the approach goes toward the chest): steps={noWay.RouteSteps} why='{noWay.RouteWhy}'");
 
             AICraft.TestNoStands = false;
@@ -55,10 +56,11 @@ static partial class Program
             foreach (var rc in routeCases)
             {
                 AIChestWay.FoundAt.Clear();
+                AIChestWay.PlanFoundAt.Clear();
                 AIWayLayer.Memory.PlanResultCalls = 0;
                 AIApproach.TestPlanForStand = _ => rc.plan;
                 var rp = AIInventoryMenu.ProbeChestPointApproach(w, p, tile, null);
-                bool ok = rp.Eligible && AIChestWay.FoundAt.Count == 0 && AIWayLayer.Memory.PlanResultCalls == 0
+                bool ok = rp.Eligible && AIChestWay.FoundAt.Count == 0 && AIChestWay.PlanFoundAt.Count == 0 && AIWayLayer.Memory.PlanResultCalls == 0
                     && (rc.usable
                         ? rp.RouteSteps == 6 && rp.RouteWhy == ""
                         : rp.RouteSteps == -1 && !string.IsNullOrEmpty(rp.RouteWhy)

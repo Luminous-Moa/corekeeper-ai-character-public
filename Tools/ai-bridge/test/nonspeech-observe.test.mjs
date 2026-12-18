@@ -377,14 +377,13 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
   const b1 = item(LB, 'b', 'b1', (x) => x.src === 'T2');
   ok(LB.db?.committed === 7 && LB.db.boundary_matched === 'unknown' && b1?.sqlite?.status === 'memory' && item(LB, 'b', 'b2').sqlite?.status === 'unsupported', `SQLite beside the files: b1 found there too, b2 unsupported (${JSON.stringify(b1?.sqlite)})`);
   ok(scene(LB, 'c').sqlite?.open_same === 1, `SQLite orders: one open in the current connection (${JSON.stringify(scene(LB, 'c').sqlite)})`);
-  // B13 live 4 (fix-result.md): the reader of memdb.mjs on a real database in WAL while a writer (the game) keeps it open — the
-  // read opens readOnly and closes before judge() returns (the live run: the bridge held the database for the whole round, so
-  // -wal / -shm stayed after the game quit). The writer closing last then takes -wal and -shm with it
+  // Real WAL DB test: uses observations/entities directly (zero v_chest_current / v_chest_obs queries), closes readOnly per call,
+  // and tracks incremental chest updates (contents -> absence -> new instance presence -> contents) and budgetMs protection.
   {
     const { DatabaseSync } = await import('node:sqlite');
     const real = await import('../memdb.mjs');
     const aip2 = path.join(T, 'aip-real'), dbDir = path.join(aip2, 'w'), file = path.join(dbDir, 'memory.sqlite');
-    fs.mkdirSync(dbDir, { recursive: true });   // (no memsql.off: the database is read, the default)
+    fs.mkdirSync(dbDir, { recursive: true });
     const wr = new DatabaseSync(file);
     wr.exec(`PRAGMA journal_mode = WAL;
       CREATE TABLE database_meta(id INTEGER PRIMARY KEY, world_id TEXT, generation_id TEXT, schema_version INTEGER, committed_sequence INTEGER, ready INTEGER, active_catalog TEXT);
@@ -392,23 +391,97 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
       CREATE TABLE events(event_id INTEGER PRIMARY KEY, member_id TEXT, session_id TEXT, source TEXT, source_event_id INTEGER, kind TEXT, run_id TEXT, src TEXT, occurred_utc INTEGER, known_utc INTEGER, play REAL, committed_sequence INTEGER, payload_json TEXT);
       INSERT INTO events VALUES(1, 'gemini', 'A', 'exp', 1, 'session_start', NULL, NULL, 1, 1, 0, 1, '{}');
       INSERT INTO events VALUES(2, 'gemini', 'A', 'exp', 2, 'order', NULL, NULL, 2, 2, 1, 2, '{"text":"기지 지켜","now":"미룸"}');
-      CREATE TABLE entities(entity_id INTEGER PRIMARY KEY, source_id TEXT);
-      INSERT INTO entities VALUES(1, 'CopperBar');
-      CREATE TABLE observations(observation_id INTEGER PRIMARY KEY, observed_utc INTEGER, complete INTEGER, via TEXT);
-      INSERT INTO observations VALUES(9, 5, 1, 'opened');
+      CREATE TABLE entities(entity_id INTEGER PRIMARY KEY, kind TEXT, source_id TEXT);
+      INSERT INTO entities VALUES(1, 'object_kind', 'CopperBar');
+      INSERT INTO entities VALUES(2, 'chest', 'c:inst1');
+      INSERT INTO entities VALUES(3, 'chest', 'c:inst2');
+      INSERT INTO entities VALUES(4, 'station', 's:bench');
+      CREATE TABLE observations(observation_id INTEGER PRIMARY KEY, member_id TEXT, entity_id INTEGER, aspect TEXT, occupancy_key TEXT, x INTEGER, y INTEGER, observed_utc INTEGER, complete INTEGER, via TEXT, committed_sequence INTEGER);
+      INSERT INTO observations VALUES(8, 'gemini', 4, 'presence', 'tile:-5,3', -5, 3, 4, 1, 'in_view', 2);
+      INSERT INTO observations VALUES(9, 'gemini', 2, 'contents', 'tile:-5,3', -5, 3, 5, 1, 'opened', 3);
       CREATE TABLE observation_items(observation_id INTEGER, slot INTEGER, kind_entity INTEGER, amount INTEGER);
-      INSERT INTO observation_items VALUES(9, 0, 1, 3);
-      CREATE TABLE v_chest_current(member_id TEXT, occupancy_key TEXT, x INTEGER, y INTEGER, entity_id INTEGER, contents_oid INTEGER);
-      INSERT INTO v_chest_current VALUES('gemini', 'k', -5, 3, 2, 9);`);
+      INSERT INTO observation_items VALUES(9, 0, 1, 3);`);
     let opens = 0, closes = 0;
-    class Counted extends real.MemDbReader { open() { const had = !!this.db, r = super.open(); if (!had && this.db) opens++; return r; } close() { if (this.db) closes++; super.close(); } }
-    const nsR = createNsObserve({ cfg: { aiPlayers: aip2 }, logsDir: logs, importDb: async () => ({ ...real, MemDbReader: Counted }) });
-    await nsR.prepare();
-    const LR = nsR.judge(input(rB, ctxB)), LR2 = nsR.judge(input(rB, ctxB));
-    const b1r = item(LR, 'b', 'b1', (x) => x.src === 'T2');
-    ok(LR.db?.ok === true && LR.db.committed === 3 && b1r?.sqlite?.status === 'memory' && scene(LR, 'c').sqlite?.open_same === 1 && LR2.db?.ok === true,
-      `real reader: b1 and the orders read from the database (${JSON.stringify(LR.db)} ${JSON.stringify(b1r?.sqlite)} ${JSON.stringify(scene(LR, 'c').sqlite)})`);
-    ok(opens === 2 && closes === 2, `real reader: opened readOnly for each judgment and closed before it returned (opens ${opens}, closes ${closes})`);
+    const seenSql = [];
+    const origPrepare = DatabaseSync.prototype.prepare;
+    DatabaseSync.prototype.prepare = function (sql, ...rest) {
+      seenSql.push(String(sql));
+      return origPrepare.call(this, sql, ...rest);
+    };
+    try {
+      class Counted extends real.MemDbReader { open() { const had = !!this.db, r = super.open(); if (!had && this.db) opens++; return r; } close() { if (this.db) closes++; super.close(); } }
+      const nsR = createNsObserve({ cfg: { aiPlayers: aip2 }, logsDir: logs, importDb: async () => ({ ...real, MemDbReader: Counted }) });
+      await nsR.prepare();
+      const LR = nsR.judge(input(rB, ctxB)), LR2 = nsR.judge(input(rB, ctxB));
+      const b1r = item(LR, 'b', 'b1', (x) => x.src === 'T2');
+      ok(LR.db?.ok === true && LR.db.committed === 3 && b1r?.sqlite?.status === 'memory' && b1r.sqlite.chests?.[0]?.n === 3 && scene(LR, 'c').sqlite?.open_same === 1 && LR2.db?.ok === true,
+        `real reader: b1 and the orders read from the database (${JSON.stringify(LR.db)} ${JSON.stringify(b1r?.sqlite)} ${JSON.stringify(scene(LR, 'c').sqlite)})`);
+      ok(opens === 2 && closes === 2, `real reader: opened readOnly for each judgment and closed before it returned (opens ${opens}, closes ${closes})`);
+      // Incremental chest updates: absence -> new instance presence (unknown contents) -> new instance contents
+      wr.exec(`INSERT INTO observations VALUES(10, 'gemini', NULL, 'absence', 'tile:-5,3', -5, 3, 6, 1, 'in_view', 4);
+        UPDATE database_meta SET committed_sequence = 4 WHERE id = 1;`);
+      const LAbs = nsR.judge(input(rB, ctxB));
+      ok(item(LAbs, 'b', 'b1', (x) => x.src === 'T2')?.sqlite?.status === 'none', `incremental absence clears chest (${JSON.stringify(item(LAbs, 'b', 'b1', (x) => x.src === 'T2')?.sqlite)})`);
+      wr.exec(`INSERT INTO observations VALUES(11, 'gemini', 2, 'presence', 'tile:-5,3', -5, 3, 7, 1, 'in_view', 5);
+        UPDATE database_meta SET committed_sequence = 5 WHERE id = 1;`);
+      const LSamePres = nsR.judge(input(rB, ctxB));
+      ok(item(LSamePres, 'b', 'b1', (x) => x.src === 'T2')?.sqlite?.status === 'none', `same instance presence after absence invalidates pre-absence contents (${JSON.stringify(item(LSamePres, 'b', 'b1', (x) => x.src === 'T2')?.sqlite)})`);
+      wr.exec(`INSERT INTO observations VALUES(12, 'gemini', 3, 'presence', 'tile:-5,3', -5, 3, 8, 1, 'in_view', 6);
+        UPDATE database_meta SET committed_sequence = 6 WHERE id = 1;`);
+      const LPres = nsR.judge(input(rB, ctxB));
+      ok(item(LPres, 'b', 'b1', (x) => x.src === 'T2')?.sqlite?.status === 'none', `incremental new instance presence does not inherit old contents (${JSON.stringify(item(LPres, 'b', 'b1', (x) => x.src === 'T2')?.sqlite)})`);
+      wr.exec(`INSERT INTO observations VALUES(13, 'gemini', 3, 'contents', 'tile:-5,3', -5, 3, 9, 1, 'opened', 7);
+        INSERT INTO observation_items VALUES(13, 0, 1, 7);
+        UPDATE database_meta SET committed_sequence = 7 WHERE id = 1;`);
+      const LNew = nsR.judge(input(rB, ctxB));
+      const b1New = item(LNew, 'b', 'b1', (x) => x.src === 'T2');
+      ok(b1New?.sqlite?.status === 'memory' && b1New.sqlite.chests?.[0]?.n === 7, `incremental new instance contents updates stock to 7 (${JSON.stringify(b1New?.sqlite)})`);
+      const viewQueries = seenSql.filter((s) => /\bv_chest_current\b|\bv_chest_obs\b/i.test(s));
+      ok(viewQueries.length === 0, `real reader executes 0 v_chest_current/v_chest_obs queries (${viewQueries.length})`);
+      // Budget exceeded before sqliteSide: DB is not opened and returns why:'budget'
+      let preOpens = 0, preClock = 0;
+      const preReader = new real.MemDbReader(file, { expect: { world: 'w' } });
+      const origOpen = preReader.open.bind(preReader);
+      preReader.open = () => { preOpens++; return origOpen(); };
+      const LPreBud = observe(input(rB, ctxB), { budgetMs: 50, clock: () => (preClock += 100), sqlite: { reader: preReader } });
+      ok(preOpens === 0 && LPreBud.db?.ok === false && LPreBud.db?.why === 'budget' && item(LPreBud, 'b', 'b1', (x) => x.src === 'T2')?.sqlite?.why === 'budget',
+        `budget exceeded before sqliteSide skips DB open (${JSON.stringify(LPreBud.db)}, opens ${preOpens})`);
+      // Budget exceeded mid-pagination in chestObservations: returns lookup_error/budget (not 'none'), preserves obsAfter for next call
+      const pageCalls = [];
+      let pageNow = 0;
+      const pagedReader = {
+        read: (fn) => ({
+          ok: true,
+          boundary: { committed: 10, generation: 'g-paged' },
+          value: fn({
+            chestObservations: ({ after }) => {
+              pageCalls.push(after);
+              if (after === 0) {
+                pageNow = 100; // exceed 50 ms budget before second page
+                return Array.from({ length: 2000 }, (_, i) => ({
+                  observation_id: i + 1, entity_id: 2, aspect: 'presence', occupancy_key: 'tile:-5,3', x: -5, y: 3,
+                }));
+              }
+              return [{ observation_id: 2001, entity_id: 2, aspect: 'contents', occupancy_key: 'tile:-5,3', x: -5, y: 3 }];
+            },
+            maxObservationId: () => 2001,
+            contents: () => [{ kind: 'CopperBar', amount: 5 }],
+            events: () => [],
+          }, { committed: 10, generation: 'g-paged' }),
+        }),
+      };
+      const LMid1 = observe(input(rB, ctxB), { budgetMs: 50, clock: () => pageNow, sqlite: { reader: pagedReader } });
+      const b1Mid1 = item(LMid1, 'b', 'b1', (x) => x.src === 'T2');
+      ok(LMid1.db?.ok === true && b1Mid1?.sqlite?.status === 'lookup_error' && b1Mid1?.sqlite?.why === 'budget' && pageCalls.length === 1 && pageCalls[0] === 0,
+        `mid-pagination budget returns lookup_error/budget without false 'none' (${JSON.stringify(b1Mid1?.sqlite)}, calls ${JSON.stringify(pageCalls)})`);
+      pageNow = 0;
+      const LMid2 = observe(input(rB, ctxB), { budgetMs: 50, clock: () => pageNow, sqlite: { reader: pagedReader } });
+      const b1Mid2 = item(LMid2, 'b', 'b1', (x) => x.src === 'T2');
+      ok(b1Mid2?.sqlite?.status === 'memory' && b1Mid2.sqlite.chests?.[0]?.n === 5 && pageCalls.length === 2 && pageCalls[1] === 2000,
+        `next call resumes from preserved obsAfter=2000 (${JSON.stringify(b1Mid2?.sqlite)}, calls ${JSON.stringify(pageCalls)})`);
+    } finally {
+      DatabaseSync.prototype.prepare = origPrepare;
+    }
     wr.close();
     const left = ['-wal', '-shm'].filter((x) => fs.existsSync(file + x));
     ok(!left.length, `real reader: no connection held — the writer closing last leaves no ${left.join(' / ') || '-wal / -shm'} (the live R4a)`);

@@ -84,7 +84,7 @@ public static class CombatModeTests
         Program.Check(loop.Contains("_inCombat = AICombatChoices.Observe(server, AIEdge.ObserveAnyThreat(server, player, o.enemies, Settings().combatRange) || CombatScriptRangedOpenAny(now), now, \"watch\");")
             && loop.Contains("_inCombat = AICombatChoices.Observe(server, threats.Count > 0 || CombatScriptRangedOpenAny(now), now, \"idle watch\");")
             && motion.Contains("SelfDefenceEnd(server, player, now, \"위협 없음\", \"자기 방어 끝: 위협 없음\", ") && motion.Contains("AICombatChoices.End(modeWhy);"), "CMW1. every threat watch goes through the combat mode; self-defence end closes it too");
-        int az = build.IndexOf("candidates = AvoidZones(candidates);", StringComparison.Ordinal),
+        int az = build.IndexOf("candidates = AvoidZones(server, player, candidates);", StringComparison.Ordinal),
             ef = build.IndexOf("AIFieldChoices.ExitsFirst(candidates", StringComparison.Ordinal);
         Program.Check(az > 0 && ef > az, "CMW2. avoid-zone filtering precedes exit ordering and tails");
         Program.Check(!loop.Contains("AIChestMode") && invSrc.Contains("if (_move != null && AIInventory.Errand(_move.mode)) AIInventory.CloseChest();"), "CMW3. no chest open mode; an interrupted chest errand closes its chest");

@@ -23,13 +23,18 @@ public static class Stage9aC4Tests
 
     static void FitTeamFactsBudgetImmutabilityAndPutStation()
     {
-        // TeamFacts keeps budget char counts out in TeamBudgetMetrics; FitTeam wrapper and TeamText are gone.
+        // TeamFacts keeps budget char counts out in TeamBudgetMetrics; FitTeam/ReadUsable and dead BaseBudget fields are gone.
         Program.Check(typeof(TeamFacts).GetField("BaseChars") == null && typeof(TeamFacts).GetProperty("BaseChars") == null
             && typeof(TeamFacts).GetField("MembersChars") == null && typeof(TeamFacts).GetProperty("MembersChars") == null
             && typeof(TeamFacts).GetField("SharedChars") == null && typeof(TeamFacts).GetProperty("SharedChars") == null
+            && typeof(AIShareBoard).GetField("BaseBudget") == null
+            && typeof(TeamBaseRow).GetField("NoCoords") == null
+            && typeof(TeamBaseRow).GetField("WayWordsOut") == null
+            && typeof(TeamBaseItem).GetField("Cut") == null
+            && typeof(TeamBaseItem).GetField("Items") == null
             && typeof(AIShareBoard).GetMethod("FitTeam") == null
             && typeof(AIShareBoard).GetMethod("ReadUsable") == null,
-            "C4-1 TeamFacts separates TeamBudgetMetrics and removes FitTeam/ReadUsable");
+            "C4-1 TeamFacts separates TeamBudgetMetrics and removes FitTeam/ReadUsable/BaseBudget/NoCoords/WayWordsOut/Cut/Items");
 
         // Prepare inputs with main base + two outposts + button station + waiting + no-way chest + tags
         var bases = new List<ShareBase>
@@ -60,7 +65,6 @@ public static class Stage9aC4Tests
         };
         rows.Insert(1, btnRow);
         rows[0].Items[0].Waiting = new List<string> { "Grok" };
-        rows[0].Items[0].Items = new Dictionary<string, int>(StringComparer.Ordinal) { ["CopperOre"] = 5 };
 
         var members = new List<BoardMember>
         {
@@ -73,55 +77,53 @@ public static class Stage9aC4Tests
         };
 
         var owed = new List<TeamOwedFact> { new TeamOwedFact { Item = "Wood", Count = 2, ForMember = "Gemini" } };
-        // Measure full length first, then test exact baseBudget = full - 1 boundary twice on same input objects
-        var fullFacts = AIShareBoard.FitTeamFacts(members, rows, shared, owed, out var fullM, 900, 100000, 600);
-        int fullBase = fullM.BaseChars;
-        var cut1 = AIShareBoard.FitTeamFacts(members, rows, shared, owed, out var cutM1, 100, fullBase - 1, 40);
-        var cut2 = AIShareBoard.FitTeamFacts(members, rows, shared, owed, out var cutM2, 100, fullBase - 1, 40);
+        var cut1 = AIShareBoard.FitTeamFacts(members, rows, shared, owed, out var cutM1, 100, 40);
+        var cut2 = AIShareBoard.FitTeamFacts(members, rows, shared, owed, out var cutM2, 100, 40);
         string json1 = AIShareBoard.RenderTeamJson(cut1, Esc);
         string json2 = AIShareBoard.RenderTeamJson(cut2, Esc);
 
-        const string expectedCutJson = "\"team\":{\"members\":[{\"name\":\"Gemini\",\"where\":\"기지 3칸\",\"omitted\":\"goal,now,builds,waiting,claims\"}],\"base\":[\"[본 기지] Furnace 1개: station:Furnace@-79,29 빔 기다리는 계획 1(Grok)\",\"[본 기지] WoodenWorkBench 1개 바로 씀(좌표는 places)\",\"[전초기지 tile:100,0] Furnace 1개: station:Furnace@101,1 빔\",\"[전초기지 tile:-60,0] Furnace 1개: station:Furnace@-61,2 빔\",\"[전초기지 tile:-60,0] Kiln 1개: station:Kiln@-58,3 빔\"],\"shared\":[],\"mine_owed\":\"가방에 남의 몫 Wood 2(Gemini) — 기지 공용 상자에 맡길 것\"}";
-        const string expectedCutDropped = "shared:Wood,shared:CopperBar,members.claims:Gemini,members.builds:Gemini,members.waiting:Gemini,members.now:Gemini,members.goal:Gemini,base.coords:WoodenWorkBench";
+        const string expectedCutJson = "\"team\":{\"members\":[{\"name\":\"Gemini\",\"where\":\"기지 3칸\",\"omitted\":\"goal,now,builds,waiting,claims\"}],\"base\":[\"[본 기지] Furnace 1개: station:Furnace@-79,29 빔 기다리는 계획 1(Grok)\",\"[본 기지] WoodenWorkBench 1개 바로 씀: station:WoodenWorkBench@-78,29\",\"[전초기지 tile:100,0] Furnace 1개: station:Furnace@101,1 빔\",\"[전초기지 tile:-60,0] Furnace 1개: station:Furnace@-61,2 빔\",\"[전초기지 tile:-60,0] Kiln 1개: station:Kiln@-58,3 빔\"],\"shared\":[],\"mine_owed\":\"가방에 남의 몫 Wood 2(Gemini) — 기지 공용 상자에 맡길 것\"}";
+        const string expectedCutDropped = "shared:Wood,shared:CopperBar,members.claims:Gemini,members.builds:Gemini,members.waiting:Gemini,members.now:Gemini,members.goal:Gemini";
 
         Program.Check(json1 == expectedCutJson
             && json1 == json2
             && string.Join(",", cut1.Dropped) == expectedCutDropped
             && cutM1.BaseChars == cutM2.BaseChars && cutM1.MembersChars == cutM2.MembersChars && cutM1.SharedChars == cutM2.SharedChars
             && cut1.Dropped.SequenceEqual(cut2.Dropped)
-            && !btnRow.NoCoords && btnRow.Base == "본 기지" && btnRow.Items[0].Tag == "[제작]" && btnRow.Items[0].Waiting.SequenceEqual(new[] { "Gemini" })
-            && rows.Count == 5 && rows[0].Base == "본 기지" && rows[0].Items[0].Waiting.SequenceEqual(new[] { "Grok" }) && rows[0].Items[0].Items["CopperOre"] == 5
+            && btnRow.Base == "본 기지" && btnRow.Items[0].Tag == "[제작]" && btnRow.Items[0].Waiting.SequenceEqual(new[] { "Gemini" })
+            && rows.Count == 5 && rows[0].Base == "본 기지" && rows[0].Items[0].Waiting.SequenceEqual(new[] { "Grok" })
             && members[0].Claims == "CopperBar 4" && members[0].Builds.Count == 2 && members[0].Omitted.Count == 0
             && shared.Count == 2,
-            $"C4-2 FitTeamFacts matches fixed mixed-budget JSON/drop order and leaves inputs unmutated across repeated calls: {json1}");
+            $"C4-2 FitTeamFacts keeps all base rows intact while cutting members/shared in fixed order and leaving inputs unmutated: {json1}");
 
-        // Exact baseBudget = full - 1 boundary on two outposts: drops farthest outpost whole, keeps ShownByKind vs ShownIds distinct
+        // Outposts are never dropped by BaseBudget; ShownIds and ShownByKind both keep all outpost stations
         var outRows = AIShareBoard.BaseRows(b, mine, bases, 95, 0, null, "Claude", 10);
-        AIShareBoard.FitTeamFacts(null, outRows, null, null, out var outFullM, 900, 100000, 600);
-        var dropFar = AIShareBoard.FitTeamFacts(null, outRows, null, null, out var dropFarM, 900, outFullM.BaseChars - 1, 600);
-        string dropFarJson = AIShareBoard.RenderTeamJson(dropFar, Esc);
-        const string expectedDropFarJson = "\"team\":{\"members\":[],\"base\":[\"[본 기지] Furnace 1개: station:Furnace@-79,29 빔\",\"[전초기지 tile:100,0] Furnace 1개: station:Furnace@101,1 빔\"],\"shared\":[]}";
-        Program.Check(dropFarJson == expectedDropFarJson
-            && string.Join(",", dropFar.Dropped) == "base.outpost:전초기지 tile:-60,0"
-            && dropFar.HasShownId("station:Furnace@-79,29") && dropFar.HasShownId("station:Furnace@101,1")
-            && !dropFar.HasShownId("station:Furnace@-61,2") && !dropFar.HasShownId("station:Kiln@-58,3")
-            && dropFar.ShownByKind["Furnace"].Contains("station:Furnace@-61,2")
-            && dropFar.ShownByKind["Kiln"].Contains("station:Kiln@-58,3"),
-            $"C4-3 FitTeamFacts baseBudget=full-1 drops farthest outpost whole, matches fixed literal JSON, and keeps ShownByKind distinct from ShownIds: {dropFarJson}");
+        var keptAll = AIShareBoard.FitTeamFacts(null, outRows, null, null, out var outFullM, 900, 600);
+        string keptAllJson = AIShareBoard.RenderTeamJson(keptAll, Esc);
+        const string expectedKeptAllJson = "\"team\":{\"members\":[],\"base\":[\"[본 기지] Furnace 1개: station:Furnace@-79,29 빔\",\"[전초기지 tile:100,0] Furnace 1개: station:Furnace@101,1 빔\",\"[전초기지 tile:-60,0] Furnace 1개: station:Furnace@-61,2 빔\",\"[전초기지 tile:-60,0] Kiln 1개: station:Kiln@-58,3 빔\"],\"shared\":[]}";
+        Program.Check(keptAllJson == expectedKeptAllJson
+            && keptAll.Dropped.Count == 0
+            && keptAll.HasShownId("station:Furnace@-79,29") && keptAll.HasShownId("station:Furnace@101,1")
+            && keptAll.HasShownId("station:Furnace@-61,2") && keptAll.HasShownId("station:Kiln@-58,3")
+            && keptAll.ShownByKind["Furnace"].Contains("station:Furnace@-61,2")
+            && keptAll.ShownByKind["Kiln"].Contains("station:Kiln@-58,3"),
+            $"C4-3 FitTeamFacts keeps all outposts and station keys intact: {keptAllJson}");
 
-        // Drop all outposts -> main base drops "[본 기지] " prefix; HeadLines .Length+3 deducted before rows
-        var dropAll = AIShareBoard.FitTeamFacts(null, outRows, null, null, out _, 900, dropFarM.BaseChars - 1, 600);
-        const string expectedDropAllJson = "\"team\":{\"members\":[],\"base\":[\"Furnace 1개: station:Furnace@-79,29 빔\"],\"shared\":[]}";
-        Program.Check(AIShareBoard.RenderTeamJson(dropAll, Esc) == expectedDropAllJson
-            && string.Join(",", dropAll.Dropped) == "base.outpost:전초기지 tile:-60,0,base.outpost:전초기지 tile:100,0",
-            "C4-4 dropping final outpost removes main-base prefix byte-identically");
+        // Main-base only rows omit "[본 기지] " prefix
+        var mainOnlyRows = outRows.FindAll(r => !r.Outpost);
+        var mainOnlyTeam = AIShareBoard.FitTeamFacts(null, mainOnlyRows, null, null, out _, 900, 600);
+        const string expectedMainOnlyJson = "\"team\":{\"members\":[],\"base\":[\"Furnace 1개: station:Furnace@-79,29 빔\"],\"shared\":[]}";
+        Program.Check(AIShareBoard.RenderTeamJson(mainOnlyTeam, Esc) == expectedMainOnlyJson
+            && mainOnlyTeam.Dropped.Count == 0,
+            "C4-4 main-base only rows omit main-base prefix");
 
         string headLine = "본 기지 상자: 빈 상자 8";
-        var withHead = AIShareBoard.FitTeamFacts(null, outRows, null, null, out var headM, 900, outFullM.BaseChars + headLine.Length + 2, 600, new[] { new TeamChestHeadFact { Counted = true, Empty = 8 } });
+        var withHead = AIShareBoard.FitTeamFacts(null, outRows, null, null, out var headM, 900, 600, new[] { new TeamChestHeadFact { Counted = true, Empty = 8 } });
         var withHeadBase = AIShareBoard.RenderBaseLines(withHead);
-        Program.Check(withHeadBase[0] == headLine && withHead.Dropped.Contains("base.outpost:전초기지 tile:-60,0")
+        Program.Check(withHeadBase[0] == headLine && withHead.Dropped.Count == 0
+            && headM.BaseChars == outFullM.BaseChars + headLine.Length + 3
             && headM.BaseChars == AIShareBoard.MeasureTeam(withHead).BaseChars,
-            "C4-5 HeadLines (.Length+3) deducted from baseBudget before fitting rows and reflected in TeamBudgetMetrics");
+            "C4-5 HeadLines (.Length+3) prepended to base lines and reflected in TeamBudgetMetrics");
 
         // ShareBoard.PutStation contract: old.StateKnown && (!s.StateKnown || old.StateMs > s.StateMs)
         var pb = new ShareBoard();

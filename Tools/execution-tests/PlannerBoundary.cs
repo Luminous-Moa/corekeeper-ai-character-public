@@ -50,6 +50,8 @@ public static partial class AIPlanner
     public static Action<string> TestStationIntentHook;
     public static Action<List<PlanStep>> TestDropSnapshotHook;
     public static Action<int, bool> OnUnusedAnswerEnd;
+    public static Func<List<BaseInput>, HostOrder, bool> TestApplyBaseHook;
+    public static int PlanPrefAppliedCountForTest => _planPrefOrdersApplied.Count;
     public static bool BagTidyTestHasBag;
     public static bool BagTidyTestStanding;
 
@@ -60,6 +62,7 @@ public static partial class AIPlanner
         S.SmeltAlert.Take(e => e.Clone(), e => e.DedupKey);
         S.FindAlert.Take();
         S.OverlapAlert.Take(UnixNowF);
+        S.CoopAlert.Take();
         S.PlanDrop.Mark(reportId, S.PlanDrop.OwnerLive(S.Plan));
         return TakeRecentFailuresFacts(UnixNow, Time.realtimeSinceStartup);
     }
@@ -157,6 +160,7 @@ public static partial class AIPlanner
         _isWatchingOverride = null;
         Chat = new AIChatLog();
         _baseOrdersApplied.Clear();
+        _planPrefOrdersApplied.Clear();
         _hostGoOn = false;
         _owedFirstSplit = false;
         TestUnixNow = null;
@@ -169,14 +173,21 @@ public static partial class AIPlanner
         TestStationIntentHook = null;
         TestDropSnapshotHook = null;
         OnUnusedAnswerEnd = null;
+        TestApplyBaseHook = null;
         BagTidyTestHasBag = false;
         BagTidyTestStanding = false;
+        _coopBoardTest.Clear();
+        _ansCoopTxnTest = null;
+        CoopOnlineForTest = null;
+        FillEscortJoinFactsHook = null;
+        S.CoopAlert.Clear();
         UnityWebRequest.ResetForTest();
     }
 
     // Unrelated game-feature boundaries invoked by extracted production methods (each feature has its own tests)
     private sealed class DropView { }
     private static readonly HashSet<string> _baseOrdersApplied = new HashSet<string>();
+    private static readonly HashSet<string> _planPrefOrdersApplied = new HashSet<string>(StringComparer.Ordinal);
     private static bool _hostGoOn;
     private static bool _owedFirstSplit;
     private static bool OverlapOn => false;
@@ -186,7 +197,8 @@ public static partial class AIPlanner
     private static void SmeltWaitNote(World server, Entity player, List<PlanStep> steps) { }
     private static void ApplyExtra(List<ExtraGoal> extra) { }
     private static void ApplyAvoid(List<AvoidInput> avoid) { }
-    private static void ApplyBase(World server, Entity player, List<BaseInput> acts, HostOrder from) { }
+    private static bool ApplyBase(World server, Entity player, List<BaseInput> acts, HostOrder from)
+        => TestApplyBaseHook != null && TestApplyBaseHook(acts, from);
     private static void ApplyFarmPlanAsk(World server, Entity player, PlanAnswer an, bool talkOnly) { }
     private static ChestPlaceDecision ChestMarkPlan(World server, Entity player, List<PlanStep> steps) => null;
     private static void ChestMarkTaken(ChestPlaceDecision d) { }
@@ -229,14 +241,20 @@ public static partial class AIPlanner
     }
     private static void BagTidyOverlapKeep() { }
     internal static string CheckGoalForTest(World w, Entity p, PlanStep st, int count) => CheckGoal(w, p, st, count);
+    internal static string CheckReasonForTest(World w, Entity p, List<PlanStep> steps, out int cut, out string cutWhy)
+        => CheckReason(w, p, new PlanAnswerJ { decision = "set", @for = new PlanForJ { report = _reqReport, goal_rev = AIBrain.GoalRevision } }, steps, 0f, out _, out cut, out cutWhy, out _);
     // the hook receives the count the caller passed (st.Count or st.GoalCount), not the step's own
     private static string CheckGoal(World w, Entity p, PlanStep st, int count)
     {
         string d = st.Do, item = st.Item;
         if (TestCheckGoalHook != null) return TestCheckGoalHook(d, item, count);
-        // sleep / use: the production CheckGoal's branch — the real StepForm on the whole step (slots, all and the bad-input marks too)
+        // sleep checks form only; use also checks ObjectInfo via UseRefused before acceptance.
         if (d == "sleep" || d == "use")
-            return StepForm(new PlanStep(d, item, count, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder) { Slots = st.Slots, All = st.All, SlotsInvalid = st.SlotsInvalid, AllInvalid = st.AllInvalid, AllGiven = st.AllGiven, CountGiven = st.CountGiven });
+        {
+            var formStep = new PlanStep(d, item, count, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder) { Slots = st.Slots, All = st.All, SlotsInvalid = st.SlotsInvalid, AllInvalid = st.AllInvalid, AllGiven = st.AllGiven, CountGiven = st.CountGiven };
+            if (d == "sleep") return StepForm(formStep);
+            return StepForm(formStep) ?? UseRefused(formStep);
+        }
         // look / sort_chest: the production CheckGoal's branch — the real StepForm, then whether the where names a known chest
         if (AIChestPointRules.IsVerbWire(d))
             return StepForm(new PlanStep(d, item, count, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder) { Slots = st.Slots, All = st.All, SlotsInvalid = st.SlotsInvalid, AllInvalid = st.AllInvalid, AllGiven = st.AllGiven, CountGiven = st.CountGiven, OtherField = st.OtherField })
@@ -292,6 +310,93 @@ public static partial class AIPlanner
     private static void BagTidyAfterAnswer(World server, Entity player, float now, string decision, bool stopped) { }
     private static void BagTidyMissing(PlanStep st, string bad) { }
     private static void IdleStart(World server, Entity player, string why, bool afterDone = false, bool endReport = true) { }
+
+    private static readonly AICoopBoard _coopBoardTest = new AICoopBoard();
+    private static CoopApplyTxn _ansCoopTxnTest;
+    public static AICoopBoard CoopBoardForTests => _coopBoardTest;
+    public static List<CoopMemberInfo> CoopOnlineForTest;
+    public static Action<World, Entity, MoveRunFacts, float> FillEscortJoinFactsHook;
+
+    internal static void FillEscortJoinFacts(World server, Entity player, ref MoveRunFacts f, float now)
+    {
+        FillEscortJoinFactsHook?.Invoke(server, player, f, now);
+    }
+
+    internal static string CheckFollowGoal(World server, Entity player, string where) => null;
+
+    private static void ClearCoopTxn() { _ansCoopTxnTest = null; }
+
+    private static void ClearCoopEscortAbandon(string requesterId, float maxClosedAt = float.MaxValue)
+    {
+        if (!string.IsNullOrEmpty(requesterId))
+            _coopBoardTest.ClearEscortAbandon(requesterId, maxClosedAt);
+    }
+
+    private static string ResolveTestMemberId(string raw, List<CoopMemberInfo> online)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        string t = raw.Trim().ToLowerInvariant();
+        if (online != null)
+        {
+            for (int i = 0; i < online.Count; i++)
+                if (string.Equals(online[i].Id, t, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(online[i].Name, raw.Trim(), StringComparison.OrdinalIgnoreCase))
+                    return online[i].Id;
+        }
+        switch (t)
+        {
+            case "claude": case "클로드": return "claude";
+            case "gpt": case "chatgpt": case "codex": case "openai": case "gpt5": case "지피티": case "챗지피티": return "gpt";
+            case "gemini": case "agy": case "제미나이": case "제미니": return "gemini";
+            case "grok": case "그록": return "grok";
+            default: return null;
+        }
+    }
+
+    private static void ApplyCoop(
+        World server, Entity player, List<CoopInput> inputs, string decision, List<PlanStep> steps, int cut,
+        bool talkOnly, bool refusedAll, float now, out bool coopRefusedSet, out string coopRefusedWhy)
+    {
+        _ansCoopTxnTest = null;
+        coopRefusedSet = false;
+        coopRefusedWhy = null;
+        var cur = AIAgent.Cur;
+        if (cur == null || inputs == null || inputs.Count == 0) return;
+        var online = CoopOnlineForTest ?? new List<CoopMemberInfo> { new CoopMemberInfo(cur.Id, cur.Name) };
+        _ansCoopTxnTest = AICoopApply.ApplyBatch(
+            _coopBoardTest,
+            cur.Id,
+            cur.Name,
+            inputs,
+            decision,
+            steps,
+            cut,
+            talkOnly,
+            refusedAll,
+            online,
+            now,
+            raw => ResolveTestMemberId(raw, online),
+            raw => AIBrain.TryItemPublic(raw, out ObjectID oid, out _) && oid != ObjectID.None ? oid.ToString() : null,
+            null,
+            AITimelineSeq.Next,
+            NoteRejected,
+            null,
+            out coopRefusedSet,
+            out coopRefusedWhy,
+            AITeammates.NormalizeTargetWhere);
+    }
+
+    private static void RollbackCoopCommit(float now)
+    {
+        var txn = _ansCoopTxnTest;
+        _ansCoopTxnTest = null;
+        AICoopApply.RollbackCommit(_coopBoardTest, txn, now, NoteRejected);
+    }
+
+    internal static void OnCoopAnswerApplied(string actorId, long timelineSeqAtGather, float now)
+    {
+        if (!string.IsNullOrEmpty(actorId)) _coopBoardTest.ReleaseWaitingReply(actorId, timelineSeqAtGather, now);
+    }
 }
 
 public static partial class AIBrain

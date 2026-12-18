@@ -40,12 +40,12 @@ static partial class Program
         Check(skill.Status == SkillStatus.Running
             && TunnelSkill.PlanStarted == plans
             && TunnelSkill.FastStarted == fasts + 1
-            && TunnelSkill.LastAllowBlockedTarget
+            && !TunnelSkill.LastAllowBlockedTarget
             && !TunnelSkill.LastWithNavTail
             && AIWalkStep.Started == navs
             && math.lengthsq(in0.move) > 0f
             && skill.ResultStage.Contains("보이는 상자까지 2.2칸"),
-            "N-B1 ①: open visible chest starts FastWalk only (0 planned, 0 _walk) and returns first move input on the same tick (" + skill.Status + " " + skill.Reason + ")");
+            "N-B1 ①: open visible chest starts FastWalk to open stand (0 planned, 0 _walk) and returns first move input on the same tick (" + skill.Status + " " + skill.Reason + ")");
         w.EntityManager.Put(p, new LocalTransform { Position = new float3(1, 0, -1) }); int asked = AICraft.Requests.Count; skill.Tick(w, p, 1);
         Check(skill.Status == SkillStatus.Running && AIInventory.ChestIsOpen && AICraft.Requests.Count == asked + 1,
             "N-B1 ①: in reach the errand opens the chest on the same tick and moves (one request)");
@@ -64,8 +64,8 @@ static partial class Program
         var blockedSkill = new InventorySkill(leaf.inventory); blockedSkill.Start(w, p, 0); var inBlocked = blockedSkill.Tick(w, p, 0);
         Check(!defaultStarted && defaultFast.Status == SkillStatus.Failed && defaultFast.End == SkillEnd.None && defaultFast.Walk == null
             && blockedSkill.Status == SkillStatus.Running && TunnelSkill.FastStarted == fasts + 1
-            && TunnelSkill.LastAllowBlockedTarget && math.lengthsq(inBlocked.move) > 0f,
-            "W3B-4/N6: same blocked chest tile rejects default FastWalk (End=None, Walk=null) and allows InventorySkill.ErrandTick with same-tick move input");
+            && !TunnelSkill.LastAllowBlockedTarget && math.all(TunnelSkill.LastTarget == new int2(1, 0)) && math.lengthsq(inBlocked.move) > 0f,
+            "W3B-4/N6: blocked chest tile rejects default FastWalk (End=None, Walk=null), while InventorySkill.ErrandTick walks to open neighbor stand with same-tick move input");
         blockedSkill.Cleanup(w);
         AITravel.BlockedTiles.Clear();
 

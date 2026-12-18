@@ -163,6 +163,7 @@ public static class ReportSendGuardTests
         RunHardeningH2ToH5AndG2H8(check);
         RunLegacyGuardsP3P4AndRouteBlocked(check);
         RunSleepUseReceipt(check);
+        RunPlanPrefMoveGuard(check);
     }
 
     private static void RunLimitRetry(Action<bool, string> check)
@@ -308,6 +309,103 @@ public static class ReportSendGuardTests
             var plan = AIPlanner.Cur.Plan;
             check(AIGoals.Goal.kind == GoalKind.Use && plan.Steps().Count == 1 && AIPlanner.RejectedForTest?.Contains(why) == true,
                 $"sleep / use later step: plan[1] {step} is cut with '{why}', step 1 runs alone (steps {plan.Steps().Count}, rejected: {AIPlanner.RejectedForTest})");
+        }
+    }
+
+    // Real ApplyPlanPref execution tests for main-base move guard between report and answer
+    private static void RunPlanPrefMoveGuard(Action<bool, string> check)
+    {
+        var w = Harness.World;
+        var p = Harness.Player;
+        bool HasPrefEvent() => AIPlanner.PendingEventRecordsForTest().Exists(e => e.Kind == EventKind.PolicyChanged && e.SubKind == (int)PolicyEventKind.BasePlanPref);
+
+        // (1) Report at A (0,0) -> external move to B (20,-10) -> rejected without ledger or event
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            QueueJson(AnswerJson("keep", 1, AIBrain.GoalRevision, order: "answered", extraFields: "\"plan_pref\":{\"add\":[\"북쪽에 밭 넓게\"]}"));
+            HostSpeaks("@Gemini 북쪽에 밭 넓게 해줘", 1f);
+            AIBase.TestMoveMain(20, -10);
+            AIPlanner.FinishAnswerForTest(w, p, 2f);
+            check(AIBasePlan.TestApplyPlanPrefCalls == 0
+                && AIPlanner.PlanPrefAppliedCountForTest == 0
+                && !HasPrefEvent()
+                && AIPlanner.RejectedForTest?.Contains("보고 뒤 본 기지가 옮겨져") == true,
+                "plan_pref move guard (1): external A->B move rejects without recording ledger or event");
+        }
+
+        // (2) Report at A (0,0) -> external round-trip A->B->A -> rejected via MainMoveVersion without ledger or event
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            QueueJson(AnswerJson("keep", 1, AIBrain.GoalRevision, order: "answered", extraFields: "\"plan_pref\":{\"add\":[\"북쪽에 밭 넓게\"]}"));
+            HostSpeaks("@Gemini 북쪽에 밭 넓게 해줘", 1f);
+            AIBase.TestMoveMain(20, -10);
+            AIBase.TestMoveMain(0, 0, core: true);
+            AIPlanner.FinishAnswerForTest(w, p, 2f);
+            check(AIBasePlan.TestApplyPlanPrefCalls == 0
+                && AIPlanner.PlanPrefAppliedCountForTest == 0
+                && !HasPrefEvent()
+                && AIPlanner.RejectedForTest?.Contains("보고 뒤 본 기지가 옮겨져") == true,
+                "plan_pref move guard (2): external round-trip A->B->A rejects without recording ledger or event");
+        }
+
+        // (3) Report at A (0,0) -> same answer moves A->B -> allowed on new base B, ledger and event recorded
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            AIPlanner.TestApplyBaseHook = (acts, from) =>
+            {
+                var c = AIBase.TestMoveMain(20, -10);
+                return AIWorldBaseRules.EffectiveMainMoved(c);
+            };
+            QueueJson(AnswerJson("keep", 1, AIBrain.GoalRevision, order: "done", extraFields: "\"base\":[{\"do\":\"move_main\",\"at\":\"tile:20,-10\"}],\"plan_pref\":{\"add\":[\"북쪽에 밭 넓게\"]}"));
+            HostSpeaks("@Gemini 여기 본 기지로 옮기고 북쪽에 밭 넓게 해줘", 1f);
+            AIPlanner.FinishAnswerForTest(w, p, 2f);
+            check(AIBasePlan.TestApplyPlanPrefCalls == 1
+                && AIBasePlan.TestPlanSet.Prefs.Count == 1
+                && AIBasePlan.TestPlanSet.HasPrefBase && AIBasePlan.TestPlanSet.PrefBaseX == 20 && AIBasePlan.TestPlanSet.PrefBaseY == -10
+                && AIPlanner.PlanPrefAppliedCountForTest == 1
+                && HasPrefEvent()
+                && string.IsNullOrEmpty(AIPlanner.RejectedForTest),
+                "plan_pref move guard (3): same-answer effective move A->B allows plan_pref on B and records ledger and event");
+        }
+
+        // (4) Report at A (0,0) -> external move to B -> same-answer move fails -> still rejected
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            AIPlanner.TestApplyBaseHook = (acts, from) => false;
+            QueueJson(AnswerJson("keep", 1, AIBrain.GoalRevision, order: "done", extraFields: "\"base\":[{\"do\":\"move_main\",\"at\":\"tile:20,-10\"}],\"plan_pref\":{\"add\":[\"북쪽에 밭 넓게\"]}"));
+            HostSpeaks("@Gemini 본 기지 옮기고 북쪽에 밭 넓게 해줘", 1f);
+            AIBase.TestMoveMain(20, -10);
+            AIPlanner.FinishAnswerForTest(w, p, 2f);
+            check(AIBasePlan.TestApplyPlanPrefCalls == 0
+                && AIPlanner.PlanPrefAppliedCountForTest == 0
+                && !HasPrefEvent()
+                && AIPlanner.RejectedForTest?.Contains("보고 뒤 본 기지가 옮겨져") == true,
+                "plan_pref move guard (4): failed same-answer move does not bypass external move rejection");
+        }
+
+        // (5) Report at A (0,0) unset -> same-answer non-move SetMain(0,0) -> allowed on same effective coord (0,0)
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            AIPlanner.TestApplyBaseHook = (acts, from) =>
+            {
+                var c = AIBase.TestMoveMain(0, 0, core: false);
+                return AIWorldBaseRules.EffectiveMainMoved(c);
+            };
+            QueueJson(AnswerJson("keep", 1, AIBrain.GoalRevision, order: "done", extraFields: "\"base\":[{\"do\":\"move_main\",\"at\":\"tile:0,0\"}],\"plan_pref\":{\"add\":[\"작업실 동쪽\"]}"));
+            HostSpeaks("@Gemini 본 기지 코어 고정하고 작업실 동쪽으로", 1f);
+            AIPlanner.FinishAnswerForTest(w, p, 2f);
+            check(AIBasePlan.TestApplyPlanPrefCalls == 1
+                && AIBasePlan.TestPlanSet.Prefs.Count == 1
+                && AIBasePlan.TestPlanSet.HasPrefBase && AIBasePlan.TestPlanSet.PrefBaseX == 0 && AIBasePlan.TestPlanSet.PrefBaseY == 0
+                && AIPlanner.PlanPrefAppliedCountForTest == 1
+                && HasPrefEvent()
+                && string.IsNullOrEmpty(AIPlanner.RejectedForTest),
+                "plan_pref move guard (5): non-move SetMain(0,0) keeps same effective coordinate and allows plan_pref");
         }
     }
 

@@ -111,6 +111,7 @@ if [ -f "$KG_DATA/current.txt" ] && [ -f "$KG_DATA/$(cat "$KG_DATA/current.txt")
 gate prompt-select 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/select.test.mjs"   # prompt selection (the game-graph part is skipped inside when there is no KG data)
 gate prompt-select-review 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/select-review.test.mjs"   # the cases of the 2026-11-10 review (fact lines, switches, off = the base commit's bytes)
 gate prompt-select-stock 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/select-basestock.test.mjs"   # 보고 사실 층 상자 재료: the condition search reads the chests from body.stock (the know scope), never the report's text
+gate prompt-select-base-chests 'SELECT-BASE-CHESTS CHECKS OK' node "$ROOT/Tools/ai-bridge/test/select-base-chests.test.mjs"   # 상자보고 후반 최적화: 기지 상자 LOD 0/1 · 용도별 접기 · 지목 상자 병기 · 방금 본 상자 보호
 gate stock-bridge 'STOCK CHECKS OK' node "$ROOT/Tools/ai-bridge/test/stock.test.mjs"   # 보고 사실 층 상자 재료 S9: stock.mjs — the judge table shared with core-tests STK-4, body.stock as sent, no stock → 조회하지 않음
 gate sidefacts 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/sidefacts.test.mjs"   # 프롬프트 구조 단계 2 S2c0: the side-value rule (sidefacts.mjs readSide: version, missing → unknown + warning), readStock on it = as before
 if [ -f "$KG_DATA/current.txt" ]; then gate item-names 'ITEM NAMES CHECKS OK' node "$ROOT/Tools/ai-bridge/test/item-names.test.mjs"; else line item-names "SKIPPED (no KG data at $KG_DATA)"; fi

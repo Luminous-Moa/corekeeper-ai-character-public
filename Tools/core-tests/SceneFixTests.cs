@@ -181,7 +181,7 @@ public static class SceneFixTests
     {
         string log = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AISceneLog.cs"));
         Program.Check(log.Contains("if (_lastWorld != wid)") && log.Contains("if (_lastWorld != null) { AIWState.ResetAll(); AIWTiles.Reset(); }")
-            && log.Contains("if (_mirrorWorld != world) { _mirror = new AIJournals") && log.Contains("_mirrorWorld = world; _calcOrder.Clear();"),
+            && log.Contains("if (_mirrorWorld != world) { _mirror = new AIJournalMirror();") && log.Contains("_mirrorWorld = world; _calcOrder.Clear();"),
             "SCENE-FIX F5: a new world resets the live journals, writer mirror and calculation order");
         Program.Check(log.Contains("if (_file != null) CloseFile(\"world changed\");") && log.Contains("for (int n = 2; File.Exists(path); n++)")
             && log.Contains("FileMode.CreateNew") && log.Contains("Retain();"),

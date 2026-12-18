@@ -193,6 +193,28 @@ public static class FarmFixTests
                 && !AIFarmPlotOrder.SameChain(8002, 8017, nx) && !AIFarmPlotOrder.SameChain(8001, 8016, nx) && !AIFarmPlotOrder.SameChain(0, 8001, nx)
                 && !AIFarmPlotOrder.SameChain(5, 6, id => id == 5 ? 5 : 0);   // a loop ends
             Program.Check(ok, "FK12. C: SameChain — a seed and its plant match either way; other crops and a loop do not");
+            // MatchesCrop: fruit id, golden variant, growing seed -> plant -> fruit, mismatch, and cycle safety
+            const int hbSeed = 8001, hbPlant = 8002, hbFruit = 7001, hbRare = 7002, carrockFruit = 7010, rootPlant = 8017;
+            var drop = new Dictionary<int, int> { { hbPlant, hbFruit }, { rootPlant, 7020 } };
+            Func<int, int> hv = id => drop.TryGetValue(id, out int d) ? d : 0;
+            bool mc = AIFarmPlotOrder.MatchesCrop(hbFruit, hbPlant, hbFruit, nx, hv)
+                && AIFarmPlotOrder.MatchesCrop(hbFruit, hbPlant, hbRare, nx, hv)
+                && AIFarmPlotOrder.MatchesCrop(hbRare, hbPlant, hbRare, nx, hv)
+                && !AIFarmPlotOrder.MatchesCrop(hbRare, hbPlant, hbFruit, nx, hv)
+                && AIFarmPlotOrder.MatchesCrop(hbFruit, hbSeed, 0, nx, hv)
+                && AIFarmPlotOrder.MatchesCrop(hbSeed, hbPlant, hbFruit, nx, hv)
+                && AIFarmPlotOrder.MatchesCrop(hbPlant, hbSeed, 0, nx, hv)
+                && !AIFarmPlotOrder.MatchesCrop(carrockFruit, hbPlant, hbFruit, nx, hv)
+                && !AIFarmPlotOrder.MatchesCrop(hbFruit, rootPlant, 7020, nx, hv)
+                && !AIFarmPlotOrder.MatchesCrop(hbFruit, 5, 0, id => id == 5 ? 5 : 0, _ => 0);
+            Program.Check(mc, "FK12b. MatchesCrop matches fruit id, golden variant drop, seed-stage growth chain drop, and rejects unrelated crops/loops");
+            bool distOk = AIHandCapabilities.IsDistanceWeapon("RangeWeapon")
+                && AIHandCapabilities.IsDistanceWeapon("BeamWeapon")
+                && !AIHandCapabilities.IsDistanceWeapon("MeleeWeapon")
+                && !AIHandCapabilities.IsDistanceWeapon("MiningPick")
+                && AIHandCapabilities.NonMeleeObjectText("StoneScepter", "CopperSword").Contains("StoneScepter")
+                && AIHandCapabilities.NonMeleeObjectText("StoneScepter", "CopperSword").Contains("CopperSword");
+            Program.Check(distOk, "FK12c. AIHandCapabilities.IsDistanceWeapon distinguishes RangeWeapon/BeamWeapon from MeleeWeapon and formats NonMeleeObjectText");
         }
         // FK13: the mod's side of C by its source text
         {
@@ -312,7 +334,7 @@ public static class FarmFixTests
             bool ok = src.Contains("if (!AIFarmApproach.StandOk(x, y, hit)) continue;") && skills.Contains("(칠 때는 상하좌우 옆 칸만)") && !src.Contains("작물 없는 상하좌우") && !skills.Contains("작물 없는 상하좌우")   // stands: side ones for a hit, crops or not
                 && skills.Contains("SettleHit(server, player, t);") && skills.Contains("_hitAround = AIFarm.ReadRange(server, player, t - 1, 3, false);")   // R2
                 && skills.Contains("out string beamFact, _boundSlot >= 0 && _boundSlot < 10 ? _boundSlot : -1);")   // R3
-                && body.Contains("s = WeaponSlotForAttack(server, player, out what, out swap, keep);") && body.Contains("FreeHand(em, player, buf, MainEnd(em, player, buf.Length), out what, out swap, keep)")
+                && body.Contains("return WeaponSlotForAttack(server, player, out what, out swap, keep);") && body.Contains("FreeHand(em, player, buf, MainEnd(em, player, buf.Length), out what, out swap, keep)")
                 && body.Contains("AIHandCapabilities.SwapTargetOk(")
                 && skills.Contains("WalkFail(t, $\"옆에 설 칸 없음") && skills.Contains("WalkFail(t, \"가지 못함: 길 없음\", nw.ShortText(),") && skills.Contains("WalkFail(t, \"가지 못함\", _walk.FailReason);") && skills.Contains("WalkFail(t, $\"옆에 닿지 못함")   // R4
                 && rm > 0 && order > rm   // R5

@@ -224,7 +224,7 @@ public static class ChestSortK3Tests
         int csAt = skip.IndexOf("if (chestSort) { string cs = ChestSkip(server, player, g, t);", StringComparison.Ordinal);
         Check(skip.Contains("bool chestSort = AITestSwitches.ChestSortActive;") && skip.Contains("if (g == null || t == null || t.Shape != null) return null;")
               && skip.Contains("if (chestSort && g != null && t != null && t.Shape != null) return ChestSkip(")
-              && csAt > 0 && csAt < skip.IndexOf("AIShareBoard.PlaceCheck(", StringComparison.Ordinal) && skip.Contains("if (chestSort && t != null) { int cb = s.ChestHold.CountBack(g, s.ShareCount0); if (cb >= 1 && g.count > cb) g.count = cb; }") && skip.Contains("AIShareBoard.PlaceCheck(kind, s.ShareCount0, IsCraftStation(server, g.item), host,")
+              && csAt > 0 && csAt < skip.IndexOf("AIShareBoard.PlaceCheck(", StringComparison.Ordinal) && skip.Contains("if (chestSort && t != null) { int cb = s.ChestHold.CountBack(g, s.ShareCount0); if (cb >= 1 && g.count > cb) g.count = cb; }") && skip.Contains("AIShareBoard.PlaceCheck(kind, s.ShareCount0, IsSharedBaseFacility(server, g.item), host,")
               && chestSkip.Contains("s.ChestHold.Ask(g, () => AIShare.ChestPlaceCheck(server, player, g, t.Center.x, t.Center.y))"),
             "3-2 · 3-5 ShareSkip: the chest check before the station check (B9: Target → ChestPlaceCheck → PlaceCheck), held per goal, a shape too — all behind chestSort; the old lines as they were");
         Check(chestSkip.Contains("if (held == null || now - s.ChestAskAt >= 2f)") && chestSkip.Contains("else if (!placedAny && !AIShare.ChestPlacingRenew(cd))")

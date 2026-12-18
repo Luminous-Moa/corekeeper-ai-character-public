@@ -190,7 +190,7 @@ public static class ChestSortK5Tests
         string storeAll = Body(sr, "private static bool StoreRoledChestsOf(");
         Check(facts.Contains("AIStoreRoute.FactsFresh(e.ver, ver, e.ms, now, fresh ? 0 : RoledMinMs)") && facts.Contains("AIChestSortBase.TableVer()") && !sr.Contains("frameCount")
               && Body(cs, "private static void SaveRoles()").Contains("RoledDrop();") && Src("AIChestSortBase.cs").Contains("public static int TableVer() => AIBaseStockReader.State.Ver;")
-              && deps.Contains("bool fresh = true)") && storeAll.Contains("DepositChestIn(world, player, it, p.x, p.z, b, fresh: false)"),
+              && deps.Contains("bool fresh = true, int maxRank = 2") && storeAll.Contains("DepositChestIn(world, player, it, p.x, p.z, b, fresh: false)"),
             "L5 wiring: RoledFacts bypasses RoledMinMs when fresh is true (same version still reuses), DepositChestIn defaults to fresh=true for non-frame callers, and StoreRoledChestsOf keeps fresh=false in its loop");
         string expand = Body(sr, "internal static ExpandResult StoreRouteExpand("), items = Body(sr, "internal static List<StoreItem> StoreItemsNow(");
         Check(expand.Contains("StoreItemName(st.Item) == null) return null;") && expand.Contains("AIStoreRoute.AskOf(st, f.rows, moved, StoreItemName)") && items.Contains("AIBrain.TryItemPublic(ask.Item, out filter, out _)")
@@ -453,7 +453,7 @@ public static class ChestSortK5Tests
         return "";
     }
     static int Count(string s, string w) { int n = 0, i = 0; while ((i = s.IndexOf(w, i, StringComparison.Ordinal)) >= 0) { n++; i += w.Length; } return n; }
-    static bool Early(string body, string word = "ChestSortActive") { int i = body.IndexOf(word, StringComparison.Ordinal); return body.Length > 0 && i >= 0 && i < 400; }
+    static bool Early(string body, string word = "ChestSortActive") { int b = body.IndexOf('{'), i = body.IndexOf(word, StringComparison.Ordinal); return body.Length > 0 && b >= 0 && i > b && i - b < 320; }
 
     // ---- 42 · the wiring (read from the sources)
     static void Wiring()
@@ -466,13 +466,15 @@ public static class ChestSortK5Tests
             Check(Early(Body(sr, head)), $"42 {head.Trim()} … returns as before when not active");
         foreach (var head in new[] { "private static void StoreRouteMark(", "private static bool StoreRouteGate(", "private static bool StoreRouteFirst(", "private static bool RouteBlocked(", "private static void RouteDone(", "private static bool HostStoreGoOn(" })
             Check(Early(Body(pr, head), "AITestSwitches.ChestSortActive"), $"42 {head.Trim()} … nothing when not active");
-        // 4-1: DepositChestIn — the old pick's lines as they were (BSTB reads them), the roled line before them
-        string dci = Body(share, "public static ShareChestSpot DepositChestIn(");
-        int roledAt = dci.IndexOf("if (RoledDepositIn(server, player, item, fromX, fromY, b, spots, mem, out var roled, order, fresh)) return roled;", StringComparison.Ordinal);
+        // 4-1: DepositChestIn — public entry delegates to DepositChestInInternal; roled pick runs before PickByWay
+        string dciPub = Body(share, "public static ShareChestSpot DepositChestIn(");
+        string dci = Body(share, "internal static ShareChestSpot DepositChestInInternal(");
+        int roledAt = dci.IndexOf("if (RoledDepositIn(server, player, item, fromX, fromY, b, spots, mem, out var roled, order, fresh, materialPlans, maxRank, onRankSkipped)) return roled;", StringComparison.Ordinal);
         string pbw = Body(share, "internal static ShareChestSpot PickByWay(");
-        Check(roledAt > 0 && roledAt > dci.IndexOf("spots.Add(s); mem[s] = c;", StringComparison.Ordinal) && roledAt < dci.IndexOf("return PickByWay(", StringComparison.Ordinal)
-              && dci.Contains("spots => AIShareClaims.DepositChest(spots, (x, y) => AIShareBases.InBase(b, x, y), fromX, fromY, StackOf(item)), order);")
-              && pbw.Contains("rank[s] = AIWayLayer.Memory.ChestRank(") && pbw.Contains("int max = order != null ? int.MaxValue : MaxPlans;") && pbw.Contains("for (int r = 0; r <= 2 && got == null && plans < max; r++)") && pbw.Contains("foreach (var s in spots) s.Route = route[s] && rank[s] == r && !noPlan.Contains(s);") && pbw.Contains("AIInventory.ErrandRoute(server, player, mem[best], out int steps);")
+        Check(dciPub.Contains("DepositChestInInternal(server, player, item, fromX, fromY, b, order, fresh, null, maxRank, onRankSkipped)")
+              && roledAt > 0 && roledAt > dci.IndexOf("spots.Add(s); mem[s] = c;", StringComparison.Ordinal) && roledAt < dci.IndexOf("return PickByWay(", StringComparison.Ordinal)
+              && dci.Contains("spots => AIShareClaims.DepositChest(spots, (x, y) => AIShareBases.InBase(b, x, y), fromX, fromY, StackOf(item)), order, materialPlans, maxRank, onRankSkipped);")
+              && pbw.Contains("rank[s] = AIWayLayer.Memory.ChestRank(") && pbw.Contains("int max = order != null ? int.MaxValue : MaxPlans;") && pbw.Contains("for (int r = 0; r <= rankCap && got == null && plans < max; r++)") && pbw.Contains("foreach (var s in spots) s.Route = route[s] && rank[s] == r && !noPlan.Contains(s);") && pbw.Contains("AIInventory.ErrandRoute(server, player, mem[best], out int steps, out _, materialPlans: materialPlans);")
               && dci.Contains("foreach (var c in AIBase.KnownChests())"),
             "DepositChestIn runs roled pick before fallback PickByWay over KnownChests ordered by failure memory");
         string ns = Body(share, "public static void NoteStored(");
@@ -495,8 +497,8 @@ public static class ChestSortK5Tests
               && handles.IndexOf("if (RouteBlocked(", StringComparison.Ordinal) > handles.IndexOf("K1PutBack(", StringComparison.Ordinal),
             "4-3-2 3 · 4 · 4-3-3 OnGoalEnded: the host store's next share first; an original's end after the deposits; a route step blocked before the soft and stop branches");
         string blocked = Body(pr, "private static bool RouteBlocked(");
-        Check(blocked.Contains("bool tried = o.Retries < AIStoreRoute.RetryMax;") && blocked.Contains("AIShare.StoreRouteExpand(server, player, st, AIInventory.MovedOfLastGoal(), out _, st.Where)") && blocked.Contains("S._startCurrent = true;"),
-            "재검수 B'1 a route step blocked: what it did not put again (twice per original), the chest it was blocked at left out, started on the next tick");
+        Check(blocked.Contains("bool tried = o.Retries < AIStoreRoute.RetryMax;") && blocked.Contains("o.AvoidedChests.Add(failedTile);") && blocked.Contains("AIShare.StoreRouteExpand(server, player, st, AIInventory.MovedOfLastGoal(), out _, st.Where, o.AvoidedChests, clearNamedKey: !o.OriginNamed, forceUnused: o.OriginUnused)") && blocked.Contains("S._startCurrent = true;"),
+            "재검수 B'1 a route step blocked: what it did not put again (twice per original), accumulating avoided chests, started on the next tick");
         int iFalse = blocked.IndexOf("retriedOtherChest = false;", StringComparison.Ordinal);
         int iStart = blocked.IndexOf("S._startCurrent = true;", StringComparison.Ordinal);
         int iTrue = blocked.IndexOf("retriedOtherChest = true;", StringComparison.Ordinal);

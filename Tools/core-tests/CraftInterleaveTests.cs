@@ -122,6 +122,31 @@ public static class CraftInterleaveTests
             Program.Check(s10.TakeKey == "T2" && s10.Round == 0, "K1B flow: a new take (another put) starts again from round 0");
             Program.Check(K1Rule.TooLong(100f, 40f, 200.1f) && !K1Rule.TooLong(100f, 40f, 200f) && K1Rule.TooLong(100f, 10f, 190.1f),
                 "K1B budget: a step done first that runs max(left at start, 30) + 60 s is put back");
+
+            // Regression: CloseWait clears CodeKey and AIYesNoEngine.Note clears repeat suppression so re-entering the same wait key (<30s and >30s) pairs 1:1 with fresh IDs
+            var recs = new List<string>();
+            var yn = new AIYesNoEngine { Record = recs.Add };
+            var ks = new K1State();
+            void WaitTick(float t) => K1Flow.Next(ks, "T", codeNo, "K1|k", 0, t,
+                (yes, w) => yn.NoteCode("m1", "K1|k", "craft.interleave", "{}", yes, t),
+                (k, w) => yn.Note("m1", k, "{\"waited\":" + w + "}", t), out _);
+            void CloseAt(float t) { string k = ks.CloseWait(t, out float w); if (k != null) yn.Note("m1", k, "{\"waited\":" + w + "}", t); }
+            WaitTick(10f); WaitTick(12f); CloseAt(15f);
+            bool clearedCodeKey = ks.CodeKey == null;
+            WaitTick(20f); CloseAt(25f);   // within 30s CodeRepeatSeconds
+            WaitTick(60f); CloseAt(65f);   // beyond 30s CodeRepeatSeconds
+            var cIds = new List<long>(); var nIds = new List<long>();
+            foreach (string r in recs)
+            {
+                var d = ExpJson.Parse(r) as Dictionary<string, object>;
+                string ev = ExpJson.GetS(d, "ev");
+                long id = ExpJson.GetI(d, "id");
+                if (ev == "code") cIds.Add(id); else if (ev == "note") nIds.Add(id);
+            }
+            Program.Check(clearedCodeKey && cIds.Count == 3 && nIds.Count == 3
+                && cIds[0] == 1 && cIds[1] == 2 && cIds[2] == 3
+                && nIds[0] == 1 && nIds[1] == 2 && nIds[2] == 3,
+                $"K1B wait reopen: 3 wait stretches on the same key (<30s and >30s) produce 3 distinct code IDs matched 1:1 by notes (codes={cIds.Count}, notes={nIds.Count})");
         }
     }
 }

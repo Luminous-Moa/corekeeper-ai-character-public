@@ -181,12 +181,12 @@ const runOf = (f, report = R) => f.run({ member: 'gemini', name: 'Gemini', world
     const p2 = F.queryParts(ctxNow(), 'Gemini', '다른 말', { chat: ['Luminous: 고마워'] });
     ok(p2.turn.split('\n')[0] !== p1.turn.split('\n')[0] && p2.turn.includes('Luminous: 고마워'), 'the new events change the index head line in the turn', p2.turn.split('\n')[0]);
     ok(p2.system === a && a.startsWith(F.querySystemAll('Gemini')) && !/플레이 [0-9.]+시간|분 전|시간 전|memory_index/.test(a.slice(F.querySystemAll('Gemini').length)), 'new events and chat: the system stays byte-equal, no head line or relative time in it');
-    // review 1 F2: tied stations (o:4004 furnace and o:4101 boss statue, 3 recipes each) in two known.json orders
-    fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ seenId: [3050, 1500, 4101, 4004], heldId: [] }));
+    // review 1 F2: tied stations (o:4004 furnace and o:4009 table saw, 3 recipes each) in two known.json orders
+    fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ seenId: [3050, 1500, 4009, 4004], heldId: [] }));
     const sTie = F.queryParts(ctxNow(), 'Gemini', '안녕').system;
-    fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ seenId: [4004, 1500, 3050], heldId: [4101] }));
+    fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ seenId: [4004, 1500, 3050], heldId: [4009] }));
     const sTie2 = F.queryParts(ctxNow(), 'Gemini', '안녕').system;
-    ok(sTie.includes('o:4004') && sTie.includes('o:4101') && sTie2 === sTie, 'known.json in another order (tied stations, names): the same system');
+    ok(sTie.includes('o:4004') && sTie.includes('o:4009') && sTie2 === sTie, 'known.json in another order (tied stations, names): the same system');
     fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ seenId: [3050, 1500, 3000], heldId: [] }));
     ok(F.queryParts(ctxNow(), 'Gemini', '안녕').system !== a, 'a new seen object changes the system');
     fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ seenId: [3050, 1500], heldId: [] }));
@@ -1191,6 +1191,48 @@ const SR = {
     'plan.mjs + front: body.stock v2 base chests are excluded from front block while outside chest remains', turns[0]);
   ok(turns[1].includes('tile:2,-2') && turns[1].includes('tile:18,0') && !turns[1].includes('[기지 상자'),
     'plan.mjs + front: without body.stock, base chest filter is inactive', turns[1]);
+
+  // front narrow mode: detailed stock never dumps full base chests on near(show:['chest']) while specific find returns concise match
+  const stockDetailed = {
+    v: 2,
+    scopes: {
+      know: { label: '아는 상자 합(남의 몫 포함)', summed: 1, items: { CopperBar: 15 }, unseen: [], noway: [] },
+      'base:base': { label: '본 기지 상자 합', summed: 1, stale: false, items: { CopperBar: 15 }, unseen: [], noway: [] },
+    },
+    base_lines: [{ base: 'base', line: 0, head: '공용 상자 1개(0초 전 읽음 · 남은 칸 10)', tail: '' }],
+    base_bounds: [{ id: 'base', x: 0, y: 0, r: 10, boxes: [] }],
+    targeted: [],
+    outside_lines: [],
+    stations: [],
+    chests: [
+      { key: 'chest:InventoryChest@2,-2', id: 'InventoryChest', x: 2, y: -2, base: 'base', opened: true, free: 10, slots: 18, opened_unix: 1450, noway: false, from_table: true, table_live: true, table_stale: false, prompt_visible: true, role: { kind: 'groups', groups: ['mineral'], tag: '[광물]' }, items: { CopperBar: 15 } },
+      { key: 'chest:InventoryChest@18,0', id: 'InventoryChest', x: 18, y: 0, base: '', opened: true, free: 14, slots: 18, opened_unix: 1400, noway: false, from_table: false, table_live: false, table_stale: false, prompt_visible: true },
+    ],
+  };
+  await plan(makePlanBody({ member: 'gemini', world: Wb, report_id: 3, goal_rev: 1, report: rep, goal_facts: goalFrom(rep), events_facts: eventsFrom(rep), stock: stockDetailed }), Date.now());
+  ok(turns[2].includes('tile:18,0') && !turns[2].includes('[지금 기억 · 기지 상자 1개') && turns[2].includes('[기지 상자 1개(본 기지 1개)'),
+    'plan.mjs + front narrow mode: near(show:chest) emits 1-line summary without dumping full base chest lines', turns[2]);
+
+  // front narrow mode also restricts find and about base-chest hits to concise 1-line summaries
+  const frontFindAbout = F.createFront({
+    logsDir: LOGS,
+    env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1', MEM_FRONT_ALL: '1' },
+    gate: async () => G(0.9, 0),
+    call: async () => answer({ recall: [{ q: 'find', text: '구리 주괴' }, { q: 'about', target: 'CopperBar' }] }),
+  });
+  const faTurns = [];
+  const planFA = createPlan({
+    MEMBERS: { gemini: { cli: 'codex', name: 'Gemini' } },
+    cfg: { aiPlayers: path.join(T, 'AIPlayers'), memoryIndex: false, recall: true, recallBudget: { gemini: 1 }, prefetchTtlMin: 30 },
+    call: async (m, brief, turn) => { faTurns.push(turn); return { ok: true, text: '{"decision":"hold"}', ms: 1, detail: '' }; },
+    game, briefFor: () => 'BRIEF', busy: new Set(),
+    preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 0 }) },
+    log: () => {}, recallLog: () => {}, lat: { gemini: [] }, p90Sec: () => 10, DEADLINE_SEC: 120, front: frontFindAbout,
+  });
+  const repFA = { wake: { trigger: 'host_said' }, timeline: [], state: { work: { host_orders: [{ id: 9, text: '@Gemini 구리 주괴 어디 있어?', state: '받음', active: true }] }, body: { me: { tile: '0,0', hp: '100/100', bag: {} } }, world: {} }, recent: {} };
+  await planFA(makePlanBody({ member: 'gemini', world: Wb, report_id: 4, goal_rev: 1, report: repFA, goal_facts: goalFrom(repFA), events_facts: eventsFrom(repFA), stock: stockDetailed }), Date.now());
+  ok(faTurns[0].includes('[기지 상자 안 일치 1곳') && faTurns[0].includes('[기지 상자 보유 구리 주괴') && !faTurns[0].includes('chest:상자@2,-2'),
+    'plan.mjs + front narrow mode: find and about emit 1-line base chest summaries without dumping individual base chests', faTurns[0]);
 }
 {
   // K1 (dig-explore): goalKeyOf returns 'g:explore:dig' on goal_facts v6 schema

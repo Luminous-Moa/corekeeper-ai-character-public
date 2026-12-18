@@ -325,6 +325,7 @@ public static class AICraft
     }
     public sealed class Mat { public ObjectID id; public int need, have; }
     public static List<Mat> Materials(World server, Entity player, ObjectID id, int n, Dictionary<ObjectID, int> invAll) => new List<Mat>();
+    public static bool IsLockedByInactiveBossStatue(World server, Entity player, ObjectID item) => false;
     public static bool KnownRecipe(World server, Entity player, ObjectID id, out string at, bool recordWhy = true, ChainInput input = null) { at = ""; return false; }
     internal static ChainInput ChainInputFor(World server, Entity player, AIObservation withTiles = null, Dictionary<ObjectID, int> inv = null) => new ChainInput();
 }
@@ -445,7 +446,11 @@ public static class AIFarm
 public static class AIPlaceGoal
 {
     public static HashSet<ObjectID> CraftStations = new HashSet<ObjectID>();
+    public static HashSet<ObjectID> MaintenanceFacilities = new HashSet<ObjectID> { ObjectID.SalvageAndRepairStation };
+    public static HashSet<ObjectID> PowerFacilities = new HashSet<ObjectID>();
     public static bool IsCraftStation(World server, ObjectID id) => CraftStations.Contains(id);
+    public static bool IsSharedBaseFacility(World server, ObjectID id)
+        => CraftStations.Contains(id) || MaintenanceFacilities.Contains(id) || PowerFacilities.Contains(id);
 }
 
 public sealed class SeenPlayer
@@ -471,6 +476,7 @@ internal sealed class ReportFacts
     public bool HostInWorld = true;
     public float3 Host;
     public string HostName = "";
+    public int HostStillSeconds;
     public List<string> Gather = new List<string>();
     public List<PlaceBossFact> BossPlaces;
     public List<string> HuntTargets = new List<string>();
@@ -495,6 +501,7 @@ internal sealed class ReportFacts
     public List<AICook.PotMem> KnownPots;
     public List<AIMemory.Station> MemoryStations;
     public List<AIMemory.Station> PlanStations;
+    public List<AIMemory.Station> SharedStations;
     public List<(string id, bool main, int x, int y, long unix, string by)> WorldBases;
     public string BaseText;
     public int2 BaseTile;

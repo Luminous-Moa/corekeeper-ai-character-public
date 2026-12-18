@@ -157,8 +157,7 @@ public static class FillCrossTests
             Program.Check(prep.Contains("if (dig == null || dig.Open) return dig;") && prep.Contains("dig == null || dig.Open) yield break;") && !prep.Contains("dig.walls.Count == 0")
                 && combat.Contains("TunnelPlan.RetreatWantsWalk(_oldDig.Result)") && S("AITunnel.cs").Contains("public static bool RetreatWantsWalk(TunnelPlan dig) => dig != null && (!dig.Open || ") && combat.Contains("if (plan == null || !plan.Open) { Finish(SkillStatus.Failed, plan == null ? why : $\"열린 길 없음({plan.BlockCountFill()})\"); return false; }")
                 && !combat.Contains("_oldDig.Result.walls.Count > 0")
-                && inv.Contains("if (view != null && plan.Open && plan.breaks.Count == 0)")
-                && inv.Contains("_errandWalk = TunnelSkill.FastWalk(AIBody.TileOf(view.pos), $\"상자 {where}\", AIBase.ChestReach - 0.4f, allowBlockedTarget: true, withNavTail: false);"),
+                && inv.Contains("bool openStand = !wallStand && plan.Open && AIChestWay.Reaches(plan) && plan.breaks.Count == 0;"),
                 "FC11b. 검수 I1: the open-walk readers ask TunnelPlan.Open (walls 0 and fills 0) — a way that fills water is never said or walked as an open way");
         }
         X2();
@@ -185,7 +184,7 @@ public static class FillCrossTests
             && planner.Contains("if (f.Break == PathBreak.Fill) return f.Cost;") && fillNext > 0 && fillBranch > fillNext && wallsAdd > fillBranch
             && planner.Contains("&& Fill == other.Fill &&") && planner.Contains("(int damage, bool walkOnly, bool noExplosive, bool noFill, bool allowEdge)")
             && planner.Contains("if (noFill) useShared = false;") && planner.Contains("if (noFill && f.Break == PathBreak.Fill) { visited.Add(t); return -1; }")
-            && planner.Contains("if (noFill && f.Break == PathBreak.Fill) return -1;") && planner.Contains("(f.Break == PathBreak.None || f.Break == PathBreak.Fill)) { NoteFillWhy(x, y, f.Fill); if (f.WaterOverGround) (frontOverGround ?? (frontOverGround = new HashSet<(int x, int y)>())).Add((x, y)); return AIWindowLeg.Block.Water; }"),
+            && planner.Contains("if (noFill && f.Break == PathBreak.Fill) return -1;") && planner.Contains("(f.Break == PathBreak.None || f.Break == PathBreak.Fill)) { NoteFillWhy(x, y, f.Fill, f.WaterOverGround); return AIWindowLeg.Block.Water; }"),
             "FC12. X2 wiring: a fill tile only with the batch's caps, CostOf prices it, FillNext puts it in fills (never walls), Equals has its kind, noFill its own group and search");
         Program.Check(AIPathBreak.Label(PathBreak.Fill) == "메울 칸" && AIPathBreak.Label(PathBreak.None) == "벽" && (byte)PathBreak.Fill == 3,
             "FC12b. PathBreak.Fill = 3, its word 메울 칸");
@@ -239,7 +238,7 @@ public static class FillCrossTests
         int fill = t.IndexOf("if (!noFill && FillShort()) { phase = 12; break; }", StringComparison.Ordinal);
         Program.Check(fill > 0 && t.Contains("noFillJob = new PlanJob(batch, target, damageOverride, allowEdge, false, false, walkOnly, noExplosive, closeWall, legHint, true, banFill, strictEdge);")
             && t.Contains("if (noFillJob != null) FillShortResult();") && t.Contains("AIFillCross.ShortWords(w, p, l, need, have)") && t.Contains("AIFillCross.RoundWords(w, p, l, r.path.Count - plan.path.Count, need, have)")
-            && !cand.Contains("FillNote()") && t.Contains("{ NoteFillWhy(x, y, f.Fill); if (f.WaterOverGround) (frontOverGround ?? (frontOverGround = new HashSet<(int x, int y)>())).Add((x, y)); return AIWindowLeg.Block.Water; }"),
+            && !cand.Contains("FillNote()") && t.Contains("{ NoteFillWhy(x, y, f.Fill, f.WaterOverGround); return AIWindowLeg.Block.Water; }"),
             "FC14. X4: the blocks checked at the plan job's end (PlanC and the walk the same), the plan with fills closed (its own search), the facts (way round / none), no fill sentence appended to the options, the why of water left");
         Program.Check(AIFillCross.CrossSentence(0, 0, 0, 9) == "" && AIFillCross.CrossSentence(2, 0, 0, 30) == " 물 2칸 메우고 지나감(블록 2개 씀, 가방 30개)."
             && AIFillCross.WordObj(FillKind.Pit) == "구덩이를" && AIFillCross.WordObj(FillKind.Water) == "물을",
@@ -384,7 +383,7 @@ public static class FillCrossTests
         string t = TunnelSrc(), ts = S("AITunnelSkill.cs"), sh = S("AIPlanner.Share.cs"), place = S("AIPlace.cs");
         Program.Check(ts.Contains("bool kindOff = cellFault && _kindFails.Fail(k);") && ts.Contains("if (cellFault) try { AIWayLayer.Memory.NoteFill(_who, at, k, why, kindOff); } catch { }")
             && ts.Contains("\"가방에 이 칸을 메울 블록 없음\", false); return false; }") && ts.Contains("bool cellFault = c is PlaceSkill fps && (fps.TileFault || fps.FillCellFault) || _crossCutPresses;")
-            && place.Contains("FillCellFault = true; return Finish(") && t.Contains("caps.Banned?.Invoke(x, y) == true") && ts.Contains("_banWhy = twice ? $\"{cellWords} — 같은 칸 두 번째라 걸음을 멈춤\"")
+            && place.Contains("FillCellFault = true; return Finish(") && S("Core/AIFillCross.cs").Contains("caps.Banned?.Invoke(x, y) == true") && t.Contains("batch.FillCaps.Banned?.Invoke(vt.x, vt.y) == true") && ts.Contains("_banWhy = twice ? $\"{cellWords} — 같은 칸 두 번째라 걸음을 멈춤\"")
             && sh.Contains("kind == AIPlanShare.Tidy && OnlyRefillAfter()) S.BagStash.T1Plan = \"\";"),
             "FR4b. 재검수 R2~R5: the book takes the tile's faults (refused, a wall, no ground, 4 presses) — not a missing block, a stand, the time; the banned cell's why passed; T1's tidy before the refill is the last; the stop said as a stop");
         Live1();
@@ -557,5 +556,93 @@ public static class FillCrossTests
             && gs.Contains("\"목표 칸이 바닥 위 물(지나갈 수 없음)\"") && hc.Contains("if (cell.HasWall || !cell.Walkable || cell.HasWater && !cell.HasBridge) return -1;")
             && ts.Contains("if (AIObjects.CritterOnly(player, _target)) return false;"),
             "FR7c. fill retreat goal progress, goto words, home map live read, no retarget for a critter");
+
+        // Separate water / pit / lava unfilled reporting and blocked-tile fill exclusion
+        var pitOffCaps = new FillCaps { KindOff = k => k == FillKind.Pit };
+        pitOffCaps.Items.Add(WoodBridge(6));
+        string pitOffWhy = AIFillCross.WhyNot(pitOffCaps, FillKind.Pit, false);
+        var pitOnly = AIFillCross.UnfilledParts(0, "", 132, pitOffWhy, 0, "", true);
+        var pitOnlyShape = AIFillCross.UnfilledPartsShape(0, "", 132, pitOffWhy, 0, "", true);
+        Program.Check(pitOnly.Count == 1
+            && pitOnly[0].Contains("목표 쪽 메우지 않은 구덩이 132칸")
+            && pitOnly[0].Contains("다리가 아닌 블록으로만 메움")
+            && !pitOnly[0].Contains("물")
+            && pitOnlyShape.Count == 1 && pitOnlyShape[0].Contains("목표 쪽 메우지 않은 구덩이 #칸") && !pitOnlyShape[0].Contains("물"),
+            "FR8. pit-only unfilled report names pit count and block-only reason without mentioning water: " + string.Join("; ", pitOnly));
+
+        var bridgeOnlyCaps = Caps(null, WoodBridge(6));
+        string pitNoBlock = AIFillCross.WhyNot(bridgeOnlyCaps, FillKind.Pit, false);
+        string lavaNoBlock = AIFillCross.WhyNot(bridgeOnlyCaps, FillKind.Lava, false);
+        var mixed = AIFillCross.UnfilledParts(4, "기지 안 물", 7, pitNoBlock, 2, lavaNoBlock, false);
+        Program.Check(mixed.Count == 3
+            && mixed[0] == "메우지 않은 물 4칸(기지 안 물)"
+            && mixed[1] == "메우지 않은 구덩이 7칸(구덩이에 놓이는 블록 없음(다리는 물 전용))"
+            && mixed[2] == "메우지 않은 용암 2칸(용암 — 용암에 놓이는 블록 없음(다리는 물 전용))",
+            "FR8b. mixed water/pit/lava unfilled report separates each kind with its own count and reason: " + string.Join("; ", mixed));
+
+        var batchTree = RoslynRules.Parse("AITunnel.Batch.cs");
+        var readFact = RoslynRules.FindMethod(batchTree, "ReadFact");
+        int blockedSpan = RoslynRules.CallSpan(readFact, "blocked.Contains");
+        int occupiedSpan = RoslynRules.CallSpan(readFact, "occupied.Contains");
+        int fillableSpan = RoslynRules.CallSpan(readFact, "AIFillCross.Fillable");
+        var jobTree = RoslynRules.Parse("AITunnel.Job.cs");
+        var frontClassify = RoslynRules.FindMethod(jobTree, "FrontClassify");
+        var noteFillWhy = RoslynRules.FindMethod(jobTree, "NoteFillWhy");
+        var frontDone = RoslynRules.FindMethod(jobTree, "FrontDone");
+        Program.Check(blockedSpan >= 0 && occupiedSpan >= 0 && fillableSpan > blockedSpan && fillableSpan > occupiedSpan
+            && RoslynRules.HasMemberAccess(frontClassify, "f.Blocked")
+            && RoslynRules.HasCall(frontClassify, "NoteFillWhy")
+            && RoslynRules.HasCall(noteFillWhy, "IsFrontToward")
+            && RoslynRules.HasCall(frontDone, "Reset")
+            && RoslynRules.HasCall(jobTree, "AIFillCross.UnfilledParts"),
+            "FR8c. ReadFact checks blocked.Contains and occupied.Contains before AIFillCross.Fillable (MAF-7), FrontClassify deduplicates via FrontFillTally (MAF-5), and Job formats via UnfilledParts");
+
+        // MAF-5: FrontJob invokes classify multiple times per tile (Side + ScanOne + Finish) and on non-Toward tiles;
+        // FrontFillTally must deduplicate per coordinate and ignore non-Toward tiles so waterN + pitN + lavaN + overGround <= Facts.Water.
+        var fStart = (0, 0);
+        var fTarget = (100, 0);
+        var fLo = (-6, -6);
+        var fHi = (9, 9);
+        var settled = new Dictionary<(int x, int y), long>();
+        for (int x = -2; x <= 7; x++)
+            for (int y = -2; y <= 2; y++)
+                if ((x, y) != (6, 0) && (x, y) != (7, 1) && (x, y) != (7, -1))
+                    settled[(x, y)] = Math.Abs(x) + Math.Abs(y);
+        var tally = new AIFillCross.FrontFillTally();
+        int pitTileCalls = 0;
+        var fj = new AIWindowLeg.FrontJob(fStart, fLo, fHi, fTarget,
+            (int x, int y, out long g) => settled.TryGetValue((x, y), out g),
+            p => p.x != 0 ? (p.x > 0 ? p.x - 1 : p.x + 1, p.y) : (0, p.y > 0 ? p.y - 1 : p.y < 0 ? p.y + 1 : 0),
+            null,
+            (x, y) =>
+            {
+                bool toward = AITrip.Dist((x, y), fTarget) < AITrip.Dist(fStart, fTarget);
+                if ((x, y) == (6, 0) || (x, y) == (7, 1))
+                {
+                    pitTileCalls++;
+                    tally.Note(x, y, FillKind.Pit, false, toward, bridgeOnlyCaps);
+                    return AIWindowLeg.Block.Water;
+                }
+                if ((x, y) == (7, -1))
+                {
+                    tally.Note(x, y, FillKind.None, true, toward, bridgeOnlyCaps);
+                    return AIWindowLeg.Block.Water;
+                }
+                return AIWindowLeg.Block.Other;
+            });
+        while (!fj.Step(int.MaxValue)) { }
+        // Non-Toward tile passed directly (as Side() can do near start): must NOT count or pollute WaterWhy
+        tally.Note(-3, 0, FillKind.Water, false, false, Caps((bx, by) => true, WoodBridge(6)));
+        int countedTotal = tally.WaterN + tally.PitN + tally.LavaN + tally.OverGround.Count;
+        bool beforeResetOk = pitTileCalls >= 5 && fj.Facts.Water == 3
+            && tally.PitN == 2 && tally.WaterN == 0 && tally.LavaN == 0 && tally.OverGround.Count == 1
+            && countedTotal <= fj.Facts.Water
+            && AIFillCross.FrontFillTally.TopWhy(tally.WaterWhy) == ""
+            && AIFillCross.FrontFillTally.TopWhy(tally.PitWhy) == pitNoBlock;
+        tally.Reset();
+        bool afterResetOk = tally.WaterN == 0 && tally.PitN == 0 && tally.LavaN == 0 && tally.OverGround.Count == 0
+            && tally.WaterWhy == null && tally.PitWhy == null && tally.LavaWhy == null;
+        Program.Check(beforeResetOk && afterResetOk,
+            $"FR9 (MAF-5): FrontFillTally deduplicates multi-probed tiles (pitCalls={pitTileCalls}, Facts.Water={fj.Facts.Water}, counted={countedTotal}, resetOk={afterResetOk})");
     }
 }

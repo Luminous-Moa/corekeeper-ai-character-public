@@ -58,19 +58,21 @@ public static class SessionReplay
     static void Save(BasePlanJudgeMap map) => trace.Add("save");
 
     // The test-command frame has no world runner. Crossing that boundary is an error.
+    static bool _allowLook;
+    static BasePlanLook _lookOverride;
     static class Time { public static float realtimeSinceStartup => 0; }
-    static class AIBase { public static bool BasesLoaded(string world) => throw new InvalidOperationException(); }
-    static bool EnsureLoaded(float now) => throw new InvalidOperationException();
+    static class AIBase { public static bool BasesLoaded(string world) => _allowLook ? true : throw new InvalidOperationException(); }
+    static bool EnsureLoaded(float now) => _allowLook ? true : throw new InvalidOperationException();
     static void TestJudge(string member) => throw new InvalidOperationException();
-    static BasePlanLook LookNow() => new BasePlanLook { BaseId = Main, On = On };
-    static void MoveAskTick(World server, BasePlanRecord rec) => throw new InvalidOperationException();
-    static class AIBaseTidyWatch { public static void Watch(World server, BasePlanRecord rec) => throw new InvalidOperationException(); }
-    static void WidenLook(BasePlanRecord rec, BasePlanLook look) => throw new InvalidOperationException();
-    static void SignalLook(World server, BasePlanRecord rec, BasePlanLook look, string only) => throw new InvalidOperationException();
-    static int BestPick(World server) => throw new InvalidOperationException();
-    static FarmSeen FarmSeenNow(World server) => throw new InvalidOperationException();
-    static bool? FirstFarmSoil(World server, BasePlanRecord rec) => throw new InvalidOperationException();
-    static void SayNotices() => throw new InvalidOperationException();
+    static BasePlanLook LookNow() => _lookOverride ?? new BasePlanLook { BaseId = Main, On = On };
+    static void MoveAskTick(World server, BasePlanRecord rec) { if (!_allowLook) throw new InvalidOperationException(); }
+    static class AIBaseTidyWatch { public static void Watch(World server, BasePlanRecord rec) { if (!_allowLook) throw new InvalidOperationException(); } }
+    static void WidenLook(BasePlanRecord rec, BasePlanLook look) { if (!_allowLook) throw new InvalidOperationException(); }
+    static void SignalLook(World server, BasePlanRecord rec, BasePlanLook look, string only) { if (!_allowLook) throw new InvalidOperationException(); }
+    static int BestPick(World server) => _allowLook ? 0 : throw new InvalidOperationException();
+    static FarmSeen FarmSeenNow(World server) => _allowLook ? new FarmSeen() : throw new InvalidOperationException();
+    static bool? FirstFarmSoil(World server, BasePlanRecord rec) => _allowLook ? (bool?)null : throw new InvalidOperationException();
+    static void SayNotices() { if (!_allowLook) throw new InvalidOperationException(); }
 
     static UnityWebRequest Seed()
     {
@@ -151,5 +153,27 @@ public static class SessionReplay
             check(!job.Open && trace.Any(msg => msg.Contains("(-3,8)")) && trace.Contains("save"),
                 "the actual " + (moveBase ? "base move" : "host stop") + " reports the open tile and saves the stopped job");
         }
+
+        // BaseMoved with rec == null clears prefs when effective coordinates differ and saves; same coordinate keeps prefs without saving
+        Seed(); On = true;
+        AIBasePlanPrefs.Apply(_set, new PlanPrefInput { Add = new List<string> { "북쪽 밭 넓게" } }, 0, 0);
+        trace.Clear();
+        BaseMoved(0, 0);
+        check(_set.Prefs.Count == 1 && !trace.Contains("save"),
+            "BaseMoved to same effective coordinate (0,0) with rec == null keeps prefs and does not save");
+        trace.Clear();
+        BaseMoved(20, -10);
+        check(_set.Prefs.Count == 0 && _set.PrefSeq == 1 && trace.Any(msg => msg.Contains("선호 1건을 비웠어")) && trace.Contains("save"),
+            "BaseMoved to new coordinate with rec == null clears prefs, notifies chat, keeps PrefSeq, and saves");
+
+        // Frame Look SyncPrefBase with rec == null clears moved prefs and saves
+        Seed(); On = true; _pendingJudge = null; _allowLook = true; _lookAt = -1f; _signalAt = 100f; _gearAt = 100f;
+        AIBasePlanPrefs.Apply(_set, new PlanPrefInput { Add = new List<string> { "작업실 동쪽" } }, 0, 0);
+        _lookOverride = new BasePlanLook { BaseId = Main, On = true, X = 40, Y = 5 };
+        trace.Clear();
+        Frame(null, _brain.Flow);
+        _allowLook = false; _lookOverride = null;
+        check(_set.Prefs.Count == 0 && _set.PrefSeq == 1 && trace.Any(msg => msg.Contains("선호 1건을 비웠어")) && trace.Contains("save"),
+            "Frame Look SyncPrefBase with rec == null clears moved prefs, notifies chat, and saves");
     }
 }

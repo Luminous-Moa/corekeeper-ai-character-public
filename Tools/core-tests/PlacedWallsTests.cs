@@ -136,7 +136,7 @@ public static class PlacedWallsTests
         bool where = fallbackOk && lines[at - 1].Trim() == "try { AIEdge.NotePlaced(server, _item, _spot.anchor); } catch (Exception e) { AIPlayerSpikeMod.LogError(\"edge: note placed failed\", e); }"
                      && lines[at - 2].Trim() == "{" && lines[at - 3].Contains("AIPlaceSpot.PlacedAt(server, _item, _spot.anchor, _spot.size, _sameBefore, _layersBefore, out string what)")
                      && NoComments(lines[at]).Trim() == "AIPlacedWallBook.Note(server, _item, _spot.anchor);"
-                     && lines[at + 1].Trim() == "return Placed($\"{_item} 놓음: {what}{SpotText()}\");";
+                     && lines[at + 1].Trim() == "return Placed(server, $\"{_item} 놓음: {what}{SpotText()}\");";
         Program.Check(where, "PLACEDWALLS wiring: PlaceSkill calls Note on confirm and Note/NoteFallback on DebtFill watch-cut fallback before Placed return");
         // no other file names the book; the Core ledger only through the book
         string dir = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");

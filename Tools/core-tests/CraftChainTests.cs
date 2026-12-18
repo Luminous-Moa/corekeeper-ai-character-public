@@ -106,7 +106,8 @@ public static class CraftChainTests
         Program.Check(open.Contains("S.seen.Keys") && open.Contains("foreach (var kv in inv) known.Add(kv.Key);") && open.Contains("observation.objects")
             && open.Contains("AICraft.KnownMemoryAndBaseStations(observation.pos)") && items.Contains("OpenStationKinds(world, player, withTiles, inv)"),
             "CHAIN-11a OpenStationKinds: seen · bag · in view · remembered and base board; KnownItems starts from it");
-        Program.Check(Src("AIReportWorld.Facts.cs").Contains("foreach (var st in f.PlanStations ?? f.MemoryStations)") && Src("AIBase.Facts.cs").Contains("foreach (var st in f.PlanStations ?? f.MemoryStations)")
+        Program.Check(Src("AIReportGather.cs").Contains("foreach (var st in planStations)")
+            && Src("AIReportWorld.Facts.cs").Contains("foreach (var st in f.SharedStations)") && Src("AIBase.Facts.cs").Contains("foreach (var st in f.SharedStations)")
             && Src("Core/AIReportWorld.cs").Contains("teamShown.Contains(l.Key)"),
             "CHAIN-11b the base board's stations go to places and to body.stock.stations (the team report takes them out of places; the bridge reads the stock's, ai-bridge game-open (c'))");
 

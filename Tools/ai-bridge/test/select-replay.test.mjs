@@ -9,6 +9,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { replayNowSec, replaySelectInput } from '../select-replay.mjs';
+import { sceneOf } from '../scene-record.mjs';
 import { createSelector, asOfSec } from '../select.mjs';
 import { findGame } from '../memgraph.mjs';
 import * as kg from '../../knowledge/kg.mjs';
@@ -119,6 +120,42 @@ console.log('2. replaySelectInput and CLI on legacy vs modern calls');
     `CLI legacy call records all 7 side_warnings and emits 0 reconstructed facts (${JSON.stringify(rowLegacy?.side_warnings)})`);
   ok(!rowModern.side_warnings && rowModern.facts > 0,
     `CLI modern call records 0 side_warnings and emits facts (${rowModern?.facts} lines)`);
+
+  // sceneOf records canRecall independently of recall; replaySelectInput forwards stored canRecall and preserves legacy default
+  const scRecorded = sceneOf({
+    body: { world: 'w', report_id: 7, goal_rev: 1, report, ...sides },
+    recvAt: 1700000123000,
+    member: 'gemini',
+    name: 'Gemini',
+    ctx: null,
+    joinEnd: false,
+    memTime: true,
+    memoryIndex: true,
+    select: { on: true, error: undefined, switches: { cut: true, facts: true, brief: true }, recall: true, canRecall: false, hostName: '', log: null },
+    blocks: { index: 'idx', pf: '', front: '', lastjoin: '', failCarried: '', searchNote: '', lasting: '', resultChain: '' },
+    out: { brief: 'b', turn: 't', sys_hash: 'h' },
+  }, { commit: null });
+  const scLegacy = sceneOf({
+    body: { world: 'w', report_id: 8, goal_rev: 1, report, ...sides },
+    recvAt: 1700000123000,
+    member: 'gemini',
+    name: 'Gemini',
+    ctx: null,
+    joinEnd: false,
+    memTime: true,
+    memoryIndex: true,
+    select: { on: true, error: undefined, switches: { cut: true, facts: true, brief: true }, recall: true, hostName: '', log: null },
+    blocks: { index: 'idx', pf: '', front: '', lastjoin: '', failCarried: '', searchNote: '', lasting: '', resultChain: '' },
+    out: { brief: 'b', turn: 't', sys_hash: 'h' },
+  }, { commit: null });
+  const replayFromScene = replaySelectInput(scRecorded, { view, name: 'Gemini', nowFallback: 1700000001 });
+  const replayWithoutCanRecall = replaySelectInput({ id: 'old', report, ...sides }, { view, name: 'Gemini', nowFallback: 1700000001 });
+  ok(scRecorded.select_in.recall === true && scRecorded.select_in.canRecall === false
+    && scLegacy.select_in.canRecall === true
+    && replayFromScene.canRecall === false
+    && !('canRecall' in replayWithoutCanRecall),
+    'sceneOf records canRecall distinct from recall and replaySelectInput forwards it while preserving legacy default');
+
   try { fs.rmSync(T, { recursive: true, force: true }); } catch { /* ignore */ }
 }
 

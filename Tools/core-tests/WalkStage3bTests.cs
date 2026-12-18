@@ -222,10 +222,11 @@ public static class WalkStage3bTests
         // Door guard checks only _errandWalk.
         bool holdsDoorOk = errandTick.Contains("bool holdsDoor = _errandWalk?.HoldsDoor == true;");
 
-        // Both fast-walk entries (open visible chest + post-plan out of reach) use allowBlockedTarget: true, withNavTail: false.
-        string fastCall = "_errandWalk = TunnelSkill.FastWalk(AIBody.TileOf(view.pos), $\"상자 {where}\", AIBase.ChestReach - 0.4f, allowBlockedTarget: true, withNavTail: false);";
-        int fastCallCount = 0;
-        for (int idx = 0; (idx = errandTick.IndexOf(fastCall, idx, StringComparison.Ordinal)) >= 0; idx += fastCall.Length) fastCallCount++;
+        // Both fast-walk entries check Start() and use the open-stand distance/tolerance constants (caller-level allowBlockedTarget=false, withNavTail=false is verified by Roslyn in W3B-4).
+        bool fastStartChecked = errandTick.Contains("if (!_errandWalk.Start(world, player, now))")
+            && inv.Contains("internal const float FastChestStandMaxDist = AIBase.ChestReach - 0.35f;")
+            && inv.Contains("internal const float FastChestStandTol = 0.30f;");
+        string outOfReach = RoslynRules.FindMethod(invTree, "ErrandOutOfReach", "InventorySkill").ToFullString().Replace("\r\n", "\n");
 
         // B1 (C15 aligned): FastWalk failure routes through ErrandWalkFailed (logging ERRAND-WALK-FAILED + calling ErrandEnd with NoteWalk & fast.End, never ErrandChildFailed).
         int fastBlockIdx = errandTick.IndexOf("if (_errandPhase == \"go\" && _errandWalk != null && _errandWalk.IsFastWalk)", StringComparison.Ordinal);
@@ -236,12 +237,13 @@ public static class WalkStage3bTests
             && errandWalkFailed.Contains("return ErrandEnd(world, SkillStatus.Failed, NoteWalk(walk), ErrandFailKind.WalkBlocked, end, unseen);")
             && !fastBlock.Contains("ErrandChildFailed(");
 
-        // B2: same-tick open/input flow, out-of-reach arrival failure via ErrandWalkFailed(unseen: false), door-guarded view loss, Cleanup Errand(_move.mode) CloseChest guard.
-        bool b2Ok = fastBlock.Contains("if (view == null && !_errandWalk.HoldsDoor)")
+        // B2: same-tick open/input flow, out-of-reach arrival failure via ErrandOutOfReach -> ErrandWalkFailed(unseen: false), door-guarded view loss, Cleanup Errand(_move.mode) CloseChest guard.
+        bool b2Ok = fastStartChecked
+            && fastBlock.Contains("if (view == null && !_errandWalk.HoldsDoor)")
             && fastBlock.Contains("var fastInput = _errandWalk.TickFast(world, player, now, arriveNow: reached);")
             && fastBlock.Contains("if (d > AIBase.ChestReach)")
-            && fastBlock.Contains("손 닿는 거리({AIBase.ChestReach:0.#}칸) 안에 들지 못함(지금 {d:0.0}칸)")
-            && fastBlock.Contains("return ErrandWalkFailed(world, player, where, WalkFailWords.Of(\"\", reachWhy, null, null, \"\", NavFail.None, null, \"\", reachShape), SkillEnd.None, WalkStop.None, null, unseen: false);")
+            && fastBlock.Contains("return ErrandOutOfReach(world, player, where, whereShape, d);")
+            && outOfReach.Contains("return ErrandWalkFailed(world, player, where, WalkFailWords.Of(\"\", reachWhy, null, null, \"\", NavFail.None, null, \"\", reachShape), SkillEnd.None, WalkStop.None, null, unseen: false);")
             && cleanup.Contains("if (_move != null && AIInventory.Errand(_move.mode)) AIInventory.CloseChest();");
 
         // ErrandWalkFailed & ErrandChildFailed stay wired without legacy AIErrandLook.
@@ -259,12 +261,12 @@ public static class WalkStage3bTests
             && navProg.Contains("withNavTail: false")
             && navProg.Contains("arriveNow: inReach");
 
-        Program.Check(legacyHits.Count == 0 && walkSeparated && holdsDoorOk && fastCallCount == 2
+        Program.Check(legacyHits.Count == 0 && walkSeparated && holdsDoorOk
             && b1Ok && b2Ok && boundary5aOk && navRealStepOk,
-            $"W3B-3. Errand single _errandWalk (legacy={legacyHits.Count} walkSep={walkSeparated} holdsDoor={holdsDoorOk} fastCalls={fastCallCount} B1={b1Ok} B2={b2Ok} 5a={boundary5aOk} realNavStep={navRealStepOk})");
+            $"W3B-3. Errand single _errandWalk (legacy={legacyHits.Count} walkSep={walkSeparated} holdsDoor={holdsDoorOk} B1={b1Ok} B2={b2Ok} 5a={boundary5aOk} realNavStep={navRealStepOk})");
     }
 
-    // Verifies FastWalk allowBlockedTarget default=false rejects blocked tiles while InventorySkill.ErrandTick passes allowBlockedTarget: true.
+    // Verifies FastWalk allowBlockedTarget default=false rejects blocked tiles and all production callers (including InventorySkill.ErrandTick) keep allowBlockedTarget=false.
     static void W3b4_FastWalkBlockedTargetContract()
     {
         string fw = File.ReadAllText(Path.Combine(ScriptsRoot, "AIFastWalk.cs")).Replace("\r\n", "\n");
@@ -276,9 +278,9 @@ public static class WalkStage3bTests
         bool startSetsEndNone = tun.Contains("if (!_segWalk.Start(server, player, _target, _what, _fastTol, _allowBlockedTarget, now, out string startFact, out string failReason))")
             && tun.Contains("Status = SkillStatus.Failed;\n                Reason = failReason;\n                End = SkillEnd.None;\n                return false;");
 
-        // Confirm production TunnelSkill.FastWalk callers: only InventorySkill.ErrandTick passes allowBlockedTarget: true (withNavTail: false),
-        // while all general callers keep default allowBlockedTarget: false.
-        int generalCalls = 0, errandBlockedTrueCalls = 0, unexpectedBlockedTrue = 0;
+        // Confirm production TunnelSkill.FastWalk callers: InventorySkill.ErrandTick passes allowBlockedTarget: false (withNavTail: false)
+        // at both open-stand walk sites, and zero production callers pass allowBlockedTarget: true.
+        int generalCalls = 0, errandOpenNoTailCalls = 0, unexpectedBlockedTrue = 0;
         foreach (var file in Directory.GetFiles(ScriptsRoot, "*.cs"))
         {
             string name = Path.GetFileName(file);
@@ -286,21 +288,28 @@ public static class WalkStage3bTests
             foreach (var inv in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
             {
                 if (!RoslynRules.MatchesCall(inv, "TunnelSkill.FastWalk")) continue;
-                bool isBlockedTrue = false, isNoTail = false;
+                bool isBlockedTrue = false, isBlockedFalse = false, isNoTail = false;
                 foreach (var arg in inv.ArgumentList.Arguments)
                 {
-                    if (arg.NameColon?.Name.Identifier.ValueText == "allowBlockedTarget" && RoslynRules.Compact(arg.Expression) == "true")
-                        isBlockedTrue = true;
+                    if (arg.NameColon?.Name.Identifier.ValueText == "allowBlockedTarget")
+                    {
+                        string val = RoslynRules.Compact(arg.Expression);
+                        if (val == "true") isBlockedTrue = true;
+                        else if (val == "false") isBlockedFalse = true;
+                    }
                     if (arg.NameColon?.Name.Identifier.ValueText == "withNavTail" && RoslynRules.Compact(arg.Expression) == "false")
                         isNoTail = true;
                 }
                 if (isBlockedTrue)
                 {
-                    var method = inv.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault()?.Identifier.ValueText ?? "";
-                    if (name == "AIInventory.cs" && method == "ErrandTick" && isNoTail) errandBlockedTrueCalls++;
-                    else unexpectedBlockedTrue++;
+                    unexpectedBlockedTrue++;
                 }
-                else generalCalls++;
+                else
+                {
+                    var method = inv.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault()?.Identifier.ValueText ?? "";
+                    if (name == "AIInventory.cs" && method == "ErrandTick" && isBlockedFalse && isNoTail) errandOpenNoTailCalls++;
+                    else generalCalls++;
+                }
             }
         }
 
@@ -313,9 +322,9 @@ public static class WalkStage3bTests
             && navProg.Contains("new AIFastWalkRunner()");
 
         Program.Check(runnerContract && factoryDefaultFalse && startSetsEndNone
-            && generalCalls >= 11 && errandBlockedTrueCalls == 2 && unexpectedBlockedTrue == 0
+            && generalCalls >= 11 && errandOpenNoTailCalls == 2 && unexpectedBlockedTrue == 0
             && travelRunsBoth && navRunsBoth,
-            $"W3B-4. AIFastWalkRunner allowBlockedTarget contract (runner={runnerContract} defaultFalse={factoryDefaultFalse} endNone={startSetsEndNone} general={generalCalls} errandTrue={errandBlockedTrueCalls} unexpectedTrue={unexpectedBlockedTrue} travelD4={travelRunsBoth} navReal={navRunsBoth})");
+            $"W3B-4. AIFastWalkRunner allowBlockedTarget contract (runner={runnerContract} defaultFalse={factoryDefaultFalse} endNone={startSetsEndNone} general={generalCalls} errandOpenNoTail={errandOpenNoTailCalls} unexpectedTrue={unexpectedBlockedTrue} travelD4={travelRunsBoth} navReal={navRunsBoth})");
     }
 
     // Verifies WalkOnly wiring from AIActions into WayJob/PlanWay and FastWalk zero-plan isolation.

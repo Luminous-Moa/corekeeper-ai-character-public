@@ -15,7 +15,7 @@ public static class FarmGroundFixTests
         Report(); View(); Wired(); NeedSaved(); SeedGroundWords(); FillBan(); RunReads(); StartClosed(); StopRead(); NoTake();
         HostFarm(); TestPitCommand(); MapX(); PitBlocks(); LavaFiller(); HostStopHold(); DoneWords();
         WayInFarm(); PrevBedsShown(); GoalKeeps(); FilledUnderPit(); MemberFailBan(); DefenceEndKeeps();
-        TakeKept(); FirstFailSeconds(); FilledPlotTills();
+        TakeKept(); FirstFailSeconds(); FilledPlotTills(); ShovelAutoSize();
     }
 
     const long U = 1800000000;
@@ -37,8 +37,8 @@ public static class FarmGroundFixTests
                       && AIFarmGroundFix.Next(new[] { c }, (x, y) => Ground("Dirt"), "", dirt, null, U) == null,
             "GF1 블록 없으면 안 팜: no block of the target (another ground's block, a count of 0, none) — not doable, Next gives none; one Stone block — doable");
         Program.Check(AIFarmGroundFix.MemberWhy(false, true, true, null) != "" && AIFarmGroundFix.MemberWhy(true, false, true, null) != "" && AIFarmGroundFix.MemberWhy(true, true, false, null) != ""
-                      && AIFarmGroundFix.MemberWhy(true, true, true, null) == "" && !AIFarmGroundFix.Doable(c, "1칸 삽 없음", stone, null, U),
-            "GF1b 새 칸 조건: ground.off, out of the main base, no 1×1 shovel — no new tile; all met — none in the way");
+                      && AIFarmGroundFix.MemberWhy(true, true, true, null) == "" && !AIFarmGroundFix.Doable(c, "삽 없음", stone, null, U),
+            "GF1b 새 칸 조건: ground.off, out of the main base, no shovel — no new tile; all met — none in the way");
     }
 
     // take order: the base chests first, then my bag; in each a Ground…Block before a Wall…Block; other grounds left out
@@ -471,7 +471,7 @@ public static class FarmGroundFixTests
         string cleanBody = clean > 0 ? run.Substring(clean, run.IndexOf("public override string Progress(", clean, StringComparison.Ordinal) - clean) : "";
         Program.Check(run.Contains("var crops = CropsNow(server); r.Crop = crops == null || crops.ContainsKey((t.x, t.y));") && run.Contains("_crops = AIBasePlan.AllCrops(server);")
                       && farm.Contains("internal static Dictionary<(int x, int y), (ObjectID id, ObjectID harvest)> AllCrops(World server)")
-                      && mark > 0 && run.IndexOf("if (ft.FixDo && ft.InView && AIFarmGroundFix.TileWhy(Read(server, player, tr, t), farm.Fixes[i].To) != \"\") ft.FixDo = false;", mark, StringComparison.Ordinal) > mark
+                      && mark > 0 && run.IndexOf("tileWhy = AIFarmGroundFix.TileWhy(Read(server, player, tr, t), farm.Fixes[i].To);", mark, StringComparison.Ordinal) > mark && run.IndexOf("if (tileWhy != \"\") ft.FixDo = false;", mark, StringComparison.Ordinal) > mark
                       && !offerBody.Contains("TileWhy") && offerBody.Contains("if (bagByTileset.TryGetValue(ts, out int bagCount) && bagCount > 0)")
                       && offerBody.IndexOf("if (bagByTileset.TryGetValue(ts, out int bagCount) && bagCount > 0)", StringComparison.Ordinal) < offerBody.IndexOf("AIFarmFetch.GroundFixBlockCandidate(", StringComparison.Ordinal)
                       && offerBody.Contains("if (bagFull)\n            {\n                book.Ban(f.X, f.Y, unix);")
@@ -624,7 +624,7 @@ public static class FarmGroundFixTests
                       && helper.Contains("z.Kind == \"farm\"") && helper.Contains("ContainsUsable(t.x, t.y)")
                       && run.Contains("if (way != null && !ReferenceEquals(way, _wayChecked))") && run.Contains("else if (Book.SayOnce($\"way|{_t.x}|{_t.y}\")) AIFarmGroundFixRun.Note(")
                       && run.Contains("lava ? AIFarmGroundFix.LavaNoBlockText(open.X, open.Y) : AIFarmGroundFix.NoBlockText()") && AIFarmGroundFix.LavaNoBlockText(1, 2).Contains("용암을 받는 블록이 가방에 없음")
-                      && run.Contains("if (ft.FixDo && Book(rec).StoppedBy(Me, t.x, t.y, AIBasePlan.Unix)) ft.FixDo = false;")
+                      && run.Contains("bool hostStopped = ft.FixDo && book.StoppedBy(Me, t.x, t.y, unix);") && run.Contains("if (hostStopped) ft.FixDo = false;")
                       && run.Contains("m.Off = open != null && (book.StoppedBy(Me, open.X, open.Y, unix) || book.MemberOut(Me, open.X, open.Y, unix));"),
             "GF47 길·멈춤: the way may pass the main base or a farm zone of the record (FarmRecAt's rule); read again when planned again; a pit's out-of-base walk said once; the lava pit's no-block words; a tile the host stopped me at is not doable for 180 s; Off by the same rows as Turn");
     }
@@ -780,5 +780,71 @@ public static class FarmGroundFixTests
                       && filled > 0 && forget > filled && done > forget
                       && forgetFn.Contains("if (!Book().Forget(t)) return false;") && forgetFn.Contains("Save();"),
             "GF55 메운 밭 칸 일구기(실기 4회차): a filled fix tile still in the ledger is neither tilled nor room (the goal ended); the fill's done forgets the plot when the tile has no dug-up ground — then it is the hoe's room with its seed and the goal does not end");
+    }
+
+    static void ShovelAutoSize()
+    {
+        bool dmgTable = AIFarmGroundFix.ShovelDamageByName("WoodShovel") == 20
+            && AIFarmGroundFix.ShovelDamageByName("CopperShovel") == 30
+            && AIFarmGroundFix.ShovelDamageByName("TinShovel") == 41
+            && AIFarmGroundFix.ShovelDamageByName("IronShovel") == 66
+            && AIFarmGroundFix.ShovelDamageByName("ScarletShovel") == 94
+            && AIFarmGroundFix.ShovelDamageByName("OctarineShovel") == 165
+            && AIFarmGroundFix.ShovelDamageByName("GalaxiteShovel") == 201
+            && AIFarmGroundFix.ShovelDamageByName("MysteryShovel") == 0;
+        bool expHigher = AIFarmGroundFix.Expected("Dirt", 41) == 2
+            && AIFarmGroundFix.Expected("Dirt", 66) == 1
+            && AIFarmGroundFix.Expected("Stone", 41) == 5
+            && AIFarmGroundFix.Expected("Stone", 66) == 3
+            && AIFarmGroundFix.Expected("Stone", 94) == 2
+            && AIFarmGroundFix.Expected("Stone", 165) == 2
+            && AIFarmGroundFix.Expected("Stone", 201) == 1
+            && AIFarmGroundFix.Expected("Stone", 45) == AIFarmGroundFix.PressesUnknown;
+
+        // 2x2 (TinShovel) and 3x3 (IronShovel) resize down to 1x1 via AIToolSize.Turner
+        var t2 = new AIToolSize.Turner(1, 2);
+        var s2a = t2.Next(new AIToolSize.Turner.Obs { now = 1f, read = true, var = AIToolSize.Unset, resizable = true, tickRead = true, serverTick = 10, nextId = 1, lastPressAt = -1f });
+        var s2b = t2.Next(new AIToolSize.Turner.Obs { now = 1.1f, read = true, var = AIToolSize.Unset, resizable = true, tickRead = true, serverTick = 10, nextId = 2, sent = true, sentTick = 10, lastPressAt = -1f });
+        var s2c = t2.Next(new AIToolSize.Turner.Obs { now = 1.2f, read = true, var = 0, resizable = true, tickRead = true, serverTick = 11, nextId = 2, sent = true, sentTick = 10, lastPressAt = -1f });
+        bool turn2 = s2a.Kind == AIToolSize.Turner.Kind.Ask && s2b.Kind == AIToolSize.Turner.Kind.Wait && s2c.Kind == AIToolSize.Turner.Kind.Reached;
+
+        var t3 = new AIToolSize.Turner(1, 3);
+        var s3a = t3.Next(new AIToolSize.Turner.Obs { now = 1f, read = true, var = 1, resizable = true, tickRead = true, serverTick = 20, nextId = 3, lastPressAt = -1f });
+        t3.Next(new AIToolSize.Turner.Obs { now = 1.1f, read = true, var = 1, resizable = true, tickRead = true, serverTick = 20, nextId = 4, sent = true, sentTick = 20, lastPressAt = -1f });
+        var s3b = t3.Next(new AIToolSize.Turner.Obs { now = 1.2f, read = true, var = 2, resizable = true, tickRead = true, serverTick = 21, nextId = 4, sent = true, sentTick = 20, lastPressAt = -1f });
+        var s3c = t3.Next(new AIToolSize.Turner.Obs { now = 1.3f, read = true, var = 2, resizable = true, tickRead = true, serverTick = 21, nextId = 4, lastPressAt = -1f });
+        t3.Next(new AIToolSize.Turner.Obs { now = 1.4f, read = true, var = 2, resizable = true, tickRead = true, serverTick = 21, nextId = 5, sent = true, sentTick = 21, lastPressAt = -1f });
+        var s3d = t3.Next(new AIToolSize.Turner.Obs { now = 1.5f, read = true, var = 0, resizable = true, tickRead = true, serverTick = 22, nextId = 5, sent = true, sentTick = 21, lastPressAt = -1f });
+        bool turn3 = s3a.Kind == AIToolSize.Turner.Kind.Ask && s3b.Kind == AIToolSize.Turner.Kind.Wait && s3c.Kind == AIToolSize.Turner.Kind.Ask && s3d.Kind == AIToolSize.Turner.Kind.Reached;
+
+        // FarmPlanView exposes GroundFixLeft and GroundFixBlockedWhy when Fix > 0 and FixDo == 0
+        var f = new BasePlanFarm { Total = 2 }; f.Crops.Add(new BasePlanCrop { Seed = "CarrockSeed", Tiles = 2 });
+        var vi = new FarmPlanViewInput { Farm = f };
+        vi.Tiles.Add(new FarmPlanTile { X = 0, Y = 0, Seed = "CarrockSeed", InView = true, Fix = true, FixDo = false, FixWhy = "삽 없음" });
+        vi.Tiles.Add(new FarmPlanTile { X = 1, Y = 0, Seed = "CarrockSeed", InView = true, Fix = true, FixDo = false, FixWhy = "삽 없음" });
+        var pv = FarmPlanView.Make(vi);
+        bool viewWhy = pv.GroundFixLeft == 2 && pv.GroundTodo == 0 && pv.GroundFixBlockedWhy == "삽 없음";
+
+        string S(string n) => Repo.Read(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", n)).Replace("\r\n", "\n");
+        string farm = S("AIFarm.cs"), body = S("AIBody.cs"), run = RunSrc();
+        string digCase = Between(run, "case Ph.Dig:", "case Ph.Fill:");
+        string fillCase = Between(run, "case Ph.Fill:", "default:");
+        int preWhyAt = digCase.IndexOf("string preWhy = AIFarmGroundFix.TileWhy(read, _to);", StringComparison.Ordinal);
+        int newPitAt = digCase.IndexOf("rec.Grounds.Add(AIFarmGroundFix.NewPit(_t.x, _t.y, _was, Me, unix, _to));", StringComparison.Ordinal);
+        bool wired = farm.Contains("else if (info.objectType == ObjectType.Shovel) { slot = EquipmentSlotType.ShovelSlot; name = \"shovel\"; }")
+            && body.Contains("st == PlayerEquipment.EquipmentSlotType.ShovelSlot")
+            && !run.Contains("info.prefabTileSize.x > 1 || info.prefabTileSize.y > 1")
+            && run.Contains("_shovelSlot = AICraft.HotbarSlotFor(server, player, shovelId, out string swap, shovelSlot);")
+            && run.Contains("case Ph.Size:")
+            && run.Contains("if (!sr.Read)")
+            && run.Contains("if (sr.K != 1)")
+            && run.Contains("AIFarmTurn.Drop(")
+            && digCase.Contains("if (!_written || !AIFarmGroundFix.Mine(row, Me))")
+            && preWhyAt > 0 && newPitAt > preWhyAt
+            && fillCase.Contains("if (!_written || !AIFarmGroundFix.Mine(row, Me))")
+            && run.Contains("else if (book.Out(t.x, t.y, unix)) ft.FixWhy =")
+            && run.Contains("else if (hostStopped) ft.FixWhy =");
+        Program.Check(dmgTable && expHigher && turn2 && turn3 && viewWhy && wired,
+            $"GF56 모든 삽 1×1 자동 조절: dmgTable={dmgTable}, expected={expHigher}, turn2={turn2}, turn3={turn3}, viewWhy={viewWhy}, wired={wired}");
     }
 }

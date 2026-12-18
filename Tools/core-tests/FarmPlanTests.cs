@@ -151,7 +151,7 @@ public static class FarmPlanTests
     {
         string Src(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
         string planner = Src("AIPlanner.cs"), ask = Src("AIPlanner.FarmPlanAsk.cs"), farm = Src("AIBasePlan.Farm.cs"), judge = Src("AIBasePlan.Judge.cs");
-        bool ok = planner.Contains("        ApplyBase(server, player, an?.Base, baseOrder);\n        ApplyFarmPlanAsk(server, player, an, act == StaleAction.TalkOnly);")
+        bool ok = planner.Contains("        bool movedByThisAnswer = ApplyBase(server, player, an?.Base, baseOrder);\n        ApplyPlanPref(server, an?.PlanPref, prefOrder, prefDirectCands, movedByThisAnswer);\n        ApplyFarmPlanAsk(server, player, an, act == StaleAction.TalkOnly);")
                   && ask.Contains("if (talkOnly)") && ask.Contains("NoteRejected(") && ask.Contains("foreach (var x in AIFarm.SeedsInBag(server, player))") && ask.Contains("AIBasePlan.FarmMemberAsk(server, AIAgent.Cur, mine)") && ask.Contains("AddEventRecord(EventRecord.PolicyFarmPlanAsk(done,")
                   && farm.Contains("BasePlanFarmWords.SeedPlaces(rec.Farm, mine != null && mine.Count > 0 ? mine : kinds)") && Src("Core/AIBasePlanFarmWords.cs").Contains("이미 이 씨앗들을 보고 정했음: {SeedsText(r.Seeds)}")
                   && farm.Contains("using (AIAgent.Enter(a)) AIPlanner.AddEventRecord(EventRecord.BaseWorldFarmAskDone(done), force: true);") && judge.Contains("var rec = _brain.Done(") && judge.Contains("TellFarmAskDone();");
@@ -216,7 +216,7 @@ public static class FarmPlanTests
                     && farm.Contains("if (AIFarmPlotBook.PlanEnds(s, FieldSeen(s)))\n        {\n            string unfit = AIFarmPlotBook.PlanWait(s);")
                     && farm.Contains("if (s.plan != null) return !AIFarmPlotBook.PlanEnds(s, FieldSeen(s)) ? null :") && !farm.Contains("AIFarmPlotBook.HostField(") && farm.Contains("(AIFarmPlotBook.PlanWait(s) is string unfit ? \" — \" + unfit : \"\")")
                     && !farm.Contains("AIFarmPlotBook.SeedsUnfit(") && !farm.Contains("s.plan.Ends(");
-        bool wait = book.Contains("if (widen != \"\") return widen; }\n        return SeedsUnfit(s);") && book.Contains("string wait = PlanWait(s) ?? \"\";");
+        bool wait = book.Contains("if (widen != \"\") return widen; }\n        if (s.plan.GroundFixLeft > 0 && s.plan.GroundTodo == 0 && !string.IsNullOrEmpty(s.plan.GroundFixBlockedWhy))\n            return $\"바닥 고르기 남은 {s.plan.GroundFixLeft}칸을 지금 할 수 없음({s.plan.GroundFixBlockedWhy})\";\n        return SeedsUnfit(s);") && book.Contains("string wait = PlanWait(s) ?? \"\";");
         // the let-go is where the plan is set (after the overlap keep and the limit owner's ask-again return) and before a hold is applied
         int effectAt = planner.IndexOf("var replanEffect = ReplanLetGo.Effect(a.decision, act == StaleAction.TalkOnly, refusedAll, holdMeaning == HoldMeaning.Stop);", StringComparison.Ordinal);
         int holdAt = planner.IndexOf("            LetGoReplanOfOldGoal(replanEffect);\n            ApplyHold(", StringComparison.Ordinal);

@@ -45,7 +45,7 @@ public static partial class BagTidyTests
 
         // D1-4 the wiring: main base → rows for every report, put with tidy_ask or standalone tidy_put
         string rep = Src("AIPlanner.BagTidy.cs"), rows = Src("AIShare.BagTidy.cs"), rg = Src("Core/AIReportGear.cs");
-        Check(rep.Contains("if (inMain) AIShare.TidyAskRows(server, player, S.Plan.Active ? S.Plan.Source : \"\", out bag, out soon, put);")
+        Check(rep.Contains("if (inMain) AIShare.TidyAskRows(server, player, S.Plan.Active ? S.Plan.Source : \"\", out bag, out soon, put, materialPlans);")
               && rep.Contains("bool putDue = psig != null && led.PutShows(psig, trigger == \"host_said\", now);") && rep.Contains("if (!putDue)\n            {\n                if (keptRows == null || keptRows.Count == 0 || !led.KeptAlone(ksig, trigger == \"host_said\")) return null;")
               && rep.Contains("return new BagTidyDraft { Fallback = BagTidyFallbackKind.PutAndKept, PutRows = BagTidyDraft.CopyRows(put), KeptRows = TakeKept() };")
               && rep.Contains("PutRows = BagTidyDraft.CopyRows(put),")
@@ -75,8 +75,8 @@ public static partial class BagTidyTests
         string rep3 = Src("AIPlanner.BagTidy.cs");
         Check(!rep3.Contains("HowFor(")
               && rep3.Contains("if (led.PutReport == report) { if (!taken) led.PutDropped(); else led.PutReport = -1; }") && rep3.Contains("if (led.PutReport == _reqReport) led.PutDropped();")
-              && rep3.Split(new[] { "AIShare.PutRowsTo(server, player, put);" }, StringSplitOptions.None).Length == 3
-              && Src("AIShare.BagTidy.cs").Contains("if (ask || defer) try { var spot = DepositChestIn("),
+              && rep3.Split(new[] { "AIShare.PutRowsTo(server, player, put, materialPlans);" }, StringSplitOptions.None).Length == 3
+              && Src("AIShare.BagTidy.cs").Contains("if (ask || defer) try { var spot = DepositChestInInternal("),
             "LIVE1 재검수3 wiring: no HowFor in tidy_ask; a put row not taken is told again (answer end, stale twice); its chests read only when sent (both paths)");
     }
 }

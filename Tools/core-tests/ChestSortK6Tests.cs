@@ -14,7 +14,6 @@ public static class ChestSortK6Tests
     static string Esc(string s) => ChestSortK6Scene.Esc(s);
     static List<ShareBase> Bases => ChestSortK6Scene.Bases;
     static readonly List<ShareBase> MainOnly = new List<ShareBase> { new ShareBase("base", true, 0, 0) };
-    static string Golden => Path.Combine(Repo.Root, "Tools", "core-tests", "fixtures", "sort-k6-off-report.txt");
 
     public static void Run()
     {
@@ -101,12 +100,22 @@ public static class ChestSortK6Tests
         string head = "본 기지 상자: 빈 상자 8";
         string chestLine = tmBase.Find(l => l.StartsWith("공용 상자 ", StringComparison.Ordinal)) ?? "";
         Check(tmBase[0] == head && !tmBase.Exists(l => l.StartsWith("용도별", StringComparison.Ordinal)), $"one head line heads team.base (no roles line): '{tmBase[0]}'");
-        Check(chestLine.Contains("[광물] chest:InventoryChest@2,-2 빈 칸 14/18") && chestLine.Contains("[블록] chest:InventoryChest@-4,1 ") && chestLine.Contains(" · chest:InventoryChest@-1,-3 빈 칸 18/18"),
-            "the main base's chest part: '[광물] chest:…' on a role chest, a spare as before");
+        Check(chestLine.StartsWith("공용 상자 18개(3초 전 읽음) · 남은 칸 ", StringComparison.Ordinal) && chestLine.Contains(": 본 기지 상자 합(상자 18개)") && !chestLine.Contains("chest:InventoryChest@"),
+            $"the main base's chest line is a 1-line summary with free slots and base sum (no per-chest listing): '{chestLine}'");
         Check(tbBase[0] == "본 기지 상자: 빈 상자 8 · 호스트 요청 변경 있음", $"a host request event → the host signal: '{tbBase[0]}'");
         string outLine = tsBase.Find(l => l.StartsWith("[전초기지 tile:200,0] 공용 상자", StringComparison.Ordinal)) ?? "", mainLine = tsBase.Find(l => l.StartsWith("[본 기지] 공용 상자", StringComparison.Ordinal)) ?? "";
-        Check(outLine != "" && !outLine.Contains("] chest:") && mainLine.Contains("] chest:InventoryChest@-4,1") && tsBase[0].StartsWith("본 기지 상자: ", StringComparison.Ordinal),
-            "with an outpost kept: its row has no tags (no roles there); the main base's has; the head says '본 기지 상자:'");
+        Check(outLine.Contains("· 남은 칸 ") && outLine.Contains(": 전초기지 tile:200,0 상자 합(상자 3개)") && !outLine.Contains("] chest:")
+              && mainLine.Contains("· 남은 칸 ") && mainLine.Contains(": 본 기지 상자 합(상자 3개)") && tsBase[0].StartsWith("본 기지 상자: ", StringComparison.Ordinal),
+            "with an outpost kept: both main and outpost chest lines use 1-line summaries; the head says '본 기지 상자:'");
+        // NoWay chest rows still receive main-base role tags while outpost NoWay rows do not
+        var nwRows = new List<TeamBaseRow>
+        {
+            new TeamBaseRow { Kind = "chest", Chest = true, Table = true, NoWay = true, Base = "본 기지", BaseId = "base", WayChest = new StockChest { Key = K(2, -2), X = 2, Y = -2, Way = new ChestWay(true, T / 1000 - 60, false, 0, 0, "벽") }, NowUnix = T / 1000, Items = { new TeamBaseItem { Key = K(2, -2), X = 2, Y = -2, Mine = true } } },
+            new TeamBaseRow { Kind = "chest", Chest = true, Table = true, NoWay = true, Outpost = true, Base = "전초기지 tile:200,0", BaseId = "tile:200,0", WayChest = new StockChest { Key = K(200, 1), X = 200, Y = 1, Way = new ChestWay(true, T / 1000 - 60, false, 0, 0, "벽") }, NowUnix = T / 1000, Items = { new TeamBaseItem { Key = K(200, 1), X = 200, Y = 1, Mine = true } } },
+        };
+        AIChestReport.Apply(nwRows, WithView(new ShareBoard(), false, 18).Sort);
+        Check(nwRows[0].Items[0].Tag == "[광물]" && nwRows[1].Items[0].Tag == "",
+            $"Apply tags main-base NoWay chest rows ([광물]) and leaves outpost NoWay rows untagged");
         // the view null (on, but the main base not Full / its table not Live / its roles not made): team.base off's bytes
         string viewNull = ChestSortK6Scene.SceneText(true, bb => { bb.Sort = null; return bb; });
         Check(viewNull == ChestSortK6Scene.SceneText(true) && AIChestReport.View(ChestSortTests.Base18(), new ChestRoleTable(), false) == null && AIChestReport.View(ChestSortTests.Base18(), null, false) == null && AIChestReport.View(null, Roles18(ChestSortTests.Base18()), false) == null,
@@ -119,32 +128,28 @@ public static class ChestSortK6Tests
                 if (v == null || string.Join(",", on.Dropped) != string.Join(",", off.Dropped)) continue;
                 compared++;
                 var onBase = AIShareBoard.RenderBaseLines(on); var offBase = AIShareBoard.RenderBaseLines(off);
-                var strip = onBase.GetRange(1, onBase.Count - 1).ConvertAll(l => { foreach (var kv in v.Tags) l = l.Replace(kv.Value + " " + kv.Key + " ", kv.Key + " "); return l; });
-                if (string.Join("\n", strip) != string.Join("\n", offBase) || onBase[0] != AIChestReport.Head(v)) { same = false; bad.Add($"{n}+{o}"); }
+                var body = onBase.GetRange(1, onBase.Count - 1);
+                if (string.Join("\n", body) != string.Join("\n", offBase) || onBase[0] != AIChestReport.Head(v)) { same = false; bad.Add($"{n}+{o}"); }
             }
-        Check(same && compared >= 28, $"on − the head line − the tags = off, line for line ({compared} of 36 scenes with the same drops){(same ? "" : ": " + string.Join(",", bad))}");
+        Check(same && compared == 34, $"on − the head line = off, line for line across all 34 roled scenes ({compared}/34){(same ? "" : ": " + string.Join(",", bad))}");
     }
 
-    // ---- 검수 L2: the head line's chars stay taken off the base budget. A table base's chest line is its sum part (본 기지 상자 합) whatever
-    // the size, so neither on nor off cuts a table base's contents: over the 72 scenes no scene is cut on and not off
+    // ---- BaseBudget removed: no scene is dropped on or off; on adds only the head line length to BaseChars
     static void Budget()
     {
-        var diff = new List<string>(); bool needed = true; int worstAlt = 0;
+        var diff = new List<string>();
         for (int n = 1; n <= 18; n++)
             foreach (int o in new[] { 0, 3 })
                 foreach (bool mine in new[] { false, true })
                 {
                     var on = On(n, o, false, mine); var off = Off(n, o, mine); var v = WithView(new ShareBoard(), false, n).Sort;
                     var onM = AIShareBoard.MeasureTeam(on); var offM = AIShareBoard.MeasureTeam(off);
-                    var onBase = AIShareBoard.RenderBaseLines(on); var offBase = AIShareBoard.RenderBaseLines(off);
-                    bool cutOn = on.Dropped.Contains("base.chest_items"), cutOff = off.Dropped.Contains("base.chest_items");
-                    int tags = 0; if (v != null) foreach (var it in v.Tags) if (string.Join("\n", offBase).Contains(it.Key)) tags += it.Value.Length + 1;
-                    int alt = offM.BaseChars + (v == null ? 0 : onBase[0].Length + 3 + tags);
-                    if (cutOn && !cutOff) { diff.Add($"{n}+{o}{(mine ? "m" : "")} off {offM.BaseChars} on {onM.BaseChars} as-off {alt}"); needed &= alt > AIShareBoard.BaseBudget; worstAlt = Math.Max(worstAlt, alt); }
-                    if (o == 0 && !mine) Console.WriteLine($"    L2 main {n,2}: off {offM.BaseChars,4}{(cutOff ? " cut" : "    ")} on {onM.BaseChars,4}{(cutOn ? " cut" : "    ")} (+{onM.BaseChars - offM.BaseChars}); contents as off: {alt}");
+                    var onBase = AIShareBoard.RenderBaseLines(on);
+                    int expected = offM.BaseChars + (v == null ? 0 : onBase[0].Length + 3);
+                    if (on.Dropped.Count != 0 || off.Dropped.Count != 0 || onM.BaseChars != expected)
+                        diff.Add($"{n}+{o}{(mine ? "m" : "")} off={offM.BaseChars} on={onM.BaseChars} exp={expected} drop={on.Dropped.Count}/{off.Dropped.Count}");
                 }
-        Console.WriteLine("    L2 on cut, off not: " + string.Join(" | ", diff));
-        Check(needed && diff.Count == 0, $"L2: {diff.Count} scenes cut on and not off — a table base's line is its sum, never cut (the head line stays off the budget){(diff.Count > 0 ? ": " + string.Join(" | ", diff) : "")}");
+        Check(diff.Count == 0, $"L2: 0 drops across all 72 scenes and on adds only head line chars{(diff.Count > 0 ? ": " + string.Join(" | ", diff) : "")}");
     }
 
     // ---- review-k34 M3 (K6 shows the ranks): /ai 상자 용도 정함 packs the groups the chest leaves — [광물] first chest set to [블록] → [광물2] becomes [광물]
@@ -190,7 +195,7 @@ public static class ChestSortK6Tests
         string brief = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")).Replace("\r\n", "\n");
         var coreRoot = RoslynRules.Parse("Core/AIChestReport.cs");
         var crRoot = RoslynRules.Parse("AIShare.ChestReport.cs");
-        Check(brief.Contains("chest 앞 [ ]는 용도") && !RoslynRules.HasStringLiteral(coreRoot, "상자 규칙:"),
+        Check(brief.Contains("chest 앞 [ ]는 용도") && brief.Contains("[안 씀]=안 쓰는 장비 모음, 누구나 꺼내 씀") && !RoslynRules.HasStringLiteral(coreRoot, "상자 규칙:"),
             "43 brief.md carries chest sorting rules outside Core/AIChestReport.cs");
         Check(!RoslynRules.HasCall(coreRoot, "AIPlayerSpikeMod.Reply") && !RoslynRules.HasCall(crRoot, "AIPlayerSpikeMod.Reply")
               && !RoslynRules.HasCall(coreRoot, "Say") && !RoslynRules.HasCall(crRoot, "Say"),
@@ -341,7 +346,40 @@ namespace ChestSortSceneNS
                 return false;
             }
 
-            detail = $""off='{offWord}', on='{onWord}', text='{onText.Substring(0, 26)}', errRecovery=1"";
+            // 5. On + non-Live (!RoledOn) with hostEvent=true keeps host-change head line; hostEvent=false clears Board.Sort
+            AIShare.FakeRoles = null;
+            AIShare.ChestSortTeamPrep(null, false);
+            bool nonLiveQuiet = AIShare.Board.Sort == null;
+            AIShare.ChestSortTeamPrep(null, true);
+            var nonLiveSort = AIShare.Board.Sort;
+            var realBoard = new ShareBoard();
+            realBoard.Sort = nonLiveSort;
+            var nonLiveTeam = AIShareBoard.BuildTeam(realBoard, ""Claude"", new HashSet<string>(), new List<ShareBase> { new ShareBase(""base"", true, 0, 0) }, 0, 0, new List<TeamSharedRow>(), null, null, 10);
+            var nonLiveBase = AIShareBoard.RenderBaseLines(nonLiveTeam);
+            if (!nonLiveQuiet || nonLiveSort == null || nonLiveSort.Counted || !nonLiveSort.HostEvent
+                || nonLiveBase.Count != 1 || nonLiveBase[0] != ""본 기지 상자: 호스트 요청 변경 있음"")
+            {
+                detail = $""non-Live hostEvent failed: quiet={nonLiveQuiet} sort={nonLiveSort != null} base='{string.Join(""|"", nonLiveBase)}'"";
+                return false;
+            }
+
+            // 6. On + k=1 (Assigned=true, Roled=false -> View returns null) with hostEvent=true still emits host-change head line
+            AIShare.FakeRoles = new ChestRoleTable { Assigned = true };
+            AIShare.ChestSortTeamPrep(null, true);
+            var k1Sort = AIShare.Board.Sort;
+            realBoard.Sort = k1Sort;
+            var k1Team = AIShareBoard.BuildTeam(realBoard, ""Claude"", new HashSet<string>(), new List<ShareBase> { new ShareBase(""base"", true, 0, 0) }, 0, 0, new List<TeamSharedRow>(), null, null, 10);
+            var k1Base = AIShareBoard.RenderBaseLines(k1Team);
+            AIShare.ChestSortTeamPrep(null, false);
+            bool k1Quiet = AIShare.Board.Sort == null;
+            if (k1Sort == null || k1Sort.Counted || !k1Sort.HostEvent || k1Base.Count != 1
+                || k1Base[0] != ""본 기지 상자: 호스트 요청 변경 있음"" || !k1Quiet)
+            {
+                detail = $""k=1 hostEvent failed: sort={k1Sort != null} quiet={k1Quiet} base='{string.Join(""|"", k1Base)}'"";
+                return false;
+            }
+
+            detail = $""off='{offWord}', on='{onWord}', text='{onText.Substring(0, 26)}', errRecovery=1, nonLiveHostEvent=ok, k1HostEvent=ok"";
             return true;
         }
     }
@@ -354,15 +392,19 @@ namespace ChestSortSceneNS
         Check(ok, $"42 scene ChestSortTeamPrep/ChestRoleWord/ChestText: off/on/lite/exception ({args[0]})");
     }
 
-    // ---- 8-1 43 (검수 L4): the saved states' report text with the switch off, byte for byte as the build before K6 (5bd5291d) made it — the
-    // fixture was written by ChestSortK6Scene.AllText on 5bd5291d's Core (impl-k6 11장): the outpost label path, a base near the budget, the
-    // identifiers shown and the station snapshot (ShownIds / ShownByKind), the chars and drops of FitTeam
+    // ---- Off mode invariants across all saved scenes: 1-line chest summaries, no BaseBudget cuts, full ShownIds/ShownByKind
     static void Off43()
     {
         string now = ChestSortK6Scene.AllText();
-        if (!File.Exists(Golden)) { File.WriteAllText(Golden, now, new UTF8Encoding(false)); Check(false, $"43 golden written ({Golden}) — run again"); return; }
-        string old = File.ReadAllText(Golden, Encoding.UTF8).Replace("\r\n", "\n");   // a checkout may give the file CRLF (core.autocrlf)
-        int at = 0; while (at < now.Length && at < old.Length && now[at] == old[at]) at++;
-        Check(now == old, $"43 off: {now.Split('\n').Length - 1} lines of team · plan · events · ShownIds · drops, bytes as the build before K6 ({now.Length} chars{(now == old ? "" : $", differs at {at}: …{now.Substring(Math.Max(0, at - 40), Math.Min(80, now.Length - Math.Max(0, at - 40)))}")})");
+        var t18 = ChestSortK6Scene.SceneTeam(true, null, 18, 3, true);
+        var b18 = AIShareBoard.RenderBaseLines(t18);
+        bool allMainShown = ChestSortTests.Base18().All(c => t18.HasShownId(c.Key));
+        bool allOutShown = Enumerable.Range(0, 3).All(i => t18.HasShownId(K(200 + i, 1)));
+        Check(now.Length > 0 && now.Contains("· 남은 칸 ") && now.Contains("본 기지 상자 합(상자 18개)") && now.Contains("전초기지 tile:200,0 상자 합(상자 3개)")
+            && !now.Contains("좌표는 places") && !now.Contains("base.outpost:") && !now.Contains("base.chest_items")
+            && t18.Dropped.Count == 0 && allMainShown && allOutShown
+            && b18.Exists(l => l.StartsWith("[본 기지] 공용 상자 18개(", StringComparison.Ordinal) && !l.Contains("chest:InventoryChest@"))
+            && b18.Exists(l => l.StartsWith("[전초기지 tile:200,0] 공용 상자 3개(", StringComparison.Ordinal) && !l.Contains("chest:InventoryChest@")),
+            $"43 off: all scenes emit 1-line chest summaries with 0 drops and full ShownIds ({now.Length} chars)");
     }
 }

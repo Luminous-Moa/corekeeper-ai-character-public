@@ -21,6 +21,8 @@ public static class ReportStockTests
         HostEventWiring();
         TidyAskJsonValidity();
         Stage9bStockValues();
+        BasePlanPrefsJson();
+        ActiveScopeAndBridgeV2Detail();
     }
 
     // 9b-A19 (P-095 A-H2): the stock / base / inventory pieces are values rendered in Core. Each render is held to the words the old
@@ -41,11 +43,11 @@ public static class ReportStockTests
         // own line is not listed (the team table shows the chest); at most one; none without the mark
         StockChestRow Looked(bool shownInTeam)
         {
-            var r = new StockChestRow { Key = "chest:118,-42", Id = "Chest", X = 118, Y = -42, Opened = true, OpenedUnix = 40, Free = 20, Slots = 36, Dist = 12f, ShownInTeam = shownInTeam, JustLooked = true };
+            var r = new StockChestRow { Key = "chest:118,-42", Id = "Chest", X = 118, Y = -42, BaseId = shownInTeam ? "base" : "", Opened = true, OpenedUnix = 40, Free = 20, Slots = 36, Dist = 12f, ShownInTeam = shownInTeam, JustLooked = true };
             r.Items["CopperOre"] = 12; r.Items["Wood"] = 30;
             return r;
         }
-        var near = new StockChestRow { Key = "chest:1,1", Id = "Chest", X = 1, Y = 1, Opened = false, Dist = 3f };
+        var near = new StockChestRow { Key = "chest:1,1", Id = "Chest", X = 1, Y = 1, Opened = false, Dist = 3f, InView = true };
         const string lookedText = "Chest (118,-42) 12칸: 1분 전에 열었을 때 빈 칸 20/36, 든 것 CopperOre 12, Wood 30";
         string lookedLine = "\"" + AIChestPointRules.JustLookedHead + lookedText + "\"";
         var areaLooked = AIReportStock.ChestLines(new ReportStockFacts { AsOfUnix = 100, ChestAreaLines = fa.ChestAreaLines, ChestAreaLinesAll = fa.ChestAreaLines, Chests = new List<StockChestRow> { near, Looked(false) } }, Esc);
@@ -155,6 +157,8 @@ public static class ReportStockTests
             OpenedUnix = unix - 5, SeenUnix = unix - 5,
             Dist = 3f,
             RoleTag = "[광물]",
+            Role = ChestRoleFact.Group(ChestGroup.Mineral),
+            InView = true,
             ShownInTeam = true,
             Items = new Dictionary<string, int>(StringComparer.Ordinal) { ["CopperOre"] = 25, ["CarrotSeed"] = 4 },
         };
@@ -168,6 +172,7 @@ public static class ReportStockTests
             Free = 6, Slots = 12,
             OpenedUnix = unix - 120, SeenUnix = unix - 120,
             Dist = 32f,
+            InView = true,
             ShownInTeam = false,
             Way = new ChestWay(true, unix - 60, true, -20, 0, "벽 막힘"),
             Items = new Dictionary<string, int>(StringComparer.Ordinal) { ["Wood"] = 9, ["CarrotSeed"] = 2 },
@@ -438,5 +443,209 @@ public static class ReportStockTests
             Check(parsed != null && doc.TryGetProperty("tidy_ask", out var ta) && !ta.TryGetProperty("how", out _),
                 $"RG4-25 tidy_ask case {i} produces valid JSON without leading comma or how key: {frag}");
         }
+    }
+
+    static void BasePlanPrefsJson()
+    {
+        var fNone = new ReportStockFacts { Base = new StockBaseFacts { HasWhere = true, MainSet = false, Distance = 5 } };
+        var fEmpty = new ReportStockFacts { Base = new StockBaseFacts { HasWhere = true, MainSet = false, Distance = 5, PlanPrefs = new List<BasePlanPrefView>() } };
+        var fSome = new ReportStockFacts
+        {
+            Base = new StockBaseFacts
+            {
+                HasWhere = true, MainSet = true, MainX = 10, MainY = -4, MainBy = "호스트", Distance = 3,
+                PlanPrefs = new List<BasePlanPrefView>
+                {
+                    new BasePlanPrefView("p1", "북쪽에 밭 \"넓게\""),
+                    new BasePlanPrefView("p2", "작업실은 동쪽"),
+                },
+            },
+        };
+        string jNone = AIReportStock.BaseJson(fNone, Esc);
+        string jEmpty = AIReportStock.BaseJson(fEmpty, Esc);
+        string jSome = AIReportStock.BaseJson(fSome, Esc);
+        using var doc = JsonDocument.Parse("{" + jSome + "}");
+        var prefs = doc.RootElement.GetProperty("base").GetProperty("plan_prefs");
+        Check(!jNone.Contains("\"plan_prefs\"") && !jEmpty.Contains("\"plan_prefs\"")
+            && prefs.GetArrayLength() == 2
+            && prefs[0].GetProperty("id").GetString() == "p1"
+            && prefs[0].GetProperty("text").GetString() == "북쪽에 밭 \"넓게\""
+            && prefs[1].GetProperty("id").GetString() == "p2"
+            && prefs[1].GetProperty("text").GetString() == "작업실은 동쪽",
+            "RG4-26 BaseJson omits plan_prefs when null/empty and renders escaped id/text objects when present");
+    }
+
+    static void ActiveScopeAndBridgeV2Detail()
+    {
+        long unix = 1_700_000_500L;
+
+        // 1) Inactive outside chest exclusion across ChestLines, RenderedChestSideIndices, ShouldIncludePlaceChest, FilterChestIdCandidates
+        var inactiveOut = new StockChestRow
+        {
+            Key = "chest:CopperChest@90,90", Id = "CopperChest", X = 90, Y = 90, BaseId = "",
+            Opened = true, OpenedUnix = unix - 300, Free = 8, Slots = 18, Dist = 90f,
+            Way = new ChestWay(true, unix - 60, false, 0, 0, "벽"),
+            Items = new Dictionary<string, int>(StringComparer.Ordinal) { ["CopperOre"] = 40 },
+        };
+        var targetOut = new StockChestRow
+        {
+            Key = "chest:CopperChest@70,70", Id = "CopperChest", X = 70, Y = 70, BaseId = "",
+            Opened = true, OpenedUnix = unix - 100, Free = 4, Slots = 18, Dist = 70f, GoalTargeted = true,
+            Way = new ChestWay(true, unix - 30, false, 0, 0, "물"),
+            Items = new Dictionary<string, int>(StringComparer.Ordinal) { ["TinOre"] = 12 },
+        };
+        var fFilter = new ReportStockFacts
+        {
+            AsOfUnix = unix,
+            Chests = new List<StockChestRow> { inactiveOut, targetOut },
+        };
+        var linesNormal = AIReportStock.ChestLines(fFilter, Esc, includeTeamShown: false);
+        var linesFallback = AIReportStock.ChestLines(fFilter, Esc, includeTeamShown: true);
+        AIReportStock.RenderedChestSideIndices(fFilter, includeTeamShown: false, out var sideOut, out var sideNoWay);
+        var nwDoc = JsonDocument.Parse(AIReportStock.BridgeJson(fFilter)).RootElement;
+        var nwChests = nwDoc.GetProperty("noway_shown").GetProperty("chests");
+        Check(!AIReportStock.ShouldIncludeChestLine(inactiveOut, false)
+              && !AIReportStock.ShouldIncludeChestLine(inactiveOut, true)
+              && AIReportStock.ShouldIncludeChestLine(targetOut, false)
+              && !AIReportStock.ShouldIncludePlaceChest(inactiveOut)
+              && AIReportStock.ShouldIncludePlaceChest(targetOut)
+              && linesNormal.Count == 1 && linesNormal[0].Contains("(70,70)")
+              && linesFallback.Count == 1 && linesFallback[0].Contains("(70,70)")
+              && sideOut.Count == 1 && sideOut[0].X == 70 && sideOut[0].Line == 0
+              && sideNoWay.Count == 1 && sideNoWay[0].x == 70 && sideNoWay[0].line == 0
+              && nwChests.GetArrayLength() == 1 && nwChests[0][0].GetInt32() == 70 && nwChests[0][1].GetInt32() == 70 && nwChests[0][2].GetInt32() == 0,
+            "CR-D3/D5 inactive outside chest excluded even in includeTeamShown fallback; GoalTargeted outside chest keeps line index 0 parity");
+
+        // 2) 50-chest base + 3 inactive outside + 1 active outside: places has 0 base-chest area leak; chest_ids caps base unseen to UnseenShown(3)
+        var base50 = new List<StockChestRow>();
+        var baseUnseen = new List<StockChest>();
+        for (int i = 0; i < 50; i++)
+        {
+            bool unseen = i < 5;
+            bool noWay = i == 10;
+            bool looked = i == 11;
+            bool targeted = i == 12;
+            var r = new StockChestRow
+            {
+                Key = $"chest:InventoryChest@{i % 10},{i / 10}", Id = "InventoryChest", X = i % 10, Y = i / 10,
+                BaseId = "base", Opened = !unseen, FromTable = true, TableLive = true, Free = 10, Slots = 18,
+                ShownInTeam = true, JustLooked = looked, GoalTargeted = targeted,
+                Way = noWay ? new ChestWay(true, unix - 10, false, 0, 0, "벽") : default(ChestWay),
+            };
+            base50.Add(r);
+            if (unseen) baseUnseen.Add(new StockChest { Key = r.Key, X = r.X, Y = r.Y, BaseId = "base", Opened = false });
+        }
+        for (int i = 0; i < 3; i++)
+            base50.Add(new StockChestRow { Key = $"chest:CopperChest@{80 + i},0", Id = "CopperChest", X = 80 + i, Y = 0, BaseId = "", Opened = true });
+        base50.Add(new StockChestRow { Key = "chest:CopperChest@60,0", Id = "CopperChest", X = 60, Y = 0, BaseId = "", Opened = true, InView = true });
+        var baseScope = new StockPart { Scope = AIStockScope.BaseKey("base"), Label = AIStockScope.BaseMainLabel, Summed = 44, Unseen = baseUnseen };
+        int placePassed = base50.Count(AIReportStock.ShouldIncludePlaceChest);
+        var idCands = AIReportStock.FilterChestIdCandidates(base50, new[] { baseScope });
+        var idKeys = new HashSet<string>(idCands.Select(c => c.Key), StringComparer.Ordinal);
+        Check(placePassed == 1
+              && idCands.Count == 7
+              && idKeys.Contains("chest:CopperChest@60,0")
+              && idKeys.Contains("chest:InventoryChest@0,0") && idKeys.Contains("chest:InventoryChest@1,0") && idKeys.Contains("chest:InventoryChest@2,0")
+              && !idKeys.Contains("chest:InventoryChest@3,0") && !idKeys.Contains("chest:InventoryChest@4,0")
+              && idKeys.Contains("chest:InventoryChest@0,1") && idKeys.Contains("chest:InventoryChest@1,1") && idKeys.Contains("chest:InventoryChest@2,1")
+              && !idKeys.Contains("chest:CopperChest@80,0"),
+            $"CR-D3 50-chest base + outside: places keeps only 1 active outside (placePassed={placePassed}); chest_ids keeps 1 outside + 3 top unseen + NoWay + JustLooked + GoalTargeted (count={idCands.Count})");
+
+        // 3) BridgeJson v2 extended fields: standing, base_lines (with HeadLines offset), base_bounds, targeted, chest detail/role/items
+        var teamRows = new List<TeamBaseRow>
+        {
+            new TeamBaseRow { Kind = "Furnace", Base = "본 기지", BaseId = "base", Items = { new TeamBaseItem { Key = "station:Furnace@1,1", X = 1, Y = 1, Mine = true, State = "빔" } } },
+            new TeamBaseRow { Kind = "chest", Chest = true, Table = true, Base = "본 기지", BaseId = "base", ChestHead = "공용 상자 4개(2초 전 읽음)", ChestCount = 4, OpenedCount = 3, TotalFree = 30, SumText = "본 기지 상자 합(상자 3개) CopperOre 10", UnseenTail = " · 안을 모르는 상자 1개((2,0))", Items = { new TeamBaseItem { Key = "chest:InventoryChest@0,0", X = 0, Y = 0, Mine = true } } },
+            new TeamBaseRow { Kind = "chest", Chest = true, Table = true, Outpost = true, Base = "전초기지 tile:100,0", BaseId = "tile:100,0", ChestHead = "공용 상자 1개(5초 전 읽음)", ChestCount = 1, OpenedCount = 1, TotalFree = 18, SumText = "전초기지 tile:100,0 상자 합(상자 1개) 비어 있음", Items = { new TeamBaseItem { Key = "chest:InventoryChest@100,1", X = 100, Y = 1, Mine = true } } },
+        };
+        var headFacts = new[] { new TeamChestHeadFact { Counted = true, Empty = 1, Unseen = 1, HostEvent = false } };
+        var team = AIShareBoard.FitTeamFacts(null, teamRows, null, null, out _, 900, 600, headFacts);
+        var renderedBase = AIShareBoard.RenderBaseLines(team);
+
+        var detailFacts = new ReportStockFacts
+        {
+            AsOfUnix = unix,
+            StandingBaseId = "base",
+            Team = team,
+            BaseBounds = new List<StockBaseBound>
+            {
+                new StockBaseBound { Id = "base", X = 0, Y = 0, R = 20, Boxes = new List<(int x1, int y1, int x2, int y2)> { (-10, -10, 10, 10) } },
+                new StockBaseBound { Id = "tile:100,0", X = 100, Y = 0, R = 20 },
+            },
+            Targeted = new List<(int x, int y)> { (70, 70), (2, 0) },
+            TargetedTakes = new List<(string item, int x, int y)> { ("TinOre", 70, 70) },
+            Chests = new List<StockChestRow>
+            {
+                new StockChestRow { Key = "chest:InventoryChest@0,0", Id = "InventoryChest", X = 0, Y = 0, BaseId = "base", Opened = true, Free = 10, Slots = 18, OpenedUnix = unix - 2, FromTable = true, TableLive = true, Role = ChestRoleFact.Group(ChestGroup.Mineral), RoleTag = "[광물]", ShownInTeam = true, Items = new Dictionary<string, int>(StringComparer.Ordinal) { ["CopperOre"] = 10 } },
+                new StockChestRow { Key = "chest:InventoryChest@1,0", Id = "InventoryChest", X = 1, Y = 0, BaseId = "base", Opened = true, Free = 18, Slots = 18, OpenedUnix = unix - 2, FromTable = true, TableLive = true, Role = ChestRoleFact.None, RoleTag = "", ShownInTeam = true },
+                new StockChestRow { Key = "chest:InventoryChest@2,0", Id = "InventoryChest", X = 2, Y = 0, BaseId = "base", Opened = false, Free = 0, Slots = 18, OpenedUnix = 0, FromTable = true, TableStale = true, Role = ChestRoleFact.Keep, RoleTag = "[뺌]", ShownInTeam = true },
+                new StockChestRow { Key = "chest:InventoryChest@3,0", Id = "InventoryChest", X = 3, Y = 0, BaseId = "base", Opened = true, Free = 2, Slots = 18, OpenedUnix = unix - 2, FromTable = true, TableLive = true, Role = ChestRoleFact.UnusedAt(1), RoleTag = "[안 씀]", ShownInTeam = true },
+                new StockChestRow { Key = "chest:InventoryChest@4,0", Id = "InventoryChest", X = 4, Y = 0, BaseId = "base", Opened = true, Free = 5, Slots = 18, OpenedUnix = unix - 2, FromTable = true, TableLive = true, Role = ChestRoleFact.Groups(new[] { ChestGroup.Mineral, ChestGroup.Block }, 1), RoleTag = "[광물·블록]", ShownInTeam = true },
+                new StockChestRow { Key = "chest:CopperChest@50,0", Id = "CopperChest", X = 50, Y = 0, BaseId = "", Opened = true, Free = 6, Slots = 12, OpenedUnix = unix - 30, InView = true, Items = new Dictionary<string, int>(StringComparer.Ordinal) { ["Wood"] = 7 } },
+                new StockChestRow { Key = "chest:CopperChest@90,0", Id = "CopperChest", X = 90, Y = 0, BaseId = "", Opened = true, Free = 6, Slots = 12, OpenedUnix = unix - 300, InView = false, Items = new Dictionary<string, int>(StringComparer.Ordinal) { ["Wood"] = 9 } },
+                new StockChestRow { Key = "chest:CopperChest@70,70", Id = "CopperChest", X = 70, Y = 70, BaseId = "", Opened = true, Free = 4, Slots = 12, OpenedUnix = unix - 40, GoalTargeted = true, Items = new Dictionary<string, int>(StringComparer.Ordinal) { ["TinOre"] = 12 } },
+                new StockChestRow { Key = "chest:CopperChest@71,70", Id = "CopperChest", X = 71, Y = 70, BaseId = "", Opened = false, Free = 0, Slots = 12, OpenedUnix = 0, GoalTargeted = true },
+            },
+        };
+        var root = JsonDocument.Parse(AIReportStock.BridgeJson(detailFacts)).RootElement;
+        var bl = root.GetProperty("base_lines");
+        var bb = root.GetProperty("base_bounds");
+        var tg = root.GetProperty("targeted");
+        var tt = root.GetProperty("targeted_takes");
+        var ch = root.GetProperty("chests");
+        bool headLineIdxOk = bl.GetArrayLength() == 2
+            && bl[0].GetProperty("base").GetString() == "base"
+            && bl[0].GetProperty("line").GetInt32() == 2
+            && renderedBase[2].StartsWith(bl[0].GetProperty("head").GetString(), StringComparison.Ordinal)
+            && bl[0].GetProperty("tail").GetString() == " · 안을 모르는 상자 1개((2,0))"
+            && bl[1].GetProperty("base").GetString() == "tile:100,0"
+            && bl[1].GetProperty("line").GetInt32() == 3;
+        bool boundsOk = bb.GetArrayLength() == 2
+            && bb[0].GetProperty("id").GetString() == "base" && bb[0].GetProperty("r").GetInt32() == 20
+            && bb[0].GetProperty("boxes").GetArrayLength() == 1 && bb[0].GetProperty("boxes")[0][0].GetInt32() == -10
+            && bb[1].GetProperty("id").GetString() == "tile:100,0" && bb[1].GetProperty("boxes").GetArrayLength() == 0;
+        bool chestsDetailOk = ch[0].GetProperty("opened").GetBoolean() && ch[0].GetProperty("free").GetInt32() == 10 && ch[0].GetProperty("slots").GetInt32() == 18
+            && ch[0].GetProperty("from_table").GetBoolean() && ch[0].GetProperty("table_live").GetBoolean() && !ch[0].GetProperty("table_stale").GetBoolean()
+            && !ch[0].GetProperty("noway").GetBoolean() && ch[0].GetProperty("prompt_visible").GetBoolean()
+            && ch[0].GetProperty("role").GetProperty("kind").GetString() == "groups"
+            && ch[0].GetProperty("role").GetProperty("groups")[0].GetString() == "mineral"
+            && ch[0].GetProperty("role").GetProperty("tag").GetString() == "[광물]"
+            && ch[0].GetProperty("items").GetProperty("CopperOre").GetInt32() == 10
+            && ch[1].GetProperty("role").GetProperty("kind").GetString() == "none" && ch[1].GetProperty("role").GetProperty("tag").GetString() == ""
+            && ch[1].TryGetProperty("items", out var ch1Items) && ch1Items.EnumerateObject().Count() == 0
+            && !ch[2].GetProperty("opened").GetBoolean() && ch[2].GetProperty("table_stale").GetBoolean()
+            && ch[2].GetProperty("role").GetProperty("kind").GetString() == "keep" && !ch[2].TryGetProperty("items", out _)
+            && ch[3].GetProperty("role").GetProperty("kind").GetString() == "unused"
+            && ch[4].GetProperty("role").GetProperty("groups").GetArrayLength() == 2
+            && ch[5].GetProperty("prompt_visible").GetBoolean() && !ch[5].TryGetProperty("items", out _)
+            && !ch[6].GetProperty("prompt_visible").GetBoolean() && !ch[6].TryGetProperty("items", out _)
+            && ch[7].GetProperty("prompt_visible").GetBoolean() && ch[7].GetProperty("items").GetProperty("TinOre").GetInt32() == 12
+            && ch[8].GetProperty("prompt_visible").GetBoolean() && !ch[8].TryGetProperty("items", out _);
+        Check(root.GetProperty("standing").GetString() == "base"
+              && headLineIdxOk && boundsOk
+              && tg.GetArrayLength() == 2 && tg[0][0].GetInt32() == 70
+              && tt.GetArrayLength() == 1 && tt[0].GetProperty("item").GetString() == "TinOre" && tt[0].GetProperty("x").GetInt32() == 70 && tt[0].GetProperty("y").GetInt32() == 70
+              && chestsDetailOk,
+            "BridgeJson v2 emits standing, base_lines (HeadLines offset), base_bounds, targeted, targeted_takes, chest detail/roles, and items for opened base or GoalTargeted chests");
+
+        // Area-summary mode (>40 chests): opened GoalTargeted outside chest still emits items, unopened omits items, active chests keep prompt_visible=true
+        detailFacts.ChestAreaLines = new List<StockChestAreaLine>
+        {
+            new StockChestAreaLine { Area = new ChestAreaFact { Id = "area:64,64,32", MinX = 64, MinY = 64, Size = 32, Count = 42, Near = 70f }, OpenedCount = 10 },
+        };
+        var areaRoot = JsonDocument.Parse(AIReportStock.BridgeJson(detailFacts, false)).RootElement;
+        var areaCh = areaRoot.GetProperty("chests");
+        Check(areaRoot.GetProperty("outside_lines").GetArrayLength() == 0
+              && areaCh[5].GetProperty("prompt_visible").GetBoolean()
+              && !areaCh[6].GetProperty("prompt_visible").GetBoolean()
+              && areaCh[7].GetProperty("prompt_visible").GetBoolean() && areaCh[7].GetProperty("items").GetProperty("TinOre").GetInt32() == 12
+              && areaCh[8].GetProperty("prompt_visible").GetBoolean() && !areaCh[8].TryGetProperty("items", out _)
+              && !nwDoc.TryGetProperty("targeted_takes", out _),
+            "BridgeJson area-summary mode keeps opened GoalTargeted outside items, omits unopened items, preserves PromptVisible contract, and omits empty targeted_takes");
+
+        // 4) TeamChestHeadFact: non-counted HostEvent still renders independently; CountOf excludes keep and unused
+        string hostOnly = AIChestReport.HeadText(new TeamChestHeadFact { Counted = false, HostEvent = true });
+        Check(hostOnly == "본 기지 상자: 호스트 요청 변경 있음",
+            $"C1 TeamChestHeadFact renders HostEvent even when Counted=false: '{hostOnly}'");
     }
 }

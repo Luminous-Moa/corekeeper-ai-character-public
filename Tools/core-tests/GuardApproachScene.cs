@@ -210,6 +210,8 @@ namespace GuardApproachScene
         public sealed class Reads
         {
             public float3 Me;
+            public int Hp = 100;
+            public readonly CombatMeasure Measure = new CombatMeasure();
             public readonly List<Foe> Foes = new List<Foe>();
             public readonly List<Unity.Entities.Entity> Gone = new List<Unity.Entities.Entity>();
             public List<Foe> All => Foes;
@@ -281,6 +283,10 @@ namespace GuardApproachScene
         public static bool IsPlacedWall;
         public static Func<int2, ObjectID, PlacedFact> ClassifyWall(Unity.Entities.World w, Unity.Entities.Entity p)
             => (t, obj) => new PlacedFact { IsPlaced = IsPlacedWall };
+        public static class Memory
+        {
+            public static bool InRespawnGrace(float now) => false;
+        }
     }
 
     public static class AIEdge
@@ -1018,6 +1024,11 @@ namespace DebtIdleScene
         public static bool InScopeValue = true;
         public static Func<int2, ObjectID, PlacedWallInfo> ClassifyWall(Unity.Entities.World w, Unity.Entities.Entity p)
             => (t, o) => new PlacedWallInfo(InScopeValue, InScopeValue ? PlacedWallSource.Ledger : PlacedWallSource.None);
+        public static class Memory
+        {
+            public static bool HasFledSpots => false;
+            public static bool HasActiveDangerAt(float x, float y, float now, int hp, int maxHp, float hotLeft, bool hasHealFood) => false;
+        }
     }
     public static class AIEdge
     {
@@ -1057,7 +1068,9 @@ namespace DebtIdleScene
         public static bool _issuePending, IdleInCharge, TidyWaitInCharge, _needCall;
         public static int Revision = 1, _reqId;
 
+        private const float DebtStaleBackoff = 10f;
         private static void RecordScriptDecision(float now, Preparation prepared, AIObservation o, List<AICandidate> cands) { _reqId++; }
+        private static void ReadLiveDangerInput(Unity.Entities.World w, Unity.Entities.Entity p, out int hp, out int maxHp, out float hotLeft, out bool hasHealFood) { hp = 1; maxHp = 1; hotLeft = 0f; hasHealFood = false; }
 
         // Drive the idle gate and the debt pick on either side of the row build.
         public static bool SimulateIdleTick(Unity.Entities.World server, Unity.Entities.Entity player, float now)

@@ -837,7 +837,7 @@ public static class MemoryOreScene
             && !exp.Contains("public static string ReportPart(")
             && !planner.Contains("public static string AvoidReportJson(")
             && mem.Contains("AIReportWorld.MemorySummaryText(AITravel.ObservedCount, _ores.Count, _stations.Count)")
-            && wfacts.Contains("f.KnownPots") && wfacts.Contains("f.MemoryStations") && wfacts.Contains("f.WorldBases") && wfacts.Contains("f.StandingBase")
+            && wfacts.Contains("f.KnownPots") && wfacts.Contains("f.SharedStations") && wfacts.Contains("f.WorldBases") && wfacts.Contains("f.StandingBase")
             && !wfacts.Contains("f.Stations")
             && fourZone.Contains("AIReportStock.RenderTeam(input.Stock, esc, out Exception teamError)")
             && fourZone.Contains("AIReportWorld.PlacesFields(input.World, team, input.Slim, esc, omitEmptyMore: true)")
@@ -1135,23 +1135,24 @@ public static class MemoryOreScene
         var mine = new HashSet<string>(StringComparer.Ordinal);
         foreach (var k in board.Stations.Keys) mine.Add(k);
         foreach (var k in board.Chests.Keys) mine.Add(k);
+        const string mainFurnaceKey = "station:Furnace@-80,30";
+        const string mainFurnaceNoLoadKey = "station:Furnace@-79,30";
+        const string droppedFurnaceKey = "station:Furnace@-60,1";
+        const string mainChestKey = "chest:InventoryChest@-78,31";
+        const string potKey = "pot:CookingPot@-77,31";
+
+        mine.Remove(droppedFurnaceKey);
         var members = new List<BoardMember>
         {
             new BoardMember { Name = "Gemini", Index = 1, Goal = "구리 모으기", Now = "1/2 gather CopperOre 10", Where = "기지 3칸" },
             new BoardMember { Name = "Grok", Index = 2, Goal = "구리", Now = new string('현', 450), Where = "기지 5칸" },
         };
         var baseRows = AIShareBoard.BaseRows(board, mine, bases, 95, 0, null, "Claude", 1000);
-        var fitted = AIShareBoard.FitTeamFacts(members, baseRows, null, null, 400, 700, 600);
+        var fitted = AIShareBoard.FitTeamFacts(members, baseRows, null, null, 400, 600);
 
         // Gather-side history recorded once when team exists; absent-team report does not record.
         var history = new ShareReportHistory();
         history.Note(11, fitted.CopyShownByKind());
-
-        const string mainFurnaceKey = "station:Furnace@-80,30";
-        const string mainFurnaceNoLoadKey = "station:Furnace@-79,30";
-        const string droppedFurnaceKey = "station:Furnace@-60,1";
-        const string mainChestKey = "chest:InventoryChest@-78,31";
-        const string potKey = "pot:CookingPot@-77,31";
 
         var stock = new ReportStockFacts
         {
@@ -1160,7 +1161,7 @@ public static class MemoryOreScene
             Chests = new List<StockChestRow>
             {
                 new StockChestRow { Key = mainChestKey, Id = "InventoryChest", X = -78, Y = 31, BaseId = "base", Opened = true, OpenedUnix = 990, Free = 10, Slots = 18, ShownInTeam = fitted.HasShownId(mainChestKey), Items = new Dictionary<string, int>(StringComparer.Ordinal) { ["CopperOre"] = 10 } },
-                new StockChestRow { Key = "chest:CopperChest@50,50", Id = "CopperChest", X = 50, Y = 50, BaseId = "", Opened = true, OpenedUnix = 980, Free = 12, Slots = 18, ShownInTeam = false, Items = new Dictionary<string, int>(StringComparer.Ordinal) { ["Wood"] = 9 } },
+                new StockChestRow { Key = "chest:CopperChest@50,50", Id = "CopperChest", X = 50, Y = 50, BaseId = "", Opened = true, OpenedUnix = 980, Free = 12, Slots = 18, InView = true, ShownInTeam = false, Items = new Dictionary<string, int>(StringComparer.Ordinal) { ["Wood"] = 9 } },
             },
             OutsideLines = new List<StockOutsideLine>
             {

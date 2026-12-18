@@ -102,6 +102,7 @@ public static class FarmPlotsTests
         }
         Where4();
         FarmZoneLedgerSync();
+        AdoptRuleTests();
         Wired();
     }
 
@@ -204,7 +205,7 @@ public static class FarmPlotsTests
         FarmPlotScene.AIFarm.DugTiles.Add(tileOverlap);   // unregistered, inside outpost radius AND main usable farm zone
         FarmPlotScene.AIFarm.DugTiles.Add(tileExcluded);  // unregistered, in Rects but excluded by Inside
         int looksBeforeAdopt = FarmPlotScene.AIBasePlan.LookNowCalls;
-        FarmPlotScene.AIFarmPlotBook.Adopt(new FarmPlotScene.AITileReader(), float3.zero, new FarmPlotScene.AIViewRect { X0 = 23, Y0 = 0, X1 = 36, Y1 = 1 });
+        FarmPlotScene.AIFarmPlotBook.Adopt(new FarmPlotScene.World(), new FarmPlotScene.Entity(), new FarmPlotScene.AITileReader(), float3.zero, new FarmPlotScene.AIViewRect { X0 = 23, Y0 = 0, X1 = 36, Y1 = 1 });
         int looksDuringAdopt = FarmPlotScene.AIBasePlan.LookNowCalls - looksBeforeAdopt;
         bool adoptOk = looksDuringAdopt == 1
             && FarmPlotScene.AIFarmPlotBook.Count == 3
@@ -292,6 +293,60 @@ public static class FarmPlotsTests
 
         Program.Check(rawCheck && noteOk && noteExcludedRejected && adoptOk && twoMembersSame && firstFarmModes && persistenceOk,
             $"FPL17. shared farm ledger production paths: raw/overlap={rawCheck}, note={noteOk}, excluded={noteExcludedRejected}, adopt={adoptOk} (looks={looksDuringAdopt}), twoMembers={twoMembersSame} (planNow={planNowMatch}, spots={spotsMatch}), firstFarmModes={firstFarmModes}, shrinkOffReload={persistenceOk}");
+    }
+
+    static void AdoptRuleTests()
+    {
+        bool ruleOk = AIFarmAdoptRule.ShouldAdopt(inBase: true, blockedByCoreOrObject: false, inFarmZone: true, hasCrop: false, isWatered: false, hostHoed: false)
+            && AIFarmAdoptRule.ShouldAdopt(inBase: true, blockedByCoreOrObject: false, inFarmZone: false, hasCrop: true, isWatered: false, hostHoed: false)
+            && AIFarmAdoptRule.ShouldAdopt(inBase: true, blockedByCoreOrObject: false, inFarmZone: false, hasCrop: false, isWatered: true, hostHoed: false)
+            && AIFarmAdoptRule.ShouldAdopt(inBase: true, blockedByCoreOrObject: false, inFarmZone: false, hasCrop: false, isWatered: false, hostHoed: true)
+            && !AIFarmAdoptRule.ShouldAdopt(inBase: true, blockedByCoreOrObject: false, inFarmZone: false, hasCrop: false, isWatered: false, hostHoed: false)
+            && !AIFarmAdoptRule.ShouldAdopt(inBase: true, blockedByCoreOrObject: true, inFarmZone: true, hasCrop: true, isWatered: true, hostHoed: true)
+            && !AIFarmAdoptRule.ShouldAdopt(inBase: false, blockedByCoreOrObject: false, inFarmZone: true, hasCrop: true, isWatered: true, hostHoed: true);
+
+        var farmZone = new BasePlanZone { Id = "farm1", Kind = "farm" };
+        farmZone.Rects.Add((10, 0, 12, 0));
+        var rec = new BasePlanRecord { BaseId = "main", BaseX = 0, BaseY = 0, Unix = 100 };
+        rec.Zones.Add(farmZone);
+        var planSet = new AIBasePlanSet();
+        planSet.Put(rec);
+        FarmPlotScene.AIFarmPlotBook.Reset(planSet);
+        FarmPlotScene.AIBase.Bases.Add(new FarmPlotScene.AIBase.WorldBase { id = "main", main = true, x = 0, y = 0 });
+
+        var bruteSlam = new int2(3, 3);
+        var coreTile = new int2(0, 0);
+        var objInZone = new int2(11, 0);
+        var zoneTile = new int2(10, 0);
+        var cropOut = new int2(4, 3);
+        var wateredOut = new int2(5, 3);
+        FarmPlotScene.AIFarm.DugTiles.Add(bruteSlam);
+        FarmPlotScene.AIFarm.DugTiles.Add(coreTile);
+        FarmPlotScene.AIFarm.DugTiles.Add(objInZone);
+        FarmPlotScene.AIFarm.DugTiles.Add(zoneTile);
+        FarmPlotScene.AIFarm.DugTiles.Add(cropOut);
+        FarmPlotScene.AIFarm.DugTiles.Add(wateredOut);
+        FarmPlotScene.AIObjects.OccupiedTiles.Add(objInZone);
+        FarmPlotScene.AIObjects.OccupiedTiles.Add(cropOut); // crops are PlaceablePrefab in OccupiedInView
+        FarmPlotScene.AIFarm.CropTiles[cropOut] = 1;
+        FarmPlotScene.AIFarm.WateredTiles.Add(coreTile); // core tile has allow-condition so only core blocking rejects it
+        FarmPlotScene.AIFarm.WateredTiles.Add(wateredOut);
+
+        // Occupancy read failure must defer adoption rather than treating occupied tiles as empty
+        FarmPlotScene.AIObjects.ThrowOnRead = true;
+        FarmPlotScene.AIFarmPlotBook.Adopt(new FarmPlotScene.World(), new FarmPlotScene.Entity(), new FarmPlotScene.AITileReader(), float3.zero, new FarmPlotScene.AIViewRect { X0 = 0, Y0 = 0, X1 = 12, Y1 = 4 });
+        bool failDeferOk = FarmPlotScene.AIFarmPlotBook.Count == 0;
+        FarmPlotScene.AIObjects.ThrowOnRead = false;
+
+        FarmPlotScene.AIFarmPlotBook.Adopt(new FarmPlotScene.World(), new FarmPlotScene.Entity(), new FarmPlotScene.AITileReader(), float3.zero, new FarmPlotScene.AIViewRect { X0 = 0, Y0 = 0, X1 = 12, Y1 = 4 });
+        bool sceneOk = !FarmPlotScene.AIFarmPlotBook.Has(bruteSlam)
+            && !FarmPlotScene.AIFarmPlotBook.Has(coreTile)
+            && !FarmPlotScene.AIFarmPlotBook.Has(objInZone)
+            && FarmPlotScene.AIFarmPlotBook.Has(zoneTile)
+            && FarmPlotScene.AIFarmPlotBook.Has(cropOut)
+            && FarmPlotScene.AIFarmPlotBook.Has(wateredOut);
+        Program.Check(ruleOk && failDeferOk && sceneOk,
+            $"FPL19. AIFarmAdoptRule and Adopt scene: hostHoed/hasCrop/isWatered/inFarmZone adopted; combat-damaged bare dry tile, core (even watered), occupied object, and occupancy read errors rejected (rule={ruleOk}, defer={failDeferOk}, scene={sceneOk})");
     }
 
     // the game side's wiring (source text): the end check's 'checked' for a farm goal with no mode, no field outside the bases (not noted,

@@ -192,10 +192,10 @@ else {
   }
 }
 
-// ---------------------------------------------------------------- B. the brief: recall, problem on a stall, the mode rule
+// ---------------------------------------------------------------- B. the brief: recall, the mode rule
 console.log('B. brief sections');
 {
-  const { splitBrief, composeBrief, dropRules } = await import('../select-brief.mjs');
+  const { splitBrief, composeBrief } = await import('../select-brief.mjs');
   const S = splitBrief(briefRaw);
   const per = mk(null, { wake: { trigger: 'periodic' } });
   const withIdx = composeBrief(S, { report: per, name: 'Gemini', recall: true }), noIdx = composeBrief(S, { report: per, name: 'Gemini', recall: false });
@@ -217,11 +217,6 @@ console.log('B. brief sections');
   ok(got[0]?.recall === true && turns[0].includes('memory_index') && turns[0].includes('최대 2번') && got[1]?.recall === false && !turns[1].includes('memory_index'), 'plan.mjs: recall is true exactly when the turn carries the index or allows a search');
   fs.rmSync(T, { recursive: true, force: true });
   ok(!fs.readFileSync(path.join(HERE, '..', 'select.mjs'), 'utf8').includes("decision === 'recall'"), 'the dead "recall answer" memory is gone (a recall never reaches note())');
-  for (const trig of ['goal_stalled', 'plan_step_failed']) {
-    const r = { wake: { trigger: trig }, state: { body: { me: { hp: '100/100' } } } };
-    const d = dropRules(r, { vitalsFacts: vitalsFrom(r) });
-    ok(!d.has('b.problem') && !d.has('b.r.problem'), `${trig}: the problem field and the problem rule are carried`, [...d].join(' '));
-  }
   { const mapM = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'brief-sections.json'), 'utf8')); mapM.chunks.find((c) => c.id === 'b.do.maintain').fixed = false;
     const Sm = splitBrief(briefRaw, mapM), bm = composeBrief(Sm, { report: mk('@Gemini 구리 주괴 5개 제련해 줘'), name: 'Gemini', recall: true });
     ok(S.chunks.some((c) => c.id === 'b.do.modes') && bm.dropped.includes('b.do.maintain') && bm.brief.includes('  - mode/second 누락'), 'the mode/second rule line is its own chunk: carried without the maintain section while another section that uses mode is carried'); }

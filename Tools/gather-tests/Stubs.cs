@@ -113,6 +113,7 @@ public static class AIExpedition
 {
     public static IReadOnlyList<ExpeditionLimit> Limits;
     public static long Gathered(AIGoal g,int net)=>Math.Max(0,net);
+    public static bool HasActiveLimits() => ActiveLimits().Count > 0;
     public static IReadOnlyList<ExpeditionLimit> ActiveLimits()
     {
         if(Limits!=null)return Limits;

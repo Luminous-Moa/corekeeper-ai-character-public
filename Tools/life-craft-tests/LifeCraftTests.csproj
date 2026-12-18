@@ -7,8 +7,10 @@
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AICraft.cs" Link="AICraft.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIQuickStack.Swap.cs" Link="AIQuickStack.Swap.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventory.cs" Link="AIInventory.cs"/>
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventory.StockScope.cs" Link="AIInventory.StockScope.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventory.Unequip.cs" Link="AIInventory.Unequip.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventory.GiveSpot.cs" Link="AIInventory.GiveSpot.cs"/>
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventory.ErrandFast.cs" Link="AIInventory.ErrandFast.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventoryMove.cs" Link="AIInventoryMove.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIChestAreas.cs" Link="AIChestAreas.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIBrain.Prep.cs" Link="AIBrain.Prep.cs"/>

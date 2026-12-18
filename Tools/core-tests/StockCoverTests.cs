@@ -218,7 +218,7 @@ public static class StockCoverTests
             "STK-store a store into an unseen named chest is the take of that chest's; the later base:main take is short of its 6 (not fed twice)");
         string pm = NoComments(Src("AIPlanner.Materials.cs"));
         Program.Check(pm.Contains("if (m != null && AIInventory.ChestWhere(server, player, storeWhere, m, ObjectID.None, true)) into.Add(m);")
-                      && pm.Contains("f = into.Count > 0 && into.TrueForAll(m => AIInventory.ChestWhere(server, player, takeWhere, m, iid));"),
+                      && pm.Contains("f = into.Count > 0 && into.TrueForAll(m => AIInventory.ChestWhere(server, player, takeWhere, m, iid, false, visibleTiles, nowUnix));"),
             "STK-store the game side: a store feeds a take when every chest it may put into (ChestWhere, store) is one the take takes from (ChestWhere, take)");
     }
 }

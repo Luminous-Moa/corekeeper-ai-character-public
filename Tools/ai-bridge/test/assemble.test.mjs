@@ -33,16 +33,16 @@ if (!game) { console.log('assemble: needs the game graph (KG_DATA)'); process.ex
 const itemNames = createItemNames(game);
 const sections = JSON.parse(fs.readFileSync(path.join(HERE, '../brief-sections.json'), 'utf8'));
 const split = splitBrief(fs.readFileSync(path.join(HERE, '../brief.md'), 'utf8'), sections);
-const maintenance = itemNames.translateText(split.whole.split('\n')[109], { protectQuotes: false });
+const maintenance = itemNames.translateText(split.chunks.find((c) => c.id === 'b.do.maintain')?.text || '', { protectQuotes: false });
 ok(maintenance.includes('폐품 조각+재료') && !maintenance.includes('폐품 조각와'), 'salvage names the scrap and returned materials');
-ok(split.ok && split.whole.split('\n').length === 161 && split.chunks.length === 81
+ok(split.ok && split.whole.split('\n').length === 164 && split.chunks.length === 82
   && split.chunks.every(({ id, raw }, i) => raw.startsWith(sections.chunks[i].start)
-    && raw.split('\n').length === (id === 'b.lasting' ? 7 : sections.chunks[i].lines)), 'brief: 161 lines, all 81 chunk starts and lengths');
+    && raw.split('\n').length === (id === 'b.lasting' ? 7 : sections.chunks[i].lines)), 'brief: 164 lines, all 82 chunk starts and lengths');
 
 // ---- 1. the decisions against the 4-zone golden hashes on assemble-drive.mjs
 const GOLDEN = {
-  'host_said/none': '49bc9e4847499050', 'goal_done/none': 'bf226033324c58a8', 'back_up/none': '37aeefe7aec74a90', 'periodic/none': 'b37a52e4ef5d1f24',
-  'host_said/all': '5afdac0e5bff0506', 'goal_done/all': 'ab736020c9eabe8c', 'back_up/all': 'a568cb5ae72868a7', 'periodic/all': '59f5012636e19b6d',
+  'host_said/none': '563be4cb9a00c9be', 'goal_done/none': 'c1bb9ff16adbf54f', 'back_up/none': '42c8ba843da9c25f', 'periodic/none': 'a0b99883f45abb78',
+  'host_said/all': '60ab15457a2fa35b', 'goal_done/all': 'dea8f1ccca4bc04d', 'back_up/all': '45bb197ff60a8c3b', 'periodic/all': 'aefadf82e974270a',
 };
 const hash = (x) => crypto.createHash('sha256').update(`${x.brief}\n===== TURN =====\n${x.turn}`).digest('hex').slice(0, 16);
 const hashText = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);

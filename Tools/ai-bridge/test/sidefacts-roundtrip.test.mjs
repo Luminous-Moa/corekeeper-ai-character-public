@@ -166,6 +166,16 @@ if (dump) {
   const knowOre = inKnow(st, 'CopperOre');
   const baseKeys = baseChestKeys(okc.stock);
   ok(st.has && st.warning === ''
+    && st.hasChestDetail === true
+    && typeof st.standing === 'string' && st.standing === 'base'
+    && Array.isArray(st.baseLines) && st.baseLines.length === 1 && st.baseLines[0].base === 'base'
+    && Array.isArray(st.baseBounds) && st.baseBounds.length === 1 && st.baseBounds[0].id === 'base'
+    && st.targeted instanceof Set && st.targeted.has('-20,15')
+    && Array.isArray(st.targetedTakes)
+    && st.chests.length >= 2
+    && st.chests[0].opened === true && st.chests[0].free === 10 && st.chests[0].slots === 18
+    && st.chests[0].noway === false && st.chests[0].promptVisible === true
+    && st.chests[0].role?.kind === 'groups' && st.chests[0].items?.CopperOre === 10
     && st.know.items.CopperOre === 18 && st.know.items.Wood === 40
     && st.know.unseen.length === 1 && st.know.unseen[0].at[0] === 8 && st.know.unseen[0].at[1] === -6
     && knowOre.total === 18 && knowOre.noway.length === 1 && knowOre.noway[0].n === 5
@@ -175,13 +185,26 @@ if (dump) {
     && stationsOf(st, 'Furnace')[0] === 'station:Furnace@3,0'
     && stationsOf(st, 'CookingPot')[0] === '화면에 보임'
     && baseKeys?.size === 1 && baseKeys.has('2,1') && !baseKeys.has('-20,15'),
-    'SF4 AIReportStock.BridgeJson round-trips know/base/near scopes, base stale without read_ago_s, unseen/noway, outside_lines, stations, and chests',
+    'SF4 AIReportStock.BridgeJson round-trips know/base/near scopes, extended v2 chest detail/bounds/targeted, outside_lines, stations, and chests',
     JSON.stringify(st));
   // an older body.stock v2 that still carries read_ago_s on a base scope reads the same
   const oldStock = structuredClone(okc.stock);
   oldStock.scopes['base:base'] = { label: oldStock.scopes['base:base'].label, summed: oldStock.scopes['base:base'].summed, read_ago_s: 0, ...oldStock.scopes['base:base'] };
   ok(JSON.stringify(readStock(oldStock)) === JSON.stringify(st) && JSON.stringify(baseChestKeys(oldStock) ? [...baseChestKeys(oldStock)] : null) === JSON.stringify(baseKeys ? [...baseKeys] : null),
     'SF4b an older body.stock with read_ago_s on base:base gives the same reading', JSON.stringify(oldStock.scopes['base:base']));
+  // legacy 5-field v2 chests compatibility vs extended v2 detail separation
+  const legacy5 = {
+    v: 2,
+    scopes: structuredClone(okc.stock.scopes),
+    outside_lines: structuredClone(okc.stock.outside_lines),
+    stations: structuredClone(okc.stock.stations),
+    chests: (okc.stock.chests || []).map(({ key, id, x, y, base }) => ({ key, id, x, y, base })),
+  };
+  const stLegacy5 = readStock(legacy5);
+  ok(stLegacy5.has && stLegacy5.warning === '' && stLegacy5.hasChestDetail === false
+    && stLegacy5.chests.every((c) => c.promptVisible === true && c.opened === null && c.items === null)
+    && stLegacy5.know.items.CopperOre === st.know.items.CopperOre,
+    'SF4c legacy 5-field v2 stock stays fully compatible (has:true, hasChestDetail:false) alongside extended v2');
 
   // ---- 4. vitals_facts (AIReportVitals.BridgeJson <-> readVitalsFacts)
   const vt = readVitalsFacts(okc.vitals);

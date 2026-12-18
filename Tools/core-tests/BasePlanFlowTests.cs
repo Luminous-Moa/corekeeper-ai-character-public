@@ -18,7 +18,7 @@ using System.Linq;
 
 public static class BasePlanFlowTests
 {
-    public static void Run() { Kinds(); First(); Happy(); Late(); OnlyClaude(Retries); OnlyClaude(DownStays); Queue(); SignalsCall(); TriesStuck(); NoTry(); Releases(); RevRestart(); OnlyClaude(AreaAtRead); ZoneInside(); FirstLookReady(); DownRetry(); RevOnce(); DigBack(); MovedUnseen(); DigOffTries(); DigOffRev(); NoDig(); NoUpperWords(); NoSlot(); OnlyClaude(SlotNote); OnlyClaude(SlotOnly); RecordedP3(); ResolvedSlotSignalsTest(); OnlyClaude(HourCap); OnlyClaude(NoSlotStatusTest); ApplyDig(); FarmReader(); MovedOnly(); MovedSignals(); Members(); Wired(); }
+    public static void Run() { Kinds(); First(); Happy(); Late(); OnlyClaude(Retries); OnlyClaude(DownStays); Queue(); SignalsCall(); TriesStuck(); NoTry(); Releases(); RevRestart(); OnlyClaude(AreaAtRead); ZoneInside(); FirstLookReady(); DownRetry(); RevOnce(); DigBack(); MovedUnseen(); DigOffTries(); DigOffRev(); NoDig(); NoUpperWords(); NoSlot(); OnlyClaude(SlotNote); OnlyClaude(SlotOnly); RecordedP3(); ResolvedSlotSignalsTest(); OnlyClaude(HourCap); OnlyClaude(NoSlotStatusTest); ApplyDig(); FarmReader(); MovedOnly(); MovedSignals(); Members(); OnlyClaude(PlanPrefRedesign); Wired(); }
 
     // a case on the world's members on (AIBaseAreaFlow.WorldMembers), put back after it. OnlyClaude: one member — a pass-on reply
     // (429 · 503 login …) has no next member and is a failed call (the cases of the failed-call retries, the down spell, the cap)
@@ -1335,6 +1335,103 @@ public static class BasePlanFlowTests
         var unrelatedOpen = AIBasePlanFlow.ResolvedSlotSignals(rec);
         Program.Check(res.Count == 1 && res[0].Key == "slot:station1x1" && !res[0].Stands && skipped.Count == 0 && waitingOpen.Count == 0 && unrelatedOpen.Count == 1,
             "BASEPLANFLOW ResolvedSlotSignals: free non-digging slot emits Stands=false; active skipKeys and matching open dig wait are preserved, unrelated farm dig does not block");
+    }
+
+    static void PlanPrefRedesign()
+    {
+        // 1. PlanPrefBase / PlanPrefFarm use host: false (BypassCap false, no Unstick, respects HourJudges)
+        var w = new W("llm");
+        var rec = new BasePlanRecord { BaseId = "base", BaseX = 0, BaseY = 0 };
+        rec.Signals.Add(new BasePlanSignal { Key = "slot:station2x2", Tries = 2, Stuck = true });
+        w.Set.Put(rec);
+        var trBase = w.B.PlanPrefBase(w.Look, w.Now, reread: true);
+        var baseJob = w.F.Jobs.FirstOrDefault(j => j.Kind == AIBasePlanFlow.BasePlan);
+        Program.Check(trBase == JudgeTrig.Queued && baseJob != null && !baseJob.BypassCap && baseJob.Why == JudgeWhy.HostAgain
+            && rec.Signal("slot:station2x2").Stuck,
+            "BASEPLANFLOW PlanPrefBase: uses host:false (no BypassCap, does not unstick stuck signals)");
+
+        // 2. Ready 1-turn job + reread:true resets Map=null, State=Waiting so fresh prefs are re-read
+        var dRead = w.Until(30_000);
+        w.In.HostNotes.Add("기존 선호");
+        w.F.MapRead(dRead.Job, AIBasePlanFlow.MapOf(w.In, w.Look, w.Ask), w.Now);
+        string oldHash = dRead.Job.MapHash;
+        bool wasReady = dRead.Job.State == JudgeState.Ready;
+        w.In.HostNotes[0] = "새 선호";
+        var trReread = w.B.PlanPrefBase(w.Look, w.Now, reread: true);
+        bool resetToWait = dRead.Job.State == JudgeState.Waiting && dRead.Job.Map == null && dRead.Job.LastLook == -1 && dRead.Job.WaitSince == -1;
+        var dRead2 = w.Until(30_000);
+        w.F.MapRead(dRead2.Job, AIBasePlanFlow.MapOf(w.In, w.Look, w.Ask), w.Now);
+        Program.Check(wasReady && trReread == JudgeTrig.Merged && resetToWait && dRead2.Act == JudgeAct.Read
+            && dRead2.Job == dRead.Job && dRead2.Job.State == JudgeState.Ready && dRead2.Job.MapHash != oldHash,
+            "BASEPLANFLOW PlanPrefBase reread: 1-turn Ready job resets to Waiting and re-reads with updated prefs");
+
+        // 3. Review (turn 2) or Asked > 0 + reread:true keeps current map/state and schedules More with MoreWhy set before More=true
+        dRead2.Job.Review = true;
+        var trReview = w.B.PlanPrefBase(w.Look, w.Now, reread: true);
+        Program.Check(trReview == JudgeTrig.Merged && dRead2.Job.State == JudgeState.Ready && dRead2.Job.Map != null
+            && dRead2.Job.More && dRead2.Job.MoreWhy == JudgeWhy.HostAgain && !dRead2.Job.MoreBypassCap,
+            "BASEPLANFLOW PlanPrefBase reread: Review job preserves turn 2 and schedules More with MoreWhy=HostAgain");
+
+        var wAsk = new W("llm");
+        wAsk.B.PlanPrefFarm(wAsk.Look, wAsk.Now, reread: false);
+        var fRead = wAsk.Until(30_000);
+        wAsk.F.MapRead(fRead.Job, AIBasePlanFlow.MapOf(Farm()), wAsk.Now);
+        fRead.Job.Asked = 1;
+        var trFarmAsked = wAsk.B.PlanPrefFarm(wAsk.Look, wAsk.Now, reread: true);
+        Program.Check(trFarmAsked == JudgeTrig.Merged && fRead.Job.State == JudgeState.Ready && fRead.Job.Map != null
+            && fRead.Job.More && fRead.Job.MoreWhy == JudgeWhy.HostAgain && !fRead.Job.BypassCap && !fRead.Job.MoreBypassCap,
+            "BASEPLANFLOW PlanPrefFarm reread: Asked>0 Ready job preserves retry and schedules More with host:false");
+
+        // 4. PlanPrefBase respects HourJudges cap (host:false)
+        var wCap = new W("llm");
+        for (int i = 0; i < AIBasePlanFlow.HourJudges; i++)
+        {
+            wCap.B.Host(wCap.Rec, wCap.Look, wCap.Now, test: true, member: "claude");
+            var s = ReadSend(wCap);
+            if (s != null) { wCap.Pass(1000); wCap.F.Replied(s, Ok(s, Answer()), wCap.Now); Done(wCap, wCap.Tick()); }
+            wCap.Pass(1000);
+        }
+        wCap.Pass(61_000);
+        var trLimited = wCap.B.PlanPrefBase(wCap.Look, wCap.Now, reread: false);
+        Program.Check(trLimited == JudgeTrig.Limited,
+            $"BASEPLANFLOW PlanPrefBase cap: limited at {AIBasePlanFlow.HourJudges} sends/hour (got {trLimited})");
+
+        // 5. Reading async race: stale ReadSeq result dropped when reread starts a newer read; auto Why promoted on 1-turn reread
+        var wRace = new W("llm");
+        wRace.In.HostNotes.Add("옛 선호");
+        wRace.F.Trigger(AIBasePlanFlow.BasePlan, "base", 0, 0, JudgeWhy.Changed, wRace.Now);
+        var r1 = wRace.Until(30_000);
+        int seq1 = r1.Job.ReadSeq;
+        var staleMap = AIBasePlanFlow.MapOf(wRace.In, wRace.Look, wRace.Ask);
+        wRace.In.HostNotes[0] = "새 선호";
+        var trPromoted = wRace.B.PlanPrefBase(wRace.Look, wRace.Now, reread: true);
+        bool promotedWhy = r1.Job.Why == JudgeWhy.HostAgain && r1.Job.State == JudgeState.Waiting && r1.Job.ReadSeq > seq1;
+        var r2 = wRace.Until(30_000);
+        int seq2 = r2.Job.ReadSeq;
+        // Stale async result from read #1 arrives while read #2 is Reading -> must be dropped
+        wRace.F.MapRead(r1.Job, staleMap, wRace.Now, seq1);
+        bool stayedReading = r2.Job.State == JudgeState.Reading && r2.Job.Map == null;
+        var freshMap = AIBasePlanFlow.MapOf(wRace.In, wRace.Look, wRace.Ask);
+        wRace.F.MapRead(r2.Job, freshMap, wRace.Now, seq2);
+        Program.Check(r1.Act == JudgeAct.Read && trPromoted == JudgeTrig.Merged && promotedWhy
+            && r2.Act == JudgeAct.Read && r2.Job == r1.Job && seq2 > seq1 && stayedReading
+            && r2.Job.State == JudgeState.Ready && r2.Job.MapHash == freshMap.Hash && freshMap.Hash != staleMap.Hash,
+            "BASEPLANFLOW PlanPrefBase Reading race: stale ReadSeq dropped, 1-turn auto Why promoted to HostAgain, newer read accepted");
+
+        // 6. Ready auto Changed job + separate-turn explicit redesign (reread:true) promotes Why and rereads latest prefs
+        var wAutoReady = new W("llm");
+        wAutoReady.In.HostNotes.Add("첫 턴 선호");
+        wAutoReady.F.Trigger(AIBasePlanFlow.BasePlan, "base", 0, 0, JudgeWhy.Changed, wAutoReady.Now);
+        var ar1 = wAutoReady.Until(30_000);
+        wAutoReady.F.MapRead(ar1.Job, AIBasePlanFlow.MapOf(wAutoReady.In, wAutoReady.Look, wAutoReady.Ask), wAutoReady.Now, ar1.Job.ReadSeq);
+        string autoOldHash = ar1.Job.MapHash;
+        wAutoReady.In.HostNotes[0] = "둘째 턴 선호";
+        var trAutoReady = wAutoReady.B.PlanPrefBase(wAutoReady.Look, wAutoReady.Now, reread: true);
+        bool autoReadyPromoted = trAutoReady == JudgeTrig.Merged && ar1.Job.Why == JudgeWhy.HostAgain && ar1.Job.State == JudgeState.Waiting;
+        var ar2 = wAutoReady.Until(30_000);
+        wAutoReady.F.MapRead(ar2.Job, AIBasePlanFlow.MapOf(wAutoReady.In, wAutoReady.Look, wAutoReady.Ask), wAutoReady.Now, ar2.Job.ReadSeq);
+        Program.Check(autoReadyPromoted && ar2.Act == JudgeAct.Read && ar2.Job.State == JudgeState.Ready && ar2.Job.MapHash != autoOldHash,
+            "BASEPLANFLOW PlanPrefBase Ready auto reread: promotes Changed to HostAgain and re-reads fresh prefs");
     }
 
     static void Wired()

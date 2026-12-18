@@ -121,11 +121,12 @@ public static class GoalContractTests
 
         string form = planner.Substring(planner.IndexOf("private static string StepForm"));
         string check = planner.Substring(planner.IndexOf("private static string CheckGoal("));
-        int direct = check.IndexOf("if (d == AIGoalKinds.Of(GoalKind.Sleep).WireName || d == AIGoalKinds.Of(GoalKind.Use).WireName) return StepForm(formStep);");
+        int directSleep = check.IndexOf("if (d == AIGoalKinds.Of(GoalKind.Sleep).WireName) return StepForm(formStep);");
+        int directUse = check.IndexOf("if (d == AIGoalKinds.Of(GoalKind.Use).WireName) return StepForm(formStep) ?? UseRefused(formStep);");
         int inventory = check.IndexOf("if (AIGoalKinds.TryWire(d, out var ik) && (AIGoalKinds.IsInventory(ik)");
-        Program.Check(direct > 0 && inventory > direct && form.IndexOf("GoalKind.Use).WireName") < form.IndexOf("AIGoalKinds.IsInventory(ik)")
+        Program.Check(directSleep > 0 && directUse > directSleep && inventory > directUse && form.IndexOf("GoalKind.Use).WireName") < form.IndexOf("AIGoalKinds.IsInventory(ik)")
             && form.Contains("\"잠자기는 인자를 받지 않음\"") && form.Contains("AIInventoryGoalForm.Check(s) ?? (AIBrain.TryDeclaredItemPublic(s.Item ?? \"\", out _, out _) ? null : $\"모르는 품목 '{s.Item}'\")"),
-            "CheckGoal sends sleep / use to StepForm with the whole step before the inventory check (no world check at acceptance); StepForm: the sleep form, the use form then strict declared ObjectID item");
+            "CheckGoal sends sleep to StepForm and use to StepForm ?? UseRefused before the inventory check; StepForm checks sleep form, use form, then strict declared ObjectID item");
 
         Program.Check(AIBedChoice.First(new List<(bool, bool)>(), out string w0) == -1 && w0 == AIBedChoice.NoneInView
             && AIBedChoice.First(new List<(bool, bool)> { (true, false), (true, false) }, out string w1) == -1 && w1 == AIBedChoice.AllTaken

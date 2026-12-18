@@ -233,6 +233,8 @@ public class RetreatBuild
     RetreatBuild server => this;
     int left;
     bool Walkable(int x, int y) => y == 0 && x >= left && x <= 0;
+    static class UnityEngine { public static class Time { public static float realtimeSinceStartup; } }
+    bool HasActiveDangerAtLive(object w, object p, float x, float y, float now) => false;
     TunnelPlan OpenPlanC(RetreatBuild w, object p, int2 to, out string why)
     {
         var path = AITunnelSearch.Find((0,0), (to.x,to.y), (-9,-1), (1,1), (x,y) => Walkable(x,y) ? 1 : -1);

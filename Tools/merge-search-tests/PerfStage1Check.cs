@@ -69,8 +69,8 @@ public static class PerfStage1Check
 
     static void CheckPoolCaps()
     {
-        Require(Tiles.KeepMaxTiles == (1 << 17), $"TileScratch.KeepMaxTiles expected {1 << 17}, got {Tiles.KeepMaxTiles}");
-        Require(FScratch.KeepMaxNodes == (1 << 18), $"FrontierScratch.KeepMaxNodes expected {1 << 18}, got {FScratch.KeepMaxNodes}");
+        Require(Tiles.KeepMaxTiles == (1 << 14), $"TileScratch.KeepMaxTiles expected {1 << 14}, got {Tiles.KeepMaxTiles}");
+        Require(FScratch.KeepMaxNodes == (1 << 17), $"FrontierScratch.KeepMaxNodes expected {1 << 17}, got {FScratch.KeepMaxNodes}");
     }
 
     static void CheckBeginBodyPlanReleaseAndReuse()

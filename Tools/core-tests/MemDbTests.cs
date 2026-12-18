@@ -198,7 +198,7 @@ public static class MemDbTests
         {
             C(AISqliteNative.Version().StartsWith("3."), $"MDB0 winsqlite3 loads by P/Invoke ({AISqliteNative.Version()}, {IntPtr.Size * 8}-bit, threadsafe {AISqliteNative.sqlite3_threadsafe()})");
             TeammateScene.SightTests.Run();
-            Create(); Reopen(); Refusals(); R1Boundary(); R1RealLock(); AckLost(); RestartAfterFailure();
+            Create(); Reopen(); JournalSizeLimit(); Refusals(); R1Boundary(); R1RealLock(); AckLost(); RestartAfterFailure();
             FilesUnchanged(); GoalAtomic(); OrderPersistence(); Chests(); R3(); Ids(); CellsGrants(); Exposure(); FreshStart(); Unparsed(); SwitchWiring();
             MemCatalogTests.Run();   // 단계 C: the catalog, schema 2, the chest-only views
             MemDbReviewTests.Run();   // the review of 2026-11-15: open failures, rejected counting, the load's end of a known run, receipts
@@ -260,6 +260,63 @@ public static class MemDbTests
         C(rows.Count == 5 && rows[3][1] == "1" && rows[4][1] == "2" && rows[3][2] == "4" && rows[4][2] == "5" && rows[3][0] == w2.Epoch && rows[0][0] == ep1,
             "MDB-A2 the new epoch's numbers start at 1 again while the committed sequence goes on 4, 5 (no number reused)");
         w2.Stop(2000);
+    }
+
+    // Journal size limit: default Open sets 50 MiB; under a smaller limit, writes during a held read transaction
+    // exceed the limit without failing or losing data, and subsequent writes shrink the WAL via autocheckpoint.
+    private static void JournalSizeLimit()
+    {
+        string db1 = NewDb(out _);
+        using (var d = AIMemDb.Open(db1, World))
+        {
+            long lim = d.Connection.ScalarLong("PRAGMA journal_size_limit", -1);
+            C(AIMemDb.DefaultJournalSizeLimit == 52428800L && lim == AIMemDb.DefaultJournalSizeLimit,
+                $"MDB-WAL1 default AIMemDb.Open sets PRAGMA journal_size_limit={AIMemDb.DefaultJournalSizeLimit} (got {lim})");
+        }
+
+        const long smallLimit = 256L * 1024;
+        string db2 = NewDb(out _);
+        string walPath = db2 + "-wal";
+        string payload = "{\"p\":\"" + new string('a', 32 * 1024) + "\"}";
+        int seq = 0;
+        bool WriteOne(AIMemDb target)
+        {
+            seq++;
+            var b = new AIMemBatch("claude", "exp") { Epoch = "wal-test", SourceSeq = seq };
+            b.Add(new AIMemEvent { Member = "claude", Session = "s1", SourceEventId = seq, Kind = "tick", OccurredUtc = 1000 + seq, KnownUtc = 1000 + seq, PayloadJson = payload });
+            var res = target.Apply(b, 1000 + seq);
+            return res.Rejected == null && !res.Duplicate && !res.Conflict && res.Committed == seq;
+        }
+
+        using (var d = AIMemDb.Open(db2, World, journalSizeLimit: smallLimit))
+        {
+            long lim = d.Connection.ScalarLong("PRAGMA journal_size_limit", -1);
+            C(lim == smallLimit, $"MDB-WAL2 custom journal_size_limit={smallLimit} applied (got {lim})");
+
+            bool allOk = WriteOne(d);
+            long walPeak = 0;
+            using (var reader = Ro(db2))
+            {
+                reader.Exec("BEGIN");
+                long seenBefore = reader.ScalarLong("SELECT COUNT(*) FROM events", -1);
+                for (int i = 0; i < 30; i++) allOk &= WriteOne(d);
+                walPeak = File.Exists(walPath) ? new FileInfo(walPath).Length : 0;
+                C(allOk && seenBefore == 1 && walPeak > smallLimit,
+                    $"MDB-WAL2 writes succeed past journal_size_limit while reader holds snapshot (committed {d.Committed}, walPeak {walPeak} > {smallLimit})");
+                reader.Exec("COMMIT");
+            }
+
+            long walAfter = walPeak;
+            for (int i = 0; i < 200; i++)
+            {
+                allOk &= WriteOne(d);
+                walAfter = File.Exists(walPath) ? new FileInfo(walPath).Length : 0;
+                if (walAfter <= smallLimit) break;
+            }
+            long totalEvents = d.Connection.ScalarLong("SELECT COUNT(*) FROM events", -1);
+            C(allOk && totalEvents == seq && d.Committed == seq && walAfter <= smallLimit && walAfter < walPeak,
+                $"MDB-WAL2 after reader release, automatic checkpoint shrinks WAL without data loss (events {totalEvents}/{seq}, wal {walPeak} -> {walAfter} <= {smallLimit})");
+        }
     }
 
     // A3: a file that is not this world's finished database is refused and never overwritten

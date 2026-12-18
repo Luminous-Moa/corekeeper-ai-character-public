@@ -252,9 +252,16 @@ namespace PlacePlanScene
         public static readonly HashSet<(ObjectID item, int2 tile)> EntitiesOn = new HashSet<(ObjectID, int2)>();
         public static readonly HashSet<int2> ForTileOkTiles = new HashSet<int2>();
         public static Func<int2, bool> ForTileNoStandFn;
+        public static Func<ObjectID, bool> IsTilemapItemFn;
         public static string LastBlockedNote = "";
 
         public static int2 SizeOf(ObjectID item) => ItemSize;
+        public static bool IsTilemapItem(World w, ObjectID item)
+        {
+            if (IsTilemapItemFn != null) return IsTilemapItemFn(item);
+            var info = PugDatabase.GetObjectInfo(item, 0);
+            return info != null && info.tileType != TileType.none;
+        }
         public static string NoPlaceText(AITileReader tr, int2 f) => null;
         public static bool IsLava(AITileReader tr, int2 f) => false;
         public static bool CanGoOnWater(ObjectID item) => false;
@@ -344,8 +351,14 @@ namespace PlacePlanScene
         static string Me => AIAgent.Cur?.Name ?? "";
         public static bool BaseItemResult = true;
         public static bool InMainResult = true;
+        public static Func<World, int2, bool> HasBaseItemAtFn;
+        public static Func<ObjectID, IList<BasePlanSlot>, IList<(int x, int y)>> NearSlotsForFn;
 
         public static bool BaseItem(World w, ObjectID id) => BaseItemResult && id != ObjectID.None;
+        static bool HasBaseItemAt(World w, int2 t)
+            => HasBaseItemAtFn != null ? HasBaseItemAtFn(w, t) : AIEdge.PlacedAt(w, t, out ObjectID atId) != Entity.Null && (atId == ObjectID.None || BaseItem(w, atId));
+        static IList<(int x, int y)> NearSlotsFor(World w, ObjectID item, IList<BasePlanSlot> slots)
+            => NearSlotsForFn != null ? NearSlotsForFn(item, slots) : AIFirstRepair.NearSlots(item, slots as List<BasePlanSlot>);
         static void Fresh()
         {
             string w = AIPlayerSpikeMod.WorldId ?? "";
@@ -373,6 +386,8 @@ namespace PlacePlanScene
             LastWalkBack = false;
             BaseItemResult = true;
             InMainResult = true;
+            HasBaseItemAtFn = null;
+            NearSlotsForFn = null;
         }
     }
 
@@ -489,6 +504,8 @@ namespace PlacePlanScene
 
         public static List<AICandidate> RunCandidatesNow(World w, Entity p, AIObservation o, string curKey = "")
             => CandidatesNow(w, p, o, curKey);
+        public static bool RunHolds(World w, AITileReader tr, ObjectID item, int2 p)
+            => Holds(w, tr, item, p);
     }
 
     public static class SceneReset
@@ -526,6 +543,7 @@ namespace PlacePlanScene
             AIPlaceSpot.EntitiesOn.Clear();
             AIPlaceSpot.ForTileOkTiles.Clear();
             AIPlaceSpot.ForTileNoStandFn = null;
+            AIPlaceSpot.IsTilemapItemFn = null;
             AIPlaceSpot.LastBlockedNote = "";
             AIBasePlan.On = false;
             AIBasePlan.Slots = null;

@@ -80,6 +80,7 @@ partial class Program {
   FacilityConfirmations();
   BatchRepairAILifeChecks();
   UiActionFreeTickChecks();
+  BossStatueActivationChecks();
   Console.WriteLine(failed==0?$"LIFE CRAFT CHECKS OK ({checks})":$"FAILED {failed} of {checks}");return failed;
  }
  // 2026-11-08 gaps: every chest within 10 tiles of the station supplies materials (shared chests, host's included), and a
@@ -153,7 +154,7 @@ partial class Program {
  // 가방상자 실기2 [5] (2026-11-10, dev-58 need2): a remembered out-of-view station's 'go and check' walk was the only craft
  // candidate, so the preparation skipped the shortage count (no NoteMissing, no need on the bag menu), the station step of the
  // life list said a fixed sentence instead of the real shortage, and the walk said nothing of the known bag materials.
- static void ResetPrefabCaches(){foreach(var n in new[]{"_prefabRecipes","_prefabManual"})((System.Collections.IDictionary)typeof(AICraft).GetField(n,System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static).GetValue(null)).Clear();}
+ static void ResetPrefabCaches(){foreach(var n in new[]{"_prefabRecipes","_prefabManual","_prefabBossStatue"})((System.Collections.IDictionary)typeof(AICraft).GetField(n,System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static).GetValue(null)).Clear();}
  static void Bagfix3CraftChecks(){
   var(world,player,bag)=Setup();world.EntityManager.Remove(new Entity{Index=3,Version=7});bag[0]=Item(ObjectID.Wood,1);
   var prefab=new Entity{Index=1000+(int)ObjectID.WoodenWorkBench};world.EntityManager.Put(prefab,new CraftingCD());var pr=new DynamicBuffer<CanCraftObjectsBuffer>();pr.Add(new(){objectID=ObjectID.Torch,amount=1});world.EntityManager.PutBuffer(prefab,pr);
@@ -676,5 +677,230 @@ partial class Program {
    && rg.IsCompleted && rg.DoneItems.Count == 2 && rg.RemainingSlots().Length == 0
    && allSeparatesSameItemBySlot,
    $"batch repair AILife integration: pin1={firstRepairOk && firstWalkOk && firstRecorded && firstRepeatBlocked}, pin2={secondRepairOk && secondWalkOk && secondRecorded && secondRepeatBlocked}, stale={staleRevBlocked}, swapped={swappedRejected}, allBySlot={allSeparatesSameItemBySlot}, done={rg.DoneItems.Count}, completed={rg.IsCompleted}");
+ }
+ static void BossStatueActivationChecks()
+ {
+  try
+  {
+   PugDatabase.Data[(int)ObjectID.RitualDagger] = new()
+   {
+    isStackable = false,
+    initialAmount = 1,
+    requiredObjectsToCraft = new() { Values = new[] { new ObjectWithAmount { objectID = ObjectID.Wood, amount = 1 } } },
+   };
+   PugDatabase.Data[(int)ObjectID.BirdBossScanner] = new()
+   {
+    isStackable = false,
+    initialAmount = 1,
+    requiredObjectsToCraft = new() { Values = new[] { new ObjectWithAmount { objectID = ObjectID.Wood, amount = 1 } } },
+   };
+
+   void PutBossPrefab(World w, ObjectID statueId, ObjectID crystalId, ObjectID recipeId)
+   {
+    var p = new Entity { Index = 1000 + (int)statueId };
+    w.EntityManager.Put(p, new BossStatueCD { acceptsCrystalID = crystalId });
+    w.EntityManager.Put(p, new CraftingCD { craftingType = CraftingType.BossStatue });
+    var r = new DynamicBuffer<CanCraftObjectsBuffer>();
+    r.Add(new() { objectID = recipeId, amount = 1 });
+    w.EntityManager.PutBuffer(p, r);
+   }
+
+   Entity PutBossEntity(World w, int index, ObjectID statueId, ObjectID crystalId, ObjectID recipeId, float3 pos, bool hasCrystal, ObjectID slotItem = ObjectID.None)
+   {
+    var e = new Entity { Index = index, Version = 3 };
+    w.EntityManager.Put(e, new ObjectDataCD { objectID = statueId });
+    w.EntityManager.Put(e, new LocalTransform { Position = pos });
+    w.EntityManager.Put(e, new BossStatueCD { acceptsCrystalID = crystalId, hasCrystal = hasCrystal });
+    w.EntityManager.Put(e, new CraftingCD { craftingType = CraftingType.BossStatue });
+    var r = new DynamicBuffer<CanCraftObjectsBuffer>();
+    r.Add(new() { objectID = recipeId, amount = 1 });
+    w.EntityManager.PutBuffer(e, r);
+    var c = new DynamicBuffer<ContainedObjectsBuffer>();
+    c.Add(slotItem == ObjectID.None ? default : Item(slotItem, 1));
+    w.EntityManager.PutBuffer(e, c);
+    return e;
+   }
+
+   // 1. Inactive boss statue is blocked across discovery, selection, recipe read, direct queue, approach probe, and chain open set.
+   {
+    var (world, player, _) = Setup();
+    ResetPrefabCaches();
+    AIMemory.Remembered.Clear();
+    AIVision.CanSeeFn = null;
+    PutBossPrefab(world, ObjectID.LarvaHiveBossStatue, ObjectID.HiveBossCrystal, ObjectID.RitualDagger);
+    var statue = PutBossEntity(world, 60, ObjectID.LarvaHiveBossStatue, ObjectID.HiveBossCrystal, ObjectID.RitualDagger, new float3(2, 0, 0), hasCrystal: false);
+    var obs = AIObservation.Take(world, player, false);
+    var sel = new LifeSelection { Branch = "craft", Item = "RitualDagger", Where = "station:LarvaHiveBossStatue@2,0", RequestedCount = 1 };
+    var goalNamed = new AIGoal { kind = GoalKind.Craft, item = ObjectID.RitualDagger, count = 1, where = "station:LarvaHiveBossStatue@2,0" };
+    var goalOpen = new AIGoal { kind = GoalKind.Craft, item = ObjectID.RitualDagger, count = 1 };
+    AIGoals.Goal = goalNamed;
+    AIKnowledge.Kinds = new() { ObjectID.LarvaHiveBossStatue };
+
+    bool notInView = !AICraft.StationsInView(world, player).Exists(s => s.id == ObjectID.LarvaHiveBossStatue);
+    bool notInPlaces = AICraft.CraftPlaces(world, player, obs, ObjectID.RitualDagger).Count == 0;
+    bool exactNull = AICraft.ExactCandidate(world, player, obs, "", sel) == null;
+    bool readFail = !AICraft.ReadRecipe(world, player, statue, ObjectID.RitualDagger, 1, out _, out string readWhy) && readWhy.Contains("미활성화 보스 석상");
+    bool queueFail = !AICraft.QueueCraft(world, player, statue, ObjectID.RitualDagger, 1, out string queueWhy)
+     && queueWhy.Contains("미활성화 보스 석상")
+     && world.EntityManager.GetBuffer<UIActionBuffer>(player).Length == 0;
+    bool probeBlocked = !AICraft.EvaluateCraftApproach(world, player, obs, goalNamed, "", false, null, null, null).Eligible
+     && !AICraft.EvaluateCraftApproach(world, player, obs, goalOpen, "", false, null, null, null).Eligible;
+    bool prefabClosed = !AICraft.PrefabManual(world, ObjectID.LarvaHiveBossStatue)
+     && !AICraft.IsBossStatueRecipesOpen(world, ObjectID.LarvaHiveBossStatue);
+    var chain = AICraft.ChainInputFor(world, player);
+    bool chainClosed = !chain.Open.Contains("RitualDagger") && !chain.StationRecipes.ContainsKey("LarvaHiveBossStatue");
+    Check(notInView && notInPlaces && exactNull && readFail && queueFail && probeBlocked && prefabClosed && chainClosed,
+     $"boss statue inactive: view={notInView}, places={notInPlaces}, exact={exactNull}, read={readFail}({readWhy}), queue={queueFail}({queueWhy}), probe={probeBlocked}, prefab={prefabClosed}, chain={chainClosed}");
+
+    // 2a. Activating via BossStatueCD.hasCrystal immediately opens all crafting paths without clearing caches.
+    world.EntityManager.Put(statue, new BossStatueCD { acceptsCrystalID = ObjectID.HiveBossCrystal, hasCrystal = true });
+    bool activeInView = AICraft.StationsInView(world, player).Exists(s => s.entity == statue);
+    bool activePlaces = AICraft.CraftPlaces(world, player, obs, ObjectID.RitualDagger).Exists(x => x.usable && x.id == "station:LarvaHiveBossStatue@2,0");
+    var activeCand = AICraft.ExactCandidate(world, player, obs, "", sel);
+    bool activeRead = AICraft.ReadRecipe(world, player, statue, ObjectID.RitualDagger, 1, out _, out _);
+    bool activePrefab = AICraft.PrefabManual(world, ObjectID.LarvaHiveBossStatue) && AICraft.IsBossStatueRecipesOpen(world, ObjectID.LarvaHiveBossStatue);
+    bool activeChain = AICraft.ChainInputFor(world, player).Open.Contains("RitualDagger");
+    var activeSkill = activeCand != null ? (CraftSkill)AICraft.Make(activeCand) : null;
+    bool activeSkillOk = activeSkill != null && activeSkill.Start(world, player, 0);
+    if (activeSkillOk) activeSkill.Tick(world, player, 0);
+    var activeQueue = world.EntityManager.GetBuffer<UIActionBuffer>(player);
+    bool activeQueued = activeQueue.Length == 1 && activeQueue[0].actionData.craftActionData.craftingEntity == statue && activeQueue[0].actionData.craftActionData.objectId == ObjectID.RitualDagger;
+    bool activeDirectQueue = AICraft.QueueCraft(world, player, statue, ObjectID.RitualDagger, 1, out _);
+    Check(activeInView && activePlaces && activeCand != null && activeRead && activePrefab && activeChain && activeSkillOk && activeQueued && activeDirectQueue,
+     $"boss statue active (hasCrystal=true): view={activeInView}, places={activePlaces}, exact={activeCand != null}, read={activeRead}, prefab={activePrefab}, chain={activeChain}, skill={activeSkillOk && activeQueued}, queue={activeDirectQueue}");
+   }
+
+   // 2b. Activating via ContainedObjectsBuffer crystal insertion (before hasCrystal flips) matches UI immediately.
+   {
+    var (world, player, _) = Setup();
+    ResetPrefabCaches();
+    PutBossPrefab(world, ObjectID.LarvaHiveBossStatue, ObjectID.HiveBossCrystal, ObjectID.RitualDagger);
+    var statue = PutBossEntity(world, 61, ObjectID.LarvaHiveBossStatue, ObjectID.HiveBossCrystal, ObjectID.RitualDagger, new float3(2, 0, 0), hasCrystal: false, slotItem: ObjectID.HiveBossCrystal);
+    var obs = AIObservation.Take(world, player, false);
+    var sel = new LifeSelection { Branch = "craft", Item = "RitualDagger", Where = "station:LarvaHiveBossStatue@2,0", RequestedCount = 1 };
+    AIGoals.Goal = new AIGoal { kind = GoalKind.None };
+    bool slotView = AICraft.StationsInView(world, player).Exists(s => s.entity == statue);
+    bool slotPlaces = AICraft.CraftPlaces(world, player, obs, ObjectID.RitualDagger).Exists(x => x.usable && x.id == "station:LarvaHiveBossStatue@2,0");
+    var slotCand = AICraft.ExactCandidate(world, player, obs, "", sel);
+    bool slotRead = AICraft.ReadRecipe(world, player, statue, ObjectID.RitualDagger, 1, out _, out _);
+    var slotSkill = slotCand != null ? (CraftSkill)AICraft.Make(slotCand) : null;
+    bool slotSkillOk = slotSkill != null && slotSkill.Start(world, player, 0);
+    if (slotSkillOk) slotSkill.Tick(world, player, 0);
+    bool slotQueued = world.EntityManager.GetBuffer<UIActionBuffer>(player).Length == 1;
+    bool slotDirectQueue = AICraft.QueueCraft(world, player, statue, ObjectID.RitualDagger, 1, out _);
+    Check(slotView && slotPlaces && slotCand != null && slotRead && slotSkillOk && slotQueued && slotDirectQueue,
+     $"boss statue active (crystal in slot): view={slotView}, places={slotPlaces}, exact={slotCand != null}, read={slotRead}, skill={slotSkillOk && slotQueued}, queue={slotDirectQueue}");
+   }
+
+   // 2c. Non-empty slot 1 with empty slot 0 does not activate a boss statue.
+   {
+    var (world, _, _) = Setup();
+    ResetPrefabCaches();
+    var statue = PutBossEntity(world, 64, ObjectID.LarvaHiveBossStatue, ObjectID.HiveBossCrystal, ObjectID.RitualDagger, new float3(2, 0, 0), hasCrystal: false);
+    var buf = world.EntityManager.GetBuffer<ContainedObjectsBuffer>(statue);
+    buf.Add(Item(ObjectID.HiveBossCrystal, 1));
+    bool slot1OnlyInactive = !AICraft.IsBossStatueActivated(world, statue);
+    Check(slot1OnlyInactive, $"boss statue slot 0 empty / slot 1 occupied remains inactive: inactive={slot1OnlyInactive}");
+   }
+
+   // 3. Out-of-view remembered boss statue: blocked while inactive, usable once activated in ECS, conservative false when missing.
+   {
+    var (world, player, _) = Setup();
+    ResetPrefabCaches();
+    AIVision.CanSeeFn = (_, _) => false;
+    PutBossPrefab(world, ObjectID.LarvaHiveBossStatue, ObjectID.HiveBossCrystal, ObjectID.RitualDagger);
+    var statue = PutBossEntity(world, 62, ObjectID.LarvaHiveBossStatue, ObjectID.HiveBossCrystal, ObjectID.RitualDagger, new float3(8, 0, 5), hasCrystal: false);
+    AIBase.Memories.Clear();
+    var nearChest = new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(8, 6), openedUnix = 1 };
+    nearChest.items[ObjectID.Wood] = 5;
+    AIBase.Memories.Add(nearChest);
+    AIMemory.Remembered.Clear();
+    AIMemory.Remembered.Add(new AIMemory.Station { id = ObjectID.LarvaHiveBossStatue, tile = new int2(8, 5) });
+    AIKnowledge.Kinds = new() { ObjectID.LarvaHiveBossStatue };
+    var obs = AIObservation.Take(world, player, false);
+    var sel = new LifeSelection { Branch = "craft", Item = "RitualDagger", Where = "station:LarvaHiveBossStatue@8,5", RequestedCount = 1 };
+    var goalNamed = new AIGoal { kind = GoalKind.Craft, item = ObjectID.RitualDagger, count = 1, where = "station:LarvaHiveBossStatue@8,5" };
+    var goalOpen = new AIGoal { kind = GoalKind.Craft, item = ObjectID.RitualDagger, count = 1 };
+    AIGoals.Goal = goalNamed;
+
+    bool remPlacesOff = AICraft.CraftPlaces(world, player, obs, ObjectID.RitualDagger).Count == 0;
+    bool remExactOff = AICraft.ExactCandidate(world, player, obs, "", sel) == null && AICraft.LastExactWhy.Contains("미활성화 보스 석상");
+    bool remProbeOff = !AICraft.EvaluateCraftApproach(world, player, obs, goalNamed, "", false, null, null, null).Eligible
+     && !AICraft.EvaluateCraftApproach(world, player, obs, goalOpen, "", false, null, null, null).Eligible;
+    bool remListOff = AICraft.RememberedStationsFor(world, player, ObjectID.RitualDagger).Count == 0;
+    bool remOneOff = !AICraft.RememberedStationFor(world, player, ObjectID.RitualDagger).HasValue;
+    bool remChainOff = !AICraft.ChainInputFor(world, player).Open.Contains("RitualDagger");
+    bool activeAtOff = !AICraft.IsActiveBossStatueAt(world, ObjectID.LarvaHiveBossStatue, new int2(8, 5));
+    var ritualMats = AICraft.Materials(world, player, ObjectID.RitualDagger, 1);
+    bool hasRealCost = ritualMats.Count == 1 && ritualMats[0].id == ObjectID.Wood && ritualMats[0].need == 1;
+    bool lockedWhenOff = AICraft.IsLockedByInactiveBossStatue(world, player, ObjectID.RitualDagger)
+     && !AICraft.IsLockedByInactiveBossStatue(world, player, ObjectID.Torch)
+     && !AICraft.IsLockedByInactiveBossStatue(world, player, ObjectID.BirdBossScanner);
+    Check(remPlacesOff && remExactOff && remProbeOff && remListOff && remOneOff && remChainOff && activeAtOff && hasRealCost && lockedWhenOff,
+     $"remembered boss statue inactive: places={remPlacesOff}, exact={remExactOff}({AICraft.LastExactWhy}), probe={remProbeOff}, list={remListOff}, one={remOneOff}, chain={remChainOff}, activeAtOff={activeAtOff}, cost={hasRealCost}, locked={lockedWhenOff}");
+
+    // Activated entity out of view
+    world.EntityManager.Put(statue, new BossStatueCD { acceptsCrystalID = ObjectID.HiveBossCrystal, hasCrystal = true });
+    bool remPlacesOn = AICraft.CraftPlaces(world, player, obs, ObjectID.RitualDagger).Exists(x => x.usable && x.id == "station:LarvaHiveBossStatue@8,5");
+    var remWalk = AICraft.ExactCandidate(world, player, obs, "", sel);
+    bool remExactOn = remWalk != null && remWalk.craftWalk == CraftRole.CheckWalk;
+    bool remProbeOn = AICraft.EvaluateCraftApproach(world, player, obs, goalNamed, "", false, null, null, null).Eligible
+     && AICraft.EvaluateCraftApproach(world, player, obs, goalOpen, "", false, null, null, null).Eligible;
+    bool remListOn = AICraft.RememberedStationsFor(world, player, ObjectID.RitualDagger).Count == 1;
+    bool remOneOn = AICraft.RememberedStationFor(world, player, ObjectID.RitualDagger).HasValue;
+    bool remChainOn = AICraft.ChainInputFor(world, player).Open.Contains("RitualDagger");
+    bool activeAtOn = AICraft.IsActiveBossStatueAt(world, ObjectID.LarvaHiveBossStatue, new int2(8, 5))
+     && !AICraft.IsActiveBossStatueAt(world, ObjectID.LarvaHiveBossStatue, new int2(9, 5));
+    bool unlockedWhenOn = !AICraft.IsLockedByInactiveBossStatue(world, player, ObjectID.RitualDagger);
+    Check(remPlacesOn && remExactOn && remProbeOn && remListOn && remOneOn && remChainOn && activeAtOn && unlockedWhenOn,
+     $"remembered boss statue active out of view: places={remPlacesOn}, exact={remExactOn}, probe={remProbeOn}, list={remListOn}, one={remOneOn}, chain={remChainOn}, activeAtOn={activeAtOn}, unlocked={unlockedWhenOn}");
+
+    // Missing entity remains conservatively closed
+    world.EntityManager.Remove(statue);
+    bool missingClosed = !AICraft.IsBossStatueRecipesOpen(world, ObjectID.LarvaHiveBossStatue)
+     && !AICraft.RememberedStationFor(world, player, ObjectID.RitualDagger).HasValue
+     && !AICraft.IsActiveBossStatueAt(world, ObjectID.LarvaHiveBossStatue, new int2(8, 5));
+    Check(missingClosed, $"missing boss statue stays conservatively closed: closed={missingClosed}");
+   }
+
+   // 4. Mid/late biome boss statue (BiomeBossStatue without BossStatueCD) is not gated.
+   {
+    var (world, player, _) = Setup();
+    ResetPrefabCaches();
+    AIVision.CanSeeFn = null;
+    var naturePrefab = new Entity { Index = 1000 + (int)ObjectID.NatureBossStatue };
+    world.EntityManager.Put(naturePrefab, new CraftingCD { craftingType = CraftingType.BiomeBossStatue });
+    var npr = new DynamicBuffer<CanCraftObjectsBuffer>();
+    npr.Add(new() { objectID = ObjectID.BirdBossScanner, amount = 1 });
+    world.EntityManager.PutBuffer(naturePrefab, npr);
+    var nature = new Entity { Index = 63, Version = 1 };
+    world.EntityManager.Put(nature, new ObjectDataCD { objectID = ObjectID.NatureBossStatue });
+    world.EntityManager.Put(nature, new LocalTransform { Position = new float3(2, 0, 0) });
+    world.EntityManager.Put(nature, new CraftingCD { craftingType = CraftingType.BiomeBossStatue });
+    var nr = new DynamicBuffer<CanCraftObjectsBuffer>();
+    nr.Add(new() { objectID = ObjectID.BirdBossScanner, amount = 1 });
+    world.EntityManager.PutBuffer(nature, nr);
+    AIKnowledge.Kinds = new() { ObjectID.NatureBossStatue };
+
+    bool biomeInView = AICraft.StationsInView(world, player).Exists(s => s.entity == nature);
+    bool biomeRead = AICraft.ReadRecipe(world, player, nature, ObjectID.BirdBossScanner, 1, out _, out _);
+    bool biomePrefab = AICraft.PrefabManual(world, ObjectID.NatureBossStatue)
+     && AICraft.IsBossStatueRecipesOpen(world, ObjectID.NatureBossStatue);
+    bool biomeQueue = AICraft.QueueCraft(world, player, nature, ObjectID.BirdBossScanner, 1, out _);
+    bool biomeChain = AICraft.ChainInputFor(world, player).Open.Contains("BirdBossScanner");
+    bool biomeUnlocked = !AICraft.IsLockedByInactiveBossStatue(world, player, ObjectID.BirdBossScanner);
+    Check(biomeInView && biomeRead && biomePrefab && biomeQueue && biomeChain && biomeUnlocked,
+     $"biome boss statue not gated: view={biomeInView}, read={biomeRead}, prefab={biomePrefab}, queue={biomeQueue}, chain={biomeChain}, unlocked={biomeUnlocked}");
+   }
+  }
+  finally
+  {
+   AIVision.CanSeeFn = null;
+   AIMemory.Remembered.Clear();
+   AIBase.Memories.Clear();
+   AIKnowledge.Kinds = new() { ObjectID.WoodenWorkBench };
+   AIGoals.Goal = new AIGoal { kind = GoalKind.None };
+   ResetPrefabCaches();
+  }
  }
 }

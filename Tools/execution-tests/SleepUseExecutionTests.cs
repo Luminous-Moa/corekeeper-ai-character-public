@@ -840,6 +840,62 @@ public static class SleepUseExecutionTests
                 && RejectOf("{\"decision\":\"set\",\"goal\":{\"do\":\"sleep\",\"item\":null}}") == null
                 && RejectOf("{\"decision\":\"set\",\"goal\":{\"do\":\"use\",\"item\":\"HealingPotion\",\"where\":null}}") == null;
             check(badItems && badRejected, $"JD6-4: use strict ObjectID + sleep/use empty/\"null\" rejection (items={badItems} rej={badRejected})");
+
+            // 9b) D4 UseRefused + PullBackCutForInvalidUse with populated PugDatabase.InfoMap
+            try
+            {
+                void SeedUseInfo()
+                {
+                    PugDatabase.ResetForTest();
+                    PugDatabase.InfoMap[ObjectID.Wood] = new ObjectInfo { objectType = ObjectType.NonUsable };
+                    PugDatabase.InfoMap[ObjectID.CopperOre] = new ObjectInfo { objectType = ObjectType.NonUsable };
+                    PugDatabase.InfoMap[ObjectID.HeartBerry] = new ObjectInfo { objectType = ObjectType.Eatable };
+                    PugDatabase.InfoMap[ObjectID.Torch] = new ObjectInfo { objectType = ObjectType.CastingItem };
+                    PugDatabase.InfoMap[ObjectID.YellowFirefly] = new ObjectInfo { objectType = ObjectType.Instrument };
+                    // ObjectID.HealingPotion intentionally absent -> null ObjectInfo allowed through
+                }
+                string RejectSeeded(string answerJson)
+                {
+                    Harness.Reset();
+                    SeedUseInfo();
+                    AIPlanner.Auto = true;
+                    var reply = AIPlanProtocol.Read("{\"ok\":true,\"answer\":" + answerJson + "}");
+                    var a = reply.Answer;
+                    var goal = new PlanStep(a.GoalDo, a.GoalItem, a.GoalCount, a.GoalWhere, a.GoalKeep, a.GoalSlot, a.GoalMode, a.GoalSecond, a.GoalMaxCount, a.GoalMaxOrder)
+                    { Slots = a.GoalSlots, All = a.GoalAll, SlotsInvalid = a.GoalSlotsInvalid, AllInvalid = a.GoalAllInvalid, AllGiven = a.GoalAllGiven, CountGiven = a.GoalCountGiven };
+                    return AIPlanner.CheckGoalForTest(Harness.World, Harness.Player, goal, goal.Count);
+                }
+
+                string rejNonUsable = RejectSeeded("{\"decision\":\"set\",\"goal\":{\"do\":\"use\",\"item\":\"Wood\"}}");
+                string accEatable = RejectSeeded("{\"decision\":\"set\",\"goal\":{\"do\":\"use\",\"item\":\"HeartBerry\"}}");
+                string accCasting = RejectSeeded("{\"decision\":\"set\",\"goal\":{\"do\":\"use\",\"item\":\"Torch\"}}");
+                string accInstrument = RejectSeeded("{\"decision\":\"set\",\"goal\":{\"do\":\"use\",\"item\":\"YellowFirefly\"}}");
+                string accMissing = RejectSeeded("{\"decision\":\"set\",\"goal\":{\"do\":\"use\",\"item\":\"HealingPotion\"}}");
+
+                Harness.Reset(); SeedUseInfo();
+                var pTakeUse = new List<PlanStep> { new PlanStep("take", "Wood", 1), new PlanStep("use", "Wood", 1) };
+                AIPlanner.CheckReasonForTest(Harness.World, Harness.Player, pTakeUse, out int cutTakeUse, out string whyTakeUse);
+
+                Harness.Reset(); SeedUseInfo();
+                var pStoreTakeUse = new List<PlanStep> { new PlanStep("store", "CopperOre", 1), new PlanStep("take", "Wood", 1), new PlanStep("use", "Wood", 1) };
+                AIPlanner.CheckReasonForTest(Harness.World, Harness.Player, pStoreTakeUse, out int cutStoreTakeUse, out string whyStoreTakeUse);
+
+                Harness.Reset(); SeedUseInfo();
+                var pTakeStoreUse = new List<PlanStep> { new PlanStep("take", "Wood", 1), new PlanStep("store", "Wood", 1), new PlanStep("use", "Wood", 1) };
+                AIPlanner.CheckReasonForTest(Harness.World, Harness.Player, pTakeStoreUse, out int cutTakeStoreUse, out string whyTakeStoreUse);
+
+                bool useRefusedOk = rejNonUsable != null && rejNonUsable.Contains("사용할 수 있는 종류")
+                    && accEatable == null && accCasting == null && accInstrument == null && accMissing == null
+                    && cutTakeUse == 0 && whyTakeUse != null && whyTakeUse.Contains("사용할 수 있는 종류")
+                    && cutStoreTakeUse == 1 && whyStoreTakeUse != null && whyStoreTakeUse.Contains("사용할 수 있는 종류")
+                    && cutTakeStoreUse == 2 && whyTakeStoreUse != null && whyTakeStoreUse.Contains("사용할 수 있는 종류");
+                check(useRefusedOk,
+                    $"D4 UseRefused execution: nonUsable={rejNonUsable != null}, eat/cast/inst/null={accEatable == null}/{accCasting == null}/{accInstrument == null}/{accMissing == null}, cuts={cutTakeUse}/{cutStoreTakeUse}/{cutTakeStoreUse}");
+            }
+            finally
+            {
+                PugDatabase.ResetForTest();
+            }
         }
 
         // 10) JD6-6: Non-combat EatSkill cancelled on sleep/use accept (0 unsent secondary, no 3s hang); combat EatSkill kept; ReplanPending defers general Blocked only

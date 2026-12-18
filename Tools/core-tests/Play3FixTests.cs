@@ -292,7 +292,7 @@ public static class Play3FixTests
         Program.Check(cut == 1 && note.StartsWith("계획을 1단계까지만 받음: 2단계 'craft WaterCan 1'부터 받지 않음 — craft WaterCan: 실행기가 만들 수 없는 레시피"),
             "F: 877.6's plan is taken up to step 1; step 2 'craft WaterCan 1' and after go to last_answer_rejected with the why: " + note);
         string pl = Src("AIPlanner.cs"), craft = Src("AICraft.cs");
-        Program.Check(pl.Contains("for (int i = 1; i < steps.Count && i < max; i++) errs.Add(StepForm(steps[i]) ?? CraftRefused(server, steps[i]));")
+        Program.Check(pl.Contains("string formErr = StepForm(steps[i]) ?? CraftRefused(server, steps[i]);")
             && pl.Contains("string refused = CraftRefused(server, new PlanStep(d, item, count, where));")
             && Between(pl, "private static string CraftRefused(World server, PlanStep s)", "// A later plan step").Contains("if (s == null || s.Do != AIGoalKinds.Of(GoalKind.Craft).WireName ||"),
             "F wiring: later steps (form, then the executor's recipe) and the first / next step's check (CheckGoal craft) name it");

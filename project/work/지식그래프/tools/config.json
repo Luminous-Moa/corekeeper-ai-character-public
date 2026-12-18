@@ -2417,6 +2417,34 @@
       "path": "Assets/AIPlayerSpike/Scripts/Core/WalkFailWords.cs"
     },
     {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIInventory.ErrandFast.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIInventory.StockScope.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIPlanner.Coop.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIBasePlanPrefs.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AICoopBoard.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIFacilityRules.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIFollowSafety.cs"
+    },
+    {
       "container": "빌드 도구(Unity Editor)",
       "path": "Assets/HeadlessTools/Editor/HeadlessSdk.cs"
     }
@@ -2424,5 +2452,5 @@
   "decompRoot": "C:/Dev/_ref/corekeeper-decomp",
   "out": "graph/graph.json",
   "summary": "graph/요약.md",
-  "codeRevision": "77852a0dff9a048fed7d6fff23798e3500ea24e5"
+  "codeRevision": "3d9eba3643503a01677c6369a5736700372cd3f9"
 }

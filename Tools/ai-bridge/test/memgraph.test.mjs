@@ -8,6 +8,8 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { spawnSync } from "node:child_process";
 import * as M from '../memgraph.mjs';
+import { liveBaseChestLine, liveBaseChestSection } from '../memrender.mjs';
+import { readStock, baseChestKeysOf } from '../stock.mjs';
 import { ruleKeys } from '../../knowledge/kg.mjs';
 // memall (review-merge 중-2): the links are off by default and follow the front's new path (plan.mjs linksFollow);
 // these checks are about the links, so all on here unless AI_MEMGRAPH_LINKS fixed them (SW3 / SW4 check the defaults)
@@ -1809,6 +1811,17 @@ console.log('13. avoid_set / avoid_clear (M2 L8) are described, not a bare kind 
   has(M.runQuery(ctx, { q: 'find', text: '슬라임 굴' }).text, '피할 곳 풂 tile:20,0', 'AV5: find by the why');
   has(M.runQuery(ctx, { q: 'find', text: '피할 곳' }).text, "'피할 곳': 관찰 0, 전에 한 말 4", 'AV5: find "피할 곳" reaches all four (the answer\'s, src llm)');
 }
+{
+  const d = charDir('avauto');
+  const evs = [E('session_start', 0),
+    E('avoid_clear', 120, { src: 'llm', ents: ['cell:1,0'], d: { at: 'tile:20,0', tile: [20, 0], r: 6, why: '만료', set: 1793768320, held_s: 1800, zones: 0, report: -1, clock: '2026-11-15T15:40:20.000+09:00' } })];
+  fs.writeFileSync(path.join(d, 'events.jsonl'), evs.map((e) => JSON.stringify(e)).join('\n') + '\n');
+  fs.writeFileSync(path.join(d, 'exp_state.json'), JSON.stringify({ v: 1, next: nid + 1, play: 200 }));
+  const ctx = M.context({ root: ROOT, world: W, member: 'avauto', game });
+  const wh = M.runQuery(ctx, { q: 'when', ago_min: [10, 0] }).text;
+  has(wh, '피할 곳 풂 tile:20,0 반경 6(만료) · 걸려 있던 시간 30분', 'AV6: automatic prune avoid_clear rendered');
+  ok(wh.includes('(자동 만료·기지 정리)') && !wh.includes('보고 #-1') && !wh.includes('위쪽 판단이 정한 것'), 'AV6 (R-1): automatic prune uses (자동 만료·기지 정리), not report #-1', wh);
+}
 // ---------------------------------------------------------------- 14. aboutdup (2026-11-18): an attempt once in about o:
 console.log('14. about o: shows an attempt aimed at it once (its end event line, with the placing note)');
 {
@@ -2085,6 +2098,203 @@ console.log('10. base chest memory exclusion (near, near show, about, find; null
   const noticeHits = fMulti.match(/\[기지 상자 \d+개 — 최신 내용은 이번 보고의 team\.base·chests 참고\]/g) || [];
   ok(noticeHits.length === 1 && noticeHits[0] === '[기지 상자 3개 — 최신 내용은 이번 보고의 team.base·chests 참고]',
     'BASECHEST5: find chest aggregates base chest notice into a single line across chest kinds', fMulti);
+
+  // Live body.stock base chest recall: !S independence, Korean objKey, canonical role exact match,
+  // non-match on "나무 벽"/"요리 솥", about allowed pass without kg.widenView, removed base chest blocked by base_bounds,
+  // NoWay separation, table_stale freshness, narrow vs full mode, outpost near hint.
+  const dLive = charDir('basechest_live');
+  const WOOD_ID = +game.byName.get('Wood').slice(2);
+  const FURNACE_ID = +game.byName.get('Furnace').slice(2);
+  const HELM_ID = +game.byName.get('CopperHelm').slice(2);
+  const WALL_WOOD_ID = +game.byName.get('WallWoodBlock').slice(2);
+  fs.writeFileSync(path.join(dLive, 'events.jsonl'), [E('session_start', 0)].map((e) => JSON.stringify(e)).join('\n') + '\n');
+  fs.writeFileSync(path.join(dLive, 'exp_state.json'), JSON.stringify({ v: 1, next: nid + 1, play: 1200 }));
+  // Intentionally omit CopperHelm from known.json to test allowed(ctx) pass for opened base chest items without widening ctx.view.
+  fs.writeFileSync(path.join(dLive, 'known.json'), JSON.stringify({ version: 1, seenId: [CHEST_ID, BAR_ID, WOOD_ID, FURNACE_ID], seenAt: [T(100), T(100), T(100), T(100)], heldId: [BAR_ID], heldAt: [T(100)], tiles: [], tilesAt: [], dropSrc: [], dropItem: [] }));
+  // Stale memory.json has old CopperBar=99 at (2,0) and a deleted base chest at (5,0) with CopperBar=77.
+  fs.writeFileSync(path.join(dLive, 'memory.json'), JSON.stringify({
+    baseSet: 1, baseXY: [0, 0],
+    chestId: [CHEST_ID, CHEST_ID, CHEST_ID],
+    chestXY: [2, 0, 5, 0, 28, 0],
+    chestSeen: [T(1100), T(1100), T(1100)],
+    chestPlaced: [1, 1, 0],
+    chestOpened: [T(500), T(500), T(1000)],
+    chestSlots: [18, 10, 18, 10, 18, 14],
+    chestItems: [0, BAR_ID, 99, 1, BAR_ID, 77, 2, BAR_ID, 3],
+  }));
+  const liveStockRaw = {
+    v: 2,
+    scopes: {
+      know: { label: '아는 상자 합(남의 몫 포함)', summed: 4, items: { CopperBar: 12, Furnace: 2, CopperHelm: 4, WallWoodBlock: 50 }, unseen: [], noway: [{ at: [4, 0], items: { CopperBar: 6 } }] },
+      'base:base': { label: '본 기지 상자 합', summed: 3, stale: false, items: { CopperBar: 12, Furnace: 2, CopperHelm: 4, WallWoodBlock: 50 }, unseen: [], noway: [{ at: [4, 0], items: { CopperBar: 6 } }] },
+      'base:tile:200,0': { label: '전초기지 tile:200,0 상자 합', summed: 1, stale: true, items: { Wood: 33 }, unseen: [], noway: [] },
+    },
+    base_lines: [{ base: 'base', line: 0, head: '공용 상자 4개(0초 전 읽음 · 남은 칸 20)', tail: '' }],
+    base_bounds: [
+      { id: 'base', x: 0, y: 0, r: 20, boxes: [[-10, -10, 10, 10]] },
+      { id: 'tile:200,0', x: 200, y: 0, r: 20, boxes: [] },
+    ],
+    targeted: [],
+    outside_lines: [],
+    stations: [],
+    chests: [
+      { key: 'chest:InventoryChest@2,0', id: 'InventoryChest', x: 2, y: 0, base: 'base', opened: true, free: 10, slots: 18, opened_unix: T(1190), noway: false, from_table: true, table_live: true, table_stale: false, prompt_visible: true, role: { kind: 'groups', groups: ['mineral'], tag: '[광물]' }, items: { CopperBar: 12 } },
+      { key: 'chest:InventoryChest@3,0', id: 'InventoryChest', x: 3, y: 0, base: 'base', opened: true, free: 5, slots: 18, opened_unix: T(1180), noway: false, from_table: true, table_live: true, table_stale: false, prompt_visible: true, role: { kind: 'groups', groups: ['placeable'], tag: '[설치물]' }, items: { Furnace: 2, WallWoodBlock: 50 } },
+      { key: 'chest:InventoryChest@4,0', id: 'InventoryChest', x: 4, y: 0, base: 'base', opened: true, free: 5, slots: 18, opened_unix: T(1150), noway: true, from_table: true, table_live: true, table_stale: false, prompt_visible: true, role: { kind: 'unused', groups: [], tag: '[안 씀]' }, items: { CopperBar: 6, CopperHelm: 4 } },
+      { key: 'chest:InventoryChest@202,0', id: 'InventoryChest', x: 202, y: 0, base: 'tile:200,0', opened: true, free: 12, slots: 18, opened_unix: T(600), noway: false, from_table: true, table_live: true, table_stale: true, prompt_visible: true, role: { kind: 'none', groups: [], tag: '' }, items: { Wood: 33 } },
+    ],
+  };
+  const liveStock = readStock(liveStockRaw);
+  const cLive = M.context({ root: ROOT, world: W, member: 'basechest_live', game, tile: [0, 0] });
+  cLive.stock = liveStock;
+  cLive.baseChests = baseChestKeysOf(liveStock);
+  cLive.baseChestRecallMode = 'full';
+
+  // BASECHEST6: live stock answers current value (12), separates NoWay (6), blocks stale (99) and deleted chest (5,0 / 77) via base_bounds
+  const fLiveBar = M.runQuery(cLive, { q: 'find', text: '구리 주괴' }).text;
+  ok(fLiveBar.includes('chest:InventoryChest@2,0') && fLiveBar.includes('×12') && fLiveBar.includes('기지 표')
+    && fLiveBar.includes('chest:InventoryChest@4,0') && fLiveBar.includes('가는 길 없음') && fLiveBar.includes('×6')
+    && !fLiveBar.includes('99') && !fLiveBar.includes('tile:5,0') && !fLiveBar.includes('77') && fLiveBar.includes('tile:28,0'),
+    'BASECHEST6: find Korean item returns live stock (12), separates NoWay (6), blocks stale 99 and removed base chest (5,0) via base_bounds', fLiveBar);
+
+  // BASECHEST7: canonical role exact match ("설치물", "안 씀", "[안 씀]") vs non-match ("나무 벽", "요리 솥", "설치물 상자")
+  const fPlaceable = M.runQuery(cLive, { q: 'find', text: '설치물' }).text;
+  const fUnused = M.runQuery(cLive, { q: 'find', text: '안 씀' }).text;
+  const fWoodWall = M.runQuery(cLive, { q: 'find', text: '나무 벽' }).text;
+  const fCookPot = M.runQuery(cLive, { q: 'find', text: '요리 솥' }).text;
+  const fRolePhrase = M.runQuery(cLive, { q: 'find', text: '설치물 상자' }).text;
+  ok(fPlaceable.includes('[지금 기억 · 기지 상자 [설치물] 1개') && fPlaceable.includes('chest:InventoryChest@3,0')
+    && fUnused.includes('[지금 기억 · 기지 상자 [안 씀] 1개') && fUnused.includes('chest:InventoryChest@4,0'),
+    'BASECHEST7a: find matches exact canonical role words (설치물, 안 씀)', `${fPlaceable}\n---\n${fUnused}`);
+  ok(!fWoodWall.includes('기지 상자 [') && !fCookPot.includes('기지 상자 [') && !fRolePhrase.includes('기지 상자 [설치물]'),
+    'BASECHEST7b: find does not falsely role-match "나무 벽", "요리 솥", or non-exact "설치물 상자"', `${fWoodWall}\n---\n${fCookPot}\n---\n${fRolePhrase}`);
+
+  // BASECHEST8: about allows opened base chest item (CopperHelm) without widening ctx.view (qGame still closed!)
+  const aHelm = M.runQuery(cLive, { q: 'about', target: `o:${HELM_ID}` });
+  const gHelm = M.runQuery(cLive, { q: 'game', op: 'how', target: `o:${HELM_ID}` });
+  ok(!aHelm.err && aHelm.text.includes('chest:InventoryChest@4,0') && aHelm.text.includes('가는 길 없음 1곳 합 4개')
+    && !cLive.view.open.has(`o:${HELM_ID}`) && gHelm.err === 'target',
+    'BASECHEST8: about passes allowed(ctx) for opened base chest item while keeping game-open boundary closed', `${aHelm.text}\n---\n${gHelm.text}`);
+
+  // BASECHEST9: near show:["chest"] full vs narrow + outpost stale freshness + outpost hint
+  const nFull = M.runQuery(cLive, { q: 'near', place: 'base', radius: 32, show: ['chest'] }).text;
+  const nOutpost = M.runQuery(cLive, { q: 'near', place: 'tile:200,0', radius: 32, show: ['chest'] }).text;
+  cLive.baseChestRecallMode = 'narrow';
+  const nNarrow = M.runQuery(cLive, { q: 'near', place: 'base', radius: 32, show: ['chest'] }).text;
+  cLive.baseChestRecallMode = 'full';
+  ok(nFull.includes('[지금 기억 · 기지 상자 3개(접근 가능 2개, 가는 길 없음 1개') && nFull.includes('chest:InventoryChest@2,0')
+    && nOutpost.includes('전초기지 tile:200,0') && nOutpost.includes('기지 표·오래됨') && nOutpost.includes('×33')
+    && !nNarrow.includes('[지금 기억 · 기지 상자 3개') && nNarrow.includes('전초기지는 {"q":"near","place":"tile:200,0","show":["chest"]}'),
+    'BASECHEST9: near show:chest returns live base chests in full mode, stale outpost label, and 1-line summary with outpost hint in narrow mode', `${nFull}\n---\n${nOutpost}\n---\n${nNarrow}`);
+
+  // BASECHEST10: !S independence (no memory.json at all, personal spatial memory is null)
+  const dEmptySp = charDir('basechest_empty_sp');
+  fs.writeFileSync(path.join(dEmptySp, 'events.jsonl'), [E('session_start', 0)].map((e) => JSON.stringify(e)).join('\n') + '\n');
+  fs.writeFileSync(path.join(dEmptySp, 'exp_state.json'), JSON.stringify({ v: 1, next: nid + 1, play: 1200 }));
+  fs.writeFileSync(path.join(dEmptySp, 'known.json'), JSON.stringify({ version: 1, seenId: [BAR_ID], seenAt: [T(100)], heldId: [], heldAt: [], tiles: [], tilesAt: [], dropSrc: [], dropItem: [] }));
+  const cEmptySp = M.context({ root: ROOT, world: W, member: 'basechest_empty_sp', game, tile: [0, 0] });
+  cEmptySp.stock = liveStock;
+  cEmptySp.baseChests = baseChestKeysOf(liveStock);
+  cEmptySp.baseChestRecallMode = 'full';
+  const eNear = M.runQuery(cEmptySp, { q: 'near', place: 'here', radius: 32, show: ['chest'] }).text;
+  const eAbout = M.runQuery(cEmptySp, { q: 'about', target: `o:${BAR_ID}` }).text;
+  const eFind = M.runQuery(cEmptySp, { q: 'find', text: '구리 주괴' }).text;
+  ok(eNear.includes('chest:InventoryChest@2,0') && eAbout.includes('접근 가능 1곳 합 12개') && eFind.includes('chest:InventoryChest@2,0'),
+    'BASECHEST10: near, about, and find query live base chests even when personal spatial memory S is null', `${eNear}\n---\n${eAbout}\n---\n${eFind}`);
+
+  // BASECHEST11: hasChestDetail=false falls back to legacy notice (even with base_bounds & partial opened); opened+null items never prints "비어 있음"
+  const corruptStock = readStock({
+    ...liveStockRaw,
+    base_lines: [],
+    chests: [
+      { ...liveStockRaw.chests[0], items: 'corrupt' },
+      ...liveStockRaw.chests.slice(1),
+    ],
+  });
+  const cCorrupt = M.context({ root: ROOT, world: W, member: 'basechest_live', game, tile: [0, 0] });
+  cCorrupt.stock = corruptStock;
+  cCorrupt.baseChests = baseChestKeysOf(corruptStock);
+  cCorrupt.baseChestRecallMode = 'full';
+  const nCorrupt = M.runQuery(cCorrupt, { q: 'near', place: 'base', radius: 32, show: ['chest'] }).text;
+  const corruptLine = liveBaseChestLine(cCorrupt, { key: 'chest:InventoryChest@2,0', id: 'InventoryChest', x: 2, y: 0, base: 'base', opened: true, free: 10, slots: 18, openedUnix: T(1190), noway: false, fromTable: true, tableLive: true, tableStale: false, role: null, items: null }, [0, 0]);
+  ok(!corruptStock.hasChestDetail && !nCorrupt.includes('[지금 기억 · 기지 상자') && nCorrupt.includes('[기지 상자 2개 — 최신 내용은 이번 보고의 team.base·chests 참고]')
+    && corruptLine.includes('내용 확인 안 됨') && !corruptLine.includes('비어 있음'),
+    'BASECHEST11: hasChestDetail=false falls back cleanly without bypassing via base_bounds/opened, and opened+null items prints 내용 확인 안 됨', `${nCorrupt}\n---\n${corruptLine}`);
+
+  // BASECHEST12: outside chest inside non-rectangular base bounding box (base: "") stays visible in near/find/about while absent tile inside base_bounds stays suppressed
+  const dConcave = charDir('basechest_concave');
+  fs.writeFileSync(path.join(dConcave, 'events.jsonl'), [E('session_start', 0)].map((e) => JSON.stringify(e)).join('\n') + '\n');
+  fs.writeFileSync(path.join(dConcave, 'exp_state.json'), JSON.stringify({ v: 1, next: nid + 1, play: 1200 }));
+  fs.writeFileSync(path.join(dConcave, 'known.json'), JSON.stringify({ version: 1, seenId: [CHEST_ID, BAR_ID], seenAt: [T(100), T(100)], heldId: [BAR_ID], heldAt: [T(100)], tiles: [], tilesAt: [], dropSrc: [], dropItem: [] }));
+  // (2,0) live base chest, (5,0) demolished old base chest (absent from stock.chests), (8,8) live outside chest inside ShareBox [-10..10,-10..10]
+  fs.writeFileSync(path.join(dConcave, 'memory.json'), JSON.stringify({
+    baseSet: 1, baseXY: [0, 0],
+    chestId: [CHEST_ID, CHEST_ID, CHEST_ID],
+    chestXY: [2, 0, 5, 0, 8, 8],
+    chestSeen: [T(1100), T(1100), T(1100)],
+    chestPlaced: [1, 1, 0],
+    chestOpened: [T(500), T(500), T(1000)],
+    chestSlots: [18, 10, 18, 10, 18, 14],
+    chestItems: [0, BAR_ID, 99, 1, BAR_ID, 77, 2, BAR_ID, 11],
+  }));
+  const concaveStock = readStock({
+    ...liveStockRaw,
+    chests: [
+      liveStockRaw.chests[0],
+      { key: 'chest:InventoryChest@8,8', id: 'InventoryChest', x: 8, y: 8, base: '', opened: true, free: 14, slots: 18, opened_unix: T(1000), noway: false, from_table: false, table_live: false, table_stale: false, prompt_visible: true, role: { kind: 'none', groups: [], tag: '' } },
+    ],
+  });
+  const cConcave = M.context({ root: ROOT, world: W, member: 'basechest_concave', game, tile: [0, 0] });
+  cConcave.stock = concaveStock;
+  cConcave.baseChests = baseChestKeysOf(concaveStock);
+  cConcave.baseChestRecallMode = 'full';
+  const ccNear = M.runQuery(cConcave, { q: 'near', place: 'base', radius: 20, show: ['chest'] }).text;
+  const ccFind = M.runQuery(cConcave, { q: 'find', text: '구리 주괴' }).text;
+  const ccAbout = M.runQuery(cConcave, { q: 'about', target: `o:${BAR_ID}` }).text;
+  ok(ccNear.includes('tile:8,8') && !ccNear.includes('tile:5,0')
+    && ccFind.includes('tile:8,8') && !ccFind.includes('tile:5,0') && !ccFind.includes('77')
+    && ccAbout.includes('tile:8,8') && !ccAbout.includes('tile:5,0'),
+    'BASECHEST12: outside chest (base:"") inside bounding box stays visible in near/find/about while absent tile (5,0) is suppressed', `${ccNear}\n---\n${ccFind}\n---\n${ccAbout}`);
+
+  // BASECHEST13: narrow mode restricts about(baseHold) and find(baseHits) to 1-line summaries
+  cLive.baseChestRecallMode = 'narrow';
+  const aNarrow = M.runQuery(cLive, { q: 'about', target: `o:${BAR_ID}` }).text;
+  const fNarrow = M.runQuery(cLive, { q: 'find', text: '구리 주괴' }).text;
+  cLive.baseChestRecallMode = 'full';
+  ok(aNarrow.includes('[기지 상자 보유 구리 주괴 — 접근 가능 1곳 합 12개, 가는 길 없음 1곳 합 6개') && !aNarrow.includes('chest:InventoryChest@2,0')
+    && fNarrow.includes('[기지 상자 안 일치 2곳(접근 가능 1곳, 가는 길 없음 1곳)') && !fNarrow.includes('chest:InventoryChest@2,0'),
+    'BASECHEST13: narrow mode emits concise 1-line summaries for about(baseHold) and find(baseHits) without listing chests', `${aNarrow}\n---\n${fNarrow}`);
+
+  // BASECHEST14: shared query-level cap enforces first-line char limit and preserves 1-line base notice when 32 outside chests spend all 30 rows
+  const dCap = charDir('basechest_cap');
+  fs.writeFileSync(path.join(dCap, 'events.jsonl'), [E('session_start', 0)].map((e) => JSON.stringify(e)).join('\n') + '\n');
+  fs.writeFileSync(path.join(dCap, 'exp_state.json'), JSON.stringify({ v: 1, next: nid + 1, play: 1200 }));
+  fs.writeFileSync(path.join(dCap, 'known.json'), JSON.stringify({ version: 1, seenId: [CHEST_ID, BAR_ID], seenAt: [T(100), T(100)], heldId: [BAR_ID], heldAt: [T(100)], tiles: [], tilesAt: [], dropSrc: [], dropItem: [] }));
+  const chestId32 = [], chestXY32 = [], chestSeen32 = [], chestPlaced32 = [], chestOpened32 = [], chestSlots32 = [], chestItems32 = [];
+  for (let i = 0; i < 32; i++) {
+    chestId32.push(CHEST_ID);
+    chestXY32.push(15 + i, 0);
+    chestSeen32.push(T(1100));
+    chestPlaced32.push(0);
+    chestOpened32.push(T(1000));
+    chestSlots32.push(18, 10);
+    chestItems32.push(i, BAR_ID, 2);
+  }
+  fs.writeFileSync(path.join(dCap, 'memory.json'), JSON.stringify({
+    baseSet: 1, baseXY: [0, 0],
+    chestId: chestId32, chestXY: chestXY32, chestSeen: chestSeen32, chestPlaced: chestPlaced32,
+    chestOpened: chestOpened32, chestSlots: chestSlots32, chestItems: chestItems32,
+  }));
+  const cCap = M.context({ root: ROOT, world: W, member: 'basechest_cap', game, tile: [0, 0] });
+  cCap.stock = liveStock;
+  cCap.baseChests = baseChestKeysOf(liveStock);
+  cCap.baseChestRecallMode = 'full';
+  const nCap = M.runQuery(cCap, { q: 'near', place: 'base', radius: 60, show: ['chest'] }).text;
+  const outRows = nCap.split('\n').filter((l) => l.startsWith('- tile:')).length;
+  const tightSec = liveBaseChestSection(cCap, [liveStock.chests[0]], [0, 0], { rows: 5, chars: 10 }, '지금 기억 · 기지 상자', []);
+  ok(outRows === 30 && nCap.includes('[기지 상자 3개(본 기지 3개)') && !nCap.includes('[지금 기억 · 기지 상자 3개')
+    && tightSec.length === 1 && tightSec[0].startsWith('[기지 상자 1개'),
+    'BASECHEST14: 32 outside chests consume 30-row cap while preserving 1-line base notice, and tight char cap blocks even first row', `${outRows} / ${tightSec.join('|')}`);
 }
 fs.rmSync(ROOT, { recursive: true, force: true });
 console.log(fails ? `${fails}/${checks} FAILED` : `ALL ${checks} CHECKS OK`);

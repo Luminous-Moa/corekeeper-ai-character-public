@@ -140,12 +140,13 @@ public static class ReliveFixTests
             "N2. with no readable host the last seen position, said so");
 
         string cand = Src("AIBrain.Candidates.cs"), agents = Src("AIAgents.cs"), act = Src("AIActions.cs");
-        Program.Check(cand.Contains("if (Goal.kind == GoalKind.Follow && !mates.Exists(p => !p.isAi) && AITeammates.Host(server, player, out Entity he, out float3 hp, out string hn, out bool live, out float seenAt))")
-            && cand.Contains("progress = true, offScreen = true, lastKnown = live ? (float3?)null : hp });"),
-            "N2. wiring: a follow goal whose host is not on screen gets the option toward the host (a goal step)");
-        int n2 = cand.IndexOf("// N2 (재실기 2026-11-09): the follow goal's host off this AI's screen", System.StringComparison.Ordinal);
+        Program.Check(cand.Contains("if (Goal.kind == GoalKind.Follow && _followHost.Known && !_followHost.Visible")
+            && cand.Contains("&& AITeammates.Target(server, player, Goal.where, out Entity te, out float3 tp, out string tn, out bool _, out bool live, out float seenAt))")
+            && cand.Contains("progress = true, offScreen = true, lastKnown = live ? (float3?)null : tp });"),
+            "N2. wiring: a follow goal whose target (host or teammate) is not on screen gets the option toward the target (a goal step)");
+        int n2 = cand.IndexOf("if (Goal.kind == GoalKind.Follow && _followHost.Known && !_followHost.Visible", System.StringComparison.Ordinal);
         Program.Check(n2 > 0 && cand.IndexOf("AIWayLayer.Choices.WayLost(k)", n2, System.StringComparison.Ordinal) > n2 && cand.IndexOf("S._pathBlockerGoal = \"따라가기\";", n2, System.StringComparison.Ordinal) > n2,
-            "N2. a failed way to the off-screen host gives the same D16 blocked-cell facts as the visible one");
+            "N2. a failed way to the off-screen target gives the same D16 blocked-cell facts as the visible one");
         Program.Check(agents.Contains("else if (!_offScreen && now - _lastSeen > 3f && !Holding)")
             && agents.Contains("AIFollowFar.AimTile((hostTile.x, hostTile.y), (mt.x, mt.y), standable)")
             && agents.Contains("Carry(c, \"걷기 실패: \")")

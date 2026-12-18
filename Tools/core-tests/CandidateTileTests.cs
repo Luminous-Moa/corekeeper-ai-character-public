@@ -94,7 +94,7 @@ public static class CandidateTileTests
         // a row with no place is not judged by the rule, whatever its kind
         var z = new List<AvoidZone> { new AvoidZone { At = "tile:0,0", X = 0, Y = 0, R = 3, Why = "x" } };
         var rows = new List<AvoidRow> { new AvoidRow { kind = "mine", hasTile = false }, new AvoidRow { kind = "explore", hasTile = true, x = 20, y = 20 } };
-        AIAvoidRules.Apply(rows, z);
+        AIAvoidRules.Apply(rows, z, 20f, 20f, false);
         Program.Check(own && !rows[0].removed && rows[0].note == "",
             $"CT5 the avoid rule reads a candidate's place only when it has one: the row takes the candidate's own hasTile ({own}); a row with no place at (0,0) is not judged ({!rows[0].removed && rows[0].note == ""})");
     }

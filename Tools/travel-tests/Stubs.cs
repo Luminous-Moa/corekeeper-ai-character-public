@@ -343,8 +343,13 @@ public readonly struct ChestWay
     public readonly long AtUnix;
     public readonly bool HasFrom; public readonly int FromX, FromY;
     public readonly string Why;
-    public ChestWay(bool noWay, long atUnix, bool hasFrom, int fromX, int fromY, string why)
-    { NoWay = noWay; AtUnix = atUnix; HasFrom = hasFrom; FromX = fromX; FromY = fromY; Why = why ?? ""; }
+    public readonly bool ToolSeal;
+    public readonly int NeedDamage;
+    public readonly int TestedDamage;
+    public readonly string SealedBy;
+    public ChestWay(bool noWay, long atUnix, bool hasFrom, int fromX, int fromY, string why,
+        bool toolSeal = false, int needDamage = 0, int testedDamage = -1, string sealedBy = null)
+    { NoWay = noWay; AtUnix = atUnix; HasFrom = hasFrom; FromX = fromX; FromY = fromY; Why = why ?? ""; ToolSeal = toolSeal; NeedDamage = needDamage; TestedDamage = testedDamage; SealedBy = sealedBy ?? ""; }
 }
 public static class AIExperience
 {

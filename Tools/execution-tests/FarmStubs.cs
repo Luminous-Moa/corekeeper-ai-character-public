@@ -12,9 +12,11 @@ public static partial class AIFarm
         public bool Attack, Seeder, PlanRequired;
         public readonly List<ContainedObjectsBuffer> SeedItems = new List<ContainedObjectsBuffer>();
     }
+    public struct Crop { }
     public sealed class Snap
     {
         public FarmPlanView plan;
+        public Dictionary<int2, Crop> crops;
         public readonly List<int2> bare = new List<int2>();
         public readonly List<int2> field = new List<int2>();
         public readonly List<int2> dry = new List<int2>();
@@ -153,6 +155,7 @@ public static class AIFarmRoots
     public static void Ended(AISkill skill) { }
     internal static void NoteOffered(int2 t) { }
     public static void Sort(List<int2> covered, string noHand, List<int2> toCut, List<(int2 t, string why)> left) { }
+    public static void SortReachable(World w, Entity p, float3 me, Dictionary<int2, AIFarm.Crop> crops, List<int2> covered, string noHand, List<int2> toCut, List<(int2 t, string why)> left) { }
 }
 public static class AIFarmSeedFetch
 {
