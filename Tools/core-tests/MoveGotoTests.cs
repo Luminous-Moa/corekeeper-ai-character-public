@@ -53,7 +53,7 @@ public static class MoveGotoTests
     public static void Run()
     {
         FightGate(); Registry(); DestWalk(); TowardDest(); Blocked(); Explosive(); Grave(); Progress(); Tidy(); Defer(); Wiring();
-        Review1(); Review2(); Review3(); RoundKeep(); HostDoor(); Review4(); Drift(); Drift2(); BlindDig(); BlindDig2(); BlindDig3(); BlindScenes(); BlockedWords(); TeamDoor(); HostDoorGather(); HostDoorOwed(); HostDoorEveryWalk(); TeamDoorWorld(); BlindFence(); Review2Fix(); HeldWalk(); DestRestNotify(); DestTakeoverMatch();
+        Review1(); Review2(); Review3(); RoundKeep(); HostDoor(); Review4(); Drift(); Drift2(); BlindDig(); BlindDig2(); BlindDig3(); BlindScenes(); BlockedWords(); TeamDoor(); HostDoorGather(); HostDoorOwed(); HostDoorEveryWalk(); TeamDoorWorld(); BlindFence(); BlindPendingTimeout(); Review2Fix(); HeldWalk(); DestRestNotify(); DestTakeoverMatch();
     }
 
     static void Registry()
@@ -178,6 +178,12 @@ public static class MoveGotoTests
         var other = Ctl("grave", "grave:78", false);
         var p2 = new MoveRunState(62).Decide(L(Walk(5, 1, 8, key: "dig:5,1"), other), G(0f, 0f, 0f, GoalKind.Grave, 5f, 0f), P);
         Program.Check(p2.Rule == "M-목적지로", "MVG 2-5 2: another own grave (not the step's) is not opened by the rules: " + p2.Rule);
+        // Approaching via dig: switches immediately to M-목적지도착동작 once the step's grave becomes reachable.
+        var stSwitch = new MoveRunState(63);
+        var pApproach = stSwitch.Decide(L(Walk(5, 1, 8, key: "dig:5,1"), Ctl("wait")), G(0f, 0f, 0f, GoalKind.Grave, 5f, 0f), P);
+        var pOpen = stSwitch.Decide(L(Ctl("continue", "dig:5,1", true), grave, Ctl("wait")), G(2f, 4f, 0f, GoalKind.Grave, 5f, 0f, running: "dig:5,1"), P);
+        Program.Check(pApproach.Rule == "M-목적지로" && pOpen.Index == 1 && pOpen.Rule == "M-목적지도착동작" && stSwitch.CommitRunKey == "grave:77",
+            $"MVG 2-5 2 (dig->grave switch): reachable step grave preempts running approach dig: approach={pApproach.Rule}, open={pOpen.Rule}({pOpen.Index})");
     }
 
     static void Progress()
@@ -844,12 +850,46 @@ public static class MoveGotoTests
         // still past it after the gap (ReplanGapSeconds): not said again
         var p3 = st.Decide(L(Exit(30, 0, 3, 14, 0), Exit(32, 0, 3, 40, 0), Ctl("wait")), G(20f + P.ReplanGapSeconds + 1f, 31f, 0f, seen: 130), P);
         Program.Check(!p3.Replan && st.DriftOn && st.DriftSays == 1 && p3.Index == 1, $"MVG 헤맴 상한 4: one fact per crossing — still past the fence after the gap, nothing more upward: replan {p3.Replan} says {st.DriftSays}");
-        // only rows past the fence: the existing 'nothing to pick' — said upward with the fence in the facts
+        // only rows past the fence: fallback unlocks the detour exit instead of stalling in M-기다림
         var st5 = new MoveRunState(95);
-        st5.Decide(L(Ctl("wait")), G(0f, 50f, 0f, seen: 100), P);   // nearest 10 (nothing to pick: said)
-        var p5 = st5.Decide(L(Exit(47, 0, 3, 20, 0), Ctl("wait")), G(1f + P.ReplanGapSeconds, 48f, 0f, seen: 101), P);
-        Program.Check(p5.Nothing && p5.Replan && p5.ReplanReason.StartsWith("가기: 시험 장소까지 아는 길 없음", StringComparison.Ordinal) && p5.ReplanReason.Contains("목적지에서 멀어지는 탐험 선택지 1개는 고르지 않음(목적지에서 가장 가까웠던 10칸 + 상한 16칸 밖)") && p5.Rule == "M-기다림",
-            $"MVG 헤맴 상한 5: every exploration row past the fence — the existing 'nothing to pick' (said upward, the fence in its facts): {p5.Rule} '{p5.ReplanReason}'");
+        st5.Decide(L(Ctl("wait")), G(0f, 50f, 0f, seen: 100), P);   // nearest 10
+        var ex5 = Exit(47, 0, 3, 20, 0);
+        var p5 = st5.Decide(L(ex5, Ctl("wait")), G(1f + P.ReplanGapSeconds, 48f, 0f, seen: 101), P);
+        var p5Hold = st5.Decide(L(Ctl("continue", ex5.Key), Ctl("stop_action")), G(2f + P.ReplanGapSeconds, 46f, 0f, running: ex5.Key, seen: 102), P);
+        var p5Cont = st5.Decide(L(Ctl("continue", ex5.Key), Ctl("stop_action")), G(6f + P.ReplanGapSeconds, 44f, 0f, running: ex5.Key, seen: 103), P);
+        var p5Dig = st5.Decide(L(Ctl("continue", ex5.Key), Walk(58, 0, 40, walls: 6), Ctl("wait")), G(8f + P.ReplanGapSeconds, 44f, 0f, running: ex5.Key, seen: 103), P);
+        Program.Check(!p5.Nothing && !p5.Replan && p5.Index == 0 && p5.Rule == "M-목적지쪽탐험"
+            && p5.Why.Contains("울타리 안 후보가 없어 울타리 밖 우회 출구 허용")
+            && !p5.Notes.Contains("고르지 않음")
+            && p5.DestState != null && p5.DestState.Fence.FencedExits == 1
+            && p5Hold.Rule == "M-최소유지" && p5Cont.Rule == "M-탐험계속"
+            && p5Dig.Rule == "M-목적지로",
+            $"MVG 헤맴 상한 5: zero in-fence candidates unlocks detour exit, keeps continue across ticks, and yields to wall-heavy dest walk: p5={p5.Rule} hold={p5Hold.Rule} cont={p5Cont.Rule} dig={p5Dig.Rule}");
+        // away return pushed past the fence rebases _nearLine to current distance (stationary combat return stays covered by Drift2 K1)
+        var stAway = new MoveRunState(96);
+        stAway.Decide(L(Ctl("wait")), G(0f, 50f, 0f, seen: 100), P);   // nearest 10, _lineNow 10
+        stAway.AwayAt(5f);
+        var pAway = stAway.Decide(L(Exit(18, 0, 4, 5, 0), Ctl("wait")), G(15f, 20f, 0f, seen: 100), P);   // pushed to dist 40 (> 10 + 16 and > 10 + 2); (5,0) is 55 <= 40 + 16
+        Program.Check(Math.Abs(stAway.NearLine - 40f) < 0.1f && !stAway.DriftOn && !pAway.Replan && pAway.Index == 0 && pAway.Rule == "M-목적지쪽탐험" && !pAway.Why.Contains("우회 출구 허용"),
+            $"MVG 헤맴 상한 5b (_away rebase): pushed away during _away rebases NearLine={stAway.NearLine} driftOn={stAway.DriftOn} rule={pAway.Rule}");
+        // fence fallback known exits pick nearest to destination (both M-가본출구 and M-기다리며걸음) and preserve continue across ticks
+        var stKnown = new MoveRunState(97);
+        stKnown.Decide(L(Ctl("wait")), G(0f, 50f, 0f, seen: 100), P);   // nearest 10, fence 26
+        var kFar = Exit(10, 0, 0, 0, 0, known: true);   // dist 50
+        var kNear = Exit(25, 0, 0, 0, 0, known: true);  // dist 35
+        var pk1 = stKnown.Decide(L(kFar, kNear, Ctl("wait")), G(5f, 48f, 0f, seen: 101), P);
+        stKnown.KnownExitPicks = P.KnownExitTries;
+        var pk2 = stKnown.Decide(L(kFar, kNear, Ctl("wait")), G(10f, 48f, 0f, seen: 101), P);
+        var pk2Cont = stKnown.Decide(L(Ctl("continue", kNear.Key), Ctl("stop_action")), G(15f, 46f, 0f, running: kNear.Key, seen: 101), P);
+        Program.Check(pk1.Index == 1 && pk1.Rule == "M-가본출구" && pk2.Index == 1 && pk2.Rule == "M-기다리며걸음" && pk2Cont.Rule == "M-탐험계속",
+            $"MVG 헤맴 상한 5c (fallback known nearest): pk1={pk1.Rule}#{pk1.Index} pk2={pk2.Rule}#{pk2.Index} cont={pk2Cont.Rule}");
+        // fence fallback verdict dig picks nearest to destination and reports destination-distance ordering
+        var stDigFb = new MoveRunState(98);
+        stDigFb.Decide(L(Ctl("wait")), G(0f, 50f, 0f, seen: 100), P);   // nearest 10, fence 26
+        var pDigFb = stDigFb.Decide(L(Dig(10, 0), Dig(25, 0), Ctl("wait")), G(5f, 48f, 0f, seen: 101), P);
+        Program.Check(pDigFb.Index == 1 && pDigFb.Rule == "M-목적지쪽파기"
+            && !pDigFb.Why.Contains("목적지 방향을 보지 않음") && pDigFb.Why.Contains("목적지 직선거리 가까운 것 먼저"),
+            $"MVG 헤맴 상한 5d (fallback verdict dig): idx={pDigFb.Index} rule={pDigFb.Rule} '{pDigFb.Why}'");
         // back within nearest + 16 - ArriveGainTiles the crossing is over: away again after the gap — a second fact
         st.Decide(L(Exit(43, 0, 3, 50, 0), Ctl("wait")), G(200f, 42f, 0f, seen: 140), P);
         Program.Check(!st.DriftOn, "MVG 헤맴 상한 6: back within nearest + 16 - 2 the crossing is over");
@@ -1451,16 +1491,24 @@ public static class MoveGotoTests
         float f1 = st.BuildFence(60f, 0f, 60f, P), f2 = st.BuildFence(60f, 0f, 50f, P), f3 = st.BuildFence(0f, 60f, 40f, P), f4 = new MoveRunState(732).BuildFence(60f, 0f, 60f, P);
         Program.Check(st.NearLine == 60f && f1 == 76f && f2 == 66f && f3 == 56f && f4 == 76f && st.BuildFence(60f, 0f, 60f, off) == -1f,
             $"MVG 호스트문채집 검수 1 M2: MoveRunState.BuildFence — the rules' nearest with the body where the build stands: {f1} {f2} {f3} {f4}");
-        // the rules agree: N1 (-3,0) of the K4 scene (63 from (60,0), inside 76) is picked as the dig behind; (-5,0) after the body was at 40 (fence 60) is not
+        // the rules agree: N1 (-3,0) inside the fence is picked; with an in-fence dig available, the past-fence dig is excluded;
+        // when ONLY a past-fence blind dig exists, fallback unlocks it and keeps continue across ticks
         var sp = new MoveRunState(733);
         var rp = L(Blind(-3, 0), Ctl("wait"));
         var pp = sp.Decide(rp, G(0f, 0f, 0f), P);
-        var sq = new MoveRunState(734);
-        sq.Decide(L(Ctl("wait")), G(0f, 20f, 0f), P);   // nearest 40
-        var rq = L(Blind(-5, 0), Ctl("wait"));
-        var pq = sq.Decide(rq, G(1f, 0f, 0f), P);
-        Program.Check(pp.Index == 0 && pp.Rule == "M-못본곳파기" && sq.NearLine == 40f && K(rq, pq) != "dig:-5,0" && pq.Why.Contains("목적지에서 멀어지는 선택지 1개 뺌"),
-            $"MVG 호스트문채집 검수 1 M2: the rules pick the dig behind inside the fence (N1) and not past it: {K(rp, pp)} {pp.Rule} / {K(rq, pq)} '{pq.Why}'");
+        var sqBoth = new MoveRunState(734);
+        sqBoth.Decide(L(Ctl("wait")), G(0f, 20f, 0f), P);   // nearest 40, fence max(56, 60)=60 at (0,0)
+        var rqBoth = L(Blind(-5, 0), Blind(20, 0), Ctl("wait"));
+        var pqBoth = sqBoth.Decide(rqBoth, G(1f, 0f, 0f), P);
+        var sqOnly = new MoveRunState(736);
+        sqOnly.Decide(L(Ctl("wait")), G(0f, 20f, 0f), P);   // nearest 40
+        var rqOnly = L(Blind(-5, 0), Ctl("wait"));
+        var pqOnly = sqOnly.Decide(rqOnly, G(1f, 0f, 0f), P);
+        var pqOnlyCont = sqOnly.Decide(L(Ctl("continue", "dig:-5,0"), Ctl("stop_action")), G(6f, -1f, 0f, running: "dig:-5,0"), P);
+        Program.Check(pp.Index == 0 && pp.Rule == "M-못본곳파기"
+            && sqBoth.NearLine == 40f && pqBoth.Index == 1 && pqBoth.Rule == "M-못본곳파기" && pqBoth.Why.Contains("목적지에서 멀어지는 선택지 1개 뺌")
+            && pqOnly.Index == 0 && pqOnly.Rule == "M-못본곳파기" && pqOnly.Why.Contains("울타리 밖 우회 출구 허용") && pqOnlyCont.Rule == "M-탐험계속",
+            $"MVG 호스트문채집 검수 1 M2: in-fence blind dig beats fenced dig; solo fenced blind dig falls back and keeps continue: {K(rp, pp)} / both={K(rqBoth, pqBoth)} / solo={K(rqOnly, pqOnly)}->{pqOnlyCont.Rule}");
         // nothing inside the fence: 'nothing to pick' goes upward with the build's note (the ends past the fence said)
         var gn = G(0f, 0f, 0f); gn.BlindNote = "기억한 탐색 끝 4곳 가운데 3곳을 봤고 벽 16개·걷기 80칸 안에서 팔 수 있는 길 없음, 목적지에서 멀어지는 끝 1곳은 헤맴 상한 밖이라 뺌";
         var pn = new MoveRunState(735).Decide(L(Ctl("wait")), gn, P);
@@ -1481,13 +1529,120 @@ public static class MoveGotoTests
         var bd = RoslynRules.Parse("AIBrain.BlindDig.cs");
         var digOutSteps = RoslynRules.FindMethod(ex, "DigOutSteps");
         var blindQueue = RoslynRules.FindMethod(bd, "MoveScriptBlindQueue");
+        var tierLoop = digOutSteps.DescendantNodes().OfType<ForStatementSyntax>()
+            .FirstOrDefault(f => f.Condition != null && RoslynRules.Compact(f.Condition) == "tier<3");
+        string tierLoopSrc = tierLoop != null ? tierLoop.ToFullString() : "";
+        int iTier0 = tierLoopSrc.IndexOf("if (tier == 0) tierEnds = directEnds;", StringComparison.Ordinal);
+        int iTier1 = tierLoopSrc.IndexOf("else if (tier == 1) tierEnds = deepEnds;", StringComparison.Ordinal);
+        int iTier2 = tierLoopSrc.IndexOf("bool fenceFallback = tier == 2;", StringComparison.Ordinal);
+        var fbGuardIf = tierLoop?.DescendantNodes().OfType<IfStatementSyntax>()
+            .FirstOrDefault(i => RoslynRules.HasIdentifier(i.Condition, "fenceFallback")
+                && RoslynRules.HasIdentifier(i.Condition, "added")
+                && RoslynRules.HasIdentifier(i.Condition, "ranOut")
+                && RoslynRules.HasMemberAccess(i.Condition, "rejects.Fenced")
+                && RoslynRules.HasMemberAccess(i.Condition, "JudgeWalk.New")
+                && RoslynRules.HasIdentifier(i.Condition, "hasJudgeDig")
+                && RoslynRules.HasMemberAccess(i.Condition, "AIBrain.BlindFenceFallbackWanted")
+                && i.Statement.DescendantNodesAndSelf().OfType<BreakStatementSyntax>().Any());
         Program.Check(RoslynRules.HasCall(ex, "MoveBlindRules.ForgetRefused") && !RoslynRules.HasCall(ex, "S._blindAvoid.RemoveAll")
             && RoslynRules.HasAssignmentTo(digOutSteps, "ranOut") && RoslynRules.HasCall(digOutSteps, "MoveBlindRules.RoundAfter")
             && RoslynRules.HasMemberAccess(digOutSteps, "bq.Fenced") && RoslynRules.HasCall(digOutSteps, "MoveBlindRules.NoOfferNote")
             && RoslynRules.HasCall(blindQueue, "run.St.BuildFence") && RoslynRules.HasCall(blindQueue, "MoveBlindRules.FenceLine")
             && RoslynRules.HasMemberAccess(blindQueue, "AIGoals.GoalRevision")
+            && tierLoop != null && iTier0 > 0 && iTier1 > iTier0 && iTier2 > 0 && iTier2 < iTier0 && fbGuardIf != null
+            && tierLoopSrc.Contains("MoveBlindRules.ShouldEnterDeepTier(")
+            && tierLoopSrc.Contains("allowFenceFallback: fenceFallback")
+            && blindQueue.ToFullString().Contains("fenceFallback: allowFenceFallback")
             && MoveBlindRules.BuildQueue(new List<(int, int, int, int)> { (0, 0, 4, 1), (10, 0, 1, 1) }, 0, 0, P, null, true, 10, 0, 4).Fenced == 1,
-            "MVG 호스트문채집 검수 1 M2 wiring: the build lets the refusals go after a whole round, leaves the ends past the rules' fence out of both orders and formats the zero-offer note");
+            "MVG 호스트문채집 검수 1 M2 wiring: the build runs direct(0)->deep(1)->fenceFallback(2) in order, blocks fallback when earlier tiers add or queue has not run out, and forwards fenceFallback to BuildQueue");
+    }
+
+    // BlindPending wait cap: releases solo BlindPending suppression after 15s without marking NoPath or exhausting WorkApproach.
+    static void BlindPendingTimeout()
+    {
+        var me = new WayMemoryTests.Me();
+        var mem = new AIWayMemory();
+        MoveRunFacts DestPend(float now, bool judged = true) => new MoveRunFacts
+        {
+            Step = GoalKind.Goto, Now = now, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 100,
+            HasDest = true, DestX = 20f, DestY = 0f, DestLabel = "시험 장소", DestJudged = judged,
+            BlindPending = true, Way = mem, WayNow = new WayNowAt(me, now),
+        };
+        var st = new MoveRunState(761);
+        var p0 = st.Decide(L(Ctl("wait")), DestPend(0f), P);
+        var p10 = st.Decide(L(Ctl("wait")), DestPend(10f), P);
+        var p14 = st.Decide(L(Ctl("wait")), DestPend(14.9f), P);
+        var p15 = st.Decide(L(Ctl("wait")), DestPend(15f), P);
+        bool noPathRec = mem.Find(WayPlace.Tile(20, 0), new WayNowAt(me, 16f)) != null;
+        Program.Check(P.BlindPendingMaxWaitSeconds == 15f
+            && !p0.Nothing && !p0.BlindPendingTimedOut && !p0.Replan && p0.Why.Contains("찾는 중이라 기다림")
+            && !p10.Nothing && !p14.Nothing && !p14.Replan
+            && p15.Nothing && p15.BlindPendingTimedOut && p15.Replan
+            && !p15.Why.Contains("찾는 중이라 기다림") && p15.Why.Contains("탐색 대기 상한 초과")
+            && p15.ReplanReason.Contains("못 본 곳 파기 탐색 대기가 상한(15초)을 넘어 사실로 보고함.")
+            && !p15.ReplanReason.Contains("판단 창")
+            && p15.DestState != null && p15.DestState.Kind == DestStateKind.NoWay
+            && !p15.NoPathJudged && !noPathRec,
+            $"MVG BlindPending 15s timeout: t14.9={p14.Nothing}/{p14.Replan}, t15={p15.Nothing}/{p15.BlindPendingTimedOut}/{p15.Replan}, kind={p15.DestState?.Kind}, noPath={p15.NoPathJudged}/{noPathRec} '{p15.ReplanReason}'");
+
+        // MayAskUpward gap still gates actual upward send even after 15s solo suppression ends.
+        var stGap = new MoveRunState(762);
+        stGap.LastReplanAt = 5f;
+        stGap.Decide(L(Ctl("wait")), Ex(10f, 0f, 0f, pending: true), P);
+        var pGapHeld = stGap.Decide(L(Ctl("wait")), Ex(25f, 0f, 0f, pending: true), P);
+        var pGapSent = stGap.Decide(L(Ctl("wait")), Ex(5f + P.ReplanGapSeconds + 1f, 0f, 0f, pending: true), P);
+        Program.Check(pGapHeld.Nothing && pGapHeld.BlindPendingTimedOut && !pGapHeld.Replan
+            && pGapSent.Nothing && pGapSent.BlindPendingTimedOut && pGapSent.Replan,
+            $"MVG BlindPending MayAskUpward gap: held={pGapHeld.Nothing}/{pGapHeld.Replan}, sent={pGapSent.Nothing}/{pGapSent.Replan}");
+
+        // AwayAt resets the BlindPending timer so waiting 10s + away + 10s does not fire early.
+        var stReset = new MoveRunState(763);
+        stReset.Decide(L(Ctl("wait")), Ex(0f, 0f, 0f, pending: true), P);
+        stReset.Decide(L(Ctl("wait")), Ex(10f, 0f, 0f, pending: true), P);
+        stReset.AwayAt(11f);
+        var pAfterAway = stReset.Decide(L(Ctl("wait")), Ex(20f, 0f, 0f, pending: true), P);
+        var pAfterAway10 = stReset.Decide(L(Ctl("wait")), Ex(30f, 0f, 0f, pending: true), P);
+        Program.Check(!pAfterAway.Nothing && !pAfterAway10.Nothing && !pAfterAway10.BlindPendingTimedOut,
+            $"MVG BlindPending AwayAt reset: t20={pAfterAway.Nothing}, t30={pAfterAway10.Nothing}");
+
+        // WorkApproach does not exhaust as DestApproachCause.Nothing or record NoPath on BlindPending timeout alone.
+        var memW = new AIWayMemory();
+        MoveRunFacts WorkPend(float now) => new MoveRunFacts
+        {
+            Step = GoalKind.Craft, WorkApproach = true, Now = now, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 100,
+            HasDest = true, DestX = 20f, DestY = 0f, DestLabel = "작업대", DestJudged = true,
+            BlindPending = true, Way = memW, WayNow = new WayNowAt(me, now),
+        };
+        var stWork = new MoveRunState(764);
+        stWork.Decide(L(Ctl("wait")), WorkPend(0f), P);
+        var pw16 = stWork.Decide(L(Ctl("wait")), WorkPend(16f), P);
+        Program.Check(pw16.Nothing && pw16.BlindPendingTimedOut && !pw16.Replan
+            && pw16.WorkCause == DestApproachCause.None && !pw16.NoPathJudged && memW.Live.Count == 0,
+            $"MVG BlindPending WorkApproach non-exhaust: nothing={pw16.Nothing} timedOut={pw16.BlindPendingTimedOut} replan={pw16.Replan} cause={pw16.WorkCause} live={memW.Live.Count}");
+
+        // Follow: after an earlier no_way report, 15s BlindPending timeout uses distinct "blind_timeout" key and reports once, then deduplicates.
+        MoveRunFacts FollowPend(float now, bool pending) => new MoveRunFacts
+        {
+            Step = GoalKind.Follow, Now = now, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 100,
+            HostKnown = true, HostVisible = false, HostAlive = true, HostNear = false,
+            HostKey = "follow:host", HostLabel = "호스트", HostX = 20f, HostY = 0f,
+            BlindPending = pending,
+        };
+        var stFol = new MoveRunState(765);
+        var pfNoWay = stFol.Decide(L(Ctl("wait")), FollowPend(0f, false), P);
+        stFol.MarkFollowReported(pfNoWay.FollowReportKey);
+        var pfWait = stFol.Decide(L(Ctl("wait")), FollowPend(130f, true), P);
+        var pfWait10 = stFol.Decide(L(Ctl("wait")), FollowPend(140f, true), P);
+        var pfTimeout = stFol.Decide(L(Ctl("wait")), FollowPend(145f, true), P);
+        stFol.MarkFollowReported(pfTimeout.FollowReportKey);
+        var pfDup = stFol.Decide(L(Ctl("wait")), FollowPend(300f, true), P);
+        Program.Check(pfNoWay.Replan && pfNoWay.FollowReportKey == "follow:host|no_way"
+            && !pfWait.Nothing && !pfWait.Replan && !pfWait10.Nothing && !pfWait10.Replan
+            && pfTimeout.Nothing && pfTimeout.BlindPendingTimedOut && pfTimeout.Replan
+            && pfTimeout.FollowReportKey == "follow:host|blind_timeout"
+            && pfTimeout.ReplanReason.Contains("상한(15초)")
+            && pfDup.Nothing && pfDup.BlindPendingTimedOut && !pfDup.Replan,
+            $"MVG BlindPending follow timeout key: noWay={pfNoWay.FollowReportKey}, timeout={pfTimeout.Replan}/{pfTimeout.FollowReportKey}, dup={pfDup.Replan}");
     }
 
     // 막힘 말 나누기 (사용자 결정 2026-11-15 "막힘 말 나누기 하자"; gpt막힘조사 findings.md ③ · ④-2): the exit not found again after
@@ -1536,7 +1691,7 @@ public static class MoveGotoTests
     // BlindRoundFor; -1: closed); planLog — (build, end) of every plan; keepGoing — the rules pick none: the builds go on to maxBuilds
     // (the first build that offered is returned)
     static int BlindBuilds(List<(int x, int y, int novelty, int cost)> ends, bool hasDest, float dx, float dy, Func<int, bool> fits, int maxBuilds, out List<int> offered,
-        float every = 0f, float fence = -1f, bool roundHold = true, bool closeOnOffer = true, List<float> openFor = null, List<(int b, int i)> planLog = null, bool keepGoing = false)
+        float every = 0f, float fence = -1f, bool roundHold = true, bool closeOnOffer = true, List<float> openFor = null, List<(int b, int i)> planLog = null, bool keepGoing = false, bool allowFenceFallback = false)
     {
         var memory = new List<(int x, int y, float until, int r, MoveBlindRules.BlindRejectKind kind)>(); offered = new List<int>(); bool round = false; float openSince = -1f; int first = 0;
         for (int b = 1; b <= maxBuilds; b++)
@@ -1544,7 +1699,7 @@ public static class MoveGotoTests
             float now = b * every;
             MoveBlindRules.ForgetRefused(memory, now, round || !roundHold);
             var avoid = memory.ConvertAll(m => (m.x, m.y, m.r));
-            var q = new MoveBlindRules.Queue(MoveBlindRules.NearOrder(ends, 0, 0, P, avoid, hasDest, dx, dy, fence), MoveBlindRules.Pick(ends, 0, 0, hasDest, dx, dy, P, avoid, fence));
+            var q = MoveBlindRules.BuildQueue(ends, 0, 0, P, avoid, hasDest, dx, dy, fence);
             int plans = 0; offered = new List<int>(); bool ranOut = false;
             for (; ; )
             {
@@ -1553,6 +1708,20 @@ public static class MoveGotoTests
                 if (offered.Count >= AINoProgress.DigOutChoices || plans >= AINoProgress.DigOutPlanTries) break;
                 plans++; q.Planned(); planLog?.Add((b, i));
                 if (fits(i)) offered.Add(i); else memory.Add((ends[i].x, ends[i].y, now + MoveBlindRules.RefusedSeconds, MoveBlindRules.RefuseRadius(false), MoveBlindRules.BlindRejectKind.WallLimit));
+            }
+            if (allowFenceFallback && offered.Count == 0 && ranOut && q.Fenced > 0)
+            {
+                var qFb = MoveBlindRules.BuildQueue(ends, 0, 0, P, avoid, hasDest, dx, dy, fence, fenceFallback: true);
+                int fbPlans = 0; bool fbRanOut = false;
+                for (; ; )
+                {
+                    int i = qFb.Next();
+                    if (i < 0) { fbRanOut = true; break; }
+                    if (offered.Count >= AINoProgress.DigOutChoices || fbPlans >= AINoProgress.DigOutPlanTries) break;
+                    fbPlans++; qFb.Planned(); planLog?.Add((b, i));
+                    if (fits(i)) offered.Add(i); else memory.Add((ends[i].x, ends[i].y, now + MoveBlindRules.RefusedSeconds, MoveBlindRules.RefuseRadius(false), MoveBlindRules.BlindRejectKind.WallLimit));
+                }
+                ranOut &= fbRanOut;
             }
             MoveBlindRules.RoundAfter(ranOut, closeOnOffer ? offered.Count : 0, now, ref round, ref openSince);
             if (offered.Count == 0) openFor?.Add(round ? -1f : now - openSince);
@@ -1613,17 +1782,28 @@ public static class MoveGotoTests
             && m2open.TrueForAll(m2v => { var m2g = G(m2v, 0f, 0f, dx: 200f); m2g.BlindRoundFor = m2v; var m2p = new MoveRunState(741).Decide(L(Ctl("wait")), m2g, P); return !m2p.Nothing && !m2p.Replan; });
         Row("⑥ M2 dest (200,0): 100 toward refused + (-6,0) behind, a build every 5 s", m2f == 216f && m2b == 26 && m2o.Count == 1 && m2o[0] == m2behind && m2old == 0 && m2quiet,
             $"fence {m2f}, build {m2b}, offered [{string.Join(",", m2o)}]; refusals let go on their own clock (before): build {m2old} (0 = never); round open before it [{string.Join(",", m2open)}] — nothing said upward {m2quiet}");
-        // ⑦ M2: an end behind past the fence is never planned — the body came to 40 before and stands at 60 now (fence max(40 + 16, 60) = 60,
-        // (-5,0) is 65); the ends toward refused, nothing offered (the queue runs out: 'nothing to pick' goes up, BlindFence). With the
-        // nearest 60 (fence 76) the same end is planned and offered (③)
+        // ⑦ M2 + fence fallback: in-fence ends are tried first; once exhausted, fenceFallback opens fenced ends in pure
+        // destination-distance order (no NearOrder preemption)
         float m2f7 = MoveBlindRules.FenceLine(40f, 60f, P), m2f7b = MoveBlindRules.FenceLine(60f, 60f, P);
         int m2b7 = BlindBuilds(r3, true, 60f, 0f, i => i == 3, 5, out _, every: 5f, fence: m2f7);
+        int m2b7Fb = BlindBuilds(r3, true, 60f, 0f, i => i == 3, 5, out var m2o7Fb, every: 5f, fence: m2f7, allowFenceFallback: true);
         int m2b7b = BlindBuilds(r3, true, 60f, 0f, i => i == 3, 5, out var m2o7b, every: 5f, fence: m2f7b);
         var m2p7 = MoveBlindRules.Pick(r3, 0, 0, true, 60f, 0f, P, (List<(int x, int y, int r)>)null, m2f7);
         var m2n7 = MoveBlindRules.NearOrder(r3, 0, 0, P, null, true, 60f, 0f, m2f7);
-        Row("⑦ M2 dest (60,0): (-5,0) behind past the fence (nearest 40, body 60)", m2f7 == 60f && m2b7 == 0 && m2p7.Count == 3 && !m2p7.Contains(3) && !m2n7.Contains(3)
-            && MoveBlindRules.FencedOut(r3, 0, 0, P, true, 60f, 0f, m2f7) == 1 && MoveBlindRules.FencedOut(new List<(int x, int y, int novelty, int cost)> { (-200, 0, 4, 20) }, 0, 0, P, true, 60f, 0f, m2f7) == 0 && m2f7b == 76f && m2b7b == 1 && m2o7b.Count == 1 && m2o7b[0] == 3,
-            $"fence {m2f7}: build {m2b7}, Pick [{string.Join(",", m2p7)}], near [{string.Join(",", m2n7)}]; fence {m2f7b}: build {m2b7b}, offered [{string.Join(",", m2o7b)}]");
+        // Body (0,0), dest (60,0), fence 60: (0,12)=61.19, (0,14)=61.61, (-3,0)=63.00 (manhattan 3 from body, within bodyLine+4=64).
+        // fenceFallback=true must yield pure destination-distance order 0,1,2 without NearOrder cutting (-3,0) ahead of (0,14).
+        var fbOrderEnds = new List<(int x, int y, int novelty, int cost)> { (0, 12, 4, 20), (0, 14, 4, 20), (-3, 0, 4, 20) };
+        var qFbOrder = MoveBlindRules.BuildQueue(fbOrderEnds, 0, 0, P, null, true, 60f, 0f, m2f7, fenceFallback: true);
+        var fbOrder = new List<int>();
+        for (int fk; (fk = qFbOrder.Next()) >= 0;) { fbOrder.Add(fk); qFbOrder.Planned(); }
+        Row("⑦ M2 dest (60,0): (-5,0) past fence 60 — blocked normally, unlocked by fallback in pure dest-distance order",
+            m2f7 == 60f && m2b7 == 0 && m2b7Fb == 1 && m2o7Fb.Count == 1 && m2o7Fb[0] == 3
+            && m2p7.Count == 3 && !m2p7.Contains(3) && !m2n7.Contains(3)
+            && qFbOrder.Fenced == 0 && string.Join(",", fbOrder) == "0,1,2"
+            && MoveBlindRules.FencedOut(r3, 0, 0, P, true, 60f, 0f, m2f7) == 1
+            && MoveBlindRules.FencedOut(new List<(int x, int y, int novelty, int cost)> { (-200, 0, 4, 20) }, 0, 0, P, true, 60f, 0f, m2f7) == 0
+            && m2f7b == 76f && m2b7b == 1 && m2o7b.Count == 1 && m2o7b[0] == 3,
+            $"fence {m2f7}: strict={m2b7}, fallback={m2b7Fb}[{string.Join(",", m2o7Fb)}], fbOrder=[{string.Join(",", fbOrder)}]");
         // ⑧ M2: the K4 scene ② with D refused — N1 (-3,0), 3 tiles behind the body (63 from the destination: inside the fence 76), is offered first
         float m2f8 = MoveBlindRules.FenceLine(60f, 60f, P);
         int m2b8 = BlindBuilds(k4, true, 60f, 0f, i => i != 2, 5, out var m2o8, every: 5f, fence: m2f8);

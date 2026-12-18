@@ -20,7 +20,7 @@ public static class InstrGapsTests
 
         // the planner tick's parts outside planner.answer, and the answer's settling after Answer
         string[] parts = { "pl.join\")) JoinStartTick(", "pl.sharewalk\")) ShareWalkTick(", "pl.pause\")) PauseSettle(-1, now);", "pl.next\")) StartNextStep(",
-            "pl.deposit\")) DepositFirstRecheck(", "pl.bagtidy\")) BagTidyTick(", "pl.k3tick\")) K3Tick(", "pl.gear\")) TickGear(", "pl.smelt\")) TickSmelt(", "pl.finds\")) TickFinds(",
+            "pl.deposit\")) DepositFirstRecheck(", "pl.bagtidy\")) BagTidyTick(", "pl.gear\")) TickGear(", "pl.smelt\")) TickSmelt(", "pl.finds\")) TickFinds(",
             "pl.orphan\"))\n        if (AIPlanRules.PlanOrphaned(", "pl.craftscript\"))\n        {\n        TickSmeltBatches(",
             "pl.held\"))\n        if (S.Delivery != null && S.Delivery.Held)\n",
             "pl.end.owed\")) OwedAfter(now);", "pl.end.alerts\"))\n            AlertsSettled(rid, alertsAccepted);", "pl.end.settle\"))\n        {" };

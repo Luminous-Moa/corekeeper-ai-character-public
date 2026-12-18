@@ -138,7 +138,7 @@ public static class Combat2bFixTests
 
         string kit = Code(Src("AICombatScriptSkill.Kit.cs")), arms = Code(Src("AICombatArms.cs"));
         int iRule = kit.IndexOf("var c = AICombatDecide.EatRule(f, P);"), iAgain = kit.IndexOf("if (f.FoodHeal > 0 && AICombatDecide.EatReadBuffAgain(c, AICombatArms.BuffReadAge(now), P))"),
-            iForget = kit.IndexOf("AICombatArms.ForgetBuff();"), iFacts = kit.IndexOf("f = EatFacts(server, player, sense, target, now, out id, out variation, out slot, out foods);"), iEat = kit.IndexOf("if (!c.Eat) return eo;");
+            iForget = kit.IndexOf("AICombatArms.ForgetBuff();"), iFacts = kit.IndexOf("f = EatFacts(server, player, sense, eatTarget, now, out id, out variation, out slot, out foods, !fleeing);"), iEat = kit.IndexOf("if (!c.Eat) return eo;");
         Program.Check(iRule > 0 && iAgain > iRule && iForget > iAgain && iFacts > iForget && iEat > iFacts && kit.Contains("buffReread=1"),
             "낮-1 wiring: after the rows, before the eat starts — the cache forgotten, the facts and the rows once more (the eatrule line says buffReread=1)");
         Program.Check(arms.Contains("public static void ForgetBuff() => _running.Remove(AIAgent.Cur.Id ?? \"\");") && arms.Contains("_running.TryGetValue(AIAgent.Cur.Id ?? \"\", out var r) ? now - r.at : -1f;"),
@@ -174,7 +174,7 @@ public static class Combat2bFixTests
         int said = -1;
         string Step(in CombatCall c, bool acts)
         {
-            if (AICombatDecide.RetreatRecord(ref said, c, acts, out _)) st.RetreatRule = c.Rule + (c.Fight ? ":fight" : acts ? ":leave" : ":leave-held");
+            if (AICombatDecide.RetreatRecord(ref said, st.RetreatRule, c, acts, out _)) st.RetreatRule = c.Rule + (c.Fight ? ":fight" : acts ? ":leave" : ":leave-held");
             st.LeaveRule = AICombatDecide.LeaveRuleAfter(st.LeaveRule, c, acts);
             return st.LeaveRule;
         }
@@ -185,7 +185,7 @@ public static class Combat2bFixTests
         var stB = new CombatScriptState(7); stB.BeginFight(1, 0f); int saidB = -1;
         foreach (var cc in new[] { leave, stay })
         {
-            if (AICombatDecide.RetreatRecord(ref saidB, cc, true, out _)) stB.RetreatRule = cc.Rule + (cc.Fight ? ":fight" : ":leave");
+            if (AICombatDecide.RetreatRecord(ref saidB, stB.RetreatRule, cc, true, out _)) stB.RetreatRule = cc.Rule + (cc.Fight ? ":fight" : ":leave");
             stB.LeaveRule = AICombatDecide.LeaveRuleAfter(stB.LeaveRule, cc, true);
         }
         Program.Check(stB.LeaveRule == "one-hit-down:leave" && stB.RetreatRule == "no-threat:fight",
@@ -201,7 +201,7 @@ public static class Combat2bFixTests
 
         string rules = Code(Src("AICombatRules.cs")), hook = Code(Src("AIBrain.CombatScript.cs"));
         int iEng = rules.IndexOf("AICombatDecide.BeginEngageStretch(st, now, sense.Hp, sense.Measure.HitsCounted, Word(call, acts),"), iEngL = rules.IndexOf("st.LeaveRule = AICombatDecide.LeaveRuleAfter(st.LeaveRule, call, acts);"),
-            iEsc = rules.IndexOf("var call = AICombatDecide.Escape(xf, P);"), iEscL = iEsc < 0 ? -1 : rules.IndexOf("st.LeaveRule = AICombatDecide.LeaveRuleAfter(st.LeaveRule, call, acts);", iEsc), iRec = rules.IndexOf("if (AICombatDecide.RetreatRecord(ref st.RetreatSaid, call, acts, out bool answer))");
+            iEsc = rules.IndexOf("var call = AICombatDecide.Escape(xf, P);"), iEscL = iEsc < 0 ? -1 : rules.IndexOf("st.LeaveRule = AICombatDecide.LeaveRuleAfter(st.LeaveRule, call, acts);", iEsc), iRec = rules.IndexOf("if (AICombatDecide.RetreatRecord(ref st.RetreatSaid, st.RetreatRule, call, acts, out bool answer))");
         Program.Check(iEng > 0 && iEngL > iEng && iEngL < iEsc && iEscL > iEsc && iEscL < iRec,
             "낮-2 wiring: the engage's final call (after the cannot-flee recount) and every escape call that acts set leaveRule — outside the record's change gate");
         Program.Check(hook.Contains("retreatRule={(st.RetreatRule == \"\" ? \"-\" : st.RetreatRule)} leaveRule={(st.LeaveRule == \"\" ? \"-\" : st.LeaveRule)} heldBack="),

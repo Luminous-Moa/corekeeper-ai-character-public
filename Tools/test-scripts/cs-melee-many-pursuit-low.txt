@@ -11,8 +11,8 @@
 #   2. (통과 조건) COMBAT-SCRIPT cannotflee fight=#n e=<척후병> why='④ CavelingSkirmisher …칸(쫓기 5, 사거리 15): 달아나는 10.0초(추격 포기까지) 탄 3.3발
 #      × 맞음 0.6 × 한 대 2x = 4x ≥ 체력 2x' — a health leave stays (held 15s; other flights as ever). 맡을 때 났다면 COMBAT-SCRIPT leave-held … (④) 또는
 #      many engage … — a ranged chaser (④) 줄이 함께 날 수 있다.
-#   3. (통과 조건) 도망 없음: hp onehit 뒤 COMBAT-SCRIPT many end … why=leave 와 flee start … health=1 이 없다.
-#      retreat … rule=ranged-pursuit call=stay 줄은 그 싸움에서 앞서 다른 머묾 줄(one-swing-left 등)이 쓰였으면 나지 않는다(바뀔 때만 씀) — 없어도 실패 아님.
+#   3. (통과 조건) 도망 없음: 슬라임 처치 후 1대1 근접(< 8칸)에서 hp onehit 뒤 COMBAT-SCRIPT many end … why=leave 와 flee start … health=1 이 없다.
+#      retreat … rule=ranged-pursuit call=stay 줄은 다른 머묾 규칙(one-swing-left 등)에서 전환돼도 1회 기록된다.
 #   4. 남아 싸움: many guess-shot gate … open/shut 줄, 척후병 처치(COMBAT-SCRIPT killed … e=<척후병>), many end … kills=.
 #   5. safetyheld 0. 쓰러짐(VITALS … -> 0, AI is down, round 줄 downed=1 downBy=CavelingSkirmisher)은 기대에 넣지 않고 센다:
 #      쓰러졌는지, 쓰러지기 전 척후병 체력(foeHp)과 맞은 탄 수(DMGPROBE)·피한 탄 수(dodge kind=range end hit=)를 적는다.

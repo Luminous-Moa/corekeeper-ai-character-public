@@ -181,7 +181,9 @@ public static partial class CombatHandoffTests
             var sh = new CombatScriptState(8); sh.BeginFight(1, 0f); sh.TakeOver(0f); sh.StuckIgnoresHurt = true;
             sh.Progress(3, 100, false, 0f); sh.Progress(3, 100, true, 10f);
             var sn = new CombatScriptState(9); sn.BeginFight(1, 0f); sn.TakeOver(0f); sn.Progress(3, 100, false, 0f); sn.Progress(3, 100, true, 10f);
-            Program.Check(sh.Stuck(15.1f, P) && !sn.Stuck(15.1f, P) && sn.Stuck(25.1f, P), "CHO state (review-2cp 중-1): after a 'fight on' answer being hit is no progress (stuck 15 s after the take although hit at 10 s); before, a hit counted");
+            var sc = new CombatScriptState(10); sc.BeginFight(1, 0f); sc.TakeOver(0f); sc.LatchCannotFlee("①", 0f, P); sc.Progress(3, 100, false, 0f); sc.Progress(3, 100, true, 10f);
+            Program.Check(sh.Stuck(15.1f, P) && !sn.Stuck(11.9f, P) && sn.Stuck(12.1f, P) && sn.StuckIsOneSided(12.1f, P) && !sc.Stuck(14.9f, P) && sc.Stuck(25.1f, P),
+                "CHO state: one-sided no-damage hurt triggers stuck at 12s unless CannotFlee is latched (15s latch prevents 12s re-trigger loop)");
             var s2 = new CombatScriptState(6); s2.BeginFight(1, 0f); s2.Hold("x", CombatFightCategory.Many, 1f);
             s2.Release("host", 2f);
             Program.Check(s2.Released && !s2.SafetyHeld, "CHO state: a release ends a hold (released wins: no retake after the host's stop)");
@@ -234,7 +236,7 @@ public static partial class CombatHandoffTests
         Program.Check(round.Contains(" holds={st.SafetyHolds} retakes={st.Retakes} heldAtEnd=") && round.Contains(" answers={st.Answers} stuckAnswers={st.StuckAnswers}") && round.TrimEnd().EndsWith("downByBoss={downBoss} downBy={downBy}\");")
             && hookCode.Contains("downBy = AIDownCause.DownByWord(ld.By, ld.Near);") && hookCode.Contains("if (AIVitals.Downs > run.Downs0 && ld != null)"),
             "CHO wiring (11.3): the round line ends with downByBoss= and downBy= (the down of THIS fight only), with holds= retakes= answers= before them");
-        Program.Check(skillCode.Contains("if (_st.SafetyHeld && !_st.InCharge) return EndSelf(CombatSelfEnd.Released,") && skillCode.Contains("return HandleStuck(server, player, sense, target, sw, now);") && skillCode.Contains("return Leave(server, player, sense, target, why, now, false, true);"),
+        Program.Check(skillCode.Contains("if (_st.SafetyHeld && !_st.InCharge) return EndSelf(CombatSelfEnd.Released,") && skillCode.Contains("return HandleStuck(server, player, sense, target, sw, now, oneSided);") && skillCode.Contains("return Leave(server, player, sense, target, why, now, false, true);"),
             "CHO wiring (C3): 15 s without progress goes through HandleStuck -> Leave (no decider hand-off)");
         Program.Check(skillCode.Contains("if (fightOn && _st.HasArm && _st.CannotFlee(now))") && skillCode.Contains("_st.FleeFightOn = fightOn;") && fleeCode.Contains("bool fight = (_st.FleeHealth || _st.FleeFightOn) && _st.HasArm;"),
             "CHO wiring: that leave with no way to run fights on (at the leave and when the flight finds no way) — only with a weapon (원거리 R1: melee, or the ranged one the body shoots with)");

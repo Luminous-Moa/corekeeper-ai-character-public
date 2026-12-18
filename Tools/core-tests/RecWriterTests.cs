@@ -522,10 +522,10 @@ public static class RecWriterTests
             var gNames = Regex.Matches(gat, "Lap\\.Mark\\(\"(rg\\.[a-z]+)\"\\)").Cast<Match>().Select(m => m.Groups[1].Value).ToList();
             Program.Check(startLines.Count == 1 && Regex.IsMatch(startLines[0].TrimEnd('\r'), @"^\s*Lap\.Start\(\);(\s*//.*)?$")
                 && lapLines.Count(l => Regex.IsMatch(l.TrimEnd('\r'), @"^\s*lap\?\.Mark\(""rp\.[a-z]+""\);(\s*//.*)?$")) == names.Count && lapLines.Count == names.Count
-                && names.SequenceEqual(new[] { "rp.obs", "rp.mates" })
+                && names.SequenceEqual(new[] { "rp.obs", "rp.render" })
                 && gLines.Count(l => Regex.IsMatch(l.TrimEnd('\r'), @"^\s*Lap\.Mark\(""rg\.[a-z]+""\);(\s*//.*)?$")) == gNames.Count
-                && gNames.SequenceEqual(new[] { "rg.obs", "rg.gather", "rg.goal", "rg.text", "rg.plan", "rg.fights", "rg.me", "rg.craft", "rg.cando", "rg.team", "rg.base", "rg.food", "rg.nopath", "rg.exp", "rg.mates" }),
-                "RW17a. ReportJson: Lap.Start, then Gather's 15 rg marks and 4-zone Render's 2 rp marks, each a statement of its own between the report's statements (measuring only)");
+                && gNames.SequenceEqual(new[] { "rg.obs", "rg.gather", "rg.goal", "rg.text", "rg.plan", "rg.fights", "rg.me", "rg.craft", "rg.cando", "rg.team", "rg.base", "rg.food", "rg.nopath", "rg.exp", "rg.mates", "rg.facts" }),
+                "RW17a. ReportJson: Lap.Start, then Gather's 16 rg marks and 4-zone Render's 2 rp marks, each a statement of its own between the report's statements (measuring only)");
             Program.Check(rec.Contains("if (ok && path != null && !System.IO.File.Exists(path) && System.IO.File.Exists(path + \".old\"))"),
                 "RW17b. review R2: the .old put-back only after a wait that finished");
             Program.Check(pl.Contains("buildMs={reportMs:F1}{buildExtra}\"") && pl.Contains("AIPlanReport.Lap.Top(3)"), "RW17c. the sent line carries cpuMs, gc and (from 50 ms) the largest parts");

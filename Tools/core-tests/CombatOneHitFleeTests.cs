@@ -452,5 +452,183 @@ public static class CombatOneHitFleeTests
             && dodgeKept && cWhy == "dodgeTrap" && !switchedFar
             && manySrc.Contains("if (!o.Dodging) return BodyInput.Idle;"),
             $"COHF D4 AICombatMany.Frame: shortWay dodgeTrap switches at {switchAt:F2}s (ManyCornerSeconds={CP.ManyCornerSeconds:F2}s, dodgeKept={dodgeKept}, why={cWhy}), stuck-far blocked ({!switchedFar})");
+
+        RunWave2();
+    }
+
+    static void RunWave2()
+    {
+        // ---- E1.1 ApplyRangeDodgeThreat (Waits vs moving dodge) + FilterClearMove + Many.Frame integration
+        {
+            var gOpen = new CombatGround(7);
+            gOpen.Build(0f, 0f, 0f, (x, y) => CombatGround.Open);
+            var waitT = new ManyThreat { Id = 1, Name = "CavelingSkirmisher", Kind = ManyKind.Shooter, X = 7f, Y = 0f, Dist = 7f, Zone = 1.5f, Band = 2.5f, Hazard = false, HitIn = 99f, LineOpen = true, ShotGateOk = true, MeleeQuiet = true };
+            AICombatMany.ApplyRangeDodgeThreat(ref waitT, rangeDodgeActive: true, isShooter: true, waits: true, moveX: 0f, moveY: 0f);
+            var moveT = new ManyThreat { Id = 1, Name = "CavelingSkirmisher", Kind = ManyKind.Shooter, X = 7f, Y = 0f, Dist = 7f, Zone = 1.5f, Band = 2.5f, Hazard = false, HitIn = 99f, LineOpen = true, ShotGateOk = true, MeleeQuiet = true };
+            AICombatMany.ApplyRangeDodgeThreat(ref moveT, rangeDodgeActive: true, isShooter: true, waits: false, moveX: 0f, moveY: 1f);
+            var oWaitMelee = AICombatMany.Frame(new ManyFrameIn { Now = 1f, MeX = 0f, MeY = 0f, WalkEff = CP.Walk, T = new List<ManyThreat> { waitT }, G = gOpen, CanShoot = false, InMelee = true, HasMelee = true, ArmOk = true }, new ManyMemory(), CP);
+            var oWaitShoot = AICombatMany.Frame(new ManyFrameIn { Now = 1f, MeX = 0f, MeY = 0f, WalkEff = CP.Walk, T = new List<ManyThreat> { waitT }, G = gOpen, CanShoot = true, ShootMax = 12f, InMelee = false, HasMelee = true, ArmOk = true }, new ManyMemory(), CP);
+            var oMove = AICombatMany.Frame(new ManyFrameIn { Now = 1f, MeX = 0f, MeY = 0f, WalkEff = CP.Walk, T = new List<ManyThreat> { moveT }, G = gOpen, CanShoot = false, InMelee = true, HasMelee = true, ArmOk = true }, new ManyMemory(), CP);
+            float fx = 1f, fy = 0f;
+            bool stoppedUnsafe = AICombatMany.FilterClearMove(dodging: false, keepsClear: false, ref fx, ref fy);
+            float kx = 1f, ky = 0f;
+            bool keptSafe = !AICombatMany.FilterClearMove(dodging: false, keepsClear: true, ref kx, ref ky);
+            float dx = 1f, dy = 0f;
+            bool keptDodge = !AICombatMany.FilterClearMove(dodging: true, keepsClear: false, ref dx, ref dy);
+            Program.Check(!waitT.Hazard && waitT.ShotGateOk && moveT.Hazard && !moveT.ShotGateOk
+                && oWaitMelee.Mode == ManyMode.Melee && !oWaitMelee.Dodging
+                && oWaitShoot.Shoot && !oWaitShoot.Dodging
+                && oMove.Dodging && oMove.MoveY > 0.5f
+                && stoppedUnsafe && fx == 0f && fy == 0f && keptSafe && kx == 1f && keptDodge && dx == 1f,
+                $"COHF E1.1 ApplyRangeDodgeThreat + FilterClearMove: Waits preserves approach/shotGate (haz={waitT.Hazard}, shoot={oWaitShoot.Shoot}), moving dodge steps sideways (my={oMove.MoveY:F2}), lane-entry stopped ({stoppedUnsafe})");
+        }
+
+        // ---- E1.2 cannotflee ④ ranged-pursuit 1v1 close scope + PursuitHolds release
+        {
+            var shot = new RangeProfile { Tell = 0.5f, CooldownMin = 2.0f, CooldownMax = 3.0f };
+            var cClose1 = AICombatFlee.RangedPursuitCost(AICombatFlee.PursuitIn(5.0f, CP.Walk, 5.0f, 15f, 10f, false, shot, 40, threats: 1), CP);
+            var cFar1 = AICombatFlee.RangedPursuitCost(AICombatFlee.PursuitIn(8.0f, CP.Walk, 5.0f, 15f, 10f, false, shot, 40, threats: 1), CP);
+            var cFar2 = AICombatFlee.RangedPursuitCost(AICombatFlee.PursuitIn(8.5f, CP.Walk, 5.0f, 15f, 10f, false, shot, 40, threats: 1), CP);
+            var cMany = AICombatFlee.RangedPursuitCost(AICombatFlee.PursuitIn(2.0f, CP.Walk, 5.0f, 15f, 10f, false, shot, 40, threats: 2), CP);
+            bool hClose = AICombatFlee.PursuitHolds(true, true, true, 5.0f, CP.Walk, CP, dist: 5.0f, threats: 1);
+            bool hFar = AICombatFlee.PursuitHolds(true, true, true, 5.0f, CP.Walk, CP, dist: 8.0f, threats: 1);
+            bool hMany = AICombatFlee.PursuitHolds(true, true, true, 5.0f, CP.Walk, CP, dist: 2.0f, threats: 2);
+            Program.Check(AICombatFlee.Pursued(cClose1, 60) && !AICombatFlee.Pursued(cFar1, 60) && !AICombatFlee.Pursued(cFar2, 60) && !AICombatFlee.Pursued(cMany, 60)
+                && hClose && !hFar && !hMany,
+                $"COHF E1.2 ranged-pursuit: 1v1 close blocked (dmg={cClose1.Damage:F0}), dist>=8 allowed ({cFar1.Damage:F0}/{cFar2.Damage:F0}), multi-foe allowed ({cMany.Damage:F0}), PursuitHolds releases on dist/threats");
+        }
+
+        // ---- E1.3 one-sided no-damage stuck + RestartProgressClock + CannotFlee/measure guards
+        {
+            var st = new CombatScriptState(21);
+            st.BeginFight(1, 0f);
+            st.TakeOver(10f);
+            st.Progress(-2, 0, false, 10f);
+            st.Progress(-2, 0, true, 15f);
+            bool before12 = st.Stuck(21.9f, CP);
+            bool at12 = st.Stuck(22.0f, CP) && st.StuckIsOneSided(22.0f, CP);
+            bool inMeasure = st.Stuck(22.0f, CP, -1f, measure: true);
+            st.Progress(-2, 30, false, 22f); // dealt damage in ManyFight
+            st.Progress(-2, 30, true, 25f);
+            bool afterDealt = st.Stuck(33.9f, CP);
+            bool at34 = st.Stuck(34.0f, CP) && st.StuckIsOneSided(34.0f, CP);
+            st.LatchCannotFlee("①", 34f, CP);
+            bool blockedByLatch = st.StuckIsOneSided(34.5f, CP);
+            st.CannotFleeUntil = -1f;
+            st.RestartProgressClock(35f);
+            bool afterRestart = st.Stuck(36f, CP);
+            // Switching targetId (e.g. 1:1 -> ManyFight -2) does not advance LastDealtAt
+            var sw = new CombatScriptState(22);
+            sw.BeginFight(1, 0f);
+            sw.TakeOver(0f);
+            sw.Progress(10, 100, false, 0f);
+            sw.Progress(-2, 0, true, 6f);
+            bool switchNoFakeDealt = sw.Stuck(12.1f, CP) && sw.StuckIsOneSided(12.1f, CP);
+            Program.Check(!before12 && at12 && !inMeasure && !afterDealt && at34 && !blockedByLatch && !afterRestart && switchNoFakeDealt,
+                "COHF E1.3 one-sided stuck: 12s hurt-without-dealing triggers escape, dealt damage resets clock, measure/CannotFlee/RestartProgressClock guard it, targetId switch does not fake dealt damage");
+        }
+
+        // ---- E1.4 multi-foe one-swing-left (OthersIn distinguishes 1v1 with ally threats vs merged multi-foe) + E1.5 RetreatRecord
+        {
+            var single1 = new CombatEscapeFacts { Threats = 1, TargetHitsToKill = 1, WorstHitsICanTake = 1, SumHitsToKill = 1, HasEngageClock = true, EngageElapsed = 1f };
+            var singleWithAllyThreats = new CombatEscapeFacts { Threats = 3, TargetHitsToKill = 1, WorstHitsICanTake = 1, SumHitsToKill = 1, HasEngageClock = true, EngageElapsed = 1f, OthersIn = false };
+            var two1Each = AICombatDecide.ManyEscape(single1, 1, 1, 1);
+            var fiveFoes = AICombatDecide.ManyEscape(single1, 1, 15, 4);
+            var othersDead = AICombatDecide.ManyEscape(single1, 1, 0, 1);
+            var cSingle = AICombatDecide.EscapeRule(single1, CP);
+            var cSingleAlly = AICombatDecide.EscapeRule(singleWithAllyThreats, CP);
+            var cTwo = AICombatDecide.EscapeRule(two1Each, CP);
+            var cFive = AICombatDecide.EscapeRule(fiveFoes, CP);
+            var cLast = AICombatDecide.EscapeRule(othersDead, CP);
+            Program.Check(cSingle.Fight && cSingle.Rule == "one-swing-left"
+                && cSingleAlly.Fight && cSingleAlly.Rule == "one-swing-left"
+                && two1Each.OthersIn && !cTwo.Fight && cTwo.Rule == "one-hit-down"
+                && fiveFoes.OthersIn && !cFive.Fight && cFive.Rule == "one-hit-down"
+                && cLast.Fight && cLast.Rule == "one-swing-left",
+                $"COHF E1.4 multi-foe one-swing-left: 1v1={cSingle.Rule}, 1v1+allyThreats={cSingleAlly.Rule}, 2x1swing={cTwo.Rule}, 5foes={cFive.Rule}, othersDead={cLast.Rule}");
+
+            int said = -1;
+            var stayA = new CombatCall { Decided = true, Fight = true, Rule = "one-swing-left" };
+            var stayB = new CombatCall { Decided = true, Fight = true, Rule = "ranged-pursuit" };
+            bool r1 = AICombatDecide.RetreatRecord(ref said, "", stayA, false, out bool a1);
+            bool r2 = AICombatDecide.RetreatRecord(ref said, "one-swing-left:fight", stayB, false, out bool a2);
+            bool r3 = AICombatDecide.RetreatRecord(ref said, "ranged-pursuit:fight", stayB, false, out _);
+            Program.Check(r1 && !a1 && r2 && !a2 && !r3,
+                "COHF E1.5 RetreatRecord: stay->stay rule transition records once and suppresses duplicate same-rule stay");
+        }
+
+        // ---- E2 PickFoodOrPotion & StepHealRule active burn DotNow handling
+        {
+            // Kept instant potion rescue under lethal burn (hp=50 <= dot=52, potion line=35 < 50 -> keptQuick)
+            var rescueList = new List<CombatFood>
+            {
+                new CombatFood { Id = "SlowSoup", Heal = 45, HealsOverTime = true, Medicine = false },
+                new CombatFood { Id = "RescuePotion", Heal = 45, HealsOverTime = false, Medicine = true },
+            };
+            int kBurn = AICombatDecide.PickFoodOrPotion(rescueList, hp: 50, maxHp: 100, missing: 50, CP, out _, () => 0f, oneHit: 0, dotPending: 52);
+            int kNoBurn = AICombatDecide.PickFoodOrPotion(rescueList, hp: 50, maxHp: 100, missing: 50, CP, out _, () => 0f, oneHit: 0, dotPending: 0);
+            // Non-lethal high burn waste relaxation: hp=60, maxHp=180, missing=120, bigFood=150 (>120); with dot=52 -> hp-dot=8 <= 63 -> effMissing=172 -> picks bigFood
+            var bigFood = new List<CombatFood> { new CombatFood { Id = "BigMeal", Heal = 150, HealsOverTime = true, Medicine = false } };
+            int kRelax = AICombatDecide.PickFoodOrPotion(bigFood, hp: 60, maxHp: 180, missing: 120, CP, out _, () => 0f, oneHit: 0, dotPending: 52);
+            int kStrict = AICombatDecide.PickFoodOrPotion(bigFood, hp: 60, maxHp: 180, missing: 120, CP, out _, () => 0f, oneHit: 0, dotPending: 0);
+            Program.Check(kBurn == 1 && kNoBurn == 0 && kRelax == 0 && kStrict == -1,
+                $"COHF E2 PickFoodOrPotion dotPending: lethal burn rescues with instant potion over slow HoT ({kBurn}/{kNoBurn}), high burn relaxes waste ({kRelax}/{kStrict})");
+
+            // StepHealRule: hp=80/180 (44% > 35%), food=150 (missing=100 < 0.8*150=120 -> -1 without burn); dotPending=52 -> hp-dot=28<=63 -> picks food (LowRule), HoT pending remains separate
+            var stepFoods = new List<(int row, int heal, bool hot)> { (0, 150, false) };
+            int sNoBurn = StepHealRule.Pick(stepFoods, 80, 180, 80f / 180f, 0, 0f, 0.35f, 0.8f, 2f, out _, out _, dotPending: 0);
+            int sBurn = StepHealRule.Pick(stepFoods, 80, 180, 80f / 180f, 0, 0f, 0.35f, 0.8f, 2f, out string sRule, out _, dotPending: 52);
+            Program.Check(sNoBurn == -1 && sBurn == 0 && sRule == StepHealRule.LowRule,
+                $"COHF E2 StepHealRule dotPending: skips waste without burn ({sNoBurn}), triggers emergency eat under active burn ({sBurn}, {sRule})");
+        }
+
+        // ---- E3.1 AICombatFire.LineShut Grok #23 corner wall blocked + #24 open contrast
+        {
+            Func<int, int, FireCell> wallAt119 = (x, y) => (x == 119 && y == -55) ? FireCell.Wall : FireCell.Clear;
+            bool shut23 = AICombatFire.LineShut(117.50f, -55.09f, 122.9f, -52.1f,
+                AICombatFire.CellOf(117.50f), AICombatFire.CellOf(-55.09f),
+                AICombatFire.CellOf(122.9f), AICombatFire.CellOf(-52.1f),
+                wallAt119, out int hx, out int hy, out var why23);
+            bool shut24 = AICombatFire.LineShut(117.50f, -53.0f, 122.9f, -52.1f,
+                AICombatFire.CellOf(117.50f), AICombatFire.CellOf(-53.0f),
+                AICombatFire.CellOf(122.9f), AICombatFire.CellOf(-52.1f),
+                wallAt119, out _, out _, out _);
+            Program.Check(shut23 && hx == 119 && hy == -55 && why23 == FireCell.Wall && !shut24,
+                $"COHF E3.1 LineShut DDA: Grok #23 corner wall (119,-55) detected ({shut23} at {hx},{hy}), open contrast clear ({!shut24})");
+        }
+
+        // ---- E3.2 RangedQuietState 2x in 30s -> 15s pass + immediate release on hit / open RangedAttackingMe
+        {
+            var rq = default(AICombatScript.RangedQuietState);
+            bool s1 = AICombatScript.NoteRangedQuietEnd(ref rq, 10f, CP);
+            bool active1 = AICombatScript.RangedQuietActive(rq, 10.5f);
+            bool s2 = AICombatScript.NoteRangedQuietEnd(ref rq, 25f, CP);
+            bool active2 = AICombatScript.RangedQuietActive(rq, 39.9f);
+            bool expired = !AICombatScript.RangedQuietActive(rq, 40.0f);
+            bool relHit = AICombatScript.RangedQuietShouldRelease(rq, hitMeAt: 26f, rangedAttackingMe: false, blocked: true);
+            bool relOldHit = AICombatScript.RangedQuietShouldRelease(rq, hitMeAt: 24f, rangedAttackingMe: false, blocked: true);
+            bool relOpenShot = AICombatScript.RangedQuietShouldRelease(rq, hitMeAt: -999f, rangedAttackingMe: true, blocked: false);
+            bool relBlockedShot = AICombatScript.RangedQuietShouldRelease(rq, hitMeAt: -999f, rangedAttackingMe: true, blocked: true);
+            var rqWin = default(AICombatScript.RangedQuietState);
+            AICombatScript.NoteRangedQuietEnd(ref rqWin, 10f, CP);
+            bool sLate = AICombatScript.NoteRangedQuietEnd(ref rqWin, 45f, CP); // > 30s window resets count to 1
+            Program.Check(!s1 && !active1 && s2 && active2 && expired && relHit && !relOldHit && relOpenShot && !relBlockedShot && !sLate && rqWin.Count == 1,
+                "COHF E3.2 RangedQuietState: 1st end keeps open, 2nd within 30s suppresses 15s, hit/open-shot releases, blocked-shot holds, >30s resets window");
+        }
+
+        // ---- E4 BlocksMove segment closest-point grazing + safe tangential detour
+        {
+            var wall = new List<(int x, int y)> { (0, 0) };
+            // Both endpoints outside 3.75, interior of [0, 0.5] grazes < 3.75 (20Hz 1-tick overshoot counterexamples)
+            bool graze1 = AIDetonateRules.BlocksMove(-0.375f, 3.74839f, 1f, 0f, wall, 3.75f, AIDetonateRules.FilterMinStep);
+            bool graze2 = AIDetonateRules.BlocksMove(-0.25f, 3.745f, 1f, 0f, wall, 3.75f, AIDetonateRules.FilterMinStep);
+            // Safe tangential detour staying >= 3.75 everywhere along [0, 0.5]
+            bool tangentOut = AIDetonateRules.BlocksMove(-0.25f, 3.80f, 1f, 0f, wall, 3.75f, AIDetonateRules.FilterMinStep);
+            bool away = AIDetonateRules.BlocksMove(0f, 3.80f, 1f, 0f, wall, 3.75f, AIDetonateRules.FilterMinStep);
+            Program.Check(graze1 && graze2 && !tangentOut && !away
+                && Math.Abs(AIDetonateRules.DodgeExitPad - 0.6f) < 1e-4f
+                && Math.Abs(AIDetonateRules.FilterMinStep - 0.5f) < 1e-4f,
+                $"COHF E4 BlocksMove segment: grazing counterexamples blocked ({graze1}/{graze2}), safe outer tangent/away allowed ({!tangentOut}/{!away})");
+        }
     }
 }

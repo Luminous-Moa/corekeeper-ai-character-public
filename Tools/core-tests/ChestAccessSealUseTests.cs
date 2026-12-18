@@ -333,40 +333,92 @@ public static class ChestAccessSealUseTests
 
     static void InvalidUsePullBackAndHpNoteBaseFoods()
     {
-        // PullBackCutForInvalidUse: positive cases.
-        var sSingle = new List<PlanStep> { new PlanStep("use", "WallDirtBlock", 1) };
-        AIPlanRules.PullBackCutForInvalidUse(sSingle, new List<string> { "use WallDirtBlock: 불가" }, true, out int c0, out string w0);
-        Check(c0 == 0 && w0 == "use WallDirtBlock: 불가", "CASU-7a: [use X] keeps cut=0 and cutWhy");
-
+        // IsTakeFollowedBySameItemUse: positive and negative cases.
         var sTakeUse = new List<PlanStep> { new PlanStep("take", "WallDirtBlock", 1), new PlanStep("use", "WallDirtBlock", 1) };
-        AIPlanRules.PullBackCutForInvalidUse(sTakeUse, new List<string> { null, "use WallDirtBlock: 불가" }, true, out int c1, out string w1);
-        Check(c1 == 0 && w1 == "use WallDirtBlock: 불가", "CASU-7b: [take X, use X] pulls cut back to 0 and preserves invalid-use cutWhy");
-
         var sStoreTakeUse = new List<PlanStep> { new PlanStep("store", "Wood", 5), new PlanStep("take", "WallDirtBlock", 1), new PlanStep("use", "WallDirtBlock", 1) };
-        AIPlanRules.PullBackCutForInvalidUse(sStoreTakeUse, new List<string> { null, null, "use WallDirtBlock: 불가" }, true, out int c2, out string w2);
-        Check(c2 == 1 && w2 == "use WallDirtBlock: 불가", "CASU-7c: [store W, take X, use X] pulls cut back to 1 (keeps store)");
-
-        // PullBackCutForInvalidUse: counterexamples (non-adjacent, different item, non-invalid-use).
         var sNonAdj = new List<PlanStep> { new PlanStep("take", "WallDirtBlock", 1), new PlanStep("goto", "", 0, "base"), new PlanStep("use", "WallDirtBlock", 1) };
-        AIPlanRules.PullBackCutForInvalidUse(sNonAdj, new List<string> { null, null, "use WallDirtBlock: 불가" }, true, out int c3, out _);
-        Check(c3 == 2, "CASU-7d: [take X, goto, use X] does NOT pull back across non-adjacent step");
-
-        var sInterleaved = new List<PlanStep>
-        {
-            new PlanStep("take", "HeartBerry", 1),
-            new PlanStep("take", "WallDirtBlock", 1),
-            new PlanStep("use", "HeartBerry", 1),
-            new PlanStep("use", "WallDirtBlock", 1),
-        };
-        AIPlanRules.PullBackCutForInvalidUse(sInterleaved, new List<string> { null, null, null, "use WallDirtBlock: 불가" }, true, out int c4, out _);
-        Check(c4 == 3, "CASU-7e: [take A, take X, use A, use X] does NOT pull back past use A");
-
         var sDiffItem = new List<PlanStep> { new PlanStep("take", "Wood", 1), new PlanStep("use", "WallDirtBlock", 1) };
-        AIPlanRules.PullBackCutForInvalidUse(sDiffItem, new List<string> { null, "use WallDirtBlock: 불가" }, true, out int c5, out _);
-        Check(c5 == 1, "CASU-7f: [take Y, use X] does NOT pull back for different item");
+        var sTakeOnly = new List<PlanStep> { new PlanStep("take", "WallDirtBlock", 1) };
+        Check(AIPlanRules.IsTakeFollowedBySameItemUse(sTakeUse, 0)
+            && !AIPlanRules.IsTakeFollowedBySameItemUse(sTakeUse, 1)
+            && AIPlanRules.IsTakeFollowedBySameItemUse(sStoreTakeUse, 1)
+            && !AIPlanRules.IsTakeFollowedBySameItemUse(sNonAdj, 0)
+            && !AIPlanRules.IsTakeFollowedBySameItemUse(sDiffItem, 0)
+            && !AIPlanRules.IsTakeFollowedBySameItemUse(sTakeOnly, 0),
+            "CASU-7a: IsTakeFollowedBySameItemUse matches only adjacent take X -> use X");
 
-        AIPlanRules.PullBackCutForInvalidUse(sTakeUse, new List<string> { null, "형식 오류" }, false, out int c6, out _);
-        Check(c6 == 1, "CASU-7g: cutIsInvalidUse=false does NOT pull back [take X, use X]");
+        // NonUsableKindLabel, InvalidUseReason, TakeForInvalidUseReason (reusing AIHandCapabilities, zero raw enum leaks).
+        Check(AIInventoryRules.NonUsableKindLabel("Helm") == "착용 장비(equip 대상)"
+            && AIInventoryRules.NonUsableKindLabel("MeleeWeapon") == "도구·무기(손에 드는 hold 대상)"
+            && AIInventoryRules.NonUsableKindLabel("Shovel") == "도구·무기(손에 드는 hold 대상)"
+            && AIInventoryRules.NonUsableKindLabel("NonUsable") == "일반 재료·교환품"
+            && AIInventoryRules.NonUsableKindLabel("Valuable") == "가치품(판매·수집용)"
+            && AIInventoryRules.NonUsableKindLabel("PlaceablePrefab") == "바닥·공간에 놓는 물건(place 대상)"
+            && AIInventoryRules.NonUsableKindLabel("UniqueCraftingComponent") == "제작 재료"
+            && AIInventoryRules.NonUsableKindLabel("SomeUnknownType") == "비사용 품목",
+            "CASU-7b: NonUsableKindLabel reuses AIHandCapabilities for gear/tools and never leaks raw ObjectType names");
+
+        string whyNonUsable = AIInventoryRules.InvalidUseReason("CookiesAndMilk", "NonUsable");
+        string whyGear = AIInventoryRules.InvalidUseReason("CopperHelm", "Helm");
+        string whyPlace = AIInventoryRules.InvalidUseReason("Torch", "PlaceablePrefab");
+        string whyTake = AIInventoryRules.TakeForInvalidUseReason("CookiesAndMilk", whyNonUsable);
+        Check(AIInventoryRules.IsInvalidUseDetail(whyNonUsable)
+            && whyNonUsable.Contains("자동 식사로도 먹지 않음")
+            && whyNonUsable.Contains("배고픔 안내에서 확인")
+            && !whyNonUsable.Contains("NonUsable")
+            && AIInventoryRules.IsInvalidUseDetail(whyGear) && !whyGear.Contains("배고픔 안내에서 확인")
+            && AIInventoryRules.IsInvalidUseDetail(whyPlace) && !whyPlace.Contains("배고픔 안내에서 확인")
+            && AIInventoryRules.IsInvalidUseDetail(whyTake) && whyTake.Contains("꺼내지 않고 막힘"),
+            "CASU-7c: InvalidUseReason & TakeForInvalidUseReason state mod use + no auto-eat and point only non-gear/non-placeable items to hunger guidance");
+
+        // InvalidUseRepeatWait: 1st immediate, 2nd identical within 30s waits; item/hostSeq/bagFood/timeout changes reset.
+        bool w1 = AIPlanRules.InvalidUseRepeatWait(null, 0, 0, -1f, 0, "Wood", 1, 0, 10f, 30f, out int n1);
+        bool w2 = AIPlanRules.InvalidUseRepeatWait("Wood", 1, 0, 10f, n1, "Wood", 1, 0, 15f, 30f, out int n2);
+        bool wDiffItem = AIPlanRules.InvalidUseRepeatWait("Wood", 1, 0, 15f, n2, "CopperOre", 1, 0, 16f, 30f, out int nDiffItem);
+        bool wDiffHost = AIPlanRules.InvalidUseRepeatWait("Wood", 1, 0, 15f, n2, "Wood", 2, 0, 16f, 30f, out int nDiffHost);
+        bool wDiffBag = AIPlanRules.InvalidUseRepeatWait("Wood", 1, 0, 15f, n2, "Wood", 1, 1, 16f, 30f, out int nDiffBag);
+        bool wExpired = AIPlanRules.InvalidUseRepeatWait("Wood", 1, 0, 15f, n2, "Wood", 1, 0, 45f, 30f, out int nExpired);
+        Check(!w1 && n1 == 1 && w2 && n2 == 2
+            && !wDiffItem && nDiffItem == 1 && !wDiffHost && nDiffHost == 1
+            && !wDiffBag && nDiffBag == 1 && !wExpired && nExpired == 1,
+            "CASU-7d: InvalidUseRepeatWait waits on 2nd identical repeat within 30s and resets on item/host/bag/timeout change");
+
+        // HungerNoteText: 7 branches (full, safe bag, empty bag + safe base chest, unsafe-only bag + empty confirmed chest, unconfirmed/cooked chest omits '없음', negative hunger, legacy FoodFields unchanged).
+        var hFull = new ReportWorldFacts { Food = new FoodFacts { Hunger = 75, HasSafeBagEdible = false, BaseChestEdibleChecked = true } };
+        var hSafeBag = new ReportWorldFacts { Food = new FoodFacts { Hunger = 40, HasSafeBagEdible = true, Bag = new List<BagFoodFact> { new BagFoodFact { Id = "Mushroom", Count = 2, Hunger = 15 } }, BaseChestEdibleChecked = true } };
+        var hEmptyWithChest = new ReportWorldFacts
+        {
+            Food = new FoodFacts
+            {
+                Hunger = 40, HasSafeBagEdible = false, BaseChestEdibleChecked = true,
+                BaseChestEdibleFoods = new List<BaseChestHealFood> { new BaseChestHealFood { ItemId = "Mushroom", Count = 5 }, new BaseChestHealFood { ItemId = "HeartBerry", Count = 3 } },
+            },
+        };
+        var hUnsafeBagEmptyChest = new ReportWorldFacts
+        {
+            Food = new FoodFacts
+            {
+                Hunger = 30, HasSafeBagEdible = false, BaseChestEdibleChecked = true,
+                Bag = new List<BagFoodFact> { new BagFoodFact { Id = "BombPepper", Count = 2, Hunger = 10 } },
+            },
+        };
+        var hUncheckedChest = new ReportWorldFacts { Food = new FoodFacts { Hunger = 30, HasSafeBagEdible = false, BaseChestEdibleChecked = false } };
+        var hNeg = new ReportWorldFacts { Food = new FoodFacts { Hunger = -1, HasSafeBagEdible = false, BaseChestEdibleChecked = true } };
+        string tFull = AIReportWorld.HungerNoteText(hFull);
+        string tSafeBag = AIReportWorld.HungerNoteText(hSafeBag);
+        string tChest = AIReportWorld.HungerNoteText(hEmptyWithChest);
+        string tUnsafe = AIReportWorld.HungerNoteText(hUnsafeBagEmptyChest);
+        string tUnchecked = AIReportWorld.HungerNoteText(hUncheckedChest);
+        string tNeg = AIReportWorld.HungerNoteText(hNeg);
+        string legacyFoodFields = AIReportWorld.FoodFields(hEmptyWithChest, s => s ?? "");
+        Check(!tFull.Contains("가방의") && !tFull.Contains("기지 상자의")
+            && !tSafeBag.Contains("가방의") && !tSafeBag.Contains("기지 상자의")
+            && tChest.Contains(" 가방의 먹을 음식: 없음. 기지 상자의 먹을 음식: Mushroom 5, HeartBerry 3.")
+            && tUnsafe.Contains(" 가방의 안전한 먹을 음식: 없음. 기지 상자의 먹을 음식: 없음.")
+            && tUnchecked.Contains(" 가방의 먹을 음식: 없음.") && !tUnchecked.Contains("기지 상자의")
+            && !tNeg.Contains("가방의") && !tNeg.Contains("기지 상자의")
+            && !legacyFoodFields.Contains("기지 상자의 먹을 음식"),
+            $"CASU-7e: HungerNoteText covers all 7 branches without mutating legacy FoodFields (chest='{tChest}', unsafe='{tUnsafe}', unchecked='{tUnchecked}')");
 
         // AIReportVitals.HpNote base chest healing foods clause.
         var hurtNoBag = new ReportVitalsFacts
@@ -485,24 +537,41 @@ public static class ChestAccessSealUseTests
     static void WiringChecks()
     {
         string inv = Src("AIInventory.cs");
+        string invGiveSpot = Src("AIInventory.GiveSpot.cs");
         string bas = Src("AIBase.cs");
         string planner = Src("AIPlanner.cs");
+        string plannerMats = Src("AIPlanner.Materials.cs");
+        string plannerShare = Src("AIPlanner.Share.cs");
+        string plannerStoreRoute = Src("AIPlanner.StoreRoute.cs");
         string gather = Src("AIReportGather.cs");
         string shares = Src("AIShare.Shares.cs");
         var gatherTree = RoslynRules.Parse("AIReportGather.cs");
+        var baseTree = RoslynRules.Parse("AIBase.cs");
         string runBody = RoslynRules.Compact(RoslynRules.FindMethod(gatherTree, "Run", "AIReportGather"));
-        string healBody = RoslynRules.Compact(RoslynRules.FindMethod(gatherTree, "CaptureBaseChestHealingFoods", "AIReportGather"));
+        string baseFoodsBody = RoslynRules.Compact(RoslynRules.FindMethod(baseTree, "CaptureConfirmedBaseChestFoods", "AIBase"));
+        string safeCondBody = RoslynRules.Compact(RoslynRules.FindMethod(baseTree, "IsSafeEdibleConditions", "AIBase"));
+        int confirmedIdx = baseFoodsBody.IndexOf("anyConfirmedChest=true;", StringComparison.Ordinal);
+        int emptySkipIdx = baseFoodsBody.IndexOf("m.items.Count==0", StringComparison.Ordinal);
+        int uncheckedIdx = baseFoodsBody.IndexOf("hasUncheckedEdible=true;", StringComparison.Ordinal);
+        int checkedAssignIdx = baseFoodsBody.IndexOf("baseChestEdibleChecked=wantEdible&&anyConfirmedChest&&!hasUncheckedEdible;", StringComparison.Ordinal);
 
         Check(inv.Contains("AIChestWay.PlanFound(memory.tile)") && bas.Contains("AIChestWay.PlanFound(m.tile)"),
             "CASU-W1: route-plan success calls AIChestWay.PlanFound in AIInventory.cs and AIBase.cs");
         Check(bas.Contains("AIWayLayer.Memory.ReleaseChestToolSealAll(t)") && bas.Contains("if (reachDist > AIBase.ChestReach)"),
             "CASU-W2: AIBase NoteOpened releases ChestToolSeal across members and TakeSkill re-verifies ChestReach before NoteOpened");
-        Check(planner.Contains("PugDatabase.GetObjectInfo(uid, 0)") && planner.Contains("AIInventory.UseKind(info)") && planner.Contains("AIPlanRules.PullBackCutForInvalidUse("),
-            "CASU-W3: AIPlanner UseRefused uses PugDatabase.GetObjectInfo + AIInventory.UseKind and CheckReason calls PullBackCutForInvalidUse");
-        Check(runBody.Contains("F.ChestPeerSeals=CaptureChestPeerSeals(") && runBody.Contains("F.BaseChestHealingFoods=CaptureBaseChestHealingFoods(")
-            && healBody.Contains("AIShare.ChestShareInfoReadOnly(") && !healBody.Contains("AIShare.ChestTakeAllowed(")
-            && healBody.Contains("ConditionsTable.GetTable()") && healBody.Contains(".isNegative")
+        Check(!planner.Contains("UseRefused(") && !planner.Contains("PullBackCutForInvalidUse(")
+            && planner.Contains("TakeForInvalidUseWhy(") && plannerMats.Contains("TakeForInvalidUseWhy(")
+            && plannerShare.Contains("if (IsInvalidUseStep(S.Plan.Current)) return;")
+            && plannerStoreRoute.Contains("|| IsInvalidUseStep(st)) return st;")
+            && invGiveSpot.Contains("internal static string InvalidUseWhy(") && inv.Contains("InvalidUseWhy("),
+            "CASU-W3: plan-intake UseRefused removed; immediate block uses AIInventory.InvalidUseWhy, TakeForInvalidUseWhy, and skips auto-store before invalid use");
+        Check(runBody.Contains("F.ChestPeerSeals=CaptureChestPeerSeals(") && runBody.Contains("CaptureBaseChestFoods(server,player,F);")
+            && baseFoodsBody.Contains("AIShare.ChestShareInfoReadOnly(") && !baseFoodsBody.Contains("AIShare.ChestTakeAllowed(")
+            && confirmedIdx > 0 && emptySkipIdx > confirmedIdx
+            && uncheckedIdx > 0 && checkedAssignIdx > uncheckedIdx
+            && baseFoodsBody.Contains("AICook.IsCookedFood(")
+            && safeCondBody.Contains(".isNegative") && baseFoodsBody.Contains("ConditionsTable.GetTable()")
             && shares.Contains("Registry.UnseenChestTakeReadOnly(") && !gather.Contains("AICombatArms"),
-            "CASU-W4: AIReportGather.Run assigns peer seals and base healing foods via read-only ChestShareInfoReadOnly and ConditionsTable.isNegative");
+            "CASU-W4: AIReportGather.Run captures confirmed base foods via single read-only AIBase.CaptureConfirmedBaseChestFoods (anyConfirmedChest before empty skip, hasUncheckedEdible before baseChestEdibleChecked)");
     }
 }

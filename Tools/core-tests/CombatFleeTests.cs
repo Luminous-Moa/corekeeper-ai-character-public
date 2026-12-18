@@ -333,7 +333,7 @@ public static class CombatFleeTests
 
         // ---- the wiring of the running-away body (S/AICombatScriptSkill.Flee.cs)
         string flee = Src("AICombatScriptSkill.Flee.cs"), fleeCode = Code(flee), skill = Code(Src("AICombatScriptSkill.cs")), rules = Code(Src("AICombatRules.cs"));
-        Program.Check(fleeCode.Contains("_fWalk = new AIWalkStep();") && fleeCode.Contains("_fWalk.Step(server, player, now, out var walkIn, holdSlot: bi.slot)") && fleeCode.Contains("if (ns == WalkStatus.Moving && _fWalk.InDoorStep) { _turn = 0; StopWalk(); return walkIn; }") && fleeCode.Contains("AITunnel.BeginBodyPlan(server, player, mp, rp, walkOnly: true)") && fleeCode.Contains("AIBaseInside.RetreatPoint(server, player,") && fleeCode.Contains("AICombatFlee.PlanFlight(fi, P)"),
+        Program.Check(fleeCode.Contains("_fWalk = new AIWalkStep();") && fleeCode.Contains("_fWalk.Step(server, player, now, out var walkIn, holdSlot: bi.slot)") && fleeCode.Contains("if (ns == WalkStatus.Moving && _fWalk.InDoorStep) { PauseEatForDoor(now); _turn = 0; StopWalk(); return walkIn; }") && fleeCode.Contains("AITunnel.BeginBodyPlan(server, player, mp, rp, walkOnly: true)") && fleeCode.Contains("AIBaseInside.RetreatPoint(server, player,") && fleeCode.Contains("AICombatFlee.PlanFlight(fi, P)"),
             "flee: the skill holds its own AIWalkStep and Steps it (passing door-step input directly); the way is AITunnel.Plan walk-only to the retreat point, else the open tile away (KeepAwayPick)");
         Program.Check(flee.Contains("HEADING SPOT") && fleeCode.Contains("HasHeading = false") && !Code(Src("AIBrain.CombatScript.cs")).Contains("CombatReleaseWhy.Deferred") && !fleeCode.Contains("CombatReleaseWhy.Deferred"),
             "flee: one marked spot for the move side's Heading; with none no code sends Deferred");
@@ -572,7 +572,7 @@ public static class CombatFleeTests
             Program.Check(free.Ok && free.Dest.x < 0 && kept.Ok && kept.Dest.x == 0 && kept.Dest.y > 3,
                 $"retreat: past the retreat point the open tile away does not go toward the base side (west {free.Dest} → north {kept.Dest})");
             string fc = Code(Src("AICombatScriptSkill.Flee.cs"));
-            Program.Check(fc.Contains("if (!_fRetreatDone && AICombatFlee.RetreatReached(_fKind, _fFinal, sense.Me.x, sense.Me.z, _fRetreatTile, _fHasRetreat, P))") && fc.Contains("if (!stillNear) return FleeEnd(now, $\"{_fLabel} 도착\", sense);")
+            Program.Check(fc.Contains("if (!_fRetreatDone && AICombatFlee.RetreatReached(_fKind, _fFinal, sense.Me.x, sense.Me.z, _fRetreatTile, _fHasRetreat, P))") && fc.Contains("if (!stillNear) return FleeEnd(server, player, now, $\"{_fLabel} 도착\", sense);")
                 && fc.Contains("awayOnly || _fRetreatDone, retreatOnly && !_fRetreatDone, wide, _fRetreatDone, _fRetreatTile, hasAvoidSpot, avoidX, avoidY, avoidR)") && fc.Contains("if (_fRetreatDone || !AICombatFlee.Retarget("),
                 "retreat wiring: reached with nobody near = escaped; still chased = away only, never nearer to it, no re-target back toward it");
         }

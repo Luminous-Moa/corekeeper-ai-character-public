@@ -448,7 +448,7 @@ public static class CombatRangeTests
             int cw = fl3.IndexOf("case AICombatFlee.FlightEndStep.RangedWalk:"), ce = fl3.IndexOf("case AICombatFlee.FlightEndStep.AggroEnd:");
             string cs = cw > 0 && ce > cw ? fl3.Substring(cw, ce - cw) : "";
             Program.Check(AICombatFlee.EndStep(true, false || true && true, false, true, false) == AICombatFlee.FlightEndStep.RangedWalk
-                && cs.Contains("var rf = rn ?? (sense.By.TryGetValue(_fRangedFoe, out var rf0) ? rf0 : null);") && cs.Contains("if (rf == null) return RangeFleeInput(server, player, sense, float2.zero, now);")
+                && cs.Contains("var rf = rn ?? (sense.By.TryGetValue(_fRangedFoe, out var rf0) ? rf0 : null);") && cs.Contains("if (rf == null) return WithFleeEat(server, player, sense, now, RangeFleeInput(server, player, sense, float2.zero, now));")
                 && cs.Contains("RangedWalk(server, player, sense, rf, now)") && !cs.Contains("RangedWalk(server, player, sense, rn, now)"),
                 "CRT 재실기 결함 3: EndStep gives the ranged walk with no ranged enemy near while a shot is dodged — the case walks from the one it started with (rf), else stands; never RangedWalk(rn) with rn null");
         }
@@ -581,7 +581,7 @@ public static class CombatRangeTests
             && rr.Contains("c.timeBetweenShots, c.attackDuration, c.allowReAimingWhileShooting);"),
             "CRT wiring (3.4 '원거리'): the sense reads the range state every frame (the phase, the aim at me resolved, the shot's line), the kind's profile from the record, the valve's RangeKnown");
         int rd = fl.IndexOf("bool rDodge = RangeDodge(server, player, now, sense, \"flee\", out float2 rMove);"), sws = fl.IndexOf("switch (AICombatFlee.EndStep(");
-        Program.Check(rd > 0 && sws > rd && fl.Contains("if (rDodge && !_rLast.Waits) return RangeFleeInput(server, player, sense, rMove, now);")
+        Program.Check(rd > 0 && sws > rd && fl.Contains("if (rDodge && !_rLast.Waits) return WithFleeEat(server, player, sense, now, RangeFleeInput(server, player, sense, rMove, now));")
             && fl.IndexOf("if (rDodge)\n        {") > fl.IndexOf("if (target != null && JumpKind(target))") && fl.IndexOf("if (rDodge)\n        {") < fl.IndexOf("bool attackOn = dodgeFoe != null")
             && fl.Contains("if (rDodge && !RangeKeepsClear(sense, bi.move)) { bi.move = float2.zero; StopWalk(); }")
             && fl.Contains("AICombatFlee.EndStep(_fRangedWalk, rn != null || rDodge && _fRangedWalk, now - _fStartAt >= limit, aggroOff && !rDodge, clearDue && !rDodge)"),

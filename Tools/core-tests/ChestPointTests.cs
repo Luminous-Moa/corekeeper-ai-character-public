@@ -127,7 +127,7 @@ public static class ChestPointTests
         form = form.Substring(0, form.IndexOf("// One goal against the world now", StringComparison.Ordinal));
         string check = planner.Substring(planner.IndexOf("private static string CheckGoal(", StringComparison.Ordinal));
         int direct = check.IndexOf("if (d == AIGoalKinds.Of(GoalKind.Sleep).WireName) return StepForm(formStep);", StringComparison.Ordinal);
-        int useCheck = check.IndexOf("if (d == AIGoalKinds.Of(GoalKind.Use).WireName) return StepForm(formStep) ?? UseRefused(formStep);", StringComparison.Ordinal);
+        int useCheck = check.IndexOf("if (d == AIGoalKinds.Of(GoalKind.Use).WireName) return StepForm(formStep);", StringComparison.Ordinal);
         int chest = check.IndexOf("if (AIChestPointRules.IsVerbWire(d)) return StepForm(formStep) ?? AIStepRefusal.WhereWords(AIInventory.ChestPointKnownWhy(server, player, where));", StringComparison.Ordinal);
         int inventory = check.IndexOf("if (AIGoalKinds.TryWire(d, out var ik) && (AIGoalKinds.IsInventory(ik)", StringComparison.Ordinal);
         Check(form.Contains("if (AIChestPointRules.IsVerbWire(d)) return AIChestPointRules.Form(s);") && direct > 0 && useCheck > direct && chest > useCheck && inventory > chest,

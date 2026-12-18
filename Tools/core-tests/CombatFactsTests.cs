@@ -274,6 +274,52 @@ public static class CombatFactsTests
                 "CombatScriptRound(run, st, sense, now, st.Downed ? \"Down\" : (run.OpenStarts == 0 ? \"notTaken\" : \"fightEnded\"));",
                 "if (newFight)"),
             "wiring: guardOnly/leave record combat.engage, close prior open engage, and close unclosed prior fight before newFight reset");
+
+        // Fatal hit telemetry: drop 34 -> -8 (42 dmg) is counted before down cleanup and respawn (-8 -> 142) is not counted
+        int fatalLost = AIBaseGuard.HurtAmount(34, -8, 142);
+        int fatalDrop = AICombatDecide.HitDrop(34, -8, 142, fatalLost, -1, 99, 142);
+        int respawnDrop = AICombatDecide.HitDrop(-8, 142, 142, 0, -1, 99, 142);
+        var fm = new CombatMeasure();
+        fm.Frame(new CombatMeSample { T = 1.0, Tick = 20, TickRate = 20f, Hp = 34, HpIsHit = false, X = 0f, Y = 0f },
+            new List<CombatFoeSample> { new CombatFoeSample { Id = 9, Name = "Caveling", Phase = 1, PhaseLeft = 0.2f, Anticipation = 0.35f, AttackLen = 0.35f, X = 1.2f, Y = 0f, Zone = 2.9f, RecTick = 10 } });
+        fm.Frame(new CombatMeSample { T = 1.2, Tick = 24, TickRate = 20f, Hp = -8, HpIsHit = true, X = 0f, Y = 0f },
+            new List<CombatFoeSample> { new CombatFoeSample { Id = 9, Name = "Caveling", Phase = 2, PhaseLeft = 0.3f, Anticipation = 0.35f, AttackLen = 0.35f, X = 1.0f, Y = 0f, Zone = 2.9f, RecTick = 24 } });
+        int fatalHits = fm.HitsCounted;
+        int fatalFoe = fm.LastHitFoe;
+        fm.Frame(new CombatMeSample { T = 3.0, Tick = 60, TickRate = 20f, Hp = 142, HpIsHit = false, X = 0f, Y = 0f },
+            new List<CombatFoeSample>());
+        Program.Check(fatalLost == 42 && fatalDrop == 42 && respawnDrop == 0
+            && fatalHits == 1 && fatalFoe == 9 && fm.HitsCounted == 1 && fm.LastHitFoe == -1,
+            "fatal hit telemetry: HitDrop and CombatMeasure count fatal 34 -> -8 drop as 42 dmg and ignore respawn -8 -> 142");
+
+        // Environmental DoT death (HpIsHit suppressed, no RecTick advance) is not misattributed to an enemy attack,
+        // while a real enemy hit with RecTick advance is still counted even when burning/envDamage suppresses the drop heuristic.
+        var fmEnv = new CombatMeasure();
+        fmEnv.Frame(new CombatMeSample { T = 1.0, Tick = 20, TickRate = 20f, Hp = 12, HpIsHit = false, X = 0f, Y = 0f },
+            new List<CombatFoeSample> { new CombatFoeSample { Id = 9, Name = "CavelingShaman", Phase = 1, PhaseLeft = 0.2f, Anticipation = 0.35f, AttackLen = 0.35f, X = 3.0f, Y = 0f, Zone = 2.9f, RecTick = 10 } });
+        fmEnv.Frame(new CombatMeSample { T = 1.2, Tick = 24, TickRate = 20f, Hp = -1, HpIsHit = false, X = 0f, Y = 0f },
+            new List<CombatFoeSample> { new CombatFoeSample { Id = 9, Name = "CavelingShaman", Phase = 2, PhaseLeft = 0.3f, Anticipation = 0.35f, AttackLen = 0.35f, X = 3.0f, Y = 0f, Zone = 2.9f, RecTick = 10 } });
+        var fmEnvEnemy = new CombatMeasure();
+        fmEnvEnemy.Frame(new CombatMeSample { T = 1.0, Tick = 20, TickRate = 20f, Hp = 34, HpIsHit = false, X = 0f, Y = 0f },
+            new List<CombatFoeSample> { new CombatFoeSample { Id = 9, Name = "Caveling", Phase = 1, PhaseLeft = 0.2f, Anticipation = 0.35f, AttackLen = 0.35f, X = 1.2f, Y = 0f, Zone = 2.9f, RecTick = 10 } });
+        fmEnvEnemy.Frame(new CombatMeSample { T = 1.2, Tick = 24, TickRate = 20f, Hp = -8, HpIsHit = false, X = 0f, Y = 0f },
+            new List<CombatFoeSample> { new CombatFoeSample { Id = 9, Name = "Caveling", Phase = 2, PhaseLeft = 0.3f, Anticipation = 0.35f, AttackLen = 0.35f, X = 1.0f, Y = 0f, Zone = 2.9f, RecTick = 24 } });
+        Program.Check(fmEnv.HitsCounted == 0 && fmEnv.LastHitFoe == -1
+            && fmEnvEnemy.HitsCounted == 1 && fmEnvEnemy.LastHitFoe == 9,
+            "fatal hit telemetry: suppressed drop heuristic excludes unrecorded DoT death (12 -> -1) while still counting game-recorded enemy hit (RecTick)");
+
+        string loopCode = StripComments(Read("AIBrain.Loop.cs"));
+        string senseCode = StripComments(Read("AICombatSense.cs"));
+        string onDownBody = MethodBody(br, "private static void CombatScriptOnDown(");
+        string recHitBody = MethodBody(br, "private static void RecordCombatHit(");
+        Program.Check(InOrder(loopCode, "if (!_wasDown)", "CombatScriptOnDown(server, player, now);", "CombatTrack(now, false, \"쓰러짐\");", "BrainBlocked(\"down\", now);")
+            && InOrder(onDownBody, "AICombatChoices.On", "run.St.InCharge", "AIBody.Current is CombatScriptSkill", "if (!active) return;",
+                "CombatScriptSuppressesHurt(now)", "AIVitals.HasActiveDotCondition(server, player)", "HasDamageFloorNear(",
+                "AICombatSense.Frame(server, player, now, suppressDropHeuristic: envDamage);", "RecordCombatHit(run, sense);")
+            && senseCode.Contains("HpIsHit = st.HurtNow && !suppressDropHeuristic")
+            && recHitBody.Contains("run.SeenBy[sense.Measure.LastHitFoe] = sense.Drop;")
+            && recHitBody.Contains("run.HitValues.Add(sense.Drop);"),
+            "wiring: down path observes the fatal frame once while combat is active and suppresses drop-heuristic attribution on environmental DoT/floor");
     }
 
     public static void Run()
@@ -386,18 +432,18 @@ public static class CombatFactsTests
         Program.Check(AICombatDecide.EngageAnswer(false, false) && !AICombatDecide.EngageAnswer(true, false) && !AICombatDecide.EngageAnswer(false, true) && AICombatDecide.RecordKey("retreat", 31357, 3) == "retreat:e31357:3",
             "record: engage's answer is 'taken' (a held-back leave is taken); the key is <question>:e<enemy>:<fight>");
         {
-            int said = -1; bool ans;
+            int said = -1; bool ans; string lastW = "";
             // the held-back leave exists only with InterimReleaseOn off (P0) since 2026-11-15
             var stay = AICombatDecide.Escape(X(0, 4, 1), P0); var held = AICombatDecide.Escape(X(1, 4, 1), P0); var stay2 = AICombatDecide.Escape(X(1, 1, 1), P0);
-            bool w1 = AICombatDecide.RetreatRecord(ref said, stay, AICombatDecide.Acts(stay, P0), out bool a1);
-            bool w2 = AICombatDecide.RetreatRecord(ref said, held, AICombatDecide.Acts(held, P0), out bool a2);
-            bool w3 = AICombatDecide.RetreatRecord(ref said, held, AICombatDecide.Acts(held, P0), out _);
-            bool w4 = AICombatDecide.RetreatRecord(ref said, stay2, AICombatDecide.Acts(stay2, P0), out bool a4);
-            bool w5 = AICombatDecide.RetreatRecord(ref said, CombatCall.None, false, out ans);
+            bool w1 = AICombatDecide.RetreatRecord(ref said, lastW, stay, AICombatDecide.Acts(stay, P0), out bool a1); if (w1) lastW = stay.Rule + ":fight";
+            bool w2 = AICombatDecide.RetreatRecord(ref said, lastW, held, AICombatDecide.Acts(held, P0), out bool a2); if (w2) lastW = held.Rule + ":leave-held";
+            bool w3 = AICombatDecide.RetreatRecord(ref said, lastW, held, AICombatDecide.Acts(held, P0), out _);
+            bool w4 = AICombatDecide.RetreatRecord(ref said, lastW, stay2, AICombatDecide.Acts(stay2, P0), out bool a4); if (w4) lastW = stay2.Rule + ":fight";
+            bool w5 = AICombatDecide.RetreatRecord(ref said, lastW, CombatCall.None, false, out ans);
             Program.Check(w1 && !a1 && w2 && a2 && !w3 && w4 && !a4 && !w5 && !ans && said == 0,
                 "record (검수 S1): stay (no) → a held-back leave is written as the rule's 'leave' (yes), not 'no' like a stay, so the common caller's 30 s guard on the same answer keeps it; the same again is not written; back to stay is; no rule writes nothing");
             int said2 = 1; var leaveActs = AICombatDecide.Escape(X(1, 4, 1), PI);
-            Program.Check(AICombatDecide.RetreatRecord(ref said2, leaveActs, AICombatDecide.Acts(leaveActs, PI), out bool a6) && a6, "record: a leave that acts is written even after a held-back one (yes)");
+            Program.Check(AICombatDecide.RetreatRecord(ref said2, "one-hit-down:leave-held", leaveActs, AICombatDecide.Acts(leaveActs, PI), out bool a6) && a6, "record: a leave that acts is written even after a held-back one (yes)");
             string hj = AICombatFacts.FactsJson(new CombatFightFacts { Foe = "Caveling" }, held, false, 3), aj = AICombatFacts.FactsJson(new CombatFightFacts { Foe = "Caveling" }, leaveActs, true, 3);
             Program.Check(Strict(hj) && hj.Contains("\"acted\":false") && hj.Contains("\"heldBack\":true") && aj.Contains("\"acted\":true") && aj.Contains("\"heldBack\":false"), "record facts: acted and heldBack carried (the data for deciding InterimReleaseOn)");
         }
@@ -454,7 +500,7 @@ public static class CombatFactsTests
             Program.Check(escCf.Rule == "cannot-flee" && escCf.Fight && !AICombatDecide.Acts(escCf, P), "InterimReleaseOn on, escape one-hit-down with no way to run: cannot-flee — fight on");
             {
                 int said = -1;
-                Program.Check(AICombatDecide.RetreatRecord(ref said, esc, true, out bool ans) && ans && AICombatFacts.FactsJson(new CombatFightFacts { Foe = "MushroomBrute" }, esc, true, 2).Contains("\"heldBack\":false"),
+                Program.Check(AICombatDecide.RetreatRecord(ref said, "", esc, true, out bool ans) && ans && AICombatFacts.FactsJson(new CombatFightFacts { Foe = "MushroomBrute" }, esc, true, 2).Contains("\"heldBack\":false"),
                     "InterimReleaseOn on, escape: the acting leave is written (yes, acted, not held back)");
             }
             // the Unity wiring the two points go through (read as text): the escape's acting call goes to Leave with its health

@@ -171,16 +171,7 @@ public static class UpperPlanTests
             check(AIPlanner.Cur.Plan.Held != null && AIPlanner.Cur.Plan.Held.Done == 1,
                 "held progress: blocked take captures MovedForGoal before ClearGoal onto PlanHeld.Done");
 
-            // Actual K3 side goal end takes the K3 early-return path in EndGoal and leaves PlanHeld.Done intact
-            AIPlanner.Cur.HeldK3Source = "side:k3";
-            AIInventory.MovedForGoalFn = g => 9;
-            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Gather, ObjectID.Wood, "Wood", 5, "side:k3");
-            AIGoals.EndGoal(Harness.World, Harness.Player, 11f, AIGoals.EndIn(StepPath.Finished, "", "k3 done"), EndOrder.ClearStopReport, "completed");
-            check(AIPlanner.K3SideEndedCount == 1 && AIPlanner.Cur.Plan.Held != null && AIPlanner.Cur.Plan.Held.Done == 1 && AIPlanner.LastEndForTest != null && AIPlanner.LastEndForTest.Done == 1,
-                "held progress: real K3 side goal end uses K3SideOwns branch and preserves PlanHeld.Done and LastEnd");
-
             // Actual separate inventory store goal end (OwnsGoal == true) reads MovedForGoal == 7 on its own end without overwriting PlanHeld.Done
-            AIPlanner.Cur.HeldK3Source = null;
             AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Store, ObjectID.Wood, "Wood", 5, "separate-store", "base");
             var storeGoal = AIGoals.Goal;
             AIInventory.MovedForGoalFn = g => ReferenceEquals(g, storeGoal) ? 7 : 0;
@@ -230,7 +221,6 @@ public static class UpperPlanTests
             AIInventory.MovedForGoalFn = null;
             AISmelt.PutUnits = 0;
             AISmelt.ReceivedUnits = 0;
-            AIPlanner.Cur.HeldK3Source = null;
         }
     }
 

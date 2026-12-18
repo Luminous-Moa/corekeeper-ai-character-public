@@ -372,9 +372,9 @@ public static class MaintenanceScriptTests
         var plannerRoot = RoslynRules.Parse("AIPlanner.cs");
         string ParamTypes(string name) => string.Join(",", RoslynRules.FindMethod(plannerRoot, name, "AIPlanner").ParameterList.Parameters.Select(p => p.Type.ToString()));
         string setGoalFromSig = ParamTypes("SetGoalFrom"), checkGoalSig = ParamTypes("CheckGoal");
-        Program.Check(setGoalFromCalls == 6 && checkGoalCalls == 9 && restCalls == 4 && badCalls.Count == 0
+        Program.Check(setGoalFromCalls == 5 && checkGoalCalls == 8 && restCalls == 4 && badCalls.Count == 0
             && setGoalFromSig == "World,Entity,PlanStep,int,string" && checkGoalSig == "World,Entity,PlanStep,int",
-            $"MS-20: AIPlanner*.cs SetGoalFrom (6) and CheckGoal (9) call sites hand over the whole PlanStep with its Count, or its GoalCount at the 4 step starts (SetGoalFrom={setGoalFromCalls}, CheckGoal={checkGoalCalls}, rest={restCalls}, bad=[{string.Join(",", badCalls)}], sig={setGoalFromSig}|{checkGoalSig})");
+            $"MS-20: AIPlanner*.cs SetGoalFrom (5) and CheckGoal (8) call sites hand over the whole PlanStep with its Count, or its GoalCount at the 4 step starts (SetGoalFrom={setGoalFromCalls}, CheckGoal={checkGoalCalls}, rest={restCalls}, bad=[{string.Join(",", badCalls)}], sig={setGoalFromSig}|{checkGoalSig})");
 
         // MS-21: SameRepairSlots order sensitivity ([4,51] != [51,4]) and AIGoals.SameAim AST pin.
         Program.Check(

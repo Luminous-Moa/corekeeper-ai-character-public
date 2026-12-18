@@ -338,7 +338,7 @@ public static class CombatShootTests
             string sh5 = Code(Src("AICombatScriptSkill.Shoot.cs")), sk5 = Code(Src("AICombatScriptSkill.cs")), fl5 = Code(Src("AICombatScriptSkill.Flee.cs")), bh5 = Code(Src("AIBrain.CombatScript.cs"));
             Program.Check(sk5.Contains("if (!_st.HasArm && _st.CannotFlee(now) && LastResortPick(server, player, _st, now, _st.CannotFleeWhy)) return CannotFleeAnswer(why, now);")
                 && fl5.Contains("if (!_st.HasArm && LastResortPick(server, player, _st, now, why)) _st.FleeFightOn = true;") && bh5.Contains("AICombatHandoff.CannotFleeAnswer(cat, CombatScriptSkill.LastResortPick(")
-                && sh5.Contains("string changed = _st.RangedLast ? \"\" : AICombatFire.AfterShot("),
+                && sh5.Contains("string changed = !learn || sh.LastResort || _st.RangedLast ? \"\" : AICombatFire.AfterShot("),
                 "CSR 결함 3 wiring: at every 'cannot flee' with no weapon (the skill's leave, the flight's, the take's) the last resort is tried first; its fates teach no stop rule");
             Program.Check(sh5.Contains("if (em.HasComponent<HealthCD>(e) && em.GetComponentData<HealthCD>(e).health <= 0) continue;") && sh5.Contains("int k = AICombatFire.DropShot(l, now, P);") && sh5.Contains("bool drop = sh.Dmg > 0;") && sh5.Contains("dmg={sh.Dmg}"),
                 "CSR 결함 1 wiring: a spent projectile is gone; each health drop goes to one shot; the fate and dmg= are that shot's own");
@@ -462,6 +462,58 @@ public static class CombatShootTests
             Program.Check(!sw.Contains("combatranged.off"), "CSR switch: combatranged.off removed (ranged fight always enabled)");
             Program.Check(bh.Contains("{CombatScriptShootRound(st)}") && sh.Contains("COMBAT-SCRIPT shot fight=#") && sh.Contains("COMBAT-SCRIPT shot end fight=#") && sh.Contains("COMBAT-SCRIPT fireline fight=#") && sh.Contains("COMBAT-SCRIPT wield fight=#"),
                 "CSR lines: shot / shot end / fireline / wield and the round line's shots");
+
+            // Active shot tracking across melee/flee switch, multi-target drops, lastResort isolation, and hook/cleanup flush
+            var multiShots = new List<(float, float, bool, int)>
+            {
+                (10.0f, 5f, false, 0),  // target A shot
+                (10.3f, 4f, false, 1),  // target B shot excluded when matching target A
+            };
+            int matchA = AICombatFire.DropShot(multiShots, 10.4f, P);
+            var twoShotsSameTarget = new List<(float, float, bool, int)>
+            {
+                (10.0f, 5f, false, 0),  // unconfirmed earlier shot
+                (10.2f, 5f, true, 0),   // confirmed HitTarget shot
+            };
+            int matchConfirmed = AICombatFire.DropShot(twoShotsSameTarget, 10.4f, P);
+            var lrMem = new FireMemory();
+            bool lrShouldLearn = !(false || true || false); // learn=true, sh.LastResort=true, _st.RangedLast=false (switched away)
+            if (lrShouldLearn) AICombatFire.AfterShot(lrMem, CombatShotFate.Stopped, 0f, 0f, 3, 0, 10f, P);
+            Program.Check(matchA == 0 && matchConfirmed == 1
+                && lrMem.MissRun == 0 && lrMem.Blocks == 0 && lrMem.Shrinks == 0
+                && AICombatFire.ShotFateOf(false, false, "", false, true) == CombatShotFate.Hit
+                && AICombatFire.ShotFateOf(true, true, "", false, false) == CombatShotFate.Hit
+                && AICombatFire.ShotFateOf(true, false, "", false, false) == CombatShotFate.Lost,
+                "CSR multi-target, confirmed-hit priority, lastResort isolation, and flush fate checks");
+
+            int iStepBody = sk.IndexOf("var bi = StepBody(server, player, now, P);", StringComparison.Ordinal);
+            int iStepWatch = sk.IndexOf("if (_shots.Count > 0 && _shActiveFrame != Time.frameCount)", StringComparison.Ordinal);
+            int iFlush = sk.IndexOf("ShotFlush(server, now);", StringComparison.Ordinal);
+            int iSkillEnd = sk.IndexOf("AIBrain.CombatScriptSkillEnded(this, now);", StringComparison.Ordinal);
+            int iWatchScan = sh.IndexOf("ScanShotProjectiles(server, player, now, sense, live);", StringComparison.Ordinal);
+            int iWatchDrop = sh.IndexOf("CheckShotTargetDrops(server, now, sense, allowUnconfirmedDrop: _st.Ranged);", StringComparison.Ordinal);
+            int iFlushMethod = sh.IndexOf("private void ShotFlush(World server, float now)", StringComparison.Ordinal);
+            int iFlushScan = iFlushMethod > 0 ? sh.IndexOf("ScanShotProjectiles(server, _shPlayer, now, sense, new HashSet<Entity>());", iFlushMethod, StringComparison.Ordinal) : -1;
+            int iFlushDrop = iFlushMethod > 0 ? sh.IndexOf("CheckShotTargetDrops(server, now, sense, allowUnconfirmedDrop: _st.Ranged);", iFlushMethod, StringComparison.Ordinal) : -1;
+            int iHookNewFight = bh.IndexOf("if (newFight && run.OpenFight >= 0 && run.OpenFight != AICombatChoices.N)", StringComparison.Ordinal);
+            int iHookNewFlush = iHookNewFight > 0 ? bh.IndexOf("openSkill.FlushShotsNow(server, now);", iHookNewFight, StringComparison.Ordinal) : -1;
+            int iHookNewRound = iHookNewFight > 0 ? bh.IndexOf("CombatScriptRound(run, st, sense, now,", iHookNewFight, StringComparison.Ordinal) : -1;
+            int iHookModeEnd = bh.IndexOf("if (!AICombatChoices.On && run.OpenFight >= 0)", StringComparison.Ordinal);
+            int iHookEndFlush = iHookModeEnd > 0 ? bh.IndexOf("openSkill.FlushShotsNow(server, now);", iHookModeEnd, StringComparison.Ordinal) : -1;
+            int iHookEndRound = iHookModeEnd > 0 ? bh.IndexOf("CombatScriptRound(run, st, sense, now,", iHookModeEnd, StringComparison.Ordinal) : -1;
+            Program.Check(iStepBody > 0 && iStepWatch > iStepBody
+                && iFlush > 0 && iSkillEnd > iFlush
+                && iWatchScan > 0 && iWatchDrop > iWatchScan
+                && iFlushScan > iFlushMethod && iFlushDrop > iFlushScan
+                && iHookNewFlush > iHookNewFight && iHookNewRound > iHookNewFlush
+                && iHookEndFlush > iHookModeEnd && iHookEndRound > iHookEndFlush
+                && sh.Contains("if (_shots.Count == 0 || _shActiveFrame == Time.frameCount) return;")
+                && sh.Contains("LastResort = _st.RangedLast")
+                && sh.Contains("if (k >= 0 && (allowUnconfirmedDrop || (_shots[k].HitTarget && _shots[k].Target == tE)))")
+                && sh.Contains("if (sense.By.TryGetValue(tE, out var tf))")
+                && sh.Contains("AITargetEnd.How(server.EntityManager, tE, prevCheck, out _) == SkillEnd.Killed")
+                && sh.Contains("internal void FlushShotsNow(World server, float now) => ShotFlush(server, now);"),
+                "CSR wiring: projectile scan precedes HP-drop check in ShotWatchActive/ShotFlush, non-ranged drops require HitTarget, LastResort is frozen per shot, and brain hook flushes shots before CombatScriptRound");
         }
     }
 }

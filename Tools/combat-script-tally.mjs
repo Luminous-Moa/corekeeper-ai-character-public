@@ -100,7 +100,7 @@ export function tally(text, who = null) {
       // 검수 4 사소 3: the kite walks' way kinds (only kite lines name this frame's way; others say last:… or -)
       if (k === 'kite' && (x = / way=([a-z]+)/.exec(s))) c.manyWay[x[1]] = (c.manyWay[x[1]] || 0) + 1;
     }
-    if (s.startsWith('COMBAT-SCRIPT shot end ')) { const f = (x = / fate=(\S+)/.exec(s)) ? x[1] : '?'; c.myFates[f] = (c.myFates[f] || 0) + 1; if (/ stopRule=/.test(s)) c.myStopRules++; }
+    if (s.startsWith('COMBAT-SCRIPT shot end ')) { if ((x = / fate=(\S+)/.exec(s))) { const f = x[1]; c.myFates[f] = (c.myFates[f] || 0) + 1; if (/ stopRule=/.test(s)) c.myStopRules++; } }
     else if (s.startsWith('COMBAT-SCRIPT shot ')) { c.myShots++; if (/ line=shut/.test(s)) c.myShotsShut++; }
     if (s.startsWith('COMBAT-SCRIPT wield ')) { const t = (x = / to=(\w+) why=([\w:-]+)/.exec(s)) ? x[1] + ':' + x[2].split(':')[0] : '?'; c.wieldTo[t] = (c.wieldTo[t] || 0) + 1; if (/ to=ranged why=(rangedOnly|unreachable)\b/.test(s)) c.rangedTakes++; }
     if (s.startsWith('COMBAT-SCRIPT round ') && (x = / shots=(\d+) shotHits=(\d+)/.exec(s))) { c.roundShots += +x[1]; c.roundShotHits += +x[2]; }
@@ -242,6 +242,7 @@ function selftest() {
     L(28.4, 'COMBAT-SCRIPT shot end fight=#40 n=1 fate=hit d=8.00 flight=0.55s found=1 dmg=40 (shots 1, hits 1)'),
     L(28.8, 'COMBAT-SCRIPT shot fight=#40 n=2 e=5 d=6.00 line=shut:wall dur=255 gate=-0.400 lead=1.000 next=1.00(approach) foePhase=0 hp=163 foeHp=470'),
     L(29.2, 'COMBAT-SCRIPT shot end fight=#40 n=2 fate=stopped d=6.00 flight=0.20s found=1 stop=(3,0) dmg=0 stopRule=learned (3,0) (shots 2, hits 1)'),
+    L(29.3, 'COMBAT-SCRIPT shot end fight=#40 n=2 stop=(9,9) left out — off the shot\'s line from (0.0,0.0) to the target'),
     L(29.5, 'COMBAT-SCRIPT wield fight=#40 to=melee why=durability:5 slot0->slot1 wields=1'),
     L(27, 'COMBAT-SCRIPT round fight=#21 mode=fight how=fightEnded taken=1 downed=0 fled=0 holds=0 retakes=0 heldAtEnd=0 answers=0 stuckAnswers=0 leaveHeld=1 fleeRetry=1 bossFlee=0 cat=⑦c-other downByBoss=0 downBy=-'),
     // ⑥r 여러 마리 원거리 (2026-11-26)
@@ -272,7 +273,7 @@ function selftest() {
     parseArgs(['--scene', 'cs-x', 'a.log']).file === 'a.log' && parseArgs(['a.log', '--who', 'Gemini', '--scene', 'cs-x']).who === 'Gemini'
       && parseArgs(['--who', 'Gemini', 'a.log']).file === 'a.log' && parseArgs(['a.log', '--scene']).error && parseArgs(['--scene', 'cs-x']).error
       && parseArgs(['a.log', 'b.log']).error && !!parseArgs(['a.log', '--nope']).error,
-    all.rangedTakes === 1 && all.myShots === 2 && all.myShotsShut === 1 && all.myFates.hit === 1 && all.myFates.stopped === 1 && all.myStopRules === 1 && all.wieldTo['ranged:rangedOnly'] === 1 && all.wieldTo['melee:durability'] === 1 && report(tally(log)).includes('R1: ranged takes 1 · my shots 2 (line shut 1)'),
+    all.rangedTakes === 1 && all.myShots === 2 && all.myShotsShut === 1 && all.myFates.hit === 1 && all.myFates.stopped === 1 && !all.myFates['?'] && all.myStopRules === 1 && all.wieldTo['ranged:rangedOnly'] === 1 && all.wieldTo['melee:durability'] === 1 && report(tally(log)).includes('R1: ranged takes 1 · my shots 2 (line shut 1)'),
     (() => {
       const bossLog = '[AIPlayerSpike] t=1 @BossOnly COMBAT-SCRIPT round fight=#60 mode=fight how=ModeEnded taken=1 killed=1 downed=0 fled=0 holds=0 retakes=0 heldAtEnd=0 answers=0 stuckAnswers=0 cat=⑧boss mode=ranged:boss rangedWeapon=slot1 shots=7 shotHits=0 downByBoss=0 downBy=-';
       const bt = tally(bossLog);

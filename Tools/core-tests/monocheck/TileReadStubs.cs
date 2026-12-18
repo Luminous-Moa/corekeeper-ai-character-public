@@ -51,7 +51,7 @@ namespace PugTilemap
         // 칸 읽기 빠른 길 2: fence, immune, dugUpGround, wateredGround added (the kinds DoorWall, IsImmune, IsDug, IsWatered look for);
         // immune sits below none too, dugUpGround ties roofHole; water (was -1, never on top) now ties ground, so IsWater / IsLava
         // answer both ways (the first of equal priority stays Top)
-        static readonly int[] Priority = { 0, 5, 9, 3, 7, 5, 6, 8, 2, -2, 4, 1, 10, -3, 4, 11 };
+        static readonly int[] Priority = { 0, 5, 9, 3, 7, 5, 6, 8, 2, -2, 4, 1, 10, -3, 4, 11, 9, 9, 9 };
         public static int GetSurfacePriority(this TileType t) => Priority[(int)t];
         public static bool IsWalkableTile(this TileType t) => t == TileType.ground || t == TileType.floor || t == TileType.bridge || t == TileType.rug || t == TileType.dugUpGround || t == TileType.wateredGround;
     }
@@ -166,7 +166,7 @@ namespace Unity.Entities
     }
 }
 
-public enum TileType { none, ground, wall, ore, bigRoot, water, floor, bridge, pit, rug, roofHole, debris, fence, immune, dugUpGround, wateredGround }
+public enum TileType { none, ground, wall, ore, bigRoot, water, floor, bridge, pit, rug, roofHole, debris, fence, immune, dugUpGround, wateredGround, thinWall, greatWall, ancientCrystal }
 [Serializable]
 public struct TileCD : IEquatable<TileCD>
 {

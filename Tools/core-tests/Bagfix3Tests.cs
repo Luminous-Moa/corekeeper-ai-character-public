@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.RegularExpressions;
 
 public static class Bagfix3Tests
 {
@@ -109,8 +110,7 @@ public static class Bagfix3Tests
     static void Craft5()
     {
         string cand = Src("AIBrain.Candidates.cs");
-        Program.Check(cand.Contains("AIGoalFeatures.AddCandidates(server, player, o, curKey, lCraft);\n            WalksAfterTakes(lCraft);")
-            || cand.Contains("AIGoalFeatures.AddCandidates(server, player, o, curKey, lCraft);\r\n            WalksAfterTakes(lCraft);"),
+        Program.Check(Regex.IsMatch(cand, @"AIGoalFeatures\.AddCandidates\(server, player, o, curKey, lCraft,[^\r\n]+\);\r?\n            WalksAfterTakes\(lCraft\);"),
             "BF3 5d. wiring: the remembered station's walk goes after the material takes the goal features add");
     }
 }

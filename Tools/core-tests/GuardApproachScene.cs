@@ -475,7 +475,7 @@ namespace GuardApproachScene
         private bool ManyAllOff(float now, CombatScriptParams P) => false;
         private void EnsureEngageClock(float now) { }
         private EatOut EatStep(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Reads s, AICombatSense.Foe t, float now) => default;
-        private BodyInput HandleStuck(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Reads s, AICombatSense.Foe t, string why, float now) => EndGuardHelp(why);
+        private BodyInput HandleStuck(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Reads s, AICombatSense.Foe t, string why, float now, bool oneSided = false) => EndGuardHelp(why);
         private string KeepWeapon(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Foe t, float now) => null;
         private string KeepRanged(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Reads s, AICombatSense.Foe t, float now) => null;
         private string KeepRanged(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Reads s, AICombatSense.Foe t, float now, out bool lost) { lost = false; return null; }

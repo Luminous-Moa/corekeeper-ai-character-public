@@ -3,6 +3,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 public static class NoProgressFixTests
 {
@@ -180,6 +182,53 @@ public static class NoProgressFixTests
             && AIBaseGuard.DigStaleReason(true, false, true, false, false, false, false) != null
             && AIBaseGuard.DigStaleReason(true, false, true, false, false, false, true) == null,
             "C DigStale trapped escape (MAF-6): normal protected root/wall/placed wall rejected; trapped escape allowed");
+
+        // Blind-dig empty arrived/stale end filters + DigOutSteps pre-tries placement & cache invalidation
+        Program.Check(
+            MoveBlindRules.IsAlreadyArrivedEmptyEnd(false, 1.2f, AIPlaces.TunnelArrive)
+            && MoveBlindRules.IsAlreadyArrivedEmptyEnd(false, 0.4f, AIPlaces.TunnelArrive)
+            && !MoveBlindRules.IsAlreadyArrivedEmptyEnd(false, 1.21f, AIPlaces.TunnelArrive)
+            && !MoveBlindRules.IsAlreadyArrivedEmptyEnd(true, 0.4f, AIPlaces.TunnelArrive),
+            "C blind empty arrived filter: rejects non-wall ends within arrive radius, keeps wall/root and farther ends");
+        Program.Check(
+            MoveBlindRules.IsStaleKnownFrontierEnd(false, false, false)
+            && !MoveBlindRules.IsStaleKnownFrontierEnd(false, false, true)
+            && !MoveBlindRules.IsStaleKnownFrontierEnd(true, false, false)
+            && !MoveBlindRules.IsStaleKnownFrontierEnd(false, true, false),
+            "C blind stale frontier filter: rejects only non-deep empty ends with no unseen neighbor");
+        string digOutSrc = digOutSteps.ToFullString();
+        int arrivedIdx = digOutSrc.IndexOf("MoveBlindRules.IsAlreadyArrivedEmptyEnd(", StringComparison.Ordinal);
+        int staleIdx = digOutSrc.IndexOf("MoveBlindRules.IsStaleKnownFrontierEnd(", StringComparison.Ordinal);
+        int unseenIdx = digOutSrc.IndexOf("AIInventory.HasUnseenCardinalNeighbor(", StringComparison.Ordinal);
+        int triesIncIdx = digOutSrc.IndexOf("tries++; bq.Planned();", StringComparison.Ordinal);
+        var staleInvalidIf = digOutSteps.DescendantNodes().OfType<IfStatementSyntax>()
+            .FirstOrDefault(i => RoslynRules.HasIdentifier(i.Condition, "staleSkipped"));
+        string staleBody = staleInvalidIf != null ? staleInvalidIf.Statement.ToFullString() : "";
+        Program.Check(arrivedIdx > 0 && staleIdx > arrivedIdx && unseenIdx > arrivedIdx && triesIncIdx > staleIdx
+            && staleInvalidIf != null
+            && staleBody.Contains("st._frontier = null;")
+            && staleBody.Contains("st._frontierAt = -99f;")
+            && staleBody.Contains("MoveBlindRules.ShouldSetFrontierPending(")
+            && staleBody.Contains("st._fPending = true;")
+            && staleBody.Contains("st._blindPending = true;"),
+            "C DigOutSteps wiring: empty arrived and stale frontier filters run before tries++/Planned and all-stale branch invalidates cache and syncs _fPending/_blindPending");
+
+        // InstantDoneMemory target arrival radius union + per-member AIBrain.Reset removal
+        var mr = new InstantDoneMemory();
+        mr.Note("dig:0,0", 1.1f, 0f, 100f, targetX: 0f, targetY: 0f, arriveTiles: 1.2f);
+        Program.Check(mr.Held("dig:0,0", 0.4f, 0f, 101f)
+            && mr.Held("dig:0,0", 1.3f, 0f, 101f)
+            && !mr.Held("dig:0,0", 1.5f, 0f, 101f)
+            && !mr.Held("dig:0,0", 0.4f, 0f, 100f + InstantDoneMemory.HoldSeconds + 0.1f),
+            "C InstantDoneMemory radius: stays held inside start box (0.3) or target arrive radius (1.2), releases when outside both or expired");
+        string npNoProg = Src("AIBrain.NoProgress.cs");
+        var brainReset = RoslynRules.FindMethod(RoslynRules.Parse("AIBrain.cs"), "Reset");
+        string resetSrc = brainReset != null ? brainReset.ToFullString() : "";
+        Program.Check(tunnel.Contains("internal float EffectiveArriveTiles => ArriveTiles;")
+            && npNoProg.Contains("m.Note(s.Key, t.ArrivedAtStartPos.x, t.ArrivedAtStartPos.z, now, t.Target.x, t.Target.y, t.EffectiveArriveTiles);")
+            && resetSrc.Contains("_npInstant.Remove(AIAgent.Cur.Id ?? \"\");")
+            && !resetSrc.Contains("_npInstant.Clear()"),
+            "C InstantDoneMemory wiring: TunnelSkill exposes EffectiveArriveTiles, InstantDoneNote passes target+arrive, AIBrain.Reset removes only current member from _npInstant");
     }
 
     static string Src(string name) => NoProgressTests.Src(name);

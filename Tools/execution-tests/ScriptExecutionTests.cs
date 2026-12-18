@@ -481,30 +481,29 @@ internal static class ScriptExecutionTests
             return AIGoals.CheckDone(W, Player, 12);
         }
 
-        foreach (bool side in new[] { false, true })
+        foreach (bool repair in new[] { false, true })
         {
             bool kept = DuringGather();
-            if (side) AIPlanner.Cur.HeldK3Source = AIGoals.Goal.source;
             bool ended = CompleteGather();
-            bool settled = side ? AIPlanner.K3SideEndedCount == 1 : AIPlanner.LastEndForTest?.Outcome == "completed";
+            bool settled = AIPlanner.LastEndForTest?.Outcome == "completed";
             bool woke = AIGoals.Goal.kind == GoalKind.None && AIEdge.BreachPending && AIBrain._issuePending
                 && AIBrain.IssueForTest == 1 && AIBrain.RetainedNeedBreach && AIBrain._needCall;
             bool started = Start(13);
             var prep = AIBrain.ActivePreparationForTest;
-            if (side && prep != null)
+            if (repair && prep != null)
                 prep.Candidates.Add(new AICandidate { kind = "edgerepair", key = "edgerepair:3,1",
                     tiles = new List<int2> { new int2(3, 1) } });
             Finish(13);
             bool waiting = prep?.Breach == true && AIBrain.HasPendingChoices && AIBody.Current == null
                 && AIBrain._issuePending && AIEdge.BreachPending;
             AIBrain.ApplyPicksForTest(13.1f);
-            bool applied = side ? AIBody.Current?.Key == "edgerepair:3,1" : AIBody.Current == null && !AIBrain._needCall;
+            bool applied = repair ? AIBody.Current?.Key == "edgerepair:3,1" : AIBody.Current == null && !AIBrain._needCall;
             AIBrain.NoteBreachForTest(AIEdge.NewBreach(W, Player, 16));
             check(kept && ended && settled && woke && started && waiting && applied
                 && !AIEdge.BreachPending && !AIBrain._issuePending && !AIBrain.RetainedNeedBreach
-                && !Start(16, side) && AIBrain.IssueForTest == 1 && AIBrain.PreparationsForTest == 1,
-                side ? "a breach survives K3 gathering and wakes once on completion, settling only when repair starts"
-                     : "a breach survives gathering and wakes once after normal settlement, clearing on the no-action verdict");
+                && !Start(16, repair) && AIBrain.IssueForTest == 1 && AIBrain.PreparationsForTest == 1,
+                repair ? "a breach survives gathering and wakes once on completion, settling only when repair starts"
+                       : "a breach survives gathering and wakes once after normal settlement, clearing on the no-action verdict");
         }
 
         // Install an immediate successor inside settlement, before EndGoal checks for pending breaches.

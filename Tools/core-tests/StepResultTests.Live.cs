@@ -219,8 +219,8 @@ public static class Field
         long now = Local(2026, 12, 2, 12, 0, 0); r.Unix = now;
         Check(r.Outcome == "completed" && !r.Holds && r.Trigger == "goal_done" && AIStepResult.WhyEnded(r, now) == "완료 · 방금 — 이미 칸 (4,-9)에 있음(0.4칸)",
             "SR-L1 the met step's result: completed (not held), why_ended '완료 · 방금 — 이미 칸 …에 있음'");
-        var last = AIStepResult.SettleSteps(r, true, true, false, false);
-        var mid = AIStepResult.SettleSteps(r, true, false, false, false);
+        var last = AIStepResult.SettleSteps(r, true, true, false);
+        var mid = AIStepResult.SettleSteps(r, true, false, false);
         Check(last.Contains(SettleStep.PlanEnd) && !last.Contains(SettleStep.Hold) && last.FindAll(s => s == SettleStep.Report).Count == 1
             && mid.Contains(SettleStep.Advance) && !mid.Contains(SettleStep.Report) && !mid.Contains(SettleStep.Hold),
             "SR-L1 a met last step ends the plan (one plan_done), a met middle step goes on without a call — never held");

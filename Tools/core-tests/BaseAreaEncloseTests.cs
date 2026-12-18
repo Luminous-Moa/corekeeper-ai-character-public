@@ -43,8 +43,8 @@ public static class BaseAreaEncloseTests
             "2.4: no member yet — the members line says so and asks for slots later members take; the members' redesign says why (no host request in it)");
     }
 
-    // 사용자 결정 (11-29): the base point's zone (the core room) is always the base — an answer that left it out gets it put in, the map
-    // text says so; the host's drop does not take it out (a drop pin on it is not one)
+    // The base point's zone (the core room, map version 3) is always the base — an answer that left it out (including an empty
+    // base [] with no unknown id) gets it put in; unknown-only ids are still rejected; the host's drop does not take it out.
     static void AlwaysCore()
     {
         var a = AreaInput.Blank("encl", 0, 0, 40, '#');
@@ -52,21 +52,48 @@ public static class BaseAreaEncloseTests
         var m = V3(a); var A = m.Base; var B = m.ZoneAt(15, 1);
         if (A == null || B == null || A == B) { Check(false, "always core: harness rooms not as meant"); return; }
         var v = AIBaseAreaRules.Check(m, "{\"base\":[\"" + B.id + "\"],\"unsure\":[\"" + A.id + "\"],\"why\":\"x\"}");
-        var e = AIBaseAreaRules.Check(m, "{\"base\":[],\"why\":\"x\"}");
+        var e = AIBaseAreaRules.Check(m, "{\"base\":[],\"unsure\":[\"" + B.id + "\"],\"why\":\"x\"}");
+        var eu = AIBaseAreaRules.Check(m, "{\"base\":[],\"unsure\":[\"" + A.id + "\"],\"why\":\"x\"}");
+        var bad = AIBaseAreaRules.Check(m, "{\"base\":[\"Q9\"],\"why\":\"x\"}");
         var m2 = AIBaseAreaMap.Build(a, 2);
+        var e2 = AIBaseAreaRules.Check(m2, "{\"base\":[],\"why\":\"x\"}");
         Check(v.Ok && v.AddedBase && v.Base.Contains(A.id) && v.Base.Contains(B.id) && !v.Unsure.Contains(A.id) && v.Warnings.Exists(x => x.Contains("늘 기지")) && v.Endless.Count == 0
-              && e.Ok && e.Empty && !e.AddedBase && AIBaseAreaMap.AlwaysBase(m) == A && AIBaseAreaMap.MapText(m).Contains("[기지점 구역] " + A.id + "는")
-              && AIBaseAreaMap.AlwaysBase(m2) == null && !AIBaseAreaMap.MapText(m2).Contains("[기지점 구역]"),
-            $"always core: an answer of {B.id} with the core room {A.id} unsure → {A.id} put in by the code (out of unsure, a warning); an empty answer stays empty; the map text says it (map version 3 only) — [{string.Join(",", v.Base)}]");
+              && e.Ok && !e.Empty && e.AddedBase && e.Base.Count == 1 && e.Base[0] == A.id && e.Unsure.Contains(B.id)
+              && eu.Ok && !eu.Empty && eu.AddedBase && eu.Base.Count == 1 && eu.Base[0] == A.id && !eu.Unsure.Contains(A.id)
+              && !bad.Ok && bad.Error.Contains("Q9")
+              && AIBaseAreaMap.AlwaysBase(m) == A && AIBaseAreaMap.MapText(m).Contains("[기지점 구역] " + A.id + "는")
+              && AIBaseAreaMap.AlwaysBase(m2) == null && !AIBaseAreaMap.MapText(m2).Contains("[기지점 구역]") && e2.Ok && e2.Empty && !e2.AddedBase,
+            $"always core: omitted core room (with other zones or empty base []) → {A.id} put in (not Empty, out of unsure); unknown-only rejected; map v2 empty stays Empty — [{string.Join(",", e.Base)}]");
         var r1 = AIBaseAreaRules.Accepted(m, v, null, new List<string>(), null, out bool ec1);
         var drop = new AreaPins(); drop.PinZone(A.tiles, false, "호스트", 1);
         var w2 = new List<string>(); var r2 = AIBaseAreaRules.Accepted(m, v, drop, w2, null, out bool ec2);
         var w3 = new List<string>(); var r3 = AIBaseAreaRules.Accepted(m, e, drop, w3, null, out bool ec3);
         var r4 = AIBaseAreaRules.Accepted(m, e, null, new List<string>(), null, out bool ec4);
+        var r2d = AIBaseAreaRules.Accepted(m2, e2, null, new List<string>(), null, out bool ec2d);
+        var rec4 = AIBaseAreaRules.Record(m, r4, e, "claude", "", 100);
+        rec4.EmptyCore = ec4;
+        var legacy = AIBaseAreaRules.Record(m, r4, e, "claude", "", 100);
+        legacy.EmptyCore = true;
+        string area4 = AIBaseAreaReport.Area(rec4, 160, "");
+        string areaLegacy = AIBaseAreaReport.Area(legacy, 160, "");
         Check(r1.Inside.Contains((0, 0)) && r1.Inside.Contains((15, 1)) && !ec1 && r2.Inside.Contains((0, 0)) && r2.Inside.Contains((15, 1)) && !ec2 && !r2.IsDisk
-              && ec4 && !r4.IsDisk && r4.Inside.Contains((0, 0)) && !r4.Inside.Contains((15, 1))
-              && !r3.IsDisk && r3.Inside.Contains((0, 0)) && r3.Inside.Count == r4.Inside.Count && ec3 && !w3.Exists(x => x.Contains("0칸")),
-            $"always core: the host's drop of the core room does not take it out ({r2.Inside.Count} tiles, the core room in); an empty answer → the core room ({r4.Inside.Count}); an empty answer with the core room dropped → still the core room ({r3.Inside.Count} tiles, disk {r3.IsDisk}, no 0-tile warning)");
+              && !ec4 && !r4.IsDisk && r4.Inside.Contains((0, 0)) && !r4.Inside.Contains((15, 1))
+              && !r3.IsDisk && r3.Inside.Contains((0, 0)) && r3.Inside.Count == r4.Inside.Count && !ec3 && !w3.Exists(x => x.Contains("0칸"))
+              && r2d.IsDisk && !ec2d
+              && area4.Contains("구역 1개") && !area4.Contains("고른 곳 없음")
+              && areaLegacy.Contains("구역 1개") && !areaLegacy.Contains("고른 곳 없음"),
+            $"always core: empty base [] with core room → normal 1-zone range (emptyCore {ec4}, area '{area4}'); legacy empty_core record also renders normally; map v2 empty → disk");
+        // Door-connected room omitted from empty base []: PutBase puts A in v.Base so Order 2 ('dropped') still catches the door room.
+        var ad = AreaInput.Blank("encl-door", 0, 0, 40, '#');
+        Fill(ad, -5, -5, 5, 5, '.'); Obj(ad, "WoodenChest", "chest", 0, 2);
+        ad.Set(6, 0, 'D');
+        Fill(ad, 7, -4, 15, 4, '.'); Obj(ad, "WoodenChest", "chest", 10, 0);
+        var md = V3(ad); var D = md.ZoneAt(10, 0);
+        var ed = AIBaseAreaRules.Check(md, "{\"base\":[],\"why\":\"core only\"}");
+        var rd = AIBaseAreaRules.Accepted(md, ed, null, new List<string>(), null, out _);
+        var picks = AIBaseAreaAsk.Strange(md, ed, rd, null);
+        Check(D != null && ed.Ok && !ed.Empty && ed.Base.Contains(md.Base.id) && picks.Exists(p => p.Why == "dropped" && p.Zone == D),
+            $"always core door: empty base [] still catches door-linked human room {D?.id} as 'dropped' ({picks.Count} picks)");
     }
 
     static void Check(bool ok, string what) => Program.Check(ok, "BASEAREAENCLOSE " + what);

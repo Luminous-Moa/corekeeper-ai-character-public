@@ -273,7 +273,7 @@ public static class DetonateTests
         Program.Check(det.Contains("Math.Max(r, AIDetonateRules.DefaultRadius)"), "좋을 것 4: a game radius only makes the reach larger");
         Program.Check(AIDetonateRules.BlocksMove(-4.2f, 0f, 1f, 0f, one, 3.75f, 0.5f) && !AIDetonateRules.BlocksMove(-4.2f, 0f, 1f, 0f, one, 3.75f, 0.1f),
             "좋을 것 5: a long frame's step (0.5 tile) from just outside D_safe is cut; the fixed 0.1 would let it through");
-        Program.Check(det.Contains("float step = Math.Max(0.1f, AIBody.WalkSpeed * Time.deltaTime);"), "좋을 것 5: the filter's step is one frame's walk (at least 0.1)");
+        Program.Check(det.Contains("float step = Math.Max(AIDetonateRules.FilterMinStep, AIBody.WalkSpeed * Time.deltaTime * 2f);"), "좋을 것 5: the filter's step uses FilterMinStep (0.5) or 2x frame walk to prevent 1-tick overshoot");
         Program.Check(det.Contains("DETONATE held-skip"), "좋을 것 9: the hold waiting for the lock is logged (D9 b)");
         Run2C1();
         RunReview1();
@@ -724,7 +724,7 @@ public static class DetonateTests
             "fix13: a wall lit at the last read is no fresh sight; the lit line names the clock, the lag and the fresh gap; a skew is logged");
         Program.Check(det.Contains("AIDetonateRules.ExpectedAfter(AIDetonateRules.EndLeft(l.Left, l.Ant, since), l.Hops)") && det.Contains("AIDetonateRules.ExpectedAfter(AIDetonateRules.EndLeft(l.Left, ant, 0f), l.Hops)"),
             "fix13: the expected end (the dodge's guard) never comes before the estimate");
-        Program.Check(det.Contains("_path = AIDetonateRules.PickDodgeFarthest((here.x, here.y), walkable, Groups(lits), far, avoid);") && det.Contains("DODGE farthest to ("),
+        Program.Check(det.Contains("_path = AIDetonateRules.PickDodgeFarthest((here.x, here.y), walkable, baseGroups, far, avoid);") && det.Contains("DODGE farthest to ("),
             "fix13 2-6: no way out in time: the dodge walks to the farthest reachable cell (DODGE farthest)");
         Program.Check(det.Contains("Math.Max(0, em.GetComponentData<HealthCD>(player).health) : -1;"), "fix13: a down that reads below 0 (L8 69 -> -21) is down (no dodge restarts while down)");
         Program.Check(cb.Contains("if (!x.cameFromBomb) ev.BlastBy = AIBlastWatch.LitByNear("), "fix13: a wall's own blast (no cameFromExplosive) is looked up among the lit clusters; a bomb is not");

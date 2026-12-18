@@ -93,7 +93,7 @@ public static class Play3FixTests
         string pl = Src("AIPlanner.cs");
         string end = Src("AIPlanner.StepResult.cs");
         int iStart = end.IndexOf("if (AIIdleWork.StartAfterDone(Auto, ended, S.Plan.Active, AIBrain.Goal.IsReal, S.Idle.Active, r.Source)) IdleStart(server, player, $\"{r.Step}: 끝남\", true);", StringComparison.Ordinal);
-        var order = AIStepResult.SettleSteps(AIStepResult.Decide(new StepEndIn { Path = StepPath.Finished }), true, true, false, false);
+        var order = AIStepResult.SettleSteps(AIStepResult.Decide(new StepEndIn { Path = StepPath.Finished }), true, true, false);
         Program.Check(iStart >= 0 && order.IndexOf(SettleStep.PlanEnd) < order.IndexOf(SettleStep.IdleStart) && order.IndexOf(SettleStep.IdleStart) < order.IndexOf(SettleStep.Report),
             "A2 wiring: after the plan is cleared (or a host goal ended), before its end report — so the report is the first call and Watching holds after it");
         string idle = Between(pl, "private static void IdleStart(World server, Entity player, string why, bool afterDone = false, bool endReport = true)", "internal static List<PlanStep> PlanDoneSteps");

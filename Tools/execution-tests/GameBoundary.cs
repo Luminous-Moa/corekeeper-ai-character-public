@@ -522,10 +522,12 @@ public static partial class AIBasePlan   // stage 8a farm fix notes 2-queue boun
         public readonly List<(int x1, int y1, int x2, int y2)> Zones = new List<(int x1, int y1, int x2, int y2)>();
     }
     public static FarmPlanNow FarmPlanAtResult;
+    public static BasePlanFarm MainFarmPlanResult;
     public static bool FarmPlanExistsOrPendingResult;
     public static AIBasePlanSet TestPlanSet = new AIBasePlanSet();
     public static int TestApplyPlanPrefCalls;
     public static FarmPlanNow FarmPlanAt(World server, Entity player, int2 meTile) => FarmPlanAtResult;
+    internal static BasePlanFarm MainFarmPlan() => MainFarmPlanResult ?? FarmPlanAtResult?.Farm;
     internal static bool FarmPlanExistsOrPending() => FarmPlanExistsOrPendingResult;
     public static bool ApplyMemberPlanPref(World server, PlanPrefInput input, out PlanPrefApplyResult result, out string redesignNote, out bool redesignTried, out string blockWhy)
     {
@@ -545,12 +547,17 @@ public static partial class AIBasePlan   // stage 8a farm fix notes 2-queue boun
         _inFlight.Clear();
         SettledLog.Clear();
         FarmPlanAtResult = null;
+        MainFarmPlanResult = null;
         FarmPlanExistsOrPendingResult = false;
         TestPlanSet = new AIBasePlanSet();
         TestApplyPlanPrefCalls = 0;
     }
 }
 public static class SmeltBoard { public static void Remove(string name) { } }
+public static class AIKoreanItems
+{
+    public static string DisplayName(string idName) => idName == "RootSeed" ? "뿌리 씨앗" : "";
+}
 public static class AIGoalCountSources   // the goal count's sources: the bag the tests fill (AIBody.Bag); no chests, no craft chests
 {
     public static AIGoalCount.HaveResult Have(World server, Entity player, ObjectID id, Entity station = default, bool material = true)

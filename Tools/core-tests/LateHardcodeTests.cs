@@ -265,10 +265,9 @@ public static class LateHardcodeTests
         string fix = File.ReadAllText(Path.Combine(scripts, "AIFarmGroundFixRun.cs"));
         Program.Check(!Regex.IsMatch(fix, @"PickNow\([^\n]*\)\s*>\s*20(?![0-9])") && Regex.Matches(fix, @"PickNow\([^\n]*\)\s*>\s*AIMiningData\.Bare").Count == 2,
             "LH7b. AIFarmGroundFixRun compares PickNow with AIMiningData.Bare, not 20");
-        string k3 = File.ReadAllText(Path.Combine(scripts, "AIPlanner.CraftK3.cs"));
         string ask = File.ReadAllText(Path.Combine(scripts, "Core", "AICraftAsk.cs"));
-        Program.Check(!k3.Contains("Contains(\"MiningPick\")") && !ask.Contains("Contains(\"MiningPick\")") && k3.Contains("AIMiningData.IsMiningItem(kv.Key)") && ask.Contains("w.Mines(kv.Key)"),
-            "LH7c. K1 / K3 tell a mining tool by game data (AIMiningData.IsMiningItem / K1LaterWorld.Mines), not by the name MiningPick");
+        Program.Check(!ask.Contains("Contains(\"MiningPick\")") && ask.Contains("w.Mines(kv.Key)"),
+            "LH7c. K1 tells a mining tool by game data (K1LaterWorld.Mines), not by the name MiningPick");
     }
 
     static string Body(string src, string head)

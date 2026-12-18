@@ -113,7 +113,7 @@ public static class PlanMaterialsTests
         Program.Check(set < carry && carry < fill && fill < re && re < ev1 && ev1 < drop && drop < wait && wait < branch && pl.Contains("if (errs[0] != null && AIStepShort.Marked) { firstShort = errs[0]; errs[0] = null; }"),
             "Apply (지킬 것 1): CheckReason (a short first step not cut) → … → Set → carry → P1 · P2 → step 1 again (Plan.Current) → events → branch");
         Program.Check(pm.Contains("AIGoals.ClearGoal(new GoalEnd(\"새 계획을 받았으나 1단계를 시작할 수 없어 하던 목표를 끝냄\", \"cancelled\") { By = EndBy.Upper, ByAnswer = true });") && pm.Contains("AIBrain.CancelPendingChoices(\"received plan: step 1 cannot start\");") && pm.Contains("StepCannotStart(server, player, now, S.Plan.Current, bad, true);")
-            && Src("AIPlanner.StepResult.cs").Contains("if (queue) { if (_pendingTrigger == null || PlanInbox.Priority(trigger) > PlanInbox.Priority(_pendingTrigger)) _pendingTrigger = trigger; _retryAt = now; break; }")
+            && Src("AIPlanner.StepResult.cs").Contains("if (queue) { if (_pendingTrigger == null || PlanInbox.Priority(trigger) > PlanInbox.Priority(_pendingTrigger)) { _pendingTrigger = trigger; _retryAt = now; } break; }")
             && pl.Contains("\"받음, 1단계 시작 못 함: \" + recheck"),
             "fail branch (지킬 것 4~6): whatever the error, taken → the goal that ran ends (ClearGoal + CancelPendingChoices + Stop) → 'cannot start' on Plan.Current without Advance → the report queued, one report");
         Program.Check(pm.Contains("if (first != null) S._c5Used.Add(first);") && pm.Contains("if (st == null || !S._c5Used.Add(st)) return false;") && pl.Contains("if (AIStepShort.Marked && C5Fill(server, player, st, bad)) { StartCurrentStep(server, player, now); return; }")

@@ -27,6 +27,15 @@ public static partial class AIFarm
         public ObjectID can;
     }
     sealed class ExactRead { public Snap snap; public int eligible; public List<int2> held = new List<int2>(); }
+    public static Func<ObjectID, bool> IsRootPlantSeedHook;
+    public static bool IsSeed(World server, ObjectID id)
+        => id == ObjectID.HeartBerrySeed || id == ObjectID.GlowTulipSeed || id == ObjectID.CarrockSeed
+        || id == ObjectID.RootSeed || id == ObjectID.CoralRootSeed || id == ObjectID.GleamRootSeed
+        || id == ObjectID.SeedA || id == ObjectID.SeedB || id == ObjectID.SeedC;
+    internal static bool IsRootPlantSeed(World server, ObjectID seed)
+        => IsRootPlantSeedHook != null
+            ? IsRootPlantSeedHook(seed)
+            : seed == ObjectID.RootSeed || seed == ObjectID.CoralRootSeed || seed == ObjectID.GleamRootSeed || seed == ObjectID.RootPlant;
     public static int KnownWaterCount;
     public static int HarvestedCount;
     public static bool GoalDoneResult;
@@ -111,6 +120,7 @@ public static partial class AIFarm
     public static void ResetForTest()
     {
         KnownWaterCount = 0; HarvestedCount = 0; GoalDoneResult = false; GoalDoneFactResult = null; StallNoteResult = "";
+        IsRootPlantSeedHook = null;
         EmptyFactsHook = null; EmptyActRecorded = 0;
         GoOptionExHook = null; GoOptionExCalls = 0; LastGoFailWhyResult = "";
         CollectGoStandsHook = null; CanWalkReachStandHook = null;

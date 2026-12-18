@@ -167,6 +167,7 @@ $surface += "}`npublic static partial class AIInventoryMenu {`n"
 $surface += Get-SourceMembers 'AIInventoryMenu' @('internal static AICandidate GoalChestFirst\(', 'public static bool IsGoalChestDirect\(')
 $surface += "}`npublic static partial class AIInventory {`n"
 $surface += Get-SourceMembers 'AIInventory' @('internal static bool Errand\(')
+$surface += Get-SourceMembers 'AIInventory.GiveSpot' @('internal static string InvalidUseWhy\(')
 Set-Content -LiteralPath (Join-Path $generated 'InventoryChoiceSurface.cs') -Value ($brainHead + $surface + "}") -Encoding utf8
 $body = $head + "using Unity.Transforms;`npublic static partial class AIBody {`n"
 $body += Get-SourceMembers 'AIBody' @(
@@ -228,7 +229,7 @@ foreach ($decl in @(
     'private static void ApplyPlanPref\(', 'private static void MarkPlanPrefOrdersApplied\(',
     'internal static void ApplyStepExtras\(', 'private static void SetGoalFrom\(',
     'private static List<HostOrder> OnOrder\(', 'private static void ReportCompletionConflict\(',
-    'private static string CheckReason\(', 'private static string UseRefused\(', 'private static string CraftRefused\(', 'private static string StepForm\(',
+    'private static string CheckReason\(', 'private static string CheckFarmRootConfirm\(', 'private static void ClearInvalidUseRepeat\(', 'private static bool IsFirstStepTakeForInvalidUse\(', 'private static string TakeForInvalidUseWhy\(', 'private static bool IsInvalidUseStep\(', 'private static bool PlanHasInvalidUseStep\(', 'private static string CraftRefused\(', 'private static string StepForm\(',
     'private static string Trim\('))
 {
     $planner += Get-Member $plannerLines $decl 'planner member'

@@ -48,6 +48,12 @@ namespace CombatCloseoutScene
             }
             return new NativeArrayStub<T>(Array.Empty<T>());
         }
+        public NativeArrayStub<Entity> ToEntityArray(Allocator allocator)
+        {
+            var arr = new Entity[_enemies.Count];
+            for (int i = 0; i < _enemies.Count; i++) arr[i] = new Entity { Index = 1000 + i, Version = 1 };
+            return new NativeArrayStub<Entity>(arr);
+        }
         public void Dispose() { }
     }
 
@@ -206,6 +212,15 @@ namespace CombatCloseoutScene
             MarkStuckPassCalls++;
             LastStuckPassEntity = e;
         }
+        public static bool IsRangedQuietPassed(Entity e, float now, float hitMeAt, bool rangedAttackingMe, bool blocked) => false;
+        public static void ClearRangedQuiet(Entity e) { }
+    }
+
+    public static class AIEnemyFilter
+    {
+        public static Func<EntityManager, Entity, Entity, bool> IsHostileFn;
+        public static bool IsHostileEnemy(EntityManager em, Entity e, Entity player = default)
+            => IsHostileFn == null || IsHostileFn(em, e, player);
     }
 
     public static class AICombatSense
@@ -897,6 +912,8 @@ namespace CombatGuardScene
     {
         public static Func<Entity, float, bool> IsStuckPassedFn;
         public static bool IsStuckPassed(Entity e, float now) => IsStuckPassedFn != null && IsStuckPassedFn(e, now);
+        public static bool IsRangedQuietPassed(Entity e, float now, float hitMeAt, bool rangedAttackingMe, bool blocked) => false;
+        public static void ClearRangedQuiet(Entity e) { }
     }
     public sealed class AITileReader
     {

@@ -278,5 +278,12 @@ public static class BriefRuleTests
               && PlanHostNotes.MaxCount == AIBasePlanPrefs.MaxItems
               && PlanHostNotes.MaxChars >= AIBasePlanPrefs.MaxItems * AIBasePlanPrefs.MaxTextLen,
             "BR-17 brief.md plan_prefs and plan_pref limits match AIBasePlanPrefs.MaxItems/MaxTextLen and PlanHostNotes lossless capacity");
+
+        // BR-18: brief.md farm plan documents root-spreading keep_seeds 1-time confirmation, exceptions, and base/outpost area opt-in
+        Check(farmLine.Contains("큰 뿌리 번식 씨앗")
+              && farmLine.Contains("본 기지 계획 포함·호스트 명시 요청을 제외한")
+              && farmLine.Contains("실행 전 1회 상세 이유와 함께 재확인")
+              && farmLine.Contains("기지·전초기지 농사 범위 안의 별도 구역 심기 등으로 다시 답하면 허용"),
+            "BR-18 brief.md farm plan documents root-spreading seed 1-time confirmation, exceptions, and base/outpost opt-in allowance");
     }
 }

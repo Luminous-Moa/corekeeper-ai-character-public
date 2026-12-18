@@ -37,7 +37,7 @@ namespace Unity.Entities
     public sealed class World { public EntityManager EntityManager = new EntityManager(); public bool IsCreated = true; }
 }
 
-public enum ObjectID { None, WallDirtBlock, CopperOre, CopperBar, TinOre, Wood, CopperBreastArmor, YellowFirefly, HeartBerry, HeartBerryPlant, WoodHoe, WaterCan, HeartBerrySeed, GlowTulipSeed, CarrockSeed, SeedA, SeedB, SeedC, Torch, CopperWorkbench, Furnace, CookingPot, ScrapPart, SalvageAndRepairStation, UpgradeForge, IronPick, CopperSword, HealingPotion, CopperMiningPick }
+public enum ObjectID { None, WallDirtBlock, CopperOre, CopperBar, TinOre, Wood, CopperBreastArmor, YellowFirefly, HeartBerry, HeartBerryPlant, WoodHoe, WaterCan, HeartBerrySeed, GlowTulipSeed, CarrockSeed, RootSeed, CoralRootSeed, GleamRootSeed, RootPlant, SeedA, SeedB, SeedC, Torch, CopperWorkbench, Furnace, CookingPot, ScrapPart, SalvageAndRepairStation, UpgradeForge, IronPick, CopperSword, HealingPotion, CopperMiningPick }
 public enum ObjectType { NonUsable, Eatable, CastingItem, Instrument }
 public sealed class ObjectInfo { public ObjectType objectType; }
 public static class PugDatabase
@@ -242,6 +242,7 @@ public sealed class AIAgent
     public string Id = "gemini";
     public readonly object[] Slots = new object[AISlot.Count];
     public static AIAgent Cur = new AIAgent();
+    public static AIAgent[] All = new AIAgent[0];
     public static AIAgent ById(string id) => Cur != null && Cur.Id == id ? Cur : null;
     public struct Scope : IDisposable
     {
@@ -266,6 +267,7 @@ public static class AIPlayerSpikeMod
 {
     public static string WorldId = "test";
     public static string WorldIdNow => WorldId;
+    public static bool IsJoined(AIAgent a) => a != null && ReferenceEquals(a, AIAgent.Cur);
     public static int ErrorReplies;
     public static string LastErrorReply;
     public static Exception LastError;
@@ -386,7 +388,7 @@ public static partial class AIInventory
             why = r.why;
             return r.row;
         }
-        why = "가방·파우치에 물품이 없음";
+        why = InvalidUseWhy(AIGoals.Goal.item, 0) ?? "가방·파우치에 물품이 없음";
         return null;
     }
     // look / sort_chest: the chest pick (Core AIChestPointRules on the world's chests in the product) and the goal's errand row

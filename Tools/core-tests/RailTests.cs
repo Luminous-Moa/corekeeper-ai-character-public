@@ -178,8 +178,8 @@ public static class RailTests
         Program.Check(read.Contains("if (!bi.primary || bi.hasPoint) return true;") && held.Contains("if (AIRail.SwingJudgedElsewhere(type)) return null;")
                       && held.IndexOf("if (safe) return null;", StringComparison.Ordinal) > 0 && held.IndexOf("if (safe) return null;", StringComparison.Ordinal) < held.IndexOf("new AITileReader(server)", StringComparison.Ordinal),
             "R wiring: SwingOk reads tiles only for a press with a hand that is not safe (a weapon / pickaxe costs nothing)");
-        Program.Check(held.Contains("if (enemies == null) enemies = EnemiesNear(server, p);") && held.Contains("if (AIRail.EnemyShields(p.x, p.z, x, y, e.x, e.y)) return true;") && held.Contains("AIRail.RailHit(points, AIRail.SwingSpread(riskType), c => At(tr, new int2(c.x, c.y)), EnemyNear, AIRail.EnemyBlocksTileHit(riskType, riskBroken));")
-                      && read.Contains("em.HasComponent<CattleCD>(e)") && read.Contains("using (var ents = AIReadQuery<EnemyCD>.Of(server).ToEntityArray(")
+        Program.Check(held.Contains("if (enemies == null) enemies = EnemiesNear(server, player, p);") && held.Contains("if (AIRail.EnemyShields(p.x, p.z, x, y, e.x, e.y)) return true;") && held.Contains("AIRail.RailHit(points, AIRail.SwingSpread(riskType), c => At(tr, new int2(c.x, c.y)), EnemyNear, AIRail.EnemyBlocksTileHit(riskType, riskBroken));")
+                      && read.Contains("!AIEnemyFilter.IsHostileEnemy(em, e, player)") && read.Contains("using (var ents = AIReadQuery<EnemyCD>.Of(server).ToEntityArray(")
                       && read.Contains("em.GetComponentData<ImmuneToDamageCD>(e).Value == ImmuneToDamageState.Immune) continue;") && !read.Contains("CreateEntityQuery("),
             "R wiring H2 / 재검수 2·3: the enemies are read lazily through the kept query (no query made per press); cattle and immune enemies are no shield; a shield is in front");
         // 재검수 1: a fight skill is never ended by the hold

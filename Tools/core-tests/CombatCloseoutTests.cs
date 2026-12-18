@@ -335,14 +335,17 @@ public static class CombatCloseoutTests
 
             var m2 = AICombatDecide.ManyEscape(s2, 2, 5, 1);
             var m1 = AICombatDecide.ManyEscape(s1, 2, 5, 1);
+            var m1Last = AICombatDecide.ManyEscape(s1, 2, 0, 1);
             var m1Gone = AICombatDecide.ManyEscape(s1, 2, 5, 1, targetGone: true);
             var cM2 = AICombatDecide.EscapeRule(m2, P);
             var cM1 = AICombatDecide.EscapeRule(m1, P);
+            var cM1Last = AICombatDecide.EscapeRule(m1Last, P);
             var cM1G = AICombatDecide.EscapeRule(m1Gone, P);
             Program.Check(m2.TargetHitsToKill == 2 && !cM2.Fight && cM2.Rule == "low-hits-escape"
-                && m1.TargetHitsToKill == 1 && cM1.Fight && cM1.Rule == "one-swing-left"
+                && m1.TargetHitsToKill == 1 && !cM1.Fight && cM1.Rule == "low-hits-escape"
+                && m1Last.TargetHitsToKill == 1 && cM1Last.Fight && cM1Last.Rule == "one-swing-left"
                 && m1Gone.TargetHitsToKill == 5 && !cM1G.Fight && cM1G.Rule == "low-hits-escape",
-                $"CCO C2 many escape: ManyEscape preserves actual TargetHitsToKill (1-swing finishes={cM1.Rule}, 2-swing escapes={cM2.Rule}, targetGone escapes={cM1G.Rule})");
+                $"CCO C2 many escape: multi-foe 1-swing-left finishes only when no other hits remain (others=5 -> {cM1.Rule}, others=0 -> {cM1Last.Rule}, 2-swing -> {cM2.Rule}, targetGone -> {cM1G.Rule})");
 
             var hlLeave = AICombatDecide.HeldLeave(1, 5, P);
             var hlTwo = AICombatDecide.HeldLeave(1, 2, P);
@@ -1717,7 +1720,7 @@ public static class CombatCloseoutTests
                 && skill.Contains("if ((_st.NoThreatOnly || _nth.Active) && HasRealThreatForNoThreat(")
                 && skill.Contains("private BodyInput HandleStuck(")
                 && skill.Contains("private void CheckBossBlockedReport(")
-                && many.Contains("return HandleStuck(server, player, sense, target, sw, now);")
+                && many.Contains("return HandleStuck(server, player, sense, target, sw, now, oneSided);")
                 && flee.Contains("AIBrain.NoteCombatFleeLimitRepeat(")
                 && flee.Contains("return FleeCannot(server, player, now, lw);")
                 && !skill.Contains("_st.Release(") && !flee.Contains("_st.Release(") && !many.Contains("_st.Release("),

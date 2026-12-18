@@ -28,6 +28,7 @@ internal static partial class TestGroups
         ("FARMVIEW", FarmPlanViewTests.Run),   // 기지 설계 ①단계 B11 (Core/AIFarmPlanView.cs, patches in AIFarmPlanFacts.Attach, AIFarmPlotOrder.PlanRoom; AIFarm.cs · AIBasePlan.cs lines): the farm goal by the farm plan — Want · SeedsAvail · the end (M5 · N4) · the hoe's tiles (M6 · H9) · plant on the patch · the walk (G8) · the widen line (G9 · N3)
         ("GROUNDFIX", FarmGroundFixTests.Run),   // the ground fix's rules (Core/AIFarmGroundFix.cs): a new tile, the pit row, the dig's limits, the fill and its put back, the pit fill (owner, taking over, filler, first tick, water), the book
         ("FARMBEDS", FarmBedsTests.Run),   // the farm_plan answer's beds (Core/AIFarmBeds.cs): the shape, the bed tiles, the crop's tiles, the 40 fix cap, the block simulation, no beds, off, not known, widening
+        ("FRC", FarmRootConfirmTests.Run), // pre-execution 1-time confirmation gate for root-spreading seed planting outside farm_plan.Crops
         ("FS", FarmScriptTests.Run),       // farm step script rules (Core/AIFarmScript.cs): auto priority, seed selection, hoe+GroundFix, end contract, stall & interrupts
     };
 }

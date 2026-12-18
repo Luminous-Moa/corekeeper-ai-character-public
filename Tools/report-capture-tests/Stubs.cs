@@ -507,6 +507,9 @@ internal sealed class ReportFacts
     public int2 BaseTile;
     public (string id, bool main, int x, int y) StandingBase;
     public List<(ObjectID id, int variation, int count, int hunger, string heal)> BagFood;
+    public int BagSafeEdibleCount;
+    public List<BaseChestHealFood> BaseChestEdibleFoods;
+    public bool BaseChestEdibleChecked;
     public List<VisibleFoodSourceFact> VisibleFoodSources;
     public List<DroppedFoodFact> DroppedFoods;
     public List<LearnedFoodFact> LearnedFoods;

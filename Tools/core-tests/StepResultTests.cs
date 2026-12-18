@@ -23,7 +23,6 @@ public static partial class StepResultTests
         Wiring();
         HeldWiring();
         Area();
-        K3Side();
         HeldShares();
         HeldReport();
         LiveFix();
@@ -183,10 +182,9 @@ public static partial class StepResultTests
     static void Settle()
     {
         var blocked = AIStepResult.Decide(In(StepPath.ExecBlocked));
-        Check(Steps(AIStepResult.SettleSteps(blocked, true, false, false, true)) == "RecordLast>K3Decide>Hold>TidyHeld>OrderNote>EventLine>Report>IdleOrK3Side",
-            "SR-S0 blocked in a plan: record, K3, hold, T3 keep, order note, event, report, then the idle work or the K3 gather");
-        Check(Steps(AIStepResult.SettleSteps(null, true, false, false, false, true)) == "K3SideEnd>EventLine>IdleStart", "SR-S0 the K3 gather beside a held plan ended: no report, the last result stays");
-        Check(Steps(AIStepResult.SettleSteps(blocked, true, false, true, false)) == "RecordLast>CodeHandled", "SR-S0 a block the code handles: recorded, nothing else");
+        Check(Steps(AIStepResult.SettleSteps(blocked, true, false, false)) == "RecordLast>Hold>TidyHeld>OrderNote>EventLine>Report>IdleStart",
+            "SR-S0 blocked in a plan: record, hold, T3 keep, order note, event, report, then idle work");
+        Check(Steps(AIStepResult.SettleSteps(blocked, true, false, true)) == "RecordLast>CodeHandled", "SR-S0 a block the code handles: recorded, nothing else");
         var sr = RoslynRules.Parse("AIPlanner.StepResult.cs");
         var heldM = RoslynRules.FindMethod(sr, "HeldAnswer");
         var acceptIf = heldM.DescendantNodes().OfType<IfStatementSyntax>().FirstOrDefault(i => RoslynRules.HasCall(i.Condition, "S.Plan.AcceptHeld"));
@@ -195,8 +193,8 @@ public static partial class StepResultTests
             && RoslynRules.HasAssignmentTo(heldM, "S._planNext"),
             "SR-S0 the accepted last step (HeldAnswer): the plan closes, its names end, the idle work, no report; with a next step: on at the next tick");
         var done = AIStepResult.Decide(In(StepPath.Finished));
-        Check(Steps(AIStepResult.SettleSteps(done, true, false, false, false)) == "RecordLast>EventLine>Advance", "SR-S0 done with a next step: on, no report");
-        Check(Steps(AIStepResult.SettleSteps(done, true, true, false, false)).EndsWith("PlanEnd>OrderNote>EventLine>IdleStart>Report"), "SR-S0 the last step done: the plan ends and reports");
+        Check(Steps(AIStepResult.SettleSteps(done, true, false, false)) == "RecordLast>EventLine>Advance", "SR-S0 done with a next step: on, no report");
+        Check(Steps(AIStepResult.SettleSteps(done, true, true, false)).EndsWith("PlanEnd>OrderNote>EventLine>IdleStart>Report"), "SR-S0 the last step done: the plan ends and reports");
         var evCore = RoslynRules.Parse("Core/AIReportEvents.cs");
         var planEndEv = EventRecord.PlanAllDone(7, "llm:a#1", 100, 1);
         Check(RoslynRules.HasCall(sr, "EventRecord.PlanAllDone") && RoslynRules.HasStringLiteral(evCore, "단계를 모두 끝냄") && !RoslynRules.HasStringLiteral(sr, "(마지막:") && !RoslynRules.HasStringLiteral(evCore, "(마지막:")
@@ -399,19 +397,19 @@ public static partial class StepResultTests
 
         // SR-H8: the stale rule sees the held plan's key while no other real goal runs
         Check(AIPlanRules.Watching(false, false, false, false, false, true), "SR-H8 a held plan is watched");
-        string src = "llm:a#4", side = src + "|k3";
-        string reqKey = AIPlanRules.PlanKey(false, null, AIPlanRules.HeldView(true, false, null, null), src);
+        string src = "llm:a#4";
+        string reqKey = AIPlanRules.PlanKey(false, null, AIPlanRules.HeldView(true, false), src);
         Check(reqKey == src + "|붙잡힘", "SR-H8 the held report's key");
-        Func<bool, bool, string, string, string> now = (held, goalReal, goalSrc, k3) =>
+        Func<bool, bool, string> now = (held, goalReal) =>
         {
-            bool hv = AIPlanRules.HeldView(held, goalReal, goalSrc, k3);
+            bool hv = AIPlanRules.HeldView(held, goalReal);
             return AIPlanRules.PlanNow(false || hv, AIPlanRules.PlanKey(false, null, hv, src), null, goalReal);
         };
-        Check(!AIPlanRules.RevStale(20, 21, reqKey, now(true, true, side, side)) && !AIPlanRules.RevStale(20, 22, reqKey, now(true, false, null, side)),
-            "SR-H8 the K3 gather started (R+1) and ended (R+2) after the held report: its answer is not stale");
+        Check(!AIPlanRules.RevStale(20, 22, reqKey, now(true, false)),
+            "SR-H8 while held with no real goal: its answer is not stale");
         Check(AIPlanRules.RevStale(20, 23, reqKey, AIPlanRules.PlanNow(true, AIPlanRules.PlanKey(true, src), null, true)), "SR-H8 again (keep): the plan runs, stale");
-        Check(AIPlanRules.RevStale(20, 23, reqKey, now(false, false, null, null)), "SR-H8 released or set: stale");
-        Check(AIPlanRules.RevStale(20, 21, reqKey, now(true, true, "host", side)), "SR-H8 another real goal while held: no held key, stale");
+        Check(AIPlanRules.RevStale(20, 23, reqKey, now(false, false)), "SR-H8 released or set: stale");
+        Check(AIPlanRules.RevStale(20, 21, reqKey, now(true, true)), "SR-H8 another real goal while held: no held key, stale");
         Check(AIPlanRules.PlanKey(true, src) == src && AIPlanRules.PlanKey(false, src) == null, "SR-H8 the defaults keep the old keys");
     }
 
@@ -550,7 +548,7 @@ public static partial class StepResultTests
             && RoslynRules.HasMemberAccess(route, "Held.Steps")
             && RoslynRules.HasCall(sbt, "pl.HeldRest"),
             "SR-H16 the places that keep what the plan keeps read the held plan too (station rows, smelt shares, gear use, store routes, tidy rest)");
-        Check(RoslynRules.HasCall(held, "AIPlanHoldRules.OtherGoalRefused") && RoslynRules.HasMemberAccess(held, "S.HeldK3Source"),
+        Check(RoslynRules.HasCall(held, "AIPlanHoldRules.OtherGoalRefused"),
             "SR-H17 another real goal running: the held step is neither started again nor accepted (last_answer_rejected)");
         var carryCalls = bt.DescendantNodes().OfType<InvocationExpressionSyntax>().Concat(sbt.DescendantNodes().OfType<InvocationExpressionSyntax>())
             .Where(inv => RoslynRules.MatchesCall(inv, "Carry")).ToList();
@@ -579,8 +577,8 @@ public static partial class StepResultTests
             "SR-B keep again / keep + step.stop accept / step.count refused / ask stays and goal_stalled brief wording");
         Check(brief.Contains("붙잡힌 마지막 단계는 재질문 없음") && acceptIf != null && !RoslynRules.HasCall(acceptIf.Statement, "Report")
             && brief.Contains("그 단계에 붙잡힌 채 즉시 묻는다")
-            && AIStepResult.SettleSteps(r, true, false, false, false).Contains(SettleStep.Hold) && AIStepResult.SettleSteps(r, true, false, false, false).Contains(SettleStep.Report)
-            && AIStepResult.SettleSteps(ru, true, false, false, false).Contains(SettleStep.Hold) && AIStepResult.SettleSteps(ru, true, false, false, false).Contains(SettleStep.Report),
+            && AIStepResult.SettleSteps(r, true, false, false).Contains(SettleStep.Hold) && AIStepResult.SettleSteps(r, true, false, false).Contains(SettleStep.Report)
+            && AIStepResult.SettleSteps(ru, true, false, false).Contains(SettleStep.Hold) && AIStepResult.SettleSteps(ru, true, false, false).Contains(SettleStep.Report),
             "SR-B the last held step accepted asks nothing; both ExecBlocked and Unconfirmed hold the plan and ask at once");
         foreach (var (res, wantOutcome, wantWord) in new[] { (r, "blocked", "막힘"), (ru, "unknown", "결과 모름") })
         {
@@ -635,54 +633,6 @@ public static partial class StepResultTests
                 n => RoslynRules.CallSpan(n, "AIPlanner.DecideNow"))
             && RoslynRules.HasAssignmentTo(sr, "r.Change") && RoslynRules.HasStringLiteral(sr, "땅이 지난 막힘 때와 같음", false),
             "SR-F6 wiring: AreaJudge notes the verdict (the same seed-ground cut as AreaAct, inside the range), every completion path's EndGoal reads it before Decide, a range blocked again says whether its ground changed");
-    }
-
-    // SR-K1~K5 (and SR-H14): K3 beside a held plan — the side gather's own source, the answers end it first, one report, its end no result
-    static void K3Side()
-    {
-        var st = new K3State(); var q = new AIPlanQueue(); var craft = new PlanStep("craft", "CopperHelm", 1, "station:Anvil@1,0");
-        q.Set("llm:a#4", new List<PlanStep> { craft, new PlanStep("give", "CopperHelm", 1, "host") });
-        var g = K3Flow.Put(st, craft, new K3ShortRow { Item = "CopperBar", Missing = 3, Raw = "CopperOre", RawNeed = 3, Smelted = true }, "k", "llm:a#4", "기억 5,5", 0f, 0);
-        q.Hold(AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, InPlan = true }), 0f);
-        Check(g != null && K3Flow.Ends(st, "llm:a#4|k3") && !K3Flow.Ends(st, "llm:a#4") && K3Flow.GoneNow(st, q) == null, "SR-K1 the side gather ends by its own source; while held nothing is gone");
-        var q2 = new AIPlanQueue(); q2.Set("llm:a#4", new List<PlanStep> { craft }); q2.Hold(AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, InPlan = true }), 0f);
-        q2.ReleaseHeld("버림(hold) — 막힘");
-        Check(K3Flow.GoneNow(st, q2) == "stop", "SR-K2 released (hold, /ai goal) → 'stop'; set → 'set' (CraftK3Tests)");
-        var k3 = RoslynRules.Parse("AIPlanner.CraftK3.cs");
-        var sr = RoslynRules.Parse("AIPlanner.StepResult.cs");
-        var pl = RoslynRules.Parse("AIPlanner.cs");
-        var goals = RoslynRules.Parse("AIGoals.cs");
-        var sideEnd = RoslynRules.FindMethod(k3, "K3SideEnd");
-        var held = RoslynRules.FindMethod(sr, "HeldAnswer");
-        var finish = RoslynRules.FindMethod(k3, "K3Finish");
-        var endGoal = RoslynRules.FindMethod(goals, "EndGoal");
-        var sideEnded = RoslynRules.FindMethod(k3, "K3SideEnded");
-        Check(RoslynRules.HasCall(sideEnd, "AIGoals.ClearGoal") && RoslynRules.HasMemberAccess(sideEnd, "EndBy.Code") && RoslynRules.HasCall(sideEnd, "K3Ended")
-            && RoslynRules.OrderOk(RoslynRules.FindMethod(sr, "ResumeHeldNow"),
-                n => RoslynRules.CallSpan(n, "K3SideEnd"),
-                n => RoslynRules.CallSpan(n, "S.Plan.ResumeHeld"))
-            && RoslynRules.OrderOk(held,
-                n => RoslynRules.CallSpan(n, "K3SideEnd"),
-                n => RoslynRules.CallSpan(n, "S.Plan.AcceptHeld"))
-            && RoslynRules.CountCalls(pl, "K3SideEnd") >= 2,
-            "SR-K3 / SR-H14 keep · accept · set · hold end the side goal first (its goal cleared and noted): nothing of it is left after again or accept");
-        Check(!RoslynRules.HasCall(k3, "OnGoalEnded") && RoslynRules.HasCall(finish, "K3HoldThen")
-            && !RoslynRules.HasCall(finish, "Report") && !RoslynRules.HasIdentifier(k3, "InsertK3") && !RoslynRules.HasIdentifier(k3, "ShareBeforeStep"),
-            "SR-K4 a no and a yes both go to the one hold and its one report (K3HoldThen); no OnGoalEnded call back, the queue untouched");
-        Check(RoslynRules.OrderOk(endGoal,
-                n => RoslynRules.CallSpan(n, "AIPlanner.K3SideOwns"),
-                n => RoslynRules.CallSpan(n, "AIPlanner.K3SideEnded"),
-                n => RoslynRules.CallSpan(n, "AIPlanner.DecideNow"))
-            && RoslynRules.HasCall(sr, "K3SideOwns") && RoslynRules.HasCall(sr, "K3SideEnded")
-            && RoslynRules.HasStringLiteral(k3, "goal_lost", false)
-            && Steps(AIStepResult.SettleSteps(null, true, false, false, false, true)) == "K3SideEnd>EventLine>IdleStart"
-            && !RoslynRules.HasCall(sideEnded, "Report") && !RoslynRules.HasMemberAccess(sideEnded, "S.Last"),
-            "SR-K5 the side goal's end (CheckDone / FinishChosen → EndGoal, before Decide; Settle's guard; the tick for a lost goal): noted, the idle work, no report, the last result stays");
-        var craftEvents = RoslynRules.Parse("Core/AIReportEvents.Craft.cs");
-        Check(RoslynRules.HasAssignmentTo(k3, "goal.note") && RoslynRules.HasStringLiteral(k3, "(코드: 막힌 단계를 기다리는 동안 원료 캐기)", false)
-            && RoslynRules.HasCall(k3, "EventRecord.CraftK3StartGather")
-            && RoslynRules.HasStringLiteral(craftEvents, "끝나도 막힌 단계는 다시 하지 않고 답을 기다림"),
-            "SR-K side note: goal_now.note says what the side goal is; 'not tried again' only in the event line");
     }
 
     // SR-HS: a held plan keeps its shared claims, its backed shares and its smelt order holds (the share publish reads Keeps*)

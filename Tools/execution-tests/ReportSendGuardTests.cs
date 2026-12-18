@@ -148,7 +148,7 @@ public static class ReportSendGuardTests
     }
 
     private static EventRecord MarkerEvent(string id)
-        => EventRecord.CraftK3GatherEnded(StepRefFact.Of(new PlanStep(id, null, 0)), done: true);   // a step whose words are the id
+        => EventRecord.CraftK1MovedAhead(60, StepRefFact.Of(new PlanStep(id, null, 0)));   // a step whose words are the id
 
     private static string MarkerText(string id)
         => AIReportEvents.RenderEvent(MarkerEvent(id), 0, 0);
@@ -164,6 +164,8 @@ public static class ReportSendGuardTests
         RunLegacyGuardsP3P4AndRouteBlocked(check);
         RunSleepUseReceipt(check);
         RunPlanPrefMoveGuard(check);
+        RunFarmRootConfirm(check);
+        RunAskedAgainLifecycle(check);
     }
 
     private static void RunLimitRetry(Action<bool, string> check)
@@ -239,6 +241,152 @@ public static class ReportSendGuardTests
                 AIPlanner.RejectedForTest?.Contains(stopText) == true &&
                 UnityWebRequest.SendCalls == sends && !AIPlanner.HasInFlightForTest,
                 path + ": a new station overlap is reported without a retry or station_taken call");
+        }
+    }
+
+    // F4: _askedAgain clears on fresh non-reask reports (_tries == 0), stays latched across re-ask and backoff retries,
+    // does not pollute a waiting host turn, and clears on Disable even when Auto is off and Delivery is null.
+    private static void RunAskedAgainLifecycle(Action<bool, string> check)
+    {
+        var w = Harness.World;
+        var p = Harness.Player;
+        string RefusedSet(int report) => AnswerJson("set", report, AIBrain.GoalRevision, extraFields: "\"goal\":{\"do\":\"use\",\"item\":\"Potion9\"}");
+
+        // (1) #1 periodic -> parse (immediate retry) -> #2 retry -> refusedAll (suppressed) -> #3 periodic (clears latch) -> refusedAll (immediate retry fires once)
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            Time.realtimeSinceStartup = 10f;
+            QueueJson("{\"error\":\"parse\",\"detail\":\"bad syntax\"}");
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIPlanner.FinishAnswerForTest(w, p, 11f);
+            bool afterParse = AIPlanner.AskedAgainForTest && AIPlanner.PendingTriggerForTest == "retry" && AIPlanner.PendingIsReaskForTest;
+
+            QueueJson(RefusedSet(2));
+            AIPlanner.TickPending(w, p, 11f);
+            bool duringRetry = AIPlanner.AskedAgainForTest && !AIPlanner.PendingIsReaskForTest;
+            AIPlanner.FinishAnswerForTest(w, p, 12f);
+            bool afterRetryRefused = AIPlanner.AskedAgainForTest && !AIPlanner.Pending;
+
+            QueueJson(RefusedSet(3));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            bool clearedOnNewPeriodic = !AIPlanner.AskedAgainForTest;
+            AIPlanner.FinishAnswerForTest(w, p, 132f);
+            bool newPeriodicReasked = AIPlanner.AskedAgainForTest && AIPlanner.PendingTriggerForTest == "retry" && AIPlanner.PendingIsReaskForTest;
+
+            check(afterParse && duringRetry && afterRetryRefused && clearedOnNewPeriodic && newPeriodicReasked,
+                $"F4 askedAgain periodic reset: afterParse={afterParse}, duringRetry={duringRetry}, afterRetryRef={afterRetryRefused}, cleared={clearedOnNewPeriodic}, reasked={newPeriodicReasked}");
+        }
+
+        // (2) host-pending after LimitStop: dispatching waiting host_said clears _askedAgain so host turn is unpolluted
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            Time.realtimeSinceStartup = 10f;
+            const string source = "llm:gemini#0";
+            AIPlanner.Orders.Add(new HostOrder { Id = 1, Text = "구리 최대 10개", State = "따름", Source = source }, null);
+            AIPlanner.Orders.Add(new HostOrder { Id = 2, Text = "나무도 모아줘", State = "따름", Source = source }, null);
+            AIPlanner.Cur.Plan.Set(source, new List<PlanStep> { new PlanStep("explore", null, 1) });
+            AIGoals.SetGoal(w, p, GoalKind.Explore, ObjectID.None, "", 1, source);
+            QueueJson(AnswerJson("set", 1, AIBrain.GoalRevision, extraFields: "\"plan\":[{\"do\":\"gather\",\"item\":\"CopperOre\",\"count\":10,\"max_count\":10}]"));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIPlanner.SetPendingTriggerForTest("host_said");
+            AIPlanner.RetryAtForTest = 20f;
+            AIPlanner.FinishAnswerForTest(w, p, 11f);
+            bool beforeHostSend = AIPlanner.AskedAgainForTest && AIPlanner.PendingTriggerForTest == "host_said" && !AIPlanner.PendingIsReaskForTest;
+            QueueJson(AnswerJson("keep", 2, AIBrain.GoalRevision));
+            AIPlanner.TickPending(w, p, 20f);
+            bool clearedOnHostSend = !AIPlanner.AskedAgainForTest && AIPlanner.HasInFlightForTest;
+            check(beforeHostSend && clearedOnHostSend,
+                $"F4 host-pending unpolluted: before={beforeHostSend}, clearedOnHostSend={clearedOnHostSend}");
+        }
+
+        // (3) parse 1st -> retry parse 2nd (_tries=1, 30s backoff) -> not sent before expiry, actually sent at expiry, keeps _askedAgain latched (NU-C7)
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            Time.realtimeSinceStartup = 10f;
+            QueueJson("{\"error\":\"parse\",\"detail\":\"bad1\"}");
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIPlanner.FinishAnswerForTest(w, p, 11f);
+            QueueJson("{\"error\":\"parse\",\"detail\":\"bad2\"}");
+            AIPlanner.TickPending(w, p, 11f);
+            AIPlanner.FinishAnswerForTest(w, p, 12f);
+            bool backoffQueued = AIPlanner.AskedAgainForTest && AIPlanner.TriesForTest == 1
+                && AIPlanner.PendingIsBackoffForTest && AIPlanner.RetryAtForTest >= 41.9f;
+            int callsBefore = AIPlanner.Calls;
+            AIPlanner.TickPending(w, p, 41.9f);
+            bool notSentEarly = !AIPlanner.HasInFlightForTest && AIPlanner.Calls == callsBefore && AIPlanner.Pending;
+            QueueJson(AnswerJson("keep", 3, AIBrain.GoalRevision));
+            AIPlanner.TickPending(w, p, 42f);
+            bool sentAtExpiryAndLatched = AIPlanner.HasInFlightForTest && AIPlanner.Calls == callsBefore + 1
+                && RequestReportId(AIPlanner.LastRequestBody) == 3
+                && AIPlanner.AskedAgainForTest && AIPlanner.TriesForTest == 1;
+            check(backoffQueued && notSentEarly && sentAtExpiryAndLatched,
+                $"F4 parse backoff preserves askedAgain: queued={backoffQueued}, notEarly={notSentEarly}, sentLatched={sentAtExpiryAndLatched}");
+        }
+
+        // (4) Disable clears _askedAgain, _pendingIsReask, and _pendingIsBackoff even when !Auto && Delivery == null (R-3)
+        {
+            Harness.Reset();
+            AIPlanner.Auto = false;
+            AIPlanner.AskedAgainForTest = true;
+            AIPlanner.PendingIsReaskForTest = true;
+            AIPlanner.PendingIsBackoffForTest = true;
+            AIPlanner.Disable("test-stop", w, p);
+            check(!AIPlanner.AskedAgainForTest && !AIPlanner.PendingIsReaskForTest && !AIPlanner.PendingIsBackoffForTest,
+                $"F4 Disable clears askedAgain/reask/backoff on early return: askedAgain={AIPlanner.AskedAgainForTest}, reask={AIPlanner.PendingIsReaskForTest}, backoff={AIPlanner.PendingIsBackoffForTest}");
+        }
+
+        // (5) NU-C4: HTTP 409 busy on immediate re-ask preserves IsReask across 5s retry so no extra immediate re-ask opens
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            Time.realtimeSinceStartup = 10f;
+            QueueJson("{\"error\":\"parse\",\"detail\":\"bad syntax\"}");
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIPlanner.FinishAnswerForTest(w, p, 11f);
+            UnityWebRequest.ScriptedResponses.Enqueue(req =>
+            {
+                req.result = UnityWebRequest.Result.ProtocolError;
+                req.responseCode = 409;
+                req.downloadHandler.text = "{\"error\":\"busy\"}";
+                req.isDone = true;
+            });
+            AIPlanner.TickPending(w, p, 11f);
+            AIPlanner.FinishAnswerForTest(w, p, 12f);
+            bool after409 = AIPlanner.AskedAgainForTest && AIPlanner.PendingTriggerForTest == "retry"
+                && AIPlanner.PendingIsReaskForTest && Math.Abs(AIPlanner.RetryAtForTest - 17f) < 0.01f;
+            QueueJson(RefusedSet(3));
+            int callsBefore = AIPlanner.Calls;
+            AIPlanner.TickPending(w, p, 17f);
+            bool resentKeptLatch = AIPlanner.HasInFlightForTest && AIPlanner.Calls == callsBefore + 1
+                && AIPlanner.AskedAgainForTest;
+            AIPlanner.FinishAnswerForTest(w, p, 18f);
+            bool noExtraRetryAfter409 = AIPlanner.AskedAgainForTest && !AIPlanner.Pending;
+            check(after409 && resentKeptLatch && noExtraRetryAfter409,
+                $"F4 NU-C4 409 preserves IsReask: after409={after409}, resentKeptLatch={resentKeptLatch}, noExtra={noExtraRetryAfter409}");
+        }
+
+        // (6) NU-C5: New host_said arriving during _tries>=1 error backoff clears previous _askedAgain so host turn gets its 1x immediate re-ask
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            Time.realtimeSinceStartup = 10f;
+            QueueJson("{\"error\":\"parse\",\"detail\":\"bad1\"}");
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIPlanner.FinishAnswerForTest(w, p, 11f);
+            QueueJson("{\"error\":\"parse\",\"detail\":\"bad2\"}");
+            AIPlanner.TickPending(w, p, 11f);
+            AIPlanner.FinishAnswerForTest(w, p, 12f);
+            bool inBackoff = AIPlanner.AskedAgainForTest && AIPlanner.TriesForTest == 1 && AIPlanner.PendingIsBackoffForTest;
+            QueueJson(RefusedSet(3));
+            HostSpeaks("@Gemini 나무 모아줘", 20f);
+            bool hostClearedLatch = AIPlanner.HasInFlightForTest && !AIPlanner.AskedAgainForTest;
+            AIPlanner.FinishAnswerForTest(w, p, 21f);
+            bool hostGotReask = AIPlanner.AskedAgainForTest && AIPlanner.PendingTriggerForTest == "host_said" && AIPlanner.PendingIsReaskForTest;
+            check(inBackoff && hostClearedLatch && hostGotReask,
+                $"F4 NU-C5 host_said during backoff clears askedAgain: inBackoff={inBackoff}, cleared={hostClearedLatch}, hostReask={hostGotReask}");
         }
     }
 
@@ -406,6 +554,225 @@ public static class ReportSendGuardTests
                 && HasPrefEvent()
                 && string.IsNullOrEmpty(AIPlanner.RejectedForTest),
                 "plan_pref move guard (5): non-move SetMain(0,0) keeps same effective coordinate and allows plan_pref");
+        }
+    }
+
+    // End-to-end AIPlanner.Apply execution tests for 1-time root-spreading seed planting confirmation
+    private static void RunFarmRootConfirm(Action<bool, string> check)
+    {
+        var w = Harness.World;
+        var p = Harness.Player;
+        BasePlanFarm MakePlan(bool includeRootInCrops = false)
+        {
+            var f = new BasePlanFarm { Total = 16 };
+            f.Crops.Add(new BasePlanCrop { Seed = "HeartBerrySeed", Tiles = 8 });
+            if (includeRootInCrops) f.Crops.Add(new BasePlanCrop { Seed = "RootSeed", Tiles = 4 });
+            else f.KeepSeeds.Add("RootSeed");
+            return f;
+        }
+
+        // (1) First autonomous RootSeed plant holds before Say/SetGoal even when _askedAgain is true; reaffirming with adjusted where/count executes
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            AIBasePlan.MainFarmPlanResult = MakePlan();
+            Time.realtimeSinceStartup = 50f;
+            QueueJson(AnswerJson("set", 1, AIBrain.GoalRevision, say: "뿌리 심을게!",
+                extraFields: "\"goal\":{\"do\":\"farm\",\"mode\":\"plant\",\"item\":\"RootSeed\",\"count\":4,\"where\":\"farm\"}"));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIPlanner.AskedAgainForTest = true;
+            int chatBefore = AIPlanner.Chat.LastSeq;
+            AIPlanner.FinishAnswerForTest(w, p, 51f);
+            bool heldCleanly = !AIGoals.Goal.IsReal
+                && AIPlanner.Dropped == 1
+                && AIPlanner.PendingTriggerForTest == "retry"
+                && Math.Abs(AIPlanner.RetryAtForTest - 51f) < 0.01f
+                && AIPlanner.Cur.RootPlantConfirm.HasWarned
+                && AIPlanner.RejectedForTest?.Contains("큰 뿌리가 번식") == true
+                && AIPlanner.RejectedForTest?.Contains("상자에 남길 씨앗") == true
+                && AIPlanner.Chat.LastSeq == chatBefore;
+            check(heldCleanly,
+                "farm root confirm (1a): first autonomous RootSeed plant holds before Say/SetGoal with detailed reason and immediate retry regardless of _askedAgain");
+
+            QueueJson(AnswerJson("set", 2, AIBrain.GoalRevision, say: "바깥 격리 구역에 심을게!",
+                extraFields: "\"goal\":{\"do\":\"farm\",\"mode\":\"plant\",\"item\":\"RootSeed\",\"count\":2,\"where\":\"rect:-14,-14,-12,-12\"}"));
+            Time.realtimeSinceStartup = 52f;
+            AIPlanner.TickPending(w, p, 52f);
+            AIPlanner.FinishAnswerForTest(w, p, 53f);
+            check(AIGoals.Goal.IsReal
+                && AIGoals.Goal.kind == GoalKind.Farm
+                && AIGoals.Goal.item == ObjectID.RootSeed
+                && AIGoals.Goal.where == "rect:-14,-14,-12,-12"
+                && AIGoals.Goal.count == 2
+                && AIPlanner.Chat.LastSeq > chatBefore
+                && !AIPlanner.Cur.RootPlantConfirm.HasWarned
+                && string.IsNullOrEmpty(AIPlanner.RejectedForTest),
+                "farm root confirm (1b): reaffirming RootSeed plant with adjusted where/count executes immediately and clears warning");
+        }
+
+        // (2) Mind-change (keep) after first hold clears gate so a later RootSeed plant holds again
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            AIBasePlan.MainFarmPlanResult = MakePlan();
+            Time.realtimeSinceStartup = 100f;
+            QueueJson(AnswerJson("set", 1, AIBrain.GoalRevision,
+                extraFields: "\"goal\":{\"do\":\"farm\",\"mode\":\"plant\",\"item\":\"RootSeed\",\"count\":3,\"where\":\"farm\"}"));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIPlanner.FinishAnswerForTest(w, p, 101f);
+            bool held1 = AIPlanner.Cur.RootPlantConfirm.HasWarned && !AIGoals.Goal.IsReal;
+
+            QueueJson(AnswerJson("keep", 2, AIBrain.GoalRevision, why: "상자에 남겨 둘게"));
+            AIPlanner.TickPending(w, p, 102f);
+            AIPlanner.FinishAnswerForTest(w, p, 103f);
+            bool clearedAfterKeep = !AIPlanner.Cur.RootPlantConfirm.HasWarned;
+
+            QueueJson(AnswerJson("set", 3, AIBrain.GoalRevision,
+                extraFields: "\"goal\":{\"do\":\"farm\",\"mode\":\"plant\",\"item\":\"RootSeed\",\"count\":3,\"where\":\"farm\"}"));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIPlanner.FinishAnswerForTest(w, p, 105f);
+            check(held1 && clearedAfterKeep && AIPlanner.Cur.RootPlantConfirm.HasWarned && !AIGoals.Goal.IsReal,
+                "farm root confirm (2): switching to keep clears gate and re-arms 1-time hold for later RootSeed attempt");
+        }
+
+        // (3) Explicit host request bypasses hold on turn 1
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            AIBasePlan.MainFarmPlanResult = MakePlan();
+            QueueJson(AnswerJson("set", 1, AIBrain.GoalRevision, order: "follow",
+                extraFields: "\"goal\":{\"do\":\"farm\",\"mode\":\"plant\",\"item\":\"RootSeed\",\"count\":2,\"where\":\"rect:-14,-14,-12,-12\"}"));
+            HostSpeaks("@Gemini 저쪽 구역에 뿌리 씨앗 심어줘", 10f);
+            AIPlanner.FinishAnswerForTest(w, p, 11f);
+            check(AIGoals.Goal.IsReal && AIGoals.Goal.kind == GoalKind.Farm && AIGoals.Goal.item == ObjectID.RootSeed
+                && !AIPlanner.Cur.RootPlantConfirm.HasWarned,
+                "farm root confirm (3): explicit host request for RootSeed passes immediately without hold");
+        }
+
+        // (4) RootSeed already included in farm_plan.Crops bypasses hold on turn 1
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            AIBasePlan.MainFarmPlanResult = MakePlan(includeRootInCrops: true);
+            QueueJson(AnswerJson("set", 1, AIBrain.GoalRevision,
+                extraFields: "\"goal\":{\"do\":\"farm\",\"mode\":\"plant\",\"item\":\"RootSeed\",\"count\":2,\"where\":\"farm\"}"));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIPlanner.FinishAnswerForTest(w, p, 11f);
+            check(AIGoals.Goal.IsReal && AIGoals.Goal.kind == GoalKind.Farm && AIGoals.Goal.item == ObjectID.RootSeed
+                && !AIPlanner.Cur.RootPlantConfirm.HasWarned,
+                "farm root confirm (4): RootSeed listed in farm_plan.Crops passes immediately without hold");
+        }
+
+        // (5) Disable (including early-return path when Auto == false && Delivery == null) clears confirmation state
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            AIBasePlan.MainFarmPlanResult = MakePlan();
+            QueueJson(AnswerJson("set", 1, AIBrain.GoalRevision,
+                extraFields: "\"goal\":{\"do\":\"farm\",\"mode\":\"plant\",\"item\":\"RootSeed\",\"count\":2,\"where\":\"farm\"}"));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIPlanner.FinishAnswerForTest(w, p, 11f);
+            bool warnedBeforeStop = AIPlanner.Cur.RootPlantConfirm.HasWarned;
+            AIPlanner.Auto = false;
+            AIPlanner.Disable("host_stop");
+            bool clearedAfterEarlyDisable = !AIPlanner.Cur.RootPlantConfirm.HasWarned;
+
+            AIPlanner.Auto = true;
+            QueueJson(AnswerJson("set", 2, AIBrain.GoalRevision,
+                extraFields: "\"goal\":{\"do\":\"farm\",\"mode\":\"plant\",\"item\":\"RootSeed\",\"count\":2,\"where\":\"farm\"}"));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIPlanner.FinishAnswerForTest(w, p, 15f);
+            check(warnedBeforeStop && clearedAfterEarlyDisable && !AIGoals.Goal.IsReal && AIPlanner.Cur.RootPlantConfirm.HasWarned,
+                "farm root confirm (5): Disable clears confirmation even on early-return path so re-enabled RootSeed plant holds again");
+        }
+
+        // (6) refusedAll (cut == 0) consumes prior confirmation so a later RootSeed plant holds again
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            AIBasePlan.MainFarmPlanResult = MakePlan();
+            QueueJson(AnswerJson("set", 1, AIBrain.GoalRevision,
+                extraFields: "\"goal\":{\"do\":\"farm\",\"mode\":\"plant\",\"item\":\"RootSeed\",\"count\":2,\"where\":\"farm\"}"));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIPlanner.FinishAnswerForTest(w, p, 11f);
+            bool warned1 = AIPlanner.Cur.RootPlantConfirm.HasWarned;
+
+            AIPlanner.TestCheckGoalHook = (d, item, count) => "실행 불가";
+            QueueJson(AnswerJson("set", 2, AIBrain.GoalRevision,
+                extraFields: "\"goal\":{\"do\":\"gather\",\"item\":\"CopperOre\",\"count\":2}"));
+            AIPlanner.TickPending(w, p, 12f);
+            AIPlanner.FinishAnswerForTest(w, p, 13f);
+            AIPlanner.TestCheckGoalHook = null;
+            bool clearedAfterRefusedAll = !AIPlanner.Cur.RootPlantConfirm.HasWarned;
+
+            QueueJson(AnswerJson("set", 3, AIBrain.GoalRevision,
+                extraFields: "\"goal\":{\"do\":\"farm\",\"mode\":\"plant\",\"item\":\"RootSeed\",\"count\":2,\"where\":\"farm\"}"));
+            AIPlanner.TickPending(w, p, 14f);
+            AIPlanner.FinishAnswerForTest(w, p, 15f);
+            check(warned1 && clearedAfterRefusedAll && !AIGoals.Goal.IsReal && AIPlanner.Cur.RootPlantConfirm.HasWarned,
+                "farm root confirm (6): refusedAll settles and clears pending root confirmation so next RootSeed plant holds again");
+        }
+
+        // (7) host_said with omitted order (받음) does NOT exempt autonomous RootSeed planting
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            AIBasePlan.MainFarmPlanResult = MakePlan();
+            QueueJson(AnswerJson("set", 1, AIBrain.GoalRevision,
+                extraFields: "\"goal\":{\"do\":\"farm\",\"mode\":\"plant\",\"item\":\"RootSeed\",\"count\":2,\"where\":\"farm\"}"));
+            HostSpeaks("@Gemini 뿌리 씨앗 상자에 몇 개 있어?", 10f);
+            AIPlanner.FinishAnswerForTest(w, p, 11f);
+            check(!AIGoals.Goal.IsReal && AIPlanner.Cur.RootPlantConfirm.HasWarned,
+                "farm root confirm (7): host question with omitted order (받음) does not bypass root confirmation");
+        }
+
+        // (8) Lowercase 'rootseed' normalizes & holds; non-seed 'RootPlant' is not held by root-seed confirmation
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            AIBasePlan.MainFarmPlanResult = MakePlan();
+            QueueJson(AnswerJson("set", 1, AIBrain.GoalRevision,
+                extraFields: "\"goal\":{\"do\":\"farm\",\"mode\":\"plant\",\"item\":\"rootseed\",\"count\":2,\"where\":\"farm\"}"));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIPlanner.FinishAnswerForTest(w, p, 11f);
+            bool lowerHeld = !AIGoals.Goal.IsReal && AIPlanner.Cur.RootPlantConfirm.HasWarned
+                && AIPlanner.RejectedForTest?.Contains("RootSeed(위치 farm, 2칸)") == true;
+
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            AIBasePlan.MainFarmPlanResult = MakePlan();
+            QueueJson(AnswerJson("set", 1, AIBrain.GoalRevision,
+                extraFields: "\"goal\":{\"do\":\"farm\",\"mode\":\"plant\",\"item\":\"RootPlant\",\"count\":2,\"where\":\"farm\"}"));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIPlanner.FinishAnswerForTest(w, p, 11f);
+            bool nonSeedNotHeld = AIGoals.Goal.IsReal && AIGoals.Goal.kind == GoalKind.Farm && !AIPlanner.Cur.RootPlantConfirm.HasWarned;
+            check(lowerHeld && nonSeedNotHeld,
+                "farm root confirm (8): lowercase rootseed normalizes and holds, while non-seed RootPlant is not falsely held");
+        }
+
+        // (9) Alternating RootSeed -> CoralRootSeed -> RootSeed accumulates warned set and allows turn 3 without infinite loop
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            AIBasePlan.MainFarmPlanResult = MakePlan();
+            QueueJson(AnswerJson("set", 1, AIBrain.GoalRevision,
+                extraFields: "\"goal\":{\"do\":\"farm\",\"mode\":\"plant\",\"item\":\"RootSeed\",\"count\":2,\"where\":\"farm\"}"));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIPlanner.FinishAnswerForTest(w, p, 11f);
+            bool h1 = !AIGoals.Goal.IsReal && AIPlanner.Cur.RootPlantConfirm.RoundReasks == 1;
+
+            QueueJson(AnswerJson("set", 2, AIBrain.GoalRevision,
+                extraFields: "\"goal\":{\"do\":\"farm\",\"mode\":\"plant\",\"item\":\"CoralRootSeed\",\"count\":2,\"where\":\"farm\"}"));
+            AIPlanner.TickPending(w, p, 12f);
+            AIPlanner.FinishAnswerForTest(w, p, 13f);
+            bool h2 = !AIGoals.Goal.IsReal && AIPlanner.Cur.RootPlantConfirm.RoundReasks == 2;
+
+            QueueJson(AnswerJson("set", 3, AIBrain.GoalRevision,
+                extraFields: "\"goal\":{\"do\":\"farm\",\"mode\":\"plant\",\"item\":\"RootSeed\",\"count\":2,\"where\":\"farm\"}"));
+            AIPlanner.TickPending(w, p, 14f);
+            AIPlanner.FinishAnswerForTest(w, p, 15f);
+            check(h1 && h2 && AIGoals.Goal.IsReal && AIGoals.Goal.item == ObjectID.RootSeed && !AIPlanner.Cur.RootPlantConfirm.HasWarned,
+                "farm root confirm (9): alternating RootSeed -> CoralRootSeed -> RootSeed executes on turn 3 without re-ask loop");
         }
     }
 
@@ -2005,48 +2372,6 @@ public static class ReportSendGuardTests
             AIExpedition.Compose(w, p, new AIObservation(), new List<AICandidate>(cuCand));
             check(unreviewedAfterFail && !HasPendingReport(ledger, ridN + 1) && ledger.Reviewed("CopperOre@5,5"),
                 "RSG-H6a: 409 discards the pending expedition copy and keeps the opportunity unreviewed until the next accepted report");
-        }
-
-        // RSG-P3 (T3): K3.Since & Puts[0].LastSent roll back to 0 when held delivery N is discarded via TickHeldRequest S1 (revStale), preventing double credit on M2
-        {
-            Harness.Reset();
-            AIRecordWriter writer = null; ManualResetEventSlim gate = null; string tmpDir = null;
-            try
-            {
-                writer = StartBlockedWriter(out gate, out tmpDir);
-                AIRecords.Writer = writer;
-                const string planSrc = "llm:gemini#k3p3";
-                AIPlanner.Cur.Plan.Set(planSrc, new List<PlanStep> { new PlanStep("craft", "CopperBar", 2) });
-                AIPlanner.ReportForTest(w, p, "goal_stalled");
-                int rid = AIPlanner.Cur.Delivery.ReportId;
-                bool heldUnsent = AIPlanner.Cur.Delivery.Held && !AIPlanner.Cur.Delivery.Dispatched;
-
-                AIPlanner.Cur.K3.Since = new K3Since { Source = planSrc, Key = "K3|p3", Raw = "CopperOre", Report = rid, BagAt = 0, Gathered = 5 };
-                AIPlanner.Cur.K3.Since.Put("station:Furnace@1,1", "CopperBar", 2, rid);
-
-                // Goal rev change outside the plan while N is held unsent -> TickHeldRequest S1 revStale discard
-                AIPlanner.Cur.Plan.Clear();
-                AIGoals.SetGoal(w, p, GoalKind.Explore, ObjectID.None, "", 1, "other");
-                AIPlanner.TickHeldBranchForTest(5f);
-                bool rolledBack = !AIPlanner.HasInFlightForTest
-                    && AIPlanner.Cur.K3.Since.Report == 0
-                    && AIPlanner.Cur.K3.Since.Puts.Count == 1 && AIPlanner.Cur.K3.Since.Puts[0].LastSent == 0;
-
-                // Rebuild & dispatch M2 (> rid) and verify K3SinceRule.Credit(..., report: M2) gives 0 double credit
-                gate.Set(); writer.Flush(2000); AIRecords.Writer = AIRecordWriter.Inline;
-                AIPlanner.TickPending(w, p, 5f);
-                int m2 = AIPlanner.Cur.Delivery != null ? AIPlanner.Cur.Delivery.ReportId : -1;
-                var steps = new List<PlanStep>
-                {
-                    new PlanStep("gather", "CopperOre", 5),
-                    new PlanStep("smelt", "CopperBar", 2, "station:Furnace@1,1", mode: "put"),
-                    new PlanStep("craft", "CopperPickaxe", 1),
-                };
-                var credit = K3SinceRule.Credit(AIPlanner.Cur.K3.Since, steps, m2, planSrc, bagNow: 5);
-                check(heldUnsent && rolledBack && m2 > rid && !credit.Any && credit.Skip == 0 && credit.Reduced == null,
-                    "RSG-P3: unsent held N discard via revStale resets K3.Since.Report and Puts[0].LastSent to 0 so K3SinceRule.Credit(M2) gives zero double credit");
-            }
-            finally { StopWriter(writer, gate, tmpDir); }
         }
 
         // RSG-P4 (T3): Plan P completes last step while N is held unsent -> TickHeldRequest revStale clears owed state & upgrades pending to plan_done ->

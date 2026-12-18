@@ -122,22 +122,21 @@ public static class StockCoverTests
                           && take.Covered == 6 && take.GoalCount == 0 && q5.Steps()[1] == put[0] && q5.Steps()[2] == take,
                 $"STK-cover C5 on a running take (4 of 6 moved, outpost {outpost}): its rest 2 is filled ({string.Join(" | ", put.ConvertAll(s => s.Text))}), the take restarts with nothing left (Covered {take.Covered})");
         }
-        string share = NoComments(Src("AIPlanner.Share.cs")), mat = NoComments(Src("AIPlanner.Materials.cs")), k3 = NoComments(Src("AIPlanner.CraftK3.cs"));
+        string share = NoComments(Src("AIPlanner.Share.cs")), mat = NoComments(Src("AIPlanner.Materials.cs"));
         bool Scoped(string body, string start, string calculation, bool publish = false)
         {
             string owner = publish ? "w == null ? new AITunnel.MaterialPlans() : null" : "new AITunnel.MaterialPlans()";
             return Regex.Replace(body, @"\s+", " ").Contains($"using (var materialPlans = {owner}) {{ {start}, ref w, materialPlans); {calculation}; }}");
         }
-        Program.Check(Count(share + mat + k3, "PlanFrom(server, player, ") == 5
+        Program.Check(Count(share + mat, "PlanFrom(server, player, ") == 4
                       && Scoped(Body(mat, "private static bool C5Fill("), "var rest = PlanFrom(server, player, i", "f = AIPlanMaterials.Fill(rest, w)")
                       && Scoped(Body(mat, "private static void ReceiveFill("), "var plan = PlanFrom(server, player, 0", "f = AIPlanMaterials.Fill(plan, w)")
                       && Scoped(Body(share, "private static void PublishShareWalk("), "var rest = PlanFrom(server, player, at", "r = AIPlanMaterials.Walk(rest, w, at)", publish: true)
                       && Body(share, "internal static bool EmptyTakeRecheck(").Contains("var rest = PlanFrom(server, player, i + 1, ref w);")
-                      && Scoped(Body(k3, "private static K3Facts K3Collect("), "var rest = PlanFrom(server, player, i", "fill = AIPlanMaterials.Fill(rest, w)")
-                      && Count(share + mat + k3, "WalkSteps(") == 2
+                      && Count(share + mat, "WalkSteps(") == 2
                       && Body(share, "private static List<PlanStep> PlanFrom(").Contains("if (w == null) w = PlanWorldNow(server, player, rest.FindAll(x => x != null), materialPlans);")
                       && Body(share, "private static List<PlanStep> PlanFrom(").Contains("rest[0] = AIPlanShare.Remaining(cur, done,"),
-            "STK-cover PlanFrom counts the running step's rest. Only receive, C5, K3 and a new share world own material plans through Fill/Walk. Empty take stays independent.");
+            "STK-cover PlanFrom counts the running step's rest. Only receive, C5 and a new share world own material plans through Fill/Walk. Empty take stays independent.");
 
         // ---- one place puts a Fill's steps in and marks the take (AIPlanQueue.InsertFill): a step not in the plan gets nothing
         steps = Plan(out take); f = AIPlanMaterials.Fill(steps, World(0, 10));

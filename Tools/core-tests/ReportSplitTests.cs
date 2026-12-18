@@ -96,7 +96,8 @@ public static class ReportSplitTests
         }
         bool hasRender = reachableNames.Contains("Render");
         bool hasHpNote = reachable.Any(m => RoslynRules.HasCall(m, "AIReportVitals.HpNote"));
-        Program.Check(hasRender && hasHpNote && reachableNames.Contains("Esc") && hits.Count == 0,
+        bool hasEsc = reachableNames.Contains("Esc") || reachable.Any(m => RoslynRules.HasMemberAccess(m, "AIReportStock.Esc"));
+        Program.Check(hasRender && hasHpNote && hasEsc && hits.Count == 0,
             $"RSPLIT-1 Render and the {reachableNames.Count - 1} AIPlanReport functions it calls ({string.Join(",", reachableNames.Where(n => n != "Render"))}) call no side-effect function of rereads.json{(hits.Count > 0 ? ": " + string.Join(" | ", hits) : "")}");
 
         // (나) Gather's order: every gather_order step once in AIReportGather.Run in AST SpanStart order; bunch steps adjacent in list;

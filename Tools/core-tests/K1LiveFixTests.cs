@@ -155,36 +155,189 @@ public static class K1LiveFixTests
         Program.Check(w2.Reading("CopperOre") && w2.Last("CopperOre", a, 25f)?.Cost == 11, "K1L G2: the same cell 23 s later — read again, the last result kept meanwhile (as before)");
     }
 
-    // 검수 review-k3 G3: the new hooks' wiring, read from the sources (moved or dropped, these fail)
+    // K1 later gather round trip from remembered way cost (GatherWayFact) and K1Ways tick progression.
+    public static void RunK1Way()
+    {
+        K1Way way = null;
+        var w = new K1LaterWorld
+        {
+            Bag = new Dictionary<string, int> { { "CopperMiningPick", 1 } }, Output = "CopperBar", Station = "station:Furnace@0,0", MeX = 0, MeY = 0,
+            Mines = id => id.EndsWith("MiningPick", StringComparison.Ordinal),
+            NearestSource = item => item == "CopperOre" ? ((double, string)?)(20.0, "기억한 CopperOre 광맥(보고 0초 전 기준)") : null,
+            Way = item => item == "CopperOre" ? way : null,
+        };
+        var later = new List<PlanStep> { new PlanStep("gather", "CopperOre", 5) };
+        way = new K1Way { State = K1Way.Found, Cost = 34, Label = "기억한 CopperOre 광맥 (-41,12) 길 30칸·벽 4" };
+        var r = K1Later.Rows(later, w)[0];
+        Program.Check(r.Dist == 20 && r.Way == K1Way.Found && r.WayCost == 34 && r.Guess == 18, $"K1 어림: the remembered way's cost 34 (walk + walls) → 2×34÷4+1 = 18 s, not the straight 20 tiles' 11 s (guess {r.Guess})");
+        var f = new K1Facts { Left = 40, Output = "CopperBar", Enemies = 0, Hp = 100, HpMax = 100, Later = new List<K1Row> { r } };
+        var sc = K1Rule.Screen(f, K1Rule.Pick(f));
+        Program.Check(sc.Verdict == K1Verdict.Do && sc.Why.Contains("왕복 어림 18초") && sc.Why.Contains("길 비용 34"), $"K1 어림: 40 s ≥ 2 × 18 → do it first ({sc.Why})");
+        var f30 = new K1Facts { Left = 35, Output = "CopperBar", Enemies = 0, Hp = 100, HpMax = 100, Later = new List<K1Row> { r } };
+        Program.Check(K1Rule.Screen(f30, K1Rule.Pick(f30)).Verdict == K1Verdict.Wait, "K1 어림: 35 s < 2 × 18 → wait (with the straight line it was 35 ≥ 22: do)");
+        way = new K1Way { State = K1Way.Reading };
+        var rr = K1Later.Rows(later, w)[0]; var fr = new K1Facts { Left = 60, Output = "CopperBar", Enemies = 0, Hp = 100, HpMax = 100, Later = new List<K1Row> { rr } };
+        var scr = K1Rule.Screen(fr, K1Rule.Pick(fr));
+        Program.Check(rr.Guess == null && scr.Verdict == K1Verdict.Wait && scr.Why.Contains("길 읽는 중"), $"K1 어림: the way still read → no guess, wait this tick ({scr.Why})");
+        way = new K1Way { State = K1Way.None, Label = "(-41,12) 길 없음" };
+        var rn = K1Later.Rows(later, w)[0]; var fn = new K1Facts { Left = 60, Output = "CopperBar", Enemies = 0, Hp = 100, HpMax = 100, Later = new List<K1Row> { rn } };
+        Program.Check(rn.Guess == null && K1Rule.Screen(fn, K1Rule.Pick(fn)).Why.Contains("가는 길 없음"), "K1 어림: no way to any remembered ore (none in view) → wait (the straight line would have guessed 11 s)");
+        way = new K1Way { State = K1Way.Seen, Cost = 6.5, Label = "보이는 CopperOre 광맥" };
+        Program.Check(K1Later.Rows(later, w)[0].Guess == 4.3, "K1 어림: an ore in view → its straight 6.5 tiles (2×6.5÷4+1 = 4.25 → 4.3)");
+        way = null;
+        Program.Check(K1Later.Rows(later, w)[0].Guess == 11, "K1 어림: not read (no reader) → the straight guess as before (11 s)");
+        Program.Check(K1Later.Rows(new List<PlanStep> { new PlanStep("gather", "Wood", 5) }, w)[0].Guess == null, "K1 어림: Wood (no way read, no source) → no guess as before");
+        way = new K1Way { State = K1Way.Found, Cost = 34 };
+        var sb = new System.Text.StringBuilder(); K1Json.Row(sb, K1Later.Rows(later, w)[0]);
+        Program.Check(sb.ToString().Contains("\"어림초\":18") && sb.ToString().Contains("\"길\":\"found\",\"길비용\":34"), "K1 어림: the record row says the way and its cost: " + sb);
+        Program.Check(K1Rule.IsOre("CopperOre") && !K1Rule.IsOre("CopperBar") && !K1Rule.IsOre(""), "K1 IsOre: matches *Ore names only");
+
+        var ways = new K1Ways(); int plans = 0, begins = 0;
+        RememberedWayJob Begin(string it)
+        {
+            begins++;
+            if (it == "TinOre") return new RememberedWayJob(new List<RememberedWayJob.Cand>(), 100);
+            var c = new List<RememberedWayJob.Cand>(); for (int i = 0; i < 2; i++) c.Add(new RememberedWayJob.Cand { X = i, Y = 9, Vein = i, Seen = "" });
+            return new RememberedWayJob(c, 100, 1f);
+        }
+        bool Step(RememberedWayJob j) { if (j.Next(out var c)) { plans++; j.Feed(c, c.X == 1, 10 + c.X, 1, 2, "길 없음"); } return j.Done; }
+        var items = new List<string> { "CopperOre", "TinOre" };
+        ways.Tick(items, 0f, Begin, Step);
+        Program.Check(plans == 1 && ways.Reading("CopperOre") && ways.Last("CopperOre") == null && ways.Version == 0, "K1 ways: tick 1 — CopperOre begun, one plan, still reading");
+        ways.Tick(items, 2f, Begin, Step); ways.Tick(items, 4f, Begin, Step);
+        var cu = ways.Last("CopperOre");
+        Program.Check(plans == 2 && cu != null && cu.Found && cu.TileX == 1 && cu.Cost == 12 && ways.Version == 1 && !ways.Reading("CopperOre"), $"K1 ways: one plan a tick — the 2nd ore found (cost 12), the read ends on the 3rd tick (plans {plans})");
+        Program.Check(ways.Last("TinOre") == null, "K1 ways: TinOre not begun while CopperOre was read");
+        ways.Tick(items, 6f, Begin, Step);
+        Program.Check(ways.Last("TinOre") != null && !ways.Last("TinOre").Found && ways.Version == 2 && plans == 2, "K1 ways: TinOre (nothing remembered) done at once, no plan");
+        int b0 = begins; ways.Tick(items, 8f, Begin, Step);
+        Program.Check(begins == b0 && plans == 2, "K1 ways: both fresh → nothing read");
+        ways.Tick(items, 4f + K1Params.WayFreshSeconds + 1f, Begin, Step);
+        Program.Check(begins == b0 + 1 && ways.Last("CopperOre") != null && ways.Reading("CopperOre"), "K1 ways: after WayFreshSeconds read again; the last result is kept meanwhile");
+        Program.Check(K1Cache.Signature("T", 0, later, 0, new Dictionary<string, int>(), 1, 2, "s", 1) != K1Cache.Signature("T", 0, later, 0, new Dictionary<string, int>(), 1, 2, "s", 2),
+            "K1 ways: a finished read changes the cache signature (the rows are counted again with it)");
+    }
+
+    // PlanRecipeSeen keeps real recipes read at named stations so C5 fills away from the station.
+    public static void RunRecipeSeen()
+    {
+        const string Anvil = "station:CopperAnvil@-75,36", Furnace = "station:Furnace@-83,29";
+        var craft = new PlanStep("craft", "CopperHelm", 1, Anvil) { CountIs = "more" }; var give = new PlanStep("give", "CopperHelm", 1, "Luminous");
+        var plan = new List<PlanStep> { craft, give };
+        var seen = new PlanRecipeSeen();
+        PlanWorld World(bool remember)
+        {
+            var w = new PlanWorld();
+            foreach (var kv in new Dictionary<string, int> { ["CopperBar"] = 3, ["CopperOre"] = 3 }) { w.BagMaterial[kv.Key] = kv.Value; w.BagTotal[kv.Key] = kv.Value; }
+            w.Craft = (item, where) => item != "CopperHelm" ? null : (remember ? seen.Recall(item, where) : null) ?? new PlanCraftCost { Costs = new List<(string, int)> { ("CopperBar", 6) }, Estimated = true };
+            w.Smelt = (output, where) => output == "CopperBar" ? new PlanSmeltCost { Station = Furnace, Input = "CopperOre", Per = 1, Seconds = 7f } : null;
+            return w;
+        }
+        seen.Note("CopperHelm", Anvil, new PlanCraftCost { Costs = new List<(string, int)> { ("CopperBar", 6) } });
+        seen.Note("CopperHelm", "station:CopperAnvil@0,0", new PlanCraftCost { Costs = new List<(string, int)> { ("CopperBar", 6) }, Estimated = true });
+        seen.Note("CopperHelm", null, new PlanCraftCost { Costs = new List<(string, int)> { ("CopperBar", 6) } });
+        Program.Check(seen.Count == 1 && seen.Recall("CopperHelm", Anvil) != null && !seen.Recall("CopperHelm", Anvil).Estimated && seen.Recall("CopperHelm", "station:CopperAnvil@0,0") == null && seen.Recall("CopperHelm", null) == null,
+            "RecipeSeen: real read at named station is kept; estimate or unnamed station is not");
+
+        var wb = World(false); var fb = AIPlanMaterials.Fill(plan, wb);
+        AIPlanReceive.C5Inserts(fb, craft, out bool filledB);
+        Program.Check(fb.Inserts.Count == 0 && !filledB && fb.After.Direct.Exists(d => d.Estimated),
+            "RecipeSeen: without remembered recipe, away-from-station estimate skips C5 fill");
+
+        var wa = World(true); var fa = AIPlanMaterials.Fill(plan, wa);
+        var ins = AIPlanReceive.C5Inserts(fa, craft, out bool filledA);
+        Program.Check(filledA && ins.Count == 2 && ins[0].Do == "smelt" && ins[0].Mode == "put" && ins[0].Count == 3 && ins[0].Where == Furnace && ins[1].Mode == "take" && ins[1].Count == 3,
+            "RecipeSeen: with remembered recipe at named station, C5 fills smelt put + take");
+    }
+
+    // A count-less smelt take is not ended early by a stale walk that counted 0 at the station.
+    public static void RunTakeNoCount()
+    {
+        const double Put = 2094.0, Piece = 7.0, Arrive = 2120.2; const int N = 12;
+        int OutAt(double t) => Math.Max(0, Math.Min(N, (int)Math.Floor((t - Put) / Piece + 1e-9)));
+        (int got, double t, TakeEnd end, string text) Take(bool staleWalk)
+        {
+            int got = 0;
+            for (double t = Arrive; t < Put + N * Piece + 30; t += 0.5)
+            {
+                int outNow = OutAt(t) - got; got += outNow;
+                int coming = N - OutAt(t);
+                int walkTake = staleWalk ? 0 : coming;
+                int stepLeft = 0;
+                int need = AISmeltRules.WalkTakeNeed(false, true, true, walkTake, 0, ref stepLeft);
+                var end = AISmeltRules.TakeOutcome(got, 0, need, true, 0, coming, "", out string text, "station:Furnace@-78,37", "CopperBar");
+                if (end != TakeEnd.NotYet) return (got, t, end, text);
+            }
+            return (got, -1, TakeEnd.NotYet, "");
+        }
+        var after = Take(true);
+        Program.Check(after.end == TakeEnd.Done && after.got == 12 && after.t >= Put + N * Piece - 0.01 && after.text.Contains("나올 것이 더 없음") && after.text.Contains("12개"),
+            $"WalkTakeNeed: stale 0 walk does not end count-less take early — all 12 taken at t={after.t:F1}");
+        var fresh = Take(false);
+        Program.Check(fresh.end == TakeEnd.Done && fresh.got == 12, $"WalkTakeNeed: fresh walk ends at 12 too ({fresh.got})");
+        int sl = 5; int n1 = AISmeltRules.WalkTakeNeed(false, true, true, 0, 0, ref sl);
+        int sl2 = 5; int n2 = AISmeltRules.WalkTakeNeed(false, true, true, 9, 2, ref sl2);
+        int sl3 = 5; int n3 = AISmeltRules.WalkTakeNeed(false, true, false, 9, 0, ref sl3);
+        int sl4 = 4; int n4 = AISmeltRules.WalkTakeNeed(true, true, true, 0, 2, ref sl4);
+        int sl5 = 4; int n5 = AISmeltRules.WalkTakeNeed(true, false, false, 0, 0, ref sl5);
+        int sl6 = 5; int n6 = AISmeltRules.WalkTakeNeed(false, false, false, 0, 0, ref sl6);
+        Program.Check(n1 == -1 && sl == 5 && n2 == 11 && sl2 == 9 && n3 == -1 && n4 == 6 && n5 == 4 && n6 == -1,
+            $"WalkTakeNeed rules ({n1},{n2},{n3},{n4},{n5},{n6})");
+    }
+
+    public static void RunRememberedWays()
+    {
+        var me = new GatherWayTests.Here(); me.M.B = (0, 0); var mem = new AIWayMemory();
+        mem.NotePlanNone(me, 10, 0, "도구 부족 벽 43개(감소 54)", "dig:10,0", null, true, 1);
+        mem.NotePlanNone(me, 12, 0, "가는 길 없음", "dig:12,0", null, true, 1);
+        WayFail Rec(int x, int y) => mem.PlanNoneOut(me, x, y, true, out var r) ? r : null;
+        var all = new List<RememberedWayJob.Cand>();
+        foreach (var x in new[] { 10, 11, 12, 13 }) all.Add(new RememberedWayJob.Cand { X = x, Y = 0, Vein = x, Seen = "1분 전" });
+        var cands = RememberedWayJob.Begin(all, (x, y) => x == 11, Rec, me.Unix + 90, out var skipped);
+        bool one = cands.Count == 1 && cands[0].X == 13 && skipped.Count == 2 && skipped[0].X == 10;
+        var none = RememberedWayJob.Begin(all.GetRange(0, 3), (x, y) => x == 11, Rec, me.Unix + 90, out var sk2);
+        var job = new RememberedWayJob(none, 200, 1f, sk2);
+        Program.Check(one && none.Count == 0 && job.Done && !job.Result.Found && job.Result.Why == "기억한 광석 2곳 모두 길 없음(가장 가까운 (10,0): 도구 부족 벽 43개(감소 54), 1분 전)",
+            $"K1L remembered-ways skip: two ores with a way not found and one in the explosive table — one candidate, two passed over; none left — the words say them: {job.Result.Why}");
+        mem.NoteTripStop(me, (13, 0), (5, 0), (8, 0), 5, "구간 4개를 갔으나 가까워지지 않음", "k");
+        var none2 = RememberedWayJob.Begin(all, (x, y) => x == 11, Rec, me.Unix + 90, out var sk3);
+        string w2 = new RememberedWayJob(none2, 200, 1f, sk3).Result.Why;
+        Program.Check(none2.Count == 0 && sk3.Count == 3 && w2 == "기억한 광석 3곳 모두 갈 수 없음(길 못 찾음 2곳, 먼 길 구간 이동 멈춤 1곳; 가장 가까운 (10,0): 도구 부족 벽 43개(감소 54), 1분 전)",
+            "K1L remembered-ways skip: a far walk's stop among the ores passed over is no '길 없음' — '갈 수 없음' with the counts: " + w2);
+        Program.Check(RememberedWayJob.EndOf(WayPlanSays.None, false) == CraftWayEnd.NotePlanNone && RememberedWayJob.EndOf(WayPlanSays.None, true) == CraftWayEnd.NotePlanNone
+            && RememberedWayJob.EndOf(WayPlanSays.Found, true) == CraftWayEnd.Explosive && RememberedWayJob.EndOf(WayPlanSays.Leg, true) == CraftWayEnd.Explosive
+            && RememberedWayJob.EndOf(WayPlanSays.Found, false) == CraftWayEnd.Found && RememberedWayJob.EndOf(WayPlanSays.Leg, false) == CraftWayEnd.Leg,
+            "K1L remembered-ways explosive: EndOf classifies None/Explosive/Found/Leg across all 6 branches");
+        string gw = Src("AIBrain.GatherWays.cs");
+        int saysAt = gw.IndexOf("var says = AIWayLayer.Memory.PlanResult(tile, plan, key, ref why);", StringComparison.Ordinal), riskAt = gw.IndexOf("string risk = AIWallRisk.RouteText(plan,", StringComparison.Ordinal);
+        Program.Check(saysAt >= 0 && riskAt > saysAt && gw.Contains("if (says == WayPlanSays.None) plan = null;") && gw.Contains("switch (RememberedWayJob.EndOf(says, explosiveNoRound))")
+            && gw.Contains("case CraftWayEnd.Explosive: mem.Explosive[key] = now + WayExplosiveSeconds; break;") && gw.Contains("default: AIWayLayer.Memory.Planned(tile, says, why, key); break;")
+            && gw.Contains("job.Feed(c, plan != null,") && gw.Contains("var cands = RememberedWayJob.Begin(all,") && !gw.Contains("Dead") && !gw.Contains("planNull"),
+            "K1L remembered-ways wiring: GatherWays asks plan answer first, routes explosive walls via EndOf, and chooses candidates via Begin");
+    }
+
     static string Src(string f) => System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
     static string Between(string s, string a, string b) { int i = s.IndexOf(a, StringComparison.Ordinal); if (i < 0) return ""; int j = s.IndexOf(b, i + a.Length, StringComparison.Ordinal); return j < 0 ? s.Substring(i) : s.Substring(i, j - i); }
     public static void RunWiring()
     {
-        string pl = Src("AIPlanner.cs"), k3 = Src("AIPlanner.CraftK3.cs"), ask = Src("AIPlanner.CraftAsk.cs"), place = Src("AIPlace.cs");
+        string pl = Src("AIPlanner.cs"), ask = Src("AIPlanner.CraftAsk.cs"), place = Src("AIPlace.cs");
         string sr = Src("AIPlanner.StepResult.cs"), ended = Between(sr, "internal static void Settle(", "\n    }\n");
-        int side = ended.IndexOf("if (K3SideOwns(r.Source)) { K3SideEnded("), owed = ended.IndexOf("AIShare.OwedStoreEnded(S.Plan.Current, done);"), soft = ended.IndexOf("if (r.Path == StepPath.SoftFail) SoftSide(r);");
-        int takeDone = ended.IndexOf("DoneSide(server, player, r, now);"), blocked = sr.IndexOf("if (K3Blocked(server, player, r)) return;"), holdAt = sr.IndexOf("case SettleStep.Hold: HoldNow(server, player, r, now);");
-        Program.Check(side >= 0 && owed > side && soft > owed && takeDone > soft && blocked > 0 && holdAt > blocked && !sr.Contains("K3StepEnded(") && Between(sr, "private static void DoneSide(", "\n    }\n").Contains("K1TakeDone(now);") && Between(sr, "private static void DoneSide(", "\n    }\n").Contains("K3SinceStep();"),
-            "K3 wiring: Settle — the K3 side goal's end first, then the owed store's end, the soft side, the done side (the K1 take wait closed on a done end); K3Blocked before the hold");
-        string tick = Between(pl, "public static void Tick(World server, Entity player, float now)", "TickGear(server, player, now);");
-        int kt = tick.IndexOf("K3Tick(server, player, now);"), orphan = tick.IndexOf("AIPlanRules.PlanOrphaned(");
-        Program.Check(kt > 0 && orphan > kt && tick.Contains("S.Plan.Source) && !K3Waiting)") && tick.Contains("Path = StepPath.Orphaned")
-            && !sr.Contains("K3Orphaned(") && k3.Contains("K3SideEnded(server, player, false, \"goal_lost\","),
-            "K3 wiring: Tick — K3Tick before the orphan check, the plan not orphaned while the way is read (!K3Waiting), a K3 step that lost its goal passed over before the stop branch (G4)");
-        string apply = Between(k3, "private static void K3Finish(", "\n    }\n");
-        int put = apply.IndexOf("g = K3Flow.Put(S.K3, st, t, key, source, place, now,"), hold = apply.IndexOf("K3HoldThen(server, player, r, g);");
-        Program.Check(put > 0 && hold > put && !apply.Contains("ShareBeforeStep(") && !apply.Contains("StartCurrentStep(") && apply.Contains("S._c5Used.Remove(st);") && sr.Contains("if (c.Gather != null) K3SideStart(server, player, c.Gather);"),
-            "K3 wiring: K3Apply — the deposit only (done first, its own turn marked), then the start, then the goal_stalled report; C5 let run again for the blocked step");
-        string coll = Between(k3, "private static K3Facts K3Collect(", "\n    }\n");
-        Program.Check(coll.Contains("K3Share.Extra(w, t.Item, f.SharedItemAll)") && coll.Contains("K3Owed);") && Between(k3, "private static void K3Tick(", "\n    }\n").Contains("AIBrain.StepRememberedWay(server, player, j)"),
-            "K3 wiring: K3Collect counts only the shared stock the walk could not (S1) and leaves out what I owe (A2); K3Tick reads one plan a tick");
+        int owed = ended.IndexOf("AIShare.OwedStoreEnded(S.Plan.Current, done);"), soft = ended.IndexOf("if (r.Path == StepPath.SoftFail) SoftSide(r);");
+        int takeDone = ended.IndexOf("DoneSide(server, player, r, now);");
+        Program.Check(owed >= 0 && soft > owed && takeDone > soft && Between(sr, "private static void DoneSide(", "\n    }\n").Contains("K1TakeDone(now);"),
+            "K1L wiring: Settle runs OwedStoreEnded, SoftSide, DoneSide (closing K1 take wait)");
         string wait = Between(ask, "private static void TickSmeltWait(", "\n    }\n");
         int wt = wait.IndexOf("K1WayTick(server, player, now);"), col = wait.IndexOf("K1Collect(server, player, take,");
-        Program.Check(wt > 0 && col > wt && wait.IndexOf("if (AIBrain.InCombatNow || _req != null) return;") < wt && ask.Contains("K1Ways.CellOf(me.x, me.z), now)") && ask.Contains("K1Ways.CellOf(me.x, me.z));"),
-            "K3 wiring: K1 — the way read one step per 2 s tick before the facts (not in a fight or with a report on the way), its result used only at this cell and lately (G2)");
+        Program.Check(wt > 0 && col > wt && wait.IndexOf("if (AIBrain.InCombatNow || _req != null) return;") < wt
+            && ask.Contains("K1Ways.CellOf(me.x, me.z), now)") && ask.Contains("K1Ways.CellOf(me.x, me.z));") && ask.Contains("K1Rule.IsOre("),
+            "K1L wiring: K1 ticks remembered-way reads before collecting facts, uses cell-scoped results, and calls K1Rule.IsOre");
         string ov = Between(place, "public static bool OverlapAt(", "\n    }\n");
         Program.Check(ov.Contains("ComponentType.ReadOnly<PlayerGhost>()") && ov.Contains("if (e == player) continue;") && ov.Contains("_stillBodies.Still(") && ov.Contains("if (still < StillBodies.StillSeconds) continue;"),
-            "K3 wiring: B4 — OverlapAt counts another person standing still StillSeconds on the tile (not the member placing)");
+            "K1L wiring: B4 — OverlapAt counts another person standing still StillSeconds on the tile");
+        string craftOf = Between(Src("AIPlanner.Materials.cs"), "PlanCraftCost CraftOf(string item, string where)", "crafts[k] = c; return c;");
+        int note = craftOf.IndexOf("S._recipeSeen.Note(item, at, c);"), recall = craftOf.IndexOf("S._recipeSeen.Recall(item, at)"), est = craftOf.IndexOf("c.Estimated = true;");
+        Program.Check(note > 0 && recall > note && est > recall && pl.Contains("S._recipeSeen.Clear();"),
+            "K1L wiring: PlanWorldNow keeps real recipes at named stations and recalls before estimate; Reset clears them");
     }
 
     static void Check(bool ok, string what) => Program.Check(ok, what);

@@ -112,34 +112,6 @@ internal static class MemoryRecordingTests
             }
         }
 
-        foreach (var (path, why, outcome, cls) in new[]
-        {
-            (StepPath.ExecBlocked, StepWhy.ToolWeak, "blocked", "tool_weak"),
-            (StepPath.ExecBlocked, StepWhy.None, "blocked", ""),
-            (StepPath.Finished, StepWhy.ToolWeak, "completed", ""),
-            (StepPath.UpperStop, StepWhy.ToolWeak, "completed", "")
-        })
-        Scenario($"K3 {path} {why}", rec =>
-        {
-            var plan = AIPlanner.Cur.Plan;
-            var step = new PlanStep("craft", "Torch", 5);
-            plan.Set("llm:gemini#40", new List<PlanStep> { step });
-            var blocked = new StepResult { Path = StepPath.ExecBlocked, Done = 1 };
-            plan.Hold(blocked, 10f);
-            var held = plan.Held;
-            AIPlanner.Cur.HeldK3Source = "side:k3";
-            AIGoals.SetGoal(w, p, GoalKind.Gather, ObjectID.CopperOre, "CopperOre", 5, "side:k3");
-            var end = AIGoals.EndIn(path, "side gather", "side gather");
-            end.Why = why;
-            AIGoals.EndGoal(w, p, 11f, end, EndOrder.ClearStopReport, "side gather");
-            var row = Read(rec, "goal_end").Single();
-            check(row.GetProperty("key").GetString() == "gather:CopperOre" &&
-                row.GetProperty("outcome").GetString() == outcome && row.GetProperty("cls").GetString() == cls &&
-                AIPlanner.K3SideEndedCount == 1 && plan.Held == held && held.Result == blocked &&
-                held.Done == 1 && plan.HeldStep == step && !plan.Active,
-                $"K3 {path} {why} records {outcome}/{cls} and leaves the held step and progress intact");
-        });
-
         const string bench = "station:CopperWorkbench@25,-4";
         foreach (string gate in new[] { "done", "deposit", "empty", "insert", "other", "blocked" })
         Scenario("facility recheck " + gate, rec =>

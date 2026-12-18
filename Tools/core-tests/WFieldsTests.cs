@@ -152,7 +152,7 @@ public static class WFieldsTests
         string first = Lhs(parts[0]);
         string bare = first;
         for (string prev = null; prev != bare;) { prev = bare; bare = Regex.Replace(bare, @"<[^<>]*>", ""); }   // generic arguments (tuples inside) out
-        bare = Regex.Replace(bare, @"^((?:(?:public|private|internal|protected|readonly|volatile|new)\s+)*)\([^()]*\)", "$1T");   // a tuple field type
+        for (string prev = null; prev != bare;) { prev = bare; bare = Regex.Replace(bare, @"^((?:(?:public|private|internal|protected|readonly|volatile|new)\s+)*)\((?:[^()]|\([^()]*\))*\)", "$1T"); }   // a tuple field type (including nested tuples)
         if (bare.Contains("(")) yield break;   // a method
         if (statics)
         {
@@ -216,8 +216,42 @@ public static class WFieldsTests
         Program.Check(table.Values.Any(v => v.Kind == "S") && table.Values.Any(v => v.Kind == "M") && table.Values.Any(v => v.Kind == "C2"),
             "RULE G: the list has snapshot (S), journal (M) and calculation-record (C2) fields: " + string.Join(" ", counts));
         // the parser sees what it should
-        var t = Parse("class A { private sealed class State { public int a, b = 2; public readonly List<(int x, int y)> l = new List<(int, int)>(); public string s = \"{\" ; int P => 1; public void M() { int z = 0; } public float q { get; set; } } static int n; static readonly int r = 1; const int c = 2; static int F => S.x; static int H { get => S.x; set => S.x = value; } static string L { get; private set; } static int G() { return 1; } }", "t.cs");
-        Program.Check(string.Join(",", t.Select(x => x.Key)) == "A.State.a,A.State.b,A.State.l,A.State.s,A.State.q,A.n,A.L",
-            "RULE G: the field parser finds fields (several names, tuple types, a brace in a string), state auto-properties and mutable statics, and leaves methods, forwarding properties, readonly and const: " + string.Join(",", t.Select(x => x.Key)));
+        var t = Parse("class A { private sealed class State { public int a, b = 2; public readonly List<(int x, int y)> l = new List<(int, int)>(); public (string s, (int x, int y) g) nested; public string s = \"{\" ; int P => 1; public void M() { int z = 0; } public float q { get; set; } } static int n; static readonly int r = 1; const int c = 2; static int F => S.x; static int H { get => S.x; set => S.x = value; } static string L { get; private set; } static int G() { return 1; } }", "t.cs");
+        Program.Check(string.Join(",", t.Select(x => x.Key)) == "A.State.a,A.State.b,A.State.l,A.State.nested,A.State.s,A.State.q,A.n,A.L",
+            "RULE G: the field parser finds fields (several names, tuple types, nested tuples, a brace in a string), state auto-properties and mutable statics, and leaves methods, forwarding properties, readonly and const: " + string.Join(",", t.Select(x => x.Key)));
+
+        // World-shared M fields: AIBase.WorldBaseCache and AIFarmPlotBook._book replace stale entries and unwrap cleanly
+        Program.Check(table.TryGetValue("AIBase.WorldBaseCache", out var baseRow) && baseRow.Kind == AIWFields.M
+            && table.TryGetValue("AIFarmPlotBook._book", out var plotRow) && plotRow.Kind == AIWFields.M
+            && !table.ContainsKey("AIBase._bases") && !table.ContainsKey("AIBase._basesWorld") && !table.ContainsKey("AIBase._basesRetryAt")
+            && !table.ContainsKey("AIFarm.State.plots")
+            && !table.ContainsKey("AIPlanner.State.K3") && !table.ContainsKey("AIPlanner.State.HeldK3Source"),
+            "SCENES W fields: AIBase.WorldBaseCache and AIFarmPlotBook._book are M fields and stale base/farm/K3 entries are removed");
+
+        var baseSet = new AIWorldBaseSet();
+        baseSet.SetMain(12, -4, 100L, "호스트");
+        var baseCache = new AIWorldBaseCache((w, s) => baseSet, (w, set) => true, () => 1f, _ => { });
+        bool beforeLoadNull = baseCache.LoadedSet == null;
+        baseCache.Ensure("w1");
+        bool afterLoadSame = ReferenceEquals(baseCache.LoadedSet, baseSet);
+        var plots = new AIFarmPlots();
+        plots.Note(new Unity.Mathematics.int2(3, 5), 200L);
+        Program.Check(beforeLoadNull && afterLoadSame
+            && plots.RawEntries != null && plots.RawEntries.Count == 1
+            && plots.RawEntries.TryGetValue(new Unity.Mathematics.int2(3, 5), out var plot) && plot.Since == 200L,
+            "SCENES unwrap data: AIWorldBaseCache.LoadedSet exposes only the loaded set and AIFarmPlots.RawEntries exposes plot entries");
+
+        string wstate = File.ReadAllText(Path.Combine(Scripts, "AIWState.cs")).Replace("\r\n", "\n");
+        int iFrozenUnwrap = wstate.IndexOf("if (UnwrapWorldField(d, out var unwrapped))", StringComparison.Ordinal);
+        int iFrozenDict = wstate.IndexOf("if (d is IDictionary dict)", StringComparison.Ordinal);
+        int iFresh = wstate.IndexOf("static object FreshStatic(Acc a, Entity player, object d)", StringComparison.Ordinal);
+        int iFreshUnwrap = iFresh >= 0 ? wstate.IndexOf("if (UnwrapWorldField(d, out var unwrapped)) return Fz(a, unwrapped);", iFresh, StringComparison.Ordinal) : -1;
+        int iFreshDict = iFresh >= 0 ? wstate.IndexOf("if (!(d is IDictionary dict)) return Fz(a, d);", iFresh, StringComparison.Ordinal) : -1;
+        Program.Check(iFrozenUnwrap > 0 && iFrozenDict > iFrozenUnwrap
+            && iFreshUnwrap > iFresh && iFreshDict > iFreshUnwrap
+            && wstate.Contains("if (v is AIWorldBaseCache bc) { unwrapped = bc.LoadedSet; return true; }")
+            && wstate.Contains("if (v is AIFarmPlots fp) { unwrapped = fp.RawEntries; return true; }")
+            && wstate.Contains("if (t == typeof(AIWorldBaseCache)) return typeof(AIWorldBaseSet);"),
+            "SCENES wiring: AIWState unwraps AIWorldBaseCache and AIFarmPlots before per-player IDictionary filtering in both Frozen and FreshStatic, and prewarms AIWorldBaseSet");
     }
 }

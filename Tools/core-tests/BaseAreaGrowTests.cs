@@ -228,13 +228,13 @@ public static class BaseAreaGrowTests
             Check(recBig.InsideTiles().Count == 1147 && !wPinned.Cases.Contains("d'") && !wPinned.Cases.Contains("d") && wPlain.Cases.Contains("d'"),
                 $"13c the core room grown by 279 dug tiles to 1147: no d′ while they are pinned (its own 868) [{string.Join(",", wPinned.Cases)}]; the same map with none pinned: d′ [{string.Join(",", wPlain.Cases)}]");
         }
-        // 14: the next judgement keeps them — the core room chosen, or no zone (the core room stands in), the grown tiles in
+        // 14: the next judgement keeps them — the core room explicitly chosen, or empty base [] (PutBase puts the core room in, not empty_core)
         var m2 = V3(pinnedNow);
         var v2 = AIBaseAreaRules.Check(m2, "{\"base\":[\"" + m2.Base.id + "\"]}"); var e2 = AIBaseAreaRules.Check(m2, "{\"base\":[],\"why\":\"x\"}");
         var acc = AIBaseAreaRules.Accepted(m2, v2, rec.Pins, new List<string>(), null, out _);
         var accE = AIBaseAreaRules.Accepted(m2, e2, rec.Pins, new List<string>(), null, out bool ec);
-        Check(m2.Base.pinned == 55 && grown.All(acc.Inside.Contains) && grown.All(accE.Inside.Contains) && ec,
-            $"14 the next judgement's range keeps the grown tiles (the core room {m2.Base.Area} tiles, {m2.Base.pinned} dug) — chosen or the core room standing in");
+        Check(m2.Base.pinned == 55 && grown.All(acc.Inside.Contains) && grown.All(accE.Inside.Contains) && !ec && !e2.Empty && e2.AddedBase,
+            $"14 the next judgement's range keeps the grown tiles (the core room {m2.Base.Area} tiles, {m2.Base.pinned} dug) — chosen or omitted (core room put in)");
     }
 
     // a room 37×31 (1147 tiles) round the base point, its enclosure widened by laid floor (a trace, no strong one)

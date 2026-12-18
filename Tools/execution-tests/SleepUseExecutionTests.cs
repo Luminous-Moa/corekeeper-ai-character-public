@@ -841,7 +841,7 @@ public static class SleepUseExecutionTests
                 && RejectOf("{\"decision\":\"set\",\"goal\":{\"do\":\"use\",\"item\":\"HealingPotion\",\"where\":null}}") == null;
             check(badItems && badRejected, $"JD6-4: use strict ObjectID + sleep/use empty/\"null\" rejection (items={badItems} rej={badRejected})");
 
-            // 9b) D4 UseRefused + PullBackCutForInvalidUse with populated PugDatabase.InfoMap
+            // 9b) F1/F2 pol.upper-ask-no-refuse + pol.llm-notice-clear: real ReportForTest -> FinishAnswerForTest paths
             try
             {
                 void SeedUseInfo()
@@ -852,45 +852,163 @@ public static class SleepUseExecutionTests
                     PugDatabase.InfoMap[ObjectID.HeartBerry] = new ObjectInfo { objectType = ObjectType.Eatable };
                     PugDatabase.InfoMap[ObjectID.Torch] = new ObjectInfo { objectType = ObjectType.CastingItem };
                     PugDatabase.InfoMap[ObjectID.YellowFirefly] = new ObjectInfo { objectType = ObjectType.Instrument };
-                    // ObjectID.HealingPotion intentionally absent -> null ObjectInfo allowed through
                 }
-                string RejectSeeded(string answerJson)
+                void QueueAnswer(string json)
                 {
-                    Harness.Reset();
-                    SeedUseInfo();
-                    AIPlanner.Auto = true;
-                    var reply = AIPlanProtocol.Read("{\"ok\":true,\"answer\":" + answerJson + "}");
-                    var a = reply.Answer;
-                    var goal = new PlanStep(a.GoalDo, a.GoalItem, a.GoalCount, a.GoalWhere, a.GoalKeep, a.GoalSlot, a.GoalMode, a.GoalSecond, a.GoalMaxCount, a.GoalMaxOrder)
-                    { Slots = a.GoalSlots, All = a.GoalAll, SlotsInvalid = a.GoalSlotsInvalid, AllInvalid = a.GoalAllInvalid, AllGiven = a.GoalAllGiven, CountGiven = a.GoalCountGiven };
-                    return AIPlanner.CheckGoalForTest(Harness.World, Harness.Player, goal, goal.Count);
+                    UnityEngine.Networking.UnityWebRequest.ScriptedResponses.Enqueue(req =>
+                    {
+                        req.result = UnityEngine.Networking.UnityWebRequest.Result.Success;
+                        req.responseCode = 200;
+                        req.downloadHandler.text = json;
+                        req.isDone = true;
+                    });
                 }
+                string SetGoalJson(int report, int rev, string goalOrPlan)
+                    => $"{{\"ok\":true,\"answer\":{{\"decision\":\"set\",\"for\":{{\"report\":{report},\"goal_rev\":{rev}}},\"why\":\"test\",{goalOrPlan}}}}}";
 
-                string rejNonUsable = RejectSeeded("{\"decision\":\"set\",\"goal\":{\"do\":\"use\",\"item\":\"Wood\"}}");
-                string accEatable = RejectSeeded("{\"decision\":\"set\",\"goal\":{\"do\":\"use\",\"item\":\"HeartBerry\"}}");
-                string accCasting = RejectSeeded("{\"decision\":\"set\",\"goal\":{\"do\":\"use\",\"item\":\"Torch\"}}");
-                string accInstrument = RejectSeeded("{\"decision\":\"set\",\"goal\":{\"do\":\"use\",\"item\":\"YellowFirefly\"}}");
-                string accMissing = RejectSeeded("{\"decision\":\"set\",\"goal\":{\"do\":\"use\",\"item\":\"HealingPotion\"}}");
+                // (i) Standalone non-usable `use Wood`: accepted (cut=-1), blocks immediately on first direct tick (goal_stalled) with clear reason.
+                Harness.Reset(); SeedUseInfo(); AIPlanner.Auto = true; Time.realtimeSinceStartup = 10f;
+                QueueAnswer(SetGoalJson(1, AIBrain.GoalRevision, "\"goal\":{\"do\":\"use\",\"item\":\"Wood\"}"));
+                AIPlanner.ReportForTest(Harness.World, Harness.Player, "periodic");
+                AIPlanner.FinishAnswerForTest(Harness.World, Harness.Player, 11f);
+                bool standaloneAccepted = AIPlanner.Applied == 1 && string.IsNullOrEmpty(AIPlanner.RejectedForTest)
+                    && AIGoals.Goal.kind == GoalKind.Use && AIGoals.Goal.item == ObjectID.Wood;
+                LoadPickApplyDirect(11.1f);
+                bool standaloneBlocked = !AIGoals.Goal.IsReal
+                    && AIPlanner.LastEndForTest?.Outcome == "blocked"
+                    && AIPlanner.LastEndForTest?.Trigger == "goal_stalled"
+                    && AIInventoryRules.IsInvalidUseDetail(AIPlanner.LastEndForTest?.What)
+                    && AIPlanner.LastEndForTest.What.Contains("자동 식사로도 먹지 않음")
+                    && AIPlanner.LastEndForTest.What.Contains("배고픔 안내에서 확인");
 
-                Harness.Reset(); SeedUseInfo();
-                var pTakeUse = new List<PlanStep> { new PlanStep("take", "Wood", 1), new PlanStep("use", "Wood", 1) };
-                AIPlanner.CheckReasonForTest(Harness.World, Harness.Player, pTakeUse, out int cutTakeUse, out string whyTakeUse);
+                // (ii) Adjacent [take Wood, use Wood] at step 1: accepted, ReceiveFailed blocks before walking (plan_step_failed, immediate retryAt==now).
+                Harness.Reset(); SeedUseInfo(); AIPlanner.Auto = true; Time.realtimeSinceStartup = 20f;
+                QueueAnswer(SetGoalJson(1, AIBrain.GoalRevision, "\"plan\":[{\"do\":\"take\",\"item\":\"Wood\",\"count\":1},{\"do\":\"use\",\"item\":\"Wood\"}]"));
+                AIPlanner.ReportForTest(Harness.World, Harness.Player, "periodic");
+                Time.realtimeSinceStartup = 21f;
+                AIPlanner.FinishAnswerForTest(Harness.World, Harness.Player, 21f);
+                bool pairStep1Blocked = AIPlanner.Applied == 1 && string.IsNullOrEmpty(AIPlanner.RejectedForTest)
+                    && !AIGoals.Goal.IsReal && AIPlanner.Cur.Plan.IsHeld
+                    && AIPlanner.LastEndForTest?.Outcome == "blocked"
+                    && AIPlanner.LastEndForTest?.Trigger == "plan_step_failed"
+                    && AIInventoryRules.IsInvalidUseDetail(AIPlanner.LastEndForTest?.What)
+                    && AIPlanner.LastEndForTest.What.Contains("꺼내지 않고 막힘")
+                    && AIPlanner.PendingTriggerForTest == "plan_step_failed"
+                    && Math.Abs(AIPlanner.RetryAtForTest - 21f) < 0.01f;
 
-                Harness.Reset(); SeedUseInfo();
-                var pStoreTakeUse = new List<PlanStep> { new PlanStep("store", "CopperOre", 1), new PlanStep("take", "Wood", 1), new PlanStep("use", "Wood", 1) };
-                AIPlanner.CheckReasonForTest(Harness.World, Harness.Player, pStoreTakeUse, out int cutStoreTakeUse, out string whyStoreTakeUse);
+                // (iii) Repeat identical [take Wood, use Wood] within 30s -> accepted & held, report waits 30s (no plan-intake refusal); higher-priority host_said not overwritten.
+                Time.realtimeSinceStartup = 22f;
+                QueueAnswer(SetGoalJson(2, AIBrain.GoalRevision, "\"plan\":[{\"do\":\"take\",\"item\":\"Wood\",\"count\":1},{\"do\":\"use\",\"item\":\"Wood\"}]"));
+                AIPlanner.TickPending(Harness.World, Harness.Player, 22f);
+                Time.realtimeSinceStartup = 23f;
+                AIPlanner.FinishAnswerForTest(Harness.World, Harness.Player, 23f);
+                bool repeatWaited = AIPlanner.Applied == 2 && string.IsNullOrEmpty(AIPlanner.RejectedForTest)
+                    && AIPlanner.Cur.Plan.IsHeld
+                    && AIPlanner.PendingTriggerForTest == "plan_step_failed"
+                    && Math.Abs(AIPlanner.RetryAtForTest - (23f + AIPlanHoldRules.RepeatWaitSeconds)) < 0.01f;
 
-                Harness.Reset(); SeedUseInfo();
-                var pTakeStoreUse = new List<PlanStep> { new PlanStep("take", "Wood", 1), new PlanStep("store", "Wood", 1), new PlanStep("use", "Wood", 1) };
-                AIPlanner.CheckReasonForTest(Harness.World, Harness.Player, pTakeStoreUse, out int cutTakeStoreUse, out string whyTakeStoreUse);
+                // Higher-priority waiting host_said is preserved when a repeated invalid-use block fires.
+                Time.realtimeSinceStartup = 24f;
+                QueueAnswer(SetGoalJson(3, AIBrain.GoalRevision, "\"plan\":[{\"do\":\"take\",\"item\":\"Wood\",\"count\":1},{\"do\":\"use\",\"item\":\"Wood\"}]"));
+                AIPlanner.ReportForTest(Harness.World, Harness.Player, "periodic");
+                AIPlanner.SetPendingTriggerForTest("host_said");
+                AIPlanner.RetryAtForTest = 25f;
+                Time.realtimeSinceStartup = 24.5f;
+                AIPlanner.FinishAnswerForTest(Harness.World, Harness.Player, 24.5f);
+                bool repeatPreservedHost = AIPlanner.PendingTriggerForTest == "host_said" && Math.Abs(AIPlanner.RetryAtForTest - 25f) < 0.01f;
 
-                bool useRefusedOk = rejNonUsable != null && rejNonUsable.Contains("사용할 수 있는 종류")
-                    && accEatable == null && accCasting == null && accInstrument == null && accMissing == null
-                    && cutTakeUse == 0 && whyTakeUse != null && whyTakeUse.Contains("사용할 수 있는 종류")
-                    && cutStoreTakeUse == 1 && whyStoreTakeUse != null && whyStoreTakeUse.Contains("사용할 수 있는 종류")
-                    && cutTakeStoreUse == 2 && whyTakeStoreUse != null && whyTakeStoreUse.Contains("사용할 수 있는 종류");
-                check(useRefusedOk,
-                    $"D4 UseRefused execution: nonUsable={rejNonUsable != null}, eat/cast/inst/null={accEatable == null}/{accCasting == null}/{accInstrument == null}/{accMissing == null}, cuts={cutTakeUse}/{cutStoreTakeUse}/{cutTakeStoreUse}");
+                // (iv) Standalone `take Wood` (no `use` after): accepted and starts GoalKind.Take normally.
+                Harness.Reset(); SeedUseInfo(); AIPlanner.Auto = true; Time.realtimeSinceStartup = 30f;
+                QueueAnswer(SetGoalJson(1, AIBrain.GoalRevision, "\"goal\":{\"do\":\"take\",\"item\":\"Wood\",\"count\":1}"));
+                AIPlanner.ReportForTest(Harness.World, Harness.Player, "periodic");
+                AIPlanner.FinishAnswerForTest(Harness.World, Harness.Player, 31f);
+                bool standaloneTakeOk = AIPlanner.Applied == 1 && AIGoals.Goal.IsReal && AIGoals.Goal.kind == GoalKind.Take && AIGoals.Goal.item == ObjectID.Wood;
+
+                // (v) Multi-step [store CopperOre, take Wood, use Wood]: step 1 starts; advancing to step 2 blocks in PreparePlannedStep
+                // BEFORE ShareBeforeStep/DeferReturnBefore (NU-C3); submitting the same multi-step plan a 2nd time within 30s does NOT clear
+                // repeat history on step 1 store, so step 2 waits 30s (NU-C1).
+                Harness.Reset(); SeedUseInfo(); AIPlanner.Auto = true; Time.realtimeSinceStartup = 40f;
+                QueueAnswer(SetGoalJson(1, AIBrain.GoalRevision, "\"plan\":[{\"do\":\"store\",\"item\":\"CopperOre\",\"count\":1},{\"do\":\"take\",\"item\":\"Wood\",\"count\":1},{\"do\":\"use\",\"item\":\"Wood\"}]"));
+                AIPlanner.ReportForTest(Harness.World, Harness.Player, "periodic");
+                Time.realtimeSinceStartup = 41f;
+                AIPlanner.FinishAnswerForTest(Harness.World, Harness.Player, 41f);
+                bool step1StoreStarted = AIGoals.Goal.IsReal && AIGoals.Goal.kind == GoalKind.Store;
+                AIInventory.Observed = true;
+                Time.realtimeSinceStartup = 42f;
+                AIGoals.CheckDone(Harness.World, Harness.Player, 42f);
+                AIPlanner.ShareBeforeCallsForTest = 0; AIPlanner.DeferReturnBeforeCallsForTest = 0;
+                // Queue the 2nd identical multi-step answer BEFORE TickNextStep sends report #2 on step-2 block.
+                QueueAnswer(SetGoalJson(2, AIBrain.GoalRevision, "\"plan\":[{\"do\":\"store\",\"item\":\"CopperOre\",\"count\":1},{\"do\":\"take\",\"item\":\"Wood\",\"count\":1},{\"do\":\"use\",\"item\":\"Wood\"}]"));
+                Time.realtimeSinceStartup = 42.1f;
+                AIPlanner.TickNextStep(Harness.World, Harness.Player, 42.1f);
+                bool step2BlockedBeforeWalk = !AIGoals.Goal.IsReal && AIPlanner.Cur.Plan.IsHeld
+                    && AIPlanner.ShareBeforeCallsForTest == 0 && AIPlanner.DeferReturnBeforeCallsForTest == 0
+                    && AIPlanner.LastEndForTest?.Outcome == "blocked"
+                    && AIPlanner.LastEndForTest?.Trigger == "plan_step_failed"
+                    && AIInventoryRules.IsInvalidUseDetail(AIPlanner.LastEndForTest?.What)
+                    && AIPlanner.LastEndForTest.What.Contains("꺼내지 않고 막힘");
+
+                // 2nd submission of [store CopperOre, take Wood, use Wood] within 30s: step 1 store must NOT wipe repeat state (NU-C1).
+                Time.realtimeSinceStartup = 43f;
+                AIPlanner.FinishAnswerForTest(Harness.World, Harness.Player, 43f);
+                bool step1RepeatStarted = AIGoals.Goal.IsReal && AIGoals.Goal.kind == GoalKind.Store;
+                AIInventory.Observed = true;
+                Time.realtimeSinceStartup = 44f;
+                AIGoals.CheckDone(Harness.World, Harness.Player, 44f);
+                Time.realtimeSinceStartup = 44.1f;
+                AIPlanner.TickNextStep(Harness.World, Harness.Player, 44.1f);
+                bool multiStepRepeatWaited = !AIGoals.Goal.IsReal && AIPlanner.Cur.Plan.IsHeld
+                    && AIPlanner.PendingTriggerForTest == "plan_step_failed"
+                    && Math.Abs(AIPlanner.RetryAtForTest - (44.1f + AIPlanHoldRules.RepeatWaitSeconds)) < 0.01f;
+
+                // (vi) NU-C2: When no known chest exists (CheckGoal returns "지정 범위에 알고 있는 상자가 없음"),
+                // [take Wood, use Wood] is STILL accepted and blocked immediately via ReceiveFailed, while standalone take Wood & bad-form take are refused.
+                Harness.Reset(); SeedUseInfo(); AIPlanner.Auto = true; Time.realtimeSinceStartup = 50f;
+                AIPlanner.TestCheckGoalHook = (d, item, count) => d == "take" ? "지정 범위에 알고 있는 상자가 없음" : null;
+                QueueAnswer(SetGoalJson(1, AIBrain.GoalRevision, "\"plan\":[{\"do\":\"take\",\"item\":\"Wood\",\"count\":1},{\"do\":\"use\",\"item\":\"Wood\"}]"));
+                AIPlanner.ReportForTest(Harness.World, Harness.Player, "periodic");
+                Time.realtimeSinceStartup = 51f;
+                AIPlanner.FinishAnswerForTest(Harness.World, Harness.Player, 51f);
+                bool unknownChestPairBlocked = AIPlanner.Applied == 1 && string.IsNullOrEmpty(AIPlanner.RejectedForTest)
+                    && AIPlanner.Cur.Plan.IsHeld && AIPlanner.LastEndForTest?.Trigger == "plan_step_failed"
+                    && AIInventoryRules.IsInvalidUseDetail(AIPlanner.LastEndForTest?.What)
+                    && AIPlanner.LastEndForTest.What.Contains("꺼내지 않고 막힘");
+
+                Harness.Reset(); SeedUseInfo(); AIPlanner.Auto = true; Time.realtimeSinceStartup = 55f;
+                AIPlanner.TestCheckGoalHook = (d, item, count) => d == "take" ? "지정 범위에 알고 있는 상자가 없음" : null;
+                QueueAnswer(SetGoalJson(1, AIBrain.GoalRevision, "\"goal\":{\"do\":\"take\",\"item\":\"Wood\",\"count\":1}"));
+                AIPlanner.ReportForTest(Harness.World, Harness.Player, "periodic");
+                Time.realtimeSinceStartup = 56f;
+                AIPlanner.FinishAnswerForTest(Harness.World, Harness.Player, 56f);
+                bool unknownChestSoloTakeRefused = AIPlanner.RejectedForTest?.Contains("지정 범위에 알고 있는 상자가 없음") == true;
+
+                Harness.Reset(); SeedUseInfo(); AIPlanner.Auto = true; Time.realtimeSinceStartup = 58f;
+                AIPlanner.TestCheckGoalHook = (d, item, count) => d == "take" ? "지정 범위에 알고 있는 상자가 없음" : null;
+                QueueAnswer(SetGoalJson(1, AIBrain.GoalRevision, "\"plan\":[{\"do\":\"take\",\"item\":\"Wood\",\"count\":0},{\"do\":\"use\",\"item\":\"Wood\"}]"));
+                AIPlanner.ReportForTest(Harness.World, Harness.Player, "periodic");
+                Time.realtimeSinceStartup = 59f;
+                AIPlanner.FinishAnswerForTest(Harness.World, Harness.Player, 59f);
+                bool badFormPairRefused = !string.IsNullOrEmpty(AIPlanner.RejectedForTest) && !AIPlanner.Cur.Plan.IsHeld;
+
+                // (vii) R-4: `keep` resuming a held invalid-use plan shares the same Source and does not trigger repeat-set 30s delay on 2nd block.
+                Harness.Reset(); SeedUseInfo(); AIPlanner.Auto = true; Time.realtimeSinceStartup = 60f;
+                QueueAnswer(SetGoalJson(1, AIBrain.GoalRevision, "\"plan\":[{\"do\":\"take\",\"item\":\"Wood\",\"count\":1},{\"do\":\"use\",\"item\":\"Wood\"}]"));
+                AIPlanner.ReportForTest(Harness.World, Harness.Player, "periodic");
+                Time.realtimeSinceStartup = 61f;
+                AIPlanner.FinishAnswerForTest(Harness.World, Harness.Player, 61f);
+                QueueAnswer($"{{\"ok\":true,\"answer\":{{\"decision\":\"keep\",\"for\":{{\"report\":2,\"goal_rev\":{AIBrain.GoalRevision}}},\"why\":\"retry keep\"}}}}");
+                Time.realtimeSinceStartup = 62f;
+                AIPlanner.TickPending(Harness.World, Harness.Player, 62f);
+                Time.realtimeSinceStartup = 62.5f;
+                AIPlanner.FinishAnswerForTest(Harness.World, Harness.Player, 62.5f);
+                Time.realtimeSinceStartup = 63f;
+                AIPlanner.TickNextStep(Harness.World, Harness.Player, 63f);
+                bool keepSameSourceImmediate = AIPlanner.Cur.Plan.IsHeld && AIPlanner.HasInFlightForTest;
+
+                check(standaloneAccepted && standaloneBlocked && pairStep1Blocked && repeatWaited && repeatPreservedHost && standaloneTakeOk
+                    && step1StoreStarted && step2BlockedBeforeWalk && step1RepeatStarted && multiStepRepeatWaited
+                    && unknownChestPairBlocked && unknownChestSoloTakeRefused && badFormPairRefused && keepSameSourceImmediate,
+                    $"F1/F2 non-usable use execution: solo={standaloneAccepted}/{standaloneBlocked}, pair1={pairStep1Blocked}, repeat={repeatWaited}/{repeatPreservedHost}, takeSolo={standaloneTakeOk}, step2={step1StoreStarted}/{step2BlockedBeforeWalk}, multiRep={step1RepeatStarted}/{multiStepRepeatWaited}, noChest={unknownChestPairBlocked}/{unknownChestSoloTakeRefused}/{badFormPairRefused}, keepR4={keepSameSourceImmediate}");
             }
             finally
             {

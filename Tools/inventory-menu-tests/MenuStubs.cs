@@ -1,6 +1,5 @@
-﻿// The clock and the frame profiler the actual inventory rows read (not part of the shared life-inventory stubs).
+﻿// The frame profiler the actual inventory rows read (UnityEngine.Time comes from shared life-inventory stubs).
 using System.Collections.Generic;
-namespace UnityEngine { public static class Time { public static float realtimeSinceStartup; } }
 
 // Frame profiler stub tracking offline section timings.
 public static class AIFrameProf

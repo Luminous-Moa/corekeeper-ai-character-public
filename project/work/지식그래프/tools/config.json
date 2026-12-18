@@ -470,6 +470,10 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIEnemyFilter.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIExpCore.cs"
     },
     {
@@ -743,10 +747,6 @@
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIPlanner.CraftAsk.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIPlanner.CraftK3.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -1470,10 +1470,6 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/Core/AICraftK3.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AICraftScript.cs"
     },
     {
@@ -1591,6 +1587,10 @@
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AIFarmRoot.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIFarmRootConfirm.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -2452,5 +2452,5 @@
   "decompRoot": "C:/Dev/_ref/corekeeper-decomp",
   "out": "graph/graph.json",
   "summary": "graph/요약.md",
-  "codeRevision": "3d9eba3643503a01677c6369a5736700372cd3f9"
+  "codeRevision": "0842287914f42512e060fb43e5cd71e93ab1312f"
 }

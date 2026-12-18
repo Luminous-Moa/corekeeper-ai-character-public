@@ -145,7 +145,8 @@ public static class CombatP1aTests
         }
         // ---- wiring: the seen update of a held fight, the light check, the leave's take (the real weapon pick, the flight planned there)
         string bh = Code(Src("AIBrain.CombatScript.cs")), ru = Code(Src("AICombatRules.cs")), se = Code(Src("AICombatSense.cs"));
-        Program.Check(bh.Contains("if (AICombatChoices.On && sense.Measure.LastHitFoe >= 0 && sense.Drop > 0) { run.SeenBy.TryGetValue(sense.Measure.LastHitFoe, out int sv); if (sense.Drop > sv) run.SeenBy[sense.Measure.LastHitFoe] = sense.Drop; }")
+        Program.Check(bh.Contains("if (AICombatChoices.On) RecordCombatHit(run, sense);")
+            && bh.Contains("if (sense.Drop > sv) run.SeenBy[sense.Measure.LastHitFoe] = sense.Drop;")
             && bh.Contains("if (AICombatScript.LeaveCheckDue(st, AICombatChoices.On && !newFight, AICombatChoices.N, now, P))") && bh.Contains("LeaveNow = leaveNow,"),
             "CSF P1a wiring (R2-S3, 3.5.1-3): each enemy's largest hit is kept while combat mode is active; the light leave check feeds the hook");
         int lvAt = bh.IndexOf("var lv = CombatScriptLeave(server, player, now, run, taking, safety, retakeWaits);", StringComparison.Ordinal), engAt = bh.IndexOf("pass = AICombatRules.Engage(", StringComparison.Ordinal);
@@ -276,7 +277,7 @@ public static class CombatP1aTests
         Program.Check(sk.Contains("if ((health || _st.LeaveTaken || _st.BossFlee || _st.Category == CombatFightCategory.Jump || !_st.HasArm) && _st.CannotFlee(now)) return CannotFleeAnswer(why, now);") && fl.Contains("var table = AICombatHandoff.CannotFleeAnswer(_st.Category, _st.HasArm, _st.BossFlee);")
             && fl.Contains("if (table == CombatHandAnswer.Hold || table == CombatHandAnswer.FleeRetry)") && sk.Contains("if (FleeRetryGo(server, player, sense, target, now)) return Flee(server, player, now);"),
             "CSW P1a wiring (C3): Leave and FleeCannot always use CannotFleeAnswer — no Release; the flight tried again every second");
-        Program.Check(bh.Contains("if (AIBody.Current is EatSkill es && es.Status == SkillStatus.Running && AICombatScript.LeaveWaitsForEat(true, es.HeldFor(now), P))") && ea.Contains("internal float HeldFor(float now) => _ateAt > 0f ? -1f : now - StartTime - 0.4f;")
+        Program.Check(bh.Contains("if (AIBody.Current is EatSkill es && es.Status == SkillStatus.Running && AICombatScript.LeaveWaitsForEat(true, es.HeldFor(now), P))") && ea.Contains("internal float HeldFor(float now) => _ateAt > 0f || _pressAt < 0f ? -1f : now - _pressAt;")
             && bh.Contains("CancelPendingChoices(\"전투 스크립트가 맡음\");"),
             "CSW P1a wiring (3.5.1-5): takeover cancels pending choices after a nearly completed eat");
         Program.Check(sk.Contains("_st.EscapeEnd(now, $\"버팀 끝: 적이 {P.HoldOffTargetSeconds:F0}초 넘게 나를 노리지 않음\", sense.Hp, sense.Measure.HitsCounted);") && sk.Contains("why=offTarget — the enemy turned away from this character for"), "CSW P1a (G7): the hold body whose enemy turned away ends the stretch (no release)");
@@ -508,8 +509,8 @@ public static class CombatP1aTests
             $"CSE 검수 4 B4 frames: aggro end + in the Shaman's range — the body walks from the first frame ({go.first}), out of range at {go.at:F1}s → Escaped ({go.last}) before 30 s; a body that cannot move walks until the limit ({stuck.last} at {stuck.at:F1}s)");
         string fl = Code(Src("AICombatScriptSkill.Flee.cs"));
         int iSw = fl.IndexOf("switch (AICombatFlee.EndStep(_fRangedWalk, rn != null || rDodge && _fRangedWalk, now - _fStartAt >= limit, aggroOff && !rDodge, clearDue && !rDodge))", StringComparison.Ordinal)   /* R 몸: the ends wait for a shot being stepped out of (CRT) */, iSt = fl.IndexOf("bool stillNear = chaser != null && chaser.Dist < P.FleeClearTiles;", StringComparison.Ordinal);
-        Program.Check(iSw > 0 && iSt > iSw && fl.Contains("var rw = RangedWalk(server, player, sense, rf, now);") && fl.Contains("return rw; }") && !fl.Contains("if (!retreating && AICombatFlee.AggroOff(now, lastAggro, _fStartAt, P)) return FleeEnd("),
-            "CSE 검수 4 B4 wiring: the flight's ends go through EndStep; the ranged walk returns this frame's walk (the old aggro end that stood still is gone)");
+        Program.Check(iSw > 0 && iSt > iSw && fl.Contains("var rw = RangedWalk(server, player, sense, rf, now);") && fl.Contains("return WithFleeEat(server, player, sense, now, rw); }") && !fl.Contains("if (!retreating && AICombatFlee.AggroOff(now, lastAggro, _fStartAt, P)) return FleeEnd("),
+            "CSE 검수 4 B4 wiring: the flight's ends go through EndStep; the ranged walk returns this frame's walk (with walking eat); the old aggro end that stood still is gone");
         // S14: the walk away turns off another enemy's zone ahead
         {
             var others = new List<KeepAwayFoe> { new KeepAwayFoe(1.5f, 0f, 1.2f) };   // a Caveling right where straight away leads
@@ -525,8 +526,8 @@ public static class CombatP1aTests
             bool d1 = AICombatScript.QuietEatDue(st, 4.5f, -999f, P), d2 = AICombatScript.QuietEatDue(st, 5f, 4f, P), d3 = AICombatScript.QuietEatDue(st, 9.5f, -999f, P);
             var nh = new CombatScriptState(4); nh.BeginFight(1, 0f); nh.TakeOver(0f); nh.FleeHealth = false; nh.EscapeEnd(4f);
             string bh = Code(Src("AIBrain.CombatScript.cs"));
-            Program.Check(d1 && !d2 && !d3 && !AICombatScript.QuietEatDue(nh, 4.5f, -999f, P) && bh.Contains("AIBody.StartSkill(server, player, new EatSkill(id, food.Variation), now);") && bh.Contains("int k = AICombatDecide.PickFoodOrPotion(foods, h.health, max, missing, P, out string potWhy, () => AICombatArms.HealBuffLeft(server, player, new CombatFood { HealsOverTime = true }, now));"),   // 전투 물약 2026-11-25: the no-waste pick with the potions kept
-                "CSE 검수 4 S15: after a health flight's escape the script eats once in the 5 s quiet (the no-waste pick, by the eat skill); not twice, not after the quiet, not after a non-health flight");
+            Program.Check(d1 && !d2 && !d3 && !AICombatScript.QuietEatDue(nh, 4.5f, -999f, P) && bh.Contains("AIBody.StartSkill(server, player, new EatSkill(id, food.Variation), now);") && bh.Contains("if (AICombatDecide.EatJustAte(AIVitals.LastAteAgo(now), P)) return;") && bh.Contains("int k = AICombatDecide.PickFoodOrPotion(foods, h.health, max, missing, P, out string potWhy, () => AICombatArms.HealBuffLeft(server, player, new CombatFood { HealsOverTime = true }, now), st.LastOneHit, dotNow);"),
+                "CSE 검수 4 S15: after a health flight's escape the script eats once in the 5 s quiet (with EatJustAte guard and active DotNow); not twice, not after the quiet, not after a non-health flight");
         }
     }
 
@@ -536,12 +537,12 @@ public static class CombatP1aTests
         var P = new CombatScriptParams();
         // No-progress door is handled via shared HandleStuck without releasing to the decider.
         string sk = Code(Src("AICombatScriptSkill.cs")), sj = Code(Src("AICombatScriptSkill.Jump.cs"));
-        Program.Check(sk.Contains("return HandleStuck(server, player, sense, target, sw, now);")
+        Program.Check(sk.Contains("return HandleStuck(server, player, sense, target, sw, now, oneSided);")
             && sk.Contains("return Leave(server, player, sense, target, why, now, false, true);")
             && !sk.Contains("_st.Release("),
             "CHO stuck handling: no-progress routes through shared HandleStuck -> Leave without releasing to the decider");
-        Program.Check(sk.Contains("else if (a == CombatHandAnswer.FightOn) { _st.TargetHpAt = now; return BodyInput.Idle; }") && sj.Contains("_st.JumpKeepingAway = o.State == CombatJumpState.KeepAway || o.State == CombatJumpState.Relocate;"),
-            "CHO 재검수 B3 wiring: the 'cannot flee' FightOn answer starts the progress clock again; a Relocate frame counts as keeping away (the door, the 8 s)");
+        Program.Check(sk.Contains("else if (a == CombatHandAnswer.FightOn) { _st.RestartProgressClock(now); return BodyInput.Idle; }") && sj.Contains("_st.JumpKeepingAway = o.State == CombatJumpState.KeepAway || o.State == CombatJumpState.Relocate;"),
+            "CHO 재검수 B3 wiring: the 'cannot flee' FightOn answer restarts the progress clock (TargetHpAt + LastDealtAt); a Relocate frame counts as keeping away (the door, the 8 s)");
         {
             // the door itself: after the FightOn answer the clock is new — no second 'stuck' in the next frame
             var st = new CombatScriptState(4); st.BeginFight(1, 0f); st.TakeOver(0f);

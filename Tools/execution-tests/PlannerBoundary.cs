@@ -24,7 +24,7 @@ public static partial class AIPlanner
     private static int _tries { get => S._tries; set => S._tries = value; }
     private static bool _askedAgain { get => S._askedAgain; set => S._askedAgain = value; }
     private static float _retryAt { get => S._retryAt; set => S._retryAt = value; }
-    private static string _pendingTrigger { get => S.Inbox.HasPending ? S.Inbox.Pending.Kind : null; set { if (value == null) S.Inbox.Clear(); else PendingPut(value); } }
+    private static string _pendingTrigger { get => S.Inbox.HasPending ? S.Inbox.Pending.Kind : null; set { if (value == null) { S.Inbox.Clear(); S._pendingIsReask = false; S._pendingIsBackoff = false; } else PendingPut(value); } }
     private static float _lastGoalMinutes { get => S._lastGoalMinutes; set => S._lastGoalMinutes = value; }
     private static float _holdUntil { get => S._holdUntil; set => S._holdUntil = value; }
     public static int Calls { get => S.Calls; set => S.Calls = value; }
@@ -94,6 +94,12 @@ public static partial class AIPlanner
     public static float RetryAtForTest { get => _retryAt; set => _retryAt = value; }
     public static bool HasInFlightForTest => S.Delivery != null;
     public static int TriesForTest { get => _tries; set => _tries = value; }
+    public static Func<int> SafeBagEdibleCountHook;
+    private static int SafeBagEdibleCountNow(World server, Entity player) => SafeBagEdibleCountHook?.Invoke() ?? 0;
+    public static int ShareBeforeCallsForTest;
+    public static int DeferReturnBeforeCallsForTest;
+    public static bool PendingIsReaskForTest { get => S._pendingIsReask; set => S._pendingIsReask = value; }
+    public static bool PendingIsBackoffForTest { get => S._pendingIsBackoff; set => S._pendingIsBackoff = value; }
     public static bool AskedAgainForTest { get => _askedAgain; set => _askedAgain = value; }
     public static void ReportForTest(World w, Entity p, string trigger) => Report(w, p, trigger);
     public static void SendHeldForTest(float? nowOverride = null, bool sendLate = false, float held = 0f)
@@ -104,7 +110,6 @@ public static partial class AIPlanner
     public static void RoutePassForTest(World w, Entity p, PlanStep st, string why) => RoutePass(w, p, st, why);
     public static void OwedStoreHeldEndForTest(World w, Entity p, PlanStep st) => OwedStoreHeldEnd(w, p, st, new OwedStoreHeldFact(OwedStoreHeldKind.SingleNoChest, st?.Item ?? "", 1, 0));
     public static void AddResultEventForTest(StepResult r) => AddResultEvent(r);
-    internal static bool K3Waiting => S.K3.Pending != null;
     internal static void TickJoinForTest(float now)
     {
         Time.realtimeSinceStartup = now;
@@ -166,7 +171,6 @@ public static partial class AIPlanner
         TestUnixNow = null;
         LastRequestBody = null;
         DisposedRequests = 0;
-        K3SideEndedCount = 0;
         BeforeBuildReportHook = null;
         AfterBuildReportHook = null;
         TestCheckGoalHook = null;
@@ -174,6 +178,9 @@ public static partial class AIPlanner
         TestDropSnapshotHook = null;
         OnUnusedAnswerEnd = null;
         TestApplyBaseHook = null;
+        SafeBagEdibleCountHook = null;
+        ShareBeforeCallsForTest = 0;
+        DeferReturnBeforeCallsForTest = 0;
         BagTidyTestHasBag = false;
         BagTidyTestStanding = false;
         _coopBoardTest.Clear();
@@ -216,7 +223,6 @@ public static partial class AIPlanner
     }
     private static void ShareSetFront(World server, Entity player) { }
     private static void DeferReturnFront(World server, Entity player) { }
-    private static K3Credit K3SetCredit(World server, Entity player, List<PlanStep> steps) => new K3Credit();
     private static List<PlanStep> OverlapCheckBeforeSet(World server, Entity player, List<PlanStep> steps) => steps;
     private static void OverlapNotesAfterSet() { }
     private static void OverlapOwnPlan(World server, Entity player, bool overlapAnswer) { }
@@ -248,12 +254,11 @@ public static partial class AIPlanner
     {
         string d = st.Do, item = st.Item;
         if (TestCheckGoalHook != null) return TestCheckGoalHook(d, item, count);
-        // sleep checks form only; use also checks ObjectInfo via UseRefused before acceptance.
+        // sleep and use check form only at acceptance; non-usable items block immediately at execution.
         if (d == "sleep" || d == "use")
         {
             var formStep = new PlanStep(d, item, count, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder) { Slots = st.Slots, All = st.All, SlotsInvalid = st.SlotsInvalid, AllInvalid = st.AllInvalid, AllGiven = st.AllGiven, CountGiven = st.CountGiven };
-            if (d == "sleep") return StepForm(formStep);
-            return StepForm(formStep) ?? UseRefused(formStep);
+            return StepForm(formStep);
         }
         // look / sort_chest: the production CheckGoal's branch — the real StepForm, then whether the where names a known chest
         if (AIChestPointRules.IsVerbWire(d))
@@ -268,17 +273,9 @@ public static partial class AIPlanner
     }
 
     private static bool HostStoreGoOn(World server, Entity player, string trigger, string goalText, string source) => false;
-    private static bool K3Blocked(World server, Entity player, StepResult r) => false;
-    public static int K3SideEndedCount;
-    internal static bool K3SideOwns(string source) => !string.IsNullOrEmpty(source) && source == S.HeldK3Source;
-    internal static void K3SideEnded(World server, Entity player, bool done, string end, string why) { K3SideEndedCount++; }
-    private static void K3SideStart(World server, Entity player, PlanStep g) { }
-    private static void K3SideEnd(World server, Entity player, float now, string above) { }
-    private static void K3SinceStep() { }
     private static void SoftSide(StepResult r) { }
     private static void BagTidyHeld() { }
     private static void PublishShareWalk(World server, Entity player, PlanWorld w = null) { }
-    internal static void K3GoneNow(World server, Entity player, float now) { }
     private static bool StationIntentOn => true;
     private static void StationIntentRow(World server, Entity player, long ms) { }
     private static bool SiMadeAt(World server, Entity player, string item, string kind) => false;
@@ -296,8 +293,8 @@ public static partial class AIPlanner
     private static void OverlapPutDone(string source, string goalText) { }
     private static bool OverlapSendNow(World server, Entity player, float now) => true;
     private static void ShareAfterDone(World server, Entity player, string goalText, string source) { }
-    private static PlanStep ShareBeforeStep(World server, Entity player, PlanStep st, bool doneFirst = false) => st;
-    private static PlanStep DeferReturnBefore(World server, Entity player, PlanStep st) => st;
+    private static PlanStep ShareBeforeStep(World server, Entity player, PlanStep st, bool doneFirst = false) { ShareBeforeCallsForTest++; return st; }
+    private static PlanStep DeferReturnBefore(World server, Entity player, PlanStep st) { DeferReturnBeforeCallsForTest++; return st; }
     private static void SoftSkip(World server, Entity player, PlanStep st, string kind, string why) { }
     private static void RouteDone(World server, Entity player, PlanStep st) { }
     private static void RouteFlush() { }

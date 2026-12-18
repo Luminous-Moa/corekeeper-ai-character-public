@@ -132,18 +132,21 @@ public static partial class CombatManyTests
         // the target a slime one swing from dead, another a caveling whose one hit downs me (worst 1), my health 45
         var one = new CombatEscapeFacts { Threats = 2, TargetHitsToKill = 1, WorstHitsICanTake = 2, SumHitsToKill = 1 };
         var many = AICombatDecide.ManyEscape(one, 1, 4, 1);
+        var manyZeroOthers = AICombatDecide.ManyEscape(one, 1, 0, 1);
         var call = AICombatDecide.EscapeRule(many, P);
+        var callZero = AICombatDecide.EscapeRule(manyZeroOthers, P);
         var callOne = AICombatDecide.EscapeRule(one, P);
         var two = new CombatEscapeFacts { Threats = 2, TargetHitsToKill = 2, WorstHitsICanTake = 2, SumHitsToKill = 2 };
         var manyTwo = AICombatDecide.ManyEscape(two, 1, 4, 1);
         var callTwo = AICombatDecide.EscapeRule(manyTwo, P);
         var manyGone = AICombatDecide.ManyEscape(one, 1, 4, 1, targetGone: true);
         var callGone = AICombatDecide.EscapeRule(manyGone, P);
-        Program.Check(many.WorstHitsICanTake == 1 && many.SumHitsToKill == 4 && many.TargetHitsToKill == 1 && call.Fight && call.Rule == "one-swing-left"
+        Program.Check(many.WorstHitsICanTake == 1 && many.SumHitsToKill == 4 && many.TargetHitsToKill == 1 && !call.Fight && call.Rule == "one-hit-down"
+            && callZero.Fight && callZero.Rule == "one-swing-left"
             && callOne.Fight && callOne.Rule == "one-swing-left"
             && manyTwo.TargetHitsToKill == 2 && callTwo.Decided && !callTwo.Fight && callTwo.Rule == "one-hit-down"
             && manyGone.TargetHitsToKill == 4 && callGone.Decided && !callGone.Fight && callGone.Rule == "one-hit-down",
-            "CMY escape: target 1-swing-left keeps actual TargetHitsToKill (one-swing-left); 2 swings left or target gone leaves");
+            "CMY escape: multi-foe 1-swing-left leaves when other threats remain (one-hit-down) and finishes only in 1v1 or when other hits == 0");
         var none = AICombatDecide.ManyEscape(one, 0, 0, 0);
         Program.Check(none.Equals(one), "CMY escape: no others — the facts as before (1:1 unchanged)");
         var sat = AICombatDecide.ManyEscape(new CombatEscapeFacts { Threats = 2, TargetHitsToKill = int.MaxValue, SumHitsToKill = int.MaxValue, WorstHitsICanTake = 3 }, 5, int.MaxValue, 1);

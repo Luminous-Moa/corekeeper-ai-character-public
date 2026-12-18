@@ -57,6 +57,8 @@ static partial class PlannerStartScene
     private static bool StoreRouteGate(World w, Entity e, ref PlanStep st, float now)
     { Mark("route-" + st.Item); if (scenario == "replace" || scenario == "owed") st = new PlanStep("store", "routed", 1); return scenario == "route"; }
     private static bool OwedStoreGate(World w, Entity e, PlanStep st) { Mark("owed-" + st.Item); return scenario == "owed"; }
+    private static string TakeForInvalidUseWhy(PlanStep st) => null;
+    private static bool IsInvalidUseStep(PlanStep st) => false;
     private static string CheckGoal(World w, Entity e, PlanStep st, int count)
     {
         Mark("check-" + st.Item + (st.Do == "take" ? "-" + count : "") + (S._shareWalkDirty ? "-dirty" : "-clean"));

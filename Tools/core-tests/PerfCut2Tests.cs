@@ -171,7 +171,7 @@ public static partial class PerfCut2Tests
         // R0e: the wiring — every preparation step goes to the bands, the 30 s lines are written after BUDGET, the sections count bytes
         {
             string prep = Src("AIBrain.Preparation.cs"), agents = Src("AIAgents.cs"), prof = Src("AIFrameProf.cs");
-            Program.Check(prep.Contains("job.PhaseMs.TryGetValue(phase, out double sum); job.PhaseMs[phase] = sum + ms;\n        AIFrameProf.Steps.Add(phase, ms);")
+            Program.Check(prep.Contains("job.PhaseMs.TryGetValue(phase, out double sum); job.PhaseMs[phase] = sum + ms;\n        string tag = gcHit ? phase + \"(gc)\" : phase;\n        AIFrameProf.Steps.Add(tag, ms);")
                 && agents.Contains("AIFrameProf.Budget.LineAndReset(secs) + AIFrameProf.Budget.PacingTailAndReset() + AIFrameProf.Steps.TailAndReset()") && agents.Contains("AIFrameProf.GcLineAndReset(secs)") && agents.Contains("AIFrameProf.SectionsLineAndReset(secs)")
                 && agents.Contains("\"GC Allocated In Frame\"") && agents.Contains("GCSTAT start: incremental=")
                 && prof.Contains("if (a != null) { long d = AIAllocMeter.Delta(_a0, a(), _g0, GC.CollectionCount(0)); if (d > 0) f.bytes[_i] += d; }") && prof.Contains("Sections.AddFrame(_count, f.ms, f.n, f.bytes);"),

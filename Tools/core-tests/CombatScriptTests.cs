@@ -160,10 +160,14 @@ public static class CombatScriptTests
         st.Progress(5, 80, false, 26f);
         Program.Check(!st.Stuck(40.9f, P) && st.Stuck(41f, P), "door: a change of the target's health starts the 15 s over");
         st.Progress(5, 80, true, 41f);
-        Program.Check(!st.Stuck(55.9f, P) && st.Stuck(56f, P), "door: a hit on me starts the 15 s over (being hit is not 'nothing happens')");
+        Program.Check(st.Stuck(41f, P) && st.StuckIsOneSided(41f, P), "door: hurt after 12 s without dealing damage triggers one-sided stuck");
+        st.Progress(5, 60, false, 41f);
+        st.Progress(5, 60, true, 46f);
+        Program.Check(!st.Stuck(52.9f, P) && st.Stuck(53f, P) && st.StuckIsOneSided(53f, P), "door: after dealing damage at 41s and taking a hit at 46s, one-sided stuck triggers at 41+12=53s");
+        st.RestartProgressClock(56f);
         st.Progress(9, 80, false, 56f);
         Program.Check(!st.Stuck(70.9f, P) && st.Stuck(71f, P), "door: another target starts the 15 s over");
-        Program.Check(!st.Stuck(100f, P, 60f) && st.Stuck(116f, P, 60f), "door: a measuring run may set its own seconds (door=60)");
+        Program.Check(!st.Stuck(100f, P, 60f, measure: true) && st.Stuck(116f, P, 60f, measure: true), "door: a measuring run may set its own seconds (door=60, measure excludes one-sided)");
         var idle = new CombatScriptState(7); idle.BeginFight(1, 0f);
         Program.Check(!idle.Stuck(999f, P), "door: a script that did not take the fight has no door");
         var nt = new CombatScriptState(7);
@@ -864,7 +868,7 @@ public static class CombatScriptTests
         Program.Check(hook.Contains("_cbRuns") && hook.Contains("Dictionary<string, CombatScriptRun>") && !Src("AIAgents.cs").Contains("Combat"), "the state is in a member id table (AISlot is not touched)");
         Program.Check(skill.Contains("AIBrain.CombatScriptSkillEnded(this, now);") && skill.Contains("public override void Cleanup(World server)") && hook.Contains("AICombatScript.EndCause(") && hook.Contains("if (fx.HandBack)"),
             "the end is handled from the skill's Cleanup, by its cause");
-        Program.Check(!skill.Contains("AITestSwitches.CombatScript") && !skill.Contains("AICombatSwitch.Watch") && skill.Contains("if (_st.Stuck(now, P, _plan.Door))") && skill.Contains("_st.NoThreatHurt("),
+        Program.Check(!skill.Contains("AITestSwitches.CombatScript") && !skill.Contains("AICombatSwitch.Watch") && skill.Contains("if (_st.Stuck(now, P, _plan.Door, measure: true))") && skill.Contains("_st.NoThreatHurt("),
             "the skill no longer checks deleted combat switches and checks measure doors every frame");
         string scene = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "test-scripts", "cs-measure.txt"));
         bool sceneOk = AITestScriptRules.Parse(scene, out var sceneLines, out string sceneErr);

@@ -870,7 +870,7 @@ public static class MemoryOreScene
             && !wfgBody.Contains("AIFarm.") && !wfgBody.Contains("AIBasePlan.")
             && !farmSrc.Contains("ReportFields(") && farmSrc.Contains("internal static int KnownWaterCount => S.water.Count;")
             && !basePlanFarm.Contains("FarmReportPart(") && basePlanFarm.Contains("public static string FarmReportText()")
-            && gather.Contains("F.FarmPlanText = AIBasePlan.FarmReportText();")
+            && gather.Contains("F.FarmPlanText = AIBasePlan.FarmReportText(server);")
             && gather.Contains("F.FarmWaterKnown = AIFarm.KnownWaterCount;")
             && fourZone.Contains("AIReportWorld.FarmField(input.World, esc)")
             && !report.Contains("AIFarm.ReportFields(") && !report.Contains("AIBasePlan.FarmReportPart("),

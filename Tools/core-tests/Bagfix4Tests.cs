@@ -21,7 +21,7 @@ public static class Bagfix4Tests
     {
         string cand = Src("AIBrain.Candidates.cs"), loop = Src("AIBrain.Loop.cs");
         Program.Check(cand.Contains("wanted = WantedItems(server, player, out lCraft);")
-            && cand.Contains("AIGoalFeatures.AddCandidates(server, player, o, curKey, lCraft);")
+            && Regex.IsMatch(cand, @"AIGoalFeatures\.AddCandidates\(server, player, o, curKey, lCraft,[^\r\n]+\);")
             && !cand.Contains("PrepReused") && !cand.Contains("ReusePrep")
             && Regex.Matches(cand, @"AddEdge\(AIEdge\.Candidates\(").Count == 0
             && Regex.Matches(cand, @"AddEdge\(AIEdge\.GuardCandidates\(").Count == 1

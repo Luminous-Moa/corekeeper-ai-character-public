@@ -354,7 +354,7 @@ public static class SmeltOverlapTests
         string plI = Src("AIPlanner.cs") + "\n" + Src("AIPlanner.Delivery.cs");
         Program.Check(PlanInbox.Priority("smelt_overlap") == 1 && ib.Pending.Kind == "plan_step_failed" && ib2.Pending.Kind == "plan_done"
             && plI.Contains("private static bool PendingFree => _pendingTrigger == null || _pendingTrigger == SmeltOverlap.Trigger || ")
-            && Src("AIPlanner.ReplanAfterAnswer.cs").Contains("        if (_req != null)\n        {\n            if (!PendingFree) return;") && Src("AIPlanner.ReplanAfterAnswer.cs").Contains("            _pendingTrigger = ReplanWait.Trigger;\n            return;\n        }\n        if (!PendingFree) return;")            && plI.Contains("if (PendingFree) { _pendingTrigger = S._ansOwed; _retryAt = now; }") && plI.Contains("else if (PendingFree) { _pendingTrigger = \"retry\"; _retryAt = now; }")
+            && Src("AIPlanner.ReplanAfterAnswer.cs").Contains("        if (_req != null)\n        {\n            if (!PendingFree) return;") && Src("AIPlanner.ReplanAfterAnswer.cs").Contains("            _pendingTrigger = ReplanWait.Trigger;\n            return;\n        }\n        if (!PendingFree) return;")            && plI.Contains("if (PendingFree) { _pendingTrigger = S._ansOwed; _retryAt = now; }") && plI.Contains("else if (PendingFree) { _pendingTrigger = \"retry\"; _retryAt = now; S._pendingIsReask = true; queued = true; }")
             && !plI.Contains("_pendingTrigger == null) { _pendingTrigger = S._ansOwed"),
             "SO6b (검수 중1) a waiting smelt_overlap never holds another trigger: plan_step_failed / plan_done win over it; action_replan, retry and the owed call go over it — so a smelt_overlap not sent after its count drops nothing else");
         // SO6c overlap batch keys and events travel in one OverlapAlertQueue: lost puts them back, answered ends only in-flight
@@ -457,10 +457,10 @@ public static class SmeltOverlapTests
             "SO10f the overlap log: first count, a call → a line; a move of 10 s or less → none; more than 10 s → a line");
         Program.Check(!recount.Contains("Report(") && !ownPlan.Contains("Report(") && recount.Contains("S.OverlapAlert.Add(OverlapEventFor(server, player, c, head, nowU,") && recount.Contains("_pendingTrigger = SmeltOverlap.Trigger;"),
             "SO10 (M5) inside Apply (Answer) no report is sent: the alerts go to OverlapAlert and the trigger waits (the tick sends it)");
-        int k3 = pl.IndexOf("if (k3Credit.Any) steps = K3SinceRule.Apply(steps, k3Credit);"), ov = pl.IndexOf("bool overlapAnswer = OverlapOn && S.OverlapAlert.HasInFlight;"), g2 = pl.IndexOf("if (overlapAnswer) steps = OverlapCheckBeforeSet(server, player, steps);"), set = pl.IndexOf("S.Plan.Set(src, steps); S.PlanTrigger = _reqTrigger;");
-        Program.Check(k3 > 0 && ov > k3 && g2 > ov && set > g2 && !pl.Substring(ov, g2 - ov).Contains("_reqTrigger"),
+        int ov = pl.IndexOf("bool overlapAnswer = OverlapOn && S.OverlapAlert.HasInFlight;"), g2 = pl.IndexOf("if (overlapAnswer) steps = OverlapCheckBeforeSet(server, player, steps);"), set = pl.IndexOf("S.Plan.Set(src, steps); S.PlanTrigger = _reqTrigger;");
+        Program.Check(ov > 0 && g2 > ov && set > g2 && !pl.Substring(ov, g2 - ov).Contains("_reqTrigger"),
             "SO10b (M2 · M4) G2 on the answer's steps before Set; an overlap answer is one whose report carried the alerts (HasInFlight), not one of a trigger name");
-        Program.Check(pl.Contains("else if (t == SmeltOverlap.Trigger && !OverlapSendNow(server, player, now)) { } else if (t == CoopTrigger && !CoopSendNow(now)) { } else Report(server, player, t); }")
+        Program.Check(pl.Contains("else if (t == SmeltOverlap.Trigger && !OverlapSendNow(server, player, now)) { } else if (t == CoopTrigger && !CoopSendNow(now)) { } else Report(server, player, t, reask, backoff); }")
             && Between(so, "private static bool OverlapSendNow(", "\n    }\n").Contains("S.OverlapAlert.ReplacePendingVisible(events);")
             && Between(so, "private static bool OverlapSendNow(", "\n    }\n").Contains("SmeltOverlap.HoldForPut(putThere,"),
             "SO10c (3-1 ③ ④, L1 · L9) the waiting smelt_overlap is counted again as it goes: replaced / dropped, held while that station's put runs");

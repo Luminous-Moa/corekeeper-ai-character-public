@@ -452,21 +452,18 @@ public static class ReportGoalTests
         Check(RoslynRules.HasCall(clearGoal, "AIPlanner.NoteCleared") && setGoalOrder
               && RoslynRules.HasCall(setGoal, "AIPlanner.IsAnswerSource"),
             "RG-1 wiring: ClearGoal without a result and SetGoal over a running goal (before it is replaced) record the end (NoteCleared)");
-        Check(RoslynRules.HasCall(noteCleared, "K3SideOwns") && RoslynRules.HasAssignmentTo(noteCleared, "r.SameAgain")
+        Check(RoslynRules.HasAssignmentTo(noteCleared, "r.SameAgain")
               && RoslynRules.HasAssignmentTo(sr, "LastEnd")
               && RoslynRules.HasCall(noteCleared, "AIStepResult.Cleared") && RoslynRules.HasCall(noteCleared, "AIStepResult.OrdersOf")
               && RoslynRules.HasCall(decideNow, "AIStepResult.TakeCleared")
               && RoslynRules.HasCall(coreGoal, "ReferenceEquals") && RoslynRules.HasMemberAccess(coreGoal, "g.LastEnd")
               && !sr.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(inv => RoslynRules.MatchesCall(inv, "ReferenceEquals") && RoslynRules.HasMemberAccess(inv.ArgumentList, "S.Last")),
-            "RG-1 wiring: NoteCleared (not the K3 side gather; the step's words or the goal's), RecordLast writes the last end, the Orphaned takeover, heldWhy on the last end");
+            "RG-1 wiring: NoteCleared (the step's words or the goal's), RecordLast writes the last end, the Orphaned takeover, heldWhy on the last end");
         bool settleOrder = RoslynRules.OrderOk(settle,
-            n => RoslynRules.CallSpan(n, "K3SideOwns"),
             n => RoslynRules.CallSpan(n, "HostStoreGoOn"),
             n => RoslynRules.CallSpan(n, "RunSteps"));
-        var k3File = RoslynRules.Parse("AIPlanner.CraftK3.cs");
-        Check(settleOrder && RoslynRules.HasCall(goals, "ClearGoal")
-              && RoslynRules.HasCall(k3File, "AIGoals.ClearGoal") && RoslynRules.HasMemberAccess(k3File, "EndBy.Code"),
-            "RG-1 the two ends not recorded (named exceptions): the K3 side gather (no result, no By, NoteCleared skips K3SideOwns) and a host store going on (Settle returns before RecordLast)");
+        Check(settleOrder && RoslynRules.HasCall(goals, "ClearGoal"),
+            "RG-1 host store going on returns before RecordLast");
         // who ended it, at each ClearGoal without a result
         var cmds = RoslynRules.Parse("AIBody.Commands.cs");
         var mats = RoslynRules.Parse("AIPlanner.Materials.cs");

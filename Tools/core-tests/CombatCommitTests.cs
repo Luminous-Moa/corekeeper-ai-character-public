@@ -1205,7 +1205,7 @@ public static class CombatCommitTests
                 && fc.Contains("AIBrain.CombatScriptFlightEnd(CombatFlightEnd.Escaped, why, now, sense.Me.x, sense.Me.z, \"self\");"),
                 "CMT 19 (b): RecoveryWait is set only on accepted health-flee start and GuardHelpStop (never re-set on flee end) and re-entry is gated by 4-hit / strong-foe 95% recovery");
             int iArr = fc.IndexOf("var arr = AICombatFlee.OnArrival(_fAway, stillNear, () => FleeReplan(server, player, sense, chaser, now, _fAway, false, out why));", StringComparison.Ordinal);
-            int iEsc = fc.IndexOf("if (arr == AICombatFlee.Arrival.Escaped) return FleeEnd(now,", StringComparison.Ordinal), iCan = fc.IndexOf("if (arr == AICombatFlee.Arrival.CannotFlee) return FleeCannot(server, player, now, \"① \" + why);", StringComparison.Ordinal);
+            int iEsc = fc.IndexOf("if (arr == AICombatFlee.Arrival.Escaped) return FleeEnd(server, player, now,", StringComparison.Ordinal), iCan = fc.IndexOf("if (arr == AICombatFlee.Arrival.CannotFlee) return FleeCannot(server, player, now, \"① \" + why);", StringComparison.Ordinal);
             Program.Check(iArr > 0 && iEsc > iArr && iCan > iEsc && !fc.Contains("else if (_fAway && !stillNear) return FleeEnd("),
                 "CMT 19 (b) wiring: the body's arrival goes through AICombatFlee.OnArrival — Escaped → FleeEnd, CannotFlee → FleeCannot ①");
         }
@@ -1501,7 +1501,7 @@ public static class CombatCommitTests
         Program.Check(core.Contains("int keep = !first && fleeing ? LineSide(v, i.Me) : 0;") && core.Contains("out string pick, out float free, out string pred, out bool forced, keep);"),
             "CMT 21 (검수 6 의견 2) wiring: running away, a pick again (not the first) keeps the side of the line the body is on");
         int iStand = fc.IndexOf("bool sideStand = AICombatCommit.FleeSideStand(chargeDodge, dodge);", StringComparison.Ordinal), iIf = fc.IndexOf("if (dodge || sideStand)", StringComparison.Ordinal);
-        int iRet = fc.IndexOf("if (sideStand) { if (dodgeFoe != null) bi.face = new float2(dodgeFoe.Pos.x - sense.Me.x, dodgeFoe.Pos.z - sense.Me.z); return bi; }", StringComparison.Ordinal), iEnds = fc.IndexOf("if (AICombatFlee.DodgeEnds(dodge, attackOn, _fDodging))", StringComparison.Ordinal);
+        int iRet = fc.IndexOf("if (sideStand) { if (dodgeFoe != null) bi.face = new float2(dodgeFoe.Pos.x - sense.Me.x, dodgeFoe.Pos.z - sense.Me.z); return WithFleeEat(server, player, sense, now, bi); }", StringComparison.Ordinal), iEnds = fc.IndexOf("if (AICombatFlee.DodgeEnds(dodge, attackOn, _fDodging))", StringComparison.Ordinal);
         Program.Check(iStand > 0 && iIf > iStand && iRet > iIf && iEnds > iRet && cc.Contains("Mode = CommitMode.DodgeOnly, FoeId = target.E.Index,")
                 && cc.Contains("if (o.SideRepick) AIPlayerSpikeMod.Log($\"COMBAT-SCRIPT charge repick fight=#") && cc.Contains("if (o.SideStandStart) AIPlayerSpikeMod.Log($\"COMBAT-SCRIPT charge stand fight=#")
                 && cc.Contains("chargeHits={m.ChargeHits}/{m.ChargeEnds} repicks={o.EndRepicks} fleeing=1"),
