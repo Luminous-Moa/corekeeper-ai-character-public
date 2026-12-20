@@ -9,7 +9,8 @@ import http from 'node:http';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { JUDGE_SYS, JUDGE_TIMEOUT_SEC, oneObject, checkRequest, judgeCfg, checkJudgeEffort } from '../judge.mjs';
+import { JUDGE_SYS, JUDGE_SYS_BASE_PLAN_TOOLS, JUDGE_TIMEOUT_SEC, JUDGE_MIN_TIMEOUT_SEC, MAP_TEXT_MAX, oneObject, checkRequest, judgeCfg, resolveTimeoutSec, normUsage, checkJudgeEffort } from '../judge.mjs';
+import { runBench, parseArgs as parseBenchArgs, defaultToolExe, ARMS } from '../baseplan-bench.mjs';
 import { makeTable } from '../llm/table.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -26,9 +27,40 @@ fs.writeFileSync(path.join(T, 'fake.mjs'), `
 import fs from 'node:fs';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export default async function (member, brief, turn, sec, opts = {}) {
-  fs.appendFileSync(${JSON.stringify(SEEN)}, JSON.stringify({ member, brief, turn, sec, tag: opts.tag || null, effort: opts.effort || null }) + '\\n');
+  fs.appendFileSync(${JSON.stringify(SEEN)}, JSON.stringify({ member, brief, turn, sec, tag: opts.tag || null, effort: opts.effort || null, turnPrefix: opts.turnPrefix || '', cacheKeyHint: opts.cacheKeyHint || '', noSeed: !!opts.noSeed }) + '\\n');
   const tag = (turn.match(/CASE:(\\w+)/) || [])[1] || 'ok';
-  const j = (text) => ({ ok: true, text, ms: 15, detail: '', model: 'fake-model', usage: { input: brief.length + turn.length, output: text.length } });
+  const j = (text, extraUsage = {}) => ({ ok: true, text, ms: 15, detail: '', model: 'fake-model', usage: { input: brief.length + (opts.turnPrefix || '').length + turn.length, output: text.length, ...extraUsage } });
+  const review = (turn.match(/case=review-([a-z]+)/) || [])[1];
+  if (review) {
+    const plan = {
+      zones: [{ id: 'work', kind: 'craft', rects: [[1,2,5,5]] }],
+      rows: [{ zone: 'work', kind: 'make', from: [1,3], to: [3,3], front: 'S' }],
+      why: 'simulate_plan',
+    };
+    const answer = obj => j(JSON.stringify(obj));
+    const commit = () => answer({ action: 'commit', why: '검토 후 확정' });
+    const inspected = turn.includes('find_sites: fake ok');
+    const checked = turn.includes('simulate_plan: committable=true');
+    const refused = turn.includes('simulate_plan: committable=false');
+    if (review === 'late') {
+      if (turn.includes('committable=false')) return answer(plan);
+      await sleep(1500);
+      return answer({ zones: [], rows: [] });
+    }
+    if (refused) return review === 'fix' ? answer(plan) : commit();
+    if (checked) {
+      if (review === 'stale') return answer({ tool: 'simulate_plan', args: {} });
+      if (review === 'revise') plan.rows[0].to = [4,3];
+      if (review === 'explain') plan.why = '설명만 바꿨다';
+      if (['revise', 'explain', 'manual'].includes(review)) return answer(plan);
+      return commit();
+    }
+    if (review === 'manual') return answer({ action: 'tools', calls: [{ name: 'simulate_plan', args: { draft: plan } }] });
+    if (review === 'lookup' && !inspected) return answer({ tool: 'find_sites', args: { kind: 'row' } });
+    if (review === 'fix' || review === 'failed') return answer({ zones: [], rows: [] });
+    return answer(plan);
+  }
+  if (tag === 'usage_full') return j('{"action":"commit","why":"ok"}', { cached: 120, cache_write: 30, cost_usd: 0.0123 });
   if (tag === 'slow') { await sleep(6500); return j('{"base":["A"]}'); }
   if (tag === 'held') { await sleep(1500); return j('{"base":["A"],"why":"held"}'); }
   if (tag === 'fail') return { ok: false, text: '', ms: 5, detail: 'exit=1 something broke', detail_raw: 'stderr raw detail' };
@@ -209,6 +241,178 @@ ok(cliErr('server error: Anthropic API 오류(529)', 'server') === 'server'
   && cliErr('not logged in: fallback') === 'login'
   && rProtoJ.status === 400 && rProtoJ.j?.error === 'unknown member',
   `cliErr keeps LLM error words (server/refusal/empty) and /v1/judge rejects "constructor" (${rProtoJ.status})`);
+
+// 12. M0+M1a: prefix_text, timeout_sec clamping, system_mode ("base_plan_tools"), noSeed, normalized usage + ms
+{
+  const pref = '[불변 접두부] 지도 스냅샷\n' + 'A'.repeat(200);
+  const rTools = await req('POST', '/v1/judge', body({
+    kind: 'base_plan',
+    prefix_text: pref,
+    map_text: '라운드 2 [도구 결과] CASE:usage_full',
+    map_hash: 'hash_tools_001',
+    timeout_sec: 45,
+    system_mode: 'base_plan_tools',
+  }));
+  const sTools = seen().pop();
+  const jl3 = fs.readFileSync(path.join(T, 'logs', 'judge.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const logTools = jl3.find((l) => l.map_hash === 'hash_tools_001');
+  ok(rTools.status === 200 && rTools.j.ok && rTools.j.answer?.action === 'commit'
+    && sTools.brief === JUDGE_SYS_BASE_PLAN_TOOLS && !JUDGE_SYS_BASE_PLAN_TOOLS.includes('도구를 쓰지 말고')
+    && sTools.turnPrefix === pref && sTools.cacheKeyHint === 'hash_tools_001' && sTools.noSeed === true && sTools.sec === 45
+    && rTools.j.prompt_chars === JUDGE_SYS_BASE_PLAN_TOOLS.length + pref.length + '라운드 2 [도구 결과] CASE:usage_full'.length,
+    'M0+M1a: prefix_text, system_mode=base_plan_tools, timeout_sec=45, cacheKeyHint, noSeed forwarded cleanly');
+  ok(rTools.j.usage && rTools.j.usage.input > 0 && rTools.j.usage.output > 0 && rTools.j.usage.cached === 120 && rTools.j.usage.cache_write === 30 && rTools.j.usage.cost_usd === 0.0123
+    && typeof rTools.j.ms === 'number'
+    && logTools && logTools.usage?.cached === 120 && logTools.usage?.cache_write === 30 && logTools.usage?.cost_usd === 0.0123
+    && typeof logTools.ms === 'number' && logTools.prefix_chars === pref.length && logTools.system_mode === 'base_plan_tools' && logTools.timeout_sec === 45,
+    'M0+M1a: usage (input/output/cached/cache_write/cost_usd) and ms present in both HTTP reply and judge.jsonl');
+
+  // timeout_sec clamping: min 10, max judgeTimeoutSecByKind[kind] (base_plan=240)
+  const rClampLow = await req('POST', '/v1/judge', body({ kind: 'base_plan', timeout_sec: 3, map_hash: 'clamp_low' }));
+  const sClampLow = seen().pop();
+  const rClampHigh = await req('POST', '/v1/judge', body({ kind: 'base_plan', timeout_sec: 999, map_hash: 'clamp_high' }));
+  const sClampHigh = seen().pop();
+  ok(rClampLow.status === 200 && sClampLow.sec === JUDGE_MIN_TIMEOUT_SEC && rClampHigh.status === 200 && sClampHigh.sec === 240
+    && resolveTimeoutSec(undefined, 150) === 150 && resolveTimeoutSec(5, 240) === 10 && resolveTimeoutSec(300, 240) === 240 && resolveTimeoutSec(75, 240) === 75,
+    `M0+M1a: timeout_sec clamped to [10, max] (3->${sClampLow.sec}, 999->${sClampHigh.sec})`);
+
+  // default system_mode and omitted optional fields keep backward compatibility
+  const rDef = await req('POST', '/v1/judge', body({ kind: 'base_plan', system_mode: 'default', map_hash: 'def_mode' }));
+  const sDef = seen().pop();
+  ok(rDef.status === 200 && sDef.brief === JUDGE_SYS && sDef.turnPrefix === '' && sDef.sec === 240 && rDef.j.usage?.cached === 0 && rDef.j.usage?.cost_usd === null
+    && normUsage(null) === null,
+    'M0+M1a: system_mode=default / omitted prefix_text & timeout_sec keep legacy JUDGE_SYS and defaults');
+
+  // validation errors for new optional fields
+  const optBads = [
+    ['prefix_text not string', body({ prefix_text: 123 })],
+    ['prefix + map_text over max', body({ prefix_text: 'p'.repeat(MAP_TEXT_MAX - 10), map_text: 'm'.repeat(20) })],
+    ['timeout_sec 0', body({ timeout_sec: 0 })],
+    ['timeout_sec negative', body({ timeout_sec: -5 })],
+    ['timeout_sec float', body({ timeout_sec: 12.5 })],
+    ['timeout_sec string', body({ timeout_sec: '30' })],
+    ['bad system_mode', body({ system_mode: 'tools' })],
+  ];
+  const optRes = [];
+  let optBadOk = true;
+  for (const [name, b] of optBads) {
+    const r = await req('POST', '/v1/judge', b);
+    optRes.push(`${name}:${r.status}`);
+    if (r.status !== 400 || r.j?.error !== 'bad request') optBadOk = false;
+  }
+  ok(optBadOk, `M0+M1a: invalid optional fields rejected with 400 (${optRes.join(', ')})`);
+}
+
+// 13. M1a: baseplan-bench.mjs 4-arm dry-run (--fake --fake-tool) through real bridge.mjs /v1/judge
+{
+  const benchCases = path.join(T, 'bench-cases', 'syn-bench');
+  const benchOut = path.join(T, 'bench-out');
+  fs.mkdirSync(benchCases, { recursive: true });
+  fs.writeFileSync(path.join(benchCases, 'case.json'), JSON.stringify({ kind: 'base_plan' }));
+  const benchConfig = path.join(T, 'config.json');
+  const parsed = parseBenchArgs(['--cases', benchCases, '--arms', ARMS.join(','), '--config', benchConfig, '--fake', '--fake-tool', '--out', benchOut, '--seed', 'testseed']);
+  const res = await runBench(['--cases', benchCases, '--arms', ARMS.join(','), '--members', 'claude', '--reps', '1', '--config', benchConfig, '--fake', '--fake-tool', '--out', benchOut, '--seed', 'testseed']);
+  const md = fs.readFileSync(path.join(benchOut, 'summary.md'), 'utf8');
+  const blindKey = JSON.parse(fs.readFileSync(path.join(benchOut, 'blind-key.json'), 'utf8'));
+  const blindManifestRaw = fs.readFileSync(path.join(benchOut, 'blind-render-manifest.json'), 'utf8');
+  const blindManifest = JSON.parse(blindManifestRaw);
+  const byArm = res.summary.by_arm;
+  ok(parsed.arms.length === 4 && res.runs.length === 4
+    && byArm.baseline?.strict === 1 && byArm.baseline?.mean_rounds === 1
+    && byArm.precomputed?.strict === 1 && byArm.precomputed?.mean_rounds === 2
+    && byArm.combined?.strict === 1 && byArm.combined?.mean_rounds === 2 && byArm.combined?.committed === 1 && byArm.combined?.usage.cached > 0
+    && byArm.pure?.strict === 1 && byArm.pure?.mean_rounds === 3 && byArm.pure?.committed === 1 && byArm.pure?.usage.cached > 0
+    && md.includes('## Overall by Arm') && md.includes('## Blind PNG Evaluation Index')
+    && blindKey.entries.length === 4 && !fs.existsSync(path.join(benchOut, 'blind-map.json'))
+    && blindManifest.entries.length === 4
+    && blindManifest.entries.every((e) => !('arm' in e) && !('member' in e) && !('rep' in e)
+      && /^B\d{3}$/.test(e.blind_id)
+      && /^blind-inputs\/.+_B\d{3}\.raw\.txt$/.test(e.final_raw)
+      && fs.existsSync(path.join(benchOut, e.final_raw)))
+    && !/(baseline|precomputed|combined|pure|claude-r1)/i.test(blindManifestRaw),
+    'M1a: baseplan-bench.mjs drives all 4 arms via /v1/judge with isolated --config, tracks tool rounds/commit/cache, emits blind-key.json + anonymized blind-render-manifest.json');
+
+  // BP-C7 guards: --bridge + --start-bridge refused, --fake + --bridge refused, missing CoreTests without --fake-tool refused, defaultToolExe uses CoreTests
+  const expectErr = (fn, re) => {
+    try { fn(); return false; } catch (e) { return re.test(String(e.message || e)); }
+  };
+  const bothBridgeErr = expectErr(
+    () => parseBenchArgs(['--cases', benchCases, '--bridge', 'http://127.0.0.1:8331', '--start-bridge', '0']),
+    /--bridge and --start-bridge/i,
+  );
+  const fakeBridgeErr = expectErr(
+    () => parseBenchArgs(['--cases', benchCases, '--fake', '--bridge', 'http://127.0.0.1:' + PORT]),
+    /--fake cannot be used with --bridge/i,
+  );
+  let noSilentFallbackErr = false;
+  try {
+    await runBench(['--cases', benchCases, '--arms', 'baseline', '--config', benchConfig, '--fake', '--tool-exe', path.join(T, 'missing', 'CoreTests.exe'), '--out', path.join(T, 'bench-missing')]);
+  } catch (e) {
+    noSilentFallbackErr = /BasePlanTool executable not found/i.test(String(e.message || e));
+  }
+  const defExe = defaultToolExe();
+  ok(bothBridgeErr && fakeBridgeErr && noSilentFallbackErr && /CoreTests(\.exe|\.dll)?$/i.test(defExe),
+    `BP-C7 bench guards: reject --bridge+--start-bridge (${bothBridgeErr}), reject --fake+--bridge (${fakeBridgeErr}), forbid silent fake-tool fallback (${noSilentFallbackErr}), defaultToolExe=${path.basename(defExe)}`);
+}
+
+// 14. Use the isolated fake bridge and the fake tool, including direct designs and the turn after a check.
+{
+  const run = async (name, options = [], arm = 'combined') => {
+    const dir = path.join(T, 'review-' + name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'case.json'), JSON.stringify({ kind: 'base_plan', first_design: name === 'first' }));
+    const result = await runBench([
+      '--cases', dir, '--arms', arm, '--members', 'claude', '--bridge', 'http://127.0.0.1:' + PORT,
+      '--fake-tool', '--out', path.join(T, 'review-out'), ...options,
+    ]);
+    return result.runs[0];
+  };
+  const kept = await run('keep');
+  const evidence = kept.review.simulations[0];
+  const sent = fs.readFileSync(path.join(kept.run_dir, 'round-2', 'review-turn.txt'), 'utf8');
+  const wrapped = JSON.parse(fs.readFileSync(path.join(kept.run_dir, evidence.request), 'utf8'));
+  const original = JSON.parse(fs.readFileSync(path.join(kept.run_dir, 'round-1', 'raw.txt'), 'utf8'));
+  ok(kept.comparison_pass && kept.rounds === 2 && kept.tool_calls === 1 && kept.committed
+     && kept.review.reviewed && kept.review.same_draft && kept.review.same_layout && kept.review.decision === 'commit'
+     && kept.review.decision_why === '검토 후 확정'
+     && evidence.source === 'automatic' && evidence.presented_round === 2 && evidence.reply_round === 2
+     && sent.includes('avg_walk_steps=4') && kept.review.initial.avg_walk_steps === 4 && kept.review.final.avg_walk_steps === 4
+     && JSON.stringify(wrapped.calls[0].args.draft) === JSON.stringify(original),
+     'A successful direct plan gets one simulation with its original coordinates, then the model can commit it');
+  const revised = await run('revise');
+  const explained = await run('explain');
+  ok(revised.comparison_pass && !revised.committed && revised.rounds === 2 && revised.tool_calls === 1
+     && revised.review.decision === 'submit' && !revised.review.same_layout && !revised.review.same_draft
+     && explained.review.same_layout && !explained.review.same_draft,
+     'The review distinguishes a revised layout from an explanation edit and accepts the next full plan directly');
+  const lookup = await run('lookup');
+  const manual = await run('manual');
+  ok(lookup.rounds === 3 && lookup.tool_calls === 2 && lookup.committed && lookup.review.simulations[0].source === 'automatic'
+     && manual.rounds === 2 && manual.tool_calls === 1 && manual.review.reviewed && manual.review.same_draft
+     && manual.review.simulations[0].source === 'model' && manual.comparison_pass,
+     'Looking up sites still allows a review, while an explicit simulation prevents an extra forced check');
+  const fixed = await run('fix');
+  const failed = await run('failed', ['--max-rounds', '1']);
+  const stale = await run('stale', ['--max-rounds', '2']);
+  ok(fixed.rounds === 2 && fixed.tool_calls === 1 && fixed.review.initial.committable === false && fixed.comparison_pass
+     && failed.review.reviewed && !failed.committed && !failed.comparison_pass && !failed.submitted && failed.rounds === 2
+     && stale.review.simulations.length === 2 && !stale.committed && !stale.comparison_pass && stale.rounds === 3,
+     'One failed-plan review allows correction and never authorizes a rejected or superseded draft');
+  const first = await run('first');
+  const pure = await run('keep', [], 'pure');
+  const short = await run('keep', ['--deadline-sec', '15']);
+  const capped = await run('lookup', ['--max-rounds', '1']);
+  ok(first.tool_calls === 0 && first.rounds === 1 && first.review.skipped_reason === 'first_design'
+     && pure.tool_calls === 0 && pure.rounds === 1 && pure.review.skipped_reason === 'other_arm'
+     && short.comparison_pass && short.rounds === 1 && !short.review.reviewed && short.review.skipped_reason === 'deadline_reserve'
+     && capped.rounds === 2 && capped.tool_calls === 1 && capped.comparison_pass && capped.review.skipped_reason === 'round_limit',
+     'First design, other arms and direct final turns keep the old call budget and report why review was skipped');
+  const late = await run('late', ['--deadline-sec', '37']);
+  ok(late.rounds === 2 && late.tool_calls === 0 && late.force_final && late.comparison_pass
+     && late.review.reviewed && late.review.direct_feedback?.reply_round === 2 && late.review.initial.committable === false
+     && late.review.final.committable === true && late.review.skipped_reason === 'deadline_reserve',
+     'A late direct rejection still gets one correction within the reserve and never opens an extra tool round');
+}
 
 child.kill();
 console.log(fails === 0 ? `ALL ${checks} CHECKS OK` : `FAILED ${fails} of ${checks}`);

@@ -30,6 +30,7 @@ public static class ReportWorldTests
         Stage9bB3BaseFurnaceSingleReadConsistency();
         Stage9bB4SmeltUsableAndShareAlignment();
         CookComboFactsAndOrdering();
+        PromptOptCanDoAndEquipChecks();
     }
 
     static void FoodAndHunger()
@@ -252,7 +253,7 @@ public static class ReportWorldTests
         string smeltRow = cd.GetProperty("smelt").GetProperty("station:Furnace@3,0")[0].GetString();
         Program.Check(cd.GetProperty("store").GetBoolean() && !cd.GetProperty("home").GetBoolean()
             && cd.GetProperty("farm").GetBoolean() && cd.GetProperty("cook").GetBoolean() && !cd.GetProperty("recover_grave").GetBoolean()
-            && smeltRow == "CopperBar: CopperOre 5개당 1개, 1개 약 4초, 지금 가방 10개·" + AIStockScope.NearSmeltLabel + " 5개로 최대 3개(입력 칸 한도 9999개), 최대로 넣으면 다 나오기까지 약 20초(지금 그 시설 남은 시간 포함)"
+            && smeltRow == "CopperBar: CopperOre 5→1(4초) · 가방 10·" + AIStockScope.NearSmeltLabel + " 5 → 최대 3(한도 9999), 완료 약 20초"
             && cd.GetProperty("place")[0].GetString() == "Torch:2",
             "RW6-12 CanDoField renders exact store/home/farm/cook/recover_grave/place/smelt-tail JSON");
         w.CanDo.CanSleep = false;
@@ -1034,7 +1035,7 @@ public static class MemoryOreScene
         unseen[0].X = 99; unseen.Clear(); yield.Amount = 9;
         string sj2 = AIReportWorld.SmeltCanDoJson(wSmelt, s => s);
         Program.Check(sj == sj2
-            && sj == "{\"station:Furnace@1,2\":[\"CopperBar: CopperOre 5개당 1개, 1개 약 4초, 지금 가방 3개·시설 10칸 안 상자 7개(안을 모르는 상자 4개((8,-6) (-32,-1) (1,1) 외 1개))로 최대 2개(입력 칸 한도 50개)\",\"Glass: smelt 지원 안 함 — 한 번에 6개가 나오는 레시피(레시피 수량 2, 기본 수량 3) — 개당 시간·개수 계산이 맞지 않아 지원하지 않음\"]}",
+            && sj == "{\"station:Furnace@1,2\":[\"CopperBar: CopperOre 5→1(4초) · 가방 3·시설 10칸 안 상자 7(안을 모르는 상자 4개((8,-6) (-32,-1) (1,1) 외 1개)) → 최대 2(한도 50)\",\"Glass: smelt 지원 안 함 — 한 번에 6개가 나오는 레시피(레시피 수량 2, 기본 수량 3) — 개당 시간·개수 계산이 맞지 않아 지원하지 않음\"]}",
             $"9b-A18 7 can_do.smelt draws the scope label and the unseen chests from the row's copies: {sj}");
 
         Program.Check(new MateDoing().Text == "서 있음"
@@ -1354,7 +1355,7 @@ public static class MemoryOreScene
             && fEmpty.HasView && !fEmpty.Unknown && fEmpty.OutNow == 0 && fEmpty.Pending == 0
             && !bj.Contains("station:Furnace@90,0") && !bj.Contains("station:Furnace@99,0")
             && root.GetProperty("no_path_live")[0][0].GetInt32() == 77
-            && cdJson.Contains("시설 칸 미확인 — 입력 여유·최대 수·남은 시간 미확인") && !cdJson.Contains("9999")
+            && cdJson.Contains("칸 미확인") && !cdJson.Contains("9999")
             && stText.Contains("station:Furnace@1,0: 입력 CopperOre 10개(CopperBar 2개분), 출력 CopperBar 4개(기지 공용), 남은 약 7초, 마지막 판독 10분 0초 전")
             && !stText.Contains("station:Furnace@5,0") && stText.Contains("station:Furnace@99,0"),
             "9b-B2 T13+N11'. world_facts v5 emits 2-key unknown base row (deduped, pre-budget) and usable object, preserves read/blocked/timer-hidden/empty quantities, omits outside unviewed/FromLoadOnly, keeps no_path_live, and marks can_do unknown");
@@ -1853,5 +1854,66 @@ public static class MemoryOreScene
             && Before(tuples[4], tuples[5])   // non-negative gain beats negative gain
             && Before(tuples[5], tuples[6]),  // better=true beats better=false
             "RW-COOK-5 CookPairBefore satisfies strict weak ordering and prefers buffs/distinct within 5-unit hunger gain buckets");
+    }
+
+    static void PromptOptCanDoAndEquipChecks()
+    {
+        // 1. IsGatherCandidate excludes gear/creatures/non-obtainables/cooked/smelt-only/crafted-placeables/non-stackable structures
+        Program.Check(
+            AIReportWorld.IsGatherCandidate(new GatherFilterFacts { ObjectType = AIChestSort.TypeNonUsable, ObjectTypeName = "NonUsable", IsStackable = true })
+            && AIReportWorld.IsGatherCandidate(new GatherFilterFacts { ObjectType = AIChestSort.TypeNonUsable, ObjectTypeName = "NonUsable", IsStackable = false, IsPetEgg = true })
+            && !AIReportWorld.IsGatherCandidate(new GatherFilterFacts { ObjectType = AIChestSort.TypeNonUsable, ObjectTypeName = "NonUsable", IsStackable = false })
+            && !AIReportWorld.IsGatherCandidate(new GatherFilterFacts { ObjectType = AIChestSort.TypeNonUsable, ObjectTypeName = "NonUsable", IsStackable = true, IsSmeltOnly = true })
+            && AIReportWorld.IsGatherCandidate(new GatherFilterFacts { ObjectType = AIChestSort.TypeEatable, ObjectTypeName = "Eatable", IsStackable = true })
+            && !AIReportWorld.IsGatherCandidate(new GatherFilterFacts { ObjectType = AIChestSort.TypeEatable, ObjectTypeName = "Eatable", IsStackable = true, IsCookedFood = true })
+            && AIReportWorld.IsGatherCandidate(new GatherFilterFacts { ObjectType = AIChestSort.TypePlaceable, ObjectTypeName = "PlaceablePrefab", IsSeed = true })
+            && AIReportWorld.IsGatherCandidate(new GatherFilterFacts { ObjectType = AIChestSort.TypePlaceable, ObjectTypeName = "PlaceablePrefab", TileType = 1, HasCraftRecipe = false })
+            && !AIReportWorld.IsGatherCandidate(new GatherFilterFacts { ObjectType = AIChestSort.TypePlaceable, ObjectTypeName = "PlaceablePrefab", TileType = 1, HasCraftRecipe = true })
+            && !AIReportWorld.IsGatherCandidate(new GatherFilterFacts { ObjectType = AIChestSort.TypePlaceable, ObjectTypeName = "PlaceablePrefab", TileType = 0, IsSeed = false })
+            && !AIReportWorld.IsGatherCandidate(new GatherFilterFacts { ObjectType = 100, ObjectTypeName = "Helm" })
+            && !AIReportWorld.IsGatherCandidate(new GatherFilterFacts { ObjectType = 500, ObjectTypeName = "MiningPick" })
+            && !AIReportWorld.IsGatherCandidate(new GatherFilterFacts { ObjectType = 900, ObjectTypeName = "Creature" })
+            && !AIReportWorld.IsGatherCandidate(new GatherFilterFacts { ObjectType = 1000, ObjectTypeName = "NonObtainable" })
+            && !AIReportWorld.IsGatherCandidate(new GatherFilterFacts { ObjectType = 1500, ObjectTypeName = "Critter" }),
+            "PO-1. IsGatherCandidate filters non-gatherable items while keeping raw resources, natural blocks, seeds, and pet eggs");
+
+        // 2. Two-tier craft rendering in CanDoObject4Zone and CanDoField (ready/pinned items + compact ShortItems tail)
+        var w2 = new ReportWorldFacts
+        {
+            CanDo = new CanDoCoreFacts
+            {
+                CraftGroups = new List<CanDoCraftGroupFact>
+                {
+                    new CanDoCraftGroupFact
+                    {
+                        Where = "손",
+                        Items = new List<CraftRecipeLine> { new CraftRecipeLine { Item = "Torch", Mats = { ("Wood", 1, 5) } } },
+                        ShortItems = new List<string> { "WoodenWorkBench", "WoodBridge" },
+                    },
+                    new CanDoCraftGroupFact
+                    {
+                        Where = "IronAnvil",
+                        ShortItems = new List<string> { "IronHelm", "IronBreastArmor" },
+                    },
+                },
+            },
+        };
+        string j4 = AIReportWorld.CanDoObject4Zone(w2, canRecoverGrave: false, s => s);
+        string jf = AIReportWorld.CanDoField(w2, canRecoverGrave: false, s => s);
+        Program.Check(
+            j4.Contains("\"손\":[\"Torch: Wood 5/1\",\"재료 부족: WoodenWorkBench, WoodBridge\"]")
+            && j4.Contains("\"IronAnvil\":[\"재료 부족: IronHelm, IronBreastArmor\"]")
+            && jf.Contains("\"손\":[\"Torch: Wood 5/1\",\"재료 부족: WoodenWorkBench, WoodBridge\"]")
+            && jf.Contains("\"IronAnvil\":[\"재료 부족: IronHelm, IronBreastArmor\"]"),
+            "PO-2. CanDoObject4Zone and CanDoField render ready/pinned recipes with materials and short recipes as one compact name line: " + j4);
+
+        // 3. EquipTypeMismatch message and AIReportGather wiring (AIInventory.CheckGoal runtime cases live in life-inventory-tests)
+        string eqMsg = AIInventoryGoalForm.EquipTypeMismatch("CopperMiningPick");
+        string gatherSrc = Src("AIReportGather.cs");
+        Program.Check(
+            eqMsg.Contains("CopperMiningPick") && eqMsg.Contains("hold(손에 들기)")
+            && gatherSrc.Contains("F.Gather = FilterGatherItems(")
+            && gatherSrc.Contains("group.ShortItems.Add(x)"),
+            "PO-3. Equip tool mismatch points to hold and AIReportGather wires gather filter + 2-tier craft");
     }
 }

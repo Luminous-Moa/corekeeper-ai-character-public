@@ -547,8 +547,8 @@ if (game) {
   const stored = { ...fields, store: new FileStore(idx) };
   const { queryParts, queryTurn, situationParts } = await import('../front.mjs');
   const hostParts = queryParts(memOf(liveIdx), 'Gemini', 'hello'), canonical = queryParts(stored, 'Gemini', 'hello');
-  ok(hostParts.turn === canonical.turn && hostParts.system === canonical.system && hostParts.turn.length === 295
-    && queryTurn(memOf(liveIdx), 'hello') === canonical.turn, 'r14: a manual index-only context gives the original speech turn');
+  ok(hostParts.turn === canonical.turn && hostParts.system === canonical.system && hostParts.turn.includes('\n\n캐릭터: Gemini')
+    && queryTurn(memOf(liveIdx), 'hello') === queryParts(stored, '', 'hello').turn, 'r14: a manual index-only context gives the original speech turn');
   ok(JSON.stringify(situationParts(memOf(liveIdx), 'Gemini', r14(), { goalFacts: goalFactsOf(r14()), eventsFacts: eventsFrom(r14()) })) === JSON.stringify(situationParts(stored, 'Gemini', r14(), { goalFacts: goalFactsOf(r14()), eventsFacts: eventsFrom(r14()) })),
     'r14: a manual index-only context also builds the situation prompt');
   const R14 = run(r14(), memOf(liveIdx));

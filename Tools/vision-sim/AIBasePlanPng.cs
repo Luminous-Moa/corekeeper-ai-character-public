@@ -10,14 +10,19 @@ using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 
-/// <summary>What a draft put on the map (the vision sim's plain apply fills it).</summary>
+/// <summary>Geometry from the checked plan, or from the older plain apply for an unverified draft.</summary>
 public sealed class PlanOverlay
 {
     public readonly List<(int x, int y, string kind, string zone)> ZoneTiles = new List<(int, int, string, string)>();
-    public readonly List<(int x, int y, char mark)> Slots = new List<(int, int, char)>();   // W make · F smelt · K cook · S station · C chest
+    public readonly List<(int x, int y, char mark)> Slots = new List<(int, int, char)>();   // W make · F smelt · K cook · G power_src · E power_use · S station · C chest
     public readonly HashSet<(int x, int y)> Aisles = new HashSet<(int x, int y)>();
     public readonly HashSet<(int x, int y)> Digs = new HashSet<(int x, int y)>();
     public readonly HashSet<(int x, int y)> Cuts = new HashSet<(int x, int y)>();
+    public readonly HashSet<(int x, int y)> Walls = new HashSet<(int x, int y)>();
+    public readonly HashSet<(int x, int y)> Doors = new HashSet<(int x, int y)>();
+    public readonly HashSet<(int x, int y)> MovedFrom = new HashSet<(int x, int y)>();
+    public readonly HashSet<(int x, int y)> MovedTo = new HashSet<(int x, int y)>();
+    public BasePlanScorecard Scorecard;
     public readonly List<(int x, int y, string text)> Labels = new List<(int, int, string)>();
 }
 
@@ -183,7 +188,7 @@ public static class AIBasePlanPng
     static int Px(PlanSpace s, int x) => Margin + (x - s.Box.x0) * Tile;
     static int Py(PlanSpace s, int y) => Margin + (s.Box.y1 - y) * Tile;
 
-    static PlanCanvas Base(BasePlanGrid g, PlanSpace s, bool objectsLettered)
+    static PlanCanvas Base(BasePlanGrid g, PlanSpace s, string caption = null, PlanOverlay ov = null)
     {
         var b = s.Box;
         int w = (b.x1 - b.x0 + 1) * Tile + 2 * Margin, h = (b.y1 - b.y0 + 1) * Tile + 2 * Margin;
@@ -191,14 +196,43 @@ public static class AIBasePlanPng
         for (int y = b.y0; y <= b.y1; y++)
             for (int x = b.x0; x <= b.x1; x++)
             {
-                char c = g.At(x, y);
+                var t = (x, y);
+                bool cleared = ov != null && (ov.MovedFrom.Contains(t) || ov.Digs.Contains(t));
+                char c = cleared ? '.' : g.At(x, y);
                 int px = Px(s, x), py = Py(s, y);
                 var col = TileColor(c);
+                char mark = c;
+                g.ObjAt.TryGetValue(t, out var obj);
+                if (caption != null && c == 'W' && obj != null)
+                {
+                    mark = MarkOf(AIBasePlanRules.RowKindByName(obj.id));
+                    col = SlotColor(mark);
+                }
                 if (AIBasePlanMap.IsObject(c) || c == 'N') { cv.Fill(px, py, Tile, Tile, TileColor('.')); cv.Fill(px + 1, py + 1, Tile - 2, Tile - 2, col); }
                 else cv.Fill(px, py, Tile, Tile, col);
                 if (c == 'x') for (int i = 0; i < Tile; i += 3) cv.Set(px + i, py + i, C(150, 150, 150));
                 if (c == 'r') cv.Fill(px, py + Tile / 2 - 1, Tile, 2, C(90, 90, 90));
-                if (objectsLettered && (c == 'W' || c == 'C' || c == 'K' || c == 'T' || c == 'D')) cv.Text(px + (Tile - 5) / 2, py + (Tile - 7) / 2, c.ToString(), 1, White);
+                if ("WCKTD".IndexOf(c) >= 0)
+                    cv.Text(px + (Tile - 5) / 2, py + (Tile - 7) / 2, mark.ToString(), 1, mark == 'G' || mark == 'T' ? Black : White);
+                if (caption == null) continue;
+                if (c == 'p')
+                {
+                    cv.Fill(px + 6, py + 6, 2, 6, C(31, 85, 49));
+                    cv.Fill(px + 3, py + 4, 4, 3, C(31, 85, 49));
+                    cv.Fill(px + 7, py + 3, 4, 3, C(202, 238, 110));
+                }
+                bool ancient = obj == null ? g.In.AncientWires.Contains(t) : AIFacilityRules.IsAncientWireByName(obj.id);
+                bool wire = obj == null ? g.In.Wires.Contains(t) : AIFacilityRules.IsWireByName(obj.id);
+                if (!cleared && (ancient || wire) && g.Walkable(x, y))
+                {
+                    var line = ancient ? C(3, 144, 143) : C(209, 96, 25);
+                    cv.Fill(px + 1, py + 1, Tile - 2, Tile - 2, TileColor('.'));
+                    cv.Fill(px + 2, py + 6, Tile - 4, 2, line);
+                    cv.Fill(px + 5, py + 5, 4, 4, line);
+                }
+                if (ov?.Scorecard?.BoundaryClosed == true && ov.Scorecard.Access != null &&
+                    !ov.Scorecard.Access.Inside.Contains(t) && AIBasePlanSpace.Floor(c))
+                    cv.FillA(px, py, Tile, Tile, C(98, 115, 130), 0.34);
             }
         // grid: thin lines every tile, darker every 5 world tiles
         for (int x = b.x0; x <= b.x1 + 1; x++)
@@ -226,11 +260,25 @@ public static class AIBasePlanPng
                 cv.Text(Margin - 4 - tw, Py(s, y) + (Tile - 7) / 2, t, 1, Black);
                 cv.Text(Margin + (b.x1 - b.x0 + 1) * Tile + 4, Py(s, y) + (Tile - 7) / 2, t, 1, Black);
             }
-        cv.Text(4, 4, "N UP  X RIGHT", 1, C(90, 90, 90));
+        if (caption == null) cv.Text(4, 4, "N UP  X RIGHT", 1, C(90, 90, 90));
+        else
+        {
+            var ink = C(30, 55, 78);
+            int width = PlanCanvas.TextW(caption, 1);
+            if (width + 10 <= w) cv.Text(5, 6, caption, 1, ink);
+            else
+            {
+                int split = caption.LastIndexOf("   ", caption.Length / 2, StringComparison.Ordinal);
+                if (split < 0) split = caption.Length / 2;
+                cv.Text(5, 3, caption.Substring(0, split), 1, ink);
+                cv.Text(5, 13, caption.Substring(split).TrimStart(), 1, ink);
+            }
+            if (width + 92 < w) cv.Text(w - 84, 6, "N UP  X RIGHT", 1, C(90, 90, 90));
+        }
         return cv;
     }
 
-    static void Landmarks(BasePlanGrid g, PlanSpace s, PlanCanvas cv)
+    static void Landmarks(BasePlanGrid g, PlanSpace s, PlanCanvas cv, bool replay = false)
     {
         var a = g.A;
         // each core · WayPoint object on its own (a world has several WayPoints), only one inside the picture and no bigger than 5×5
@@ -241,6 +289,16 @@ public static class AIBasePlanPng
             if (bx.x1 - bx.x0 > 4 || bx.y1 - bx.y0 > 4) return;
             if (bx.x0 < s.Box.x0 || bx.x1 > s.Box.x1 || bx.y0 < s.Box.y0 || bx.y1 > s.Box.y1) return;
             int x0 = Px(s, bx.x0), y0 = Py(s, bx.y1), w = (bx.x1 - bx.x0 + 1) * Tile, h = (bx.y1 - bx.y0 + 1) * Tile;
+            if (replay)
+            {
+                foreach (var p in t) cv.FillA(Px(s, p.x), Py(s, p.y), Tile, Tile, col, 0.75);
+                if (t.Count != (bx.x1 - bx.x0 + 1) * (bx.y1 - bx.y0 + 1)) return;
+                cv.Box(x0, y0, w, h, col, 2);
+                int textWidth = PlanCanvas.TextW(tag, 1);
+                if (textWidth + 2 <= w)
+                    cv.Text(x0 + (w - textWidth) / 2, y0 + (tag == "WP" && h >= Tile * 2 ? 3 : (h - 7) / 2), tag, 1, White);
+                return;
+            }
             cv.FillA(x0, y0, w, h, col, 0.55); cv.Box(x0, y0, w, h, col, 2);
             cv.Tag(x0 + w / 2, y0 - 8, tag, 1, White, col);
         }
@@ -248,7 +306,12 @@ public static class AIBasePlanPng
         foreach (var o in a.objects)
         {
             if (o.kind == "core") { Around(o.tiles, C(0, 150, 150), "CORE"); coreSeen = true; }
-            else if (o.id == "WayPoint") Around(o.tiles, C(60, 150, 230), "WP");
+            else if (replay && o.kind == "statue") Around(o.tiles, C(101, 76, 148), "STATUE");
+            else if (o.id == "WayPoint")
+            {
+                var pads = replay ? o.tiles.FindAll(t => g.Walkable(t.x, t.y)) : o.tiles;
+                Around(pads, replay ? C(38, 119, 192) : C(60, 150, 230), "WP");
+            }
         }
         if (!coreSeen && a.hasCore) Around(new List<(int x, int y)> { (a.coreX, a.coreY) }, C(0, 150, 150), "CORE");
         int bpx = Px(s, a.baseX), bpy = Py(s, a.baseY);
@@ -258,7 +321,7 @@ public static class AIBasePlanPng
 
     public static byte[] Turn1(BasePlanGrid g, PlanSpace s)
     {
-        var cv = Base(g, s, true);
+        var cv = Base(g, s);
         var room = C(30, 90, 200); var line = C(200, 0, 160); var farm = C(40, 140, 30);
         foreach (var f in s.Farms)
         {
@@ -296,30 +359,86 @@ public static class AIBasePlanPng
     public static (byte, byte, byte) ZoneColor(string kind) =>
         kind == "craft" ? C(240, 140, 30) : kind == "store" ? C(40, 170, 80) : kind == "farm" ? C(150, 220, 60) : kind == "path" ? C(90, 180, 240) : C(160, 160, 160);
 
-    public static (byte, byte, byte) SlotColor(char m) =>
-        m == 'W' ? C(140, 80, 30) : m == 'F' ? C(235, 110, 20) : m == 'K' ? C(200, 30, 30) : m == 'C' ? C(20, 130, 50) : C(120, 60, 160);
+    public static char MarkOf(string kind) =>
+        kind == "make" ? 'W' : kind == "smelt" ? 'F' : kind == "cook" ? 'K'
+        : kind == "power_src" ? 'G' : kind == "power_use" ? 'E'
+        : kind == "station" ? 'S' : kind == "chest" ? 'C' : '\0';
 
-    public static byte[] Result(BasePlanGrid g, PlanSpace s, PlanOverlay ov)
+    public static (byte, byte, byte) SlotColor(char m) =>
+        m == 'W' ? C(140, 80, 30) : m == 'F' ? C(235, 110, 20) : m == 'K' ? C(200, 30, 30) : m == 'C' ? C(20, 130, 50)
+        : m == 'G' ? C(220, 175, 20) : m == 'E' ? C(145, 55, 210) : C(120, 60, 160);
+
+    public static byte[] Current(BasePlanGrid g, PlanSpace s, string caption)
     {
-        var cv = Base(g, s, true);
-        foreach (var t in ov.Digs) cv.FillA(Px(s, t.x), Py(s, t.y), Tile, Tile, C(238, 224, 196), 0.85);
-        foreach (var z in ov.ZoneTiles) cv.FillA(Px(s, z.x), Py(s, z.y), Tile, Tile, ZoneColor(z.kind), z.kind == "path" ? 0.45 : 0.38);
-        foreach (var t in ov.Aisles) { int px = Px(s, t.x), py = Py(s, t.y); cv.Fill(px + Tile / 2 - 2, py + Tile / 2 - 2, 4, 4, C(40, 120, 220)); }
-        foreach (var t in ov.Digs) cv.Box(Px(s, t.x), Py(s, t.y), Tile, Tile, C(230, 200, 0), 2);
+        var cv = Base(g, s, caption);
+        Landmarks(g, s, cv, true);
+        return cv.Png();
+    }
+
+    public static byte[] Result(BasePlanGrid g, PlanSpace s, PlanOverlay ov, string caption = null)
+    {
+        var cv = Base(g, s, caption, ov);
+        bool InBox(int x, int y) => BasePlanGrid.InRect(s.Box, x, y);
+        foreach (var z in ov.ZoneTiles)
+        {
+            if (!InBox(z.x, z.y)) continue;
+            if (caption != null && !AIBasePlanSpace.Floor(g.At(z.x, z.y)) && !ov.Digs.Contains((z.x, z.y)) && !ov.MovedFrom.Contains((z.x, z.y))) continue;
+            cv.FillA(Px(s, z.x), Py(s, z.y), Tile, Tile, ZoneColor(z.kind), z.kind == "path" ? 0.52 : 0.38);
+        }
+        foreach (var t in ov.Aisles)
+            if (InBox(t.x, t.y)) cv.Fill(Px(s, t.x) + Tile / 2 - 2, Py(s, t.y) + Tile / 2 - 2, 4, 4, C(27, 102, 194));
         foreach (var sl in ov.Slots)
         {
+            if (!InBox(sl.x, sl.y)) continue;
             int px = Px(s, sl.x), py = Py(s, sl.y);
             cv.Fill(px + 1, py + 1, Tile - 2, Tile - 2, SlotColor(sl.mark));
-            cv.Text(px + (Tile - 5) / 2, py + (Tile - 7) / 2, sl.mark.ToString(), 1, White);
+            cv.Text(px + (Tile - 5) / 2, py + (Tile - 7) / 2, sl.mark.ToString(), 1, sl.mark == 'G' ? Black : White);
+            if (ov.MovedTo.Contains((sl.x, sl.y))) cv.Box(px + 2, py + 2, Tile - 4, Tile - 4, C(65, 250, 215));
+        }
+        foreach (var t in ov.Walls)
+        {
+            if (!InBox(t.x, t.y)) continue;
+            int px = Px(s, t.x), py = Py(s, t.y);
+            cv.Fill(px, py, Tile, Tile, C(42, 54, 82));
+            cv.Box(px, py, Tile, Tile, C(110, 165, 235), 2);
+        }
+        foreach (var t in ov.Doors)
+        {
+            if (!InBox(t.x, t.y)) continue;
+            int px = Px(s, t.x), py = Py(s, t.y);
+            cv.Fill(px, py, Tile, Tile, C(245, 190, 45));
+            cv.Box(px, py, Tile, Tile, C(40, 30, 10), 2);
+            var access = ov.Scorecard?.Access;
+            if (access != null)
+            {
+                if (access.Walk(t.x - 1, t.y) && access.Walk(t.x + 1, t.y)) cv.Fill(px, py + 4, Tile, 6, C(255, 229, 136));
+                if (access.Walk(t.x, t.y - 1) && access.Walk(t.x, t.y + 1)) cv.Fill(px + 4, py, 6, Tile, C(255, 229, 136));
+            }
+            cv.Text(px + (Tile - 5) / 2, py + (Tile - 7) / 2, "D", 1, C(30, 20, 10));
+        }
+        foreach (var t in ov.Digs)
+            if (InBox(t.x, t.y)) cv.Box(Px(s, t.x), Py(s, t.y), Tile, Tile, C(244, 201, 19), 2);
+        foreach (var t in ov.MovedFrom)
+        {
+            if (!InBox(t.x, t.y)) continue;
+            int px = Px(s, t.x), py = Py(s, t.y);
+            cv.Fill(px + 1, py + 1, 6, 2, C(204, 55, 34));
+            cv.Fill(px + 1, py + 1, 2, 6, C(204, 55, 34));
         }
         foreach (var t in ov.Cuts)
         {
+            if (!InBox(t.x, t.y)) continue;
             int px = Px(s, t.x), py = Py(s, t.y);
+            if (caption != null)
+            {
+                cv.Fill(px + Tile - 5, py + 1, 4, 4, C(230, 0, 126));
+                continue;
+            }
             cv.FillA(px, py, Tile, Tile, C(255, 80, 160), 0.75);
             cv.Text(px + (Tile - 5) / 2, py + (Tile - 7) / 2, "X", 1, C(120, 0, 60));
         }
-        Landmarks(g, s, cv);
-        foreach (var l in ov.Labels) cv.Tag(Px(s, l.x) + Tile / 2, Py(s, l.y) + Tile / 2, l.text, 1, White, C(40, 40, 40));
+        Landmarks(g, s, cv, caption != null);
+        foreach (var l in ov.Labels) if (InBox(l.x, l.y)) cv.Tag(Px(s, l.x) + Tile / 2, Py(s, l.y) + Tile / 2, l.text, 1, White, C(40, 40, 40));
         return cv.Png();
     }
 }

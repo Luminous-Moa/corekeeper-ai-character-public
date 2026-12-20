@@ -69,6 +69,51 @@ const chatLine = (r) => `${r.error}: ${r.detail}`;
 const haveA = !!(await loadSdk('@anthropic-ai/sdk')), haveO = !!(await loadSdk('openai'));
 if (!haveA || !haveO) console.log(`  SKIPPED: fake-fetch checks (${[!haveA && '@anthropic-ai/sdk', !haveO && 'openai'].filter(Boolean).join(', ')} not in Tools/ai-bridge-setup/node_modules — run npm ci there)`);
 
+// ---------------------------------------------------------------- Direct body() / cacheKey() checks (SDK-independent)
+{
+  const PREFIX = '# 불변 접두부\n지도 스냅샷\n' + 'P'.repeat(200);
+  // Anthropic: byte-identical without turnPrefix; 2nd ephemeral cache breakpoint when turnPrefix is non-empty
+  const aLegacy = A.body({ model: 'claude-opus-5-5', effort: 'high', system: SYSTEM, turn: TURN });
+  const aEmpty = A.body({ model: 'claude-opus-5-5', effort: 'high', system: SYSTEM, turn: TURN, turnPrefix: '' });
+  const aPref = A.body({ model: 'claude-opus-5-5', effort: 'high', system: SYSTEM, turn: TURN, turnPrefix: PREFIX });
+  ok(JSON.stringify(aLegacy) === JSON.stringify(aEmpty)
+    && aLegacy.messages.length === 1 && aLegacy.messages[0].content === TURN
+    && (JSON.stringify(aLegacy).match(/cache_control/g) || []).length === 1,
+    'anthropic body(): omitted / empty turnPrefix produces byte-identical legacy request with 1 cache_control');
+  ok(Array.isArray(aPref.messages[0].content) && aPref.messages[0].content.length === 2
+    && aPref.messages[0].content[0].type === 'text' && aPref.messages[0].content[0].text === PREFIX
+    && JSON.stringify(aPref.messages[0].content[0].cache_control) === '{"type":"ephemeral"}'
+    && aPref.messages[0].content[1].type === 'text' && aPref.messages[0].content[1].text === TURN
+    && !('cache_control' in aPref.messages[0].content[1])
+    && JSON.stringify(aPref.system[0].cache_control) === '{"type":"ephemeral"}'
+    && (JSON.stringify(aPref).match(/cache_control/g) || []).length === 2,
+    'anthropic body(): non-empty turnPrefix adds 2nd ephemeral cache breakpoint before turn');
+
+  // OpenAI: byte-identical without turnPrefix/cacheKeyHint; 2nd explicit cache breakpoint + cacheKeyHint when set
+  const oLegacy = O.body({ model: 'gpt-6.1-terra', effort: 'high', system: SYSTEM, turn: TURN });
+  const oEmpty = O.body({ model: 'gpt-6.1-terra', effort: 'high', system: SYSTEM, turn: TURN, turnPrefix: '', cacheKeyHint: '' });
+  const oPref1 = O.body({ model: 'gpt-6.1-terra', effort: 'high', system: SYSTEM, turn: 'round 1', turnPrefix: PREFIX, cacheKeyHint: 'map_hash_1' });
+  const oPref2 = O.body({ model: 'gpt-6.1-terra', effort: 'high', system: SYSTEM, turn: 'round 2', turnPrefix: PREFIX, cacheKeyHint: 'map_hash_1' });
+  const oPrefOther = O.body({ model: 'gpt-6.1-terra', effort: 'high', system: SYSTEM, turn: 'round 1', turnPrefix: PREFIX, cacheKeyHint: 'map_hash_2' });
+  ok(JSON.stringify(oLegacy) === JSON.stringify(oEmpty)
+    && oLegacy.input[1].content.length === 1 && oLegacy.input[1].content[0].text === TURN
+    && oLegacy.prompt_cache_key === 'ckai-' + sha(SYSTEM).slice(0, 16)
+    && (JSON.stringify(oLegacy).match(/prompt_cache_breakpoint/g) || []).length === 1,
+    'openai body(): omitted / empty turnPrefix produces byte-identical legacy request with 1 explicit breakpoint');
+  ok(oPref1.input[0].content[0].prompt_cache_breakpoint?.mode === 'explicit'
+    && oPref1.input[1].content.length === 2
+    && oPref1.input[1].content[0].type === 'input_text' && oPref1.input[1].content[0].text === PREFIX
+    && JSON.stringify(oPref1.input[1].content[0].prompt_cache_breakpoint) === '{"mode":"explicit"}'
+    && oPref1.input[1].content[1].type === 'input_text' && oPref1.input[1].content[1].text === 'round 1'
+    && !('prompt_cache_breakpoint' in oPref1.input[1].content[1])
+    && (JSON.stringify(oPref1).match(/prompt_cache_breakpoint/g) || []).length === 2
+    && oPref1.prompt_cache_key === oPref2.prompt_cache_key
+    && oPref1.prompt_cache_key !== oLegacy.prompt_cache_key
+    && oPref1.prompt_cache_key !== oPrefOther.prompt_cache_key
+    && O.cacheKey(SYSTEM) === 'ckai-' + sha(SYSTEM).slice(0, 16),
+    'openai body(): non-empty turnPrefix adds 2nd explicit cache breakpoint and cacheKeyHint stabilizes prompt_cache_key across rounds');
+}
+
 // ---------------------------------------------------------------- Anthropic
 if (haveA) {
   const OKBODY = { id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'thinking', thinking: '', signature: 'x' }, { type: 'text', text: '{"say":"네"}' }], stop_reason: 'end_turn', stop_details: null, usage: { input_tokens: 40, cache_read_input_tokens: 5000, cache_creation_input_tokens: 300, output_tokens: 25 } };

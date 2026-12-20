@@ -145,7 +145,7 @@ export default async function (member, brief, turn) {
   const j = (o) => ({ ok: true, text: typeof o === 'string' ? o : JSON.stringify(o), ms: 3, detail: '', model: 'fake', usage: { input: turn.length, cached: 0, output: 40, reasoning: 0 } });
   if (turn.includes('[씨앗]')) return j({ crops: [{ seed: 'HeartBerrySeed', tiles: 16, why: '체력' }, { seed: 'Nope', tiles: 3 }], keep_seeds: ['BombPepperSeed'], why: 't' });
   if (turn.includes('[2턴]')) return j({ confirm: true });   // 3판 2.2: turn 2 confirmed
-  if (turn.includes('[앞 답을 읽지 못함')) return j(GOOD);
+  if (turn.includes('[앞 답을 읽지 못함')) return j(turn.includes('- digs:') ? GOOD : { ...GOOD, digs: [] });
   return j('구역은 남쪽에 밭을 둔다');
 }`);
 const OUT5 = path.join(T, 'out5');
@@ -180,7 +180,7 @@ export default async function (member, brief, turn) {
   const j = (o) => ({ ok: true, text: JSON.stringify(o), ms: 3, detail: '', model: 'fake', usage: { input: turn.length, cached: 0, output: 40, reasoning: 0 } });
   return j({"zones":[{"id":"craft","kind":"craft","rects":[[-12,2,-3,8]]},{"id":"store","kind":"store","rects":[[3,2,12,8]]},{"id":"farm1","kind":"farm","rects":[[-12,-8,12,-3]]},{"id":"path1","kind":"path","rects":[[-12,-1,12,1]]}],"slots":[],"digs":[],
     "rows":[{"zone":"craft","kind":"make","from":[-11,8],"to":[-6,8],"front":"S"},{"zone":"craft","kind":"smelt","from":[-11,3],"to":[-9,3],"front":"N"},{"zone":"craft","kind":"cook","from":[-5,3],"to":[-4,3],"front":"N"},{"zone":"store","kind":"chest","from":[4,8],"to":[10,8],"front":"S"}],
-    "moves":[{"n":1,"to":"craft","why":"a"},{"n":4,"why":"b"},{"n":3,"why":"c"},{"n":2,"why":"d"}],"keep":false,"why":"t"});
+    "moves":[{"n":1,"to":"craft","why":"a"},{"n":6,"why":"b"},{"n":3,"why":"c"},{"n":2,"why":"d"}],"keep":false,"why":"t"});
 }`);
 const OUT8 = path.join(T, 'out8');
 const s8 = await main(['--kind', 'base_plan', '--cases', path.join(B2, 'b2-scatter'), '--members', 'claude', '--reps', '1', '--start-bridge', '0', '--fake', path.join(T, 'fake-move.mjs'), '--config', path.join(T, 'config.json'), '--out', OUT8]);

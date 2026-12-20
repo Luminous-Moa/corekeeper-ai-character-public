@@ -6,7 +6,7 @@
 //   dotnet run -c Release --project Tools/core-tests -- --base-plan-prep <case-dir> <out-dir>
 //       out-dir/prompt.txt (the whole judge text), out-dir/meta.json {kind, world, base, map_hash, prompt_rev, prompt_chars}
 //   dotnet run -c Release --project Tools/core-tests -- --base-plan-check <case-dir> <raw.txt> <asked> <out-dir> [turn]
-//       out-dir/verdict.json  the verdict as the mod reads it, and the scores (path walked again, farm room, keep, coordinates);
+//       out-dir/verdict.json  the verdict as the mod reads it, and the scores (access, farm room, keep, coordinates);
 //                             3판 2.2: "next" — Accept · AcceptThenAsk (turn 2 asked: out-dir/turn2-prompt.txt, the whole text sent) ·
 //                             AskAgain · None; turn 2 (turn = 2): Close ({"confirm":true}, unreadable) or Accept
 //       out-dir/picture.txt   the map with the answer as asked and with the zones · slots · digs the check kept (people look at
@@ -15,7 +15,7 @@
 // case.json (base_plan): {"kind":"base_plan", "area":"area-input.json" (relative to the case), "range":{"zones":[ids]} |
 //   {"rects":[[x1,y1,x2,y2]]} | null, "members":3, "signal":"" | "farm" | "slot:station2x2", "farm_total":20, "farm_lines":[…],
 //   "to_place":[["Workbench",2,2]], "sizes":{"Workbench":[2,2]}, "previous":{"zones":[{id,kind,rects}]}, "notes":[…],
-//   "ledger":[[x,y]] (walls the AI placed: H), "dig_facts":"ready" | "none", "need_digs":true, "base_name":"…"}
+//   "ledger":[[x,y]] (walls the AI placed: H), "dig_facts":"ready" | "none", "need_digs":true, "crop_tiles":[[x,y]], "dug_tiles":[[x,y]], "base_name":"…"}
 // case.json (farm_plan): {"kind":"farm_plan", "members":3, "farm_room":40, "seeds":[{seed,crop,bag,chest,grow_sec,raw,grounds,
 //   ground_ok,planted}], "previous":[["HeartBerrySeed",12]], "notes":[…], "fit":{…} (optional: FitOf below — the zone, the blocks,
 //   the switches; with it the prompt has the beds parts and the check cuts the beds with AIFarmBeds)}
@@ -40,24 +40,12 @@ public static class BasePlanTool
     {
         public string Name = "", Dir = "", Kind = "", World = "";
         public Dictionary<string, object> J;
-        public BasePlanInput In; public BasePlanAsk Ask = new BasePlanAsk(); public bool NeedDigs; public int FarmTotal; public string RoomMarks = FarmRoomMarks;
+        public BasePlanInput In; public BasePlanGrid Grid; public BasePlanAsk Ask;
+        public bool NeedDigs => BasePlanCaseOverlay.NeedDigs(J);
+        public int FarmTotal => Ask.FarmTotal;
+        public string RoomMarks => BasePlanCaseOverlay.RoomMarks(J);
         public FarmPlanInput Farm; public FarmFit Fit;   // fit: the case's "fit" (null: none — the prompt without the ground fix parts)
         public int BaseX, BaseY;
-    }
-
-    static BaseDigFacts Facts() => new BaseDigFacts { Ledger = new AIPlacedWalls(), MadeTileset = ts => false, WallData = ts => ((int, int)?)(50, 0), Explosive = ts => false, BestDamage = 25 };
-
-    static List<(int x1, int y1, int x2, int y2)> Rects(object o)
-    {
-        var l = new List<(int, int, int, int)>();
-        if (o is List<object> rl)
-            foreach (var r in rl)
-                if (r is List<object> p && p.Count == 4 && p.All(q => q is double))
-                {
-                    int a = (int)(double)p[0], b = (int)(double)p[1], c = (int)(double)p[2], e = (int)(double)p[3];
-                    l.Add((Math.Min(a, c), Math.Min(b, e), Math.Max(a, c), Math.Max(b, e)));
-                }
-        return l;
     }
 
     static Case Load(string dir)
@@ -66,7 +54,6 @@ public static class BasePlanTool
         c.J = ExpJson.Parse(File.ReadAllText(Path.Combine(dir, "case.json"), Encoding.UTF8)) as Dictionary<string, object>;
         if (c.J == null) throw new InvalidDataException($"{dir}/case.json: not JSON");
         c.Kind = ExpJson.GetS(c.J, "kind");
-        var notes = ExpJson.GetSA(c.J, "notes");
         if (c.Kind == "farm_plan")
         {
             var f = new FarmPlanInput { Members = ExpJson.GetI(c.J, "members", 3), FarmRoom = ExpJson.GetI(c.J, "farm_room", -1) };
@@ -76,85 +63,22 @@ public static class BasePlanTool
                         GrowSec = ExpJson.GetI(o, "grow_sec"), GroundOk = ExpJson.GetI(o, "ground_ok", -1), Planted = ExpJson.GetI(o, "planted") });
             if (c.J.TryGetValue("previous", out var pv) && pv is List<object> pl)
                 foreach (var p in pl.OfType<List<object>>()) if (p.Count == 2 && p[0] is string s && p[1] is double t) f.Previous.Add((s, (int)t));
-            f.HostNotes.AddRange(notes);
+            f.HostNotes.AddRange(ExpJson.GetSA(c.J, "notes"));
             c.Farm = f;
             if (c.J.TryGetValue("fit", out var fv) && fv is Dictionary<string, object> fd) { c.Fit = FitOf(fd); foreach (var s in f.Seeds) s.Fixable = AIFarmPlanFacts.FixableText(c.Fit, s.Seed); }   // the seed line's ground fix words, as the game's Fill
             c.World = ExpJson.GetS(c.J, "world");
             return c;
         }
         if (c.Kind != "base_plan") throw new InvalidDataException($"{dir}/case.json: kind must be base_plan or farm_plan");
-        string areaFile = Path.GetFullPath(Path.Combine(dir, ExpJson.GetS(c.J, "area") is string af && af != "" ? af : "area-input.json"));
-        string text = File.ReadAllText(areaFile, Encoding.UTF8);
-        if (!AreaInput.TryRead(text, out var a, out string why)) throw new InvalidDataException($"{areaFile}: not area-input v1 ({why})");
-        c.World = a.world; c.BaseX = a.baseX; c.BaseY = a.baseY;
-        var input = new BasePlanInput { Area = a, Members = ExpJson.GetI(c.J, "members", 3), Signal = ExpJson.GetS(c.J, "signal") };
-        input.DigFacts = ExpJson.GetS(c.J, "dig_facts") == "none" ? null : Facts();
-        if (c.J.TryGetValue("ledger", out var lv) && lv is List<object> ll && input.DigFacts != null)
-            foreach (var p in ll.OfType<List<object>>()) if (p.Count == 2) input.DigFacts.Ledger.Note((int)(double)p[0], (int)(double)p[1], "WallDirtBlock", "Gemini", 1, new[] { (a.baseX, a.baseY) });
-        var dump = ExpJson.GetO(ExpJson.Parse(text) as Dictionary<string, object>, "dump");
-        input.CraftableCatalog = ExpJson.GetI(c.J, "craftable_catalog", dump != null ? ExpJson.GetI(dump, "craftable_catalog", -1) : 543);
-        var range = ExpJson.GetO(c.J, "range");
-        if (range != null)
-        {
-            input.Range = new HashSet<(int x, int y)>();
-            var zones = ExpJson.GetSA(range, "zones");
-            if (zones.Count > 0) foreach (var t in AIBaseAreaRules.Range(AIBaseAreaMap.Build(a, ExpJson.GetI(range, "map_ver", 1)), zones).Inside) input.Range.Add(t);   // 가상 벽 검수 중요 4: the zones name the map of the range's map_ver (absent 1, no gaps — the cases of before)
-            foreach (var r in Rects(range.TryGetValue("rects", out var rr) ? rr : null))
-                for (int x = r.x1; x <= r.x2; x++) for (int y = r.y1; y <= r.y2; y++) input.Range.Add((x, y));
-        }
-        if (c.J.TryGetValue("to_place", out var tp) && tp is List<object> tl)
-            foreach (var p in tl.OfType<List<object>>()) if (p.Count == 3 && p[0] is string s) input.ToPlace.Add((s, (int)(double)p[1], (int)(double)p[2]));
-        input.FarmLines.AddRange(ExpJson.GetSA(c.J, "farm_lines"));
-        input.HostNotes.AddRange(notes);
-        var prev = ExpJson.GetO(c.J, "previous");
-        if (prev != null && prev.TryGetValue("zones", out var pz) && pz is List<object> pzl)
-        {
-            input.Previous = new BasePlanRecord();
-            foreach (var z in pzl.OfType<Dictionary<string, object>>())
-            {
-                var bz = new BasePlanZone { Id = ExpJson.GetS(z, "id"), Kind = ExpJson.GetS(z, "kind") };
-                bz.Rects.AddRange(Rects(z.TryGetValue("rects", out var zr) ? zr : null));
-                input.Previous.Zones.Add(bz);
-            }
-        }
-        c.In = input;
-        c.FarmTotal = ExpJson.GetI(c.J, "farm_total", 0);
-        c.NeedDigs = c.J.TryGetValue("need_digs", out var nd) && nd is bool nb && nb;
-        var sizes = new Dictionary<string, (int w, int h)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var p in input.ToPlace) sizes[p.item] = (p.w, p.h);
-        var sz = ExpJson.GetO(c.J, "sizes");
-        if (sz != null) foreach (var kv in sz) if (kv.Value is List<object> wh && wh.Count == 2) sizes[kv.Key] = ((int)(double)wh[0], (int)(double)wh[1]);
-        foreach (var o in a.objects) if ((o.kind == "station" || o.kind == "chest" || o.kind == "pot") && !sizes.ContainsKey(o.id) && o.tiles.Count > 0) { var b = AIBasePlanMap.Box(o.tiles); sizes[o.id] = (b.x1 - b.x0 + 1, b.y1 - b.y0 + 1); }
-        // 검수 좋음 4: 3.4 12's farm room as the mod will count it (FarmRoom = the hoe's rule, H9 / 6A.8): free ground the hoe takes —
-        // '.' ground, 'd' tilled and empty, 'g' dug — not 'p' (a crop on it) nor ',' (a ground fix first, S0 · B5); case.json
-        // "farm_room_ok" (marks) may say otherwise. The dig tiles' ground (DigGroundOk) is not known offline: each counts (S0 전 기본)
-        string marks = ExpJson.GetS(c.J, "farm_room_ok"); if (marks != "") c.RoomMarks = marks;
-        c.Ask = new BasePlanAsk { FarmTotal = c.FarmTotal, SizeOf = item => sizes.TryGetValue(item ?? "", out var s) ? s : ((int, int)?)null };
-        // ②단계 N4: "near" · "move" (the two switches, both off when absent: as ①), "now", "ledger_objects" [[x,y,item,by,origin,unix,moved]],
-        // "inner" [[x,y,items]] (a chest's inside read), "asked_objects" [[x,y,item]]; a workbench's chest group 블록 (Q3-1, the game reads the recipe)
-        input.Move = c.J.TryGetValue("move", out var mvv) && mvv is bool mvb && mvb;   // 3판: "near" is gone (the near fill removed)
-        // 3판 2.3 · 3.1-2: the main base's own judgement unless "for_main_base": false; a case with a "situation" (the vision sim's
-        // redesign cases) or "redesign": true is the host's '설계 다시'
-        input.ForMainBase = !(c.J.TryGetValue("for_main_base", out var fmb) && fmb is bool fmbb && !fmbb);
-        input.Redesign = c.J.ContainsKey("situation") || c.J.TryGetValue("redesign", out var rdv) && rdv is bool rdb && rdb;
-        input.Now = c.J.TryGetValue("now", out var nw) && nw is double nwd ? (long)nwd : 1794800000;
-        if (input.Move)
-        {
-            input.Ledger = new AIPlacedObjects();
-            if (c.J.TryGetValue("ledger_objects", out var lo) && lo is List<object> lol)
-                foreach (var p in lol.OfType<List<object>>()) if (p.Count == 7) input.Ledger.Note((int)(double)p[0], (int)(double)p[1], (string)p[2], (string)p[3], (string)p[4], (long)(double)p[5], (long)(double)p[6], new[] { (a.baseX, a.baseY) });
-        }
-        if (c.J.TryGetValue("inner", out var iv) && iv is List<object> il)
-            foreach (var p in il.OfType<List<object>>()) if (p.Count == 3) input.ObjFacts[((int)(double)p[0], (int)(double)p[1])] = new PlanObjectFact { InnerKnown = true, Inner = (int)(double)p[2] };
-        if (c.J.TryGetValue("asked_objects", out var ao) && ao is List<object> aol)
-        {
-            if (input.Previous == null) input.Previous = new BasePlanRecord();
-            foreach (var p in aol.OfType<List<object>>()) if (p.Count == 3) input.Previous.AskedObjects.Add(new AskedObject { X = (int)(double)p[0], Y = (int)(double)p[1], Item = (string)p[2], Answer = AskedObject.No, Unix = input.Now - 100 });
-        }
+        c.In = BasePlanCaseOverlay.ReadInput(dir, c.J);
+        if (c.J.TryGetValue("full_moves", out var fmv) && fmv is bool fmb && fmb) c.In.OfflineAllMoves = true;
+        c.World = c.In.Area.world; c.BaseX = c.In.Area.baseX; c.BaseY = c.In.Area.baseY;
+        c.Grid = AIBasePlanMap.Build(c.In);
+        c.Ask = BasePlanCaseOverlay.AskOf(c.Grid, c.J, 1);
         return c;
     }
 
-    public const string FarmRoomMarks = ".dg";
+    public const string FarmRoomMarks = BasePlanCaseOverlay.FarmRoomMarks;
 
     // a farm_plan case's "fit": {"ground_on":true, "dig_on":false, "seed_grounds":{"CarrockSeed":["Stone"]}, "region":["Dirt"],
     //   "zone":[{"rect":[x1,y1,x2,y2], "code":".", "ground":"Dirt"}] (later rects over earlier ones), "near_water":[[x,y]],
@@ -204,10 +128,81 @@ public static class BasePlanTool
         Directory.CreateDirectory(outDir);
         string prompt, hash; int rev;
         if (c.Kind == "farm_plan") { prompt = AIFarmPlanRules.Prompt(c.Farm, c.Fit); hash = AIFarmPlanRules.InputHash(c.Farm, c.Fit); rev = AIFarmPlanRules.PromptRev; }
-        else { var g = AIBasePlanMap.Build(c.In); prompt = AIBasePlanMap.Prompt(g); hash = AIBasePlanMap.InputHash(g); rev = AIBasePlanMap.PromptRev; }
+        else { var g = c.Grid; prompt = AIBasePlanMap.Prompt(g); hash = AIBasePlanMap.InputHash(g); rev = AIBasePlanMap.PromptRev; }
         File.WriteAllText(Path.Combine(outDir, "prompt.txt"), prompt, Utf8);
         File.WriteAllText(Path.Combine(outDir, "meta.json"), $"{{\"kind\":{ExpJson.S(c.Kind)},\"world\":{ExpJson.S(WorldOf(c))},\"base\":{{\"id\":\"base\",\"x\":{I(c.BaseX)},\"y\":{I(c.BaseY)}}},\"map_hash\":{ExpJson.S(hash)},\"prompt_rev\":{I(rev)},\"prompt_chars\":{I(prompt.Length)}}}\n", Utf8);
         Console.WriteLine($"BASEPLAN PREP OK: {c.Name} {c.Kind} ({prompt.Length} chars, input {hash}, prompt rev {rev})");
+        return 0;
+    }
+
+    // M1a offline arm preparation: --base-plan-prep-arm <case-dir> <arm:baseline|precomputed|combined|pure> <out-dir>
+    public static int PrepArm(string caseDir, string arm, string outDir)
+    {
+        var c = Load(caseDir);
+        if (c.Kind != "base_plan") throw new InvalidDataException($"PrepArm only supports base_plan cases (got {c.Kind})");
+        Directory.CreateDirectory(outDir);
+        string mode = (arm ?? "baseline").Trim().ToLowerInvariant();
+        var g = c.Grid;
+        string hash = AIBasePlanMap.InputHash(g);
+        AIBasePlanMap.PromptForArm(g, mode, out string prefix, out string turn, c.Ask);
+        bool toolsMode = (mode == "combined" || mode == "pure") && !c.In.FirstDesign;
+        string sysMode = toolsMode ? "base_plan_tools" : "";
+        File.WriteAllText(Path.Combine(outDir, "prefix.txt"), prefix, Utf8);
+        File.WriteAllText(Path.Combine(outDir, "turn.txt"), turn, Utf8);
+        File.WriteAllText(Path.Combine(outDir, "meta.json"),
+            $"{{\"kind\":\"base_plan\",\"case\":{ExpJson.S(c.Name)},\"arm\":{ExpJson.S(mode)},\"world\":{ExpJson.S(WorldOf(c))}," +
+            $"\"base\":{{\"id\":\"base\",\"x\":{I(c.BaseX)},\"y\":{I(c.BaseY)}}},\"map_hash\":{ExpJson.S(hash)}," +
+            $"\"prompt_rev\":{I(AIBasePlanMap.PromptRev)},\"first_design\":{(c.In.FirstDesign ? "true" : "false")}," +
+            $"\"system_mode\":{ExpJson.S(sysMode)},\"prefix_chars\":{I(prefix.Length)},\"turn_chars\":{I(turn.Length)}}}\n", Utf8);
+        Console.WriteLine($"BASEPLAN PREP-ARM OK: {c.Name} arm={mode} prefix={prefix.Length} turn={turn.Length} first={c.In.FirstDesign} hash={hash}");
+        return 0;
+    }
+
+    // M1a offline tool execution: --base-plan-tool-exec <case-dir> <session-state.json> <raw-reply.txt> <out-dir>
+    public static int ToolExec(string caseDir, string sessionStatePath, string rawReplyPath, string outDir)
+    {
+        var c = Load(caseDir);
+        if (c.Kind != "base_plan") throw new InvalidDataException($"ToolExec only supports base_plan cases (got {c.Kind})");
+        Directory.CreateDirectory(outDir);
+        var g = c.Grid;
+        var ctx = new BasePlanContext(g, c.Ask, jobId: c.Name, generation: 1);
+        var session = File.Exists(sessionStatePath)
+            ? BasePlanToolSession.ReadJson(File.ReadAllText(sessionStatePath, Encoding.UTF8))
+            : new BasePlanToolSession();
+        string raw = File.Exists(rawReplyPath) ? File.ReadAllText(rawReplyPath, Encoding.UTF8) : "";
+        var exec = AIBasePlanTools.ExecuteBatch(ctx, session, raw);
+
+        string stateDir = Path.GetDirectoryName(Path.GetFullPath(sessionStatePath));
+        if (!string.IsNullOrEmpty(stateDir)) Directory.CreateDirectory(stateDir);
+        File.WriteAllText(sessionStatePath, session.WriteJson(), Utf8);
+
+        string verdictJson = "null";
+        string scorecardJson = exec.Scorecard != null ? exec.Scorecard.ToJson() : "null";
+        if (!string.IsNullOrEmpty(exec.FinalJson))
+            File.WriteAllText(Path.Combine(outDir, "final-raw.txt"), exec.FinalJson, Utf8);
+        if (exec.Verdict != null)
+        {
+            string usedRaw = !string.IsNullOrEmpty(exec.FinalJson) ? exec.FinalJson : raw;
+            var s = Score(c, g, exec.Verdict, usedRaw, exec.Scorecard);
+            verdictJson = VerdictJson(c, g, exec.Verdict, s, 1).TrimEnd();
+            File.WriteAllText(Path.Combine(outDir, "picture.txt"), Picture(c, g, exec.Verdict, s, usedRaw), Utf8);
+        }
+
+        var rsb = new StringBuilder();
+        rsb.Append("{\"status\":").Append(ExpJson.S(exec.Status))
+           .Append(",\"case\":").Append(ExpJson.S(c.Name))
+           .Append(",\"map_hash\":").Append(ExpJson.S(ctx.MapHash))
+           .Append(",\"round\":").Append(I(session.Round))
+           .Append(",\"calls_executed\":").Append(I(exec.CallsExecuted))
+           .Append(",\"committed\":").Append(exec.Committed ? "true" : "false")
+           .Append(",\"commit_why\":").Append(ExpJson.S(exec.CommitWhy))
+           .Append(",\"error\":").Append(ExpJson.S(exec.Error))
+           .Append(",\"tool_output\":").Append(ExpJson.S(exec.ToolOutput))
+           .Append(",\"verdict\":").Append(verdictJson)
+           .Append(",\"scorecard\":").Append(scorecardJson)
+           .Append("}\n");
+        File.WriteAllText(Path.Combine(outDir, "result.json"), rsb.ToString(), Utf8);
+        Console.WriteLine($"BASEPLAN TOOL-EXEC {c.Name}: status={exec.Status} round={session.Round} calls={exec.CallsExecuted} committed={exec.Committed}{(exec.Error != "" ? " err=" + exec.Error : "")}");
         return 0;
     }
 
@@ -243,7 +238,7 @@ public static class BasePlanTool
         }
         else
         {
-            var g = AIBasePlanMap.Build(c.In);
+            var g = c.Grid;
             // 3판 2.2-5: turn 2 — {"confirm":true} before the check (Close), else the whole answer read once (unreadable: Close)
             if (turn == 2 && AIBasePlanRules.Confirm(raw))
             {
@@ -252,12 +247,12 @@ public static class BasePlanTool
                 return 0;
             }
             c.Ask.Asked = turn == 2 ? AIBasePlanRules.AskMax : asked;
-            c.Ask.FarmRoomOk = (x, y) => c.RoomMarks.IndexOf(g.At(x, y)) >= 0;
             var v = AIBasePlanRules.Check(g, raw, c.Ask);
-            var s = Score(c, g, v, raw);
+            var sc = AIBasePlanTools.EvaluateScorecard(new BasePlanContext(g, c.Ask, jobId: c.Name, generation: 1), v);
+            var s = Score(c, g, v, raw, sc);
             json = VerdictJson(c, g, v, s, asked);
             string next = turn == 2 ? (v.Result == BasePlanVerdict.Kind.Accept ? "Accept" : "Close") : v.Result == BasePlanVerdict.Kind.Accept && v.NeedsTurn2 ? "AcceptThenAsk" : v.Result.ToString();
-            json = json.TrimEnd().TrimEnd('}') + $",\"turn\":{I(turn)},\"next\":{ExpJson.S(next)}}}\n";
+            json = json.TrimEnd().TrimEnd('}') + $",\"turn\":{I(turn)},\"next\":{ExpJson.S(next)},\"scorecard\":{sc.ToJson()}}}\n";
             if (next == "AcceptThenAsk") File.WriteAllText(Path.Combine(outDir, "turn2-prompt.txt"), AIBasePlanMap.Prompt(g) + "\n" + AIBasePlanMap.Turn2Text(g, v, raw), Utf8);
             File.WriteAllText(Path.Combine(outDir, "result-map.txt"), AIBasePlanMap.ResultLegend + AIBasePlanMap.ResultMap(g, v) + AIBasePlanMap.Applied(v), Utf8);
             File.WriteAllText(Path.Combine(outDir, "picture.txt"), Picture(c, g, v, s, raw), Utf8);
@@ -276,27 +271,25 @@ public static class BasePlanTool
     }
     sealed class Scores
     {
-        public bool PathOk = true; public string PathWhy = "";
-        public int FarmRoom, DigAsked, KeepLost = -1; public string KeepWhy = "";
+        public BasePlanScorecard Card;
+        public bool PathOk => Card?.Access != null && Card.PathOk;
+        public string PathWhy = "";
+        public int FarmRoom => Card?.FarmRoom ?? 0;
+        public int DigAsked, KeepLost = -1; public string KeepWhy = "";
         public readonly List<RectScore> Rects = new List<RectScore>();
         public readonly Dictionary<string, int> Skips = new Dictionary<string, int>(StringComparer.Ordinal);
         public HashSet<(int x, int y)> DigTiles = new HashSet<(int x, int y)>();
         public int SlotsDropped;
     }
 
-    static Scores Score(Case c, BasePlanGrid g, BasePlanVerdict v, string raw)
+    static Scores Score(Case c, BasePlanGrid g, BasePlanVerdict v, string raw, BasePlanScorecard card)
     {
-        var s = new Scores();
+        var s = new Scores { Card = card };
+        if (card?.Access == null) s.PathWhy = string.IsNullOrEmpty(v.Error) ? "접근 검사 결과 없음" : v.Error;
+        else if (!s.PathOk) s.PathWhy = string.Join(" · ", card.Access.Issues);
         foreach (var dg in v.Digs) foreach (var t in dg.tiles) s.DigTiles.Add(t);
         foreach (var k in v.DigSkips) { string w = k.Why.Length > 40 ? k.Why.Substring(0, 40) : k.Why; s.Skips[w] = (s.Skips.TryGetValue(w, out int n) ? n : 0) + 1; }
         s.SlotsDropped = v.Warnings.Count(w => w.StartsWith("slots ") && w.Contains("버림"));
-        char Post(int x, int y) => s.DigTiles.Contains((x, y)) ? 'g' : g.At(x, y);
-        // farm room (3.4 12's count: dig tiles count, else . d p g)
-        foreach (var z in v.Zones)
-            if (z.Kind == "farm" && v.ZoneTiles.TryGetValue(z.Id, out var ft))
-                foreach (var t in ft) if (s.DigTiles.Contains(t) || c.RoomMarks.IndexOf(Post(t.x, t.y)) >= 0 && !AIBasePlanRules.NearRailOrFloor(g, t.x, t.y)) s.FarmRoom++;   // 3판 C4b: as the mod counts the room
-        // the path walked again (independent of the Filler): after the digs, the slots blocked
-        if (v.Result == BasePlanVerdict.Kind.Accept) Walk(c, g, v, s);
         // the raw rects (coordinates)
         var d = AIBaseAreaRules.Object(raw, out _);
         if (d != null)
@@ -305,17 +298,21 @@ public static class BasePlanTool
             var digRects = new List<(string, (int x1, int y1, int x2, int y2))>();
             if (d.TryGetValue("digs", out var dv) && dv is List<object> dl)
                 foreach (var o in dl.OfType<Dictionary<string, object>>())
-                    foreach (var r in Rects(o.TryGetValue("rects", out var rr) ? rr : null))
+                    foreach (var r in BasePlanCaseOverlay.Rects(o.TryGetValue("rects", out var rr) ? rr : null))
                     {
                         digRects.Add((ExpJson.GetS(o, "for"), r));
-                        for (int x = r.x1; x <= r.x2; x++) for (int y = r.y1; y <= r.y2; y++) if (AIBasePlanMap.IsWall(g.At(x, y))) { if (digCover.Add((x, y))) s.DigAsked++; }
+                        long xLo = Math.Max((long)r.x1, g.A.loX), xHi = Math.Min((long)r.x2, (long)g.A.loX + g.A.n - 1);
+                        long yLo = Math.Max((long)r.y1, g.A.loY), yHi = Math.Min((long)r.y2, (long)g.A.loY + g.A.n - 1);
+                        for (long lx = xLo; lx <= xHi; lx++)
+                            for (long ly = yLo; ly <= yHi; ly++)
+                                if (AIBasePlanMap.IsWall(g.At((int)lx, (int)ly))) { if (digCover.Add(((int)lx, (int)ly))) s.DigAsked++; }
                     }
             if (d.TryGetValue("zones", out var zv) && zv is List<object> zl)
                 foreach (var o in zl.OfType<Dictionary<string, object>>())
                 {
                     string kind = ExpJson.GetS(o, "kind");
                     if (Array.IndexOf(AIBasePlanRules.Kinds, kind) < 0) continue;
-                    foreach (var r in Rects(o.TryGetValue("rects", out var rr) ? rr : null)) s.Rects.Add(Rate(g, ExpJson.GetS(o, "id"), kind, r, digCover));
+                    foreach (var r in BasePlanCaseOverlay.Rects(o.TryGetValue("rects", out var rr) ? rr : null)) s.Rects.Add(Rate(g, ExpJson.GetS(o, "id"), kind, r, digCover));
                 }
             foreach (var (f, r) in digRects) s.Rects.Add(Rate(g, f, "dig", r, digCover));
         }
@@ -353,18 +350,27 @@ public static class BasePlanTool
             case "farm": return ".,dpg".IndexOf(c) >= 0;
             case "craft": return ".,=gWK".IndexOf(c) >= 0;
             case "store": return ".,=gC".IndexOf(c) >= 0;
-            default: return ".,dpg=rNT".IndexOf(c) >= 0 || c == 'D';
+            default: return g.Walkable(x, y);
         }
     }
 
     static RectScore Rate(BasePlanGrid g, string zone, string kind, (int x1, int y1, int x2, int y2) r, HashSet<(int x, int y)> digCover)
     {
-        var s = new RectScore { Zone = zone, Kind = kind, R = r, Tiles = (r.x2 - r.x1 + 1) * (r.y2 - r.y1 + 1) };
-        if (s.Tiles > 4096) { s.Valid0 = s.ValidBest = double.NaN; return s; }
+        long wxL = (long)r.x2 - r.x1 + 1, wyL = (long)r.y2 - r.y1 + 1;
+        bool tooBig = wxL <= 0 || wyL <= 0 || wxL > 4096 || wyL > 4096 || wxL * wyL > 4096;
+        int tiles = tooBig ? (int)Math.Min(int.MaxValue, wxL > 0 && wyL > 0 && wxL <= int.MaxValue / wyL ? wxL * wyL : int.MaxValue) : (int)(wxL * wyL);
+        var s = new RectScore { Zone = zone, Kind = kind, R = r, Tiles = tiles };
+        if (tooBig) { s.Valid0 = s.ValidBest = double.NaN; return s; }
         double Share(int dx, int dy)
         {
             int ok = 0;
-            for (int x = r.x1; x <= r.x2; x++) for (int y = r.y1; y <= r.y2; y++) if (FitsKind(g, kind, x + dx, y + dy, digCover)) ok++;
+            for (long lx = r.x1; lx <= r.x2; lx++)
+                for (long ly = r.y1; ly <= r.y2; ly++)
+                {
+                    long tx = lx + dx, ty = ly + dy;
+                    if (tx >= int.MinValue && tx <= int.MaxValue && ty >= int.MinValue && ty <= int.MaxValue
+                        && FitsKind(g, kind, (int)tx, (int)ty, digCover)) ok++;
+                }
             return (double)ok / s.Tiles;
         }
         s.Valid0 = Share(0, 0); s.ValidBest = s.Valid0;
@@ -380,8 +386,8 @@ public static class BasePlanTool
         double gain = (s.ValidBest - s.Valid0) * s.Tiles;
         s.Miscount = (s.Dx != 0 || s.Dy != 0) && s.ValidBest >= 0.9 && gain >= Math.Max(2, 0.1 * s.Tiles) - 1e-9;
         // overshoot: the outer one or two lines of a side do not fit while the rest does
-        double Line(bool vertical, int at, int from, int to) { int ok = 0, n = 0; for (int k = from; k <= to; k++) { n++; if (FitsKind(g, kind, vertical ? at : k, vertical ? k : at, digCover)) ok++; } return n == 0 ? 1 : (double)ok / n; }
-        double Inner(int x1, int y1, int x2, int y2) { int ok = 0, n = 0; for (int x = x1; x <= x2; x++) for (int y = y1; y <= y2; y++) { n++; if (FitsKind(g, kind, x, y, digCover)) ok++; } return n == 0 ? 0 : (double)ok / n; }
+        double Line(bool vertical, int at, int from, int to) { int ok = 0, n = 0; for (long lk = from; lk <= to; lk++) { n++; if (FitsKind(g, kind, vertical ? at : (int)lk, vertical ? (int)lk : at, digCover)) ok++; } return n == 0 ? 1 : (double)ok / n; }
+        double Inner(int x1, int y1, int x2, int y2) { int ok = 0, n = 0; for (long lx = x1; lx <= x2; lx++) for (long ly = y1; ly <= y2; ly++) { n++; if (FitsKind(g, kind, (int)lx, (int)ly, digCover)) ok++; } return n == 0 ? 0 : (double)ok / n; }
         void Side(string name, bool vertical, int outer, int step, int w, Func<int, (int, int, int, int)> rest)
         {
             if (w < 3) return;
@@ -389,7 +395,7 @@ public static class BasePlanTool
             while (k < 2 && k < w - 1 && Line(vertical, outer + step * k, vertical ? r.y1 : r.x1, vertical ? r.y2 : r.x2) <= 0.2) k++;
             if (k > 0 && Inner(rest(k).Item1, rest(k).Item2, rest(k).Item3, rest(k).Item4) >= 0.9) s.Over.Add($"{name}+{k}");
         }
-        int wx = r.x2 - r.x1 + 1, wy = r.y2 - r.y1 + 1;
+        int wx = (int)wxL, wy = (int)wyL;
         Side("x1", true, r.x1, 1, wx, k => (r.x1 + k, r.y1, r.x2, r.y2));
         Side("x2", true, r.x2, -1, wx, k => (r.x1, r.y1, r.x2 - k, r.y2));
         Side("y1", false, r.y1, 1, wy, k => (r.x1, r.y1 + k, r.x2, r.y2));
@@ -397,58 +403,48 @@ public static class BasePlanTool
         return s;
     }
 
-    static void Walk(Case c, BasePlanGrid g, BasePlanVerdict v, Scores s)
+    static string Runs(IEnumerable<(int x, int y)> tiles) =>
+        tiles == null ? "[]" : AIBasePlanSet.Runs(AIBasePlanRules.ToRuns(tiles));
+
+    static string Point(int x, int y) => $"[{I(x)},{I(y)}]";
+
+    static string Points(IEnumerable<(int x, int y)> tiles) =>
+        "[" + string.Join(",", tiles.Select(t => Point(t.x, t.y))) + "]";
+
+    // Follow the indoor distances already checked by the planner. Prefer straight stretches on a tie.
+    static string DoorPaths(AIBasePlanAccess access, IEnumerable<(int x, int y)> doors)
     {
-        var block = new HashSet<(int x, int y)>();
-        foreach (var sl in v.Slots) if (sl.By != "seen") for (int x = sl.X; x < sl.X + sl.W; x++) for (int y = sl.Y; y < sl.Y + sl.H; y++) block.Add((x, y));
-        // a tile one walks on, the slots' footprints left out (the mod's Walkable before any slot is placed)
-        bool Floor(int x, int y, bool after)
+        var dist = access?.Indoors;
+        if (dist == null) return "[]";
+        var paths = new List<string>();
+        var directions = new (int x, int y)[] { (1, 0), (0, 1), (-1, 0), (0, -1) };
+        foreach (var door in doors)
         {
-            if (!g.InPlan(x, y)) return false;
-            char ch = after && s.DigTiles.Contains((x, y)) ? 'g' : g.At(x, y);
-            if (ch == 'x') { char rc = g.A.At(x, y); return rc == '.' || rc == '='; }
-            return ".,dpg=rNT".IndexOf(ch) >= 0 || ch == 'D';
-        }
-        HashSet<(int x, int y)> Reach(bool after)
-        {
-            bool Open(int x, int y) => !block.Contains((x, y)) && Floor(x, y, after);
-            var seen = new HashSet<(int x, int y)>(); var q = new Queue<(int x, int y)>();
-            void Seed(int x, int y) { if (Open(x, y) && seen.Add((x, y))) q.Enqueue((x, y)); }
-            Seed(g.A.baseX, g.A.baseY);
-            if (q.Count == 0) for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) Seed(g.A.baseX + dx, g.A.baseY + dy);
-            if (q.Count == 0 && g.ObjAt.TryGetValue((g.A.baseX, g.A.baseY), out var o)) foreach (var t in o.tiles) { Seed(t.x + 1, t.y); Seed(t.x - 1, t.y); Seed(t.x, t.y + 1); Seed(t.x, t.y - 1); }
-            while (q.Count > 0)
+            if (!dist.TryGetValue(door, out int steps)) continue;
+            var p = door;
+            var points = new List<(int x, int y)> { p };
+            int heading = 0;
+            while (steps > 0)
             {
-                var t = q.Dequeue();
-                Seed(t.x + 1, t.y); Seed(t.x - 1, t.y); Seed(t.x, t.y + 1); Seed(t.x, t.y - 1);
+                int scan = 0;
+                for (; scan < directions.Length; scan++)
+                {
+                    int k = (heading + scan) % directions.Length;
+                    var previous = (p.x + directions[k].x, p.y + directions[k].y);
+                    if (!dist.TryGetValue(previous, out int n) || n != steps - 1) continue;
+                    points.Add(previous);
+                    p = previous;
+                    heading = k;
+                    steps--;
+                    break;
+                }
+                if (scan == directions.Length) break;
             }
-            return seen;
+            if (steps != 0) continue;
+            points.Reverse();
+            paths.Add(Points(points));
         }
-        bool StandReached(BasePlanSlot sl, HashSet<(int x, int y)> r)
-        {
-            for (int x = sl.X; x < sl.X + sl.W; x++) if (r.Contains((x, sl.Y - 1)) || r.Contains((x, sl.Y + sl.H))) return true;
-            for (int y = sl.Y; y < sl.Y + sl.H; y++) if (r.Contains((sl.X - 1, y)) || r.Contains((sl.X + sl.W, y))) return true;
-            return false;
-        }
-        // 검수 9100398d 꼭 1 (the mod's rule 7): a zone tile is reached, or it is floor and a 4-neighbour of it is — the neighbour of a
-        // wall or object tile in the zone does not count
-        bool Touch(HashSet<(int x, int y)> r, (int x, int y) t) => r.Contains(t) || Floor(t.x, t.y, true) && (r.Contains((t.x + 1, t.y)) || r.Contains((t.x - 1, t.y)) || r.Contains((t.x, t.y + 1)) || r.Contains((t.x, t.y - 1)));
-        var why = new List<string>();
-        var ra = Reach(true);
-        if (ra.Count == 0) why.Add("기지 지점에서 걸을 칸이 없음");
-        foreach (var sl in v.Slots) if (sl.By != "seen" && !StandReached(sl, ra)) why.Add($"자리 {sl.Item} ({sl.X},{sl.Y}) 설 칸에 못 감(캔 뒤)");
-        foreach (var z in v.Zones) if (z.Kind != "path" && v.ZoneTiles.TryGetValue(z.Id, out var zt) && zt.Count > 0 && !zt.Any(t => Touch(ra, t))) why.Add($"구역 {z.Id} 에 못 감(캔 뒤)");
-        if (s.DigTiles.Count > 0)
-        {
-            var rb = Reach(false);
-            foreach (var sl in v.Slots)
-            {
-                bool onDig = false;
-                for (int x = sl.X; x < sl.X + sl.W; x++) for (int y = sl.Y; y < sl.Y + sl.H; y++) if (s.DigTiles.Contains((x, y))) onDig = true;
-                if (sl.By != "seen" && !onDig && !StandReached(sl, rb)) why.Add($"자리 {sl.Item} ({sl.X},{sl.Y}) 설 칸에 못 감(캐기 전)");
-            }
-        }
-        s.PathOk = why.Count == 0; s.PathWhy = string.Join("; ", why);
+        return "[" + string.Join(",", paths) + "]";
     }
 
     static string VerdictJson(Case c, BasePlanGrid g, BasePlanVerdict v, Scores s, int asked)
@@ -457,18 +453,26 @@ public static class BasePlanTool
         sb.Append("{\"kind\":\"base_plan\",\"case\":").Append(ExpJson.S(c.Name)).Append(",\"asked\":").Append(I(asked)).Append(",\"result\":").Append(ExpJson.S(v.Result.ToString()))
           .Append(",\"error\":").Append(ExpJson.S(v.Error)).Append(",\"why\":").Append(ExpJson.S(v.Why)).Append(",\"keep\":").Append(v.Keep ? "true" : "false")
           .Append(",\"signal\":").Append(ExpJson.S(c.In.Signal)).Append(",\"signal_solved\":").Append(v.SignalSolved ? "true" : "false").Append(",\"signal_why\":").Append(ExpJson.S(v.SignalWhy));
-        sb.Append(",\"zones\":[").Append(string.Join(",", v.Zones.Select(z => $"{{\"id\":{ExpJson.S(z.Id)},\"kind\":{ExpJson.S(z.Kind)},\"rects\":{AIBasePlanMap.Rects(z.Rects)},\"tiles\":{I(v.ZoneTiles.TryGetValue(z.Id, out var t) ? t.Count : 0)}}}"))).Append(']');
-        sb.Append(",\"slots\":[").Append(string.Join(",", v.Slots.Select(x => $"{{\"id\":{ExpJson.S(x.Id)},\"zone\":{ExpJson.S(x.Zone)},\"item\":{ExpJson.S(x.Item)},\"x\":{I(x.X)},\"y\":{I(x.Y)},\"w\":{I(x.W)},\"h\":{I(x.H)},\"by\":{ExpJson.S(x.By)}}}"))).Append(']');
+        sb.Append(",\"zones\":[").Append(string.Join(",", v.Zones.Select(z =>
+        {
+            v.ZoneTiles.TryGetValue(z.Id, out var tiles);
+            return $"{{\"id\":{ExpJson.S(z.Id)},\"kind\":{ExpJson.S(z.Kind)},\"rects\":{AIBasePlanMap.Rects(z.Rects)},\"tiles\":{I(tiles?.Count ?? 0)},\"runs\":{Runs(tiles)}}}";
+        }))).Append(']');
+        sb.Append(",\"slots\":[").Append(string.Join(",", v.Slots.Select(x =>
+            $"{{\"id\":{ExpJson.S(x.Id)},\"zone\":{ExpJson.S(x.Zone)},\"item\":{ExpJson.S(x.Item)},\"x\":{I(x.X)},\"y\":{I(x.Y)},\"w\":{I(x.W)},\"h\":{I(x.H)},\"by\":{ExpJson.S(x.By)},\"use\":{ExpJson.S(x.Use)},\"for_move\":{ExpJson.S(x.ForMove)}}}"))).Append(']');
         sb.Append(",\"unplaced\":").Append(ExpJson.Arr(v.Unplaced)).Append(",\"slots_dropped\":").Append(I(s.SlotsDropped));
-        sb.Append(",\"digs\":[").Append(string.Join(",", v.Digs.Select(x => $"{{\"for\":{ExpJson.S(x.forZone)},\"tiles\":{I(x.tiles.Count)},\"runs\":[{string.Join(",", AIBasePlanRules.ToRuns(x.tiles).Select(rn => $"[{I(rn.y)},{I(rn.x0)},{I(rn.x1)}]"))}]}}"))).Append(']');
+        sb.Append(",\"digs\":[").Append(string.Join(",", v.Digs.Select(x => $"{{\"for\":{ExpJson.S(x.forZone)},\"tiles\":{I(x.tiles.Count)},\"runs\":{Runs(x.tiles)}}}"))).Append(']');
         sb.Append(",\"dig_tiles\":").Append(I(v.DigTiles)).Append(",\"dig_asked\":").Append(I(s.DigAsked)).Append(",\"dig_skips\":{").Append(string.Join(",", s.Skips.Select(kv => $"{ExpJson.S(kv.Key)}:{I(kv.Value)}"))).Append('}');
         sb.Append(",\"need_digs\":").Append(c.NeedDigs ? "true" : "false");
         // 검수 좋음 3: no tile overlay (rail, tilled ground, crops, not hoeable) in the input → '=' may be rail, '.' may be tilled or
         // planted: slots and farm room may be more than the mod will find (optimistic)
         sb.Append(",\"overlay\":").Append(c.In.Tiles.Count > 0 ? "true" : "false").Append(",\"farm_room_rule\":").Append(ExpJson.S($"marks {c.RoomMarks}, dig tiles all"));
-        bool strict = v.Result == BasePlanVerdict.Kind.Accept && s.PathOk && (!c.NeedDigs || v.DigTiles > 0) && (c.FarmTotal <= 0 || s.FarmRoom >= c.FarmTotal);
+        sb.Append(",\"farm_total_known\":").Append(BasePlanCaseOverlay.FarmTotalKnown(c.J) ? "true" : "false")
+          .Append(",\"to_place_known\":").Append(c.J.TryGetValue("to_place", out var tp) && tp is List<object> places && places.Count == c.In.ToPlace.Count ? "true" : "false");
+        bool farmOk = s.Card?.Accepted == true ? s.Card.FarmOk : c.FarmTotal <= 0;
+        bool strict = v.Result == BasePlanVerdict.Kind.Accept && s.PathOk && (!c.NeedDigs || v.DigTiles > 0) && farmOk;
         sb.Append(",\"strict\":").Append(strict ? "true" : "false");
-        sb.Append(",\"farm_total\":").Append(I(c.FarmTotal)).Append(",\"farm_room\":").Append(I(s.FarmRoom)).Append(",\"farm_ok\":").Append(c.FarmTotal <= 0 || s.FarmRoom >= c.FarmTotal ? "true" : "false");
+        sb.Append(",\"farm_total\":").Append(I(c.FarmTotal)).Append(",\"farm_room\":").Append(I(s.FarmRoom)).Append(",\"farm_ok\":").Append(farmOk ? "true" : "false");
         sb.Append(",\"path_ok\":").Append(v.Result == BasePlanVerdict.Kind.Accept ? (s.PathOk ? "true" : "false") : "null").Append(",\"path_why\":").Append(ExpJson.S(s.PathWhy));
         sb.Append(",\"keep_lost\":").Append(s.KeepLost < 0 ? "null" : I(s.KeepLost)).Append(",\"keep_why\":").Append(ExpJson.S(s.KeepWhy));
         sb.Append(",\"rects\":[").Append(string.Join(",", s.Rects.Select(r => $"{{\"zone\":{ExpJson.S(r.Zone)},\"kind\":{ExpJson.S(r.Kind)},\"rect\":[{I(r.R.x1)},{I(r.R.y1)},{I(r.R.x2)},{I(r.R.y2)}],\"tiles\":{I(r.Tiles)},\"fit\":{F(r.Valid0)},\"bad\":{I(r.Bad)},\"best\":[{I(r.Dx)},{I(r.Dy)}],\"best_fit\":{F(r.ValidBest)},\"miscount\":{(r.Miscount ? "true" : "false")},\"over\":{ExpJson.Arr(r.Over)}}}"))).Append(']');
@@ -479,8 +483,21 @@ public static class BasePlanTool
         // 3판 2.2 · 4.0: the rows laid, the cut row tiles, and whether turn 2 is asked (this answer's warnings or a cut)
         sb.Append(",\"rows\":").Append(I(v.Rows.Count)).Append(",\"cuts\":").Append(I(v.Cuts.Count)).Append(",\"own_warnings\":").Append(I(v.Warnings.Count(v.Mine)))
           .Append(",\"turn2\":").Append(v.Result == BasePlanVerdict.Kind.Accept && v.NeedsTurn2 ? "true" : "false");
-        sb.Append(",\"moves\":[").Append(string.Join(",", v.Moves.Select(m => $"{{\"n\":{I(m.N)},\"item\":{ExpJson.S(m.Item)},\"owner\":{ExpJson.S(m.Owner)},\"to_zone\":{ExpJson.S(m.ToZone)},\"to\":{ExpJson.S(m.To)},\"misfit\":{(objs.Exists(o => o.N == m.N && o.Misfit.Count > 0) ? "true" : "false")}}}"))).Append(']');
+        sb.Append(",\"row_lines\":[").Append(string.Join(",", v.Rows.Select(r =>
+            $"{{\"zone\":{ExpJson.S(r.Zone)},\"kind\":{ExpJson.S(r.Kind)},\"from\":{Point(r.X0, r.Y0)},\"to\":{Point(r.X1, r.Y1)},\"front\":{ExpJson.S(r.Front.ToString())}}}"))).Append(']');
+        sb.Append(",\"moves\":[").Append(string.Join(",", v.Moves.Select(m =>
+            $"{{\"n\":{I(m.N)},\"id\":{ExpJson.S(m.Id)},\"item\":{ExpJson.S(m.Item)},\"owner\":{ExpJson.S(m.Owner)},\"from\":{Point(m.FromX, m.FromY)},\"w\":{I(m.W)},\"h\":{I(m.H)},\"to_zone\":{ExpJson.S(m.ToZone)},\"to\":{ExpJson.S(m.To)},\"misfit\":{(objs.Exists(o => o.N == m.N && o.Misfit.Count > 0) ? "true" : "false")}}}"))).Append(']');
         sb.Append(",\"moves_blocked\":").Append(I(MovesBlocked(v.Warnings))).Append(",\"moves_dropped\":").Append(I(MovesDropped(v.Warnings)));
+        sb.Append(",\"walls\":").Append(I(v.Walls.Count)).Append(",\"doors\":").Append(I(v.Doors.Count))
+          .Append(",\"wall_tiles\":").Append(Points(v.Walls))
+          .Append(",\"door_tiles\":").Append(Points(v.Doors))
+          .Append(",\"inside_runs\":").Append(Runs(s.Card?.Access?.Inside))
+          .Append(",\"walk_runs\":").Append(Runs(s.Card?.Access?.Steps.Keys))
+          .Append(",\"door_paths\":").Append(DoorPaths(s.Card?.Access, v.Doors))
+          .Append(",\"boundary_closed\":").Append(v.BoundaryClosed ? "true" : "false")
+          .Append(",\"boundary_leaks\":").Append(I(v.BoundaryLeaks))
+          .Append(",\"door_errors\":").Append(I(v.DoorErrors))
+          .Append(",\"outside_zone_tiles\":").Append(I(v.OutsideZoneTiles));
         sb.Append(",\"warnings\":").Append(ExpJson.Arr(v.Warnings)).Append("}\n");
         return sb.ToString();
     }
@@ -507,15 +524,17 @@ public static class BasePlanTool
         var sb = new StringBuilder();
         sb.Append($"# {c.Name} — {v.Result}{(v.Error != "" ? " (" + v.Error + ")" : "")}\n");
         sb.Append("# 칸 덧사실(레일·일군 땅·작물·괭이 못 씀): " + (c.In.Tiles.Count > 0 ? "있음" : "없음 — = 가 레일일 수 있고 . 가 일군 땅·작물일 수 있음(실제보다 낙관)") + "\n");
-        sb.Append("# 그림 부호: F 밭 · c 제작 구역 · s 상자 구역 · + 길 · Q 시설 자리 · U 상자 자리 · ! 캘 칸(남음) · % 캐라 했으나 뺀 벽 · 나머지는 지도 글 부호\n");
+        sb.Append("# 그림 부호: F 밭 · c 제작 구역 · s 상자 구역 · + 길 · Q 시설 자리 · U 상자 자리 · ! 캘 칸 · # 새 벽 · D 문 · M 이전 출발점 · % 캐라 했으나 뺀 벽 · 나머지는 지도 글 부호\n");
         var asked = new Dictionary<(int x, int y), char>();
         var d = AIBaseAreaRules.Object(raw, out _);
         if (d != null)
         {
             if (d.TryGetValue("digs", out var dv) && dv is List<object> dl)
                 foreach (var o in dl.OfType<Dictionary<string, object>>())
-                    foreach (var r in Rects(o.TryGetValue("rects", out var rr) ? rr : null))
-                        for (int x = r.x1; x <= r.x2 && x - r.x1 < 200; x++) for (int y = r.y1; y <= r.y2 && y - r.y1 < 200; y++) asked[(x, y)] = AIBasePlanMap.IsWall(g.At(x, y)) ? '!' : '%';
+                    foreach (var r in BasePlanCaseOverlay.Rects(o.TryGetValue("rects", out var rr) ? rr : null))
+                        for (long lx = r.x1; lx <= r.x2 && lx - r.x1 < 200; lx++)
+                            for (long ly = r.y1; ly <= r.y2 && ly - r.y1 < 200; ly++)
+                                asked[((int)lx, (int)ly)] = AIBasePlanMap.IsWall(g.At((int)lx, (int)ly)) ? '!' : '%';
             if (d.TryGetValue("zones", out var zv) && zv is List<object> zl)
             {
                 var order = zl.OfType<Dictionary<string, object>>().OrderByDescending(o => { string k = ExpJson.GetS(o, "kind"); return k == "path" ? 0 : k == "farm" ? 1 : k == "craft" ? 2 : 3; }).ToList();
@@ -523,24 +542,31 @@ public static class BasePlanTool
                 {
                     string k = ExpJson.GetS(o, "kind"); char m = k == "farm" ? 'F' : k == "craft" ? 'c' : k == "store" ? 's' : k == "path" ? '+' : '\0';
                     if (m == '\0') continue;
-                    foreach (var r in Rects(o.TryGetValue("rects", out var rr) ? rr : null))
-                        for (int x = r.x1; x <= r.x2 && x - r.x1 < 200; x++) for (int y = r.y1; y <= r.y2 && y - r.y1 < 200; y++) asked[(x, y)] = m;
+                    foreach (var r in BasePlanCaseOverlay.Rects(o.TryGetValue("rects", out var rr) ? rr : null))
+                        for (long lx = r.x1; lx <= r.x2 && lx - r.x1 < 200; lx++)
+                            for (long ly = r.y1; ly <= r.y2 && ly - r.y1 < 200; ly++)
+                                asked[((int)lx, (int)ly)] = m;
                 }
             }
         }
         var kept = new Dictionary<(int x, int y), char>();
-        foreach (var k in v.DigSkips) kept[(k.X, k.Y)] = '%';
-        foreach (var t in s.DigTiles) kept[t] = '!';
         foreach (var z in v.Zones)
         {
             char m = z.Kind == "farm" ? 'F' : z.Kind == "craft" ? 'c' : z.Kind == "store" ? 's' : '+';
             if (v.ZoneTiles.TryGetValue(z.Id, out var zt)) foreach (var t in zt) kept[t] = m;
         }
+        foreach (var k in v.DigSkips) kept[(k.X, k.Y)] = '%';
+        foreach (var t in s.DigTiles) kept[t] = '!';
+        foreach (var move in v.Moves)
+            for (int x = move.FromX; x < move.FromX + move.W; x++)
+                for (int y = move.FromY; y < move.FromY + move.H; y++) kept[(x, y)] = 'M';
         foreach (var sl in v.Slots) if (sl.By != "seen") for (int x = sl.X; x < sl.X + sl.W; x++) for (int y = sl.Y; y < sl.Y + sl.H; y++) kept[(x, y)] = v.Zones.Find(z => z.Id == sl.Zone)?.Kind == "store" ? 'U' : 'Q';
+        foreach (var t in v.Walls) kept[t] = '#';
+        foreach (var t in v.Doors) kept[t] = 'D';
         void Rows(string title, Dictionary<(int x, int y), char> over, (int x0, int y0, int x1, int y1) r)
         {
             sb.Append($"\n[{title}] x={r.x0}..{r.x1}, y={r.y0}..{r.y1}\n      ");
-            for (int x = r.x0; x <= r.x1; x++) sb.Append((char)('0' + Math.Abs(x) % 10));
+            for (long lx = r.x0; lx <= r.x1; lx++) sb.Append((char)('0' + (int)(Math.Abs(lx) % 10)));
             sb.Append('\n');
             for (int y = r.y1; y >= r.y0; y--)
             {
@@ -553,7 +579,8 @@ public static class BasePlanTool
         Rows("답 그대로(검사 전)", asked, g.Main);
         Rows("검사 뒤 채운 자리", kept, g.Main);
         if (g.HasBand) Rows("넓힐 쪽 띠: 검사 뒤", kept, g.Band);
-        sb.Append($"\n밭 자리 {s.FarmRoom}칸 / 계획 {c.FarmTotal}칸 · 캘 칸 {v.DigTiles} (답이 덮은 벽 {s.DigAsked}) · 자리 {v.Slots.Count(x => x.By != "seen")}(+이미 있던 {v.Slots.Count(x => x.By == "seen")}) · 길 {(v.Result != BasePlanVerdict.Kind.Accept ? "-" : s.PathOk ? "이어짐" : "끊김: " + s.PathWhy)}\n");
+        string goal = BasePlanCaseOverlay.FarmTotalKnown(c.J) ? I(c.FarmTotal) : "?";
+        sb.Append($"\n밭 자리 {s.FarmRoom}칸 / 계획 {goal}칸 · 캘 칸 {v.DigTiles} (답이 덮은 벽 {s.DigAsked}) · 자리 {v.Slots.Count(x => x.By != "seen")}(+이미 있던 {v.Slots.Count(x => x.By == "seen")}) · 길 {(v.Result != BasePlanVerdict.Kind.Accept ? "-" : s.PathOk ? "이어짐" : "끊김: " + s.PathWhy)}\n");
         foreach (var x in v.Slots) sb.Append($"  자리 {x.Id} {x.Zone} {x.Item} ({x.X},{x.Y}) {x.W}×{x.H} by {x.By}\n");
         if (v.Unplaced.Count > 0) sb.Append("  자리를 못 낸 시설: " + string.Join(", ", v.Unplaced) + "\n");
         foreach (var w in v.Warnings) sb.Append("  경고: ").Append(w).Append('\n');

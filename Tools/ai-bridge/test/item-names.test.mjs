@@ -161,6 +161,22 @@ assert.deepEqual(world.visible_players, [{ name: 'Wood', doing: '구리 광석' 
 assert.deepEqual(body.me.bag, { 슬라임: 2, 나무: 1 });
 assert.deepEqual(body.lost_on_down[0].items, { 애벌레: 1 });
 assert.deepEqual(world.can_do, { craft: { 슬라임: 1 }, gather: ['슬라임'], smelt: { 'station:용광로@1,2': 1 } });
+// PO-C1: short craft summary lines translate every item ID including biome-clash IDs like Slime while general biome prose stays protected
+{
+  const craftShown = translateReport({
+    state: {
+      world: {
+        can_do: { craft: { DistilleryTable: ['Slime: GroundSlime 0/10', '재료 부족: Slime, PoisonSlime'], 손: ['재료 부족: Slime'] } },
+      },
+      work: { note: 'Slime, PoisonSlime' },
+    },
+  });
+  assert.deepEqual(craftShown.state.world.can_do.craft, {
+    [displayOf('DistilleryTable')]: [`${displayOf('Slime')}: ${displayOf('GroundSlime')} 0/10`, `재료 부족: ${displayOf('Slime')}, ${displayOf('PoisonSlime')}`],
+    손: [`재료 부족: ${displayOf('Slime')}`],
+  });
+  assert.equal(craftShown.state.work.note, `Slime, ${displayOf('PoisonSlime')}`);
+}
 for (const v of [body.inventory_actions.bag_slots[0].item, body.inventory_actions.chest_ids[0].desc,
   world.farm.hoe, shown.recent.ended[0].item, shown.timeline[2].ended_counts.item]) assert.equal(v, '슬라임');
 const quoted = localized.filter(n => n.ko.includes('"'));

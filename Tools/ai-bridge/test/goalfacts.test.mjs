@@ -697,12 +697,15 @@ for (const [what, r, gf, want] of CASES) {
   });
 
   const idxParts = splitIndex(memoryIndex(withMemoryStore(ctx)));
-  const expectedSystem = querySystemAll('Claude', { game: idxParts.game, names: nameList(ctx), time: false });
+  const expectedSystem = querySystemAll('', { time: false });
+  const expectedViewBlock = `\n\n캐릭터: Claude`
+    + (idxParts.game ? `\n\n[본 게임 지식 요약]\n${idxParts.game}` : '')
+    + (nameList(ctx) ? `\n\n[게임 물건 이름] 이 캐릭터가 본 범위(이 밖의 것은 아직 모름)\n${nameList(ctx)}` : '');
   const expectedSpeechGate = {
     input: `Core Keeper 게임 속 AI 캐릭터 claude에게 Luminous(호스트)가 방금 이렇게 말했다: "${uttSpeech}"\nclaude의 바로 앞 판단(목표와 까닭): keep — 주석 3개 더 캐려 함`,
     questions: gateQuestions('claude'),
   };
-  const expectedSpeechTurn = `${idxParts.mem}\n\n[바로 앞 대화] 오래된 것부터\nClaude(나): 구리 다 캤어!\n\nLuminous(호스트): ${uttSpeech}`;
+  const expectedSpeechTurn = `${idxParts.mem}${expectedViewBlock}\n\n[바로 앞 대화] 오래된 것부터\nClaude(나): 구리 다 캤어!\n\nLuminous(호스트): ${uttSpeech}`;
 
   const expectedSitInput = [
     'Core Keeper 게임 속 AI 캐릭터 claude가 다음 할 일을 정하려 한다.',
@@ -725,7 +728,7 @@ for (const [what, r, gf, want] of CASES) {
     '- 호스트 지시 #5을 미룸',
     '몸: 모름',
   ].join('\n');
-  const expectedSitTurn = `${idxParts.mem}\n\n[지금 상황]\n${expectedSitBlock}\n\n[바로 앞 대화] 오래된 것부터\nClaude(나): 잠시 멈출게\n\n계기: 목표가 막혔다. 다음 할 일을 정하기 전에 무엇을 찾아볼지 정한다.`;
+  const expectedSitTurn = `${idxParts.mem}${expectedViewBlock}\n\n[지금 상황]\n${expectedSitBlock}\n\n[바로 앞 대화] 오래된 것부터\nClaude(나): 잠시 멈출게\n\n계기: 목표가 막혔다. 다음 할 일을 정하기 전에 무엇을 찾아볼지 정한다.`;
 
   ok(resSpeech.log?.need === true && resSit.log?.need === true
     && gateCaptures.length === 4 && queryCaptures.length === 2

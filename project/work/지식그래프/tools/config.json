@@ -2437,6 +2437,22 @@
       "path": "Assets/AIPlayerSpike/Scripts/Core/AICookSkillRules.cs"
     },
     {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIBasePlanAccess.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIBasePlanPerimeter.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIBasePlanRooms.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIBasePlanTools.cs"
+    },
+    {
       "container": "빌드 도구(Unity Editor)",
       "path": "Assets/HeadlessTools/Editor/HeadlessSdk.cs"
     }
@@ -2444,5 +2460,5 @@
   "decompRoot": "C:/Dev/_ref/corekeeper-decomp",
   "out": "graph/graph.json",
   "summary": "graph/요약.md",
-  "codeRevision": "ce73d2c493f2f7c52b31bb0a04ac20b5fe901215"
+  "codeRevision": "2b17d8cc21b7e7c758df635180260efcea88861f"
 }

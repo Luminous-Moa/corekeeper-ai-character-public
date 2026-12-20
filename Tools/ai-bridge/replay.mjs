@@ -201,7 +201,8 @@ function judge() {
     const work = r.state?.work || {}, body = r.state?.body || {}, world = r.state?.world || {};
     const tl = Array.isArray(r.timeline) ? r.timeline : [];
     const canDo = world.can_do || {};
-    const gather = canDo.gather || [], craftRaw = canDo.craft || [], craft = (Array.isArray(craftRaw) ? craftRaw : Object.values(craftRaw).flat()).map((x) => String(x).split(':')[0]);
+    const gather = canDo.gather || [], craftRaw = canDo.craft || [], craft = (Array.isArray(craftRaw) ? craftRaw : Object.values(craftRaw).flat())
+      .flatMap((x) => { const s = String(x); return s.startsWith('재료 부족: ') ? s.slice('재료 부족: '.length).split(',').map((t) => t.trim()).filter(Boolean) : [s.split(':')[0]]; });
     const gn = work.goal_now || {};
     const lastSe = [...tl].reverse().find((x) => x?.kind === 'step_end') || null;
     const endedName = lastSe ? (lastSe.step || lastSe.goal || '-') : '-';

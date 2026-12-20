@@ -13,6 +13,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="*.cs" />
+    <Compile Include="..\core-tests\BasePlanCaseOverlay.cs" Link="BasePlanCaseOverlay.cs" />
     <Compile Include="..\..\Assets\AIPlayerSpike\Scripts\Core\**\*.cs" LinkBase="Core" />
     <Compile Include="..\..\Assets\AIPlayerSpike\Scripts\AIExpCore.cs" Link="AIExpCore.cs" />
     <Reference Include="Unity.Mathematics"><HintPath>$(GameManaged)\Unity.Mathematics.dll</HintPath><Private>true</Private></Reference>

@@ -44,7 +44,7 @@ public static class BasePlanSlotsTests
                       && hook.Contains("bool holdsFree = AIBasePlanSlots.HoldsFree(slots, heldId, item.ToString(), size.x, size.y);")
                       && hook.Contains("if (s.State == BasePlanSlot.Free) _holds.NoWay(s.Id, member, now, slotSide: true, why: note);")
                       && hook.Contains("_holds.NoWay(s.Id, member, now, why: noWay);")
-                      && hook.Contains("ask.SlotsBusy = AIBasePlanSlots.Ordered(slots, item.ToString(), size.x, size.y, member, now, null, onlyId, use, dig: dig).Count > 0;")   /* review-B 확인1: by its use; 기지 넓히기 W2: a slot being dug is not busy */
+                      && hook.Contains("ask.SlotsBusy = AIBasePlanSlots.Ordered(slots, item.ToString(), size.x, size.y, member, now, null, onlyId, use, dig: dig, match: match).Count > 0;")   /* review-B 확인1: by its use; 기지 넓히기 W2: a slot being dug is not busy */
                       && hook.Contains("if (slots != null && ask.Slot == null && !ask.SlotsBusy && !ask.Digging) { ask.HoldStop = AIBasePlan.PlaceStops(")
                       && hook.Contains("if (slots != null && _holds.NewDesign(slots, judge)) { _refused.Clear(); _wait.Clear(); }") && !hook.Contains("_busyCounted")
                       && plan.Contains("pending = _brain.FirstComing(rec, l, AIBaseArea.On && !AIBaseArea.Loaded);") && plan.Contains("if (_brain.NoteSlot(rec, l, key, stands, UnixSec)) Save(null);")   /* 기지 넓히기 W3: the record read once for the count too */,

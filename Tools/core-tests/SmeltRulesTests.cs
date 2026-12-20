@@ -141,7 +141,18 @@ public static class SmeltRulesTests
 
         // report words
         string recipe = AISmeltRules.RecipeText(Bar, 27, 40, "시설 근처 상자", 9999);
-        Program.Check(recipe == "CopperBar: CopperOre 5개당 1개, 1개 약 4초, 지금 가방 27개·시설 근처 상자 40개로 최대 13개(입력 칸 한도 9999개)", "SM42. can_do.smelt row: material, seconds, the most the bag plus the nearby chests can put in now: " + recipe);
+        Program.Check(recipe == "CopperBar: CopperOre 5→1(4초) · 가방 27·시설 근처 상자 40 → 최대 13(한도 9999)", "SM42. can_do.smelt row: material, seconds, the most the bag plus the nearby chests can put in now: " + recipe);
+        string recipeZero = AISmeltRules.RecipeText(Bar, 0, 0, "시설 근처 상자", 9999, 0f);
+        string recipeZeroBusy = AISmeltRules.RecipeText(Bar, 0, 0, "시설 근처 상자", 9999, 18f);
+        string recipeZeroFullBusy = AISmeltRules.RecipeText(Bar, 0, 0, "시설 근처 상자", 0, 12f);
+        string recipeZeroUnk = AISmeltRules.RecipeText(Bar, 0, 0, "시설 근처 상자", -1, -1f);
+        string recipeUnseen = AISmeltRules.RecipeText(Bar, 0, 0, "시설 근처 상자", 9999, 0f, "미열람 1곳");
+        Program.Check(recipeZero == "CopperBar: CopperOre 5→1(4초) · 재료 0"
+            && recipeZeroBusy == "CopperBar: CopperOre 5→1(4초) · 재료 0, 완료 약 18초"
+            && recipeZeroFullBusy == "CopperBar: CopperOre 5→1(4초) · 재료 0(한도 0), 완료 약 12초"
+            && recipeZeroUnk == "CopperBar: CopperOre 5→1(4초) · 재료 0(칸 미확인)"
+            && recipeUnseen.Contains("(미열람 1곳)") && recipeUnseen.Contains("최대 0(한도 9999)"),
+            "SM42b. can_do.smelt zero-material compact form preserves active leftNow and unseen-chest detail: " + recipeZeroBusy + " / " + recipeUnseen);
         string st = AISmeltRules.StateText(View("CopperOre", 25, "CopperBar", 1, 3f), Bar, Load(6), 1000);
         Program.Check(st.Contains("입력 CopperOre 25개(CopperBar 5개분)") && st.Contains("출력 CopperBar 1개(기지 공용)") && st.Contains("예상 남은 약 19초") && st.Contains("내가 넣은 기록 CopperBar 6개분") && st.Contains("지금 보임") && !st.Contains("몫"), "SM43. a station's state in view: " + st);
         string so = AISmeltRules.StateText(off, Bar, null, 1010);

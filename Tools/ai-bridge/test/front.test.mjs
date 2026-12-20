@@ -163,13 +163,12 @@ const runOf = (f, report = R) => f.run({ member: 'gemini', name: 'Gemini', world
   const f = mk(G(0.95, 0.1), async (sys, turn) => { seen = { sys, turn }; return answer({ decision: 'recall', recall: [{ q: 'when', ago_min: [60, 0], kind: 'down' }, { q: 'game', op: 'how', target: '구리 곡괭이' }], why: 'w' }); });
   const r = await runOf(f);
   ok(seen && seen.sys.includes('[게임 물건 이름] 목록') && seen.turn.trim().endsWith('@Gemini 전에 쓰러진 데 어디야?'), 'The query model gets the instruction and the utterance comes last');
-  // memcache: what changes only with the view (names, the index's game section) sits at the end of the system; the
-  // turn has the rest of the index (relative times) and no names
-  ok(seen.sys.includes('\n[게임 물건 이름] 이 캐릭터가 본 범위') && /\no:1500 /.test(seen.sys) && !seen.turn.includes('[게임 물건 이름]') && !/\no:1500 /.test(seen.turn),'names in the system, not in the turn', seen.turn.slice(0, 300));
-  ok(seen.sys.includes('[본 게임 지식 요약]') && seen.sys.includes('본 적 있는 제작대') && !seen.turn.includes('본 적 있는 제작대') && seen.turn.startsWith('memory_index'), 'the index game section in the system, the rest of the index first in the turn');
+  // Shared static system prompt across members and discoveries; character name, game summary, and known names live in turn.
+  ok(!seen.sys.includes('\n[게임 물건 이름]') && !/\no:1500 /.test(seen.sys) && seen.turn.includes('\n[게임 물건 이름] 이 캐릭터가 본 범위') && /\no:1500 /.test(seen.turn) && seen.turn.includes('\n캐릭터: Gemini'), 'names and character name in the turn, not in the system', seen.turn.slice(0, 400));
+  ok(!seen.sys.includes('\n[본 게임 지식 요약]\n') && !seen.sys.includes('본 적 있는 제작대') && seen.turn.includes('\n[본 게임 지식 요약]\n') && seen.turn.includes('본 적 있는 제작대') && seen.turn.startsWith('memory_index'), 'the index game section in the turn, memory_index first in the turn');
   ok(r.log.sys_chars === seen.sys.length && /^[0-9a-f]{8}$/.test(r.log.sys_hash) && r.log.turn_chars === seen.turn.length, 'log: system chars/hash, turn chars');
   {
-    // the same view and new events → the same system bytes (only the turn changes); a new seen id changes the system
+    // New events, chat, another member name, or new seen objects keep the shared system byte-identical (only turn changes).
     const ctxNow = () => context({ root: path.join(T, 'AIPlayers'), world: W, member: 'gemini', game, index: new MemIndex(dir, game), tile: null });
     const p1 = F.queryParts(ctx, 'Gemini', '안녕'), a = p1.system;
     // review 1 F3: events that change the index head line (play hours 0.2 → 1.1, a new enemy kind and place) and the
@@ -179,16 +178,18 @@ const runOf = (f, report = R) => f.run({ member: 'gemini', name: 'Gemini', world
       ev(4, 'fight', 4000, ['enemy:MushroomEnemy', 'cell:2,3', 'area:Larva'], { secs: 5, enemies: { MushroomEnemy: 1 }, with: [], downs: 0, c: { hp: 100, tlv: 1, wlv: 1, alv: 0 } }),
     ].join('\n') + '\n');
     const p2 = F.queryParts(ctxNow(), 'Gemini', '다른 말', { chat: ['Luminous: 고마워'] });
+    const pOther = F.queryParts(ctxNow(), 'Claude', '다른 말');
     ok(p2.turn.split('\n')[0] !== p1.turn.split('\n')[0] && p2.turn.includes('Luminous: 고마워'), 'the new events change the index head line in the turn', p2.turn.split('\n')[0]);
-    ok(p2.system === a && a.startsWith(F.querySystemAll('Gemini')) && !/플레이 [0-9.]+시간|분 전|시간 전|memory_index/.test(a.slice(F.querySystemAll('Gemini').length)), 'new events and chat: the system stays byte-equal, no head line or relative time in it');
+    ok(p2.system === a && pOther.system === a && a === F.querySystemAll('Gemini') && pOther.turn.includes('\n캐릭터: Claude') && !/플레이 [0-9.]+시간/.test(a) && !a.includes('Gemini') && !a.includes('Claude') && !a.includes('o:1500'), 'new events, chat, and different members share byte-equal system');
     // review 1 F2: tied stations (o:4004 furnace and o:4009 table saw, 3 recipes each) in two known.json orders
     fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ seenId: [3050, 1500, 4009, 4004], heldId: [] }));
-    const sTie = F.queryParts(ctxNow(), 'Gemini', '안녕').system;
+    const tTie = F.queryParts(ctxNow(), 'Gemini', '안녕');
     fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ seenId: [4004, 1500, 3050], heldId: [4009] }));
-    const sTie2 = F.queryParts(ctxNow(), 'Gemini', '안녕').system;
-    ok(sTie.includes('o:4004') && sTie.includes('o:4009') && sTie2 === sTie, 'known.json in another order (tied stations, names): the same system');
+    const tTie2 = F.queryParts(ctxNow(), 'Gemini', '안녕');
+    ok(tTie.system === a && tTie2.system === a && tTie.turn.includes('o:4004') && tTie.turn.includes('o:4009') && tTie2.turn === tTie.turn, 'known.json in another order (tied stations, names): identical system and deterministic turn');
     fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ seenId: [3050, 1500, 3000], heldId: [] }));
-    ok(F.queryParts(ctxNow(), 'Gemini', '안녕').system !== a, 'a new seen object changes the system');
+    const pNew = F.queryParts(ctxNow(), 'Gemini', '안녕');
+    ok(pNew.system === a && pNew.turn !== p1.turn && pNew.turn.includes('o:3000'), 'a new seen object keeps the shared system unchanged and updates the turn');
     fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ seenId: [3050, 1500], heldId: [] }));
     fs.writeFileSync(path.join(dir, 'events.jsonl'), fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8').split('\n').filter((l) => l && !/"id":[34],/.test(l)).join('\n') + '\n');
     // review 1 F4: the split leaves every other section head in the turn and only the game section in the system
@@ -635,17 +636,18 @@ const SR = {
   const gfWorn = gearFacts({ hand: { item: 'CopperMiningPick', slot: 0, wear: 'worn', broken: false, worn: true }, usable_picks: 1, has_damaged_gear: true, alert: { has: true, trigger: 'gear_worn', items: ['CopperMiningPick'] } });
   ok(fq(SR.gear_worn, { gearFacts: gfWorn }) === '[{"q":"goal","key":"g:craft:CopperMiningPick"},{"q":"near","place":"base","radius":32,"show":["station","chest"]},{"q":"game","op":"how","target":"CopperMiningPick"}]', 'fallback gear_worn: goal craft, near base show station, chest, game how', fq(SR.gear_worn, { gearFacts: gfWorn }));
   ok(fq(SR.periodic, { host: 'Luminous' }) === '[{"q":"goal","key":"g:follow"},{"q":"about","target":"p:Luminous"}]' && fq({ wake: { trigger: 'host_said' } }, { host: 'Luminous', speech: true }) === '[{"q":"about","target":"p:Luminous"}]', 'fallback periodic with an open order: goal + about p:<host>; the host\'s words: about p:<host>');
-  // one system for both turns: the instruction names the B1 links and the B4 heard lines; the game section and names last
-  const sys = F.querySystemAll('Gemini', { game: 'G', names: 'N' });
-  ok(['{"q": "find", "text": "막혔던 곳"}', '기지 상자와 그 내용은 {"q": "near", "place": "base", "radius": 32, "show": ["chest"]}', '막힌 출구', '피할 곳', '상자와 그 내용', '들은 말', '{"q": "about", "target": "p:<말한 이>"}', '계획에 넣은 판단', '[지금 상황]', '"g:give:CopperSword"', '[게임 물건 이름] 목록'].every((w) => sys.includes(w)) && sys.endsWith('\n\n[본 게임 지식 요약]\nG\n\n[게임 물건 이름] 이 캐릭터가 본 범위(이 밖의 것은 아직 모름)\nN'), 'querySystemAll: the new links, heard lines, both turns, F; the view parts last');
-  ok(F.querySystemAll('Gemini') === F.queryParts(ctx, 'Gemini', 'x').system.slice(0, F.querySystemAll('Gemini').length), 'queryParts uses the unified querySystemAll');
+  // one static system for both turns and all members; per-member name, game summary, and known names live in turn
+  const sys = F.querySystemAll('Gemini');
+  const qpView = F.queryParts(ctx, 'Gemini', 'x');
+  ok(['{"q": "find", "text": "막혔던 곳"}', '기지 상자와 그 내용은 {"q": "near", "place": "base", "radius": 32, "show": ["chest"]}', '막힌 출구', '피할 곳', '상자와 그 내용', '들은 말', '{"q": "about", "target": "p:<말한 이>"}', '계획에 넣은 판단', '[지금 상황]', '"g:give:CopperSword"', '[게임 물건 이름] 목록'].every((w) => sys.includes(w)) && !sys.includes('\n\n[본 게임 지식 요약]\n') && !sys.includes('\n\n[게임 물건 이름] 이 캐릭터가 본 범위') && qpView.turn.includes('\n\n캐릭터: Gemini') && qpView.turn.includes('\n\n[본 게임 지식 요약]\n') && qpView.turn.includes('\n\n[게임 물건 이름] 이 캐릭터가 본 범위(이 밖의 것은 아직 모름)\n'), 'querySystemAll: shared static rules only; per-member name and view parts live in turn');
+  ok(F.querySystemAll('Gemini') === qpView.system, 'queryParts uses the unified static querySystemAll');
   const sysLines = sys.split('\n');
   const line = (start) => sysLines.find((l) => l.startsWith(start)) || '';
   ok(line('- 플레이어(p:이름이나 캐릭터 이름)의 about은').endsWith('함께 싸움(이어진 싸움은 묶음), 그리고 끝에 들은 말(그 사람이 다른 멤버에게나 모두에게 한 말, 호스트가 그 사람에게 한 말). 캐릭터 이름이나 멤버 id만 써도 된다'), 'querySystemAll (M13): the player about line names its 들은 말 section', line('- 플레이어'));
   ok(line('- {"q": "find", "text": "낱말"}') === '- {"q": "find", "text": "낱말"} — find text: 낱말 → 그 말이 든 기록과 들은 말, 그리고 그 말에 맞는 지금 기억: \'막혔던 곳\'·\'막힘\'(막힌 출구, 최근에 겪은 것부터), \'물\'(가까운 물가), \'밭\', \'피할 곳\', 물건·제작대 이름(든 상자, 기억한 자리)', 'querySystemAll (M22): the find line names the B1 memory it reaches', line('- {"q": "find"'));
   ok(sys.includes('{"q": "when", "ago_min": [분, 분], "kind": "heard"}') && sys.includes('{"q": "follow", "id": "h:…"}') && sys.includes('[들은 말 · …]·[채팅창 알림 · …]'), 'querySystemAll (memall): the final heard query forms (about p:, find, when kind heard, follow h:) and the section heads');
   const { createHash } = await import('node:crypto');
-  const SYS_ALL_HASH = process.env.SYS_ALL_HASH_PRINT ? console.log('SYS_ALL', createHash('sha256').update(F.querySystemAll('X')).digest('hex').slice(0, 16)) : '1ab6276a4751b430';
+  const SYS_ALL_HASH = process.env.SYS_ALL_HASH_PRINT ? console.log('SYS_ALL', createHash('sha256').update(F.querySystemAll('X')).digest('hex').slice(0, 16)) : 'ab4d1ade01f60dba';
   ok(createHash('sha256').update(F.querySystemAll('X')).digest('hex').slice(0, 16) === SYS_ALL_HASH, 'querySystemAll: the whole text as pinned (its hash)');
   ok(JSON.stringify(F.COUNT_N) === '{"about":20,"near":100,"when":100,"find":30,"goal":10,"follow":10}' && F.SAFE_MAX === 40000 && F.ENTRY_MAX === 1500, 'COUNT_N / SAFE_MAX / ENTRY_MAX defaults (M16)', JSON.stringify(F.COUNT_N));
   const fs1Rep = { ...SR.goal_stalled, wake: { trigger: 'host_said' } };

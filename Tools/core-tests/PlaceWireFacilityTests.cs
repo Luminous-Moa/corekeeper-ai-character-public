@@ -92,11 +92,11 @@ public static class PlaceWireFacilityTests
         Check(AIFacilityRules.IsSharedBaseFacility(false, false, true), "PWF IsSharedBaseFacility: power source -> true");
         Check(!AIFacilityRules.IsSharedBaseFacility(false, false, false), "PWF IsSharedBaseFacility: none -> false");
 
-        // RowKindFor: electrical process & generators go to "station"; non-electrical process stays "smelt".
+        // RowKindFor: generators -> power_src, electrical consumers -> power_use, non-electrical process -> smelt.
         Check(AIFacilityRules.RowKindFor(true, false, false, false, false, false) == "chest", "PWF RowKindFor: chest -> chest");
         Check(AIFacilityRules.RowKindFor(false, true, false, false, false, false) == "cook", "PWF RowKindFor: cooking pot -> cook");
-        Check(AIFacilityRules.RowKindFor(false, false, true, false, false, false) == "station", "PWF RowKindFor: ElectricityGenerator -> station");
-        Check(AIFacilityRules.RowKindFor(false, false, false, true, true, false) == "station", "PWF RowKindFor: TableSaw / EggIncubator (process + elec) -> station");
+        Check(AIFacilityRules.RowKindFor(false, false, true, false, false, false) == "power_src", "PWF RowKindFor: ElectricityGenerator -> power_src");
+        Check(AIFacilityRules.RowKindFor(false, false, false, true, true, false) == "power_use", "PWF RowKindFor: TableSaw / EggIncubator (process + elec) -> power_use");
         Check(AIFacilityRules.RowKindFor(false, false, false, true, false, false) == "smelt", "PWF RowKindFor: Furnace (process, non-elec) -> smelt");
         Check(AIFacilityRules.RowKindFor(false, false, false, false, false, true) == "make", "PWF RowKindFor: workbench/anvil/repair -> make");
         Check(AIFacilityRules.RowKindFor(false, false, false, false, false, false) == "station", "PWF RowKindFor: other -> station");

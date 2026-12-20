@@ -230,7 +230,7 @@ public static class Program
         res = s.Run(o[0]);
         Check(res.StartsWith("Done") && s.Slots[0].amount == 25 && s.Count(s.Player, ObjectID.CopperOre) == 0 && s.Count(chest, ObjectID.CopperOre) == 22, "23. the bag's 7 went first, then 18 from the chest: " + res);
         string cando = RenderCanDo(s);
-        Check(cando.Contains("CopperBar: CopperOre 5개당 1개, 1개 약 4초, 지금 가방 0개·시설 10칸 안 상자 22개로 최대 4개"), "24. can_do.smelt counts the bag and the nearby chests (not the far one): " + cando);
+        Check(cando.Contains("CopperBar: CopperOre 5→1(4초) · 가방 0·시설 10칸 안 상자 22 → 최대 4"), "24. can_do.smelt counts the bag and the nearby chests (not the far one): " + cando);
         s = new Scene(ore: 60);
         s.Goal("put", ObjectID.CopperBar, 12, null);
         res = s.Run(s.Options()[0]);
@@ -265,7 +265,7 @@ public static class Program
         Check(st.Contains("화면 밖") && st.Contains("마지막 관측 기준 추정") && st.Contains("내가 넣은 기록 CopperBar 5개분") && !st.Contains("몫"), "32. smelt_stations out of view says it is the last observation's estimate: " + st);
         AIBase.Remembered.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(6, 0), openedUnix = 1, items = { [ObjectID.CopperOre] = 20 } });
         cando = RenderCanDo(s);
-        Check(cando.Contains("지금 가방 5개·시설 10칸 안 상자 20개로 최대 5개"), "33. out of view can_do.smelt counts the remembered contents of opened chests near it: " + cando);
+        Check(cando.Contains("가방 5·시설 10칸 안 상자 20 → 최대 5"), "33. out of view can_do.smelt counts the remembered contents of opened chests near it: " + cando);
         AIBase.Remembered.Clear();
         AIVision.Visible = true;
 
@@ -538,7 +538,7 @@ public static class Program
         s.Goal("put", ObjectID.CopperBar, 1, F); s.Options();
         AIVision.Visible = false;
         string cd = RenderCanDo(s);
-        Check(cd.Contains("TinBar: TinOre 5개당 1개") && cd.Contains("최대 0개(입력 칸 한도 0개)") && cd.Contains("(입력 칸 한도 9989개)"), "S14. remembered input CopperOre 10: TinBar's room is 0, CopperBar's the rest of the stack: " + cd);
+        Check(cd.Contains("TinBar: TinOre 5→1") && cd.Contains("재료 0(한도 0)") && cd.Contains("(한도 9989)"), "S14. remembered input CopperOre 10: TinBar's room is 0, CopperBar's the rest of the stack: " + cd);
         AIVision.Visible = true;
 
         // 작은 것 10: the preparation counts the ore as the put does (bag + chests near the furnace)
@@ -1205,7 +1205,7 @@ public static class Program
                 && !bjUnk.Contains("station:Furnace@50,0")
                 && knownUnk.Count(k => k.key == "station:Furnace@3,0") == 1
                 && knownUnk.First(k => k.key == "station:Furnace@3,0").inBase
-                && cdUnkJson.Contains("시설 칸 미확인 — 입력 여유·최대 수·남은 시간 미확인") && !cdUnkJson.Contains("9999"),
+                && cdUnkJson.Contains("칸 미확인") && !cdUnkJson.Contains("9999"),
                 "B2-1. Base board-only and AIMemory-duplicated base furnaces emit unknown v5 rows once each, omit outside-base unviewed, and mark can_do unknown (N11')");
 
             // 2) Teammate direct read with record=false must NOT populate StationState; record=true with valid buffer DOES populate StationState (without touching ShareBoard.Stations).
@@ -1240,7 +1240,7 @@ public static class Program
                 && bjA.Contains("{\"key\":\"station:Furnace@8,0\",\"unknown\":true}")
                 && row3.InputRoom == AISmeltRules.OutputCap - 10 && Math.Abs(row3.LeftNow - 7f) < 0.01f
                 && row8.InputRoom == -1 && row8.LeftNow < 0f
-                && cdAJson.Contains("입력 칸 한도 9989개"),
+                && cdAJson.Contains("(한도 9989)"),
                 "B2-3. Member A uses teammate's shared base read at read-time quantities (no elapsed advancement) while unread @8,0 stays unknown in v4 and can_do");
 
             // 4) Invalid entity (missing ContainedObjectsBuffer) in view must NOT count as a valid empty read!

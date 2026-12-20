@@ -76,7 +76,7 @@ public static class CaptureTests
             && AIStockScope.UnseenWords(supportedRow.Unseen) == "안을 모르는 상자 1개((2,3))"
             && supportedRow.LeftNow > 0f && supportedRow.InputRoom >= 0 && memRow.InputRoom >= 0
             && unkRow.InputRoom == -1 && unkRow.LeftNow < 0f
-            && unkText.Contains("시설 칸 미확인 — 입력 여유·최대 수·남은 시간 미확인") && !unkText.Contains("9999"),
+            && unkText.Contains("칸 미확인") && !unkText.Contains("9999"),
             "RC3 AISmelt.CaptureCanDo derives InputRoom from single-read snapshot without SlotRoom re-reads, keeps near-smelt scope/unseen chests, and marks unknown stations with InputRoom=-1 (N11')");
     }
 

@@ -53,6 +53,15 @@ const got = (r) => { try { return JSON.parse(r.text); } catch { return {}; } };
   const [plan, judge] = await Promise.all([C('claude', { n: 'p', turn: 'MODE:sleep500\n' }), C('judge:claude', { n: 'j', turn: 'MODE:sleep200\n', effort: 'high' })]);
   ok(plan.ok && judge.ok && got(plan).sys === sha('brief of claude p') && got(judge).sys === sha('brief of judge:claude j'), 'claude plan + judge:claude at once: each its own brief');
   ok(judge.effort === 'high' && got(judge).argv.includes('high') && path.basename(path.dirname(got(judge).cwd)) === 'judge-claude', 'the judge call\'s own effort reached the CLI; its folder under judge-claude');
+  const longSys = 'S'.repeat(4500);
+  const judgeGpt = await C('judge:gpt', { system: longSys, turn: 'turn_j', turnPrefix: 'PREFIX_J', cacheKeyHint: 'mh1', noSeed: true });
+  const judgeClaudePref = await C('judge:claude', { system: 'SYS_J', turn: 'turn_c', turnPrefix: 'PREFIX_C', cacheKeyHint: 'mh2', noSeed: true });
+  ok(judgeGpt.ok && got(judgeGpt).isFork === false && got(judgeGpt).stdin === sha(`${longSys}\n\n=====\n\nPREFIX_J\n\nturn_j`)
+    && judgeClaudePref.ok && got(judgeClaudePref).sys === sha('SYS_J\n\nPREFIX_C') && got(judgeClaudePref).turn === sha('turn_c'),
+    'llm/index: forwards turnPrefix, cacheKeyHint, and noSeed:true (codex judge skips seeding even on long system)');
+  const badPref = await llm.call({ tag: 'judge:claude', ...table.characters.claude, system: 's', turn: 't', turnPrefix: 123, timeoutMs: 1000 });
+  const badHint = await llm.call({ tag: 'judge:claude', ...table.characters.claude, system: 's', turn: 't', cacheKeyHint: 123, timeoutMs: 1000 });
+  ok(!badPref.ok && badPref.error === 'spawn' && !badHint.ok && badHint.error === 'spawn', 'llm/index: rejects non-string turnPrefix / cacheKeyHint before spawning');
   ok(work().length === 0, 'all folders gone');
 }
 

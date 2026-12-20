@@ -43,7 +43,7 @@ public static class SmeltWaitTests
         // can_do.smelt (5-7 1)
         var r = new SmeltRecipe("CopperBar", "CopperOre", 1, 7f);
         string t = AISmeltRules.RecipeText(r, 27, 0, "시설 근처 상자", 999, 0f), t0 = AISmeltRules.RecipeText(r, 27, 0, "시설 근처 상자", 999);
-        Program.Check(t.EndsWith(", 최대로 넣으면 다 나오기까지 약 189초(지금 그 시설 남은 시간 포함)") && AISmeltRules.RecipeText(r, 27, 0, "시설 근처 상자", 999, 20f).Contains("약 209초") && !t0.Contains("다 나오기까지"),
+        Program.Check(t.EndsWith(", 완료 약 189초") && AISmeltRules.RecipeText(r, 27, 0, "시설 근처 상자", 999, 20f).Contains("약 209초") && !t0.Contains("완료 약"),
             "can_do.smelt: the time until the most that can be put now is all out, the station's time left included: " + t);
         // the take's key: once per station + result + put batch (제작 Celeris K1 keys its questions by it; the upper LLM call TakeText is gone — K1C)
         Program.Check(AIPlanSmeltWait.TakeKey(F, "CopperBar", 100) == AIPlanSmeltWait.TakeKey(F, "CopperBar", 100) && AIPlanSmeltWait.TakeKey(F, "CopperBar", 100) != AIPlanSmeltWait.TakeKey(F, "CopperBar", 160),

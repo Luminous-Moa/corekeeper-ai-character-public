@@ -50,6 +50,8 @@ public static class Program
         if (args.Length > 1 && args[0] == "--base-plan-make-cases") return BasePlanTool.MakeCases(args[1]);   // 기지 설계 ①단계 B6: the synthetic base_plan cases (judge-run --kind base_plan)
         if (args.Length > 1 && args[0] == "--base-plan-make-cases-2") return BasePlanTool.MakeCases2(args[1]);   // 기지 설계 ②단계 N4: the near · move cases (b2-scatter, b2-fresh, b2-host)
         if (args.Length > 2 && args[0] == "--base-plan-prep") return BasePlanTool.Prep(args[1], args[2]);   // … the prompt and meta of a base_plan / farm_plan case
+        if (args.Length > 3 && args[0] == "--base-plan-prep-arm") return BasePlanTool.PrepArm(args[1], args[2], args[3]);   // M1a: arm prefix/turn/meta for baseline|precomputed|combined|pure
+        if (args.Length > 4 && args[0] == "--base-plan-tool-exec") return BasePlanTool.ToolExec(args[1], args[2], args[3], args[4]);   // M1a: execute tool batch / commit / final check on immutable snapshot
         if (args.Length > 4 && args[0] == "--base-plan-check") return BasePlanTool.CheckOne(args[1], args[2], int.Parse(args[3]), args[4], args.Length > 5 ? int.Parse(args[5]) : 1);   // … one answer read by the mod rules: verdict, picture, retry prompt
         if (args.Length > 2 && args[0] == "--memdb-e2e") return MemDbTests.E2E(args[1], args[2]);   // 기억 통합 SQLite A·B: one real flow (producer -> writer -> DB) for the bridge reader
         if (args.Length > 4 && args[0] == "--memdb-stream") return MemDbTests.Stream(args[1], args[2], int.Parse(args[3]), int.Parse(args[4]));   // the node reader's WAL test: a writer writing while it reads

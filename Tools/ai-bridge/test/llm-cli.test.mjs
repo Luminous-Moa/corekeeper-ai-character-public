@@ -215,6 +215,36 @@ ok(!leak.ok && leak.detail_raw.includes('[redacted]') && !JSON.stringify(all).in
   ok(sh.ok && hsh.isFork === false && hsh.stdin === sha('short system\n\n=====\n\nTURN_SH'),
     'codex useSeed: short system (< MIN_SEED_CHARS) runs direct without seeding');
 
+  // 6b) M0+M1a: noSeed: true skips seed even with long system; turnPrefix handled safely by both claude-cli & codex-cli; SEED_ACK_PROMPT kept intact
+  {
+    X.clearSeedCache();
+    clearCalls();
+    const ns = await codex({ useSeed: true, noSeed: true, system: SYSTEM, turn: 'TURN_NOSEED', turnPrefix: 'PREFIX_X' });
+    const hns = JSON.parse(ns.text || '{}');
+    const nsCalls = readCalls();
+    ok(ns.ok && hns.isFork === false && nsCalls.length === 1 && nsCalls[0].kind === 'direct'
+      && hns.stdin === sha(SYSTEM + '\n\n=====\n\nPREFIX_X\n\nTURN_NOSEED'),
+      'codex noSeed: true skips ensureSeed on long system and combines turnPrefix + turn cleanly', JSON.stringify({ calls: nsCalls }));
+
+    const nsEmpty = await codex({ useSeed: false, system: SYSTEM, turn: 'TURN_PLAIN', turnPrefix: '' });
+    const hnsEmpty = JSON.parse(nsEmpty.text || '{}');
+    ok(nsEmpty.ok && hnsEmpty.stdin === sha(SYSTEM + '\n\n=====\n\nTURN_PLAIN'),
+      'codex empty turnPrefix produces byte-identical stdin to legacy call');
+
+    ok(X.SEED_ACK_PROMPT === '위 안내문을 확인했다. 다음 턴부터 게임 보고가 오면 안내문 규칙과 JSON 형식으로만 답하겠다. 지금은 OK만 출력하라.',
+      `codex SEED_ACK_PROMPT keeps original /v1/plan wording: "${X.SEED_ACK_PROMPT}"`);
+
+    const cp = await claude({ system: 'SYS_TOOLS', turn: 'TURN_R2', turnPrefix: 'PREFIX_MAP' });
+    const gcp = JSON.parse(cp.text || '{}');
+    const cpEmpty = await claude({ system: 'SYS_TOOLS', turn: 'TURN_R2', turnPrefix: '' });
+    const gcpEmpty = JSON.parse(cpEmpty.text || '{}');
+    ok(cp.ok && gcp.sys === sha('SYS_TOOLS\n\nPREFIX_MAP') && gcp.turn === sha('TURN_R2')
+      && gcp.argv.includes('--tools') && gcp.argv[gcp.argv.indexOf('--tools') + 1] === ''
+      && gcp.argv.includes('--strict-mcp-config') && gcp.argv.includes('--no-session-persistence')
+      && cpEmpty.ok && gcpEmpty.sys === sha('SYS_TOOLS') && gcpEmpty.turn === sha('TURN_R2'),
+      'claude-cli: turnPrefix placed in system.md for 5m prompt cache while keeping sandbox flags intact; empty turnPrefix byte-identical');
+  }
+
   // 7) pruneOldSeeds deletes rollout files older than maxAgeMs or beyond maxKeep, preserves active seedCache threadId and non-rollout files, removes empty date dirs, and cleans old seed tmp files
   {
     const now = Date.now();
