@@ -16,6 +16,7 @@ public struct CombatGuardEval
     public bool Allow;
     public int ArmSlot;
     public bool UseRanged;
+    public bool RangedKiteOnly;
     public int PerSwing;
     public int HitsICanTake;
     public int MaxHpHitsICanTake;
@@ -79,7 +80,10 @@ public static class AICombatRules
             f.HasWeapon = wid != ObjectID.None;
             if (f.WeaponBroken) f.OtherWeapon = st.Ranged ? st.MeleeSlot >= 0 || AICombatArms.Spare(server, player, -1) || AICombatArms.PickRangedQuiet(server, player, ws) >= 0 : AICombatArms.Spare(server, player, st.MeleeSlot);   // 2b: another melee candidate, hotbar or bag (the body swaps to it first: S/AICombatScriptSkill.Kit.cs)
             // 2d-1a (제안 14): the charge body's kind is counted at its window value (st.MyHitSum holds its window hits only)
-            var di = new CombatDealtIn { SeenSum = st.MyHitSum, SeenN = st.MyHitN, Me = me, CapWindow = AICombatCommit.HasCapWindow(foe.Id.ToString()) };
+            bool useMeleeSeen = !st.Ranged && ws >= 0 && ws == st.MeleeSlot && wid != ObjectID.None && !f.WeaponBroken
+                && st.MyHitN > 0 && string.Equals(st.MyHitWeaponId, wid.ToString(), StringComparison.Ordinal)
+                && st.MyHitWeaponVar == wvar && st.MyHitTarget == AIBrain.EntityKey(foe.E);
+            var di = new CombatDealtIn { SeenSum = useMeleeSeen ? st.MyHitSum : 0, SeenN = useMeleeSeen ? st.MyHitN : 0, Me = me, CapWindow = AICombatCommit.HasCapWindow(foe.Id.ToString()) };
             if (wid != ObjectID.None)
             {
                 di.HasStats = AIVitals.HitStats(AIVitals.HitKey(wid, f.WeaponBroken), out di.StatsPerHit, out _);
@@ -157,9 +161,35 @@ public static class AICombatRules
             foreach (var f in mine) if (target == null || f.Dist < target.Dist) target = f;
             r.TargetId = target.E.Index;
             var arms = AICombatArms.Read(server, player, null);
-            r.HitsToKill = AICombatDecide.PeekHitsToKill(arms, target.Hp, me, AICombatArms.ReductionOf(server, target), P, out _);
-            if (sumAll && mine.Count > 1) { var all = new List<int>(mine.Count); foreach (var m in mine) all.Add(AICombatDecide.PeekHitsToKill(arms, m.Hp, me, AICombatArms.ReductionOf(server, m), P, out _)); r.HitsToKill = AICombatFacts.SumHitsToKill(all); }
-            r.Call = AICombatDecide.HeldLeave(r.HitsICanTake, r.HitsToKill, P);
+            int targetHits = AICombatDecide.PeekHitsToKill(arms, target.Hp, me, AICombatArms.ReductionOf(server, target), P, out _);
+            int sumHits = targetHits;
+            if (mine.Count > 1)
+            {
+                var all = new List<int>(mine.Count);
+                foreach (var m in mine) all.Add(AICombatDecide.PeekHitsToKill(arms, m.Hp, me, AICombatArms.ReductionOf(server, m), P, out _));
+                sumHits = AICombatFacts.SumHitsToKill(all);
+            }
+            r.HitsToKill = sumAll && mine.Count > 1 ? sumHits : targetHits;
+            bool imminentHit = target.Phase > 0 && target.Dist <= target.Zone + 0.5f;
+            bool rangedKiteSafe = false;
+            if (mine.Count == 1 && !r.WorstIsBoss && target.Kind != null)
+            {
+                int rSlot = AICombatArms.PickRangedQuiet(server, player, -1);
+                if (rSlot >= 0)
+                {
+                    bool foeRanged = target.Kind.Range || target.Kind.Beam || target.Kind.Mortar || target.Kind.RangeMax > 0f;
+                    var avoid = AICombatFacts.AvoidableForKind(target.Kind.Melee, target.Kind.Reach, target.Zone, target.Kind.Anticipation, target.Kind.CooldownMin, P.SwingSeconds, target.Kind.JumpP, target.Kind.CommitP, P, out _);
+                    bool isCharger = CombatScriptSkill.CommitKind(target);
+                    AICombatSense.Ground(server, player, sense, now);
+                    bool lineOpen = CombatScriptSkill.FireLineOf(server, player, sense, target, new FireMemory(), now).Open;
+                    bool rNoDmg = RangedSlotNoDamage(server, player, target, null, rSlot, now);
+                    rangedKiteSafe = AICombatDecide.RangedOneHitCanStart(
+                        true, rNoDmg, false, foeRanged, avoid, lineOpen,
+                        target.Dist, P.ShootMaxTiles, target.Zone, isCharger,
+                        1, AIBrain.CombatScriptRecoveryWait, P);
+                }
+            }
+            r.Call = AICombatDecide.HeldLeave(r.HitsICanTake, targetHits, Math.Max(1, mine.Count), mine.Count > 1, sumHits, imminentHit, rangedKiteSafe, P);
             r.Leave = AICombatDecide.Acts(r.Call, P);
         }
         catch (Exception e)
@@ -176,8 +206,8 @@ public static class AICombatRules
     {
         if (st == null || !st.EngageNoted) return;
         bool taken = st.TookAt >= 0f;
-        bool fled = taken && ep != null && ep.Fled && ep.FightN == st.FightN;
-        bool escaped = AICombatFlee.RoundEscaped(taken, ep, st.FightN);
+        bool fled = AICombatFlee.StretchFled(taken, ep, st.FightN);
+        bool escaped = AICombatFlee.StretchEscaped(taken, ep, st.FightN);
         bool released = AICombatDecide.OutcomeReleased(taken, st.Released, st.ReleaseWhy, st.EndedByEscape, escaped, st.EscapeWhy, st.EmergencyStopped || st.HadEmergencyStop, st.EmergencyStopWhy, out string rwhy);
         int hpNow = sense != null ? sense.Hp : Math.Max(0, st.HpAtFight);
         int hitsNow = sense != null ? sense.Measure.HitsCounted : st.EngageHits0;
@@ -225,11 +255,30 @@ public static class AICombatRules
         foreach (var f in sense.Foes)
             if (f.Kind != null && AICombatFlee.FastNear(f.Dist, f.TargetsMe || f.E == held, f.Kind.Chase, P))
             {
-                st.LatchCannotFlee($"② {f.Name} {f.Dist:F1}칸, 쫓는 속도 {f.Kind.Chase:F1} ≥ 내 걷기 {P.Walk:F1}", now, P);
+                st.LatchCannotFlee($"② {f.Name} {f.Dist:F1}칸, 쫓는 속도 {f.Kind.Chase:F1} ≥ 내 걷기 {P.Walk:F1}", now, P, sense.Me.x, sense.Me.z);
                 if (!quiet) AIPlayerSpikeMod.Log($"COMBAT-SCRIPT cannotflee fight=#{st.FightN} why='{st.CannotFleeWhy}' held {P.CannotFleeHoldSeconds:F0}s");
                 return true;
             }
         return false;
+    }
+
+    // Re-probes a same-fight general cannot-flee latch after meaningful movement; clears it only when a valid escape route actually opens.
+    public static void TryReopenCannotFlee(World server, Entity player, AICombatSense.Reads sense, CombatScriptState st, AICombatSense.Foe fallback, float now)
+    {
+        var P = CombatScriptParams.Default;
+        if (sense == null || !st.CanProbeCannotFleeReopen(sense.Me.x, sense.Me.z, now, P)) return;
+        st.NoteCannotFleeProbe(now);
+        var held = AIBrain.CombatScriptHeld;
+        foreach (var f in sense.Foes)
+            if (f.Kind != null && AICombatFlee.FastNear(f.Dist, f.TargetsMe || f.E == held, f.Kind.Chase, P))
+                return;
+        var plan = CombatScriptSkill.PlanFlight(server, player, sense, CombatScriptSkill.Chaser(sense, held, fallback), st.FightN, now, false, false);
+        if (plan != null && plan.Ok)
+        {
+            st.ClearCannotFlee();
+            st.FleePlanned = plan;
+            AIPlayerSpikeMod.Log($"COMBAT-SCRIPT cannotflee reopened fight=#{st.FightN} at=({sense.Me.x:F1},{sense.Me.z:F1}) via={plan.Kind}:'{plan.Label}'");
+        }
     }
 
     // ---- '달아날 수 없음' ④: a threat that targets me (not a boss) whose record has a shot, within its reach, whose flight cost
@@ -296,9 +345,9 @@ public static class AICombatRules
             var em = server.EntityManager;
             if (foe == Entity.Null || !em.Exists(foe)) { eval.Why = "대상 없음"; return false; }
             var foeKey = AIBrain.EntityKey(foe);
-            if (!recheckWhileGuarding && AIBrain.CombatScriptGuardBreachCooldowns.IsFoeBlocked(foeKey, now))
+            if (!recheckWhileGuarding && (AIBrain.CombatScriptGuardBreachCooldowns.IsFoeBlocked(foeKey, now) || AIBrain.CombatScriptGuardBreachCooldowns.IsApproachHeld(foeKey, now)))
             {
-                eval.Why = "동료 돕기 접근 쿨다운 중";
+                eval.Why = AIBrain.CombatScriptGuardBreachCooldowns.IsApproachHeld(foeKey, now) ? "동료 돕기 우회 실패 보류 중" : "동료 돕기 접근 쿨다운 중";
                 return false;
             }
             var sense = AICombatSense.Cur;
@@ -369,6 +418,28 @@ public static class AICombatRules
             int rangedOneHit = 0, rangedHict = 0, rangedMaxHict = int.MaxValue;
             bool meleePreOk = !boss && meleeSlot >= 0;
             bool rangedPreOk = !boss && rangedSlot >= 0;
+            bool rangedKiteOk = false;
+            if (rangedPreOk && !recoveryWait && sf.Kind != null)
+            {
+                float zone = sf.Zone > 0f ? sf.Zone : P.FoeReachFallback;
+                var avoid = AICombatFacts.AvoidableForKind(sf.Kind.Melee, sf.Kind.Reach, zone, sf.Kind.Anticipation, sf.Kind.CooldownMin, P.SwingSeconds, sf.Kind.JumpP, sf.Kind.CommitP, P, out _);
+                bool foeRanged = sf.Kind.Range || sf.Kind.Beam || sf.Kind.Mortar || sf.Kind.RangeMax > 0f;
+                bool isCharger = CombatScriptSkill.CommitKind(sf);
+                int activeThreats = 1;
+                if (sense != null && sense.By != null)
+                {
+                    foreach (var kv in sense.By)
+                    {
+                        var other = kv.Value;
+                        if (other == null || other.E == foe || other.Hp <= 0 || other.Blocked) continue;
+                        if (other.Dist <= P.ShootMaxTiles + 2f) activeThreats++;
+                    }
+                }
+                rangedKiteOk = AICombatDecide.RangedOneHitCanStart(
+                    hasRangedArm: true, rangedNoDamage: false, boss: boss, foeRanged: foeRanged,
+                    avoid: avoid, lineOpen: true, dist: dist, shootMax: P.ShootMaxTiles, zone: zone,
+                    isCharger: isCharger, threatsTargetingMe: activeThreats, recoveryWait: recoveryWait, P: P);
+            }
             string preRejectWhy = boss ? "보스" : "양수 피해 무기 없음";
             if (!recheckWhileGuarding)
             {
@@ -387,7 +458,7 @@ public static class AICombatRules
                 }
                 if (rangedPreOk)
                 {
-                    if (rangedSlot == meleeSlot && meleeSlot >= 0)
+                    if (rangedSlot == meleeSlot && meleeSlot >= 0 && !rangedKiteOk)
                     {
                         rangedOneHit = meleeOneHit; rangedHict = meleeHict; rangedMaxHict = meleeMaxHict;
                         rangedPreOk = meleePreOk;
@@ -402,6 +473,7 @@ public static class AICombatRules
                             HasWeapon = true, Boss = false, NoDamage = false,
                             HitsICanTake = rangedHict, MaxHpHitsICanTake = rangedMaxHict,
                             HpRatio = hpRatio, OnlyOthers = true, RecoveryWait = recoveryWait,
+                            RangedKiteOk = rangedKiteOk,
                         }, P);
                         if (!rCall.Decided || !rCall.Fight) { rangedPreOk = false; if (meleeSlot < 0) preRejectWhy = rCall.Why; }
                     }
@@ -482,10 +554,12 @@ public static class AICombatRules
                 maxHict = myMaxHp > 0 ? AICombatFacts.HitsICanTake(myMaxHp, oneHit) : int.MaxValue;
             }
             bool allow;
+            bool rangedKiteOnly = false;
             string why;
             if (recheckWhileGuarding)
             {
                 allow = !boss && armSlot >= 0 && perSwing > 0 && (useRanged || meleeFastOpen || (breachPlan != null && breachPlan.Kind != GuardWayKind.None));
+                rangedKiteOnly = allow && useRanged && hict != int.MaxValue && hict <= P.OneHitDown;
                 why = allow ? "동료 돕기 재허가 통과" : boss ? "보스" : "근접 진입·원거리 사선 불가";
             }
             else
@@ -500,9 +574,11 @@ public static class AICombatRules
                     HpRatio = hpRatio,
                     OnlyOthers = true,
                     RecoveryWait = recoveryWait,
+                    RangedKiteOk = useRanged && rangedKiteOk,
                 };
                 var call = AICombatDecide.GuardRule(ef, P);
                 allow = call.Decided && call.Fight;
+                rangedKiteOnly = allow && useRanged && call.Rule == "guard-help-ranged";
                 why = allow ? call.Why
                     : boss ? "보스"
                     : armSlot < 0 ? (reach.kind == ReachKind.Open ? "양수 피해 무기 없음" : "근접 닫힘/원거리 사선·무기 없음")
@@ -513,6 +589,7 @@ public static class AICombatRules
                 Allow = allow,
                 ArmSlot = armSlot,
                 UseRanged = useRanged,
+                RangedKiteOnly = rangedKiteOnly,
                 PerSwing = perSwing,
                 HitsICanTake = hict,
                 MaxHpHitsICanTake = maxHict,
@@ -547,11 +624,11 @@ public static class AICombatRules
         var tr = new AITileReader(server);
         HashSet<int2> blocked;
         try { blocked = AIObjects.BlockedInView(server, player, out _); } catch { blocked = new HashSet<int2>(); }
-        var doors = AIDoorFacts.InWindowLastByTile(server, meTile, GP.Radius + 1);
+        var doors = AIDoorFacts.InWindowFactsLastByTile(server, meTile, GP.Radius + 1);
         var liveDoorSides = new HashSet<int2>();
         foreach (var kv in doors)
         {
-            bool ew = !AIDoorPass.PassageEastWest(kv.Value.variation);
+            bool ew = !AIDoorPass.PassageEastWest(kv.Value.Kind, kv.Value.Variation);
             if (ew)
             {
                 liveDoorSides.Add(kv.Key + new int2(1, 0));
@@ -585,7 +662,7 @@ public static class AICombatRules
                     if (doors.TryGetValue(t, out var dv))
                     {
                         inp.HasDoor = true;
-                        inp.DoorOpen = AIDoorPass.IsOpen(dv.variation);
+                        inp.DoorOpen = dv.IsOpen;
                         inp.DoorOnCooldown = cooldowns.IsDoorBlocked((t.x, t.y), now);
                         inp.CanPassDoor = AIEdge.PassDoorTile(t);
                         inp.IsBaseDoor = AIEdge.IsBaseDoor(t);
@@ -706,8 +783,12 @@ public static class AICombatRules
                 foe.Dist, st.Fire.Max(P), foe.Zone, isCharger,
                 Math.Max(st.Mine, threatsMe), AIBrain.CombatScriptRecoveryWait, P);
         }
+        int threatsMeCount = 0;
+        foreach (var sf in sense.Foes) if (sf.TargetsMe) threatsMeCount++;
+        bool otherThreats = Math.Max(st.Mine, threatsMeCount) > 1;
+        bool imminentHit = foe != null && foe.Phase > 0 && foe.Dist <= foe.Zone + 0.5f;
         bool effNoMelee = noMelee && !rangedKiteOk;
-        var ef = new CombatEngageFacts { HasWeapon = !effNoMelee, OtherArms = otherArms, Boss = f.Boss, BossAllowed = st.BossAllowed, NoDamage = rangedKiteOk ? false : f.Dealt.NoDamage, HitsToKill = f.HitsToKill, HitsICanTake = f.HitsICanTake, Avoid = f.Avoid, CannotFlee = CannotFleeNow(sense, st, now), Pursued = PursuedNow(server, player, sense, st, now), OnlyOthers = false /* the hook takes only a fight with an enemy that targets me (stage 5) */, HpRatio = f.MyMaxHp > 0 && f.MyHp > 0 ? f.MyHp / (float)f.MyMaxHp : 0f, RecoveryWait = AIBrain.CombatScriptRecoveryWait, MaxHpHitsICanTake = f.MyMaxHp > 0 ? AICombatFacts.HitsICanTake(f.MyMaxHp, f.Taken.OneHit) : int.MaxValue, RangedKiteOk = rangedKiteOk };
+        var ef = new CombatEngageFacts { HasWeapon = !effNoMelee, OtherArms = otherArms, Boss = f.Boss, BossAllowed = st.BossAllowed, NoDamage = rangedKiteOk ? false : f.Dealt.NoDamage, HitsToKill = f.HitsToKill, HitsICanTake = f.HitsICanTake, Avoid = f.Avoid, CannotFlee = CannotFleeNow(sense, st, now), Pursued = PursuedNow(server, player, sense, st, now), OnlyOthers = false /* the hook takes only a fight with an enemy that targets me (stage 5) */, HpRatio = f.MyMaxHp > 0 && f.MyHp > 0 ? f.MyHp / (float)f.MyMaxHp : 0f, RecoveryWait = AIBrain.CombatScriptRecoveryWait, MaxHpHitsICanTake = f.MyMaxHp > 0 ? AICombatFacts.HitsICanTake(f.MyMaxHp, f.Taken.OneHit) : int.MaxValue, RangedKiteOk = rangedKiteOk, OtherThreats = otherThreats, ImminentHit = imminentHit };
         var call = effNoMelee || f.Ok ? AICombatDecide.Engage(ef, P) : new CombatCall { Rule = "no-facts", Why = "" };
         bool acts = AICombatDecide.Acts(call, P);
         // 실기 뒤 고침 A: a leave that would run away plans the flight HERE with the body's own function (CombatScriptSkill.
@@ -782,16 +863,18 @@ public static class AICombatRules
     // ⑥r (여러 마리 원거리 design 3.1판 3.10; B2 · 재검수 R1): others = the threats that target me beside the target (only the many body gives
     // them) — the worst one hit of all, the swings left summed (AICombatDecide.ManyEscape); null / empty: as before (1:1 unchanged)
     // 검수 1 차단 1: seenOf — each enemy's own largest hit seen (run.SeenBy; 0 none: the reckoned one), for the target and the others alike
-    public static CombatCall Escape(World server, Entity player, AICombatSense.Foe target, AICombatSense.Reads sense, CombatScriptState st, float now, IList<AICombatSense.Foe> others = null, Func<int, int> seenOf = null)
+    public static CombatCall Escape(World server, Entity player, AICombatSense.Foe target, AICombatSense.Reads sense, CombatScriptState st, float now, IList<AICombatSense.Foe> others = null, Func<int, int> seenOf = null, bool overlapFatal = false, string overlapWhy = null, bool exitClosing = false, string exitClosingWhy = null, bool imminentHit = false)
     {
         var P = CombatScriptParams.Default;
         bool many = seenOf != null;   // 재검수 2 차단 1: in ⑥r the target too reads its own record always (others or not)
         var f = Of(server, player, target, sense, st, now, many ? seenOf(target.E.Index) : -1);
         if (!f.Ok) return CombatCall.None;
         st.HitsICanTakeNow = f.HitsICanTake;   // 원거리 R2 (4.3 row 5): the body's careful mode reads it
+        TryReopenCannotFlee(server, player, sense, st, target, now);
         bool hasClock = st.EngageStartedAt >= 0f;
         float elapsed = hasClock ? Math.Max(0f, now - st.EngageStartedAt) : 0f;
-        var xf = new CombatEscapeFacts { Threats = st.Threats, TargetHitsToKill = f.HitsToKill, WorstHitsICanTake = f.HitsICanTake, SumHitsToKill = f.HitsToKill, WeaponBroken = f.WeaponBroken, OtherWeapon = f.OtherWeapon, Pursued = PursuedNow(server, player, sense, st, now, seenOf), CannotFlee = CannotFleeNow(sense, st, now), HasEngageClock = hasClock, EngageElapsed = elapsed, NewFoeOneHitDown = st.NewFoeOneHitDown };
+        bool imm = imminentHit || (target != null && target.Phase > 0 && target.Dist <= target.Zone + 0.5f);
+        var xf = new CombatEscapeFacts { Threats = st.Threats, TargetHitsToKill = f.HitsToKill, WorstHitsICanTake = f.HitsICanTake, SumHitsToKill = f.HitsToKill, WeaponBroken = f.WeaponBroken, OtherWeapon = f.OtherWeapon, Pursued = PursuedNow(server, player, sense, st, now, seenOf), CannotFlee = CannotFleeNow(sense, st, now), HasEngageClock = hasClock, EngageElapsed = elapsed, NewFoeOneHitDown = st.NewFoeOneHitDown, ImminentHit = imm, OverlapFatal = overlapFatal, OverlapWhy = overlapWhy, ExitClosing = exitClosing, ExitClosingWhy = exitClosingWhy };
         string worst = ""; bool targetDone = false;
         int worstOneHit = f.Taken.OneHit;
         st.LastOneHit = worstOneHit;

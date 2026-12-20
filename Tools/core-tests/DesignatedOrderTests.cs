@@ -183,8 +183,6 @@ public static class DesignatedOrderTests
         {
             TakeScene.AIBase.Known.Clear();
             TakeScene.AIChestWay.NoWay.Clear();
-            TakeScene.AIChestWay.CheckNone.Clear();
-            TakeScene.AIInventory.VisibleChests.Clear();
             TakeScene.AIInventory.HasNamed = true;
             TakeScene.AIInventory.Named = new int2(10, 10);
             TakeScene.AIGoals.Goal = new TakeScene.AIGoal { item = TakeScene.ObjectID.Wood, where = "chest:10,10", count = 5 };
@@ -197,30 +195,28 @@ public static class DesignatedOrderTests
         other.items[TakeScene.ObjectID.Wood] = 8;
         TakeScene.AIBase.Known.Add(other);
         TakeScene.AIBase.Known.Add(new TakeScene.AIBase.ChestMem { tile = new int2(30, 30), openedUnix = 0 });
-        var f1 = new CraftFacts();
-        TakeScene.TakeNoteCut.Run(new TakeScene.World(), new TakeScene.Entity(), f1);
-        string n1 = f1.ChestNote ?? "";
-        C(n1.Contains("지목한 상자 (10,10)") && n1.Contains("Wood 0개") && !n1.Contains("다시 열어 보면")
+        var facts = new ChestBlocks();
+        facts.Note(10, 10, "Wood", 0, 0, now - 60, false, new ChestBlock(StepWhy.NotInChest, "꺼낼 품목 없음"), table: true);
+        var f1 = TakeScene.TakeNoteCut.Format(facts);
+        string n1 = f1.Words;
+        C(f1.Kind == StepWhy.NotInChest && n1.Contains("(10,10) Wood 0개") && n1.Contains("기지 표") && !n1.Contains("다시 열어 보면")
             && n1.Contains("다른 상자: (20,20)(Wood 8 있다고 봄") && n1.Contains("안을 모르는 상자 1개((30,30))"),
             "C1-A6 confirmed fresh table 0-item note omits '다시 열어 보면' and separates holding/unseen: " + n1);
 
-        // 2) Visible live chest at (10,10) with 0 Wood (even though !fromTable / !tableFresh)
         Prep();
-        TakeScene.AIBase.Known.Add(new TakeScene.AIBase.ChestMem { tile = new int2(10, 10), openedUnix = now - 60, fromTable = false, tableFresh = false });
-        TakeScene.AIInventory.VisibleChests[new int2(10, 10)] = (new TakeScene.Entity { Index = 7 }, new Dictionary<TakeScene.ObjectID, int>());
-        var f2 = new CraftFacts();
-        TakeScene.TakeNoteCut.Run(new TakeScene.World(), new TakeScene.Entity(), f2);
-        string n2 = f2.ChestNote ?? "";
-        C(n2.Contains("지금 확인한 결과 Wood 0개") && !n2.Contains("다시 열어 보면"),
+        facts = new ChestBlocks();
+        facts.Note(10, 10, "Wood", 0, 0, now, true, new ChestBlock(StepWhy.NotInChest, "꺼낼 품목 없음"));
+        var f2 = TakeScene.TakeNoteCut.Format(facts);
+        string n2 = f2.Words;
+        C(f2.Kind == StepWhy.NotInChest && n2.Contains("지금 확인") && n2.Contains("Wood 0개") && !n2.Contains("다시 열어 보면"),
             "C1-M2 visible live 0-item note confirms immediately: " + n2);
 
-        // 3) Out-of-view unconfirmed chest (!tableFresh) with remembered 0 Wood -> does not use confirmed 0-item branch
         Prep();
-        TakeScene.AIBase.Known.Add(new TakeScene.AIBase.ChestMem { tile = new int2(10, 10), openedUnix = now - 60, fromTable = true, tableFresh = false });
-        var f3 = new CraftFacts();
-        TakeScene.TakeNoteCut.Run(new TakeScene.World(), new TakeScene.Entity(), f3);
-        string n3 = f3.ChestNote ?? "";
-        C(!n3.Contains("지목한 상자 (10,10)는 ") && n3.Contains("다른 상자"),
+        facts = new ChestBlocks();
+        facts.Note(10, 10, "Wood", -1, -1, now - 60, false, ChestBlock.Unknown(), table: true);
+        var f3 = TakeScene.TakeNoteCut.Format(facts);
+        string n3 = f3.Words;
+        C(f3.Kind == StepWhy.ChestUnknown && n3.Contains("수량 미확인") && n3.Contains("다른 상자"),
             "C1-M2/A3 unconfirmed table chest skips confirmed 0-item branch and still appends other chests: " + n3);
     }
 

@@ -59,6 +59,21 @@ public static class OutcomeTests
             }
             var rDone = Record("goal done", "completed", "");
             Program.Check(rDone.outcome == "completed" && rDone.cls == "" && rDone.cause == "", "goal end completed: empty cls and cause");
+            var token = new object();
+            var drop = new InventoryDropProgress(token, 5);
+            drop.Sent(5, 7, 0f);
+            drop.Observe(2, 1f, true, "Friend", false);
+            rec.GoalStart(token, null, "drop:Wood", "drop", "Wood", 5, "llm:claude#2", new ExpCond());
+            rec.GoalEnd(token, drop.Summary(), "completed", "", -1, new ExpCond(), extra: new ExpEndExtra { moved = drop.Confirmed }, keepCauseOnComplete: true);
+            var saved = rec.Book.Rows[rec.Book.Rows.Count - 1];
+            Program.Check(saved.cause == drop.Summary() && saved.moved == 5 && saved.ToJson().Contains("Friend 습득 시도 관측"),
+                "drop goal_end preserves observations and confirmed amount on completion when keepCauseOnComplete is true");
+            var tokenNoKeep = new object();
+            rec.GoalStart(tokenNoKeep, null, "drop:Wood", "drop", "Wood", 5, "llm:claude#2b", new ExpCond());
+            rec.GoalEnd(tokenNoKeep, drop.Summary(), "completed", "", -1, new ExpCond());
+            var savedNoKeep = rec.Book.Rows[rec.Book.Rows.Count - 1];
+            Program.Check(savedNoKeep.cause == "",
+                "completed goal_end clears cause by default without relying on Korean prefix matching");
             var rExh = Record("nothing left to explore", "exhausted", "");
             Program.Check(rExh.outcome == "exhausted" && rExh.cls == "" && rExh.cause == "", "goal end exhausted: empty cls and cause");
             var rBlock = Record("만들 방법이 없음 — 되풀이 실패로 뺀 행동: x(할 수 있는 행동이 기다리기뿐)", "blocked", "cannot_craft");

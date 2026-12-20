@@ -62,7 +62,7 @@ public static class FarmHoeRuleTests
                 && !body.Contains("AIFarm.TileStale(server, player, _selection, _i);")
                 && body.Contains("if (RangeAct) BeginRange(server, player, t, now);")                       // R at each tool press
                 && !src.Contains("DugAround(") && !skills.Contains("DugAround(")
-                && src.Contains("AIFarmHoeRule.Judge(RuleStamp(before), RuleStamp(now), by)")
+                && src.Contains("AIFarmHoeRule.Judge(RuleStamp(before), RuleStamp(now), by, selection.Mode)")
                 && src.Contains("changed before its turn [")                                                // diagnosis line 1
                 && skills.Contains("FARM PRESS #")                                                          // the press line
                 && skills.Contains("if (!AIFarm.IsPlot(n)) { AIFarm.NotePlot(n); noted++; }");
@@ -117,6 +117,30 @@ public static class FarmHoeRuleTests
             Program.Check(AIFarmHoeRule.TakesSideDigs(b0, a0) && !AIFarmHoeRule.TakesSideDigs(b1, a1) && !AIFarmHoeRule.TakesSideDigs(b2, a2)
                 && !AIFarmHoeRule.TakesSideDigs(null, a0) && !AIFarmHoeRule.TakesSideDigs(new bool[2], a0),
                 "HR6. TakesSideDigs: the target dug by this press -> yes; only a side tile, or the target dug before the press -> no; bad input -> no");
+        }
+
+        // HR9 (12-20 live run): harvest ignores ground moisture changes (watered=1->0 or 0->1) while crop & dug stay intact;
+        // water/hoe/plant keep strict Watered comparison, and harvest still detects crop/dug changes.
+        {
+            var ripeWet = S(dug: true, watered: true, crop: true, cropId: 8005, idx: 53016, ver: 52, ripe: true);
+            var ripeDry = S(dug: true, watered: false, crop: true, cropId: 8005, idx: 53016, ver: 52, ripe: true);
+            var harvestedDry = S(dug: true, watered: false, crop: false);
+            var flatDry = S(dug: false, watered: false, crop: false);
+            var byHarv = new AIFarmHoeRule.ByRun { Harvested = true };
+
+            bool harvIgnoreWater = AIFarmHoeRule.SameForMode(ripeWet, ripeDry, "harvest")
+                && AIFarmHoeRule.SameForMode(ripeDry, ripeWet, "harvest")
+                && AIFarmHoeRule.Judge(ripeWet, ripeDry, default, "harvest") == AIFarmHoeRule.Verdict.Unchanged
+                && AIFarmHoeRule.Judge(ripeWet, harvestedDry, byHarv, "harvest") == AIFarmHoeRule.Verdict.ThisRun;
+            bool harvStillCatchesReal = !AIFarmHoeRule.SameForMode(ripeWet, harvestedDry, "harvest")
+                && !AIFarmHoeRule.SameForMode(ripeWet, flatDry, "harvest")
+                && AIFarmHoeRule.Judge(ripeWet, harvestedDry, default, "harvest") == AIFarmHoeRule.Verdict.Changed;
+            bool otherModesStrict = !AIFarmHoeRule.SameForMode(ripeWet, ripeDry, "water")
+                && !AIFarmHoeRule.SameForMode(ripeWet, ripeDry, "hoe")
+                && !AIFarmHoeRule.SameForMode(ripeWet, ripeDry, "plant")
+                && AIFarmHoeRule.Judge(ripeWet, ripeDry, default, "water") == AIFarmHoeRule.Verdict.Changed;
+            Program.Check(harvIgnoreWater && harvStillCatchesReal && otherModesStrict,
+                $"HR9. harvest ignores ground Watered change ({harvIgnoreWater}) while still catching crop/dug changes ({harvStillCatchesReal}) and keeping other modes strict ({otherModesStrict})");
         }
     }
 }

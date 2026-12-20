@@ -88,11 +88,23 @@ internal static class Program
             Check(rt.Check(w, Player, gPlaced) != null, "in-base placed wall is rejected by AIGatherRuntime.Check");
             Check(rt.Check(w, Player, gDoorSide) != null, "natural door-side protected wall is rejected by AIGatherRuntime.Check via AIEdge.IsProtectedWall");
             Check(rt.Check(w, Player, gNatural) == null, "natural wall passes AIGatherRuntime.Check");
+            AIEdge.BaseAreaGatherWalls.Add(tNatural);
+            Check(rt.Check(w, Player, gNatural) != null, "S4 base-area wall is rejected by AIGatherRuntime.Check via AIEdge.IsProtectedGatherWall");
+            AIEdge.BaseAreaGatherWalls.Remove(tNatural);
+            AIBrain.GatherMoreOnActive = true;
+            AIBrain.GatherMoreHasWorkingPickValue = false;
+            Check(rt.Check(w, Player, gNatural) != null, "active gather_more without working pick is rejected for mine target");
+            AIBrain.GatherMoreHasWorkingPickValue = true;
+            Check(rt.Check(w, Player, gNatural) == null, "active gather_more with working pick passes for natural mine target");
+            AIBrain.GatherMoreOnActive = false;
             var ms = rt.Begin(gNatural) as MineSkill;
             Check(ms != null, "AIGatherRuntime.Begin creates MineSkill for natural wall");
         }
         finally
         {
+            AIBrain.GatherMoreOnActive = false;
+            AIBrain.GatherMoreHasWorkingPickValue = true;
+            AIEdge.BaseAreaGatherWalls.Clear();
             AIWayLayer.PlacedWall = null;
             AIEdge.Edge.Remove(tDoorSide);
             AITileReader.Walls.Remove(tPlaced);
@@ -198,10 +210,10 @@ internal static class Program
     {
         var world=new FakeWorld();world.Alive.Add("a");world.Alive.Add("b");
         var skill=Start(world,Target("a",0),Target("b",1));
-        var seen=new AIObservation();seen.wallTiles.Add((new int2(7,2),1,true,4));
+        var seen=new AIObservation();seen.wallTiles.Add((new int2(7,2),1,true,4,false));seen.wallTiles.Add((new int2(8,2),1,true,4,true));
         seen.items.Add((ObjectID.CopperOre,1,new float3{x=0,y=0,z=0},0));
         skill.ObserveDiscoveries(seen);skill.ObserveDiscoveries(seen);
-        Check(skill.ExecutionObservations.Count==1&&skill.ExecutionObservations[0].Contains("새로 보이는 광맥"),"new visible resource wakes judgement once; selected-target recovery drops do not create another discovery");
+        Check(skill.ExecutionObservations.Count==1&&skill.ExecutionObservations[0].Contains("새로 보이는 광맥 7,2")&&!skill.ExecutionObservations[0].Contains("8,2"),"new visible resource wakes judgement once; immune ore walls and selected-target recovery drops do not create another discovery");
         seen.rootTiles.Add((new int2(9,2),3));skill.ObserveDiscoveries(seen);skill.ObserveDiscoveries(seen);
         Check(skill.ExecutionObservations.Count==2&&skill.ExecutionObservations[1].Contains("새로 보이는 뿌리"),"visible root discovery wakes judgement once through the same fact path");
         Check(skill.Status==SkillStatus.Running&&skill.Selection.Count==2,"new discovery retains running body and immutable original target selection");

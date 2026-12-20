@@ -111,7 +111,7 @@ public static class FailureReportTests
         string brain = Src("AIBrain.cs"), planner = Src("AIPlanner.cs") + "\n" + Src("AIPlanner.Delivery.cs"), life = Src("AILife.cs");
         int eligible = brain.IndexOf("if (s.Status == SkillStatus.Failed && !ignoredSkill && !isDown && !AIOutcomes.DownText(s.Reason) && !goneOther)", StringComparison.Ordinal);
         int record = brain.IndexOf("AIPlanner.RecordFailure(s.Name", StringComparison.Ordinal);
-        int applying = brain.IndexOf("if (_applying || suppressGuardEnd) return;", StringComparison.Ordinal);
+        int applying = brain.IndexOf("if (_applying || suppressGuardEnd || s.SuppressEndDeciderCall) return;", StringComparison.Ordinal);
         Program.Check(eligible >= 0 && record > eligible && applying > record
             && brain.Contains("oldLife ? s.ObservationGoalText : Goal.IsReal ? Goal.Text : \"\"")
             && brain.Contains("AIPlanner.RecordFailure(s.Name, workKey.NormalizedKey, facts?.FailShape ?? reasonFact.Shape, s.Reason, s.ResolveTargets(),")

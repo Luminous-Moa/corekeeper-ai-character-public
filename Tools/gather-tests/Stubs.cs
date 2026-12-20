@@ -69,7 +69,8 @@ namespace Unity.Mathematics
 public enum ObjectID { None, CopperOre, Wood, Mushroom, WallDirtBlock }
 #if !NATIVE_BOUNDARY
 public enum FillKind : byte { None = 0 }
-public enum SkillEnd { None, NoPath, Stuck, Timeout, Down, Killed }
+public enum SkillEnd { None, NoPath, Stuck, Timeout, Down, Killed, TargetGone }
+public sealed class AILegHint { }
 public enum NavFail { None } public enum WalkStop { None } public sealed class WalkStopFacts { public WalkStop Kind; } public sealed class NoWayFacts { } public sealed class WalkEnd { }   // the walk end values AISkill.cs / WalkFailWords.cs carry (Core/AIWalkEnd.cs, Core/AINoWay.cs: not linked here)
 #endif
 public static partial class AIBrain
@@ -77,19 +78,23 @@ public static partial class AIBrain
     public const float ExecutionReviewSeconds = 2f;
     public static bool DestApproachWalkOnly;
     public static bool DestApproachWalkOnlyForBody;
+    public static bool GatherMoreOnActive;
+    public static bool GatherMoreHasWorkingPickValue = true;
+    public static bool GatherMoreHasWorkingPick(World server, Entity player, bool wall = true) => GatherMoreHasWorkingPickValue;
     public static void ObserveExecution(string reason, AISkill source = null, bool notifyUpper = false, bool lowerOnly = false, bool isLifeResult = false, string obsKey = null) { }
     public static bool TryOreObject(World w,int ts,out ObjectID item){item=ObjectID.CopperOre;return true;}
 }
 public struct ObjectDataCD { public ObjectID objectID;public int variation; }
 public struct HealthCD { public int health; }
 public struct EntityDestroyedCD { }
+public struct PlayerGraveCD { }
 public enum PickUpItemState { OnGround, IsBeingPickedUp, ForcePickUp, HasBeenPickedUp }
 public struct PickUpItemCD { public PickUpItemState state; public Entity targetEntity; }
 public struct ContainedObjectsBuffer { public ObjectID objectID; public int variation, amount; }
 public class AIObservation
 {
     public float3 pos;
-    public List<(int2 p, int tileset, bool ore, int oreTileset)> wallTiles = new List<(int2,int,bool,int)>();
+    public List<(int2 p, int tileset, bool ore, int oreTileset, bool immune)> wallTiles = new List<(int2,int,bool,int,bool)>();
     public List<(int2 p, int tileset)> rootTiles = new List<(int2,int)>();
     public List<(ObjectID id, float3 pos, float dist)> objects = new List<(ObjectID,float3,float)>();
     public List<(ObjectID id, int amount, float3 pos, float dist)> items = new List<(ObjectID,int,float3,float)>();
@@ -216,7 +221,7 @@ internal static class RootPull
 #endif
 public static partial class AIEdge
 {
-    public static readonly HashSet<int2> Edge=new HashSet<int2>(); public static bool IsEdgeTile(int2 t)=>Edge.Contains(t); public static bool AnyIsEdgeTile(int2 t)=>IsEdgeTile(t); public static bool IsProtectedWall(int2 t)=>Edge.Contains(t);
+    public static readonly HashSet<int2> Edge=new HashSet<int2>(); public static readonly HashSet<int2> BaseAreaGatherWalls=new HashSet<int2>(); public static bool IsEdgeTile(int2 t)=>Edge.Contains(t); public static bool AnyIsEdgeTile(int2 t)=>IsEdgeTile(t); public static bool IsProtectedWall(int2 t)=>Edge.Contains(t); public static bool IsProtectedGatherWall(int2 t)=>IsProtectedWall(t)||BaseAreaGatherWalls.Contains(t);
     public static bool PlanActive=true; public static readonly HashSet<int2> Shared=new HashSet<int2>();
     public static readonly Dictionary<int2,string> Refuse=new Dictionary<int2,string>();
     public static string RootJoinRefusal(int2 t)=>PlanActive&&Refuse.TryGetValue(t,out var w)?w:null;
@@ -234,12 +239,14 @@ public static partial class AITunnel
     public static bool LastUnseenBlocked;
     public static string LastReasonShape = "";
     public static TunnelPlan Next=new TunnelPlan();
-    public static TunnelPlan Plan(World w,Entity p,int2 t,out string why,int damage=-1,bool allowEdge=false,bool walkOnly=false,bool noExplosive=false,Func<int2,ObjectID,bool> closeWall=null,Func<int2,FillKind,bool> banFill=null,int maxFills=-1){SyncPlanCalls++;why="controlled route boundary";return Next;}
+    public static TunnelPlan Plan(World w,Entity p,int2 t,out string why,int damage=-1,bool allowEdge=false,bool walkOnly=false,bool noExplosive=false,Func<int2,ObjectID,bool> closeWall=null,AILegHint legHint=null,Func<int2,FillKind,bool> banFill=null,bool strictEdge=false,int maxFills=-1){SyncPlanCalls++;why="controlled route boundary";return Next;}
 }
 public enum WalkStatus { Moving, Arrived, Failed }
 public readonly struct StallPolicy { }
 public sealed class AIWalkStep
 {
+    public static void ClearFailedDoorCache() { }
+    public static void ClearFailedDoorCacheFor(string agentId) { }
     public static WalkStatus NextStepResult = WalkStatus.Arrived;
     public static float2 NextMove = new float2(1f, 0f);
     public static SkillEnd NextFailCode = SkillEnd.None;

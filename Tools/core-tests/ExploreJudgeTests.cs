@@ -473,7 +473,7 @@ static class ExploreJudgeTests
             && judge.Contains("int rootDmg = canRoot ? AITunnel.PlannedDamage(server, player, out _, out _, wall: false) : 0;")
             && judge.Contains("if (AIVision.CanSee(o.pos, t))")
             && judge.Contains("if (!AITravel.TryGetObservedTile(t, out var obs)) return default;")
-            && judge.Contains("if (cell.HasWall) return WallStep(t, cell.Wall.tileset);")
+            && judge.Contains("if (cell.HasWall) return cell.HasImmune ? default : WallStep(t, cell.Wall.tileset);")
             && judge.Contains("if (cell.HasRoot) return RootStep(cell.Root.tileset);")
             && judge.Contains("rh = AIPathBreak.Hits(AIWallData.TryGetTile(server, TileType.bigRoot, ts, out int rhp, out int rred, out _), rhp, rred, rootDmg);")
             && judge.Contains("return rh > 0 ? new AIExploreJudge.DigStep(AIExploreJudge.DigStepKind.Root, rh) : default;")

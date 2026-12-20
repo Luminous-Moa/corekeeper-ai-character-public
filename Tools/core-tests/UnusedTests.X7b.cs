@@ -87,14 +87,14 @@ public static partial class UnusedTests
     {
         string inv = BagTidyTests.Src("AIInventory.cs"), menu = BagTidyTests.Src("AIInventoryMenu.cs"), sort = BagTidyTests.Src("AIShare.ChestSortIdle.cs"), share = BagTidyTests.Src("AIShare.Deposits.cs"), cs = BagTidyTests.Src("AIBrain.CraftScript.cs"),
             carry = BagTidyTests.Src("AIPlanner.UnusedCarry.cs");
-        Check(inv.Contains("&& (_move.errandSlot < 0 || i - inv[0].startIndex == _move.errandSlot)) sources.Add(i);") && inv.Contains("if (_move.errandSlot >= 0 && _move.mode == \"errand_take\" && !ErrandGearSlot(world)) return ErrandEnd(world, SkillStatus.Failed, $\"{AIUnusedMove.SlotGone}")
-            && menu.Contains("string currentKey, int slot = -1, int variation = -1, int dur = -1)") && menu.Contains("errandSlot = slot, errandVariation = variation, errandDur = dur };") && menu.Contains("if (frame.errandSlot >= 0) { move.errandSlot = frame.errandSlot;"),
+        Check(inv.Contains("&& (_move.errandSlot < 0 || i - inv[0].startIndex == _move.errandSlot)) sources.Add(i);") && inv.Contains("if (_move.errandSlot >= 0 && !_move.errandExactSlot && _move.mode == \"errand_take\" && !ErrandGearSlot(world)) return ErrandEnd(world, SkillStatus.Failed, $\"{AIUnusedMove.SlotGone}")
+            && menu.Contains("string currentKey, int slot = -1, int variation = -1, int dur = -1)") && menu.Contains("errandSlot = slot,") && menu.Contains("errandVariation = variation, errandDur = dur,") && menu.Contains("if (frame.errandSlot >= 0) { move.errandSlot = frame.errandSlot;"),
             "X7b wiring 5-2: errandSlot — IdleTakeRow names the slot, the errand takes that slot only (else the chest's slot of the three, else it fails with SlotGone)");
-        Check(sort.Contains("AIPlanner.UnusedChestMarks(rows, pf.UnusedMarks);") && sort.Contains("d.Sort.Count, d.Sort.From, currentKey, d.Sort.Slot, d.Sort.Variation, d.Sort.Dur)")
+        Check(sort.Contains("AIPlanner.UnusedChestMarks(rows, pf.UnusedMarks);") && sort.Contains("d.Sort.Count, d.Sort.From, currentKey, out block, d.Sort.Slot, d.Sort.Variation, d.Sort.Dur)")
             && sort.Contains("if (t.Slot >= 0) AIPlanner.UnusedCarryTaken(") && sort.Contains("(reason ?? \"\").Contains(AIUnusedMove.SlotGone)) AIPlanner.UnusedTakeGone(")
             && sort.Contains("UnusedSortRoom(b.Id, rows, roles, pf.UnusedMarks.Count);"),
             "X7b wiring: the sort plans the marks, the take names its slot, a confirmed take ends the chest record, SlotGone clears the mark, no [안 씀] room → a spare / waiting");
-        Check(cs.Contains("d.DepositCount, d.DepositWhere, AIBody.Current?.Key ?? \"\", AIPlanner.UnusedCarrySlot(server, player, d.Item));") && share.Contains("if (AITestSwitches.ChestSortActive) AIPlanner.UnusedCarryStored(key, item, n);")
+        Check(cs.Contains("d.DepositCount, d.DepositWhere, AIBody.Current?.Key ?? \"\", out ChestBlock block, AIPlanner.UnusedCarrySlot(server, player, d.Item));") && share.Contains("if (AITestSwitches.ChestSortActive) AIPlanner.UnusedCarryStored(key, item, n);")
             && share.Contains("if (AITestSwitches.ChestSortActive && M.Server != null) AIPlanner.UnusedTakenOut(") && carry.Contains("AIShare.Registry.DropSort(") && carry.Contains("if (!AITestSwitches.ChestSortActive || server == null) return -1;"),
             "X7b wiring: the carry's deposit names the carrier's slot of the three (none → the Sort row goes, -2), a confirmed put ends the carry, a take out of [안 씀] is 씀(꺼내 씀); off → as before");
     }

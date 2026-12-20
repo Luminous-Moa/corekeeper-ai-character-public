@@ -110,10 +110,11 @@ public class AITileReader
     public static readonly Dictionary<Unity.Mathematics.int2, int> WallTilesets = new Dictionary<Unity.Mathematics.int2, int>();
     public static readonly Dictionary<Unity.Mathematics.int2, int> RootTilesets = new Dictionary<Unity.Mathematics.int2, int>();
     public static readonly HashSet<Unity.Mathematics.int2> OverGroundTiles = new HashSet<Unity.Mathematics.int2>();
+    public static readonly HashSet<Unity.Mathematics.int2> ImmuneTiles = new HashSet<Unity.Mathematics.int2>();
     public static Action<Unity.Mathematics.int2> OnRead;
     public struct Cell
     {
-        public bool HasWall, HasRoot, Walkable, HasWater, HasBridge;
+        public bool HasWall, HasRoot, HasImmune, Walkable, HasWater, HasBridge;
         public PugTilemap.TileCD Wall, Root, Top;
     }
     public AITileReader(Unity.Entities.World w) { }
@@ -122,11 +123,13 @@ public class AITileReader
     public void Read(Unity.Mathematics.int2 p, out Cell c)
     {
         OnRead?.Invoke(p);
+        bool imm = ImmuneTiles.Contains(p);
         if (RootTilesets.TryGetValue(p, out int rts))
         {
             c = new Cell
             {
                 HasRoot = true,
+                HasImmune = imm,
                 Root = new PugTilemap.TileCD { tileset = rts, tileType = PugTilemap.TileType.bigRoot },
                 Top = new PugTilemap.TileCD { tileset = rts, tileType = PugTilemap.TileType.bigRoot }
             };
@@ -139,6 +142,7 @@ public class AITileReader
         {
             Walkable = open,
             HasWall = !open,
+            HasImmune = imm,
             HasWater = og,
             Top = new PugTilemap.TileCD { tileType = open ? PugTilemap.TileType.ground : PugTilemap.TileType.wall },
             Wall = new PugTilemap.TileCD { tileset = wts, tileType = PugTilemap.TileType.wall }
@@ -150,6 +154,7 @@ public static class AIObjects
     public static readonly HashSet<Unity.Mathematics.int2> Blocked = new HashSet<Unity.Mathematics.int2>();
     public static readonly HashSet<Unity.Mathematics.int2> Critters = new HashSet<Unity.Mathematics.int2>();
     public static HashSet<Unity.Mathematics.int2> BlockedInView(Unity.Entities.World w, Unity.Entities.Entity p, out string note) { note = ""; var result = new HashSet<Unity.Mathematics.int2>(); foreach (var t in Blocked) if (AIVision.CanSee(AIBody.Position, t)) result.Add(t); return result; }
+    public static HashSet<Unity.Mathematics.int2> BlockedStaticInView(Unity.Entities.World w, Unity.Entities.Entity p) { var result = new HashSet<Unity.Mathematics.int2>(); foreach (var t in Blocked) if (!Critters.Contains(t) && AIVision.CanSee(AIBody.Position, t)) result.Add(t); return result; }
     public static bool CritterOnly(Unity.Entities.Entity p, Unity.Mathematics.int2 t) => Critters.Contains(t);
     public static BigObjectMemory BigSeen(Unity.Entities.Entity p) => null;
     public static string BlockWhat(Unity.Entities.Entity p, Unity.Mathematics.int2 t, HashSet<Unity.Mathematics.int2> inView) => "object";
@@ -170,16 +175,38 @@ public static class AIFrameProf
 }
 public sealed class AIRecordWriterStub
 {
-    public void Replace(string path, string text, Encoding enc, Action onDone = null, Action<string> onFail = null)
+    private long _seq, _done;
+    public int ReplaceCalls;
+    public bool DeferDone;
+    public Func<string, Func<string>, Action<string>, bool> InterceptReplace;
+    public bool IsDone(long seq) => _done >= seq;
+    public void MarkAllDone() => _done = _seq;
+    public long Replace(string path, string text, Encoding enc, Action onDone = null, Action<string> onFail = null)
+        => Replace(path, () => text, enc, onDone, onFail);
+    public long Replace(string path, Func<string> makeText, Encoding enc, Action onDone = null, Action<string> onFail = null)
     {
+        ReplaceCalls++;
+        long s = ++_seq;
+        if (InterceptReplace != null && InterceptReplace(path, makeText, onFail))
+        {
+            if (!DeferDone) _done = s;
+            return s;
+        }
         try
         {
+            string text = makeText();
             string dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             File.WriteAllText(path, text, enc);
+            if (!DeferDone) _done = s;
             onDone?.Invoke();
         }
-        catch { onFail?.Invoke(path); }
+        catch
+        {
+            if (!DeferDone) _done = s;
+            onFail?.Invoke(path);
+        }
+        return s;
     }
 }
 public static class AIRecords
@@ -237,7 +264,7 @@ public static class AIWayLayer
 }
 public static class AITestControl { public static bool Held; }
 public static class AISceneLog { public static bool On = true; }
-public static class AIWState { public static int Notes; public static void Note(string field, object key, object value, bool isSet = false) { Notes++; } }
+public static class AIWState { public static int Notes; public static void Note(string field, object key, object value, bool isSet = false) { Notes++; } public static void RequestFull(object agent, string field) { } }
 public static class AIMemory
 {
     public static string Root = Path.Combine(Path.GetTempPath(), "ck-test-tmp", "travel-tests-" + Guid.NewGuid().ToString("N"));
@@ -290,6 +317,8 @@ public class AICandidate
 // Physical movement boundary only. The runtime corridor/turn and observed-map code are linked above.
 public sealed class AIWalkStep
 {
+    public static void ClearFailedDoorCache() { }
+    public static void ClearFailedDoorCacheFor(string agentId) { }
     private Unity.Mathematics.int2 target; private float tolerance; public static bool TestStuck;
     public bool Active { get; private set; }
     public bool HoldsDoor;

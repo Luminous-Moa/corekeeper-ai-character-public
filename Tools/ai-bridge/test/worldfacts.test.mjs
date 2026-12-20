@@ -100,11 +100,45 @@ for (const no_path_live of [null, 42, [42], [[42, 3]], [[0, 3, -7]], [[42, '3', 
     && parsed.smelt.stations[0].leftS === 19 && !parsed.smelt.stations[0].doneEst && !parsed.smelt.stations[0].stalled
     && parsed.smelt.stations[1].key === 'station:Furnace@5,-2' && parsed.smelt.stations[1].unknown === true
     && parsedCb.outNow === 1 && parsedCb.pending === 5 && parsedCb.usableNow === 1 && parsedCb.usablePending === 3 && parsedCb.usableKnown === true
-    && parsed.cook.hasOutput && parsed.food.hunger === 68 && parsed.farm.hasWork === true
+    && parsed.cook.hasOutput && parsed.cook.ingredientsKnown === false && parsed.cook.bag.length === 0 && parsed.cook.chest.length === 0 && parsed.cook.chestBase === ''
+    && parsed.food.hunger === 68 && parsed.farm.hasWork === true
     && parsed.experience.recent.length === 2
     && parsed.experience.recent[0].i === 1 && parsed.experience.recent[0].kind === 'maintain' && parsed.experience.recent[0].item === 'CopperMiningPick' && parsed.experience.recent[0].agoS === 50 && parsed.experience.recent[0].done === false
     && parsed.experience.recent[1].i === 2 && parsed.experience.recent[1].kind === 'smelt' && parsed.experience.recent[1].item === 'CopperBar' && parsed.experience.recent[1].count === 4 && parsed.experience.recent[1].agoS === 0 && parsed.experience.recent[1].done === true,
-    'WF1 C# AIReportWorld.BridgeJson v5 exact output (read + unknown base row + smelt.usable) round-trips cleanly through readWorldFacts');
+    'WF1 C# AIReportWorld.BridgeJson v5 exact output (read + unknown base row + smelt.usable + legacy cook) round-trips cleanly through readWorldFacts');
+
+  // New v5 cook 3-field contract (all 3 present, empty chest_base allowed only when chest=[], partial 1..2 fields rejected)
+  const wCookFull = readWorldFacts(WF({
+    cook: {
+      has_output: false,
+      bag: [['HeartBerry', 2], ['Mushroom', 4]],
+      chest: [['BombPepper', 75]],
+      chest_base: 'base',
+    },
+  }));
+  const wCookEmpty = readWorldFacts(WF({ cook: { has_output: false, bag: [], chest: [], chest_base: '' } }));
+  ok(wCookFull.known && wCookFull.cook.ingredientsKnown === true
+    && JSON.stringify(wCookFull.cook.bag) === '[["HeartBerry",2],["Mushroom",4]]'
+    && JSON.stringify(wCookFull.cook.chest) === '[["BombPepper",75]]'
+    && wCookFull.cook.chestBase === 'base'
+    && wCookEmpty.known && wCookEmpty.cook.ingredientsKnown === true
+    && wCookEmpty.cook.bag.length === 0 && wCookEmpty.cook.chest.length === 0 && wCookEmpty.cook.chestBase === '',
+    'WF1b new v5 cook 3-field contract parses bag/chest/chest_base and empty 0-item case');
+
+  for (const [label, badCook] of [
+    ['only bag', { has_output: false, bag: [] }],
+    ['only bag+chest', { has_output: false, bag: [], chest: [] }],
+    ['only chest_base', { has_output: false, chest_base: '' }],
+    ['duplicate bag id', { has_output: false, bag: [['Mushroom', 1], ['Mushroom', 2]], chest: [], chest_base: '' }],
+    ['empty id', { has_output: false, bag: [['', 1]], chest: [], chest_base: '' }],
+    ['zero count', { has_output: false, bag: [['Mushroom', 0]], chest: [], chest_base: '' }],
+    ['non-int count', { has_output: false, bag: [['Mushroom', 1.5]], chest: [], chest_base: '' }],
+    ['non-empty chest with empty chest_base', { has_output: false, bag: [], chest: [['BombPepper', 5]], chest_base: '' }],
+    ['non-string chest_base', { has_output: false, bag: [], chest: [], chest_base: null }],
+  ]) {
+    const rw = readWorldFacts(WF({ cook: badCook }));
+    ok(!rw.known && rw.warning.includes('invalid cook'), `WF1c rejects malformed cook (${label}): ${rw.warning}`);
+  }
 
   // Separate version-rejection checks (valid v4, valid v3, valid v2, valid v1, and unknown version)
   const validV4 = { v: 4, smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [], usable: {} }, cook: { has_output: false }, food: { hunger: 50 }, farm: { has_work: false }, experience: { recent: [] } };

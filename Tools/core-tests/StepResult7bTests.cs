@@ -137,12 +137,12 @@ public static class StepResult7bTests
         var noWayPick = new CraftScriptState(1).Decide(rows, new CraftFacts
         {
             Step = GoalKind.Store, StepKey = "1:store", Now = 10f, Hp = 100, MaxHp = 100, Hunger = 80,
-            ChestNote = "지목한 상자 chest:2,-12로 가는 길 없음", ChestNoWay = true,
+            ChestFailure = new ChestBlock(StepWhy.ChestNoWay, "지목한 상자 chest:2,-12로 가는 길 없음", true), ChestNoWay = true,
         }, CraftScriptParams.Default);
         var fullPick = new CraftScriptState(1).Decide(rows, new CraftFacts
         {
             Step = GoalKind.Store, StepKey = "2:store", Now = 10f, Hp = 100, MaxHp = 100, Hunger = 80,
-            ChestNote = "지목한 상자 chest:2,-12는 지금 열어 봤을 때 빈 칸 없음", ChestNoWay = false,
+            ChestFailure = new ChestBlock(StepWhy.NoChestRoom, "지목한 상자 chest:2,-12는 지금 열어 봤을 때 빈 칸 없음"),
         }, CraftScriptParams.Default);
         Check(noWayPick.Blocked && noWayPick.MoveBlocked && fullPick.Blocked && !fullPick.MoveBlocked,
             "SR7B-2b CraftScriptState sets MoveBlocked=true on ChestNoWay and false on full chest");

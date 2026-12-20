@@ -1,6 +1,4 @@
-// 안 쓰는 물건 정리 X2b (design.md 2-4 · 2-8 · 4-2 · 4-3 · 7-2 X2b): the report's tidy_ask (bag · soon, two triggers, the 30-minute signature),
-// the answer's "stash" (read, refused, dropped, retry once), stash_hint (back_up, an open grave once, outside the base), the foretold soon items,
-// stored_special, the BAGTIDY-ASK / BAGTIDY-MISSING lines, take not blocked, off = the report as before.
+// Gear questions, optional stash settings and confirmed storage events.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -8,48 +6,23 @@ using System.Text.RegularExpressions;
 
 public static partial class BagTidyTests
 {
-    static AIBagTidy.Row R(string item, int n, string to = "[재료] -3,2", string word = "", bool rest = false) => new AIBagTidy.Row { Item = item, N = n, To = to, Word = word, Rest = rest };
-
     public static void RunX2b()
     {
         string pl = Src("AIPlanner.BagTidy.cs"), pc = Src("AIPlanner.cs"), rep = Src("AIPlanReport.cs"), fz = Src("Core/AIReportFourZone.cs"), bt = Src("AIShare.BagTidy.cs");
         string report = Body(pl, "internal static BagTidyDraft BagTidyGather(");
-        // 1. two triggers only: (가) the LLM plan's end mark on plan_done / goal_done, (나) periodic while the idle work / a standing hold / ⑥ runs;
+        // 1. two triggers only: (가) the LLM plan's end mark on plan_done / goal_done, (나) periodic while the idle work / a standing hold runs;
         //    the retry once; in the main base; never while the host's stop is open; the (가) mark read by the next report only
-        Check(report.Contains("string kind = led.TakeAsk(trigger, S.Idle.Active || S.TidyWait.Active || S.HeldWatch && !S.Plan.Active && !AIGoals.Goal.IsReal);") && report.Contains("if (inMain && !HostHoldOpen && kind != null)")
+        Check(report.Contains("string kind = led.TakeAsk(trigger, S.Idle.Active || S.HeldWatch && !S.Plan.Active && !AIGoals.Goal.IsReal);") && report.Contains("if (inMain && !HostHoldOpen && kind != null)")
             && Regex.Matches(report, "trigger == \"([a-z_]+)\"").Cast<Match>().Select(m => m.Groups[1].Value).Distinct().SequenceEqual(new[] { "host_said" }),
-            "X2b-1 tidy_ask: the case is AIBagStash.TakeAsk's ((가) end mark, (나) standing periodic, retry once — value checks in BAGTIDY-FIX1); main base; no host stop; host_said checks put/kept only");
+            "X2b-1 tidy_ask: the case is AIBagStash.TakeAsk's ((가) end mark, (나) standing periodic, retry once — value checks in BAGTIDY-FIX1); main base; no host stop; host_said checks kept only");
         int call = fz.IndexOf("string bagTidy = TrimTrailingComma(AIReportGear.BagTidyJson(input.BagTidyDraft, input.Gear, esc));", StringComparison.Ordinal), lost = fz.IndexOf("parts.Add(\"\\\"lost_on_down\\\":\" + AIReportVitals.LostOnDownJson(input.Vitals, esc));", StringComparison.Ordinal);
         string gat = Src("AIReportGather.cs");
         int gLost = gat.IndexOf("AIVitals.PruneLosses(F.NowT);", StringComparison.Ordinal), gCall = gat.IndexOf("F.BagTidyDraft = AIPlanner.BagTidyGather(server, player, trigger, F.ReportId);", StringComparison.Ordinal);
         Check(call > 0 && lost > call && lost - call < 300 && rep.Contains("AIReportFourZone.Render(input)") && gLost > 0 && gCall > gLost, "X2b-1 wiring: tidy_ask / stash_kept next to lost_on_down in 4-zone state.body");
-        // 2. the lines: bag — the kinds that stay unless named (food included), no gear, no material, no named item; soon — the deferred not foretold
-        // 가방 남김 기본값 (사용자 결정 2026-11-24): seeds, chests, bombs and Other go in by default (0) — no longer asked, like materials
-        Check(AIShareRules.AskKind(ShareKind.Food) && AIShareRules.AskKind(ShareKind.Healing) && AIShareRules.AskKind(ShareKind.Station)
-            && !AIShareRules.AskKind(ShareKind.Seed) && !AIShareRules.AskKind(ShareKind.Chest) && !AIShareRules.AskKind(ShareKind.Explosive) && !AIShareRules.AskKind(ShareKind.Other)
-            && !AIShareRules.AskKind(ShareKind.Tool) && !AIShareRules.AskKind(ShareKind.Material) && !AIShareRules.AskKind(ShareKind.Torch) && !AIShareRules.AskKind(ShareKind.Special)
-            && AIShareRules.Deferred(ShareKind.Torch) && AIShareRules.Deferred(ShareKind.Special) && !AIShareRules.Deferred(ShareKind.Food)
-            && !AIShareRules.Deferred(ShareKind.Seed) && !AIShareRules.Deferred(ShareKind.Chest) && !AIShareRules.Deferred(ShareKind.Explosive) && !AIShareRules.Deferred(ShareKind.Other),
-            "X2b-2 bag asks food · healing · stations (no gear, no material, no seed · chest · bomb · other: they go in); soon the torch and Special");
-        string rows = Body(bt, "internal static void TidyAskRows(");
-        Check(rows.Contains("if (!ask && !defer && !tell || led.Named(it, planSource, now) || defer && led.Foretold(it, now)) continue;") && rows.Contains("int held = AIBasePlan.Carried(me, it); if (held >= kv.Value) continue;")
-            && rows.Contains("Rest = rest != null && rest.Exists(s => s != null && s.Item == it)"),
-            "X2b-2 wiring: a named item, a foretold one, a carried station are not asked; '(남은 단계가 씀)' when the rest names it");
-        string line = AIBagTidy.Line(new List<AIBagTidy.Row> { R("BombPepperSeed", 14, word: "씨앗"), R("Furnace", 1, "[설치물] -1,4", "시설"), R("Mushroom", 8, "", "음식", true) }, AIBagTidy.BagChars);
-        var many = Enumerable.Range(0, 40).Select(i => R("Item" + i.ToString("D2"), i + 1, "[재료] -10,-10", "음식")).ToList();
-        string cut = AIBagTidy.Line(many, AIBagTidy.BagChars), soonCut = AIBagTidy.Line(many, AIBagTidy.SoonChars);
-        Check(line == "BombPepperSeed 14→[재료] -3,2 (씨앗) · Furnace 1→[설치물] -1,4 (시설) · Mushroom 8→상자 없음 (음식) (남은 단계가 씀)" && cut.Length <= AIBagTidy.BagChars && cut.EndsWith("가지", StringComparison.Ordinal)
-            && soonCut.Length <= AIBagTidy.SoonChars && AIBagTidy.KindWord(ShareKind.Special, "PlayerGrave", "PlaceablePrefab") == "묘비석" && AIBagTidy.KindWord(ShareKind.Special, "CaveGuardianKey", "KeyItem") == "열쇠"
-            && AIBagTidy.KindWord(ShareKind.Special, "PetDog", "Pet") == "펫" && AIBagTidy.KindWord(ShareKind.Special, "Shard", "UniqueCraftingComponent") == "고유 부품" && AIBagTidy.KindWord(ShareKind.Other, "StoneskinPotion", "Eatable") == "효과 물약",
-            $"X2b-2 the rows' words, '상자 없음', '(남은 단계가 씀)'; 400 / 200 chars with '외 n가지' ({cut.Length}, {soonCut.Length})");
-        // 3. the 30-minute signature (4-2 조건 4, Q2 (a)'s form): the same bag lines not again; no stash answered → once more after 30 min; then only when the bag changes
-        var led = new AIBagStash(); string sig = AIBagTidy.Sig(new List<AIBagTidy.Row> { R("Mushroom", 8), R("BombPepperSeed", 14) });
-        bool s1 = led.BagShows(sig, 0f); led.Asked(5, sig, null, 2, 0f); led.AskTaken(false, 1f);
-        bool s2 = led.BagShows(sig, 100f), s3 = led.BagShows(sig, 1801f); led.Asked(9, sig, null, 2, 1801f); led.AskTaken(false, 1802f);
-        bool s4 = led.BagShows(sig, 9000f), s5 = led.BagShows(AIBagTidy.Sig(new List<AIBagTidy.Row> { R("Mushroom", 9) }), 1900f);
-        var led2 = new AIBagStash(); led2.Asked(3, sig, null, 2, 0f); led2.AskTaken(true, 1f);
-        Check(s1 && !s2 && s3 && !s4 && s5 && !led2.BagShows(sig, 5000f) && sig == "BombPepperSeed:14,Mushroom:8",
-            "X2b-3 signature: first yes, within 30 min no, unanswered once more after 30 min, then no until the bag changes; answered: not again");
+        Check(report.Contains("if (gear != null && gear.KindOrder.Count > 0)")
+              && report.Contains("led.Asked(reportId, trigger);") && !report.Contains("TidyAskRows")
+              && !report.Contains("PutRowsTo"),
+            "X2b-2 only due gear starts a question, without looking up storage destinations");
         // 4. the answer's stash: read (bad names / values aside), false = this plan none put, gear refused, 30 at most, a name not in the bag kept
         var p4 = AIPlanProtocol.Read("{\"ok\":true,\"error\":null,\"answer\":{\"decision\":\"keep\",\"stash\":{\"BombPepperSeed\":true,\"Torch\":false,\"StoneskinPotion\":1,\"Bad\":\"x\",\"Neg\":-1,\"3x\":1}}}").Answer;
         Check(p4 != null && p4.Stash != null && p4.Stash.Count == 3 && p4.Stash["BombPepperSeed"] == 0 && p4.Stash["Torch"] == AIBagStash.AllStay && p4.Stash["StoneskinPotion"] == 1
@@ -62,48 +35,31 @@ public static partial class BagTidyTests
             && AIBagTidy.StashEvent(new List<(string, int)> { ("BombPepperSeed", 0), ("StoneskinPotion", 1) }, new List<StashRefusal> { new StashRefusal("CopperSword", StashRefuseKind.Gear) }) == "stash: BombPepperSeed 전부·StoneskinPotion 1개 남김 받음 / CopperSword 거절(장비는 gear로)",
             "X2b-4 refused: gear, the 31st on, a bad entry; a name not in the bag kept (a grave's items); set → its plan, keep / ask → the running plan, hold / nothing running → unbound; the event");
         Check(pc.Contains("string valuableChanged = AIExpedition.SetValuable(an?.Valuable);\n        BagTidyStash(server, player, an, a.decision, act == StaleAction.TalkOnly, refusedAll);")
-            && pc.Contains("TidyWaitClose(\"새 set 답\"); BagTidySetTaken(src);") && Body(pl, "private static void BagTidySetTaken(").Contains("led.Set(src, taken, $\"set #{_reqReport}\", now);"),
-            "X2b-4 wiring: read beside valuable (before the decision's branches: ⑥ sees a hold's stash), a set's names taken with the plan it set");
-        // 5 · 6d. a dropped answer (rejected, Drop, an error, a set not taken) puts the lines and the signature back; the very next retry report carries them once;
-        //         TalkOnly drops the stash and puts the lines back; refusedAll drops the stash (an event) and counts the soon items foretold
-        var led5 = new AIBagStash(); led5.Asked(1, "A:1", null, 1, 0f); led5.AskTaken(true, 1f);
-        led5.Asked(7, "B:2", new List<string> { "Torch" }, 1, 10f); led5.AskDropped();
-        bool back = led5.BagSig == "A:1" && led5.BagSigAnswered && led5.RetryOnce && led5.AskReport == -1 && !led5.Foretold("Torch", 11f);
-        Check(back && led5.BagShows("B:2", 12f), "X2b-5 dropped: the signature and its answered mark are back, nothing foretold, the retry once set — the lines go again");
+            && pc.Contains("BagTidySetTaken(src);") && Body(pl, "private static void BagTidySetTaken(").Contains("led.Set(src, taken, $\"set #{_reqReport}\", now);"),
+            "X2b-4 wiring: read beside valuable, a set's names taken with the plan it set");
+        var led5 = new AIBagStash();
+        led5.Asked(1, "plan_done"); led5.AskTaken();
+        Check(led5.AskReport == -1 && led5.TakeAsk("retry", false) == null, "X2b-5 accepted gear report does not retry");
+        led5.Asked(7, "periodic"); led5.AskDropped();
+        Check(led5.AskReport == -1 && led5.TakeAsk("retry", false) == "retry" && led5.TakeAsk("retry", false) == null,
+            "X2b-5 a dropped gear question is retried once");
         string end = Body(pl, "private static void BagTidyAnswerEnd(int report, bool taken)"), del = Src("AIPlanner.Delivery.cs");
-        Check(end.Contains("if (led.AskReport == report) { AskLog(led, \"dropped\"); led.AskDropped(taken == false && _pendingTrigger != null && _pendingTrigger == led.AskTrigger); }")
+        Check(end.Contains("if (led.AskReport == report) led.AskDropped(!taken && _pendingTrigger != null && _pendingTrigger == led.AskTrigger);")
             && del.Contains("PauseSettle(rid, now);") && del.Contains("BagTidyAnswerEnd(rid, alertsAccepted);")
-            && st4.Contains("if (talkOnly)") && st4.Contains("if (mine) { AskLog(led, \"dropped\"); led.AskDropped(); }") && st4.Contains("if (given) AddEventRecord(EventRecord.StorageStashPlanRefused(_reqReport), force: true);")
-            && st4.Contains("if (mine) { AskLog(led, given ? \"yes\" : \"no\"); led.AskTaken(given, now); }"),
-            "X2b-5 wiring: an answer not taken (any path) puts the lines back at the answer's end; TalkOnly as dropped; refusedAll: stash dropped with its event, soon foretold");
-        // 6d: the retry once only for the retry trigger right after; another trigger first drops it (the report reads and clears it)
-        Check(report.IndexOf("led.RetryOnce = false;", StringComparison.Ordinal) < report.IndexOf("float3 p = AIBody.Pos(server, player);", StringComparison.Ordinal) && report.Contains("bool showBag = bag.Count > 0 && (retry || led.BagShows(sig, now))"),
-            "X2b-6d retry once: read and cleared by the next report whatever its trigger (another trigger first: gone); the retry carries the bag lines past the signature");
-        // 6. stash_hint and OpenGraves removed (rules live in brief.md); fallback emits tidy_put and/or stash_kept only
-        Check(!Src("Core/AIBagTidy.cs").Contains("OpenGraves") && !Src("Core/AIBagTidy.cs").Contains("StashHint")
-            && !Src("Core/AIBagStash.cs").Contains("HintedDowns") && !report.Contains("stash_hint")
-            && report.Contains("Fallback = BagTidyFallbackKind.PutAndKept, PutRows = BagTidyDraft.CopyRows(put), KeptRows = TakeKept()")
-            && Src("Core/AIReportGear.cs").Contains("case BagTidyFallbackKind.PutAndKept: return AIBagTidy.PutTopJson(draft.PutRows, E) + keptJson;"),
-            "X2b-6 stash_hint and OpenGraves removed; fallback emits tidy_put and stash_kept only");
-        // 6b. 예고: the soon items of a report are foretold when its answer is taken (set: at the set's taking, before ①), not when dropped; ① clears them
-        var led7 = new AIBagStash(); led7.Asked(4, null, new List<string> { "Torch", "PetDog" }, 0, 0f);
-        bool before = !led7.Foretold("Torch", 1f); led7.AskTaken(false, 1f);
-        Check(before && led7.Foretold("Torch", 2f) && led7.Foretold("PetDog", 2f) && Body(pl, "private static void BagTidySetTaken(").Contains("led.FrontPending = true;")
-            && Body(pl, "private static void BagTidySetTaken(").IndexOf("led.AskTaken(", StringComparison.Ordinal) < Body(pl, "private static void BagTidySetTaken(").IndexOf("led.FrontPending = true;", StringComparison.Ordinal),
-            "X2b-6b 예고: the answer taken foretells the soon items (a set's at its taking, so ① puts them; then cleared)");
-        // 6c. the measures (M5): BAGTIDY-ASK per report with bag / soon (answered yes / no / dropped), BAGTIDY-MISSING for a step that cannot start for an item a tidy put in the hour
-        Check(pl.Contains("AIPlayerSpikeMod.Log($\"BAGTIDY-ASK #{led.AskReport} bag={led.AskBag} soon={led.AskSoonN} answered={answered}\");")
+            && st4.Contains("if (talkOnly)") && st4.Contains("if (mine) led.AskDropped();")
+            && st4.Contains("if (given) AddEventRecord(EventRecord.StorageStashPlanRefused(_reqReport), force: true);")
+            && st4.Contains("if (mine) led.AskTaken();") && !pl.Contains("FrontPending"),
+            "X2b-5 dropped questions and refused stash answers are settled without scheduling storage");
+        Check(!pl.Contains("BAGTIDY-ASK")
             && Body(pl, "private static void BagTidyMissing(").Contains("bad.IndexOf(\"가방에 없\", StringComparison.Ordinal) < 0) return;") && Body(pl, "private static void BagTidyMissing(").Contains("BAGTIDY-MISSING {st.Item} tidy=#")
-            && pc.Contains("    {\n        BagTidyMissing(st, bad);") && Src("AIPlanner.Share.cs").Contains("if (AITestSwitches.ChestSortActive && kind == AIPlanShare.Tidy && cur != null)\n            {\n                AIShare.TidyPut(cur.Item, cur.Where);")
-            && Body(bt, "internal static void TidyErrandEnded(").Contains("TidyPut(item, where);"),
-            "X2b-6c BAGTIDY-ASK (yes / no / dropped) and BAGTIDY-MISSING (StepCannotStart's '가방에 없음' within the hour of a tidy put: plan tidy steps and idle errands)");
+            && pc.Contains("BagTidyMissing(st, bad);") && Src("AIPlanner.Share.cs").Contains("AIShare.TidyPut(cur.Item, cur.Where);"),
+            "X2b-6c actual puts still feed BAGTIDY-MISSING without general bag question telemetry");
         var led8 = new AIBagStash(); led8.Put("CaveGuardianKey", true, "chest:3,4", 10f); led8.Put("Wood", false, "chest:1,1", 11f);
         Check(led8.Stored.Count == 1 && led8.Stored["CaveGuardianKey"] == "chest:3,4" && led8.Puts.Count == 2 && led8.PutNo["Wood"] == 2, "X2b-6c the puts noted (every item, its number), the Special ones for stored_special");
-        // 7. off: the report as before — no tidy_ask, stash_hint, bag_tidy, stored_special; the stash not read
         Check(report.StartsWith("internal static BagTidyDraft BagTidyGather(") && report.Contains("if (!AITestSwitches.ChestSortActive) return null;")
-            && Body(bt, "internal static List<(string item, int n, string where)> StoredSpecialGather()").Contains("if (!AITestSwitches.ChestSortActive) return null;") && Body(bt, "internal static string CaptureBagTidyDoing(").Contains("if (!AITestSwitches.ChestSortActive) return \"\";")
+            && Body(bt, "internal static List<(string item, int n, string where)> StoredSpecialGather()").Contains("if (!AITestSwitches.ChestSortActive) return null;")
             && st4.Contains("if (!AITestSwitches.ChestSortActive) return;") && end.Contains("if (!AITestSwitches.ChestSortActive) return;")
-            && fz.Contains("AIReportGear.MeField(input.Me, input.Vitals, input.Gear, esc)") && Src("Core/AIReportGear.cs").Contains("\\\"bag_tidy\\\"") && Src("Core/AIReportGear.cs").Contains("\\\"stored_special\\\"")
+            && fz.Contains("AIReportGear.MeField(input.Me, input.Vitals, input.Gear, esc)") && !Src("Core/AIReportGear.cs").Contains("\\\"bag_tidy\\\"") && Src("Core/AIReportGear.cs").Contains("\\\"stored_special\\\"")
             && Src("../../../Tools/ai-bridge/brief.md").Contains("tidy_ask") && Src("../../../Tools/ai-bridge/brief.md").Contains("\"stash\":"),
             "X2b-7 off: every report part returns \"\" (the report's bytes as before), the stash is not read; brief.md carries tidy_ask/stash rules");
         // 8. stored_special: found by name in the main base's chests (a move only changes the place), none: the row goes with an event; 150 chars

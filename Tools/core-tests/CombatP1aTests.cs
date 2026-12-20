@@ -86,9 +86,9 @@ public static class CombatP1aTests
         Program.Check(sn.Src == "seen" && AICombatFacts.SrcWord(sn) == "seen" && sn.OneHit == AICombatFacts.SeenHigh(200), $"CSF P1a ①: a hit seen this fight far from the estimate counts (taken src=seen, {sn.OneHit})");
         Program.Check(!Code(Src("Core/AICombatFacts.cs")).Contains("half max") && !Code(Src("Core/AICombatScript.cs")).Contains("UnknownHitShareOfMax"), "CSF P1a: the 'half my max health' branch is gone (code and number)");
 
-        // ---- the leave rule (3.5.1-1): one hit can down me AND the target more than 2 swings from dead
-        Program.Check(AICombatDecide.HeldLeave(1, 3, P).Rule == "one-hit-down" && AICombatDecide.HeldLeave(1, 3, P).Health && !AICombatDecide.HeldLeave(1, 2, P).Decided && !AICombatDecide.HeldLeave(2, 9, P).Decided && !AICombatDecide.HeldLeave(1, 1, P).Decided && AICombatDecide.HeldLeave(1, int.MaxValue, P).Decided,
-            "CSF P1a: the held fight's leave = EscapeRule's one-hit-down row (hitsICanTake ≤ 1 and > 2 swings left; one swing left stays; no weapon = int.MaxValue leaves)");
+        // ---- the leave rule (3.5.1-1 / unified 0ad1b): one hit can down me with >=2 swings left leaves; only 1 swing left stays
+        Program.Check(AICombatDecide.HeldLeave(1, 3, P).Rule == "one-hit-down" && AICombatDecide.HeldLeave(1, 3, P).Health && AICombatDecide.HeldLeave(1, 2, P).Rule == "one-hit-down" && !AICombatDecide.HeldLeave(2, 9, P).Decided && !AICombatDecide.HeldLeave(1, 1, P).Decided && AICombatDecide.HeldLeave(1, int.MaxValue, P).Decided,
+            "CSF P1a: the held fight's leave = EscapeRule's one-hit-down row (hitsICanTake ≤ 1 and ≥ 2 swings left; one swing left stays; no weapon = int.MaxValue leaves)");
         // the worst one hit of several, not their sum (사용자 결정 D3): two red slimes, armour 0 — one hit 31
         var hits = new List<int> { redT.OneHit, redT.OneHit };
         int w = AICombatDecide.WorstIndex(hits);
@@ -152,7 +152,7 @@ public static class CombatP1aTests
         int lvAt = bh.IndexOf("var lv = CombatScriptLeave(server, player, now, run, taking, safety, retakeWaits);", StringComparison.Ordinal), engAt = bh.IndexOf("pass = AICombatRules.Engage(", StringComparison.Ordinal);
         Program.Check(lvAt > 0 && engAt > lvAt && bh.Contains("st.MeleeSlot = AICombatArms.PickAtTake(server, player, held, st, now, out run.WeaponName);") && bh.Contains("CombatScriptSkill.FleeCanStart(server, player, sense, hf, st, now)") && bh.Contains("ans = AICombatHandoff.CannotFleeAnswer(cat, st.HasArm, st.BossFlee);"),
             "CSF P1a wiring (3.5.1-4, R2-B1 · R2-I4): the leave is judged before the engage, the take picks the real weapon and plans the flight there; no way → the 'cannot flee' answer at that frame");
-        Program.Check(ru.Contains("var arms = AICombatArms.Read(server, player, null);") && ru.Contains("r.HitsToKill = AICombatDecide.PeekHitsToKill(arms, target.Hp, me, AICombatArms.ReductionOf(server, target), P, out _);") && ru.Contains("f.Taken = AICombatFacts.Taken(TakenIn(server, player, foe, me, f.MyMaxHp, seenMax >= 0 ? seenMax : st.OneHitSeen, st.WeaponSlot, now), P);")   /* ⑥r 검수 1 차단 1: seenMax only from the many body (1:1: st.OneHitSeen) */,
+        Program.Check(ru.Contains("var arms = AICombatArms.Read(server, player, null);") && ru.Contains("int targetHits = AICombatDecide.PeekHitsToKill(arms, target.Hp, me, AICombatArms.ReductionOf(server, target), P, out _);") && ru.Contains("f.Taken = AICombatFacts.Taken(TakenIn(server, player, foe, me, f.MyMaxHp, seenMax >= 0 ? seenMax : st.OneHitSeen, st.WeaponSlot, now), P);")   /* ⑥r 검수 1 차단 1: seenMax only from the many body (1:1: st.OneHitSeen) */,
             "CSF P1a wiring: the leave check's swings left by a read-only pick; the engage / escape rows read the same one-hit sources");
         Program.Check(se.Contains("k.OneHitData = AICombatFacts.KindOneHit(gm, out k.OneHitKind);") && se.Contains("f.Level = em.GetComponentData<LevelCD>(e).level;") && se.Contains("level={k.Level0}"),
             "CSF P1a wiring (3.5.1-2, 7절): the kind's record damage, the enemy's LevelCD (kind line level=)");
@@ -343,8 +343,11 @@ public static class CombatP1aTests
             var a = step(0f, 0f); var b = step(0.1f, 0f); var c = step(0.3f, 0f);
             var d = step(0.5f, 1f);   // off it
             var e = step(0.9f, 1f); var h = step(1.6f, 1f);
-            Program.Check(a.State != CombatJumpState.Relocate && b.State != CombatJumpState.Relocate && c.State == CombatJumpState.Relocate && d.MoveX == 0f && e.MoveX == 0f && h.MoveX < -0.9f,
-                $"CJT TPC 결함 3: a slow cell counts after 0.25 s on it (no Relocate at 0 / 0.1 s), and after the move off it no approach back for 1 s ({a.State},{b.State},{c.State} | {d.State} {d.MoveX:F1} · {e.MoveX:F1} · {h.MoveX:F1})");
+            // Dry-edge bait: tough jumper across slow wall (x <= 0) holds on dry ground instead of stepping back onto slow floor;
+            // weak soft-trade resumes approach cleanly after RelocateHold (1.0 s).
+            var hSoft = AICombatJump.Step(new CombatJumpIn { Now = 1.6f, Me = new V2(1f, 0f), Foe = new V2(-6f, 0f), HasTarget = true, Walk = 5.7f, Ground = g, HandReady = true, AllowSoftTrade = true }, m, J);
+            Program.Check(a.State != CombatJumpState.Relocate && b.State != CombatJumpState.Relocate && c.State == CombatJumpState.Relocate && d.MoveX == 0f && e.MoveX == 0f && h.DryBlocked && h.MoveX == 0f && hSoft.MoveX < -0.9f,
+                $"CJT TPC 결함 3: a slow cell counts after 0.25 s on it (no Relocate at 0 / 0.1 s), after the move off it no approach back for 1 s, tough foe holds dry edge, soft-trade closes after 1 s ({a.State},{b.State},{c.State} | {d.State} {d.MoveX:F1} · {e.MoveX:F1} · {h.MoveX:F1} · soft {hSoft.MoveX:F1})");
             Program.Check(AICombatJump.SlowLineDue(1f, 1f, "", 1f, 0.6f, "") && AICombatJump.SlowLineDue(1f, 0.6f, "", 0.6f, 0.6f, "SlowedBySlime:-400") && !AICombatJump.SlowLineDue(0.6f, 0.6f, "a", 0.6f, 0.6f, "a")
                 && AICombatJump.EdgeState(CombatJumpState.Approach) && AICombatJump.EdgeState(CombatJumpState.Relocate) && !AICombatJump.EdgeState(CombatJumpState.Dodge),
                 "CJT TPC 결함 3: the slow line when my multiplier, the cell's or my conditions change; the Approach ↔ Relocate lines are held to one a second");
@@ -541,8 +544,8 @@ public static class CombatP1aTests
             && sk.Contains("return Leave(server, player, sense, target, why, now, false, true);")
             && !sk.Contains("_st.Release("),
             "CHO stuck handling: no-progress routes through shared HandleStuck -> Leave without releasing to the decider");
-        Program.Check(sk.Contains("else if (a == CombatHandAnswer.FightOn) { _st.RestartProgressClock(now); return BodyInput.Idle; }") && sj.Contains("_st.JumpKeepingAway = o.State == CombatJumpState.KeepAway || o.State == CombatJumpState.Relocate;"),
-            "CHO 재검수 B3 wiring: the 'cannot flee' FightOn answer restarts the progress clock (TargetHpAt + LastDealtAt); a Relocate frame counts as keeping away (the door, the 8 s)");
+        Program.Check(sk.Contains("else if (a == CombatHandAnswer.FightOn) { ResetFightOnClocks(now); return BodyInput.Idle; }") && sk.Contains("_st.RestartProgressClock(now);") && sj.Contains("_st.JumpKeepingAway = o.State == CombatJumpState.KeepAway || o.State == CombatJumpState.Relocate;"),
+            "CHO 재검수 B3 wiring: the 'cannot flee' FightOn answer resets fight-on clocks (RestartProgressClock + ranged stuck); a Relocate frame counts as keeping away (the door, the 8 s)");
         {
             // the door itself: after the FightOn answer the clock is new — no second 'stuck' in the next frame
             var st = new CombatScriptState(4); st.BeginFight(1, 0f); st.TakeOver(0f);

@@ -37,12 +37,12 @@ console.log('1. the checker\'s texts');
     && !noBlock.includes('상자를 열어 내용만 확인하기') && !noBlock.includes('상자 안 정렬'),
     'look and sort_chest appear in the goal list and [가능] (not [불가능]), with the unknown result of a sort said');
   ok(noBlock.includes('- 가방 정렬(가득 찼을 때 한 번·무덤 회수 때, 핫바 되돌림 포함) {다른 쪽이 함: 스크립트 자동}')
-    && noBlock.includes('- 본 기지 대기 중 근처 기지 상자 빠른 쌓기 {다른 쪽이 함: 스크립트 자동, 지킬 칸은 잠가 둠}')
+    && !noBlock.includes('본 기지 대기 중 근처 기지 상자 빠른 쌓기')
     && noBlock.includes('- 지정해서 시키는 빠른 쌓기(근처·지정 상자) {아무도 안 함: 빠른 쌓기 지시 없음}')
     && !noBlock.includes('현재 빠른 쌓기 지시·자동 실행 없음')
     && noBlock.includes('- 가방 안 원하는 칸으로 직접 옮기기 {아무도 안 함: 임의 배치 기능 없음}')
     && !sys.includes('행동 판단기') && !sys.includes('아래층') && !sys.includes('P-137') && !sys.includes('P-138'),
-    'the four [불가능] inventory/chest lines: bag sort and the waiting quick stack at the main base are done by the script (다른 쪽), a quick stack on request and bag slot moves by nobody; no legacy judge or stage-7 refs');
+    'the three [불가능] inventory/chest lines: bag sort is done by the script (다른 쪽), quick stack on request and bag slot moves by nobody; retired auto quick-stack line removed');
   ok(systemText('﻿a\r\nb\n\n') === systemText('a\nb'), 'the list is taken without a BOM, CRLF or trailing blank lines');
   ok(turnText('Gemini', [{ text: '기지 설계를 맡는다', kind: 'role', host_text: HOST }]) === `캐릭터: Gemini\n호스트의 말: "${HOST}"\n캐릭터가 적은 역할: "기지 설계를 맡는다"`, 'one item: the three lines');
   const two = turnText('Gemini', [{ text: 'a', kind: 'role', host_text: 'h' }, { text: 'b', kind: 'promise', host_text: '' }]);

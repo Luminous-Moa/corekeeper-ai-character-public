@@ -1,4 +1,4 @@
-// NoneScriptTests — unit and AST wiring checks for GoalKind.None reflex script and shared idle/tidy reflexes.
+// NoneScriptTests — unit and AST wiring checks for GoalKind.None reflex script and shared idle reflexes.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -57,7 +57,7 @@ public static class NoneScriptTests
         F3GraveTriggerAndWatch();
         F4IssueConsumptionBoundaries();
         F5ExceptionSealing();
-        Q2TidyWaitAndNonInterference();
+        Q2IdleNonInterference();
     }
 
     static void RegistryAndWFields()
@@ -315,7 +315,7 @@ public static class NoneScriptTests
 
     static void F1IdleYieldAndRecovery()
     {
-        // Behavioral (R7): invoke actual NoneReflexFlow end handlers for deposit/tidy/sort/reflex
+        // Behavioral (R7): invoke actual NoneReflexFlow end handlers for deposit/sort/reflex
         var idle = new IdleWorkState();
         idle.Start("blocked", 10f);
         idle.DepositRunning = true;
@@ -336,15 +336,11 @@ public static class NoneScriptTests
             && sortRun.Fails == 0 && sortRun.FailRestUntil < 0f && sortRun.Next == 0 && sortRun.TripOn
             && ReferenceEquals(sortRun.NextTake(), take) && sortYields == 1 && sortNormals == 0;
 
-        int tidyYields = 0, tidyNormals = 0;
-        NoneReflexFlow.HandleIdleTidyEnd(reflexYield: true, () => tidyYields++, () => tidyNormals++);
-        bool tidyYieldOk = tidyYields == 1 && tidyNormals == 0;
-
         bool needCallAfterReflex = false, needCallDuringNested = false;
         NoneReflexFlow.HandleIdleReflexEnded(reflexStart: false, inCharge: true, () => needCallAfterReflex = true);
         NoneReflexFlow.HandleIdleReflexEnded(reflexStart: true, inCharge: true, () => needCallDuringNested = true);
 
-        Program.Check(depYieldOk && depNormalOk && sortYieldOk && tidyYieldOk && needCallAfterReflex && !needCallDuringNested,
+        Program.Check(depYieldOk && depNormalOk && sortYieldOk && needCallAfterReflex && !needCallDuringNested,
             "NONE F1 behavioral: actual NoneReflexFlow end handlers preserve zero failures/backoff on yield and restore _needCall on reflex end");
 
         // AST checks on CraftScriptEnded, ApplyIdleReflex, TryApplyHeld, and the 4 Yield helpers
@@ -358,14 +354,12 @@ public static class NoneScriptTests
         Program.Check(RoslynRules.HasMemberAccess(ended, "S._reflexStart")
             && RoslynRules.HasCall(ended, "NoneReflexFlow.HandleIdleReflexEnded")
             && RoslynRules.HasCall(ended, "NoneReflexFlow.TryYieldIdleDeposit")
-            && RoslynRules.HasCall(ended, "NoneReflexFlow.HandleIdleTidyEnd")
             && RoslynRules.HasCall(ended, "NoneReflexFlow.HandleIdleSortEnd")
             && RoslynRules.HasCall(ended, "AIShare.DeferIdleYield")
-            && RoslynRules.HasCall(ended, "AIShare.TidyErrandYield")
             && RoslynRules.HasCall(ended, "AIShare.SortYield")
             && RoslynRules.HasMemberAccess(ended, "rrun.IdleReflexRun")
             && RoslynRules.HasCall(ended, "NoteEnd"),
-            "NONE F1 wiring: CraftScriptEnded routes through NoneReflexFlow end handlers to DeferIdleYield/TidyErrandYield/SortYield and restores idle work");
+            "NONE F1 wiring: CraftScriptEnded routes through NoneReflexFlow end handlers to DeferIdleYield/SortYield and restores idle work");
 
         Program.Check(RoslynRules.HasAssignmentTo(applyReflex, "S._reflexStart")
             && RoslynRules.HasAssignmentTo(applyReflex, "S._heldReflexPreempt")
@@ -379,18 +373,15 @@ public static class NoneScriptTests
             && RoslynRules.HasAssignmentTo(tryHeld, "S._reflexStart")
             && RoslynRules.HasCall(tryHeld, "OnIdleReflexSkillApplied")
             && RoslynRules.HasCall(tryHeld, "StepScriptOwner") && RoslynRules.HasMemberAccess(tryHeld, "S._heldOwner")
-            && RoslynRules.HasIdentifier(tryHeld, "TidyWaitInCharge"),
+            && RoslynRules.HasIdentifier(tryHeld, "IdleInCharge"),
             "NONE F1/Q1/Q4 wiring: S._reflexStart scoped in ApplyIdleReflex/TryApplyHeld, start refusal leaves 5s, held re-checks ownership");
 
         var deferYield = RoslynRules.FindMethod(RoslynRules.Parse("AIShare.ChestSortDefer.cs"), "DeferIdleYield");
-        var tidyYield = RoslynRules.FindMethod(RoslynRules.Parse("AIShare.BagTidy.cs"), "TidyErrandYield");
         var sortYield = RoslynRules.FindMethod(RoslynRules.Parse("AIShare.ChestSortIdle.cs"), "SortYield");
-        var unusedYield = RoslynRules.FindMethod(RoslynRules.Parse("AIPlanner.UnusedMove.cs"), "UnusedRowYield");
         Program.Check(!RoslynRules.HasCall(deferYield, "DeferDepositFailed") && !RoslynRules.HasCall(deferYield, "AddEventRecord")
-            && RoslynRules.HasCall(tidyYield, "AIPlanner.UnusedRowYield") && !RoslynRules.HasCall(tidyYield, "AddEventRecord") && !RoslynRules.HasMemberAccess(tidyYield, "T3Failed")
             && !RoslynRules.HasCall(sortYield, "TakeEnded") && !RoslynRules.HasCall(sortYield, "UnusedTakeFailed")
-            && !RoslynRules.HasCall(unusedYield, "UnusedMoved"),
-            "NONE F1 yield helpers: DeferIdleYield, TidyErrandYield, SortYield, UnusedRowYield record zero failures/events");
+            && !RoslynRules.HasCall(sortYield, "AddEventRecord"),
+            "NONE F1 yield helpers record zero failures/events");
     }
 
     static void F2ReobserveAndCombatRecovery()
@@ -627,14 +618,11 @@ public static class NoneScriptTests
 
     static void F5ExceptionSealing()
     {
-        // Behavioral (R7): inject exceptions in both waiting modes (Idle, TidyWait) at two points:
-        // (a) during build before posting pending, and (b) after posting partial pending/pick/IdleD/TidyD.
         bool idleSealOk = true;
-        foreach (bool isTidy in new[] { false, true })
         {
             foreach (bool afterPost in new[] { false, true })
             {
-                bool pending = false; string pick = null; IdleDecision idleD = null, tidyD = null;
+                bool pending = false; string pick = null; IdleDecision idleD = null;
                 float retryAt = -1f; bool needCall = false; int errors = 0;
                 bool handled = NoneReflexFlow.RunIdlePickSealed(
                     now: 20f,
@@ -643,20 +631,19 @@ public static class NoneScriptTests
                         if (afterPost)
                         {
                             pending = true; pick = "eat:HeartBerry";
-                            if (isTidy) tidyD = new IdleDecision { Action = "reflex" };
-                            else idleD = new IdleDecision { Action = "reflex" };
+                            idleD = new IdleDecision { Action = "reflex" };
                         }
                         throw new InvalidOperationException("injected wait exception");
                     },
-                    clearPending: () => { pending = false; pick = null; idleD = null; tidyD = null; },
+                    clearPending: () => { pending = false; pick = null; idleD = null; },
                     setRetry: t => retryAt = t,
                     requestNeedCall: () => needCall = true,
                     onError: e => { if (e is InvalidOperationException && e.Message == "injected wait exception") errors++; });
-                if (!handled || errors != 1 || pending || pick != null || idleD != null || tidyD != null || retryAt != 22f || !needCall)
+                if (!handled || errors != 1 || pending || pick != null || idleD != null || retryAt != 22f || !needCall)
                     idleSealOk = false;
             }
         }
-        Program.Check(idleSealOk, "NONE F5: Idle and TidyWait exceptions clear partial choices, report once and retry after two seconds");
+        Program.Check(idleSealOk, "NONE F5: Idle work exceptions clear partial choices, report once and retry after two seconds");
 
         // Behavioral (R7/Q7): NoneReflexFlow.RunNonePickSealed clears partial pending, caps at 2 retries then settles, resets only after full success
         {
@@ -694,29 +681,20 @@ public static class NoneScriptTests
             && !RoslynRules.HasAssignmentTo(pickMethod, "run.ConsecutiveErrors")
             && idleReflex.DescendantNodes().OfType<TryStatementSyntax>().Any(t => t.Catches.Count > 0)
             && RoslynRules.HasCall(csPickSafe, "NoneReflexFlow.RunIdlePickSealed")
-            && RoslynRules.HasIdentifier(csPickSafe, "IdleInCharge")
-            && RoslynRules.HasIdentifier(csPickSafe, "TidyWaitInCharge"),
+            && RoslynRules.HasIdentifier(csPickSafe, "IdleInCharge"),
             "NONE F5/Q7 wiring: NoneScriptPickSafe/CraftScriptPickSafe delegate to NoneReflexFlow sealed runners with seq-checked settlement");
     }
 
-    static void Q2TidyWaitAndNonInterference()
+    static void Q2IdleNonInterference()
     {
         var cs = RoslynRules.Parse("AIBrain.CraftScript.cs");
         var idlePick = RoslynRules.FindMethod(cs, "IdlePick");
-        var tidyPick = RoslynRules.FindMethod(cs, "TidyWaitPick");
         var idleApply = RoslynRules.FindMethod(cs, "IdleApply");
-        var tidyApply = RoslynRules.FindMethod(cs, "TidyWaitApply");
-        string tidyPickSrc = tidyPick.Body.ToFullString();
-        string[] forbidden = { "IdleDeposits", "SortIdleFacts", "NoteHome", "OreRows", "IdleRetryAt" };
-
         Program.Check(RoslynRules.HasCall(idlePick, "TryBuildIdleReflex")
-            && RoslynRules.HasCall(tidyPick, "TryBuildIdleReflex")
-            && forbidden.All(f => !tidyPickSrc.Contains(f))
-            && RoslynRules.HasStringLiteral(idleApply, "reflex", substring: false)
-            && RoslynRules.HasStringLiteral(tidyApply, "reflex", substring: false),
-            "NONE Q2: IdlePick and TidyWaitPick call TryBuildIdleReflex; TidyWaitPick keeps 0 forbidden idle symbols");
+            && RoslynRules.HasStringLiteral(idleApply, "reflex", substring: false),
+            "NONE Q2 idle work builds and applies reflex actions");
 
-        // Non-interference: debt runs before _stepAreas; chat-only idle remains held; NoneIssueInCharge excludes idle/tidy/combat/menus
+        // Non-interference: debt runs before _stepAreas; chat-only idle remains held; NoneIssueInCharge excludes idle/combat/menus
         var ss = RoslynRules.Parse("AIBrain.StepScript.cs");
         var stepPick = RoslynRules.FindMethod(ss, "StepScriptPickSafe");
         string nsSrc = Src("AIBrain.NoneScript.cs");
@@ -724,8 +702,8 @@ public static class NoneScriptTests
                 n => RoslynRules.CallSpan(n, "TryPickBaseFill"),
                 n => RoslynRules.CallSpan(n, "IdleHold"),
                 n => RoslynRules.CallSpan(n, "StepScriptOwner"))
-            && nsSrc.Contains("Goal.kind == GoalKind.None && !IdleInCharge && !TidyWaitInCharge")
+            && nsSrc.Contains("Goal.kind == GoalKind.None && !IdleInCharge")
             && AIRunGate.IdleHold(false, true, false, false, false, false, false),
-            "NONE non-interference: debt precedes _stepAreas, NoneIssueInCharge excludes idle/tidy/combat, and issue-free idle stays held");
+            "NONE non-interference: debt precedes _stepAreas, NoneIssueInCharge excludes idle/combat, and issue-free idle stays held");
     }
 }

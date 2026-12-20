@@ -172,6 +172,22 @@ public sealed partial class CombatScriptSkill
         return true;
     }
 
+    // Switches to an available ranged weapon for a named combat reason (e.g., jump-dry).
+    private bool TrySwitchToRangedFor(World server, Entity player, float now, string why, out int rSlot)
+    {
+        rSlot = AICombatArms.PickRanged(server, player, _st, why, out var rArm);
+        if (rSlot < 0) return false;
+        _st.RangedSlot = rSlot;
+        _st.RangedRecoil = rArm.Recoil;
+        _st.Ranged = true;
+        _st.RangedWhy = why;
+        _st.Wields++;
+        _st.SwitchBacks++;
+        _shSwapAt = now;
+        _st.SwapAt = now;
+        return true;
+    }
+
     // the ranged weapon's own cooldown (SyncedPlayerSharedCooldownTimersCD[RangeWeaponSlot]): seconds left (0 none) and its start tick
     private static float RangedLeft(World server, Entity player, out uint startTick)
     {
@@ -557,7 +573,7 @@ public sealed partial class CombatScriptSkill
         {
             Now = now, MeX = sense.Me.x, MeY = sense.Me.z, HasTarget = true, FoeX = target.Pos.x, FoeY = target.Pos.z,
             Foe = AICombatSense.ReadOf(target, sense, now), Zone = target.Zone, TargetsMe = target.TargetsMe,
-            SwingLen = P.ShotLen, ShotLeft = Math.Max(cdLeft, swingRest), HandReady = handReady, Ground = GroundNow(server, player, sense, now), NoStrike = _st.FleeRetry, NoApproach = _st.HoldNoStrike,   // 검수 r1-1 S6: the hold shoots where it stands (design-2c 8.3), never closes in; R2 (R0 M6): ShotLeft waits the common attack cooldown too (the sword → bow 0.3 s)
+            SwingLen = P.ShotLen, ShotLeft = Math.Max(cdLeft, swingRest), HandReady = handReady, Ground = GroundNow(server, player, sense, now), NoStrike = _st.FleeRetry || _st.FleePending(now), NoApproach = _st.HoldNoStrike,   // 검수 r1-1 S6: the hold shoots where it stands (design-2c 8.3), never closes in; R2 (R0 M6): ShotLeft waits the common attack cooldown too (the sword → bow 0.3 s)
             Ranged = true, LineOpen = line.Open, ShootMax = _st.Fire.Max(P),
             FoeReach = target.Kind != null ? target.Kind.Reach : -1f, FoeChase = target.Kind != null && target.Kind.Chase > 0f ? target.Kind.Chase : P.FoeChaseFallback,
             ApproachFar = Shooter(target), MinShotTiles = first ? AICombatFire.FirstShotMin(chase, reach, P) : 0f, KeepMin = keepMin,   // ⑦r keeps its range (2~15): walked in to ShootMax, obliquely (RangeOver)

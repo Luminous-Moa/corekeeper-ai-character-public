@@ -11,21 +11,23 @@ public static class MapWhyTests
 
     public static void Run()
     {
-        // MW1: Classify order — object, wall, big root, lava, water, pit, other
+        // MW1: Classify order — object, wall (normal vs immune), big root, lava, water, pit, other
         Program.Check(AIMapWhy.Classify(true, false, false, true, 0, false) == AIMapWhy.Object
             && AIMapWhy.Classify(true, true, false, false, 0, false) == AIMapWhy.Object
+            && AIMapWhy.Classify(true, true, false, false, 0, false, true) == AIMapWhy.Object
             && AIMapWhy.Classify(false, true, false, true, 0, false) == AIMapWhy.Wall
-            && AIMapWhy.Classify(false, false, true, true, 0, false) == AIMapWhy.Root
+            && AIMapWhy.Classify(false, true, false, true, 0, false, true) == AIMapWhy.ImmuneWall
+            && AIMapWhy.Classify(false, false, true, true, 0, false, true) == AIMapWhy.Root
             && AIMapWhy.Classify(false, false, false, true, 3, false) == AIMapWhy.Lava
             && AIMapWhy.Classify(false, false, false, true, 1, false) == AIMapWhy.Water
             && AIMapWhy.Classify(false, false, false, false, 0, true) == AIMapWhy.Pit
             && AIMapWhy.Classify(false, false, false, false, 0, false) == AIMapWhy.Other
             && AIMapWhy.LavaTileset == AIFillCross.LavaTileset,
-            "MW1. Classify order: object, wall, big root, lava, water, pit, other");
+            "MW1. Classify order: object, wall/immune-wall, big root, lava, water, pit, other");
 
         // MW2: Reason letters and tileset 0..90 1:1 ASCII encoding (zero JSON escapes)
         bool round = true, plain = true;
-        for (byte k = 0; k <= AIMapWhy.Walk; k++)
+        for (byte k = 0; k <= AIMapWhy.MaxCode; k++)
         {
             char c = AIMapWhy.Letter(k);
             if (AIMapWhy.Code(c) != k) round = false;
@@ -139,8 +141,41 @@ public static class MapWhyTests
         bool wRegistered = AIWFields.Table.Any(line => line.StartsWith("AITravel.State.Tileset\tM\t", StringComparison.Ordinal))
             && AIWFields.Table.Any(line => line.StartsWith("AITravel.State.OverGround\tM\t", StringComparison.Ordinal))
             && AIWFields.Table.Any(line => line.StartsWith("AITravel.State.Why\tM\t", StringComparison.Ordinal));
-        Program.Check(fkOk && wRegistered,
-            "MW6. FillKindFromWhy/HasTileset pure rules and AIWFields.Table registers AITravel.State.Tileset/OverGround/Why as M");
+        Program.Check(fkOk && wRegistered
+            && AIMapWhy.IsBlockedReason(AIMapWhy.ImmuneWall)
+            && AIMapWhy.HasTileset(AIMapWhy.ImmuneWall)
+            && AIMapWhy.Letter(AIMapWhy.ImmuneWall) == 'I'
+            && AIMapWhy.Code('I') == AIMapWhy.ImmuneWall
+            && AIMapWhy.WriteChar(false, AIMapWhy.ImmuneWall) == 'I'
+            && AIMapWhy.WriteChar(true, AIMapWhy.ImmuneWall) == '.'
+            && AIMapWhy.WhyAt(".I", new[] { true, false }, 1) == AIMapWhy.ImmuneWall
+            && AIMapWhy.TilesetAt("." + AIMapWhy.EncodeTileset(12), new[] { true, false }, AIMapWhy.ImmuneWall, 1) == 12,
+            "MW6. FillKindFromWhy/HasTileset/ImmuneWall pure rules and AIWFields.Table registers AITravel.State.Tileset/OverGround/Why as M");
+
+        // MW6b: WayRing.EndWhy / WhyText / ByThing with ImmuneWall + AIWindowLeg Block.Immune + AIWayMemory.ReleaseImmuneCleared
+        var immMe = new WayMemoryTests.Me();
+        immMe.Map[(0, 0)] = WayRing.Walk;
+        immMe.Map[(1, 0)] = WayRing.Blocked; immMe.Why[(1, 0)] = AIMapWhy.ImmuneWall;
+        immMe.Map[(-1, 0)] = WayRing.Blocked; immMe.Why[(-1, 0)] = AIMapWhy.ImmuneWall;
+        immMe.Map[(0, 1)] = WayRing.Blocked; immMe.Why[(0, 1)] = AIMapWhy.Wall;
+        var immEndWhy = WayRing.EndWhy(immMe, new[] { (0, 0) });
+        var winFacts = new AIWindowLeg.Facts { Immune = 2 };
+        string winWords = AIWindowLeg.BlockWords(winFacts, toolShortAll: 3, example: "WallStoneBlock", damage: 20);
+        string winShape = AIWindowLeg.BlockWordsShape(winFacts, toolShortAll: 3, example: "WallStoneBlock", damage: 20);
+        var wm = new AIWayMemory();
+        wm.Note(WayPlace.Tile(5, 6), WayReason.Failed, "", new WayEvidence(), 1, AIMapWhy.ImmuneWallReason, 10f, 1000);
+        wm.Note(WayPlace.Tile(5, 6), WayReason.ActFailed, "mine:#,#", new WayEvidence(), 2, AIMapWhy.ImmuneWallReason, 10f, 1000);
+        wm.NotePlanNone(immMe, 5, 6, AIMapWhy.ImmuneWallReason, "dig:5,6", (0, 0), false, 1);
+        wm.Note(WayPlace.Tile(7, 8), WayReason.Failed, "", new WayEvidence(), 3, "other", 10f, 1000);
+        bool skipBefore = wm.Ask(WayChooser.Code, WayPlace.Tile(5, 6), immMe).Skip;
+        int relN = wm.ReleaseImmuneCleared(5, 6, 11f, 1001);
+        bool skipAfter = wm.Ask(WayChooser.Code, WayPlace.Tile(5, 6), immMe).Skip;
+        bool otherKept = wm.Ask(WayChooser.Code, WayPlace.Tile(7, 8), immMe).Skip;
+        Program.Check(WayRing.WhyText(immEndWhy) == "X1I2" && !WayRing.ByThing(immEndWhy) && !WayRing.SeedByThing(immEndWhy)
+            && winFacts.Any && winWords.Contains("목표 쪽 피해 면역(보호) 벽 2개") && !winWords.Contains("도구 부족")
+            && winShape.Contains("목표 쪽 피해 면역(보호) 벽 #개") && !winShape.Contains("도구 부족")
+            && skipBefore && relN == 3 && !skipAfter && otherKept,
+            "MW6b. WayRing.EndWhy aggregates ImmuneWall ('I'), AIWindowLeg keeps Block.Immune separate from ToolShort, and ReleaseImmuneCleared immediately clears tile failure records");
 
         // MW7: Size bound — 1 ASCII byte per tile for both why and mat
         var big = new bool[46000]; var bs = new StringBuilder(big.Length); var bm = new StringBuilder(big.Length);
@@ -171,7 +206,7 @@ public static class MapWhyTests
             && tv.Contains("if (!walk && why == AIMapWhy.Critter) { walk = true; why = AIMapWhy.Unknown; }")
             && tv.Contains("s.Map[c] = walk; s.Grid.Set(c, walk && !og); s.MapRev++;")
             && tv.Contains("AIMapWhy.NoteTileset(s.Tileset, c, walk, why, AIMapWhy.TilesetAt(d.mat, d.walk, why, i));")
-            && tv.Contains("d.mat = mat.ToString();")
+            && tv.Contains("d.mat = count == 0 ? \"\" : new string(matBuf, 0, count);")
             && tv.Contains("internal static bool TryGetObservedTile(int2 p, out ObservedTile tile)")
             && !tv.Contains("internal static byte MapTileset(")
             && !tv.Contains("internal static bool IsWaterOverGround("),

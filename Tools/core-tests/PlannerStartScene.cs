@@ -16,13 +16,20 @@ static partial class PlannerStartScene
             public static int Count => 2;
             public static int Index => 1;
             public static bool HasNext => scenario != "covered-last";
-            public static string Source => "test";
+            public static string Source => scenario == "tidy-host" ? "host" : "llm:test";
             public static PlanStep Current;
             public static PlanStep Advance() { Mark("advance"); return Current; }
             public static PlanStep RestartStep => null;   // 막힘 결과: the held step to start again (none here)
             public static void ClearRestart() { }
             public static bool IsFirst(PlanStep st) => ahead;
-            public static string KindOf(PlanStep st) => scenario == "soft" ? AIPlanShare.Deposit : null;
+            public static string KindOf(PlanStep st) => scenario == "soft" || scenario == "tidy-code" ? AIPlanShare.Deposit : null;
+            public static bool ReplaceTidy(PlanStep step, IList<PlanStep> rows)
+            {
+                Mark("replace");
+                if (scenario == "tidy-replaced" || Current != step) return false;
+                Current = rows[0];
+                return true;
+            }
             public static class Interleave { public static void Budget(bool on, float now) => Mark("budget"); }
         }
     }
@@ -35,7 +42,12 @@ static partial class PlannerStartScene
     private static class AIBody { public static void Stop(World w, Entity e, float now, string why, bool hard) => Mark(why + "-" + hard); }
     private static class AIAgent { internal class Agent { public string Name => "Claude"; } public static Agent Cur = new Agent(); }
     private static class AIDetonate { public static bool LockedFor(object agent) => false; }
-    private static class AIPlayerSpikeMod { public static void Log(string message) { } }
+    private static class AIPlayerSpikeMod
+    {
+        public static void Log(string message) { }
+        public static void LogError(string message, System.Exception e) { }
+    }
+    private static class GoalSource { public static bool IsLlm(string source) => source.StartsWith("llm"); }
 
     private static string scenario;
     private static bool ahead;
@@ -54,6 +66,17 @@ static partial class PlannerStartScene
     private static void OnGoalEnded(World w, Entity e, string trigger, string goalText, string why, string source) => Mark("ended-" + trigger + ":" + why);
     private static int BagTotalOf(World w, Entity e, string item) => 6;
     private static bool ChestStepGate(World w, Entity e, PlanStep st) { Mark("chest-" + st.Item); return scenario == "chest"; }
+    private static List<PlanStep> TidyRows(World w, Entity e, out ChestBlock block)
+    {
+        Mark("tidy");
+        if (scenario == "tidy-read") throw new System.InvalidOperationException();
+        block = scenario == "tidy-way" ? ChestBlock.FromErrand(ErrandFailKind.WalkBlocked, "way")
+            : scenario == "tidy-full" || scenario == "tidy-part" ? ChestBlock.FromErrand(ErrandFailKind.ChestFull, "full")
+            : scenario == "tidy-unknown" ? ChestBlock.Unknown() : null;
+        if (scenario == "tidy-empty" || block != null && scenario != "tidy-part") return new List<PlanStep>();
+        return new List<PlanStep> { new PlanStep("store", "Wood", 0, "chest:1,1", keep: 3) };
+    }
+    private static void RoutePass(World w, Entity e, PlanStep st, string why) => Mark("pass");
     private static bool StoreRouteGate(World w, Entity e, ref PlanStep st, float now)
     { Mark("route-" + st.Item); if (scenario == "replace" || scenario == "owed") st = new PlanStep("store", "routed", 1); return scenario == "route"; }
     private static bool OwedStoreGate(World w, Entity e, PlanStep st) { Mark("owed-" + st.Item); return scenario == "owed"; }
@@ -70,6 +93,8 @@ static partial class PlannerStartScene
     private static void SoftSkip(World w, Entity e, PlanStep st, string kind, string reason) => Mark("skip-" + st.Item);
     private static bool K1PutBack(World w, Entity e, float now, string reason, K1PutBackKind kind, double elapsedSec = 0d, double leftAtStartSec = 0d, string trigger = "", string detail = "", bool orphaned = false) { Mark("back"); return true; }
     private static void StepCannotStart(World w, Entity e, float now, PlanStep st, string bad, bool queue) => Mark("fail-" + bad);
+    private static void StepCannotStart(World w, Entity e, float now, PlanStep st, string bad, bool queue, ChestBlock block)
+        => Mark("blocked-" + block.Kind + "-" + block.MoveBlocked);
     private static void SetGoalFrom(World w, Entity e, PlanStep st, int count, string source) => Mark("goal-" + st.Item + (st.Do == "take" ? "-" + count : ""));
     private static void ApplyStepExtras(PlanStep st) { }
 
@@ -93,6 +118,8 @@ static partial class PlannerStartScene
         bool wasShort = AIStepShort.Marked;
         S._shareWalkDirty = false;
         S.Plan.Current = decision == "covered" || decision == "covered-last" ? Take(6) : decision == "partial" ? Take(4) : new PlanStep("store", "store", 1);
+        if (decision == "tidy-base") S.Plan.Current = new PlanStep("store", null, -1, AIWorldBaseSet.MainId);
+        else if (decision.StartsWith("tidy-")) S.Plan.Current = new PlanStep("store", null, -1, AIBasePick.Main);
         switch (entry)
         {
             case "next": StartNextStep(default, default, 1f); break;

@@ -122,15 +122,21 @@ public static class GuardLiveTests
             if (r.press) open = false;
         }
         Program.Check(d2 && o2.dirY > 0 && y2 > -5.5f && !o2.door.HasValue, $"L3e. a kill in the doorway (in the door tile): it goes to the inside stand (y {y2:F2}) and closes from the inside (review S1)");
-        // the door does not answer: the failure is a fact and the door stays owed (the close option says so)
+        // Unanswered closing finishes finitely with SafetyNet -> LeftOpen + Done and distinguishes the open-ended fact.
         var o3 = new DoorOwe { door = (-4, -6) };
         AIBaseGuard.StartTail(o3, false, -4f, -5.3f);
         bool d3 = false; t = 0f;
-        for (int k = 0; k < 400 && !d3; k++, t += 0.05f) AIBaseGuard.TailStep(o3, true, true, -4f, -5.3f, t, out d3);
-        var closeWait = AIBaseGuard.TailStep(o3, true, true, -4f, -5.3f, t, out d3);
-        Program.Check(!d3 && o3.door.HasValue && o3.st.phase == DoorPhase.Close && closeWait.observation.Contains("문 닫기"), $"L3f. unanswered closing remains active and owed with '{closeWait.observation}'");
-        AIBaseGuard.TailStep(o3, false, true, -4f, -5.3f, t + 0.05f, out d3);
-        Program.Check(d3 && !o3.door.HasValue, "L3g. the same pending close completes when the door is observed shut");
+        for (int k = 0; k < 200 && !d3; k++, t += 0.05f) AIBaseGuard.TailStep(o3, true, true, -4f, -5.3f, t, out d3);
+        Program.Check(d3 && !o3.door.HasValue && o3.st.phase == DoorPhase.Done && o3.st.LeftOpen
+            && o3.fact.Contains("열린 채 종료") && !o3.fact.Contains("닫음"),
+            $"L3f. unanswered closing finishes finitely as LeftOpen + Done with '{o3.fact}'");
+        var o4 = new DoorOwe { door = (-4, -6) };
+        AIBaseGuard.StartTail(o4, false, -4f, -5.3f);
+        AIBaseGuard.TailStep(o4, true, true, -4f, -5.3f, 0f, out bool d4);
+        Program.Check(!d4 && o4.door.HasValue && o4.st.phase == DoorPhase.Close, "L3g-pre. first press leaves close pending while door is still open");
+        AIBaseGuard.TailStep(o4, false, true, -4f, -5.3f, 0.05f, out d4);
+        Program.Check(d4 && !o4.door.HasValue && !o4.st.LeftOpen && o4.fact.StartsWith("지난 문 (-4,-6) 닫음"),
+            $"L3g. the pending close completes as closed when the door is observed shut ('{o4.fact}')");
     }
 
     // 사실 4: the game's path search gave a (partial) way and the AI got stuck at the shut door; the stuck walk went to

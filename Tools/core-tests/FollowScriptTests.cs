@@ -108,7 +108,7 @@ public static class FollowScriptTests
         ProgressAndCounterexample78();
         GraveAndWiringAst();
         CoopFollowDangerAndHostStill();
-        CoopMultiHumanHostStillAndEscortPersistence();
+        CoopMultiHumanHostStill();
     }
 
     static void RegistryAndFollowDigs()
@@ -769,7 +769,7 @@ public static class FollowScriptTests
             $"FLW-8 follow where, M-따라가기위험대기 & HostStillTracker: text={goalTextOk} unwHyst={unwAndHystOk} bossBlk={bossAndBlockOk} oneHit={oneHitOk} tracker={trackerOk} afk={afkOk}");
     }
 
-    static void CoopMultiHumanHostStillAndEscortPersistence()
+    static void CoopMultiHumanHostStill()
     {
         // 1) Multi-human HostStillTracker stability: only the single canonical host updates _hostStill; other human players are ignored.
         var world = new TeammateScene.Unity.Entities.World();
@@ -829,50 +829,13 @@ public static class FollowScriptTests
 
             TeammateScene.AITeammates.ResetHostStill();
 
-            // 2) EscortJoinStartedAt preserves the 120s absolute cap and unstarted grace across fresh MoveRunState (GoalRevision reset),
-            //    and EscortReportedKey suppresses duplicate replan across fresh MoveRunState.
-            var destRow = new MoveRunRow { Kind = "dig", Key = "dig:80,0", ExKey = "dig:80,0", Dest = true, Progress = true, X = 80, Y = 0 };
-            var waitRow = Ctl("wait");
-            MoveRunFacts MakeEscortFacts(float now, bool following, float maxDist, float joinStartedAt, string reportedKey = "")
-                => new MoveRunFacts
-                {
-                    Step = GoalKind.Grave,
-                    HasDest = true,
-                    DestX = 80f,
-                    DestY = 0f,
-                    Now = now,
-                    X = 0f,
-                    Y = 0f,
-                    Hp = 100,
-                    MaxHp = 100,
-                    Hunger = 80,
-                    SeenCells = 100,
-                    EscortWaitActive = true,
-                    EscortRequestId = "c1",
-                    EscortAllPartnersFollowing = following,
-                    EscortAllPartnersJoined = false,
-                    EscortMaxPartnerDist = maxDist,
-                    EscortJoinStartedAt = joinStartedAt,
-                    EscortReportedKey = reportedKey,
-                    EscortPartnerSummary = "Claude, Gemini",
-                };
-
-            var pCapFresh = new MoveRunState(901).Decide(Rows(destRow, waitRow), MakeEscortFacts(131f, true, 40f, joinStartedAt: 10f), P);
-            bool freshCap120 = pCapFresh.Rule == "M-호위합류대기" && pCapFresh.Replan && pCapFresh.EscortReportKey == "c1|timeout";
-
-            var pDupFresh = new MoveRunState(902).Decide(Rows(destRow, waitRow), MakeEscortFacts(135f, true, 35f, joinStartedAt: 10f, reportedKey: pCapFresh.EscortReportKey), P);
-            bool freshDupSuppressed = pDupFresh.Rule == "M-호위합류대기" && !pDupFresh.Replan;
-
-            var pUnstartedFresh = new MoveRunState(903).Decide(Rows(destRow, waitRow), MakeEscortFacts(31f, false, 40f, joinStartedAt: 10f), P);
-            bool freshUnstartedCap = pUnstartedFresh.Rule == "M-호위합류대기" && pUnstartedFresh.Replan && pUnstartedFresh.EscortReportKey == "c1|unstarted";
-
-            // 3) AST check: /ai goal 따라와 validates via AIPlanner.CheckFollowGoal before SetGoal.
+            // 2) AST check: /ai goal 따라와 validates via AIPlanner.CheckFollowGoal before SetGoal.
             var goalsTree = RoslynRules.Parse("AIGoals.cs");
             var cmdMethod = RoslynRules.FindMethod(goalsTree, "HandleGoalCommand");
             bool cmdValidatesFollow = RoslynRules.HasCall(cmdMethod, "AIPlanner.CheckFollowGoal");
 
-            Program.Check(multiHumanStable && reported40s && hostAMoveResets && freshCap120 && freshDupSuppressed && freshUnstartedCap && cmdValidatesFollow,
-                $"FLW-9 multi-human HostStill & Escort persistence & /ai goal follow check: multi={multiHumanStable} rep40={reported40s} resetA={hostAMoveResets} cap120={freshCap120} dupSup={freshDupSuppressed} unst={freshUnstartedCap} cmdFollow={cmdValidatesFollow}");
+            Program.Check(multiHumanStable && reported40s && hostAMoveResets && cmdValidatesFollow,
+                $"FLW-9 multi-human HostStill & /ai goal follow check: multi={multiHumanStable} rep40={reported40s} resetA={hostAMoveResets} cmdFollow={cmdValidatesFollow}");
         }
         finally
         {

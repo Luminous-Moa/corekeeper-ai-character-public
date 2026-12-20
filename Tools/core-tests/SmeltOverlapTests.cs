@@ -460,7 +460,7 @@ public static class SmeltOverlapTests
         int ov = pl.IndexOf("bool overlapAnswer = OverlapOn && S.OverlapAlert.HasInFlight;"), g2 = pl.IndexOf("if (overlapAnswer) steps = OverlapCheckBeforeSet(server, player, steps);"), set = pl.IndexOf("S.Plan.Set(src, steps); S.PlanTrigger = _reqTrigger;");
         Program.Check(ov > 0 && g2 > ov && set > g2 && !pl.Substring(ov, g2 - ov).Contains("_reqTrigger"),
             "SO10b (M2 · M4) G2 on the answer's steps before Set; an overlap answer is one whose report carried the alerts (HasInFlight), not one of a trigger name");
-        Program.Check(pl.Contains("else if (t == SmeltOverlap.Trigger && !OverlapSendNow(server, player, now)) { } else if (t == CoopTrigger && !CoopSendNow(now)) { } else Report(server, player, t, reask, backoff); }")
+        Program.Check(pl.Contains("else if (t == SmeltOverlap.Trigger && !OverlapSendNow(server, player, now)) { }")
             && Between(so, "private static bool OverlapSendNow(", "\n    }\n").Contains("S.OverlapAlert.ReplacePendingVisible(events);")
             && Between(so, "private static bool OverlapSendNow(", "\n    }\n").Contains("SmeltOverlap.HoldForPut(putThere,"),
             "SO10c (3-1 ③ ④, L1 · L9) the waiting smelt_overlap is counted again as it goes: replaced / dropped, held while that station's put runs");

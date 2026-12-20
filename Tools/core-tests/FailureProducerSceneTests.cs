@@ -512,7 +512,7 @@ public struct World { }
 public struct Entity { }
 public struct BodyInput { public static readonly BodyInput Idle = default; }
 public enum SkillStatus { Running, Done, Failed, Cancelled }
-public enum SkillEnd { None }
+public enum SkillEnd { None, TargetGone }
 public enum WalkStatus { Moving, Arrived, Failed }
 public abstract class AISkill
 {
@@ -583,6 +583,7 @@ public static class AIBaseWiden
     public static void Touch(BasePlanDig d, WidenState ws, long unix) { }
     public static void Skip(BasePlanDig d, (int, int) t, string why) { }
     public static int SealFailed(BasePlanDig d, (int, int) t, SealMiss why) => 1;
+    public static bool SealAlreadyResolved(SkillEnd end, bool hasWallNow, bool isPlace) => end == SkillEnd.TargetGone || (isPlace && hasWallNow);
     public static SealMiss SealMissOf(string why) => SealMiss.GameRefused;
 }
 public sealed class DigContext { }

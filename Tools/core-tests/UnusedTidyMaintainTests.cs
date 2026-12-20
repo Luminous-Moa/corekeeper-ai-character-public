@@ -1,5 +1,5 @@
 // Verifies unused-gear plan-use protection for maintain (salvage/upgrade/repair, excluding recover), drop, use,
-// case-insensitive item matching, idle cache invalidation, and exclusion of code-inserted tidy steps.
+// case-insensitive item matching, and exclusion of code-inserted tidy steps.
 using System;
 using System.Collections.Generic;
 
@@ -18,7 +18,6 @@ public static class UnusedTidyMaintainTests
         DropAndUseAndCaseInsensitive();
         UnusedAskRefusesPlanBoundMaintain();
         SelfBlockTidyStepsExcluded();
-        IdleCacheInvalidationSig();
         Wiring();
     }
 
@@ -240,29 +239,10 @@ public static class UnusedTidyMaintainTests
             "stopped plan retains CodeKind so tidy steps stay excluded while real steps remain protected");
     }
 
-    static void IdleCacheInvalidationSig()
-    {
-        var q = new AIPlanQueue();
-        string sigIdle = AIUnusedGear.PlanUseSig(q);
-        q.Set("llm:gemini#81", new List<PlanStep> { new PlanStep("maintain", "WoodMiningPick", 1, null, slot: 4, mode: "salvage") });
-        string sigActive = AIUnusedGear.PlanUseSig(q);
-        var res = AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, Step = "maintain", InPlan = true, PlanAt = 1, PlanOf = 1, Detail = "막힘" });
-        q.Hold(res, 10f);
-        string sigHeld = AIUnusedGear.PlanUseSig(q);
-        q.ReleaseHeld("test");
-        string sigStopped = AIUnusedGear.PlanUseSig(q);
-        Check(sigIdle != sigActive && sigActive != sigHeld && sigHeld != sigStopped,
-            "PlanUseSig changes across idle -> active -> held -> stopped transitions");
-    }
-
     static void Wiring()
     {
         string us = BagTidyTests.Src("AIShare.Unused.cs");
-        string mv = BagTidyTests.Src("AIPlanner.UnusedMove.cs");
         Check(us.Contains("left = AIUnusedGear.FilterPlanStepsForUse(left, plan.KindOf);"),
             "wiring: AIShare.Unused filters code-inserted tidy steps before calling PlanUseOf");
-        Check(mv.Contains("AIUnusedGear.PlanUseSig(S.Plan)") && mv.Contains("run.RowsPlanSig != planSig")
-            && mv.Contains("AIUnusedMove.StepCheck(mv, now, true) == AIUnusedMove.StepWhy.Go"),
-            "wiring: UnusedRows invalidates cache on plan changes and UnusedRowSlot re-checks Guard/PlanUse via StepCheck");
     }
 }

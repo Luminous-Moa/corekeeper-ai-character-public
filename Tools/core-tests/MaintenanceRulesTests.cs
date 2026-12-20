@@ -17,21 +17,28 @@ public static class MaintenanceRulesTests
             {
                 Slots = answer.GoalSlots != null ? (int[])answer.GoalSlots.Clone() : null,
                 All = answer.GoalAll,
+                From = answer.GoalFrom,
                 SlotsInvalid = answer.GoalSlotsInvalid,
                 AllInvalid = answer.GoalAllInvalid,
                 AllGiven = answer.GoalAllGiven,
                 CountGiven = answer.GoalCountGiven,
+                FromInvalid = answer.GoalFromInvalid,
             };
             bool slotsSame = AIMaintenanceScript.SameRepairSlots(step.Slots, answer.GoalSlots)
                 && (step.Slots == null) == (answer.GoalSlots == null);
             Program.Check(step.Mode == answer.GoalMode && step.Item == answer.GoalItem && step.Slot == answer.GoalSlot && step.Count == answer.GoalCount && step.Where == AILifeGoalForm.Text(answer.GoalWhere)
-                && slotsSame && step.All == answer.GoalAll && step.SlotsInvalid == answer.GoalSlotsInvalid && step.AllInvalid == answer.GoalAllInvalid && step.AllGiven == answer.GoalAllGiven && step.CountGiven == answer.GoalCountGiven,
+                && slotsSame && step.All == answer.GoalAll && step.From == answer.GoalFrom && step.SlotsInvalid == answer.GoalSlotsInvalid && step.AllInvalid == answer.GoalAllInvalid && step.AllGiven == answer.GoalAllGiven && step.CountGiven == answer.GoalCountGiven && step.FromInvalid == answer.GoalFromInvalid,
                 "maintain goal/plan parser preserves selectors: " + row.GetProperty("name").GetString());
             bool validPlan = AILifeGoalForm.Check(step) == null;
             bool validGoal = AILifeGoalForm.Check(goalStep) == null;
             bool wantValid = row.GetProperty("valid").GetBoolean();
             Program.Check(validPlan == wantValid && validGoal == wantValid, "maintain production form (goal & plan[]): " + row.GetProperty("name").GetString());
-            if (validPlan) Program.Check(AILifeGoalForm.CountFor(step.Do, step.Count) == 1, "maintain omission or explicit one normalizes to one request");
+            if (validPlan)
+            {
+                int normalized = AIMaintenanceRules.GoalCountFor(step.Mode, step.From, step.Count);
+                Program.Check(AIMaintenanceRules.IsUnusedSalvage(step.Mode, step.From) ? normalized == step.Count && (normalized == -1 || normalized >= 1) : normalized == 1 && AILifeGoalForm.CountFor(step.Do, step.Count) == 1,
+                    "maintain omission or explicit count normalizes properly");
+            }
         }
         // UpgradeForm, slots/all/invalid-marker rules, and auto-repair threshold hint
         Program.Check(AIMaintenanceRules.UpgradeForm("IronPick", 0) == null
@@ -465,8 +472,8 @@ public static class MaintenanceRulesTests
             "s.SalvageEnded.Stage = done ? 1 : 2;",
             "SetSlotObservation(p, \"분해 요청 게시; 소비/물건·가방 변화 미확인\");\n        s.SalvageEnded = new SalvageEnd { Goal = g, Stage = 0,",
             "if (ended != null) { s.LastResult = ended.Fact + \" 이 목표로는 다시 넣거나 분해하지 않음\"; return null; }",
-            "string target = SalvageSlot(world, player, selection.Slot, g.item.ToString(), g.slot, out item) ?? PinWhy(s, g, item);",
-            "string target = SalvageSlot(world, player, request.SourceSlot, g.item.ToString(), g.slot, out var item) ?? PinWhy(s, g, item); if (target != null) return target;",
+            "string target = SalvageSlot(world, player, selection.Slot, activeItem, activeSlot, out item) ?? PinWhy(s, g, item);",
+            "string target = SalvageSlot(world, player, request.SourceSlot, activeItem, activeSlot, out var item) ?? PinWhy(s, g, item); if (target != null) return target;",
             "var ended = EndedFor(s, SalvageGoal()); if (ended != null) return ended.Fact + \" 이 목표로는 다시 넣거나 분해하지 않음\";",
             "if (States.TryGetValue(AIAgent.Cur, out var st) && EndedFor(st, AIGoals.Goal)?.Stage == 1)",
         };
@@ -570,7 +577,7 @@ public static class MaintenanceRulesTests
             "C2-5b. StepPendingLoss preserves pending with 0 auto-abandons across other->readFail->intact and other->slotMismatch");
 
         C(!menu.Contains("customHead")
-            && maint.Contains("AIInventoryMenu.IdleTakeRow(world, player, observation, ObjectID.ScrapPart, take, c.Key, currentKey);")
+            && maint.Contains("AIInventoryMenu.IdleTakeRow(world, player, observation, ObjectID.ScrapPart, take, c.Key, currentKey, out var refused, allowed: c.May);")
             && maint.Contains("words = AIRepairFacts.FetchWords(row.itemCount, c.Key, shortBy);")
             && !maint.Contains("WithoutIdleHead"),
             "C2-6. ScrapFetch makes its shortage words from the row IdleTakeRow returned (the row's own count), with no head passed in");

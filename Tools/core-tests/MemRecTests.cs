@@ -42,7 +42,7 @@ public static class MemRecTests
         // R2·R4: every end gets the values the game side can read
         string smelt = File.ReadAllText(Path.Combine(scripts, "AISmelt.cs"));
         Program.Check(exp.Contains("started ? EndExtra(s, r, g, recordOrders: true, stopOrders: end.Orders) : new ExpEndExtra()")
-            && exp.Contains("GoalEnding(g, result.ToGoalEnd(), started: false);") && exp.Contains("if (r.GoalEnd(g, why, end.Outcome, end.Cls, got, c, WorkArea(s), x))"),
+            && exp.Contains("GoalEnding(g, result.ToGoalEnd(), started: false);") && exp.Contains("if (r.GoalEnd(g, why, end.Outcome, end.Cls, got, c, WorkArea(s), x, keepCauseOnComplete: end.KeepCauseOnComplete))"),
             "MR2a. a started goal's end (completed, blocked, cancelled) writes the end values, an unstarted step skips the observations");
         Program.Check(exp.Contains("bool splitWhere = chestPoint || g.kind == GoalKind.Follow;")
             && exp.Contains("bool otherRun = p != null && (KeyOf(p) != KeyOf(g) || splitWhere && (p.where ?? \"\") != (g.where ?? \"\"));")

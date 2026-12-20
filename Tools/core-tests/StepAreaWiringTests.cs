@@ -48,7 +48,7 @@ public static class StepAreaWiringTests
         var want = new[]
         {
             ("gather", "GatherScriptInCharge"),
-            ("craft", "CraftScriptInCharge||IdleInCharge||TidyWaitInCharge"),
+            ("craft", "CraftScriptInCharge||IdleInCharge"),
             ("move", "MoveScriptInCharge"),
             ("farm", "FarmScriptInCharge"),
             ("maintenance", "MaintenanceScriptInCharge"),

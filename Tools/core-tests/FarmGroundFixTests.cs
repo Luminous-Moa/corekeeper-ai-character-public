@@ -476,7 +476,7 @@ public static class FarmGroundFixTests
                       && offerBody.IndexOf("if (bagByTileset.TryGetValue(ts, out int bagCount) && bagCount > 0)", StringComparison.Ordinal) < offerBody.IndexOf("AIFarmFetch.GroundFixBlockCandidate(", StringComparison.Ordinal)
                       && offerBody.Contains("if (bagFull)\n            {\n                book.Ban(f.X, f.Y, unix);")
                       && cleanBody.Contains("bool open = !ground;") && !cleanBody.Contains("row.By == Me")
-                      && run.Contains("var rows = rec == null ? new List<BasePlanGround>() : rec.Grounds.FindAll(g => !book.Out(g.X, g.Y, unix));") && run.Contains("var row = AIFarmGroundFix.Turn(rows, Me, members, 0, unix);") && run.Contains("else if (Status == SkillStatus.Failed) Book.MemberFailed(Me, _t.x, _t.y, AIBasePlan.Unix, Reason);")
+                      && run.Contains("var rows = rec == null ? new List<BasePlanGround>() : rec.Grounds.FindAll(g => !book.Out(g.X, g.Y, unix));") && run.Contains("var row = AIFarmGroundFix.Turn(rows, Me, members, 0, unix);") && run.Contains("else if (Status == SkillStatus.Failed && End != SkillEnd.TargetGone) Book.MemberFailed(Me, _t.x, _t.y, AIBasePlan.Unix, Reason);")
                       && run.Contains("if (book.SayOnce($\"stop|{_t.x}|{_t.y}\"))") && run.Contains("if (look == AIFarmGroundFix.Step.Refuse || _fillTry >= _fills.Count) return Stopped();")
                       && run.Contains("if (LavaNow(server)) _fills.RemoveAll(id => !AIFillCrossGame.CanGoOnLava(id));") && run.Contains("&& AIFillCrossGame.CanGoOnPit(kv.Key)")
                       && farm.Contains("(g.To == \"\" || g.To == x.To) && (g.State == BasePlanGround.Done || g.State == BasePlanGround.Water)"),
@@ -491,7 +491,7 @@ public static class FarmGroundFixTests
     static void StartClosed()
     {
         string owns = Between(RunSrc(), "public static bool Owns(", "static List<GroundFixMember> Members(");
-        int closed = owns.IndexOf("if (s.Status != SkillStatus.Failed) {", StringComparison.Ordinal), ban = owns.IndexOf("book.MemberFailed(Me, row.X, row.Y, unix, s.Reason);", StringComparison.Ordinal);
+        int closed = owns.IndexOf("if (s.Status != SkillStatus.Failed || s.End == SkillEnd.TargetGone) {", StringComparison.Ordinal), ban = owns.IndexOf("book.MemberFailed(Me, row.X, row.Y, unix, s.Reason);", StringComparison.Ordinal);
         int note = owns.IndexOf("Note($\"바닥 고르기 구덩이", StringComparison.Ordinal);
         Program.Check(closed > 0 && ban > closed && note > closed && owns.Contains("— closed at the first look\"); return false; }"),
             "GF37 첫 틱에 닫힘: a fill whose first look closed the row (done / water) is no failure — the ban and the note only after a failed start");

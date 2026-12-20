@@ -128,19 +128,12 @@ public static class AIUnusedGear
         }
         return res;
     }
-    // Signature of the plan state that affects PlanUse so cached idle tidy rows invalidate immediately on plan changes.
-    public static string PlanUseSig(AIPlanQueue plan)
-    {
-        if (plan == null) return "";
-        int hIdx = plan.Held?.Index ?? -1, hCnt = plan.Held?.Steps?.Count ?? 0;
-        int sCnt = plan.StoppedRest?.Count ?? 0;
-        return $"{plan.Active}|{plan.Source}|{plan.Index}|{plan.Count}|{plan.IsHeld}|{hIdx}|{hCnt}|{plan.StoppedSource}|{plan.StoppedAt?.Text}|{sCnt}";
-    }
     static bool HasNamedItem(PlanStep st) => st != null && !string.IsNullOrEmpty(st.Item) && !SameItem(st.Item, "null");
     static bool IsMaintainBagUse(PlanStep st) => st != null && st.Do == "maintain" && !string.Equals(st.Mode ?? "", "recover", StringComparison.OrdinalIgnoreCase);
     static bool MaintainUsesPiece(PlanStep st, GearPiece p)
     {
         if (!IsMaintainBagUse(st) || p == null) return false;
+        if (string.Equals(st.From ?? "", "unused", StringComparison.Ordinal)) return false;
         bool hasItem = HasNamedItem(st);
         if (st.Slots != null && st.Slots.Length > 0) return Array.IndexOf(st.Slots, p.Slot) >= 0;
         if (st.Slot >= 0) return st.Slot == p.Slot && (!hasItem || SameItem(st.Item, p.Item));
@@ -158,7 +151,7 @@ public static class AIUnusedGear
             foreach (var st in left)
             {
                 if (st == null) continue;
-                if (SameItem(st.Item, item) && (Array.IndexOf(UseDos, st.Do) >= 0 || IsMaintainBagUse(st))) return GearPlanUse.Step(st.Do, item);
+                if (SameItem(st.Item, item) && (Array.IndexOf(UseDos, st.Do) >= 0 || (IsMaintainBagUse(st) && !string.Equals(st.From ?? "", "unused", StringComparison.Ordinal)))) return GearPlanUse.Step(st.Do, item);
             }
         if (taken != null)
             foreach (var kv in taken)

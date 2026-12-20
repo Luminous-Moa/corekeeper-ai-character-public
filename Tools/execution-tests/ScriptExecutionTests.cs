@@ -74,13 +74,14 @@ internal static class ScriptExecutionTests
             "the craft owner selects the exact row with the production defaults");
         MeaningsFromStructure(check);
         ToolShortApply(check);
+        NoExploreAbsentApply(check);
         RetreatAndReturn(check);
         FailureRecovery(check);
         BuildFallbackImmediateReportOrder(check);
         BreachAfterGoal(check);
         EventOwnership(check);
         CombatIssueOrder(check);
-        IdleAndTidy(check);
+        IdleWork(check);
         Motion(check);
         FarmHandover(check);
     }
@@ -112,6 +113,62 @@ internal static class ScriptExecutionTests
             }
             finally { AIBrain._toolShortRed = 0; AIToolFacts.MiningShortGross = 0; }
         }
+    }
+
+    // R5g on the real gather script: non-explorable gather target (PlayerGrave) absent in view ends blocked (NothingToDo) without exploring;
+    // when visible in view (e.g. blocked path), it does not falsely report absence and never takes known-exit exploration.
+    static void NoExploreAbsentApply(Action<bool, string> check)
+    {
+        foreach (bool vis in new[] { false, true })
+        {
+            Gather();
+            AIBrain._nonExploreGoal = true;
+            AIBrain._nonExploreVisible = vis;
+            try
+            {
+                var prep = new AIBrain.Preparation
+                {
+                    Candidates = new List<AICandidate>
+                    {
+                        new AICandidate { kind = "mine", key = "mine:1,0", tile = new int2(1, 0), itemId = ObjectID.CopperOre, progress = false },
+                        new AICandidate { kind = "explore", key = "explore:known", tile = new int2(10, 0), exploreUnexplored = false },
+                        new AICandidate { kind = "wait", key = "wait" }
+                    }
+                };
+                prep.Observation.health = 100; prep.Observation.maxHealth = 100; prep.Observation.hunger = 100;
+                Time.realtimeSinceStartup = 10f;
+                AIBrain.RunCompletePrepForTest(W, Player, 10f, prep);
+                string rule = AIBrain.GatherRuleForTest;
+                AIBrain.ApplyPicksForTest(10.1f);
+                var end = AIPlanner.LastEndForTest;
+                if (!vis)
+                    check(rule == "R5g-시야내대상없음" && end != null && end.Outcome == "blocked" && end.Cls == AIStepResult.ClsOf(StepWhy.NothingToDo) && !AIGoals.Goal.IsReal,
+                        $"R5g at apply (absent + off-goal ore): ends blocked NothingToDo without exploring or HandOffOre ({rule}, {end?.Outcome}/{end?.Cls})");
+                else
+                    check(rule != "R5g-시야내대상없음" && rule != "R5-기다리며탐험" && rule != "R6o-목표밖광석" && end == null && AIGoals.Goal.IsReal,
+                        $"R5g at apply (visible): no false absence block, no known-exit exploration, no HandOffOre ({rule}, end={end?.Outcome})");
+            }
+            finally { AIBrain._nonExploreGoal = false; AIBrain._nonExploreVisible = false; }
+        }
+        // PG-C1: AIGoals.CheckDone holds completion while an own-grave BreakSkill is settling recovery, then completes once settled.
+        Gather();
+        AIGoals.Goal.count = 1;
+        AIGoals.Goal.startCount = 0;
+        AIGoals.Goal.countIs = AIGoalCount.More;
+        AIBody.Bag[ObjectID.CopperOre] = 1;
+        var bk = new BreakSkill { Status = SkillStatus.Running, GraveRecoveryPending = true };
+        AIBody.Current = bk;
+        try
+        {
+            AIGoals.CheckSoon();
+            bool held = !AIGoals.CheckDone(W, Player, 11f) && AIGoals.Goal.IsReal && AIBody.Current == bk;
+            bk.GraveRecoveryPending = false;
+            bk.Status = SkillStatus.Done;
+            AIGoals.CheckSoon();
+            bool done = AIGoals.CheckDone(W, Player, 11.5f) && !AIGoals.Goal.IsReal;
+            check(held && done, $"PG-C1 CheckDone: holds while BreakSkill.GraveRecoveryPending=true and completes once settled (held={held}, done={done})");
+        }
+        finally { AIBody.Current = null; AIBody.Bag.Clear(); }
     }
 
     // The gather rules read the candidate's healing and explosive-wall fields; the same words with the opposite field change the pick.
@@ -655,17 +712,11 @@ internal static class ScriptExecutionTests
         }
     }
 
-    static void IdleAndTidy(Action<bool, string> check)
+    static void IdleWork(Action<bool, string> check)
     {
-        foreach (bool tidy in new[] { false, true })
         {
             Harness.Reset();
-            if (tidy)
-            {
-                AITestSwitches.ChestSortActive = true;
-                AIPlanner.Cur.TidyWait.Open("keep", "fixture", 0, 0);
-            }
-            else AIPlanner.Idle.Start("fixture", 0);
+            AIPlanner.Idle.Start("fixture", 0);
             var grave = new AICandidate { kind = "grave", key = "grave:1", tile = new int2(1, 0) };
             var old = new ProbeSkill("previous") { Run = 8 };
             AIBody.StartSkill(W, Player, old, 1);
@@ -678,34 +729,39 @@ internal static class ScriptExecutionTests
             AIMotion.AtBoundary = true;
             AIBrain.ApplyHeldForTest(3.2f);
             check(held && AIBody.Current?.Key == grave.key && AIBrain._issuePending && AIBrain._needCall,
-                (tidy ? "tidy wait" : "idle work") + " starts its held reflex without consuming a newer issue");
+                "idle work starts its held reflex without consuming a newer issue");
         }
 
-        // the base quick stack: its turn starts a round with no row; while the round locks, a reflex row is not picked and no second round starts
-        foreach (bool tidy in new[] { false, true })
+        Harness.Reset();
+        AIPlanner.Idle.Start("fixture", 0);
+        AIBody.Bag[ObjectID.Wood] = 40;
+        AIBody.Bag[ObjectID.CopperOre] = 12;
+        AITestSwitches.ChestSortActive = true;
+        try
         {
-            Harness.Reset();
-            AITestSwitches.ChestSortActive = true;
-            AIQuickStack.ResetForTest();
-            AIShare.TestTidyRows = new List<(string item, int count, string where)> { ("Wood", 40, "chest:1,0"), ("CopperOre", 12, "chest:2,0") };
-            try
-            {
-                if (tidy) AIPlanner.Cur.TidyWait.Open("keep", "fixture", 0, 0);
-                else AIPlanner.Idle.Start("fixture", 0);
-                AIQuickStack.TestReady = true;
-                AIBrain.WakeNoneIssue();
-                Select(3);
-                AIBrain.ApplyPicksForTest(3.1f);
-                bool begun = AIQuickStack.Begins == 1 && AIBody.Current == null && !AIBrain.HasPendingChoices;
-                AIQuickStack.HoldsReflex = true;
-                AIBrain.WakeNoneIssue();
-                Select(4, new AICandidate { kind = "grave", key = "grave:1", tile = new int2(1, 0) });
-                AIBrain.ApplyPicksForTest(4.1f);
-                check(begun && AIQuickStack.Begins == 1 && AIBody.Current == null && !AIBrain.HasPendingChoices,
-                    (tidy ? "tidy wait" : "idle work") + " starts a quick stack round with no row and stands through it: no reflex, no second round");
-            }
-            finally { AIShare.TestTidyRows = null; AIQuickStack.ResetForTest(); AITestSwitches.ChestSortActive = false; }
+            AIBrain.WakeNoneIssue();
+            Select(3);
+            AIBrain.ApplyPicksForTest(3.1f);
+            check(AIBody.Current == null && !AIBrain.HasPendingChoices && AIBody.Bag[ObjectID.Wood] == 40
+                && AIBody.Bag[ObjectID.CopperOre] == 12, "idle work leaves ordinary stock in the bag");
         }
+        finally { AITestSwitches.ChestSortActive = false; }
+
+        Harness.Reset();
+        AIPlanner.Idle.Start("fixture", 0);
+        AIBody.Bag[ObjectID.Wood] = 5;
+        AIPlanner.TestIdleDeposits.Add(new PlanStep("store", "Wood", 2, "chest:1,0"));
+        try
+        {
+            AIBrain.WakeNoneIssue();
+            Select(3);
+            AIBrain.ApplyPicksForTest(3.1f);
+            check(Harness.Trace.Contains("IDLE deposit Wood: deposit route unavailable")
+                && AIPlanner.Idle.DepositRestUntil > 3 && !AIPlanner.Idle.DepositRunning
+                && AIBody.Current == null && AIBody.Bag[ObjectID.Wood] == 5,
+                "an unavailable owed deposit reports the route and waits without starting an errand");
+        }
+        finally { AIPlanner.TestIdleDeposits.Clear(); }
 
         Harness.Reset();
         AIBrain.WakeNoneIssue();

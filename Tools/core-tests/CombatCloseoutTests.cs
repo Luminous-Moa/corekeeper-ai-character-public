@@ -349,9 +349,12 @@ public static class CombatCloseoutTests
 
             var hlLeave = AICombatDecide.HeldLeave(1, 5, P);
             var hlTwo = AICombatDecide.HeldLeave(1, 2, P);
+            var hlOne = AICombatDecide.HeldLeave(1, 1, P);
             var hlSafe = AICombatDecide.HeldLeave(2, 5, P);
-            Program.Check(hlLeave.Decided && !hlLeave.Fight && hlLeave.Rule == "one-hit-down" && !hlTwo.Decided && !hlSafe.Decided,
-                "CCO C2 HeldLeave compatibility: HasEngageClock=false preserves legacy 1-hit-down (>2 swings) leave and ignores 2-hit");
+            Program.Check(hlLeave.Decided && !hlLeave.Fight && hlLeave.Rule == "one-hit-down"
+                && hlTwo.Decided && !hlTwo.Fight && hlTwo.Rule == "one-hit-down"
+                && !hlOne.Decided && !hlSafe.Decided,
+                "CCO C2 HeldLeave unified boundary: 1-hit-down leaves on >=2 swings left (including 2 swings), stays on 1 swing, ignores 2-hit");
         }
 
         // ---- 2. RecoveryAllows scope (4+ hits or strong-foe >=95% HP) and uncomputed MaxHp safety
@@ -533,7 +536,7 @@ public static class CombatCloseoutTests
                 // At 22.4f both pending (0.25s) and CannotFlee expire on a rule tick (>=0.25s after 22.1f): EnsureEngageClock MUST run before Escape.
                 skillPend.RunFightEscapeOrder(w, pl, sensePend, tgtPend, 22.4f);
                 bool fightResetBeforeEscape = skillPend.LeaveCalls == 0
-                    && CombatCloseoutScene.AICombatRules.EscapeCalls >= 2
+                    && CombatCloseoutScene.AICombatRules.EscapeCalls == 1
                     && Math.Abs(CombatCloseoutScene.AICombatRules.LastEscapeElapsed) < 1e-4f
                     && Math.Abs(runPend.St.EngageStartedAt - 22.4f) < 1e-4f
                     && !runPend.St.EngageClockPending && !runPend.St.NewFoeOneHitDown;
@@ -871,10 +874,10 @@ public static class CombatCloseoutTests
                 && !skill.Contains("RestNoHealthLeave") && !skill.Contains("CombatScriptFleeRestNow") && !skill.Contains("fleerest")
                 && flee.Contains("FleeCannotClock(pending, now);")
                 && many.Contains("if (_st.GuardOnly && GuardOnlyStep(")
-                && many.Contains("if (_st.GuardOnly) return EndGuardHelp(")
+                && many.Contains("return HandleGuardApproachFail(")
                 && many.Contains("EnsureEngageClock(now);")
                 && many.Contains("bool guardT = _st.GuardOnly && AIBrain.EntityKey(f.E) == _st.GuardTarget;")
-                && jump.Contains("if (_st.GuardOnly)") && jump.Contains("return EndGuardHelp(")
+                && jump.Contains("if (_st.GuardOnly)") && jump.Contains("return HandleGuardApproachFail(")
                 && shoot.Contains("if (_st.GuardOnly) return EndGuardHelp(")
                 && !many.Contains("RestNoHealthLeave") && !many.Contains("CombatScriptFleeRestNow"),
                 "CCO C2 wiring (Skill/Flee/Many/Jump/Shoot): GuardOnlyStep 5-priority exit, EndGuardHelp for jump/ranged no-progress, health-flee RecoveryWait on start, EnsureEngageClock after pending");
@@ -1606,9 +1609,9 @@ public static class CombatCloseoutTests
                 var senseBL = new CombatCloseoutScene.AICombatSense.Reads { Hp = 80 };
                 senseBL.Foes.Add(normalChaser); senseBL.Foes.Add(bossTarget);
                 skillBL.RunHandleFleeLimit(w, pl, senseBL, normalChaser, bossTarget, guardB, 30f, 30f);
-                bool bossAfter1 = runBL.St.FleeRetry && runBL.St.FleeRetries == 1 && runBL.St.Stance == "달아남 다시 시도" && CombatCloseoutScene.AIBrain.UpperReports.Count == 1;
+                bool bossAfter1 = runBL.St.FleeRetry && runBL.St.FleeRetries == 1 && runBL.St.Answers == 1 && runBL.St.Stance == "달아남 다시 시도" && CombatCloseoutScene.AIBrain.UpperReports.Count == 1;
                 skillBL.RunHandleFleeLimit(w, pl, senseBL, normalChaser, bossTarget, guardB, 30f, 65f);
-                bool bossLimitOk = bossAfter1 && runBL.St.FleeRetry && runBL.St.FleeRetries == 2 && skillBL.FightCalls == 2
+                bool bossLimitOk = bossAfter1 && runBL.St.FleeRetry && runBL.St.FleeRetries == 2 && runBL.St.Answers == 2 && skillBL.FightCalls == 2
                     && CombatCloseoutScene.AIBrain.UpperReports.Count == 1
                     && CombatCloseoutScene.AIBrain.UpperReports[0].text.Contains("보스 도주 경로 차단(대상 SlimeBoss")
                     && CombatCloseoutScene.AIBrain.UpperReports[0].text.Contains("회피·재시도 유지")
@@ -1708,7 +1711,7 @@ public static class CombatCloseoutTests
             int iFightClk = skill.IndexOf("EnsureEngageClock(now);", StringComparison.Ordinal);
             int iFightEsc = skill.IndexOf("var call = AICombatRules.Escape(server, player, target, sense, _st, now);", StringComparison.Ordinal);
             int iManyClk = many.IndexOf("EnsureEngageClock(now);", StringComparison.Ordinal);
-            int iManyEsc = many.IndexOf("var call = AICombatRules.Escape(server, player, target, sense, _st, now, others, AIBrain.CombatScriptSeen);", StringComparison.Ordinal);
+            int iManyEsc = many.IndexOf("var call = AICombatRules.Escape(server, player, target, sense, _st, now, others, AIBrain.CombatScriptSeen", StringComparison.Ordinal);
             Program.Check(iNoThreat > 0 && iManyShift > iNoThreat
                 && iFightClk > 0 && iFightEsc > iFightClk
                 && iManyClk > 0 && iManyEsc > iManyClk

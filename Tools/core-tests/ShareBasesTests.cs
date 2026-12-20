@@ -179,13 +179,14 @@ public static class ShareBasesTests
             && sh.Contains("foreach (var b in AIBase.WorldBases()) l.Add(new ShareBase(b.id, b.main, b.x, b.y));") && !sh.Contains("BaseFact") && !rules.Contains("SharedBase(IEnumerable")
             && sh.Contains("public static bool InSharedBase(int x, int y) => AIShareBases.InAny(SharedBases(), x, y);") && sh.Contains("public static List<ShareBase> Outposts()"),
             "BASES4. AIShare.SharedBase is the world's main base (AIBase.WorldBase, the core when not set); SharedBases the world's list; no member's BaseFact is read; InSharedBase is any base");
-        Program.Check(ps.Contains("if (AIPlanShare.T1(true, S.Plan.HasNext, AtMainBase(server, player), kind))") && ps.Contains("var put = AIPlanShare.Before(leavesHere, leavesMain, shortLeave);") && ps.Contains("var tidy = put.tidy ? AIShare.TidySteps(rest, \"T2\") : null;") && AIPlanShare.Before(true, false, false).tidy == false && AIPlanShare.Before(false, true, false).tidy
+        Program.Check(ps.Contains("if (AIPlanShare.T1(true, S.Plan.HasNext, AtMainBase(server, player), kind))")
+            && ps.Contains("if (!leavesHere && !leavesMain) return st;") && !ps.Contains("AIShare.TidySteps(")
             && ps.Contains("bool leavesMain = AIShare.InMainBase(me.x, me.z) && AIPlanShare.LeavesBase(st, mx, my, AIShareRules.TidyRadius);")
-            && tidy.Contains("var spot = DepositChestIn(w, p, id, m.X, m.Y, main, maxRank: 0, onRankSkipped: v => skippedByRank = v);") && tidy.Contains("var main = AIShareBases.Main(SharedBases());") && !ps.Contains("AtSharedBase("),
-            "BASES4. the tidy (T1 at the plan's end, T2 before leaving) only inside the main base, into the main base's chests — none at an outpost (the surplus is carried home)");
+            && tidy.Contains("AIShareBases.Main(SharedBases())") && !ps.Contains("AtSharedBase("),
+            "BASES4. either base can require a deposit. Only the main base triggers gear review, neither triggers a tidy");
         Program.Check(ps.Contains("bool atBase = AtAnyBase(server, player);") && ps.Contains("if (AIPlanRules.IsHostTrigger(S.PlanTrigger) || !AtAnyBase(server, player)) return;")
             && ps.Contains("try { return AtAnyBase(server, player) ? AIShare.DepositSteps(true, true)")
-            && deposit.Contains("if (!AIShareBases.DepositBase(SharedBases(), hasStation, stx, sty, m.X, m.Y, out var dbase)) return res;") && deposit.Contains("var spot = DepositChestIn(m.Server, m.Player, id, m.X, m.Y, dbase);")
+            && deposit.Contains("if (!AIShareBases.DepositBase(SharedBases(), hasStation, stx, sty, m.X, m.Y, out var dbase)) return res;") && deposit.Contains("var spot = DepositChestInInternal(m.Server, m.Player, id, m.X, m.Y, dbase, materialPlans: mp);")
             && sm.Contains("spot = AIShare.DepositChestForStation(w, p, Id(output), pos.x, pos.z, k.tile.x, k.tile.y);") && sm.Contains("AIShare.MarkStepOwed(so.owedItems, k?.key);"),
             "BASES4. the deposits: after a step into the chests of its station's base (the smelt split and the step's owed alike); at a plan's front / the idle work into the base I am in; none outside every base");
         Program.Check(pl.Contains("var nowOfKind = AIShare.StationsOfKind(kind).FindAll(b => AIShare.SameBase(b.X, b.Y, t.Center.x, t.Center.y));") && pl.Contains("AIShare.InSharedBase(t.Center.x, t.Center.y)")

@@ -10,10 +10,10 @@
   "fields": {
     "bridge": "files[].anchors: 되읽기 코드 조각. cells: 읽는 보고 칸 수. path: normal(기본 설정에서 돎) / fallback(검색어 생성 실패 때만) / off(기본 꺼진 길). absent: 이 판에 없음(why)",
     "csharp": "places: 그 행의 자리 수. absent: 이 판에 없음(why)",
-    "effects": "v2: 33행 65자리(row 1~33). file·anchors(또는 files): 상태를 쓰는 자리. call: 그것을 부르는 한 단계 위 자리(대개 AIReportGather.cs의 Gather 걸음). how: G(부작용 함수를 Gather가 그대로 부르고 값·글을 담음) / S(생산 함수를 가르고 Gather는 쓰기만) / P(첫 로드를 Gather가 먼저 부름) / gone(없앤 두 번째 부름). note: 설계와 다르게 글째 담은 까닭",
+    "effects": "v3: 33행 69자리(row 1~33). file·anchors(또는 files): 상태를 쓰는 자리. call: 그것을 부르는 한 단계 위 자리(대개 AIReportGather.cs의 Gather 걸음). how: G(부작용 함수를 Gather가 그대로 부르고 값·글을 담음) / S(생산 함수를 가르고 Gather는 쓰기만) / P(첫 로드를 Gather가 먼저 부름) / gone(없앤 두 번째 부름). note: 설계와 다르게 글째 담은 까닭",
     "gather_order": "AIReportGather.Run이 부작용을 내는 차례(at: Run 본문의 그 부름 글자). bunch: 원래 한 문장(AIPlanReport의 그 줄)에서 함께 나던 자리 — 겹 렌더 옛 사본은 그 문장 앞에 몰아 멈춘다 (:185은 셋: E19a Take·E33 CanFarm·E18a)"
   },
-  "counts_note": "v2(단계 1): effects 33행 65자리 = v1 26행 38자리 + 넓힌 16 + 새 7행 11(E27a~d·E28a·b·E29·E30·E31·E32·E33). 단계 1 설계 2-1·2-2 v3(단계 2 S2a): gather_order 끝에 읽기만 걸음 G2(GoalFactsGather), (d) C9·C18 absent. 단계 2 S2c: (c) R8·R9·R10 absent(곁 값 goal_facts).",
+  "counts_note": "가방 자율 정리에서 보관 예고 관련 4자리 퇴역, 남김 설정과 장비 질문의 기록 4자리 명시. v2(단계 1): effects 33행 65자리 = v1 26행 38자리 + 넓힌 16 + 새 7행 11(E27a~d·E28a·b·E29·E30·E31·E32·E33). 단계 1 설계 2-1·2-2 v3(단계 2 S2a): gather_order 끝에 읽기만 걸음 G2(GoalFactsGather), (d) C9·C18 absent. 단계 2 S2c: (c) R8·R9·R10 absent(곁 값 goal_facts).",
   "bridge": [
     {
       "id": "R1",
@@ -1529,9 +1529,7 @@
       "file": "Assets/AIPlayerSpike/Scripts/AIPlanner.BagTidy.cs",
       "anchors": [
         "string kind = led.TakeAsk(trigger,",
-        "led.Asked(reportId,",
-        "led.PutTold(reportId, psig, now);",
-        "led.KeptTold(reportId, ksig);"
+        "led.Asked(reportId, trigger);"
       ],
       "call": {
         "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
@@ -1539,7 +1537,7 @@
           "F.BagTidyDraft = AIPlanner.BagTidyGather(server, player, trigger, F.ReportId);"
         ]
       },
-      "what": "TakeAsk·Asked·PutTold·KeptTold"
+      "what": "장비 질문 계기 소비와 보고 번호 기록"
     },
     {
       "id": "E14b",
@@ -1562,7 +1560,9 @@
     {
       "id": "E14c",
       "row": 14,
-      "how": "G",
+      "how": "gone",
+      "absent": true,
+      "why": "보관 예정 품목 보고와 전송 표시 제거",
       "fn": "AIBagStash.PutTold",
       "file": "Assets/AIPlayerSpike/Scripts/Core/AIBagStash.cs",
       "anchors": [
@@ -1596,7 +1596,9 @@
     {
       "id": "E14e",
       "row": 14,
-      "how": "G",
+      "how": "gone",
+      "absent": true,
+      "why": "예상 보관 상자 조회를 없애 보고 시 상자 넘침 알림을 발생시키지 않음",
       "fn": "AIShare.DepositChestIn",
       "file": "Assets/AIPlayerSpike/Scripts/AIShare.StoreRoute.cs",
       "anchors": [
@@ -1609,6 +1611,77 @@
         ]
       },
       "what": "용도 상자 넘침 알림(AddEvent)"
+    },
+    {
+      "id": "E14f",
+      "row": 14,
+      "how": "G",
+      "fn": "AIBagStash.Carry",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIBagStash.cs",
+      "anchors": [
+        "public void Carry(string running, float now)",
+        "var e = _names[k]; e.Plan = \"\"; e.At = now;"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIPlanner.BagTidy.cs",
+        "anchors": [
+          "led.Carry(S.Plan.KeepsSource, now);"
+        ]
+      },
+      "what": "중단된 계획의 남김 설정을 보고 직전에 이월"
+    },
+    {
+      "id": "E14g",
+      "row": 14,
+      "how": "G",
+      "fn": "AIBagStash.KeptEmpty",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIBagStash.cs",
+      "anchors": [
+        "public void KeptEmpty()"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIPlanner.BagTidy.cs",
+        "anchors": [
+          "if (keptRows.Count == 0) led.KeptEmpty();"
+        ]
+      },
+      "what": "보유한 남김 품목이 없으면 이전 전송 표시 해제"
+    },
+    {
+      "id": "E14h",
+      "row": 14,
+      "how": "G",
+      "fn": "AIBagStash.KeptTold",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIBagStash.cs",
+      "anchors": [
+        "public void KeptTold(int report, string sig)"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIPlanner.BagTidy.cs",
+        "anchors": [
+          "led.KeptTold(reportId, ksig);"
+        ]
+      },
+      "what": "이번 보고에 담은 남김 설정과 보고 번호 기록"
+    },
+    {
+      "id": "E14i",
+      "row": 14,
+      "how": "G",
+      "fn": "AIUnusedAsked.Asked",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIUnusedAsk.cs",
+      "anchors": [
+        "public void Asked(int report, GearLines gl, float now)",
+        "Report = report; Shown.Clear();",
+        "Sig = gl.Sig; SigAt = now;"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIPlanner.Unused.cs",
+        "anchors": [
+          "asked.Asked(reportId, new GearLines { Asked = draft.Asked, Sig = draft.Sig }, now);"
+        ]
+      },
+      "what": "장비 질문 조각 번호와 서명을 이번 보고에 고정"
     },
     {
       "id": "E15",
@@ -1839,7 +1912,7 @@
       "call": {
         "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
         "anchors": [
-          "AIShare.TeamGather(F.ReportId, out F.TeamShown, out F.TeamNames, F.BaseFurnaces, reportNowMs, F.ReportShareEvals)"
+          "AIShare.TeamGather(F.ReportId, out F.TeamShown, out F.TeamNames, F.BaseFurnaces, reportNowMs, F.ReportShareEvals, coop)"
         ]
       },
       "what": "NoteShown(뒤 place 검사가 읽음)"
@@ -2182,16 +2255,18 @@
     {
       "id": "E28b",
       "row": 28,
-      "how": "G",
+      "how": "gone",
+      "absent": true,
+      "why": "보고에서 보관 상자를 고르지 않아 정리 예정 물품의 상자 용도표를 갱신하지 않음",
       "fn": "AIShare.RoledFacts",
       "file": "Assets/AIPlayerSpike/Scripts/AIShare.ChestSort.cs",
       "anchors": [
         "private static void SaveRoles()"
       ],
       "call": {
-        "file": "Assets/AIPlayerSpike/Scripts/AIShare.StoreRoute.cs",
+        "file": "Assets/AIPlayerSpike/Scripts/AIShare.BagTidy.cs",
         "anchors": [
-          "private static (List<SortChest> rows, ChestRoleTable roles, bool live) RoledFacts(World server, ShareBase b, bool fresh = false)"
+          "DepositChestInInternal(w, p, kv.Key, m.X, m.Y, main, materialPlans: materialPlans)"
         ]
       },
       "what": "상자 용도 표 맞춤·저장(E14 안)"
@@ -2199,7 +2274,9 @@
     {
       "id": "E29",
       "row": 29,
-      "how": "G",
+      "how": "gone",
+      "absent": true,
+      "why": "보고에서 예상 보관 상자로 가는 길을 조회하지 않음",
       "fn": "AIInventory.ErrandRoute",
       "file": "Assets/AIPlayerSpike/Scripts/AIInventory.cs",
       "anchors": [
@@ -2256,7 +2333,7 @@
       "fn": "AIBasePlan.WallBoundary",
       "file": "Assets/AIPlayerSpike/Scripts/AIObjects.cs",
       "anchors": [
-        "_frame[player] = (frame, meTile, res, note);"
+        "_frame[player] = (frame, meTile, me.xz, walkSet, note);"
       ],
       "call": {
         "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
@@ -2418,7 +2495,7 @@
     },
     {
       "id": "E21",
-      "at": "AIShare.TeamGather(F.ReportId, out F.TeamShown, out F.TeamNames, F.BaseFurnaces, reportNowMs, F.ReportShareEvals);"
+      "at": "AIShare.TeamGather(F.ReportId, out F.TeamShown, out F.TeamNames, F.BaseFurnaces, reportNowMs, F.ReportShareEvals, coop);"
     },
     {
       "id": "G3a",

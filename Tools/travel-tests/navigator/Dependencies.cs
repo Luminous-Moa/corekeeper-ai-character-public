@@ -7,21 +7,139 @@ namespace Unity.Physics
 {
     public struct PhysicsCollider { public bool IsValid; public Blob Value; }
     public struct Blob { public Collider Value; }
-    public struct Collider { public Filter GetCollisionFilter() => default; }
+    public struct Collider
+    {
+        public Filter GetCollisionFilter() => default;
+        public CollisionResponsePolicy GetCollisionResponse(ColliderKey key) => CollisionResponsePolicy.Collide;
+    }
     public struct Filter { public uint BelongsTo; }
+    public struct ColliderKey { }
+    public enum CollisionResponsePolicy { Collide, CollideRaiseCollisionEvents, RaiseTriggerEvents, None }
+    public enum QueryInteraction { Default, IgnoreTriggers }
+    public struct CollisionFilter { public uint BelongsTo, CollidesWith; public int GroupIndex; }
+    public struct ColliderCastHit { public Entity Entity; public ColliderKey ColliderKey; public float Fraction; public float3 SurfaceNormal; public float3 Position; }
+    public struct CollisionWorld
+    {
+        public bool SphereCastAll(float3 start, float radius, float3 dir, float maxDist, ref Unity.Collections.NativeList<ColliderCastHit> hits, CollisionFilter filter, QueryInteraction interaction = QueryInteraction.Default) => false;
+    }
+    public struct PhysicsWorldSingleton { public CollisionWorld CollisionWorld; }
 }
 public struct PathFindCD { public Entity startEntity, targetEntity; public uint belongsToLayer; public int2 targetPosition, searchRadius, lastCalculatedPosition; public bool blockedByCreatures, isFlying; public float pathValidTime, timer; }
 public struct PathFindBfsCD { }
 public struct PathFindNodeBuffer { public const int MAXIMUM_NODE_COUNT = 5; public int2 position; }
 
+public static class AIBed
+{
+    public static Func<World, Entity, float3, int2?> FindStepOffTile;
+}
+
+public struct DoorFact
+{
+    public Entity Entity;
+    public ObjectID Id;
+    public int2 Tile;
+    public int Variation;
+    public DoorKind Kind;
+    public bool IsOpen;
+    public bool IsPowered;
+    public bool IsActivating;
+    public bool IsIndestructible;
+    public bool HasAutoTrigger;
+    public bool CircuitInspected;
+    public int2 TriggerTile;
+    public float TriggerRadius;
+    public string CircuitNote;
+}
+
 public static class AIDoorFacts
 {
+    private static readonly Dictionary<int, int2> _doorTilesByEntity = new Dictionary<int, int2>();
+
+    private static Entity EntityFor(int2 tile)
+    {
+        int id = unchecked(tile.x * 73856093 ^ tile.y * 19349663) & 0x7fffffff;
+        if (id == 0) id = 1;
+        _doorTilesByEntity[id] = tile;
+        return new Entity { Index = id, Version = 1 };
+    }
+
+    public static bool IsDoorLike(EntityManager em, Entity e)
+        => e.Index != 0 && _doorTilesByEntity.TryGetValue(e.Index, out var t) && AIEdge.Doors.ContainsKey(t);
+
+    public static bool IsDoorOpen(EntityManager em, Entity e)
+        => e.Index != 0 && _doorTilesByEntity.TryGetValue(e.Index, out var t) && AIEdge.Doors.TryGetValue(t, out var d)
+           && AIDoorPass.IsOpen(d.kind, d.variation, AIDoorPass.IsOpen(d.variation));
+
+    public static bool IsDoorOpen(EntityManager em, Entity e, ObjectDataCD od) => IsDoorOpen(em, e);
+
+    public static bool IsPassableDoor(in DoorFact d)
+    {
+        if (d.IsOpen) return true;
+        if (d.Kind == DoorKind.Manual) return true;
+        if (d.Kind == DoorKind.Auto && (d.IsActivating || d.IsPowered || d.HasAutoTrigger)) return true;
+        return false;
+    }
+
+    public static void ApplyAutoState(DoorPassState st, in DoorFact df)
+    {
+        if (st == null) return;
+        st.AutoPowered = df.IsPowered;
+        st.AutoActivating = df.IsActivating;
+        if (df.CircuitInspected || df.HasAutoTrigger)
+        {
+            st.HasAutoTrigger = df.HasAutoTrigger;
+            st.TriggerX = df.TriggerTile.x;
+            st.TriggerY = df.TriggerTile.y;
+            st.TriggerRadius = df.TriggerRadius;
+        }
+    }
+
+    public static DoorFact ReadFact(EntityManager em, Entity e, int2 tile, ObjectDataCD od)
+    {
+        var kind = AIEdge.Doors.TryGetValue(tile, out var d) ? d.kind : DoorKind.Manual;
+        bool open = AIDoorPass.IsOpen(kind, od.variation, AIDoorPass.IsOpen(od.variation));
+        return new DoorFact
+        {
+            Entity = e.Index != 0 ? e : EntityFor(tile),
+            Id = od.objectID,
+            Tile = tile,
+            Variation = od.variation,
+            Kind = kind,
+            IsOpen = open,
+            CircuitNote = "",
+        };
+    }
+
+    public static void InspectCircuit(World server, ref DoorFact fact, int2? reachFrom = null)
+    {
+        fact.CircuitInspected = true;
+    }
+
+    public static DoorFact? FirstAt(World server, int2 tile) => FirstAt(server, tile, false, null);
+
+    public static DoorFact? FirstAt(World server, int2 tile, bool withCircuit, int2? reachFrom = null)
+    {
+        if (!AIEdge.Doors.TryGetValue(tile, out var d)) return null;
+        var fact = ReadFact(server.EntityManager, EntityFor(tile), tile, new ObjectDataCD { objectID = d.id, variation = d.variation });
+        if (withCircuit) InspectCircuit(server, ref fact, reachFrom);
+        return fact;
+    }
+
     public static Dictionary<int2, (Entity e, ObjectID id, int variation)> InWindowLastByTile(World server, int2 center, int radius)
     {
         var r = new Dictionary<int2, (Entity, ObjectID, int)>();
         foreach (var kv in AIEdge.Doors)
             if (Math.Abs(kv.Key.x - center.x) <= radius && Math.Abs(kv.Key.y - center.y) <= radius)
-                r[kv.Key] = (default, kv.Value.id, kv.Value.variation);
+                r[kv.Key] = (EntityFor(kv.Key), kv.Value.id, kv.Value.variation);
+        return r;
+    }
+
+    public static Dictionary<int2, DoorFact> InWindowFactsLastByTile(World server, int2 center, int radius)
+    {
+        var r = new Dictionary<int2, DoorFact>();
+        foreach (var kv in AIEdge.Doors)
+            if (Math.Abs(kv.Key.x - center.x) <= radius && Math.Abs(kv.Key.y - center.y) <= radius)
+                r[kv.Key] = ReadFact(server.EntityManager, EntityFor(kv.Key), kv.Key, new ObjectDataCD { objectID = kv.Value.id, variation = kv.Value.variation });
         return r;
     }
 }
@@ -81,7 +199,10 @@ public static class AIEdge
 
 public static class AIBaseGuard
 {
-    public static (int x, int y) PlanFrom(float x, float y, Func<(int x, int y), bool> terrain, Func<(int x, int y), bool> allowed, (int x, int y) target)
+    public static (int x, int y) StandTile(float px, float py, Func<(int x, int y), bool> canStand)
+        => ((int)Math.Round(px), (int)Math.Round(py));
+
+    public static (int x, int y) PlanFrom(float x, float y, Func<(int x, int y), bool> terrain, Func<(int x, int y), bool> allowed, (int x, int y)? target = null, Func<(int x, int y), (int x, int y), bool> edgeAllowed = null)
         => ((int)Math.Round(x), (int)Math.Round(y));
 }
 

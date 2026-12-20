@@ -40,6 +40,9 @@ export async function drive() {
     for (const blocks of [false, true]) {
       const root = liveWorld(path.join(T, blocks ? 'all' : 'none'), game);
       const seen = [];
+      // Each decision is new, even when two triggers reuse the same live fixture.
+      let reportId = 12;
+      const goalRev = 22;
       const side = blocks ? {
         front: { on: () => true, newOn: () => false, run: async ({ report }) => ({ block: `memory front block (${report.wake?.trigger})`, log: {} }), skip: () => {} },
         lastJoin: { on: () => true, maxGapHours: () => 6 },
@@ -47,7 +50,7 @@ export async function drive() {
         lasting: { usable: () => true, read: ({ member }) => ({ block: `lasting block of ${member}`, skipWords: null, log: { shown: true } }), take: () => null, shown: () => {}, apply: () => ({}) },
       } : {};
       const plan = createPlan({ MEMBERS: { claude: { cli: 'claude', name: 'Claude' } }, cfg: { prefetchTtlMin: 30, aiPlayers: root, memoryIndex: true, recall: true, recallBudget: {} },
-        call: async (m, brief, turn) => { seen.push({ brief, turn }); return { ok: true, text: JSON.stringify({ decision: 'set', for: {}, goal: { do: 'craft', item: 'CopperMiningPick', count: 1 }, ...(blocks ? { prefetch: [{ q: 'CopperOre' }] } : {}) }), ms: 5, detail: '', usage: { input: 1, output: 1 } }; },
+        call: async (m, brief, turn) => { seen.push({ brief, turn }); return { ok: true, text: JSON.stringify({ decision: 'set', for: { report: reportId, goal_rev: goalRev }, goal: { do: 'craft', item: 'CopperMiningPick', count: 1 }, ...(blocks ? { prefetch: [{ q: 'CopperOre' }] } : {}) }), ms: 5, detail: '', usage: { input: 1, output: 1 } }; },
         game, briefFor: () => briefRaw.split('{{name}}').join('Claude'), busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: () => {}, recallLog: () => {},
         lat: { claude: [] }, p90Sec: () => 10, DEADLINE_SEC: 1e9, selector: createSelector({ game, briefRaw, cfg: {}, logsDir: null }), memTime: true, ...side });
       for (const [label, rid, trigger] of SCENES) {
@@ -57,12 +60,13 @@ export async function drive() {
         await plan(makePlanBody({
           member: 'claude',
           world: W,
-          report_id: +rid.slice(1),
-          goal_rev: 22,
+          report_id: reportId,
+          goal_rev: goalRev,
           report: rep,
           sides: makeSideBundle(rep, {}, { include: ['goal_facts', 'events_facts', 'vitals_facts', 'world_facts'] }),
         }), NOW * 1000);
         out.push({ label, blocks, brief: seen[n]?.brief, turn: seen[n]?.turn });
+        reportId++;
       }
     }
   } finally { fs.rmSync(T, { recursive: true, force: true }); }

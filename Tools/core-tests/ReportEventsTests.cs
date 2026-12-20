@@ -1471,8 +1471,8 @@ public static class ReportEventsTests
         var noRoomSnap = StoreNoRoomSnap.From(noRoomExp, _ => ChestGroup.Mineral, true, new ChestTableAge(true, 50_000, 230_000));
         Check(Render(EventRecord.StorageTidyMoved("Wood", 20, ChestRoleFact.Group(ChestGroup.Block), "1,2")) == "tidy: Wood 20 → [블록] 1,2"
               && Render(EventRecord.StorageTidyMoved("Wood", 20, ChestRoleFact.None, "chest:raw")) == "tidy: Wood 20 → chest:raw"
-              && Render(EventRecord.StorageTidyFailed("Wood", TidyFailKind.SkillFailed, "가득")) == "tidy: Wood 넣기 못 함 — 가득(이번 대기에서는 다시 넣지 않음)"
-              && Render(EventRecord.StorageTidyFailed("Wood", TidyFailKind.NoChestRoute)) == "tidy: Wood 넣기 못 함 — 넣을 상자 줄을 만들지 못함(길·자리)(이번 대기에서는 다시 넣지 않음)"
+              && Render(EventRecord.StorageTidyFailed("Wood", TidyFailKind.SkillFailed, "가득")) == "tidy: Wood 넣기 못 함 — 가득"
+              && Render(EventRecord.StorageTidyFailed("Wood", TidyFailKind.NoChestRoute)) == "tidy: Wood 넣기 못 함 — 넣을 상자 줄을 만들지 못함(길·자리)"
               && Render(EventRecord.StorageTidySpecialMissing("CaveGuardianKey")) == "tidy: 상자에 넣었던 CaveGuardianKey이(가) 본 기지 상자에서 안 보임 — 넣은 귀한 물건 목록에서 뺌"
               && Render(EventRecord.StorageStashPlanKept("Furnace", 1)) == "stash: Furnace 1 남김 — 남은 단계가 씀"
               && Render(EventRecord.StorageDeferLetGo("Wood")) == "넣을 용도 상자에 자리가 없거나 길이 없어 Wood을 그냥 들고 있음"
@@ -1854,7 +1854,7 @@ public static class ReportEventsTests
         // the producers hand the values over
         string dep = Src("AIShare.Deposits.cs"), tid = Src("AIShare.Tidy.cs"), bt = Src("AIShare.BagTidy.cs"), un = Src("AIShare.Unused.cs"), sr = Src("AIShare.StoreRoute.cs"), os = Src("AIShare.OwedStore.cs"), pb = Src("AIPlanner.BagTidy.cs");
         Check(dep.Contains("AIShareBases.WordOf(SharedBases(), dbase)") && tid.Contains("AIShareBases.WordOf(SharedBases(), main)")
-              && bt.Contains("EventRecord.StorageTidyMoved(item, n, RoleFactAt(where), Tile(where))") && un.Contains("EventRecord.StorageUnusedChestAssigned(c.X, c.Y, t.RoleOf(c.Key))")
+              && bt.Contains("EventRecord.StorageTidySpecialMissing(g)") && un.Contains("EventRecord.StorageUnusedChestAssigned(c.X, c.Y, t.RoleOf(c.Key))")
               && sr.Contains("var role = row == null ? ChestRoleFact.None : roles.RoleOf(row.Key);") && sr.Contains("EventRecord.StorageDepositOverflow(g, name, pick.X, pick.Y, role)")
               && sr.Contains("internal static ChestTableAge StoreTableAge(") && os.Contains("static OwedTriedChests TriedBaseChests(") && os.Contains("StoreFullChests.Of(r)")
               && pb.Contains("var refused = new List<StashRefusal>();") && !pb.Contains("개 넘음") && !Src("Core/AIUnusedAsk.cs").Contains("r.Refused.Add((")
@@ -1870,7 +1870,7 @@ public static class ReportEventsTests
         // P-121: PlanStep.CopyOf copies every field (a field added to PlanStep and not to CopyOf fails here), the arrays and Of deep
         var src = new PlanStep("maintain", "CopperMiningPick", 3, "station:Anvil@1,0", keep: 2, slot: 4, mode: "repair", second: "Wood", maxCount: 9, maxOrder: 5)
         {
-            Slots = new[] { 3, 1 }, All = true, SlotsInvalid = true, AllInvalid = true, AllGiven = true, CountGiven = true, CountIs = "more", OtherField = true,
+            Slots = new[] { 3, 1 }, All = true, From = "unused", SlotsInvalid = true, AllInvalid = true, AllGiven = true, CountGiven = true, FromInvalid = true, CountIs = "more", OtherField = true,
             MaxSeconds = 40, By = "craft-K3", FromAbove = true, ChestSkip = ChestSkipNote.Silent, StoreRoute = true, WhereByCode = true, Covered = 2,
             Of = new PlanStep("take", "CopperBar", 6, "base:main") { Covered = 1 },
         };

@@ -155,7 +155,7 @@ public static class Stage9aC4Tests
             },
         };
         string cook = AIReportWorld.CookField(w, Esc);
-        const string expectedCook = "\"cook\":{\"pots\":\"(1,2) 화면 밖, 45초 전에 봄: CookingPot (1,2) 3.0칸: 입력 [빈 칸, 빈 칸], 출력 CookedSoup 1; (3,-4) 화면 밖, 5분 전에 봄: 상태 모름 — Grok가 요리 중; (5,6) 화면 밖, 2시간 전에 봄: CookingPot (5,6) 12.5칸: 입력 [HeartBerry 1, Mushroom 1], 출력 빈 칸, 요리 중(이번 접시 7초 남음); (7,8) 화면 밖, -15초 전에 봄: CookingPot (7,8) 1.0칸: 입력 [빈 칸, 빈 칸], 출력 빈 칸\",\"ingredients\":\"없음\",\"best\":\"없음\"}";
+        const string expectedCook = "\"cook\":{\"pots\":\"(1,2) 화면 밖, 45초 전에 봄: CookingPot (1,2) 3.0칸: 입력 [빈 칸, 빈 칸], 출력 CookedSoup 1; (3,-4) 화면 밖, 5분 전에 봄: 상태 모름 — Grok가 요리 중; (5,6) 화면 밖, 2시간 전에 봄: CookingPot (5,6) 12.5칸: 입력 [HeartBerry 1, Mushroom 1], 출력 빈 칸, 요리 중(이번 접시 7초 남음); (7,8) 화면 밖, -15초 전에 봄: CookingPot (7,8) 1.0칸: 입력 [빈 칸, 빈 칸], 출력 빈 칸\",\"ingredients\":\"없음\"}";
         Program.Check(cook == expectedCook, $"C4-8 CookField renders SeenUnix past/future seconds byte-identically: {cook}");
     }
 
@@ -204,24 +204,14 @@ public static class Stage9aC4Tests
 
     static void SmallValueDtos()
     {
-        // 1. BagTidyDraft.{BagRows, SoonRows}
-        Program.Check(typeof(BagTidyDraft).GetField("BagLine") == null && typeof(BagTidyDraft).GetField("SoonLine") == null,
-            "C4-12 BagTidyDraft removes BagLine/SoonLine string fields");
-        var srcBag = new List<AIBagTidy.Row> { new AIBagTidy.Row { Item = "Mushroom", N = 4, To = "[음식] -2,1", Word = "음식" } };
-        var srcSoon = new List<AIBagTidy.Row> { new AIBagTidy.Row { Item = "Torch", N = 5, To = "[설치물] -1,2", Word = "횃불" } };
-        var draft = new BagTidyDraft
-        {
-            HasTidyAsk = true,
-            ShowBag = true,
-            BagRows = BagTidyDraft.CopyRows(srcBag),
-            ShowSoon = true,
-            SoonRows = BagTidyDraft.CopyRows(srcSoon),
-        };
-        srcBag[0].N = 999; srcBag.Clear();
-        srcSoon[0].Item = "Mutated"; srcSoon.Clear();
+        Program.Check(typeof(BagTidyDraft).GetField("BagRows") == null && typeof(BagTidyDraft).GetField("SoonRows") == null
+            && typeof(BagTidyDraft).GetField("PutRows") == null, "C4-12 no storage preview in BagTidyDraft");
+        var rows = new List<AIBagTidy.KeptRow> { new AIBagTidy.KeptRow { Item = "Mushroom", Keep = 4, LeftMinutes = 10 } };
+        var draft = new BagTidyDraft { KeptRows = BagTidyDraft.CopyKept(rows) };
+        rows[0].Keep = 999; rows.Clear();
         string tidyJson = AIReportGear.BagTidyJson(draft, null, Esc);
-        const string expectedTidy = "\"tidy_ask\":{\"bag\":\"Mushroom 4→[음식] -2,1 (음식)\",\"soon\":\"Torch 5→[설치물] -1,2 (횃불)\"},";
-        Program.Check(tidyJson == expectedTidy, $"C4-13 BagTidyDraft deep-copies structured rows and renders exact tidy_ask JSON: {tidyJson}");
+        Program.Check(tidyJson == "\"stash_kept\":\"Mushroom 4개 남김(10분)\",",
+            $"C4-13 BagTidyDraft snapshots kept settings: {tidyJson}");
 
         // 2. GoalFacts.PlanShort (PlanShortFacts)
         var pw = new PlanWorld

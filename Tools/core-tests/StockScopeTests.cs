@@ -474,9 +474,9 @@ namespace SnapReportSceneNS
         var coreRoot = RoslynRules.Parse("Core/AICraftScript.cs");
         var csRoot = RoslynRules.Parse("AIBrain.CraftScript.cs");
         var f = new CraftFacts { Step = GoalKind.Take, Now = 0f, StepKey = "t", Hp = 100, MaxHp = 100, Hunger = 80, TakeMoved = 2, TakeCount = 8,
-            ChestNote = AIStockWords.TakeBlockNote(AIStockScope.TakeLabel("base:main"), 7, "CopperBar", false, true, new[] { Chest(31, 16, "base", true, ("CopperBar", 5)) }, null, null) };
+            ChestFailure = new ChestBlock(StepWhy.ChestNoWay, "꺼낼 상자(where base:main) — (31,16)에 CopperBar 5, 가는 길 없음", true) };
         var p = new CraftScriptState(1).Decide(new List<CraftRow>(), f, CraftScriptParams.Default);
-        Program.Check(p.Blocked && p.BlockedWhy == "꺼낼 상자 없음 — 이번 단계에 2/8개는 꺼내 가방에 있음, 나머지 6개: 꺼낼 상자(where base:main) 7개에 CopperBar 없음(다른 기지에서 찾지 않음); 그 범위의 가는 길 없는 상자 (31,16)에 CopperBar 5",
+        Program.Check(p.Blocked && p.BlockedWhy == "이번 단계에 2/8개는 꺼내 가방에 있음, 나머지 6개: 꺼낼 상자(where base:main) — (31,16)에 CopperBar 5, 가는 길 없음",
             "STK-open a take with no chest errand row ends blocked at once with the scope's facts (the S2 words): " + p.BlockedWhy);
         Program.Check(!RoslynRules.HasIdentifier(coreRoot, "OpenChest") && !RoslynRules.HasStringLiteral(coreRoot, "C6-상자열어보기")
                       && !RoslynRules.HasIdentifier(csRoot, "_csOpen") && !RoslynRules.HasMemberAccess(csRoot, "CraftRole.OpenChest")
@@ -487,15 +487,20 @@ namespace SnapReportSceneNS
                       && brief.Contains("지목 chest:x,y는 실시간/기지 표 확정 부족 외엔 가서 확인, 다른 상자·제련 대체 안 함")
                       && brief.Contains("chest:x,y take로 열면 확인"),
             "STK-open brief.md's take line: direct-named take does not replace with other chests/smelt, unseen chest opened via named take");
-        var unseen = new List<StockChest> { Chest(-32, -1, "", false) };
-        string withUnseen = AIStockWords.TakeBlockNote(AIStockScope.KnowLabel, 9, "Wood", true, false, null, new List<string> { "상자 (2,3)에 Wood 4 있으나 다른 멤버의 몫이라 꺼낼 몫 없음" }, unseen);
-        Program.Check(withUnseen == "아는 상자 합(남의 몫 포함) 9개에 꺼낼 수 있는 Wood 없음; 상자 (2,3)에 Wood 4 있으나 다른 멤버의 몫이라 꺼낼 몫 없음; 안을 모르는 상자 1개((-32,-1))"
-                      && !Regex.IsMatch(p.BlockedWhy + withUnseen + CraftScriptState.TakeNoChestWhy(0, 3, ""), "[0-9]+(초|분|시간) 전"),
-            "STK-time the take block words carry no relative time; a chest that holds it and gives none says why; an unseen chest is said by place: " + withUnseen);
-        // Take failure block execution is covered by TakeScene (TK1-1~5, A1 ①); verify C3 call-site wiring to TakeIn & AIChestWay.Check.
+        var blocked = new ChestBlocks();
+        blocked.Note(2, 3, "Wood", 4, 0, 0, true, new ChestBlock(StepWhy.ShareShort, "내 몫 없음"));
+        blocked.Note(-32, -1, "Wood", -1, -1, 0, false, ChestBlock.Unknown("내용 미확인"));
+        var withUnseen = blocked.Summary(false, AIStockScope.KnowLabel, 1000);
+        Program.Check(withUnseen.Kind == StepWhy.ShareShort && withUnseen.Words.Contains("(2,3) Wood 4개")
+                      && withUnseen.Words.Contains("내 몫 0개") && withUnseen.Words.Contains("(-32,-1)") && withUnseen.Words.Contains("미확인")
+                      && !Regex.IsMatch(p.BlockedWhy + withUnseen.Words, "[0-9]+(초|분|시간) 전"),
+            "STK-time a live share cut and an unseen chest retain their own evidence: " + withUnseen.Words);
         var pickMethod = RoslynRules.FindMethod(csRoot, "CraftScriptPick", "AIBrain");
-        Program.Check(RoslynRules.HasCall(pickMethod, "AIChestStock.TakeIn") && RoslynRules.HasCall(pickMethod, "AIChestWay.Check"),
-            "STK-open CraftScriptPick wires TakeIn and AIChestWay.Check (Take failure block covered by TakeScene TK1)");
+        var summary = RoslynRules.FindMethod(csRoot, "CandidateChestBlock", "AIBrain");
+        Program.Check(RoslynRules.HasCall(pickMethod, "CandidateChestBlock") && RoslynRules.HasCall(summary, "blocks.Summary")
+                      && !RoslynRules.HasCall(pickMethod, "AIChestStock.TakeIn") && !RoslynRules.HasCall(pickMethod, "AIChestWay.Check")
+                      && !RoslynRules.HasCall(summary, "AIInventory.ErrandRoute"),
+            "STK-open CraftScriptPick consumes the candidates' stock and route failures without probing again");
     }
 
     // STK-body (S9): the bridge's body carries stock beside report (never in it); the bridge reads the chests from it and no longer reads
@@ -1061,8 +1066,18 @@ namespace ChestWaySceneNS
             w.StationShare[""station:Furnace@0,0|CopperBar""] = 1;
             var fill = AIPlanMaterials.Fill(new[] { new PlanStep(""give"", ""CopperBar"", 1, ""host"") }, w);
             check(fill.Inserted && !fill.After.Short && fill.Inserts[0].steps.Count == 1 && fill.Inserts[0].steps[0].Do == ""smelt""
+                && Order == """" && Writes(0, 0) && AIPlayerSpikeMod.Errors == 0,
+                ""Fill skips ChestRoute checks when station stock already reduces need to zero"");
+            owner.Dispose();
+
+            owner = new AITunnel.MaterialPlans();
+            AIChestStock.TestVisibleTiles.Add(new int2(80, 1));
+            w = WorldFor(owner, a, outside, b);
+            AIChestStock.TestVisibleTiles.Clear();
+            var fillAll = AIPlanMaterials.Fill(new[] { new PlanStep(""give"", ""Wood"", 6, ""host"") }, w);
+            check(fillAll.Inserted && !fillAll.After.Short
                 && Order == ""60,80,70"" && Owners(owner, null, owner) && Writes(3, 0) && AIPlayerSpikeMod.Errors == 0,
-                ""Fill still checks every active key once in order after station stock reduces need to zero"");
+                ""Fill checks every active candidate chest holding the needed item in order with shared MaterialPlans"");
             owner.Dispose();
 
             owner = new AITunnel.MaterialPlans();

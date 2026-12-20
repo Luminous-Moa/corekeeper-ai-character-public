@@ -244,6 +244,8 @@ public sealed partial class CombatScriptSkill
         id = ObjectID.None; variation = 0; slot = -1; foods = "";
         int max = 0, hp = sense.Hp;
         try { if (em.HasComponent<HealthCD>(player)) { var h = em.GetComponentData<HealthCD>(player); max = AIExperience.MaxHp(em, player, h); hp = h.health; } } catch { }
+        if (sense != null && (sense.HurtNow || (sense.LastHurtAt >= 0f && now - sense.LastHurtAt <= 0.5f)))
+            AICombatSense.RefreshBurnNow(server, player, sense);
         f.Missing = Math.Max(0, max - hp);
         var list = AICombatArms.Foods(server, player, max, AICombatArms.HealEffectiveness(server, player));
         f.HasFood = list.Count > 0;
@@ -251,6 +253,7 @@ public sealed partial class CombatScriptSkill
         foreach (var x in list) { parts.Add(x.Id + ":" + x.Heal); if (f.SmallestHeal == 0 || x.Heal < f.SmallestHeal) f.SmallestHeal = x.Heal; }
         foods = string.Join(",", parts);
         int dotNow = sense != null ? Math.Max(0, sense.DotNow) : 0;
+        f.DotNow = dotNow;
         int k = AICombatDecide.PickFoodOrPotion(list, hp, max, f.Missing, P, out f.PotionWhy, () => AICombatArms.HealBuffLeft(server, player, new CombatFood { HealsOverTime = true }, now), oneHit, dotNow);
         if (k >= 0)
         {

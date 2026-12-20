@@ -79,6 +79,15 @@ for (const q of [goal, host, follow, { q: 'about', target: goal.key }, { q: 'fol
   assert.doesNotMatch(query(base, { ...q, wantTiles: true }), /x=14|구역별로 farm|where1:/);
 }
 assert.doesNotMatch(runLine(base, base.store.run(run)), /수확|목표 기준/);
+for (const [cls, text] of Object.entries({
+  bag_no_room: '가방·파우치 공간 부족', share_short: '내 몫 부족',
+  chest_no_way: '상자에 가는 길 막힘', chest_unknown: '상자 조작 원인 미확인',
+})) {
+  for (const db of [false, true]) {
+    const ctx = context(rows({ key: 'take:Wood', item: 'Wood', cls, acts: [] }), db);
+    assert.ok(runLine(ctx, ctx.store.run(run)).includes(text), cls);
+  }
+}
 assert.doesNotMatch(query(base, { ...follow, rel: 'goal_start' }, true), /수확 목표|x=14/);
 assert.doesNotMatch(query(base, { ...goal, before: 5 }, true), /목표 기준|x=14/);
 assert.doesNotMatch(runQueries(base, [goal], { maxQ: 0, wantTiles: true }).text, /목표 기준|x=14/);
@@ -159,6 +168,25 @@ for (const key of ['smelt:CopperBar', 'give:CopperBar', 'take:CopperBar', 'drop:
   const d = { key, item: 'CopperBar', start: -1, moved: 10, took: 3, acts: undefined };
   assert.doesNotMatch(renderBoth(rows(d), follow), /옮긴 수|꺼낸 수/);
   assert.match(renderBoth(rows({ ...d, start: 0 }), follow), key.startsWith('smelt:') ? /꺼낸 수 3/ : /옮긴 수 10/);
+}
+{
+  const cause = '내려놓기 관측 · 요청 3개, 인벤토리 감소 확인 3개, 바닥 생성 관측 3개, Friend 습득 요청 관측 3개';
+  const d = { key: 'drop:Wood', item: 'Wood', count: 3, start: 5, moved: 3, outcome: 'completed', cls: '', acts: undefined, cause };
+  const text = renderBoth(rows(d), follow);
+  assert.ok(text.includes(cause) && text.includes('옮긴 수 3') && !text.includes('수령 확인'));
+  assert.ok(runLine(base, d).includes(cause));
+  assert.ok(!runLine(base, { ...d, key: 'give:Wood' }).includes(cause));
+  assert.ok(!runLine(base, { ...d, cause: '' }).includes(' · 내려놓기'));
+  assert.ok(!runLine(base, { ...d, outcome: 'cancelled', by: 'host', cause: '/ai stop' }).includes('/ai stop'));
+  assert.ok(runLine(base, { ...d, cause: 'custom drop observation' }).includes(' · custom drop observation'));
+  const unknown = '내려놓기 관측 · 요청 3개, 인벤토리 감소 확인 0개 (6초 내 감소 미확인, 재전송 없음), 바닥 귀속 미확인 3개';
+  assert.ok(renderBoth(rows({ ...d, cause: unknown, outcome: 'unknown', moved: 0 }), follow).includes(unknown));
+  const partial = '내려놓기 관측 · 요청 5개, 인벤토리 감소 확인 2개, 바닥 생성 관측 2개, Friend 습득 요청 관측 2개 · 가방에 그 물품이 없음';
+  const blocked = renderBoth(rows({ ...d, cause: partial, outcome: 'blocked', cls: 'no_item', count: 5, moved: 2 }), follow);
+  assert.ok(blocked.includes('옮긴 수 2') && blocked.includes(partial));
+  const zeroBlocked = renderBoth(rows({ ...d, cause: '실행기 막힘: 가방에 그 물품이 없음', outcome: 'blocked', cls: 'no_item', count: 5, moved: 0 }), follow);
+  assert.ok(zeroBlocked.includes('막힘(가방에 없음)') && !zeroBlocked.includes('실행기 막힘') && !zeroBlocked.includes('가방에 그 물품이 없음'));
+  assert.ok(!runLine(base, { ...d, cause: '실행기 막힘: 가방에 그 물품이 없음', outcome: 'blocked', cls: 'no_item', count: 5, moved: -1 }).includes('실행기 막힘'));
 }
 const mixed = [{ ...harvest, ok: 2, fail: 2, tiles: H.slice(0, 2) },
   { ...harvest, act: 'farm.plant', item: 'HeartBerrySeed', ok: 10, tiles: H.slice(0, 10) },

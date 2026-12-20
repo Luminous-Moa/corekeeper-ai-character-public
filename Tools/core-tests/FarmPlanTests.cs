@@ -9,7 +9,7 @@ using System.Linq;
 
 public static class FarmPlanTests
 {
-    public static void Run() { Rules(); RootSpreads(); Text(); ToolCases(); G6Wall6(); ToolCheck(); Grounds(); Fit(); FitLines(); ApplyFit(); Triggers(); FirstField(); FirstFieldWait(); FarmDone(); CutWhy(); NotKnown(); FailRest(); RiseOnly(); LazySeen(); F6Rest(); StaleLast(); HostRefused(); UnfitFact(); MemberAsk(); MemberAskSame(); MemberAskWiring(); StuckNoRoom(); LiveFixWiring(); EmptyWordsRange(); EndsSeen(); LetGo(); }
+    public static void Run() { Rules(); RootSpreads(); RootSpreadFlow(); Text(); ToolCases(); G6Wall6(); ToolCheck(); Grounds(); Fit(); FitLines(); ApplyFit(); Triggers(); FirstField(); FirstFieldWait(); FarmDone(); CutWhy(); NotKnown(); FailRest(); RiseOnly(); LazySeen(); F6Rest(); StaleLast(); HostRefused(); UnfitFact(); MemberAsk(); MemberAskSame(); MemberAskWiring(); StuckNoRoom(); LiveFixWiring(); EmptyWordsRange(); EndsSeen(); LetGo(); }
 
     // 밭 공용 T11: the fact of seeds that fit no plan tile also when the plan is all tilled and planted (Left 0) and the member's seeds
     // are past it — seeds of other crops (BombPepperSeed 1 tile done, HeartBerrySeed in hand) or more of its own crop; plan tiles left
@@ -912,37 +912,138 @@ public static class FarmPlanTests
         bool textOk = prompt.Contains("RootPlantSeed ×6") && prompt.Contains("[큰 뿌리 번식 — 일반 기지 밭 비권장]")
             && prompt.Contains("주변 칸으로 통행을 막는 큰 뿌리를 번식시키는 씨앗은 일반 기지 밭에 심지 않고 keep_seeds에 둔다");
 
-        // 1) HostNotes empty + non-root seed exists: root seed dropped from crops, added to keep_seeds once, non-root accepted
-        var mixed = AIFarmPlanRules.Check(f, "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":12},{\"seed\":\"RootPlantSeed\",\"tiles\":6}],\"keep_seeds\":[\"RootPlantSeed\"],\"why\":\"t\"}");
-        bool mixedOk = mixed.Result == FarmPlanVerdict.Kind.Accept && mixed.Crops.Count == 1 && mixed.Crops[0].seed == "HeartBerrySeed"
-            && mixed.KeepSeeds.Count == 1 && mixed.KeepSeeds[0] == "RootPlantSeed";
+        // 1) Mixed root + non-root on turn 1 -> no silent drop; 1-time confirmation AskAgain naming seed & tiles
+        string mixedRaw = "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":12},{\"seed\":\"RootPlantSeed\",\"tiles\":6}],\"keep_seeds\":[],\"why\":\"t\"}";
+        var mixed1 = AIFarmPlanRules.Check(f, mixedRaw, 1);
+        bool mixed1Ok = mixed1.Result == FarmPlanVerdict.Kind.AskAgain && mixed1.RootConfirmAsked
+            && mixed1.Crops.Count == 2
+            && mixed1.RetryNote.Contains("[큰 뿌리 번식 씨앗 포함 1회 확인]")
+            && mixed1.RetryNote.Contains("RootPlantSeed 6칸")
+            && !mixed1.RetryNote.Contains("[앞 답을 쓰지 못함");
 
-        // 2) Only root seed chosen -> AskAgain naming excluded root seed
-        var rootOnly = AIFarmPlanRules.Check(f, "{\"crops\":[{\"seed\":\"RootPlantSeed\",\"tiles\":12}],\"keep_seeds\":[],\"why\":\"t\"}");
-        bool rootOnlyOk = rootOnly.Result == FarmPlanVerdict.Kind.AskAgain
-            && rootOnly.Error.Contains("RootPlantSeed") && rootOnly.RetryNote.Contains("RootPlantSeed");
+        // 2) Turn 2 re-choosing root seed -> accepted as-is (no code blocking or silent drop)
+        var mixed2 = AIFarmPlanRules.Check(f, mixedRaw, 2);
+        bool mixed2Ok = mixed2.Result == FarmPlanVerdict.Kind.Accept && !mixed2.RootConfirmAsked
+            && mixed2.Crops.Count == 2 && mixed2.Crops[1].seed == "RootPlantSeed" && mixed2.Crops[1].tiles == 6;
 
-        // 3) Remaining total below MinTotal after exclusion -> AskAgain naming excluded root seed
-        var underAfterDrop = AIFarmPlanRules.Check(f, "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":6},{\"seed\":\"RootPlantSeed\",\"tiles\":6}],\"keep_seeds\":[],\"why\":\"t\"}");
-        bool underOk = underAfterDrop.Result == FarmPlanVerdict.Kind.AskAgain
-            && underAfterDrop.Error.Contains("RootPlantSeed") && underAfterDrop.RetryNote.Contains("RootPlantSeed");
+        // 3) Root-only answer when non-root exists -> turn 1 asks once, turn 2 accepts if re-chosen
+        string rootOnlyRaw = "{\"crops\":[{\"seed\":\"RootPlantSeed\",\"tiles\":12}],\"keep_seeds\":[],\"why\":\"t\"}";
+        var rootOnly1 = AIFarmPlanRules.Check(f, rootOnlyRaw, 1);
+        var rootOnly2 = AIFarmPlanRules.Check(f, rootOnlyRaw, 2);
+        bool rootOnlyOk = rootOnly1.Result == FarmPlanVerdict.Kind.AskAgain && rootOnly1.RootConfirmAsked
+            && rootOnly1.RetryNote.Contains("RootPlantSeed 12칸")
+            && rootOnly2.Result == FarmPlanVerdict.Kind.Accept && rootOnly2.Crops.Count == 1 && rootOnly2.Crops[0].seed == "RootPlantSeed";
 
-        // 4) HostNotes present -> root seed allowed
-        var withHost = new FarmPlanInput { Members = 1, FarmRoom = 24 };
-        withHost.Seeds.Add(new FarmSeedFact { Seed = "HeartBerrySeed", Crop = "HeartBerry", Bag = 6 });
-        withHost.Seeds.Add(new FarmSeedFact { Seed = "RootPlantSeed", Crop = "RootPlant", Bag = 6, RootSpreads = true });
-        withHost.HostNotes.Add("RootPlantSeed도 심어줘");
-        var hostAns = AIFarmPlanRules.Check(withHost, "{\"crops\":[{\"seed\":\"RootPlantSeed\",\"tiles\":12}],\"keep_seeds\":[],\"why\":\"host\"}");
-        bool hostOk = hostAns.Result == FarmPlanVerdict.Kind.Accept && hostAns.Crops.Count == 1 && hostAns.Crops[0].seed == "RootPlantSeed";
+        // 4) Unrelated HostNotes ("작업실은 동쪽") and host root note behave identically: turn 1 asks once, turn 2 accepts
+        var unrelatedHost = new FarmPlanInput { Members = 1, FarmRoom = 24 };
+        unrelatedHost.Seeds.Add(new FarmSeedFact { Seed = "HeartBerrySeed", Crop = "HeartBerry", Bag = 6 });
+        unrelatedHost.Seeds.Add(new FarmSeedFact { Seed = "RootPlantSeed", Crop = "RootPlant", Bag = 6, RootSpreads = true });
+        unrelatedHost.HostNotes.Add("작업실은 동쪽에 둬줘");
+        var u1 = AIFarmPlanRules.Check(unrelatedHost, rootOnlyRaw, 1);
+        var u2 = AIFarmPlanRules.Check(unrelatedHost, rootOnlyRaw, 2);
+        var withRootHost = new FarmPlanInput { Members = 1, FarmRoom = 24 };
+        withRootHost.Seeds.Add(new FarmSeedFact { Seed = "HeartBerrySeed", Crop = "HeartBerry", Bag = 6 });
+        withRootHost.Seeds.Add(new FarmSeedFact { Seed = "RootPlantSeed", Crop = "RootPlant", Bag = 6, RootSpreads = true });
+        withRootHost.HostNotes.Add("RootPlantSeed도 심어줘");
+        var h1 = AIFarmPlanRules.Check(withRootHost, rootOnlyRaw, 1);
+        var h2 = AIFarmPlanRules.Check(withRootHost, rootOnlyRaw, 2);
+        bool hostOk = u1.Result == FarmPlanVerdict.Kind.AskAgain && u1.RootConfirmAsked && u2.Result == FarmPlanVerdict.Kind.Accept
+            && h1.Result == FarmPlanVerdict.Kind.AskAgain && h1.RootConfirmAsked && h2.Result == FarmPlanVerdict.Kind.Accept
+            && h2.Crops.Count == 1 && h2.Crops[0].seed == "RootPlantSeed";
 
-        // 5) Only root seeds available -> allowed even without HostNotes
+        // 5) Under MinTotal with root seed -> format/range error takes precedence without triggering RootConfirmAsked
+        var underRoot = AIFarmPlanRules.Check(f, "{\"crops\":[{\"seed\":\"RootPlantSeed\",\"tiles\":4}],\"keep_seeds\":[],\"why\":\"t\"}", 1);
+        bool underOk = underRoot.Result == FarmPlanVerdict.Kind.AskAgain && !underRoot.RootConfirmAsked && underRoot.Error.Contains("합계 4칸 < 10");
+
+        // 6) Only root seeds available -> accepted immediately on turn 1 without reask
         var onlyRootIn = new FarmPlanInput { Members = 1, FarmRoom = 24 };
         onlyRootIn.Seeds.Add(new FarmSeedFact { Seed = "RootPlantSeed", Crop = "RootPlant", Bag = 6, RootSpreads = true });
-        var onlyRootAns = AIFarmPlanRules.Check(onlyRootIn, "{\"crops\":[{\"seed\":\"RootPlantSeed\",\"tiles\":12}],\"keep_seeds\":[],\"why\":\"only\"}");
-        bool onlyRootOk = onlyRootAns.Result == FarmPlanVerdict.Kind.Accept && onlyRootAns.Crops.Count == 1 && onlyRootAns.Crops[0].seed == "RootPlantSeed";
+        var onlyRootAns = AIFarmPlanRules.Check(onlyRootIn, rootOnlyRaw, 1);
+        bool onlyRootOk = onlyRootAns.Result == FarmPlanVerdict.Kind.Accept && !onlyRootAns.RootConfirmAsked
+            && onlyRootAns.Crops.Count == 1 && onlyRootAns.Crops[0].seed == "RootPlantSeed";
 
-        Program.Check(textOk && mixedOk && rootOnlyOk && underOk && hostOk && onlyRootOk,
-            $"FARMPLAN root-spread seeds: prompt={textOk}, mixed={mixedOk}, rootOnly={rootOnlyOk}, under={underOk}, host={hostOk}, onlyRoot={onlyRootOk}");
+        Program.Check(textOk && mixed1Ok && mixed2Ok && rootOnlyOk && hostOk && underOk && onlyRootOk,
+            $"FARMPLAN root-spread seeds: prompt={textOk}, mixed1={mixed1Ok}, mixed2={mixed2Ok}, rootOnly={rootOnlyOk}, host={hostOk}, under={underOk}, onlyRoot={onlyRootOk}");
+    }
+
+    static void RootSpreadFlow()
+    {
+        FarmPlanInput MakeInput(params string[] notes)
+        {
+            var f = new FarmPlanInput { Members = 2, FarmRoom = 24 };
+            f.Seeds.Add(new FarmSeedFact { Seed = "HeartBerrySeed", Crop = "HeartBerry", Bag = 8 });
+            f.Seeds.Add(new FarmSeedFact { Seed = "RootSeed", Crop = "RootPlant", Bag = 6, RootSpreads = true });
+            f.HostNotes.AddRange(notes);
+            return f;
+        }
+        (JudgeDo done, List<JudgeSend> sends) RunSeq(FarmPlanInput input, params Func<JudgeSend, JudgeReply>[] steps)
+        {
+            var w = new BasePlanFlowTests.W("llm");
+            var sends = new List<JudgeSend>();
+            w.B.Farm(w.Look, JudgeWhy.First, w.Now, "test: root confirm");
+            var read = w.Until(30_000);
+            Program.Check(read.Act == JudgeAct.Read, "FARMPLAN root flow: expected Read, got " + read.Act);
+            w.F.MapRead(read.Job, AIBasePlanFlow.MapOf(input), w.Now);
+            JudgeDo d = w.Tick();
+            int i = 0;
+            while (d.Act == JudgeAct.Send && i < steps.Length)
+            {
+                sends.Add(d.Send);
+                w.Pass(5000);
+                w.F.Replied(d.Send, steps[i++](d.Send), w.Now);
+                d = w.Tick();
+            }
+            return (d, sends);
+        }
+
+        string rootRaw = "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":12},{\"seed\":\"RootSeed\",\"tiles\":8}],\"keep_seeds\":[],\"why\":\"t\"}";
+        string cleanRaw = "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":20}],\"keep_seeds\":[\"RootSeed\"],\"why\":\"ok\"}";
+
+        // A) Turn 1 root -> 1-time confirm reask -> Turn 2 re-chosen root -> Accept (100% respected)
+        var a = RunSeq(MakeInput("작업실은 동쪽"), s => BasePlanFlowTests.Ok(s, rootRaw), s => BasePlanFlowTests.Ok(s, rootRaw));
+        var aV = a.done.Verdict as FarmPlanVerdict;
+        bool okA = a.done.Act == JudgeAct.Accept && a.sends.Count == 2
+            && a.sends[1].Retry.Contains("[큰 뿌리 번식 씨앗 포함 1회 확인]") && a.sends[1].Retry.Contains("RootSeed 8칸")
+            && aV != null && aV.Crops.Count == 2 && aV.Crops[1].seed == "RootSeed" && aV.Crops[1].tiles == 8;
+
+        // B) Turn 1 root -> 1-time confirm reask -> Turn 2 switched to non-root -> Accept
+        var b = RunSeq(MakeInput(), s => BasePlanFlowTests.Ok(s, rootRaw), s => BasePlanFlowTests.Ok(s, cleanRaw));
+        var bV = b.done.Verdict as FarmPlanVerdict;
+        bool okB = b.done.Act == JudgeAct.Accept && b.sends.Count == 2
+            && bV != null && bV.Crops.Count == 1 && bV.Crops[0].seed == "HeartBerrySeed" && bV.KeepSeeds.Contains("RootSeed");
+
+        // C) Turn 1 root (valid) -> Turn 2 broken JSON (1st bad answer) -> Turn 3 valid root -> Accept (3 sends max)
+        var c = RunSeq(MakeInput(), s => BasePlanFlowTests.Ok(s, rootRaw), s => BasePlanFlowTests.Ok(s, "not json"), s => BasePlanFlowTests.Ok(s, rootRaw));
+        var cV = c.done.Verdict as FarmPlanVerdict;
+        bool okC = c.done.Act == JudgeAct.Accept && c.sends.Count == 3
+            && c.sends[1].Retry.Contains("[큰 뿌리 번식 씨앗 포함 1회 확인]")
+            && c.sends[2].Retry.Contains("[앞 답을 쓰지 못함:")
+            && cV != null && cV.Crops.Count == 2 && cV.Crops[1].seed == "RootSeed";
+
+        // D) Turn 1 root (valid) -> Turn 2 broken JSON -> Turn 3 broken JSON -> StandIn (capped at 3 sends)
+        var d = RunSeq(MakeInput(), s => BasePlanFlowTests.Ok(s, rootRaw), s => BasePlanFlowTests.Ok(s, "not json"), s => BasePlanFlowTests.Ok(s, "still bad"));
+        bool okD = d.done.Act == JudgeAct.StandIn && d.sends.Count == 3 && d.done.Why.Contains("나쁜 답 2번");
+
+        // E) Turn 1 broken JSON -> Turn 2 valid root (still gets 1-time confirm!) -> Turn 3 valid root -> Accept
+        var e = RunSeq(MakeInput(), s => BasePlanFlowTests.Ok(s, "not json"), s => BasePlanFlowTests.Ok(s, rootRaw), s => BasePlanFlowTests.Ok(s, rootRaw));
+        var eV = e.done.Verdict as FarmPlanVerdict;
+        bool okE = e.done.Act == JudgeAct.Accept && e.sends.Count == 3
+            && e.sends[1].Retry.Contains("[앞 답을 쓰지 못함:")
+            && e.sends[2].Retry.Contains("[큰 뿌리 번식 씨앗 포함 1회 확인]")
+            && eV != null && eV.Crops.Count == 2 && eV.Crops[1].seed == "RootSeed";
+
+        // F) Turn 1 broken JSON -> Turn 2 broken JSON -> StandIn (2 sends, unchanged)
+        var f2 = RunSeq(MakeInput(), s => BasePlanFlowTests.Ok(s, "not json"), s => BasePlanFlowTests.Ok(s, "still bad"));
+        bool okF = f2.done.Act == JudgeAct.StandIn && f2.sends.Count == 2 && f2.done.Why.Contains("나쁜 답 2번");
+
+        // G) PassOn (503 login) on turn 1 switches member without consuming RootConfirmed or BadAnswers
+        var g = RunSeq(MakeInput(), s => BasePlanFlowTests.Err(503, "login"), s => BasePlanFlowTests.Ok(s, rootRaw), s => BasePlanFlowTests.Ok(s, rootRaw));
+        bool okG = g.done.Act == JudgeAct.Accept && g.sends.Count == 3
+            && g.sends[0].Member == "claude" && g.sends[1].Member == "gpt" && g.sends[1].Retry == ""
+            && g.sends[2].Retry.Contains("[큰 뿌리 번식 씨앗 포함 1회 확인]");
+
+        Program.Check(okA && okB && okC && okD && okE && okF && okG,
+            $"FARMPLAN root-spread JudgeFlow: A={okA}, B={okB}, C={okC}, D={okD}, E={okE}, F={okF}, G={okG}");
     }
 
     static void Text()

@@ -14,7 +14,7 @@ using Random = System.Random;
 //   checks, first round); FF43 the FarmSkill wiring (source pins).
 public static class FarmSizeTests
 {
-    public static void Run() { FF12(); FF13(); FF14(); FF15(); FF16(); FF42(); FF43(); FF44(); }
+    public static void Run() { FF12(); FF13(); FF14(); FF15(); FF16(); FF42(); FF43(); FF44(); FF45(); }
 
     // FF44 (farmflow C4 review M-1, L-3): the extras read's queries — (a) the diggable objects by the new query (its None
     // components left out, positions copied, then HoeTakesObject on the area's entities) are those of the C4 read (every
@@ -296,7 +296,7 @@ public static class FarmSizeTests
             && fl.Contains("if (g.HoldBack()) return Next(g, now);\n        Presses++;");
         bool skill = skills.Contains("var st = sz.Size(t, ht, (s, k) => { using (AIFrameProf.S(\"farm.size\")) return PressRead(server, player, s, k); }, () => { using (AIFrameProf.S(\"farm.size\")) return PressCtx(server, player, t, ht.Max); }, () => AIFarmTurn.Obs(server, sz.Asked, now, _lastPressAt));") && skills.Contains("try { return AIFarm.ReadRange(server, player, s, k, PressRemovable, true); }")
             && skills.Contains("if (st.Drop) AIFarmTurn.Drop(\"크기가 이미 맞음\", now);")
-            && skills.Contains("var c = _sizer.Recheck(now, ht, read, () => { using (AIFrameProf.S(\"farm.recheck\")) return PressCtx(server, player, t, ht.Max); }, r.GameStartRead, r.GameStart, r.GameCanPlace, out string why);")
+            && skills.Contains("c = _sizer.Recheck(now, ht, read, () => { using (AIFrameProf.S(\"farm.recheck\")) return PressCtx(server, player, t, ht.Max); }, r.GameStartRead, r.GameStart, r.GameCanPlace, out why);")
             && skills.Contains("if (_sizer != null && _sizer.HasPlan && _rangeExact) _rangeNote += $\" | {_sizer.Current.Note}\";")
             && skills.Contains("if (_flow.PressAt >= 0f) _lastPressAt = _flow.PressAt;")
             && skills.Contains("if (_sizer != null && _sizer.Turning) AIFarmTurn.Drop(\"다음 칸으로 감\", _now);\n        _sizer?.NewTile();")
@@ -306,6 +306,49 @@ public static class FarmSizeTests
             && src.Contains("return new AIFarmSpotField(new FallbackField(AIFarmCellRead.Doors(w, s, k), AIFarmCellRead.Objects(w, p, s, k)), AIFarmPlotBook.Spots(w, p, AIBody.TileOf(AIBody.Pos(w, p))));")
             && cmd.Contains("public static class AIFarmTurn") && tr.Contains("public static class AIFarmCellRead") && tr.IndexOf("public static class AIFarmCellRead", StringComparison.Ordinal) > tr.IndexOf("public static class AIWallData", StringComparison.Ordinal);
         Program.Check(flow && skill && reads, $"FF43. wiring: the flow's recheck before the hold-back {flow}; FarmSkill's size stage = AIFarmSizer (extras read, AIFarmTurn, the plan on the press line) {skill}; the reads (RL / IM in ReadRange, the extras and doors in AIFarmCellRead after AIWallData, the field rule) {reads}");
+    }
+
+    // FF45 (12-20 live run): fixed 1x1 tool start guard prevents pressing onto stale previous tile (DIFFERS),
+    // and ExcludePeerClaimed splits farm tiles across concurrent AIs without breaking explicit fallback.
+    static void FF45()
+    {
+        var guard = new AIFarmFixedStartGuard();
+        var target = new int2(-4, -8);
+        var stale = new int2(-3, -7);
+        bool g0 = guard.Check(1.0f, target, false, stale, false, out _) == FarmCheck.Press;
+        bool g1 = guard.Check(1.0f, target, true, stale, true, out _) == FarmCheck.Wait && guard.Holds == 0;
+        bool g2 = guard.Check(1.3f, target, true, stale, true, out _) == FarmCheck.Wait && guard.Holds == 0;
+        bool g3 = guard.Check(1.55f, target, true, stale, true, out string w1) == FarmCheck.Hold && guard.Holds == 1 && !string.IsNullOrEmpty(w1);
+        bool gMatch = guard.Check(2.0f, target, true, target, true, out _) == FarmCheck.Press;
+        bool gCan0Wait = guard.Check(2.0f, target, true, target, false, out _) == FarmCheck.Wait;
+        bool gCan0Hold = guard.Check(2.6f, target, true, target, false, out _) == FarmCheck.Hold && guard.Holds == 2;
+        bool gSkipWait = guard.Check(3.0f, target, true, stale, true, out _) == FarmCheck.Wait;
+        bool gSkip = guard.Check(3.6f, target, true, stale, true, out _) == FarmCheck.Skip && guard.Holds == 3;
+        guard.NewTile();
+        bool gReset = guard.Holds == 0 && guard.Check(4.0f, target, true, target, true, out _) == FarmCheck.Press;
+
+        var all = new List<int2> { new int2(-4, -7), new int2(-4, -6), new int2(-4, -8), new int2(-2, -5) };
+        var peer = new HashSet<int2> { new int2(-4, -7), new int2(-4, -6), new int2(-4, -8) };
+        var split = AIFarmPlotOrder.ExcludePeerClaimed(all, peer, allowAllExcluded: false);
+        var only3 = new List<int2> { new int2(-4, -7), new int2(-4, -6), new int2(-4, -8) };
+        var autoEmpty = AIFarmPlotOrder.ExcludePeerClaimed(only3, peer, allowAllExcluded: true);
+        var explicitFallback = AIFarmPlotOrder.ExcludePeerClaimed(only3, peer, allowAllExcluded: false);
+        var singleAi = AIFarmPlotOrder.ExcludePeerClaimed(all, null, allowAllExcluded: true);
+        bool peerOk = split.Count == 1 && split[0].Equals(new int2(-2, -5))
+            && autoEmpty.Count == 0
+            && explicitFallback.Count == 3
+            && singleAi.Count == 4;
+
+        string skills = Src("AIFarm.Skills.cs"), farm = Src("AIFarm.cs");
+        bool wire = skills.Contains("_fixedGuard.Check(now, logStart, fr.GameStartRead, fr.GameStart, fr.GameCanPlace, out why)")
+            && skills.Contains("_fixedGuard.NewTile();")
+            && skills.Contains("AIFarm.RegisterActiveSkill(AIAgent.Cur?.Id, this);")
+            && skills.Contains("AIFarm.UnregisterActiveSkill(this);")
+            && farm.Contains("AIFarmHoeRule.SameForMode(RuleStamp(a), RuleStamp(b), mode)")
+            && farm.Contains("ExcludePeerClaimedForMe(");
+
+        Program.Check(g0 && g1 && g2 && g3 && gMatch && gCan0Wait && gCan0Hold && gSkipWait && gSkip && gReset && peerOk && wire,
+            $"FF45. fixed-start guard (g0={g0},wait={g1}/{g2},hold={g3},match={gMatch},can0={gCan0Wait}/{gCan0Hold},skip={gSkipWait}/{gSkip},reset={gReset}), peer claims ({peerOk}), wiring ({wire})");
     }
     static string Src(string file) { string p = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", file); return File.Exists(p) ? File.ReadAllText(p).Replace("\r\n", "\n") : ""; }
 }

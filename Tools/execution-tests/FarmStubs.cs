@@ -95,13 +95,19 @@ public static partial class AIFarm
     internal static List<FarmBagSeed> BagSeedsRaw(World w, Entity p, out int total) { total = 0; return new List<FarmBagSeed>(); }
     public static Func<int2, int, (bool ok, AICandidate walk, bool running, bool budgetExhausted)> GoOptionExHook;
     public static int GoOptionExCalls;
+    public static bool RespectPlanNoneInStub;
+    public static bool LastGoOptionBypassPlanNone;
+    public static int GoOptionExBypassCalls;
     public static string LastGoFailWhyResult = "";
     public static Func<float3, int2, List<int2>> CollectGoStandsHook;
     public static Func<float3, int2, FarmRole, bool> CanWalkReachStandHook;
-    internal static bool GoOptionEx(World server, Entity player, float3 me, int2 at, string what, string why, string curKey, ref int searchBudgetLeft, out AICandidate c, out bool running, out bool budgetExhausted, bool designated = false)
+    internal static bool GoOptionEx(World server, Entity player, float3 me, int2 at, string what, string why, string curKey, ref int searchBudgetLeft, out AICandidate c, out bool running, out bool budgetExhausted, bool designated = false, bool bypassPlanNone = false)
     {
         GoOptionExCalls++;
+        LastGoOptionBypassPlanNone = bypassPlanNone;
+        if (bypassPlanNone) GoOptionExBypassCalls++;
         c = null; running = false; budgetExhausted = false;
+        if (RespectPlanNoneInStub && !designated && !bypassPlanNone && AIWayLayer.Memory.PlanNoneOut(at, false)) return false;
         if (searchBudgetLeft <= 0) { budgetExhausted = true; return false; }
         searchBudgetLeft--;
         if (GoOptionExHook != null)
@@ -122,7 +128,7 @@ public static partial class AIFarm
         KnownWaterCount = 0; HarvestedCount = 0; GoalDoneResult = false; GoalDoneFactResult = null; StallNoteResult = "";
         IsRootPlantSeedHook = null;
         EmptyFactsHook = null; EmptyActRecorded = 0;
-        GoOptionExHook = null; GoOptionExCalls = 0; LastGoFailWhyResult = "";
+        GoOptionExHook = null; GoOptionExCalls = 0; RespectPlanNoneInStub = false; LastGoOptionBypassPlanNone = false; GoOptionExBypassCalls = 0; LastGoFailWhyResult = "";
         CollectGoStandsHook = null; CanWalkReachStandHook = null;
         FieldTilesForTest.Clear();
         HoeNoRouteTiles.Clear(); UncheckedNoWayTiles.Clear();
@@ -196,6 +202,7 @@ public static partial class AIBrain
     internal static HashSet<int2> RunFarmWorkTilesForTest(LifeSelection request, AIFarm.Snap snap) => FarmWorkTiles(Harness.World, Harness.Player, float3.zero, request, snap);
     internal static int FarmApproachDeferredCountForTest => FsRun.ApproachDeferredKeys.Count;
     internal static int FarmApproachExhaustedCountForTest => FsRun.ApproachExhaustedKeys.Count;
+    internal static string FarmApproachHandbackPartialKeyForTest => FsRun.ApproachHandbackPartialKey ?? "";
     internal static int FarmLastApproachBlockRevForTest => FsRun.LastApproachBlockRev;
     internal static string FarmLastApproachBlockWhyForTest => FsRun.LastApproachBlock.Why ?? "";
     internal static void ArmFarmPendingStartForTest(AICandidate c, FarmRowMeta meta, FarmBuildBox box)

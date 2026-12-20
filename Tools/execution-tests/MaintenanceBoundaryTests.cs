@@ -243,6 +243,24 @@ public static class MaintenanceBoundaryTests
         check(prependedOnce && notDuplicated,
             $"maint boundary partial summary on Block: prepended={prependedOnce} ('{whyWithPartial}'), noDup={notDuplicated} ('{whyNoDup}')");
 
+        foreach (var block in new[] { new ChestBlock(StepWhy.BagNoRoom, "가방 자리 없음"), new ChestBlock(StepWhy.ChestNoWay, "상자 길 막힘", true) })
+        {
+            Harness.Reset();
+            AIGoals.SetGoal(w, p, GoalKind.Maintenance, ObjectID.None, "", 1, "llm:m#17", null, -1, -1, "repair", slots: new[] { 4, 51 }, all: false);
+            AIMaintenance.PartialDoneSummaryResult = "1개 수리 완료(슬롯 4 IronPick)";
+            var failedFetch = new AIBrain.MaintBuildBox {
+                BlockedNow = true, BlockedKind = block.Kind, MoveBlocked = block.MoveBlocked,
+                BlockedWhy = "ScrapPart 1개 부족(main 0/1) · 공용 상자 8개 · " + block.Words
+            };
+            AIBrain.RunCompletePrepForTest(w, p, 140f, MakePrep(new List<AICandidate>(), failedFetch, 140f));
+            AIBrain.RunMaintenanceApplyForTest(w, p, 140.1f);
+            var end = AIPlanner.LastEndForTest;
+            string report = end == null ? "" : AIStepResult.WhyEnded(end, 1000);
+            check(end != null && end.Cls == (block.MoveBlocked ? "chest_no_way" : "bag_no_room")
+                && end.MoveBlocked == block.MoveBlocked && !end.HasFacilityAccessBlock
+                && report.Contains("1개 수리 완료") && report.Contains("main 0/1") && report.Contains(block.Words),
+                "maintenance keeps prior repairs and separates chest access from station access — " + report);
+        }
         MaintenanceThreePointN6Tests(w, p, check);
     }
 

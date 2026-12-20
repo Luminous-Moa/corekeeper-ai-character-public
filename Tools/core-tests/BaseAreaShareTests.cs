@@ -2,7 +2,7 @@
 // side's one base judgement (AIShareBases.InBase, K2a) asks the base area through the hook AIShareBases.Area. Off (no hook: Core, or
 // basearea-share.off in the game) every judgement is the radius as before — compared with copies of the code before C8 on grids.
 // On, a base at the main base's point with a range: inside or edge tiles are in (beyond the radius too), the rest out (inside the
-// radius too); an outpost / another point / no range: the radius. The callers that hold a base point only (LeavesBase, InBaseStep,
+// radius too); an outpost / another point / no range: the radius. The callers that hold a base point only (LeavesBase, LeavesBase,
 // TeamStationToSee, the memory side's StandingBase) go through it too. 12장 7: a range with the 넓음 warning is not used unless the
 // host took it. The switch file. The game side read from the sources (the hook set, the read for the shared side alone, Range() kept
 // null then, the snapshot handed over whole, cleared on leaving).
@@ -18,7 +18,7 @@ public static class BaseAreaShareTests
         finally { AIShareBases.Area = null; }
     }
 
-    // ---- the code before C8 (ba873970: Core/AIPlanShare.cs LeavesBase · InBaseStep · TeamStationToSee, Core/AIWorldBases.cs StandingBase)
+    // ---- the code before C8 (ba873970: Core/AIPlanShare.cs LeavesBase · LeavesBase · TeamStationToSee, Core/AIWorldBases.cs StandingBase)
     static bool OldLeaves(PlanStep s, float bx, float by, float r)
     {
         if (s == null) return false;
@@ -101,7 +101,6 @@ public static class BaseAreaShareTests
         const float R = AIShareRules.TidyRadius;
         bool leaveFar = AIPlanShare.LeavesBase(Step("goto", "tile:25,0"), 0, 0, R);    // in the hall: does not leave
         bool leaveNear = AIPlanShare.LeavesBase(Step("goto", "tile:0,10"), 0, 0, R);   // out of the hall: leaves
-        bool stepIn = AIPlanShare.InBaseStep(Step("take", "chest:25,0"), 0, 0, R) && !AIPlanShare.InBaseStep(Step("take", "chest:0,10"), 0, 0, R);
         var st = new List<BoardStation> { new BoardStation { Key = "station:Furnace@28,1", Kind = "Furnace", X = 28, Y = 1 }, new BoardStation { Key = "station:Furnace@0,12", Kind = "Furnace", X = 0, Y = 12 } };
         var see = AIPlanShare.TeamStationToSee(st, new HashSet<string>(), 0, 0, AIShareRules.BaseChestRadius, 0, 11);
         var w = new AIWorldBaseSet();   // main = the core (0,0)
@@ -114,8 +113,8 @@ public static class BaseAreaShareTests
         var w4 = new AIWorldBaseSet(); w4.AddOutpost(20, 8, 1, "호스트", out _);
         var s5 = w4.StandingBase(20, 3, AIShareRules.BaseChestRadius);   // C8 검수 L7: in the hall, 5 from the outpost and 20.2 from the main point: the main
         var s6 = w4.StandingBase(20, 6, AIShareRules.BaseChestRadius);   // out of the hall (edge y 4), 2 from the outpost: the outpost
-        Program.Check(!leaveFar && leaveNear && stepIn && see != null && see.X == 28 && s25.main && s10.main && !s2.main && s2.x == 5 && s3.main && !s4.main && s4.y == 25 && s5.main && !s6.main && s6.x == 20,
-            $"BASHARE-callers. with a range: a goto in the hall does not leave the base, one out of it (inside 20) does; a base step by the range; the team station to see is the one in the hall (28,1), not the one 12 away out of it; StandingBase in the hall → main, out of it near an outpost → the outpost, in both → the nearer, inside the radius but out of the hall → the outpost 15 away, not the main 10 away; in the hall with an outpost nearer → main (L7), just out of the hall → that outpost");
+        Program.Check(!leaveFar && leaveNear && see != null && see.X == 28 && s25.main && s10.main && !s2.main && s2.x == 5 && s3.main && !s4.main && s4.y == 25 && s5.main && !s6.main && s6.x == 20,
+            $"BASHARE-callers. with a range: a goto in the hall does not leave the base, one out of it (inside 20) does; the team station to see is the one in the hall (28,1), not the one 12 away out of it; StandingBase in the hall → main, out of it near an outpost → the outpost, in both → the nearer, inside the radius but out of the hall → the outpost 15 away, not the main 10 away; in the hall with an outpost nearer → main (L7), just out of the hall → that outpost");
     }
 
     static void Uses()

@@ -67,10 +67,11 @@ public static class MemFixTests
             "MF4-2 AITravel.SaveNow: the dirty check of Save (nothing when nothing changed or no world file); another world saves first (Ensure, as before)");
         int nr = travel.IndexOf("internal static void NoteExitResult(", System.StringComparison.Ordinal), ne = travel.IndexOf("internal static void SaveAtMoveEnd()", System.StringComparison.Ordinal);
         string note = nr < 0 || ne < nr ? "" : travel.Substring(nr, ne - nr), moveEnd = ne < 0 ? "" : travel.Substring(ne, System.Math.Min(400, travel.Length - ne));
-        Check(note.Contains("r.Outcome = outcome; r.Kind = kind; r.Steps = steps; r.Seq = ++s.ExitSeq; s.Dirty = true;") && !note.Contains("SaveSafe(")
-            && moveEnd.Contains("if (!s.Dirty || s.Path == null) return;") && !travel.Contains("LastSaveAt") && moveEnd.Contains("s.NextSave = now + 10f;") && moveEnd.Contains("SaveSafe(s, \"move end\");")
+        Check(note.Contains("r.Outcome = outcome; r.Kind = kind; r.Steps = steps; r.Seq = ++s.ExitSeq; s.Dirty = true; s.ExitDirty = true;") && !note.Contains("SaveSafe(")
+            && travel.Contains("r.Visits++; r.Seq = ++s.ExitSeq; s.Dirty = true; s.ExitDirty = true;")
+            && moveEnd.Contains("if (!s.Dirty || s.Path == null) return;") && moveEnd.Contains("if (!s.ExitDirty && now < s.NextSave) return;") && !travel.Contains("LastSaveAt") && moveEnd.Contains("s.NextSave = now + SaveIntervalSecs;") && moveEnd.Contains("SaveSafe(s, \"move end\");")
             && travel.Contains("CloseBranch(outcome, ExitOutcomes.OfHalt(kind));\n        AITravel.SaveAtMoveEnd();") && travel.Contains("CloseBranch(\"결과 전에 다른 행동으로 바꿈\", ExitOutcome.Aborted, true); _walk.Stop();\n        AITravel.SaveAtMoveEnd();")
             && travel.Contains("internal static void SaveNow() => SaveSafe(S, \"reset\");") && travel.Contains("try { Save(s); }") && travel.Contains("TRAVEL: travel-memory.json not saved ({why}; said once)"),
-            "MF4-3 2차 검수 반영: an exit result only marks dirty (no save per result); a travel move saves once when it stops (Halt) or the skill ends (Cleanup: done / failed / cancelled), the dirty check only (review-3: no 1 s skip), the 10 s period starting again; Reset as before; the saves outside Observe never throw (said once)");
+            "MF4-3 exit taken/result mark Dirty+ExitDirty; SaveAtMoveEnd saves immediately on ExitDirty or when SaveIntervalSecs elapsed; Reset saves always; saves outside Observe never throw");
     }
 }

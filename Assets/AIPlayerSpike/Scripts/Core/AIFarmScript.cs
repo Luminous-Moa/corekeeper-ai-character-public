@@ -112,8 +112,8 @@ public sealed class FarmScriptFacts : StepFacts
     public int HeldCount, GroundCutCount, RootLeftCount;
     public int NotDoneCount;
 
-    public bool Running, AnyWalking, BudgetExhausted, CheckDoneDeferred;
-    public bool RunningWalkingForward, RunningFarmWait, MinimalBuild, FilteredAllFarmRows;
+    public bool Running, RunningUnownedTravel, AnyWalking, BudgetExhausted, CheckDoneDeferred;
+    public bool RunningWalkingForward, RunningFarmWait, MinimalBuild, FilteredAllFarmRows, PeerClaimedDeferred;
 
     public string EmptyCode = "", EmptyWhy = "", EmptyActKey = "";
     public bool GoalDoneNow;
@@ -752,7 +752,7 @@ public sealed class FarmScriptState : StepScriptState
         _initialized = false;
     }
 
-    public void NoteEnd(string runKey, int status, string reason, bool noGain, float now, FarmScriptParams P)
+    public void NoteEnd(string runKey, int status, string reason, bool noGain, float now, FarmScriptParams P, SkillEnd end = SkillEnd.None)
     {
         if (string.IsNullOrEmpty(runKey) || runKey != CommitRunKey) return;
         string key = CommitKey;
@@ -768,6 +768,7 @@ public sealed class FarmScriptState : StepScriptState
         }
         else if (status == 1)
         {
+            if (end == SkillEnd.TargetGone) return;
             string raw = reason ?? "";
             Defer(key, now + P.FailExcludeSeconds, DeferKind.FailRest, "실패: " + raw, raw.Trim());
         }
@@ -971,7 +972,7 @@ public sealed class FarmScriptState : StepScriptState
 
         // 3. Direct-named target enters destination approach immediately unless a direct action or required tool/seed prep is ready.
         if (f.HasApproachTarget && f.ApproachDirectNamed && !f.GoalDoneNow && !f.RequestSatisfied
-            && !f.Running && !f.CheckDoneDeferred && !f.MinimalBuild)
+            && (!f.Running || f.RunningUnownedTravel) && !f.CheckDoneDeferred && !f.MinimalBuild)
         {
             if (PickFarmAction(rows, f, P, r => Usable(r) && IsDirectNamedAction(r, f), allowFarmWait: false,
                 out int directIdx, out string directRule, out string directWhy, out string directTier))
@@ -985,7 +986,8 @@ public sealed class FarmScriptState : StepScriptState
             return Take(chosenIdx, chosenRule, chosenWhy, CatFarm, chosenTier);
 
         // Zero usable rows: distinguish transient absence and deferred rows from destination approach and terminal resolution.
-        bool transient = f.Running || f.AnyWalking || f.BudgetExhausted || f.CheckDoneDeferred || f.MinimalBuild || f.FilteredAllFarmRows;
+        bool runningOwnedOrExternal = f.Running && !f.RunningUnownedTravel;
+        bool transient = runningOwnedOrExternal || f.AnyWalking || f.BudgetExhausted || f.CheckDoneDeferred || f.MinimalBuild || f.FilteredAllFarmRows || f.PeerClaimedDeferred;
         if (transient)
         {
             string why = f.RunningFarmWait ? "작물 익기 대기 실행 중"
@@ -993,6 +995,7 @@ public sealed class FarmScriptState : StepScriptState
                 : f.CheckDoneDeferred ? "완료 확인 보류 중(전투·다운)"
                 : f.MinimalBuild ? "최소 빌드 — 다음 빌드에 다시 살핌"
                 : f.FilteredAllFarmRows ? "후보가 필터에서 모두 빠져 다음 빌드에 다시 살핌"
+                : f.PeerClaimedDeferred ? "다른 동료가 남은 밭 칸을 처리 중 — 잠시 후 다시 살핌"
                 : f.BudgetExhausted ? "경로 탐색 예산 소진 — 다음 빌드에 다시 살핌"
                 : f.AnyWalking ? "이동 탐색 중 — 다음 빌드에 다시 살핌"
                 : "현재 행동 실행 중 — 다음 빌드에 다시 살핌";

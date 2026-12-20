@@ -144,8 +144,9 @@ public static class MaintStaleTests
         C(missing.Length == 0 && !report.Contains("+ s.LastResult +") && System.Text.RegularExpressions.Regex.Matches(report, @"\bs\.LastResult\b").Count == 2,
             "MS8b. source: Report asks LastResultUse, judges again by ExactCandidate under a repair / upgrade goal, and says the sentence only when shown", string.Join(" | ", missing));
         C(src.Contains("{cost.Item} {cost.Needed - cost.Available}개 부족(main {cost.Available}/{cost.Needed})")
-            && src.Contains("RecordShortage(s, $\"{chosen.Where} 장비 {AIInventory.Text(item)}: 실제 비용 {CostsText(request)}; {why}. {AIReportGear.ShortageHint(chosen.Mode, scrapShort)}\",")
-            && src.Contains("BuildShortageFact(request, chosen, NowUnix(), AIGoals.GoalRevision));")
+            && src.Contains("ReportMissing(s, request, chosen, why, scrapBlock);")
+            && src.Contains("AIReportGear.ShortageHint(chosen.Mode, scrapShort, block)")
+            && src.Contains("AIRepairFacts.NeedsMaterials(block) ? BuildShortageFact(request, chosen, NowUnix(), AIGoals.GoalRevision) : null")
             && src.Contains("if (observation == null) observation = AIObservation.Take(world, player, false);"),
             "MS8c. source: the judgement writes the shortage with ShortageHint and LastShortage, and takes its own observation when given none (the report passes none)");
         C(goals.Contains("Revision++; if (real) S.GoalRevision++;") && goals.Contains("Revision++; S.GoalRevision++;"),

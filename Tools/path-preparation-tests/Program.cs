@@ -5,6 +5,9 @@ using Unity.Entities;
 using Unity.Mathematics;
 using UnityEngine;
 
+// The scheduler passes the current build's chest observations to the decision code.
+public sealed class ChestBlocks { }
+
 public static class Program
 {
     private static int failures, checks;
@@ -69,7 +72,7 @@ public static partial class AIBrain
     private sealed class State
     {
         public Preparation Preparation;
-        public readonly Dictionary<long, (float at, int2 from, TunnelPlan plan, string why)> _plans = new Dictionary<long, (float, int2, TunnelPlan, string)>();
+        public readonly Dictionary<long, (float at, int2 from, TunnelPlan plan, string why, int mapRev)> _plans = new Dictionary<long, (float, int2, TunnelPlan, string, int)>();
         public readonly Dictionary<long, bool> _planUnseen = new Dictionary<long, bool>();
         public int Revision = 1, ExecutionRevision = 1, Moves, Completions, Disposals;
         public bool NeedCall, Throw, ThrowPrepChanged, ChangeTerrain, ContextCorrect = true;
@@ -102,7 +105,7 @@ public static partial class AIBrain
         public AITunnel.PlanBatch Batch;
         public int _nPlans, _nPlansCached, RouteCountHint;
         public object Query;
-        public readonly Dictionary<long, (float at, int2 from, TunnelPlan plan, string why)> Plans = new Dictionary<long, (float, int2, TunnelPlan, string)>();
+        public readonly Dictionary<long, (float at, int2 from, TunnelPlan plan, string why, int mapRev)> Plans = new Dictionary<long, (float, int2, TunnelPlan, string, int)>();
         public readonly Dictionary<long, int> PlanToolRed = new Dictionary<long, int>();
         public readonly Dictionary<long, AITunnelSearch.PlanBlockKind> PlanBlock = new Dictionary<long, AITunnelSearch.PlanBlockKind>();
         public readonly Dictionary<long, bool> PlanUnseen = new Dictionary<long, bool>();
@@ -186,7 +189,7 @@ public static partial class AIBrain
                 if (owner.Throw) throw new InvalidOperationException("injected candidate failure");
                 owner.ContextCorrect &= ReferenceEquals(owner, S) && ReferenceEquals(context, _building);
                 owner.ContextCorrect &= context.Plans.Count == 0 || context.Plans.ContainsKey(owner.Id);
-                context.Plans[owner.Id] = (0, default, new TunnelPlan(), "owner " + owner.Id);
+                context.Plans[owner.Id] = (0, default, new TunnelPlan(), "owner " + owner.Id, AITravel.MapRev);
                 owner.Moves++; owner.MoveFrames.Add(Time.frameCount);
                 if (owner.NamePhases) AIFrameProf.Phase = "fake:" + owner.Id + ":" + i;
                 if (owner.Pieces <= 1) WorkUnit();
@@ -1023,6 +1026,32 @@ public static partial class AIBrain
         plans.Dispose();
         PlanC(world, player, new int2(50, 0), out _, materialPlans: plans);
         Program.Check(plans.Calls == 4 && AITunnel.Calls == 16, "material: a disposed owner cannot be reopened on a fresh miss");
+
+        // MapRev invalidation: incrementing AITravel.MapRev invalidates both cached found plans and cached no-way plans (<10s)
+        {
+            AITunnel.Calls = 0;
+            AITravel.MapRev = 10;
+            var revTarget = new int2(55, 0);
+            var p1 = PlanC(world, player, revTarget, out _);
+            Time.realtimeSinceStartup += 1.0f;
+            var p2 = PlanC(world, player, revTarget, out _);
+            AITravel.MapRev++;
+            var p3 = PlanC(world, player, revTarget, out _);
+            Program.Check(p1 != null && ReferenceEquals(p1, p2) && p3 != null && !ReferenceEquals(p1, p3) && AITunnel.Calls == 2,
+                "mapRev: incrementing AITravel.MapRev invalidates cached found plan immediately");
+
+            var revNoWay = new int2(56, 0);
+            int callsBeforeNull = AITunnel.Calls;
+            AITunnel.Planner = (t, walkOnly) => null;
+            var n1 = PlanC(world, player, revNoWay, out _);
+            Time.realtimeSinceStartup += 1.0f;
+            var n2 = PlanC(world, player, revNoWay, out _);
+            AITunnel.Planner = null;
+            AITravel.MapRev++;
+            var n3 = PlanC(world, player, revNoWay, out _);
+            Program.Check(n1 == null && n2 == null && n3 != null && AITunnel.Calls == callsBeforeNull + 2,
+                "mapRev: incrementing AITravel.MapRev invalidates cached no-way plan within 10s immediately");
+        }
         _building = outer;
     }
 
@@ -1220,7 +1249,7 @@ public sealed class AIObservation
 }
 public sealed class SeenEnemy { public Entity entity; public float dist; }
 public static class AIMemory { public static void Observe(World world, Entity player, float now, bool force) { } }
-public static class AITravel { public static void ObserveView(World world, Entity player, bool force = false) { } }
+public static class AITravel { public static int MapRev; public static void ObserveView(World world, Entity player, bool force = false) { } }
 // 3-지연.md / 6-끊김수정.md: the frame profiler is the real one (linked in the csproj since the live3 merge into scene-s0).
 public static class AIGoals { }
 public static class AIEdge

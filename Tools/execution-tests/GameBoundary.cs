@@ -29,7 +29,8 @@ public static partial class AIBase
     {
         public bool errandFailHas, errandFailed, errandFailUnseen;
         public int2 errandFailTile;
-        public string errandFailWhy = "", errandFailKey = "";
+        public string errandFailWhy = "", errandFailKey = "", errandFailMode = "";
+        public ObjectID errandFailItem = ObjectID.None;
         public AIGoal errandFailGoal;
         public ErrandFailKind errandFailKind;
     }
@@ -97,6 +98,7 @@ public sealed class SleepSkill : StubWorkSkill
 public sealed class InventorySkill : StubWorkSkill
 {
     public AIInventoryMove Move;
+    public bool IsSalvageTake => Move != null && Move.salvageTake;
     public bool DirectUse => Move != null && Move.mode == "use" && Move.goal != null && Move.goal.kind == GoalKind.Use;
     public bool PreSendSightLost;
     public bool UseInputSent;
@@ -107,6 +109,8 @@ public sealed class InventorySkill : StubWorkSkill
     // A chest errand's facts as the product's InventorySkill keeps them to its end (its mode, the kind of the goal its move is
     // bound to, how it failed, the sort's request and time limit); the tests end the errand with the *ForTest calls below.
     public string ErrandMode => Move != null && AIInventory.Errand(Move.mode) ? Move.mode : "";
+    public ObjectID ErrandItem => Move != null && AIInventory.Errand(Move.mode) ? Move.errandItem : ObjectID.None;
+    public int ErrandRemaining => Move != null && AIInventory.Errand(Move.mode) ? Math.Max(0, Move.count - ConfirmedWork) : 0;
     public GoalKind MoveGoalKind => Move?.goal?.kind ?? GoalKind.None;
     public ErrandFailKind ErrandFail;
     public bool ErrandUnseen, SortRequested, SortTimedOut;
@@ -123,7 +127,7 @@ public sealed class InventorySkill : StubWorkSkill
     {
         Status = SkillStatus.Failed; Reason = reason ?? "";
         ErrandFail = kind; ErrandUnseen = kind == ErrandFailKind.WalkBlocked && unseen;
-        if (!DirectUnconfirmed) AIBase.ErrandEnded(Move.errandTile, Reason, ErrandGoal, true, kind, Key ?? "", unseen);
+        if (!DirectUnconfirmed) AIBase.ErrandEnded(Move.errandTile, Reason, ErrandGoal, true, kind, Key ?? "", unseen, Move.mode, Move.errandItem);
     }
     public void TimeOutSortForTest(string reason) { SortRequested = true; SortTimedOut = true; FailErrandForTest(reason); }
     public void DoneErrandForTest(string reason) { Status = SkillStatus.Done; Reason = reason ?? ""; ConfirmedWork = 1; }
@@ -167,8 +171,6 @@ public static partial class AIShare
     internal static List<ObjectID> AvailWallBag(World w, Entity p) => new List<ObjectID>();
     internal static void DeferIdleYield() { }
     internal static void DeferIdleEnded(bool ok) { }
-    internal static void TidyErrandYield(bool wait) { }
-    internal static void TidyErrandEnded(bool wait, bool done, TidyFailKind why, string reason = "", ErrandFailKind errandFail = ErrandFailKind.Other) { }
     internal static void SortYield() { }
     internal static void SortEnded(bool done, string reason, float now) { }
     internal static void OwedStoreEnded(PlanStep cur, bool done) { }
@@ -201,8 +203,6 @@ public static partial class AIBrain
 }
 public static partial class AIShare   // chest sorting, store routes, shares, tidy (AIShare.*.cs)
 {
-    internal static void TidyGoalEnded(GoalKind kind, string item, int count, int keep, bool endedWell, bool planStep, int bagAfter) { }
-    internal static void TidyGoalKeptRelease(string why) { }
     internal static bool OwedHostStore(World server, Entity player, ObjectID item, int count, int keep, int slot, ref string where, out string why) { why = null; return true; }
     public static bool HostStoreRoute(World server, Entity player, ObjectID item, ref int n, ref int keep, int slot, ref string destination, bool owedRouted = false) => true;
     public static void HostStoreBound(AIGoal g) { }
@@ -210,7 +210,6 @@ public static partial class AIShare   // chest sorting, store routes, shares, ti
     public static ShareBase StandingBase(float x, float y) => default;
     public static ChestPlaceDecision ChestPlaceCheckAt(World server, Entity player, int x, int y, bool craft, ObjectID item = ObjectID.None, int count = 1, string source = null) => new ChestPlaceDecision();
     public static void ChestTaken(ChestPlaceDecision d) { }
-    internal static void TidyPlanSet(string source) { }
     internal static void BindShown(string source) { }
 }
 public static class AIBaseStockReader
@@ -273,6 +272,7 @@ public static partial class AIMaintenance   // maintenance boundary + verbatim e
         public Pending Repair;
         public Pending Salvage;
         public GoalRepairState RepairGoal;
+        public GoalSalvageState SalvageGoal;
         public SalvageEnd SalvageEnded;
         public int LastResultRev = -1;
         public MaintenanceShortageFact LastShortage;
@@ -358,7 +358,7 @@ public static partial class AIMaintenance   // maintenance boundary + verbatim e
         };
     }
 
-    public static string CheckGoal(World world, Entity player, ObjectID item, int slot, string mode, string where, int[] slots = null, bool all = false) => null;
+    public static string CheckGoal(World world, Entity player, ObjectID item, int slot, string mode, string where, int[] slots = null, bool all = false, string from = null) => null;
     public static int[] RemainingRepairSlots() => null;
     public static string GoalWhere(World world, Entity player, string mode, string where) => where;
     public static void PinSalvage(World world, Entity player, AIGoal g) { }
@@ -403,6 +403,21 @@ public static partial class AIMaintenance   // maintenance boundary + verbatim e
     }
     internal static void RunRecordRepairConfirmedForTest(World w, Entity p, Pending pending, bool repaired)
         => RecordRepairConfirmed(Sync(w, p), pending, repaired);
+    internal static void SeedSalvageGoalForTest(World w, Entity p, GoalSalvageState sg)
+    {
+        var s = Sync(w, p);
+        s.SalvageGoal = sg;
+    }
+    internal static int SalvageEndedStageForTest(World w, Entity p)
+    {
+        var s = Sync(w, p);
+        return s.SalvageEnded == null ? -1 : s.SalvageEnded.Stage;
+    }
+    internal static string SalvageEndedFactForTest(World w, Entity p)
+    {
+        var s = Sync(w, p);
+        return s.SalvageEnded?.Fact ?? "";
+    }
     internal static bool RunSettleSalvageForTest(World w, Entity p, Pending pending, AIGoal endedGoal, out string fact, int runId = 0)
     {
         var s = Sync(w, p);
@@ -554,10 +569,6 @@ public static partial class AIBasePlan   // stage 8a farm fix notes 2-queue boun
     }
 }
 public static class SmeltBoard { public static void Remove(string name) { } }
-public static class AIKoreanItems
-{
-    public static string DisplayName(string idName) => idName == "RootSeed" ? "뿌리 씨앗" : "";
-}
 public static class AIGoalCountSources   // the goal count's sources: the bag the tests fill (AIBody.Bag); no chests, no craft chests
 {
     public static AIGoalCount.HaveResult Have(World server, Entity player, ObjectID id, Entity station = default, bool material = true)

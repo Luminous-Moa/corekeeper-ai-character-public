@@ -52,7 +52,7 @@ public sealed class StepResult { }
 // ---- the synthetic world
 // crossfill X2 (설계 6절 M7): Water's top is water (tileset 0), Lava water of tileset 3, Pit a pit — the old code reads no top of
 // a tile it cannot walk, so the old plans are the same
-public enum K : byte { Open, Wall, Root, Door, Obj, Brk, Water, Pit, Lava, WaterGround }   // crossfill2 C3: WaterGround = water over ground (walkable top)
+public enum K : byte { Open, Wall, Root, Door, Obj, Brk, Water, Pit, Lava, WaterGround, ImmuneWall, ImmuneFloor }   // crossfill2 C3: WaterGround = water over ground (walkable top)
 public struct SimCell
 {
     public K Kind;
@@ -111,6 +111,8 @@ public static class Sim
         switch (c.Kind)
         {
             case K.Wall: c.Map = AITravel.MapBlocked; c.Why = 3; c.HasMemTileset = true; c.MemTileset = (byte)c.Tileset; c.MemTilesetUnknown = false; c.OverGround = false; break;
+            case K.ImmuneWall: c.Map = AITravel.MapBlocked; c.Why = AIMapWhy.ImmuneWall; c.HasMemTileset = true; c.MemTileset = (byte)c.Tileset; c.MemTilesetUnknown = false; c.OverGround = false; break;
+            case K.ImmuneFloor: c.Map = AITravel.MapWalk; c.Why = 9; c.HasMemTileset = false; c.MemTilesetUnknown = false; c.OverGround = false; break;
             case K.Root: c.Map = AITravel.MapBlocked; c.Why = 4; c.HasMemTileset = true; c.MemTileset = (byte)c.Tileset; c.MemTilesetUnknown = false; c.OverGround = false; break;
             case K.Lava: c.Map = AITravel.MapBlocked; c.Why = 5; c.HasMemTileset = false; c.MemTilesetUnknown = false; c.OverGround = false; break;
             case K.Water: c.Map = AITravel.MapBlocked; c.Why = 6; c.HasMemTileset = false; c.MemTilesetUnknown = false; c.OverGround = false; break;
@@ -146,6 +148,7 @@ public static class AIVision
 public static class AITravel
 {
     internal const byte MapUnknown = 0, MapWalk = 1, MapBlocked = 2;
+    internal static int MapRev;
     internal static bool TestOnlyNothingNew;
     internal static AITravelRules.Cell Cell(int2 p) => new AITravelRules.Cell(p.x, p.y);
     internal readonly struct ObservedTile
@@ -194,7 +197,7 @@ public static class AITravel
         bool og = c.OverGround;
         byte state = og ? MapBlocked : c.Map;
         byte why = og || c.Map == MapWalk ? (byte)9 : c.Why;
-        byte ts = !og && c.Map == MapBlocked && (why == 3 || why == 4) && c.HasMemTileset && !c.MemTilesetUnknown
+        byte ts = !og && c.Map == MapBlocked && AIMapWhy.HasTileset(why) && c.HasMemTileset && !c.MemTilesetUnknown
             ? c.MemTileset
             : (byte)255;
         tile = new ObservedTile(state, why, ts, og);
@@ -213,7 +216,7 @@ public sealed class AITileReader
     public AITileReader(World server) { }
     public struct Cell
     {
-        public bool HasWall, HasOre, HasRoot, Walkable;
+        public bool HasWall, HasOre, HasRoot, HasImmune, Walkable;
         public bool HasWater, HasBridge;   // crossfill2 C3
         public TileCD Wall, Top, Root;
     }
@@ -226,6 +229,8 @@ public sealed class AITileReader
         switch (s.Kind)
         {
             case K.Wall: c.HasWall = true; c.Wall = new TileCD { tileset = s.Tileset, tileType = TileType.wall }; break;
+            case K.ImmuneWall: c.HasWall = true; c.HasImmune = true; c.Wall = new TileCD { tileset = s.Tileset, tileType = TileType.wall }; break;
+            case K.ImmuneFloor: c.HasImmune = true; c.Walkable = true; c.Top = new TileCD { tileType = TileType.ground }; break;
             case K.Root: c.HasRoot = true; c.Root = new TileCD { tileset = s.Tileset, tileType = TileType.bigRoot }; break;
             case K.Water: c.Top = new TileCD { tileset = 0, tileType = TileType.water }; break;
             case K.Lava: c.Top = new TileCD { tileset = 3, tileType = TileType.water }; break;

@@ -43,7 +43,7 @@ public sealed class BagTidySkill : AISkill
             var sort = AIInventoryBulk.Moves(server, player, "bag", Entity.Null, sortOnly: true).Find(m => m.mode == "sort_bag");
             if (sort == null) { _nothing = AIInventoryBulk.Stale(server, player, new AIInventoryMove { mode = "sort_bag", fromEntity = player, toEntity = player }) ?? "정렬 선택지 없음"; return true; }
             sort.goal = null;
-            _sub = new InventorySkill(sort);
+            _sub = new InventorySkill(sort, autoBagSort: IsAuto);
             if (!_sub.Start(server, player, now))
             {
                 var wk = _sub.ResolveWorkKey(); var rf = _sub.ResolveFailure();

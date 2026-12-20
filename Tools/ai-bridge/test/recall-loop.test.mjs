@@ -107,25 +107,24 @@ console.log('usage per call, the real reason in the parse detail, the first turn
   const once = (t) => t.split('보고 번호 ').length === 2;
   ok(once(t0) && t0.startsWith(num) && once(t1) && t1.split('\n').at(-2) === num && t1.startsWith('## 이번 보고에 맞춰 붙인 부분\nL\n\n이번 구간 보고(JSON):'), 'reportTurn: the report-number line once — first by default; with numberLast (and a lead) next to last, the lead first');
   ok(t1.split('\n').slice(0, -2).every((l) => !l.startsWith('보고 번호')) && reportTurn(b, { searchNote: 'n', numberLast: true }).split('보고 번호 ').length === 2, 'reportTurn numberLast: no number line anywhere before the end, with or without a lead');
-  // unusedfix-8 (sim-tidyask.md 변형 B): one line after the "for" line only when the report has tidy_ask with bag / soon and / or gear
+  // Only a nonempty equipment list requests a judgment, including older mixed reports.
   const FORL = '답은 JSON 하나만. "for"에는 {"report": 7, "goal_rev": 3}를 그대로 넣는다.';
-  const BOTH = '이번 보고에 tidy_ask가 있으니 답에 "stash"(tidy_ask.bag·soon의 물건마다)·"gear"(tidy_ask.gear의 u번호마다 keep|share|unused)도 넣는다.';
-  const BAGL = '이번 보고에 tidy_ask가 있으니 답에 "stash"(tidy_ask.bag·soon의 물건마다)도 넣는다.';
   const GEARL = '이번 보고에 tidy_ask가 있으니 답에 "gear"(tidy_ask.gear의 u번호마다 keep|share|unused)도 넣는다.';
   const T = (tidy_ask, o = {}) => reportTurn({ report_id: 7, goal_rev: 3, report: { wake: { trigger: 'plan_done' }, ...(tidy_ask === undefined ? {} : { state: { body: { tidy_ask } } }) } }, o);
   const last2 = (t) => t.split('\n').slice(-2);
   const how = 'h';
   const tb = T({ how, bag: 'Torch 12', soon: 'PlayerGrave 1', gear: ['u1 WoodMiningPick'] });
-  ok(last2(tb)[0] === FORL && last2(tb)[1] === BOTH, 'tidy_ask bag + gear: the both line right after the "for" line (the turn ends with it)', last2(tb).join(' | '));
-  ok(last2(T({ how, bag: 'Torch 12' }))[1] === BAGL && last2(T({ how, soon: 'PlayerGrave 1' }))[1] === BAGL && last2(T({ how, bag: 'Torch 12', gear: [] }))[1] === BAGL, 'tidy_ask bag or soon only (gear none / empty): the stash half only');
+  ok(last2(tb)[0] === FORL && last2(tb)[1] === GEARL && !tb.includes('"stash"'), 'legacy mixed report requests gear only');
+  for (const input of [{ bag: 'Torch 12' }, { soon: 'PlayerGrave 1' }, { bag: 'Torch 12', gear: [] }, { gear: 'u1' }])
+    ok(T(input).endsWith(FORL) && !T(input).includes('"stash"'), 'no gear array entries: no reminder');
   ok(last2(T({ how, gear: ['u1 WoodMiningPick', 'u2 CopperSword'] }))[1] === GEARL, 'tidy_ask gear only: the gear half only');
-  ok(last2(T({ how, bag: 'Torch 12', gear: ['u1'] }, { numberLast: true, searchNote: 'n', lead: 'L' })).join('\n') === FORL + '\n' + BOTH, 'with numberLast / lead too: still the last line, after the "for" line');
+  ok(last2(T({ how, bag: 'Torch 12', gear: ['u1'] }, { numberLast: true, searchNote: 'n', lead: 'L' })).join('\n') === FORL + '\n' + GEARL, 'with numberLast / lead too: still the last line, after the "for" line');
   // absent: the very bytes of the turn before this change (90018423 reportTurn, written out here)
   const oldTurn = (rep, searchNote) => ['보고 번호 7, 목표 수정 번호 3.', '이번 구간 보고(JSON):', JSON.stringify(rep), '', searchNote, '', FORL].join('\n');
   const repNo = { wake: { trigger: 'plan_done' } };
   ok(T(undefined, { searchNote: 'n' }) === oldTurn(repNo, 'n'), 'no tidy_ask: the turn is byte for byte the old one (nothing added)');
   ok(T({ how }, { searchNote: 'n' }) === oldTurn({ wake: { trigger: 'plan_done' }, state: { body: { tidy_ask: { how } } } }, 'n') && T({ how, gear: [] }, { searchNote: 'n' }).endsWith(FORL), 'tidy_ask with neither bag / soon nor gear: nothing added either');
-  ok(!tb.slice(0, -BOTH.length).includes('이번 보고에 tidy_ask가 있으니'), 'the line once, only at the end'); }
+  ok(!tb.slice(0, -GEARL.length).includes('이번 보고에 tidy_ask가 있으니'), 'the line once, only at the end'); }
 
 console.log('bad queries, 4 queries, recall with goal, empty recall, no for');
 { const r = rig([{ a: { decision: 'recall', for: FOR, recall: [] } }, { a: SET }]); const o = await go(r);

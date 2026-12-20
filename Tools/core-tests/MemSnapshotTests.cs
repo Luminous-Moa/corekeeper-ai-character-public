@@ -17,7 +17,7 @@ public static class MemSnapshotTests
     private static List<string[]> Rows(string path, string sql, params object[] a) { using (var c = Ro(path)) return c.Rows(sql, a); }
     private static string Join(IEnumerable<string[]> rows) => string.Join(" | ", rows.Select(r => string.Join(",", r.Select(x => x ?? "∅"))));
 
-    public static void Run() { FirstAndAgain(); Differences(); LaterLook(); PreChecks(); Cost(); Replay(); HeardTable(); }
+    public static void Run() { FirstAndAgain(); Differences(); LaterLook(); PreChecks(); Cost(); Replay(); HeardTable(); ImmuneOresClearedOnSnapshot(); }
 
     private static AIMemSnapshot.Tile T(string mark, int x, int y, long seen, string what = null, int whatId = 0, int ts = -1) => new AIMemSnapshot.Tile { Mark = mark, X = x, Y = y, Seen = seen, What = what, WhatId = whatId, Tileset = ts };
     private static AIMemSnapshot Memory(long utc)
@@ -227,5 +227,21 @@ JOIN event_entities ee ON ee.event_id = e.event_id AND ee.role = 'zone' JOIN ent
             s.Things.Add(c);
         }
         return s;
+    }
+
+    private static void ImmuneOresClearedOnSnapshot()
+    {
+        string db = MemProducerTests.NewDb(); var w = MemProducerTests.W(db, sync: true); var f = new AIMemFeed(w, "claude");
+        f.Snapshot(Memory(1000));
+        var trSnap = new AIMemSnapshot { Part = "travel", Utc = 1100, CellSize = 1 };
+        trSnap.ImmuneOresGone.Add(10); trSnap.ImmuneOresGone.Add(20);
+        trSnap.ImmuneOresGone.Add(99); trSnap.ImmuneOresGone.Add(99);
+        f.Snapshot(trSnap);
+        string afterClear = Join(Rows(db, "SELECT x, y, state FROM tile_marks WHERE mark = 'ore' ORDER BY x, y"));
+        f.Marks("ore", new List<AIMemMarks.Item> { new AIMemMarks.Item { X = 10, Y = 20, State = "present", What = "CopperOre", WhatId = 33, Tileset = 0 } }, 1200);
+        string afterRestore = Join(Rows(db, "SELECT x, y, state FROM tile_marks WHERE mark = 'ore' ORDER BY x, y"));
+        w.Stop(2000);
+        C(afterClear == "10,20,gone | 11,20,present" && afterRestore == "10,20,present | 11,20,present",
+            $"MDB-SN8 ImmuneOresGone clears legacy SQLite present ore rows without inserting non-ore rows, and re-observation restores present [clear={afterClear} restore={afterRestore}]");
     }
 }

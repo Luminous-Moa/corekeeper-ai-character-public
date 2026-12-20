@@ -89,6 +89,7 @@ public static class Program
         if (cmd == "perf-s1") { var ps = Type.GetType("PerfStage1Check"); if (ps == null) { Console.WriteLine("PERF STAGE 1 CHECKS FAILED: this tree has no PerfStage1Check"); return 1; } return (int)ps.GetMethod("Run").Invoke(null, null); }
         if (cmd == "perf-s2a") { var ps = Type.GetType("PerfStage2aCheck"); if (ps == null) { Console.WriteLine("PERF STAGE 2A CHECKS FAILED: this tree has no PerfStage2aCheck"); return 1; } return (int)ps.GetMethod("Run").Invoke(null, null); }
         if (cmd == "perf-s2b1") { var ps = Type.GetType("PerfStage2b1Check"); if (ps == null) { Console.WriteLine("PERF STAGE 2B1 CHECKS FAILED: this tree has no PerfStage2b1Check"); return 1; } return (int)ps.GetMethod("Run").Invoke(null, null); }
+        if (cmd == "perf-s3a") { var ps = Type.GetType("PerfStage3ACheck"); if (ps == null) { Console.WriteLine("PERF STAGE 3A CHECKS FAILED: this tree has no PerfStage3ACheck"); return 1; } return (int)ps.GetMethod("Run").Invoke(null, null); }
         if (cmd == "homebench") { var hb = Type.GetType("HomeBench")?.GetMethod("Run"); return hb == null ? 1 : (int)hb.Invoke(null, null); }
         if (cmd == "home") { var hm = Type.GetType("HomeCheck")?.GetMethod("Run"); if (hm == null) { Console.WriteLine("HOME CHECKS FAILED: this tree has no AIHomeMap"); return 1; } return (int)hm.Invoke(null, new object[] { seed, n }); }
         ulong digest = 14695981039346656037UL; int lines = 0, jobs = 0, fallbacks = 0, edgeExtra = 0;
@@ -125,6 +126,8 @@ public static class Program
         if (cmd == "check" && perfS1 != null) failures += (int)perfS1.Invoke(null, null);
         var perfS2b1 = Type.GetType("PerfStage2b1Check")?.GetMethod("Run");
         if (cmd == "check" && perfS2b1 != null) failures += (int)perfS2b1.Invoke(null, null);
+        var perfS3a = Type.GetType("PerfStage3ACheck")?.GetMethod("Run");
+        if (cmd == "check" && perfS3a != null) failures += (int)perfS3a.Invoke(null, null);
         var toolShort = Type.GetType("ToolShortCheck")?.GetMethod("Run");   // PlannedDamage on the tool the hand takes; a failed plan's tool-short reduction
         if (cmd == "check" && toolShort != null) failures += (int)toolShort.Invoke(null, null);
         // the game-data bonus is unknown (false) when AIMiningData is not wired in (no copy of its read here)

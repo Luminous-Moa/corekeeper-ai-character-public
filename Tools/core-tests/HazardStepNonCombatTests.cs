@@ -36,7 +36,6 @@ internal static class HazardStepNonCombatTests
         GoalKind goal,
         bool stepInCharge = false,
         bool idleInCharge = false,
-        bool tidyWaitInCharge = false,
         float hurtAt = 10f,
         int hp = 72,
         int maxHp = 100,
@@ -46,7 +45,6 @@ internal static class HazardStepNonCombatTests
         CombatGuardScene.AIBrain.Goal.kind = goal;
         CombatGuardScene.AIBrain.StepScriptInChargeResult = stepInCharge;
         CombatGuardScene.AIBrain.IdleInCharge = idleInCharge;
-        CombatGuardScene.AIBrain.TidyWaitInCharge = tidyWaitInCharge;
         CombatGuardScene.AIBrain.MaxHp = maxHp;
         w.EntityManager.PlayerHp = hp;
         CombatGuardScene.AICombatSense.Cur.Hp = hp;
@@ -139,7 +137,7 @@ internal static class HazardStepNonCombatTests
                 $"HSN 1A tile boundary (real NonCombatHazardTick): own={ownTileStarts}, diag1={diag1Starts}, dist2NoStart={dist2NoStart}, slowOnlyNoStart={slowOnlyNoStart}, noFloorNoStart={noFloorNoStart}");
         }
 
-        // ---- 3. 2A goal eligibility: None, StepScriptInCharge, IdleInCharge, TidyWaitInCharge positive; Maintenance without script ownership remains untouched
+        // ---- 3. 2A goal eligibility: None, StepScriptInCharge, IdleInCharge positive; Maintenance without script ownership remains untouched
         {
             var gw = new CombatGuardScene.World();
             var gp = new CombatGuardScene.Entity { Index = 1, Version = 1 };
@@ -162,11 +160,8 @@ internal static class HazardStepNonCombatTests
             SetupNonCombatScene(gw, GoalKind.None, idleInCharge: true, tiles: onAcid);
             bool idleOk = CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 10f) && CombatGuardScene.AIBody.StartSkillCalls == 1;
 
-            SetupNonCombatScene(gw, GoalKind.None, tidyWaitInCharge: true, tiles: onAcid);
-            bool tidyWaitOk = CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 10f) && CombatGuardScene.AIBody.StartSkillCalls == 1;
-
             // Non-script-owned step (stepInCharge: false): NonCombatHazardTick == false, StartSkillCalls == 0, no preparation cancelled
-            SetupNonCombatScene(gw, GoalKind.Maintenance, stepInCharge: false, idleInCharge: false, tidyWaitInCharge: false, tiles: onAcid);
+            SetupNonCombatScene(gw, GoalKind.Maintenance, stepInCharge: false, idleInCharge: false, tiles: onAcid);
             CombatGuardScene.AIBrain.RunBeginPreparation(gw, gp, 9.9f, "maintenance", false, false);
             var existing = CombatGuardScene.AIBrain.S.Preparation;
             bool maintBlocked = existing != null && !CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 10f)
@@ -179,8 +174,8 @@ internal static class HazardStepNonCombatTests
             CombatGuardScene.AIDetonate.Waiting = true;
             bool blastWaitBlocked = !CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 10f) && CombatGuardScene.AIBody.StartSkillCalls == 0;
 
-            Program.Check(noneOk && stepOk && idleOk && tidyWaitOk && maintBlocked && blastWaitBlocked,
-                $"HSN 2A goal eligibility & guards: none={noneOk}, step={stepOk}, idle={idleOk}, tidyWait={tidyWaitOk}, maintBlocked={maintBlocked}, blastWait={blastWaitBlocked}");
+            Program.Check(noneOk && stepOk && idleOk && maintBlocked && blastWaitBlocked,
+                $"HSN 2A goal eligibility & guards: none={noneOk}, step={stepOk}, idle={idleOk}, maintBlocked={maintBlocked}, blastWait={blastWaitBlocked}");
         }
 
         // ---- 4. Start failure / exception does NOT count toward 3A repeat and arms 5s cooldown (0 next-frame restarts)

@@ -226,10 +226,11 @@ foreach ($decl in @(
     'private static void NoteRejected\(', 'public static void OnBackUp\(', 'private static void AlertsSettled\(',
     'private static bool PendingFree\b',
     'private static void Answer\(', 'private static void Apply\(',
+    'private static bool DeferForIdleDeposit\(', 'private static bool PrepareDeferredCurrentStep\(',
     'private static void ApplyPlanPref\(', 'private static void MarkPlanPrefOrdersApplied\(',
     'internal static void ApplyStepExtras\(', 'private static void SetGoalFrom\(',
     'private static List<HostOrder> OnOrder\(', 'private static void ReportCompletionConflict\(',
-    'private static string CheckReason\(', 'private static string CheckFarmRootConfirm\(', 'private static void ClearInvalidUseRepeat\(', 'private static bool IsFirstStepTakeForInvalidUse\(', 'private static string TakeForInvalidUseWhy\(', 'private static bool IsInvalidUseStep\(', 'private static bool PlanHasInvalidUseStep\(', 'private static string CraftRefused\(', 'private static string StepForm\(',
+    'private static string CheckReason\(', 'private static string CheckFarmRootConfirm\(', 'private static bool IsFirstStepTakeForInvalidUse\(', 'private static string TakeForInvalidUseWhy\(', 'private static bool IsInvalidUseStep\(', 'private static string CraftRefused\(', 'private static string StepForm\(',
     'private static string Trim\('))
 {
     $planner += Get-Member $plannerLines $decl 'planner member'
@@ -239,8 +240,14 @@ $planner += Get-SourceMembers 'AIPlanner.StationIntent' @(
     'private static void StationIntentTaken\(World server, Entity player, float now, SiAt at, ref string note\)')
 $chestSortLines = Get-Content -LiteralPath (Join-Path $repoRoot 'Assets/AIPlayerSpike/Scripts/AIPlanner.ChestSort.cs') -Encoding utf8
 $planner += Get-Member $chestSortLines 'private static bool ChestFirstSkip\(' 'first step deferral'
+$planner += Get-SourceMembers 'AIPlanner.Share' @(
+    'private static void SoftSide\(', 'private static void ShareAfterDone\(')
+$planner += Get-SourceMembers 'AIPlanner.BagTidy' @(
+    'private static void BagTidyT1Held\(', 'private static void BagTidyPlanDone\(')
+$planner += Get-SourceMembers 'AIPlanner.UnusedMove' @(
+    'internal static bool UnusedStepGate\(', 'internal static void UnusedStepDone\(', 'private static void UnusedMoved\(')
 $bagTidyLines = (Get-Content -LiteralPath (Join-Path $repoRoot 'Assets/AIPlayerSpike/Scripts/AIPlanner.BagTidy.cs') -Raw -Encoding utf8) -split "`r?`n"
-foreach ($decl in @('internal static bool ReportBusy\b', 'internal static bool TidyWaitOpen\b', 'internal static bool HostHoldOpen\b', 'private static void AskLog\(', 'private static void BagTidyAnswerEnd\(int report\)', 'private static void BagTidyAnswerEnd\(int report, bool taken\)'))
+foreach ($decl in @('internal static bool HostHoldOpen\b', 'private static void BagTidyAnswerEnd\(int report\)', 'private static void BagTidyAnswerEnd\(int report, bool taken\)'))
 {
     $planner += Get-Member $bagTidyLines $decl 'bag-tidy member'
 }
@@ -252,7 +259,7 @@ foreach ($decl in @('private static StepResult LastEnd\b', 'private static Decis
 $lowHpLines = (Get-Content -LiteralPath (Join-Path $repoRoot 'Assets/AIPlayerSpike/Scripts/AIPlanner.LowHp.cs') -Raw -Encoding utf8) -split "`r?`n"
 $planner += Get-Member $lowHpLines 'static void PendingPut\(' 'low-hp PendingPut'
 $storeRouteLines = (Get-Content -LiteralPath (Join-Path $repoRoot 'Assets/AIPlayerSpike/Scripts/AIPlanner.StoreRoute.cs') -Raw -Encoding utf8) -split "`r?`n"
-foreach ($decl in @('private static string RouteTail\(', 'private static void RoutePass\(', 'private static bool RouteBlocked\('))
+foreach ($decl in @('private static bool IsPlannedTidy\(', 'private static bool TidyGate\(', 'private static string RouteTail\(', 'private static void RoutePass\(', 'private static bool RouteBlocked\('))
 {
     $planner += Get-Member $storeRouteLines $decl 'store-route member'
 }
@@ -266,11 +273,24 @@ $planner += Get-Member $planShortLines 'internal static List<string> PeekPlanAnd
 $coopLines = (Get-Content -LiteralPath (Join-Path $repoRoot 'Assets/AIPlayerSpike/Scripts/AIPlanner.Coop.cs') -Raw -Encoding utf8) -split "`r?`n"
 foreach ($decl in @(
     'public const string CoopTrigger\b',
+    'private const float CoopTickIntervalSeconds\b', 'private const float CoopExpireIntervalSeconds\b',
+    'private static float _coopExpireNextAt\b', 'private static List<string> CollectOnlineIds\(',
+    'internal static void TickCoop\(', 'private static bool CoopHeldCurrent\(',
+    'private static bool SupersededCoopAlert\(',
     'internal static bool CoopSendNow\(float now, ref string pendingTrigger, ref float retryAt\)',
-    'private static bool CoopSendNow\(float now\)'))
+    'private static bool CoopSendNow\(World server, float now\)',
+    'private static void DrainBoardAlertsToState\(', 'private static bool HasCoopParticipant\(',
+    'private static List<CoopView> RefreshCoop\(', 'private static string CoopNoticeReason\(', 'private static void ReplaceCoopProgress\(',
+    'internal static IReadOnlyList<CoopAlertEvent> TakeCoopAlerts\(World',
+    'internal static List<CoopView> CoopSnapshotFor\(', 'private static string MemberNameOf\(',
+    'private static string ValidateCoopItem\(', 'private static void LinkEscortGrave\('))
 {
     $planner += Get-Member $coopLines $decl 'coop member'
 }
+# Exercise the production escort lifecycle with the harness's test agents and positions.
+$escortStart = [Array]::FindIndex([string[]]$coopLines, [Predicate[string]]{param($line) $line.StartsWith('    internal static void OnCoopDown(')})
+if ($escortStart -lt 0) { throw 'Missing escort lifecycle' }
+$planner += ($coopLines[$escortStart..($coopLines.Count-1)] -join [Environment]::NewLine).TrimEnd().TrimEnd('}') + [Environment]::NewLine
 $nextLine = @($plannerLines | Where-Object { $_.Contains('if (S._planNext) { S._planNext = false; ') -and $_.Contains('StartNextStep(') })   # the line may time StartNextStep in a frame-profiler section
 if ($nextLine.Count -ne 1) { throw 'Actual next-step scheduler changed' }
 $resumeLine = @($plannerLines | Where-Object { $_.Contains('HeldResumeTick(server, player, now);') })   # a waiting keep on a held step starts it again just before the next-step line
@@ -340,10 +360,10 @@ $releaseAt = Get-BindLine '^\s*finally\b' 'end of order transfer'
 if ($captureAt -le $setAt -or $sourceAt -le $captureAt -or $recheckAt -le $sourceAt -or $startGoal -le $recheckAt -or $goalFrom -le $startGoal -or $goalOwn -le $goalFrom -or $goalTo -le $goalOwn -or $releaseAt -le $goalTo) {
     throw 'Actual accepted-plan order changed. Keep the previous goal, carry, the step 1 recheck, both SetGoalFrom paths and finally together before Applied++'
 }
-# the lines not taken (the side work) may end the answer early or refuse it: only the six known early returns, else stop
+# the lines not taken (the side work) may end the answer early or refuse it: only the seven known early returns, else stop
 $taken = @(0..$headEnd) + $setAt + @($captureAt..$sourceAt) + @($startGoal..($bindLines.Count - 1))
 $exits = @(for ($i = 0; $i -lt $bindLines.Count; $i++) { if ($taken -notcontains $i -and (($bindLines[$i] -replace '//.*$', '') -match '\breturn\b|(AppendRejected|NotePartialReject)\(|_pendingTrigger\s*=')) { $bindLines[$i].Trim() } })
-if ($exits.Count -ne 6 -or @($exits | Where-Object { $_ -notmatch '^return;' }).Count -ne 0) { throw "Actual accepted-plan side branches changed ($($exits.Count) return/refusal lines not taken, 6 known): $($exits -join ' | ')" }
+if ($exits.Count -ne 7 -or @($exits | Where-Object { $_ -notmatch '^return;' }).Count -ne 0) { throw "Actual accepted-plan side branches changed ($($exits.Count) return/refusal lines not taken, 7 known): $($exits -join ' | ')" }
 $bind = $bindLines[$taken] -join "`n"
 $planner = $planner.Substring(0, $planner.LastIndexOf('}')) + "public static void ApplyPlanForTest(World server, Entity player, float now, List<PlanStep> steps, List<HostOrder> followed, string src) { bool askedBefore = _askedAgain; _askedAgain = false; var a = new {why = `"fixture accepted reasoning`", decision = `"set`"}; if (S.LastDecision == null) S.LastDecision = new DecisionFacts { Decision = `"set`", Why = a.why, Report = _reqReport, At = now, Unix = UnixNow, AppliedSeq = AITimelineSeq.Next() };`n" + $bind + "`n}`n}"
 # The keep / ask answer branch from AIPlanner.cs: order application (OnOrder), HeldAnswer, bindSrc selection, and BindKeepFollow.
@@ -403,6 +423,8 @@ foreach ($decl in @(
     'internal static string ErrandFailWords\b',
     'internal static ErrandFailKind ErrandFailKind\b',
     'internal static string ErrandFailKey\b',
+    'internal static string ErrandFailMode\b',
+    'internal static ObjectID ErrandFailItem\b',
     'internal static bool ErrandFailUnseen\b',
     'internal static bool TryMatchErrandUnseenFail\(',
     'internal static bool ClearErrandFailFor\('))
@@ -415,15 +437,16 @@ foreach ($decl in @(
     'private sealed class CraftScriptRun\b',
     'private static readonly Dictionary<string, CraftScriptRun> _csRuns\b',
     'private static CraftScriptRun CsRun\b',
-    'internal static bool TidyWaitInCharge\b',
+    'internal static bool TryRunningIdleDeposit\(',
+    'internal static bool IsIdleDepositInFlight\(',
     'internal static bool IdleInCharge\b',
     'internal static bool IdleRetryHold\(',
-    'internal static bool TidyWaitRetryHold\(',
     'public const float CraftScriptHeartbeatSeconds\b',
     'private static CraftScriptState CsState\(',
     'internal static bool IsDirectGoal\(',
     'private static bool DirectSkillMatches\(',
     'internal static bool DirectChestPin\(',
+    'internal static bool TryDirectChestPinTile\(',
     'private static void SetDirectChestPin\(',
     'internal static void CarryDirectChestRun\(',
     'internal static bool ReleaseDirectChestApproach\(',
@@ -446,9 +469,6 @@ foreach ($decl in @(
     'private static void CraftScriptEnded\(',
     'private static void IdlePick\(',
     'private static void IdleApply\(',
-    'private static void TidyWaitPick\(',
-    'private static void TidyWaitApply\(',
-    'private static void ApplyQuickStack\(',
     'private static void ApplyIdleWork\(',
     'private static void ApplyIdleReflex\(',
     'private static bool ConfirmIdleSkillStarted\(',
@@ -456,7 +476,7 @@ foreach ($decl in @(
     'private static void ClearCraftPick\(',
     'private static bool CraftScriptPickSafe\(',
     'private static readonly HashSet<string> _csLoaded\b',
-    'private static int _storeWhyRev\b',
+    'private static ChestBlock CandidateChestBlock\(',
     'internal const string TeamStationLabel\b',
     'internal const string SmeltNearLabel\b',
     'private static string CraftRoleOf\(',
@@ -494,6 +514,7 @@ foreach ($decl in @(
     $prepPart += Get-Member $prepLines $decl 'AIBrain.Preparation member'
 }
 $prepPart += "    internal sealed partial class Preparation {`n"
+$prepPart += Get-Member $prepLines '    internal ChestBlocks ChestBlocks;' 'AIBrain.Preparation chest candidate facts'
 $prepPart += Get-Member $prepLines '    public Preparation\(World world, Entity player,' 'AIBrain.Preparation constructor'
 $prepPart += "    }`n"
 $destBoundary = "using System;`nusing System.Collections.Generic;`nusing System.Diagnostics;`nusing Unity.Entities;`nusing Unity.Mathematics;`nusing UnityEngine;`n" + $destAreaDecl + "`npublic static partial class AIBase {`n" + $baseErrandPart + "`n}`npublic static partial class AIBrain {`n" + $destBrainPart + $craftBlockPart + $moveApproachPart + $prepPart + "`n}"

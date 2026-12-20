@@ -22,6 +22,7 @@ public static class ReportVitalsTests
         FightShouldRecordAndUnix();
         DownEntryAndSlim();
         GraveAskPurityAndBridgeJson();
+        RecoverySupply();
         Wiring();
     }
 
@@ -238,6 +239,66 @@ public static class ReportVitalsTests
             && lossNames == "down,ago_s,fell,items_count,grave" && graveNames == "found,gone,state,at"
             && askNames == "grave,times,downs,heard",
             $"RV5-20b BridgeJson v1 sends only the read members: hp {hpNames} | {rootNames} | loss {lossNames} | grave {graveNames} | ask {askNames}");
+    }
+
+    static void RecoverySupply()
+    {
+        var facts = new ReportVitalsFacts { Hp = new HpFact { Hp = 120, MaxHp = 120 } };
+        string note = AIReportVitals.HpNote(facts);
+        var supply = facts.Supply = new RecoverySupplyFact { BaseId = "tile:3,-9" };
+        using var missing = JsonDocument.Parse(AIReportVitals.BridgeJson(facts, s => s));
+        var unknown = missing.RootElement.GetProperty("supply");
+        facts.Supply = AIReportVitals.CaptureBagSupply(supply, Array.Empty<StockBagSlotFact>(), null, null);
+        Program.Check(!supply.BagComplete && supply.Bag.Count == 0 && facts.Supply != supply,
+            "RV5-25a: bag inspection leaves the gathered chest snapshot untouched");
+        using var empty = JsonDocument.Parse(AIReportVitals.BridgeJson(facts, s => s));
+        var zero = empty.RootElement.GetProperty("supply");
+        Program.Check(!unknown.GetProperty("bag_complete").GetBoolean() && zero.GetProperty("bag_complete").GetBoolean()
+            && zero.GetProperty("bag").GetArrayLength() == 0 && !zero.GetProperty("chests_complete").GetBoolean()
+            && zero.GetProperty("chests").GetArrayLength() == 0,
+            "RV5-25: empty confirmed bag differs from missing bag and partial chest knowledge");
+
+        var slots = new List<StockBagSlotFact>
+        {
+            new StockBagSlotFact { Item = "HeartBerry", Count = 2 },
+            new StockBagSlotFact { Item = "HeartBerry", Count = 1 },
+            new StockBagSlotFact { Item = "HealingPotion", Count = 1 },
+            new StockBagSlotFact { Item = "Dish", Variation = 123456, Count = 3 },
+            new StockBagSlotFact { Item = "Dish", Variation = 234567, Count = 2 },
+            new StockBagSlotFact { Item = "Unsafe", Count = 8 },
+            new StockBagSlotFact { Item = "Unknown", Count = 1 }
+        };
+        int queries = 0;
+        supply = facts.Supply = new RecoverySupplyFact { BaseId = "tile:3,-9" };
+        supply = facts.Supply = AIReportVitals.CaptureBagSupply(supply, slots,
+            (item, variant) => (item != "Unknown", item != "Unsafe", item != "HealingPotion"),
+            item => { queries++; return item == "HeartBerry" ? 2 : 1; });
+        var berry = supply.Bag.Find(x => x.ItemId == "HeartBerry");
+        Program.Check(queries == 3 && supply.Bag.Count == 4 && !supply.BagComplete
+            && berry != null && berry.Total == 3 && berry.Available == 1 && berry.Food
+            && supply.Bag.Exists(x => x.ItemId == "HealingPotion" && x.Available == 0 && !x.Food)
+            && supply.Bag.Exists(x => x.Variation == 123456 && x.Available == null)
+            && supply.Bag.Exists(x => x.Variation == 234567 && x.Available == null),
+            "RV5-26: count each item share once across stacks, never assign a partial debt to a guessed variation");
+
+        supply.Chests.Add(new RecoverySupplyItem { ItemId = "HealingPotion", OpenedUnix = 1796484398, Total = 3, Available = 1 });
+        using var doc = JsonDocument.Parse(AIReportVitals.BridgeJson(facts, s => s));
+        var data = doc.RootElement.GetProperty("supply");
+        var chest = data.GetProperty("chests")[0];
+        bool variation = false;
+        foreach (var row in data.GetProperty("bag").EnumerateArray())
+            if (row.GetProperty("variation").GetInt32() == 123456)
+                variation = row.GetProperty("available").ValueKind == JsonValueKind.Null && !row.TryGetProperty("opened_unix", out _);
+        Program.Check(AIReportVitals.HpNote(facts) == note && data.GetProperty("base").GetString() == "tile:3,-9"
+            && variation && chest.GetProperty("item").GetString() == "HealingPotion" && !chest.GetProperty("food").GetBoolean()
+            && chest.GetProperty("total").GetInt32() == 3 && chest.GetProperty("available").GetInt32() == 1
+            && chest.GetProperty("opened_unix").GetInt64() == 1796484398 && !chest.TryGetProperty("variation", out _),
+            "RV5-27: full-health supply is optional in v1 and does not change hp_note");
+
+        var allOwed = new RecoverySupplyFact { BaseId = "base" };
+        allOwed = AIReportVitals.CaptureBagSupply(allOwed, slots, (item, variant) => (true, item == "Dish", true), item => 5);
+        Program.Check(allOwed.BagComplete && allOwed.Bag.Count == 2 && allOwed.Bag.TrueForAll(x => x.Available == 0),
+            "RV5-28: fully owed variants have a known zero available even without individual debt records");
     }
 
     static void Wiring()

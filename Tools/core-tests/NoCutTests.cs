@@ -205,8 +205,11 @@ public static class NoCutTests
         Check(Long.Length > 300 && head.Length > 80 && gt.Contains("실패: " + Long + " — ") && ght.Contains("실패: " + head + " — ") && !ght.Contains("(1,-3)까지")
               && ct.Contains("실패: " + Long + " — ") && cht.Contains("실패: " + head + " — ") && !(gt + ght + ct + cht).Contains("…"),
             $"NC1 scripts: the gather / craft left-out tables say the failure whole ({Long.Length} chars), its short words ({head.Length} chars) when given: {ght}");
-        string named = CraftScriptState.NamedStoreNote("chest:-73,31", true, Long, "");
-        Check(named == Long + " — 다른 상자로 넘기지 않음", "NC1 scripts: the named chest's blocked words keep the last errand's failure whole: " + named.Substring(named.Length - 40));
+        var facts = new CraftFacts { Step = GoalKind.Store, StepKey = "store", Hp = 100, MaxHp = 100, Hunger = 80,
+            ErrandFailed = true, ChestNoWay = true, ChestFailure = ChestBlock.FromErrand(ErrandFailKind.WalkBlocked,
+                AIStockWords.TriedChestWords(-73, 31, "Wood", true, Long, ErrandFailKind.WalkBlocked)) };
+        var named = new CraftScriptState(1).Decide(new List<CraftRow>(), facts, CraftScriptParams.Default);
+        Check(named.Blocked && named.BlockedWhy.Contains(Long), "NC1 scripts: the named chest's blocked words keep the last errand's failure whole");
     }
 
     // NC1 reports: life_observation's reason, recent_failures' group reason and the life list's repeated-failure words whole
@@ -274,16 +277,14 @@ public static class NoCutTests
               && !RoslynRules.HasIdentifier(report, "ReasonChars") && !HasCallWithFirstArg(report, "TrimReason", "_head"),
             "NC1 AST wiring: NoteEnd gets s.FailHead; AIStallText.Targets / BlindNote / CleanReason wired; no reason cut in gather/craft/life/farm/failure report");
         bool noTrimInEvents = !cs.DescendantNodes().OfType<InvocationExpressionSyntax>()
-            .Where(inv => RoslynRules.MatchesCall(inv, "AIShare.TidyErrandEnded")
-                || RoslynRules.MatchesCall(inv, "AIShare.SortEnded")
+            .Where(inv => RoslynRules.MatchesCall(inv, "AIShare.SortEnded")
                 || RoslynRules.MatchesCall(inv, "EventRecord.StorageDepositWaitFailed"))
             .Any(inv => RoslynRules.HasCall(inv.ArgumentList, "Trim"));
         Check(RoslynRules.HasCall(cs, "EventRecord.StorageDepositWaitFailed")
-              && RoslynRules.HasCall(cs, "AIShare.TidyErrandEnded")
               && RoslynRules.HasCall(cs, "AIShare.SortEnded")
               && !RoslynRules.HasMemberAccess(cs, "AISmeltRules.TakeEmptyHead")
               && noTrimInEvents && !HasCallWithFirstArg(cs, "Trim", "emptyText"),
-            "NC1 AST wiring: idle deposit / tidy / sort ends and empty take blocked words pass reasons whole without Trim or TakeEmptyHead");
+            "NC1 AST wiring: idle deposit / sort ends and empty take blocked words pass reasons whole without Trim or TakeEmptyHead");
     }
 
     // NC7 budgets on the ways that lost their cut: a step script's re-plan targets (300) — whole targets from the first, the rest

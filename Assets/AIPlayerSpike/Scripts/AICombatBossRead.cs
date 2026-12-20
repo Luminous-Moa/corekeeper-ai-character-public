@@ -76,6 +76,7 @@ public static class AICombatBossRead
         _allowGraceUntil.Clear();
         _approachBlockedUntil.Clear();
         _recoveryRetryCache.Clear();
+        _passByTrack.Clear();
     }
 
     private static void SafeDisposeQuery(ref EntityQuery q)
@@ -304,6 +305,103 @@ public static class AICombatBossRead
             return false;
         }
         return headDist <= AICombatBoss.BossSenseRange;
+    }
+
+    // Frame-isolated segment position tracking for non-target multi-segment boss pass-by sweep detection.
+    // Reuses the same (PrevPos, CurPos) pair across multiple calls or AI agents within the same frame.
+    private struct PassByTrack { public int LastFrame; public float2 PrevPos; public float2 CurPos; }
+    private static readonly Dictionary<(int idx, int ver), PassByTrack> _passByTrack = new Dictionary<(int, int), PassByTrack>();
+    private static readonly List<AICombatBoss.PassBySegment> _passBySegScratch = new List<AICombatBoss.PassBySegment>(16);
+
+    private static float2 ReadPassByPrev(Entity seg, float2 curPos, int frame)
+    {
+        var key = (seg.Index, seg.Version);
+        if (_passByTrack.TryGetValue(key, out var tr))
+        {
+            if (tr.LastFrame == frame) return tr.PrevPos;
+            float2 prev = math.distancesq(tr.CurPos, curPos) > 25f ? curPos : tr.CurPos;
+            _passByTrack[key] = new PassByTrack { LastFrame = frame, PrevPos = prev, CurPos = curPos };
+            return prev;
+        }
+        if (_passByTrack.Count > 128) _passByTrack.Clear();
+        _passByTrack[key] = new PassByTrack { LastFrame = frame, PrevPos = curPos, CurPos = curPos };
+        return curPos;
+    }
+
+    // Evaluates whether a non-target patrolling multi-segment boss (e.g., Ghorm) intersects the character's position
+    // or travel sweep, returning a lateral sidestep direction without triggering boss combat or boss-flee reporting.
+    public static bool TryReadNonTargetPassByDodge(
+        World server, Entity player, AICombatSense.Reads sense, float now,
+        out float2 dodgeMove, out Entity bossEntity, out string bossName)
+    {
+        dodgeMove = float2.zero;
+        bossEntity = Entity.Null;
+        bossName = "";
+        if (sense == null || sense.Foes == null || sense.Foes.Count == 0) return false;
+        EnsureWorldState();
+        var em = server.EntityManager;
+        float3 me = sense.Me;
+        int frame = Time.frameCount;
+        CombatGround g = sense.Ground != null && sense.Ground.Built ? sense.Ground : AICombatSense.Ground(server, player, sense, now);
+
+        for (int i = 0; i < sense.Foes.Count; i++)
+        {
+            var f = sense.Foes[i];
+            if (f == null || f.Hp <= 0 || f.E == Entity.Null || !em.Exists(f.E)) continue;
+            if (!AICombatBoss.TryGetSpec((int)f.Id, out var spec) || !spec.HasMultiSegments) continue;
+            if (f.TargetsMe) continue;
+
+            float3 headPos = f.Pos;
+            bool headValid = math.all(math.isfinite(headPos.xz));
+            bool hasSnake = em.HasComponent<SnakeMovementStateCD>(f.E);
+            SnakeMovementStateCD snake = hasSnake ? em.GetComponentData<SnakeMovementStateCD>(f.E) : default;
+            float segRadius = AICombatBoss.GhormSegmentHazardRadius;
+            if (hasSnake && math.isfinite(snake.attackRadius) && snake.attackRadius > 0.5f)
+                segRadius = math.max(segRadius, snake.attackRadius + 0.9f);
+
+            bool hasDir = false;
+            float2 dir = float2.zero;
+            if (hasSnake && headValid)
+            {
+                dir = snake.facingDirection.xz;
+                if (!math.all(math.isfinite(dir)) || math.lengthsq(dir) <= 1e-4f) dir = snake.currentDirection.xz;
+                if (math.all(math.isfinite(dir)) && math.lengthsq(dir) > 1e-4f) { dir = math.normalize(dir); hasDir = true; }
+            }
+
+            _passBySegScratch.Clear();
+            if (em.HasBuffer<SnakeSegmentsBuffer>(f.E))
+            {
+                var segs = em.GetBuffer<SnakeSegmentsBuffer>(f.E, true);
+                for (int s = 0; s < segs.Length; s++)
+                {
+                    Entity se = segs[s].segment;
+                    if (se == Entity.Null || !em.Exists(se) || !em.HasComponent<LocalTransform>(se)) continue;
+                    float3 sp = em.GetComponentData<LocalTransform>(se).Position;
+                    if (!math.all(math.isfinite(sp.xz))) continue;
+                    float2 prev = ReadPassByPrev(se, sp.xz, frame);
+                    _passBySegScratch.Add(new AICombatBoss.PassBySegment { X = sp.x, Y = sp.z, PrevX = prev.x, PrevY = prev.y, Radius = segRadius });
+                }
+            }
+            if (_passBySegScratch.Count == 0 && headValid)
+            {
+                float2 prev = ReadPassByPrev(f.E, headPos.xz, frame);
+                _passBySegScratch.Add(new AICombatBoss.PassBySegment { X = headPos.x, Y = headPos.z, PrevX = prev.x, PrevY = prev.y, Radius = segRadius });
+            }
+
+            float lineLen = AICombatBoss.GhormPatrolLineLen;
+            float lineHalfW = AICombatBoss.GhormLineHalfW;
+            float backCorridorLen = (spec.HasMultiSegments && _passBySegScratch.Count < 2) ? 18f : 2.5f;
+            if (AICombatBoss.EvaluateNonTargetPassBy(
+                me.x, me.z, headPos.x, headPos.z, dir.x, dir.y, hasDir, lineLen, lineHalfW,
+                _passBySegScratch, g, out float mx, out float my, backCorridorLen))
+            {
+                dodgeMove = new float2(mx, my);
+                bossEntity = f.E;
+                bossName = f.Name ?? f.Id.ToString();
+                return true;
+            }
+        }
+        return false;
     }
 
     // Returns the shortest distance from me to the boss, checking body segments when present.
@@ -1630,6 +1728,80 @@ public static class AICombatBossRead
                 AddHazard(hazards, ref count, BossHazard.Line(p.x, p.z, dir.x, dir.y, halfW, 12f));
             }
         }
+    }
+
+    // Collects live hostile projectiles within maxDist into dst using the cached projectile query (zero allocation after warmup).
+    // Returns false when an unexpected ECS read exception occurred so callers do not treat read failures as clear frames.
+    public static bool CollectEnemyProjectiles(World server, float3 me, float maxDist, List<LiveProjectile> dst)
+    {
+        if (dst == null) return false;
+        dst.Clear();
+        if (server == null || !server.IsCreated || !math.all(math.isfinite(me.xz))) return false;
+        try
+        {
+            EnsureCombatQueries(server);
+            if (_projQ.IsEmpty) return true;
+            var em = server.EntityManager;
+            using (var ents = _projQ.ToEntityArray(Allocator.Temp))
+            using (var projs = _projQ.ToComponentDataArray<ProjectileCD>(Allocator.Temp))
+            using (var xfs = _projQ.ToComponentDataArray<LocalTransform>(Allocator.Temp))
+            {
+                int n = math.min(ents.Length, math.min(projs.Length, xfs.Length));
+                for (int i = 0; i < n; i++)
+                {
+                    float3 p = xfs[i].Position;
+                    if (!math.all(math.isfinite(p.xz))) continue;
+                    float dist = math.distance(p.xz, me.xz);
+                    if (dist > maxDist) continue;
+
+                    var e = ents[i];
+                    if (IsEntityDestroyed(em, e)) continue;
+                    if (em.HasComponent<HealthCD>(e) && em.GetComponentData<HealthCD>(e).health <= 0) continue;
+                    if (AIEnemyFilter.IsPlayerOwnedOrFriendly(em, e)) continue;
+                    if (em.HasComponent<HealingProjectileCD>(e) && em.GetComponentData<HealingProjectileCD>(e).sameFactionHealingPercentage > 0f) continue;
+
+                    float2 dir = projs[i].GetDirection();
+                    if ((!math.all(math.isfinite(dir)) || math.lengthsq(dir) < 1e-4f) && em.HasComponent<ProjectileSetupCD>(e))
+                    {
+                        float rad = em.GetComponentData<ProjectileSetupCD>(e).directionRadians;
+                        if (math.isfinite(rad)) dir = new float2(math.cos(rad), math.sin(rad));
+                    }
+                    if (!math.all(math.isfinite(dir)) || math.lengthsq(dir) < 1e-4f) continue;
+                    dir = math.normalize(dir);
+
+                    float spd = 10f;
+                    if (em.HasComponent<MovementSpeedCD>(e))
+                    {
+                        float rawSpd = em.GetComponentData<MovementSpeedCD>(e).speed;
+                        float mod = em.HasComponent<MovementSpeedModifierCD>(e) ? em.GetComponentData<MovementSpeedModifierCD>(e).Value : 1f;
+                        if (math.isfinite(rawSpd) && math.isfinite(mod))
+                        {
+                            float effSpd = rawSpd * mod;
+                            if (effSpd > 0.05f) spd = effSpd;
+                        }
+                    }
+                    float dmgR = math.isfinite(projs[i].damageRadius) && projs[i].damageRadius > 0.05f ? projs[i].damageRadius : 0.5f;
+                    int ownerId = -1;
+                    if (em.HasComponent<OwnerReferenceCD>(e))
+                    {
+                        Entity ow = em.GetComponentData<OwnerReferenceCD>(e).owner;
+                        if (ow != Entity.Null) ownerId = ow.Index;
+                    }
+                    dst.Add(new LiveProjectile
+                    {
+                        OwnerId = ownerId,
+                        X = p.x,
+                        Y = p.z,
+                        DirX = dir.x,
+                        DirY = dir.y,
+                        Speed = spd,
+                        Radius = dmgR,
+                    });
+                }
+            }
+            return true;
+        }
+        catch { return false; }
     }
 
     private static void CollectNearestMinion(

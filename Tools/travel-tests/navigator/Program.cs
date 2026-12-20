@@ -410,14 +410,15 @@ public static class Program
             $"Rec1: dropped unsent first press with arriveNow=true arrives immediately without re-opening door (st={st} usePress={biAfter.usePress} asked={AIBody.UseAsked})");
     }
 
-    // Assertion 5: Host door first observed open on hard timeout boundary (>60.0s) -> OweHostDoor runs BEFORE timeout exit,
-    // plus boundary check: 60.0s continues Moving, 60.1s expires with SkillEnd.Timeout.
+    // Assertion 5: Host door first observed open on hard timeout boundary (within DoorPass SafetyNet) -> OweHostDoor runs BEFORE timeout exit,
+    // plus boundary check: exact hardSeconds continues Moving, +0.1s expires with SkillEnd.Timeout.
     static void TestHardTimeoutAndHostOweOrder()
     {
         int2 door = T(2, 0);
         SetupDoorCorridor("door-timeout-owe", door, hostDoor: true, startX: 0, endX: 4);
         var w = new AIWalkStep();
-        w.Start(world, player, T(4, 0), 0.45f, 0f, StallPolicy.HardSeconds(60f));
+        const float hardLimit = 3.0f;
+        w.Start(world, player, T(4, 0), 0.45f, 0f, StallPolicy.HardSeconds(hardLimit));
         float t = 0f;
         bool drop = false, fn = false, ff = false, fm = false, so = true;
         var pids = new List<int>();
@@ -436,20 +437,20 @@ public static class Program
             }
             ApplyBody(bi, door, 0.05f, dropFirstPress: false, ref drop, pids, ref fn, ref ff, ref fm, ref so, expectedSlot: -1);
         }
-        // At exact 60.0s with door still closed: must still be Moving (not expired yet).
-        Time.realtimeSinceStartup = 60.0f;
-        var st60 = w.Step(world, player, 60.0f, out _, arriveNow: false, holdSlot: -1);
-        bool notOwedAt60 = AIEdge.OwedHostDoors.Count == 0;
-        // Now on the expiry frame (60.1s), the door opens for the very first time!
+        // At exact hardLimit with door still closed (inside DoorPass SafetyNet wait): must still be Moving.
+        Time.realtimeSinceStartup = hardLimit;
+        var stAt = w.Step(world, player, hardLimit, out _, arriveNow: false, holdSlot: -1);
+        bool notOwedAtLimit = AIEdge.OwedHostDoors.Count == 0;
+        // Now on the expiry frame (+0.1s), the door opens for the very first time!
         AIEdge.Doors[door].variation = 3;
-        Time.realtimeSinceStartup = 60.1f;
-        var st601 = w.Step(world, player, 60.1f, out _, arriveNow: false, holdSlot: -1);
-        AIEdge.Events.Add($"end:{st601}:{w.FailCode}");
+        Time.realtimeSinceStartup = hardLimit + 0.1f;
+        var stOver = w.Step(world, player, hardLimit + 0.1f, out _, arriveNow: false, holdSlot: -1);
+        AIEdge.Events.Add($"end:{stOver}:{w.FailCode}");
         int oweIdx = AIEdge.Events.FindIndex(e => e == $"owe:{door.x},{door.y}");
         int endIdx = AIEdge.Events.FindIndex(e => e == "end:Failed:Timeout");
         bool doorNote = w.FailReason.Contains("문 통과 보류 중");
-        Check(pressIssued && st60 == WalkStatus.Moving && notOwedAt60 && st601 == WalkStatus.Failed && w.FailCode == SkillEnd.Timeout && oweIdx >= 0 && oweIdx < endIdx && doorNote,
-            $"H3/H4-5: 60.0s continues, 60.1s fails Timeout with door note ({w.FailReason}), and OweHostDoor fires BEFORE timeout exit (events=[{string.Join(" -> ", AIEdge.Events)}])");
+        Check(pressIssued && stAt == WalkStatus.Moving && notOwedAtLimit && stOver == WalkStatus.Failed && w.FailCode == SkillEnd.Timeout && oweIdx >= 0 && oweIdx < endIdx && doorNote,
+            $"H3/H4-5: {hardLimit:F1}s continues, {hardLimit + 0.1f:F1}s fails Timeout with door note ({w.FailReason}), and OweHostDoor fires BEFORE timeout exit (events=[{string.Join(" -> ", AIEdge.Events)}])");
     }
 
     // Assertion 6 (K3): SearchNone, NavFail.NoWay (retry exhausted), DoorStep, Timeout evidence/reason/code/key.

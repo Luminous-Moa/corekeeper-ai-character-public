@@ -17,7 +17,7 @@ import { withTimeHelp } from '../memquery.mjs';
 import { reportTurn } from '../recall-loop.mjs';
 import { createSelector, FACTS_HEAD } from '../select.mjs';
 import { cutReport, cutMark, BIG_CHARS, situationTokens } from '../select-report.mjs';
-import { splitBrief, composeBrief, dropRules, isSlim } from '../select-brief.mjs';
+import { splitBrief, composeBrief, dropRules, isSlim, stripSoloCoop } from '../select-brief.mjs';
 import { PLAN_PREF_TEXT_MAX } from '../protocol.mjs';
 import { retrieve, viewForCall, loadTable, findMentions, linkOrderRecords } from '../select-retrieve.mjs';
 import { vitalsFrom, worldFrom, goalFrom, eventsFrom, gearFacts, makePlanBody, makeSideBundle } from './report-fixture.mjs';
@@ -170,6 +170,21 @@ console.log('report: what is carried');
   const r5 = baseReport(); r5.state.body.tidy_ask = { how: '장비 "gear":{"u1":"keep"|"share"|"unused"}', gear: ['MiningPick(캐기 값 큰 순): u1 CopperMiningPick 캐기 +40 내구 12% [내 가방 칸 7] · '.repeat(8), 'Ring(효과 순): u4 LuckRing {Luck+3} [내 가방 칸 11]'] };
   const o5 = cutReport(r5, {}).report;
   ok(JSON.stringify(o5.state.body.tidy_ask) === JSON.stringify(r5.state.body.tidy_ask), 'state.body.tidy_ask.gear goes through the cut as written');
+  // maintain_options over BIG_CHARS (2500): preserves trailing "[안 씀] 상자 분해 후보:" summary line past firstN(4) cut
+  const rMaintCut = baseReport();
+  const unusedCandLine = '[안 씀] 상자 분해 후보: 14개(예상 ScrapPart +42, CopperSword·WoodHelm 등) — maintain salvage from:"unused"로 꺼내 분해';
+  rMaintCut.state.body.maintain_options = [
+    ...Array.from({ length: 6 }, (_, i) => `장비${i}[슬롯 ${i + 1}] 부서짐(0/100) — ①수리 ScrapPart 5 · 가진 ScrapPart 가방 0·상자 몫 0 → 5 모자람 ②분해 뒤 수리: 후보 없음 ③이것 분해 뒤 새로: ScrapPart +10 ④새로 제작 재료 ${'상세설명'.repeat(90)}`),
+    unusedCandLine,
+  ];
+  ok(JSON.stringify(rMaintCut.state.body.maintain_options).length > BIG_CHARS, 'maintain_options fixture exceeds BIG_CHARS');
+  const oMaintCut = cutReport(rMaintCut, {});
+  const cutOpts = oMaintCut.report.state.body.maintain_options;
+  ok(oMaintCut.cuts.some((c) => c.id === 'maintain_options')
+    && cutOpts.includes(unusedCandLine)
+    && cutOpts.length === 6 // first 4 + unusedCandLine + cutMark
+    && cutOpts.at(-1) === cutMark(7, 5),
+    'maintain_options cut preserves "[안 씀] 상자 분해 후보:" summary line past 4-line cap', JSON.stringify({ len: cutOpts.length, tail: cutOpts.slice(-2) }));
 }
 
 // ---------------------------------------------------------------- 2. the brief
@@ -218,13 +233,18 @@ const S = splitBrief(briefRaw);
   const bNf = composeBrief(Snf, { report: rb, name: 'Gemini', recall: false, vitalsFacts: vitalsFrom(rb), worldFacts: worldFrom(rb) });
   const bNoFarmWorkNf = composeBrief(Snf, { report: rb, name: 'Gemini', recall: false, vitalsFacts: vitalsFrom(rb), worldFacts: worldFrom(rb, { farm: { has_work: false } }) });
   ok(a.split && b.split && a.headChars === a.brief.length && a.brief === b.brief && a.varying !== b.varying && a.varying.startsWith('## 이번 보고에 맞춰 붙인 부분\n') && !a.brief.includes('이번 보고에 맞춰 붙인 부분\n'), `plan-cache: the brief (the system prompt) is the same bytes in two different calls (${a.brief.length} chars); only the varying part for the turn differs`);
-  // the fixed part is brief.md without the varying chunks, in brief.md's order and spacing (plan-cache)
-  { const fx = S.chunks.filter((c) => c.kind === 'always' || c.fixed).map((c) => c.raw).join('\n').trimEnd();
-    const order = S.chunks.filter((c) => c.fixed).map((c) => a.brief.indexOf(c.text.split('{{name}}').join('Gemini')));
-    ok(a.brief.startsWith(fx.split('{{name}}').join('Gemini')) && order.every((x, i) => x >= 0 && (i === 0 || x > order[i - 1])) && a.brief.includes('- state.world.host: 호스트 접속 여부') && /결과 뜻:[^\n]*\n- timeline\(fight\)[^\n]*\n답은 JSON 하나만 쓴다\./.test(a.brief), 'the fixed part: every fixed chunk at its own place, brief.md\'s blank lines kept'); }
+  // the fixed part is brief.md without the varying chunks (and without whenTeam chunks when solo), in brief.md's order and spacing (plan-cache)
+  { const fxSolo = S.chunks.filter((c) => (c.kind === 'always' || c.fixed) && !c.whenTeam).map((c) => c.raw).join('\n').trimEnd();
+    const orderSolo = S.chunks.filter((c) => c.fixed && !c.whenTeam).map((c) => a.brief.indexOf(c.text.split('{{name}}').join('Gemini')));
+    ok(a.brief.startsWith(fxSolo.split('{{name}}').join('Gemini')) && orderSolo.every((x, i) => x >= 0 && (i === 0 || x > orderSolo[i - 1])) && a.brief.includes('- state.world.host: 호스트 접속 여부') && /결과 뜻:[^\n]*\n- timeline\(fight\)[^\n]*\n답은 JSON 하나만 쓴다\./.test(a.brief), 'the fixed part (solo): every non-team fixed chunk at its own place, brief.md\'s blank lines kept'); }
   const promoted11 = ['b.do.farm', 'b.f.expedition', 'b.f.chat', 'b.r.mates', 'b.f.recent_ended', 'b.f.recent_fights', 'b.f.chests', 'b.do.maintain', 'b.do.cook', 'b.f.events', 'b.do.grave'];
   ok(S.fixedIds.length === 41 && S.fixedIds.includes('b.f.coop') && promoted11.every((id) => S.fixedIds.includes(id)) && S.fixedIds.every((id) => !a.varying.includes(S.chunks.find((c) => c.id === id).text.split('{{name}}').join('Gemini').split('\n')[0])), `no fixed chunk is repeated in the varying part (${S.fixedIds.length} fixed, incl. b.f.coop and 11 promoted)`);
-  ok(a.brief.includes('- state.world.team.coop · timeline(coop_event) · wake.trigger=coop_update:') && !a.varying.includes('- state.world.team.coop'), 'b.f.coop is always in the fixed brief and never duplicated in varying');
+  ok(!a.brief.includes('coop') && !a.varying.includes('coop'), 'solo AI (no teammates): coop tool is completely omitted from brief (incl. wake/mates) and varying');
+  { const rt = baseReport(); rt.state.world.team = { members: [{ name: 'Claude', goal: '나무 모으기' }] };
+    const rt2 = baseReport(); rt2.wake.trigger = 'periodic'; rt2.state.world.team = { members: [{ name: 'Claude', goal: '광석 캐기' }] };
+    const t1 = composeBrief(S, { report: rt, name: 'Gemini', vitalsFacts: vitalsFrom(rt), worldFacts: worldFrom(rt) });
+    const t2 = composeBrief(S, { report: rt2, name: 'Gemini', vitalsFacts: vitalsFrom(rt2), worldFacts: worldFrom(rt2) });
+    ok(t1.brief === t2.brief && t1.brief.includes('- state.world.team.coop · timeline(coop_event) · wake.trigger=coop_update:') && !t1.varying.includes('- state.world.team.coop'), 'multi-AI (teammates present): b.f.coop stays in the fixed cached brief and is never duplicated in varying'); }
   ok(a.brief.startsWith('너는 Gemini다.') && !a.brief.includes('{{name}}') && !a.brief.includes('[['), 'the head starts as brief.md does; no marks left');
   ok(a.brief.slice(0, a.headChars).includes('goal.do 전체 목록') && a.brief.slice(0, a.headChars).includes('- 농사(farm):') && a.brief.slice(0, a.headChars).includes('위 설명에 없는 조건부 규칙은 해당 조건이 있을 때 보고 차례 맨 앞 "이번 보고에 맞춰 붙인 부분"에 붙는다.') && a.brief.includes('보고 차례 맨 앞의 "이번 보고에 맞춰 붙인 부분"'), 'the one-line list of every goal.do is in the fixed head, and the head says where the varying part is');
   const doStart = a.brief.indexOf('goal.do 전체 목록'), doEnd = a.brief.indexOf('위 설명에 없는 조건부 규칙은');
@@ -585,8 +605,12 @@ console.log('plan(): off, on, exception');
   const cfg = { promptSelect: false };
   const selector = createSelector({ game, briefRaw, cfg, logsDir: T });
   const plan = mk(selector);
+  const soloFull = stripSoloCoop(fullBrief('Gemini'), body().report);
   await plan(body());
-  ok(seen.at(-1).brief === fullBrief('Gemini') && seen.at(-1).turn === oldTurn(body()) && logs.at(-1).select.on === false, 'promptSelect false: the brief and the turn are the bytes sent before (the whole brief.md, the whole report)');
+  ok(seen.at(-1).brief === soloFull && !seen.at(-1).brief.includes('coop') && seen.at(-1).turn === oldTurn(body()) && logs.at(-1).select.on === false, 'promptSelect false (solo): whole brief minus coop and whole report');
+  { const tb = body(); tb.report.state.world.team = { members: [{ name: 'Claude', goal: '나무' }] };
+    await plan(tb);
+    ok(seen.at(-1).brief === fullBrief('Gemini') && logs.at(-1).select.on === false, 'promptSelect false (multi-AI): full brief bytes preserved'); }
   ok(reportTurn(body(), { searchNote: NOTE }) === oldTurn(body()), 'reportTurn without facts is the turn as before');
   cfg.promptSelect = true;
   await plan(body());
@@ -606,11 +630,11 @@ console.log('plan(): off, on, exception');
     ok(seen.at(-1).brief === on.brief && logs.at(-1).sys_hash === sha && seen.at(-1).turn !== on.turn, 'another report (back_up, no chat, a grave): the same system prompt bytes, a different turn'); }
   fs.writeFileSync(offFile, '');
   await plan(body());
-  ok(seen.at(-1).brief === fullBrief('Gemini') && seen.at(-1).turn === oldTurn(body()) && logs.at(-1).select.on === false, 'the file prompt-select.off turns it off without a restart: the same bytes as before again');
+  ok(seen.at(-1).brief === soloFull && !seen.at(-1).brief.includes('coop') && seen.at(-1).turn === oldTurn(body()) && logs.at(-1).select.on === false, 'the file prompt-select.off turns it off without a restart (solo omits coop)');
   fs.rmSync(offFile);
   const broken = { on: () => true, note: () => {}, select: () => { throw new Error('boom in select'); } };
   await mk(broken)(body());
-  ok(seen.at(-1).brief === fullBrief('Gemini') && seen.at(-1).turn === oldTurn(body()) && logs.at(-1).select.on === false && /boom in select/.test(logs.at(-1).select.error) && logs.at(-1).ok === true, 'an exception in the selection: that call sends everything and the log has the error');
+  ok(seen.at(-1).brief === soloFull && !seen.at(-1).brief.includes('coop') && seen.at(-1).turn === oldTurn(body()) && logs.at(-1).select.on === false && /boom in select/.test(logs.at(-1).select.error) && logs.at(-1).ok === true, 'an exception in the selection: fallback omits coop for solo and logs the error');
   const badSplit = createSelector({ game, briefRaw: briefRaw.replace('- valuable(선택)', '- VALUABLE(선택)'), cfg: {} });
   await mk(badSplit)(body());
   ok(!badSplit.brief.ok && seen.at(-1).brief.includes('- VALUABLE(선택)') && seen.at(-1).brief.includes('  - farm: mode(') && seen.at(-1).brief.includes('goal.do 전체 목록') && !seen.at(-1).brief.includes('이번 보고에 맞춰 붙인 부분') && seen.at(-1).turn.includes('개만 실음') && /valuable/.test(logs.at(-1).select.brief_note), 'brief.md does not match the split: the whole brief is sent (then the new text), the report is still selected');
@@ -697,10 +721,10 @@ export default async function (member, brief, turn) {
   await post({ ...b, report_id: 3 });
   const seen3 = JSON.parse(fs.readFileSync(path.join(T, 'seen.json'), 'utf8'));
   const names = createItemNames(game);
-  const expectedBrief = names.translateText(fullBriefTime('Gemini'), { protectQuotes: false });
+  const expectedBrief = names.translateText(stripSoloCoop(fullBriefTime('Gemini'), b.report), { protectQuotes: false });
   if (game) ok(seen3.brief.includes('"item": "구리 광석"') && seen3.turn.includes('ore:구리 광석@100,0') && seen3.turn.includes('구리 곡괭이 1개 만들기'),
     'prompt-select.off: examples, coordinates and the current goal use the displayed names');
-  ok(seen3.brief === expectedBrief && seen3.turn.includes(JSON.stringify(names.translateReport(b.report))) && line().select.on === false, 'the file prompt-select.off: the whole brief (memTime on by default: with the t sentence) and the whole report again');
+  ok(seen3.brief === expectedBrief && !seen3.brief.includes('coop') && seen3.turn.includes(JSON.stringify(names.translateReport(b.report))) && line().select.on === false, 'the file prompt-select.off: whole brief minus coop for solo (memTime on by default) and the whole report again');
   child.kill();
   await new Promise((r) => setTimeout(r, 200));
   try { fs.rmSync(T, { recursive: true, force: true }); } catch { /* the child may still hold a file */ }

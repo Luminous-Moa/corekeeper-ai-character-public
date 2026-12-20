@@ -448,7 +448,7 @@ public static class CombatCommitTests
             Program.Check(Src("AICombatArms.cs").Contains("var di = new CombatDealtIn { CapWindow = foe != null && AICombatCommit.HasCapWindow(foe.Id.ToString()) };") && Src("Core/AICombatDecide.cs").Contains("MinPerHit = reduction.MinPerHit, CapWindow = reduction.CapWindow });"),
                 "CMT 7 wiring: the weapon pick's reduction of a capped charger carries CapWindow via HasCapWindow");
             string sk = Src("AICombatScriptSkill.cs"), ru = Src("AICombatRules.cs");
-            Program.Check(sk.Contains("if (AICombatCommit.CountsSeen(AICombatCommit.HasCapWindow(target.Id.ToString()), cview != null && cview.capOff)) { _st.MyHitSum += dealt; _st.MyHitN++; }") && ru.Contains("CapWindow = AICombatCommit.HasCapWindow(foe.Id.ToString())"),
+            Program.Check(sk.Contains("bool capOk = AICombatCommit.CountsSeen(AICombatCommit.HasCapWindow(target.Id.ToString()), cview != null && cview.capOff);") && sk.Contains("TryAttributeMeleeDamage(server, player, target, dealt, capOk, now);") && ru.Contains("CapWindow = AICombatCommit.HasCapWindow(foe.Id.ToString())"),
                 "CMT 7 wiring: the body counts window hits only for HasCapWindow kinds; the reckoning marks only HasCapWindow kinds CapWindow");
         }
 
@@ -470,7 +470,7 @@ public static class CombatCommitTests
             int br = sk.IndexOf("if (commit) return CommitFight("), bin = sk.IndexOf("var bin = new CombatBodyIn"), eat = sk.IndexOf("var eat = EatStep(server, player, sense, target, now);"), esc = sk.IndexOf("var call = AICombatRules.Escape(");
             Program.Check(br > eat && eat > esc && br < bin && sk.Contains("bool commit = CommitKind(target); int chargeN = 0;"),
                 "CMT 9 wiring: Fight branches to the charge body after the doors, the weapon, the escape rows and the eat, before the melee body (the melee body is unchanged for every other kind)");
-            Program.Check(cm.Contains("internal static bool CommitKind(AICombatSense.Foe f)") && cm.Contains("AICombatCommit.PureCharge(") && cm.Contains("internal static bool HasChargeDodge(AICombatSense.Foe f)") && cm.Contains("Mode = _st.HoldNoStrike ? CommitMode.Rest : CommitMode.Fight"),
+            Program.Check(cm.Contains("internal static bool CommitKind(AICombatSense.Foe f)") && cm.Contains("AICombatCommit.PureCharge(") && cm.Contains("internal static bool HasChargeDodge(AICombatSense.Foe f)") && cm.Contains("Mode = (_st.HoldNoStrike || fleePending) ? CommitMode.Rest : CommitMode.Fight"),
                 "CMT 9 wiring: the charge body runs for pure chargers (CommitKind) and dodges all non-boss chargers (HasChargeDodge); HoldNoStrike is its Rest mode");
             Program.Check(fl.Contains("if (!dodge && target != null && CommitDodge(server, player, now, sense, target, out float2 cm, out chargeDodge))")
                 && fl.Contains("CommitDodge(server, player, now, sense, chaser, out float2 cm2, out chargeDodge)")
@@ -650,7 +650,7 @@ public static class CombatCommitTests
                 Program.Check(sym, $"CMT 12 (live 결함 2): left-right symmetry of the side step over 9 places (a wall 1~3 tiles to one side, the aim skewed) — mirrored picks, equal hits{bad}");
             }
             Program.Check(AICombatCommit.Walkable(1.5f, CP) < CP.SideFreeNeed && AICombatCommit.Walkable(2.0f, CP) >= CP.SideFreeNeed, "CMT 12 (결함 2): a free run of 1.5 cells walks ~1.05 — not a side; 2.0 is");
-            Program.Check(Src("AICombatScriptSkill.Commit.cs").Contains("bi.move = Walk(server, player, sense, want, now, o.DodgeKind == \"side\" ? 3 : 5);") && Src("AICombatScriptSkill.cs").Contains("if (alt >= alts) continue;"),
+            Program.Check(Src("AICombatScriptSkill.Commit.cs").Contains("Walk(server, player, sense, want, now, o.DodgeKind == \"side\" ? 3 : 5)") && Src("AICombatScriptSkill.cs").Contains("if (alt >= alts) continue;"),
                 "CMT 12 wiring (결함 2): a side step's walk never turns ±90° (onto the charge's line)");
 
             // 결함 1: a hit on the very frame the run turns Vulnerable is the charge's hit
@@ -1694,7 +1694,7 @@ public static class CombatCommitTests
                 && cw.Contains("private static readonly List<Entity> _gone = new List<Entity>();")
                 && cw.IndexOf("AIChargeMath.Watched(new V2(pos.x, pos.z), _ais)", StringComparison.Ordinal) < cw.IndexOf("if (!IsCharger(em, e, od.objectID)) continue;", StringComparison.Ordinal)
                 && se.Contains("k.CommitP = CommitProfile.FromFacts(gm);")
-                && cm.Contains("if (!CP.NeedsCapOff || ci.CapOff)") && cm.Contains("Mode = _st.HoldNoStrike ? CommitMode.Rest : CommitMode.Fight, FoeId = target.E.Index,")
+                && cm.Contains("if (!CP.NeedsCapOff || ci.CapOff)") && cm.Contains("Mode = (_st.HoldNoStrike || fleePending) ? CommitMode.Rest : CommitMode.Fight, FoeId = target.E.Index,")
                 && mn.Contains("EatLock(server, player, new CombatBodyOut { Primary = bi.primary }, handReady, swingLeft, swingLen, now);")
                 && mn.Contains("AICombatMany.GuessCharge(th)") && mn.Contains("_mGuessCharge.Contains(f.E)") && mn.Contains("AICombatMany.BlindGuessAllowed(") && mn.Contains("AICombatMany.GuessBlindStep(") && mn.Contains("BlindGuess = blind") && mn.Contains("AICombatBody.PickDodge(") && mn.Contains("_mGuessSwingSeq")
                 && mn.Contains("t.StandClear = co.State == CommitBodyState.Side && co.MoveX == 0f && co.MoveY == 0f;")

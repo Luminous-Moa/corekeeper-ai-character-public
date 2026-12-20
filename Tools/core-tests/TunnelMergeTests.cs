@@ -8,7 +8,7 @@ using System.Linq;
 // real AITunnel plans.
 public static class TunnelMergeTests
 {
-    private struct Cell { public int Cost, Hits, Red, Example; public bool Edge, Unknown, ToolShort, RedOk; }
+    private struct Cell { public int Cost, Hits, Red, Example; public bool Edge, Unknown, Immune, ToolShort, RedOk; }
 
     public static void Run()
     {
@@ -23,10 +23,11 @@ public static class TunnelMergeTests
                 for (int y = 0; y < h; y++)
                 {
                     var c = new Cell();
-                    int p = random.Next(10);
+                    int p = random.Next(11);
                     if (p == 0) { c.Cost = -1; c.Unknown = true; }
                     else if (p == 1) { c.Cost = -1; c.ToolShort = true; c.RedOk = random.Next(3) > 0; c.Red = random.Next(0, 3) == 0 ? 0 : random.Next(1, 60); c.Example = random.Next(0, 4); }
                     else if (p == 2) c.Cost = -1;
+                    else if (p == 3) { c.Cost = -1; c.Immune = true; }
                     else c.Cost = random.Next(0, 9);
                     c.Edge = random.Next(6) == 0;
                     c.Hits = random.Next(-1, 6);
@@ -42,7 +43,7 @@ public static class TunnelMergeTests
             AITunnelMerge.CostFn cost = (int x, int y, out AITunnelMerge.AskFact f) =>
             {
                 var c = map[x, y];
-                f = new AITunnelMerge.AskFact { Unknown = c.Unknown, ToolShort = c.ToolShort, RedOk = c.RedOk, Red = c.Red, Example = c.Example, ExampleIsNone = c.Example == 0 };
+                f = new AITunnelMerge.AskFact { Unknown = c.Unknown, Immune = c.Immune, ToolShort = c.ToolShort, RedOk = c.RedOk, Red = c.Red, Example = c.Example, ExampleIsNone = c.Example == 0 };
                 return c.Cost;
             };
             Func<bool, AITunnelMerge.Expansion> get = closed => closed
@@ -56,7 +57,7 @@ public static class TunnelMergeTests
                 bool pass1Closed = !allowEdge;
                 // the separate search with PlanJob.Cost's visit rules
                 var visited = new List<(int, int)>(); var seen = new HashSet<(int, int)>();
-                int unknown = 0, tool = 0, red = 0, example = 0;
+                int unknown = 0, immune = 0, tool = 0, red = 0, example = 0;
                 Func<int, int, int> traced = (x, y) =>
                 {
                     var c = map[x, y];
@@ -64,6 +65,7 @@ public static class TunnelMergeTests
                     {
                         visited.Add((x, y));
                         if (c.Unknown) unknown++;
+                        else if (c.Immune) immune++;
                         else if (c.ToolShort) { tool++; if (example == 0) example = c.Example; if (c.RedOk) red = red == 0 ? c.Red : Math.Min(red, c.Red); }
                     }
                     return c.Cost;
@@ -90,7 +92,7 @@ public static class TunnelMergeTests
                     job.FirstCapped != q.FirstCapped ? "firstCapped" : job.AllCapped != q.AllCapped ? "allCapped" :
                     job.Passes != q.Passes ? "passes" :
                     !visited.SequenceEqual(q.Visited()) ? "visited" :
-                    unknown != f.Unknown || tool != f.ToolShort || red != f.Red || (tool > 0 && example != f.Example) ? $"facts {unknown}/{tool}/{red}/{example} vs {f.Unknown}/{f.ToolShort}/{f.Red}/{f.Example}" : null;
+                    unknown != f.Unknown || immune != f.Immune || tool != f.ToolShort || red != f.Red || (tool > 0 && example != f.Example) ? $"facts {unknown}/{immune}/{tool}/{red}/{example} vs {f.Unknown}/{f.Immune}/{f.ToolShort}/{f.Red}/{f.Example}" : null;
                 if (diff != null) { bad++; firstBad = firstBad ?? $"sample {sample} target {target} allowEdge {allowEdge} guard {guard}: {diff}"; }
             }
         }

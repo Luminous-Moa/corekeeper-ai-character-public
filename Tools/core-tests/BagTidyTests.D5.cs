@@ -1,6 +1,6 @@
 // 가방 남김 D5 (live-result-2.md, 사용자 결정 2026-11-25 "그렇게 하자"): a plan's stash names outlive the plan — carried (unbound,
 // UnboundSeconds) through its end (T1 or not), through the next set answer that does not name them, overwritten by one that does, gone
-// after 60 minutes; the 정리 전용 대기 ⑥ (TidyAt.Idle, no plan) keeps them. The LLM-facing words say so.
+// after 60 minutes. Explicit storage uses the current settings.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -36,17 +36,16 @@ public static partial class BagTidyTests
         b.Expire(600f + AIBagStash.UnboundSeconds + 1f);
         Check(!b.Named("BombPepperSeed", "llm:claude#5", 600f + AIBagStash.UnboundSeconds + 1f) && b.KeepFor("HeartBerrySeed", "llm:claude#5", 600f + AIBagStash.UnboundSeconds + 1f) == 0,
             "D5-5 a carried name goes 60 min after its plan ended; the new plan's own name stays");
-        // 6. ⑥ (TidyAt.Idle, no plan): the carried false keeps all, the carried 2 keeps 2; a seed not named is put (the default)
         var c = new AIBagStash(); c.Set("llm:claude#1", keep, "set #1", 100f); c.Carry(null, 300f);
         var rows = new List<TidyItem> {
             On("HeartBerrySeed", ShareKind.Seed, 6, stash: c.KeepFor("HeartBerrySeed", "", 301f)),
             On("BombPepperSeed", ShareKind.Seed, 4, stash: c.KeepFor("BombPepperSeed", "", 301f)),
             On("RootSeed", ShareKind.Seed, 3, stash: c.KeepFor("RootSeed", "", 301f)) };
-        string six = Txt(AIShareRules.TidyPlan(rows, null, AIShareRules.TidyAt.Idle));
+        string six = Txt(AIShareRules.TidyPlan(rows, null));
         Check(six == "BombPepperSeed:2/keep2,RootSeed:3/keep0", $"D5-6 ⑥ keeps the carried names: HeartBerrySeed stays, BombPepperSeed 2 stays, RootSeed goes ({six})");
         // 7. a later plan's need still protects what its steps use (as before)
         var need = new List<TidyItem> { On("BombPepperSeed", ShareKind.Seed, 6, stash: 2, need: 3) };
-        Check(Txt(AIShareRules.TidyPlan(need, null, AIShareRules.TidyAt.T1)) == "BombPepperSeed:1/keep5", "D5-7 the plan need comes on top of the carried keep (3 + 2 stay)");
+        Check(Txt(AIShareRules.TidyPlan(need, null)) == "BombPepperSeed:1/keep5", "D5-7 the plan need comes on top of the carried keep (3 + 2 stay)");
         // 8. full ledger: the oldest carried names go first for a new answer's names
         var d = new AIBagStash(); var old = new Dictionary<string, int>(); for (int i = 0; i < AIBagStash.MaxItems; i++) old["Old" + i.ToString("D2")] = 0;
         d.Set("llm:x#1", old, "set", 10f); d.Carry(null, 20f);
@@ -62,10 +61,10 @@ public static partial class BagTidyTests
             "D5-9 words: false = '넣지 않음(계획이 끝나도 60분)' and brief.md states 60 min past the plan");
         // 10. wiring: the plan's end carries, every read carries first, the 5 s tick carries
         string pl = Src("AIPlanner.BagTidy.cs"), bt = Src("AIShare.BagTidy.cs"), led = Src("Core/AIBagStash.cs");
-        Check(pl.Contains("led.PlanEnded(source, Time.realtimeSinceStartup);") && pl.Contains("S.BagStash.Carry(S.Plan.KeepsSource, now); S.BagStash.Expire(now);")
-              && bt.Contains("{ var pl = AIPlanner.Cur.Plan; led.Carry(pl.KeepsSource, now); }") && bt.Contains("{ var cp = AIPlanner.Cur.Plan; led.Carry(cp.KeepsSource, now); }")
+        Check(pl.Contains("led.PlanEnded(source, Time.realtimeSinceStartup);") && pl.Contains("S.BagStash.Carry(S.Plan.KeepsSource, now);\n            S.BagStash.Expire(now);")
+              && bt.Contains("{ var pl = AIPlanner.Cur.Plan; led.Carry(pl.KeepsSource, now); }") && pl.Contains("led.Carry(S.Plan.KeepsSource, now);\n                keptRows = led.KeptRows(")
               && led.Contains("        Carry(planSource, now);\n        return Add(planSource, stash, from, now);") && !led.Contains("_names.Clear();\n        Add("),
-            "D5-10 wiring: PlanEnded carries, StashOn / TidyAskRows and the tick carry an ended plan's names first; Set no longer clears");
+            "D5-10 wiring: PlanEnded carries, StashOn / BagTidyGather and the tick carry an ended plan's names first; Set no longer clears");
 
         // 재검수 5: an expired name is not revived by a later Carry; a carried name carried again keeps its start time
         var e = new AIBagStash(); e.Set("llm:x#1", new Dictionary<string, int> { ["HeartBerrySeed"] = AIBagStash.AllStay }, "set", 0f);
@@ -119,28 +118,25 @@ public static partial class BagTidyTests
             $"재검수5 stash_kept capped at {AIBagTidy.KeptChars} ({capped.Length} chars, the rest '외 n가지'); nothing in the bag → none");
         string rep5 = Src("AIPlanner.BagTidy.cs"), rg5 = Src("Core/AIReportGear.cs");
         Check(rep5.Contains("keptRows = led.KeptRows(have.Contains, now, out ksig);")
-              && rep5.Contains("Fallback = BagTidyFallbackKind.PutAndKept, PutRows = BagTidyDraft.CopyRows(put), KeptRows = TakeKept()")
-              && rep5.Contains("Fallback = BagTidyFallbackKind.KeptOnly, KeptRows = TakeKept()")
-              && rep5.Contains("PutRows = BagTidyDraft.CopyRows(put),") && rep5.Contains("KeptRows = TakeKept(),")
+              && rep5.Contains("new BagTidyDraft { UnusedGear = gear, KeptRows = TakeKept() }")
+              && rep5.Contains("new BagTidyDraft { KeptRows = TakeKept() }")
               && rep5.Contains("if (keptRows == null || keptRows.Count == 0 || !led.KeptAlone(ksig, trigger == \"host_said\")) return null;") && rep5.Contains("if (keptRows.Count == 0) led.KeptEmpty();")
               && rg5.Contains("AIBagTidy.KeptJson(AIBagTidy.KeptLine(draft.KeptRows, AIBagTidy.KeptChars), E)")
-              && rg5.Contains("AIBagTidy.PutTopJson(draft.PutRows, E) + keptJson")
+              && rg5.Contains("if (gearLines.Count == 0) return keptJson;")
               && rep5.Contains("else if (taken.Count > 0) { led.Carry(S.Plan.KeepsSource, now); var over = led.Add(")
               && rep5.Contains("if (led.KeptReport == report) { if (!taken) led.KeptDropped(); else led.KeptReport = -1; }")
               && Body(rep5, "internal static BagTidyDraft BagTidyGather(").Contains("if (!AITestSwitches.ChestSortActive) return null;"),
-            "재검수5 stash_kept wiring: main base only, with tidy_ask / tidy_put, alone when changed or host_said, told again when the answer is dropped; off: no field");
+            "재검수5 stash_kept wiring: main base only, with gear, alone when changed or host_said, told again when the answer is dropped; off: no field");
 
-        // brief.md carries the 200-block fill-keep and 60-minute stash rules; PutTopJson emits tidy_put values only
-        Check(brief9.Contains("블록은 건너기용으로 200개까지 들고 다님") && brief9.Contains("계획이 끝나도 60분 지킨다")
-              && brief9.Contains("재료·씨앗·상자·폭탄") && brief9.Contains("이 계획 꺼냄분은 가방 유지")
-              && AIBagTidy.PutTopJson(new List<AIBagTidy.Row> { new AIBagTidy.Row { Item = "HeartBerrySeed", N = 6, To = "-80,36", Word = "씨앗" } }, esc5) == "\"tidy_put\":\"HeartBerrySeed 6→-80,36 (씨앗)\",",
-            "합침 words: brief.md carries 200 blocks + 60-min stash + default-put kinds + plan takes kept; PutTopJson outputs tidy_put only");
+        Check(brief9.Contains("stash만으로 물건을 옮기지 않는다") && brief9.Contains("계획이 끝나도 60분 지킨다")
+              && brief9.Contains("재료·씨앗·상자·폭탄") && brief9.Contains("이 계획 꺼냄분·건너기용 벽 블록(벽 종류 합계 200개까지 보호, 다른 보호분 제외 초과분 보관)은 남긴다"),
+            "D5 the brief separates stash settings from storage and describes protected stacks");
         // the tables together: blocks keep crossfill's 200 (FillKeep), the four new default-put kinds are never fill-kept, a stash on blocks wins
         var blk = new TidyItem { Item = "WallDirtBlock", Kind = ShareKind.Block, Bag = 250, On = true, FillKeep = 200 };
         var seedF = new TidyItem { Item = "HeartBerrySeed", Kind = ShareKind.Seed, Bag = 6, On = true };
         var blkStash = new TidyItem { Item = "WallStoneBlock", Kind = ShareKind.Block, Bag = 250, On = true, FillKeep = 200, Stash = 0 };
-        string tab = Txt(AIShareRules.TidyPlan(new List<TidyItem> { blk, seedF, blkStash }, null, AIShareRules.TidyAt.T1));
-        Check(tab == "HeartBerrySeed:6/keep0,WallDirtBlock:50/keep200,WallStoneBlock:250/keep0" && !AIShareRules.PutTellKind(ShareKind.Block),
-            $"합침 tables: blocks keep crossfill's 200 over the on table's 0, seeds put by default, a stash true on blocks puts all; blocks are not in the put row ({tab})");
+        string tab = Txt(AIShareRules.TidyPlan(new List<TidyItem> { blk, seedF, blkStash }, null));
+        Check(tab == "HeartBerrySeed:6/keep0,WallDirtBlock:50/keep200,WallStoneBlock:250/keep0",
+            $"합침 tables: blocks keep crossfill's 200 over the on table's 0, seeds put by default, a stash true on blocks puts all ({tab})");
     }
 }

@@ -47,7 +47,7 @@ public static class Live6FixTests
         // the same candidate of a smelt take with nothing left to come (TakeDone true with 0 received) and of a store with nothing left
         var take = new CraftScriptState(1).Decide(rows, new CraftFacts { Step = GoalKind.Smelt, Mode = "take", Now = 1f, StepKey = "t", Hp = 100, MaxHp = 100, Hunger = 80 }, P);
         var store = new CraftScriptState(1).Decide(rows, new CraftFacts { Step = GoalKind.Store, Now = 1f, StepKey = "s", Hp = 100, MaxHp = 100, Hunger = 80 }, P);
-        Program.Check(take.Blocked && take.BlockedWhy == "꺼낼 것도 기다릴 가공도 없음" && store.Blocked && store.BlockedWhy == "넣을 상자 없음",
+        Program.Check(take.Blocked && take.BlockedWhy == "꺼낼 것도 기다릴 가공도 없음" && store.Blocked && store.BlockedKind == StepWhy.ChestUnknown,
             "K4 (same hole, analysis table): a smelt take with nothing to take or wait for and a store with no chest also give the blocked candidate — the same branch of the wiring covers them");
         // the 0.5 s window: the take's completion check at 5178.9 set the last check; the new step's first check was due at 5179.4
         float lastCheck = 5178.9f;
@@ -78,8 +78,8 @@ public static class Live6FixTests
             && !AIRunGate.IdleHold(false, true, false, false, false, true, false),
             "K9. idle work permits a build even without a pending event");
         string loop = Src("AIBrain.Loop.cs"), pl = Src("AIPlanner.cs"), cs = Src("AIBrain.CraftScript.cs");
-        Program.Check(loop.Contains("IdleInCharge || TidyWaitInCharge,") && loop.Contains("if (IdleHold(running))")
-            && Src("AIBrain.StepScript.cs").Contains("InCharge = () => CraftScriptInCharge || IdleInCharge || TidyWaitInCharge,"),
+        Program.Check(loop.Contains("IdleInCharge,") && loop.Contains("if (IdleHold(running))")
+            && Src("AIBrain.StepScript.cs").Contains("InCharge = () => CraftScriptInCharge || IdleInCharge,"),
             "K9. the preparation gate and the script owner include idle and tidy work");
         string start = Between(pl, "private static void IdleStart(World server, Entity player, string why, bool afterDone = false, bool endReport = true)", "\n    }\n");
         Program.Check(start.Contains("AIBrain.IdleWake();") && start.IndexOf("S.Idle.Start(", StringComparison.Ordinal) < start.IndexOf("AIBrain.IdleWake();", StringComparison.Ordinal)
@@ -179,9 +179,9 @@ public static class Live6FixTests
             && inv.Contains("AIInventory.NoteFloor(_move.goal, words, put, _bagBefore >= 0 ? Math.Max(0, _bagBefore - put) : -1, _move.beforeFrom.objectID.ToString(), now, AIInventory.Info(_move.beforeFrom)?.isStackable != false, _move.beforeFrom.variation, _move.beforeFrom.amount);"),
             "G1-a wiring: the give skill keeps the bag count when the drop is sent; the floor note carries the units put down and the bag right after; the rules read the bag now with the same count");
         string loop = Src("AIBrain.Loop.cs");
-        Program.Check(loop.Contains("if (!S._needEmergency && (IdleRetryHold(now) || TidyWaitRetryHold(now))) return;")   // 안 쓰는 물건 정리 X2 ⑥: 원문 맞춤
+        Program.Check(loop.Contains("if (!S._needEmergency && IdleRetryHold(now)) return;")   // 안 쓰는 물건 정리 X2 ⑥: 원문 맞춤
             && cs.Contains("internal static bool IdleRetryHold(float now) => IdleInCharge && ")
-            && loop.IndexOf("if (!S._needEmergency && (IdleRetryHold(now) || TidyWaitRetryHold(now))) return;", StringComparison.Ordinal) > loop.IndexOf("if (IdleHold(", StringComparison.Ordinal),
+            && loop.IndexOf("if (!S._needEmergency && IdleRetryHold(now)) return;", StringComparison.Ordinal) > loop.IndexOf("if (IdleHold(", StringComparison.Ordinal),
             "G2-a: the wait after a stale idle pick holds only while the idle work is in charge (no fight, no open list, no goal) and never an emergency — the brain's _retryAt is not touched");
         Program.Check(inv.Contains("{(onFloor ? \" \" + AIGiveLimits.FloorMark : \"\")}") && AIGiveLimits.FloorMark == "— 바닥에 둠",
             "K9b wiring: the give skill's floor end carries the reason mark");

@@ -12,7 +12,7 @@ using System.Linq;
 
 public static class BaseAreaTests
 {
-    public static void Run() { K3n(); Ruins(); Doors(); Edge(); Ids(); BadAnswers(); Fallbacks(); InputJson(); AreasJson(); Store(); PromptSize(); NotWired(); Review(); Review2(); }
+    public static void Run() { K3n(); Ruins(); Doors(); Edge(); Ids(); BadAnswers(); Fallbacks(); InputJson(); AreasJson(); Store(); PromptSize(); NotWired(); Review(); Review2(); ProtectedGatherWall(); }
 
     // ------------------------------------------------------------------ builders
 
@@ -623,5 +623,20 @@ public static class BaseAreaTests
         var me = AIBaseAreaMap.Build(e); var fe = BaseAreaV2Tests.OldFallback(me, out string whyE);
         Program.Check(me.Base.edge && !me.Base.Wide && fe == null && whyE.Contains("창 끝") && whyE.Contains("반경 20"),
             $"BASEAREA review2 3: the base point's zone at the window's edge → no stand-in zone range ({whyE})");
+    }
+
+    static void ProtectedGatherWall()
+    {
+        var m = AIBaseAreaMap.Build(K3nMap());
+        var rg = AIBaseAreaRules.Range(m, new[] { "A" });
+        var disk = AIBaseAreaRules.Disk(-80, 33, AIBaseAreaMap.DiskR, "llm", (x, y) => x == -101 && y == 33 ? '#' : '.');
+        bool inside = AIBaseAreaRules.IsProtectedGatherWall(rg, -80, 33);
+        bool edge = AIBaseAreaRules.IsProtectedGatherWall(rg, -87, 33);
+        bool outside = AIBaseAreaRules.IsProtectedGatherWall(rg, -88, 33);
+        bool diskIn = AIBaseAreaRules.IsProtectedGatherWall(disk, -80, 33);
+        bool diskEdge = AIBaseAreaRules.IsProtectedGatherWall(disk, -101, 33);
+        bool nullRange = AIBaseAreaRules.IsProtectedGatherWall(null, -80, 33);
+        Program.Check(inside && edge && !outside && !diskIn && !diskEdge && !nullRange,
+            $"BASEAREA gather wall guard: non-disk inside={inside} edge={edge} outside={outside}; disk inside={diskIn} edge={diskEdge}; null={nullRange}");
     }
 }

@@ -156,7 +156,7 @@ public static class BaseStockN3Tests
             bool ends = Src("AIPlanner.StepResult.cs").Contains("if (inPlan)\n        {\n            AIShare.OwedStoreEnded(S.Plan.Current, done);")
                 && shareMain.Contains("bool inBase = InSharedBase(x, y);") && !shareMain.Contains("OwedStoredBase(")
                 && shareMain.Contains("public static partial class AIShare")
-                && shareMain.Contains("var spot = DepositChestIn(m.Server, m.Player, id, m.X, m.Y, dbase);");   // the later put: the deposit's own path into a base chest (DepositSteps)
+                && shareMain.Contains("var spot = DepositChestInInternal(m.Server, m.Player, id, m.X, m.Y, dbase, materialPlans: mp);");
             bool facts = share.Contains("if (!Registry.Owed(me).Exists(o => o.ForMember != \"\")) return OwedStorePick.AsBefore;")
                 && share.Contains("if (!noItem) { if (!AIGoals.TryItemPublic(st.Item, out id, out _)) return OwedStorePick.AsBefore; }")   // 검수 중-1: 'copperBar', 'wood' … as the executor reads them
                 && share.Contains("if (!string.IsNullOrEmpty(st.Item) && st.Item != \"null\" && st.Item != \"none\") { if (!AIGoals.TryItemPublic(st.Item, out id, out _)) id = ObjectID.None; }")

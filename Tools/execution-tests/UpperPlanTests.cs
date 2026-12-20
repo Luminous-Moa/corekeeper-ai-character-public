@@ -75,8 +75,106 @@ public static class UpperPlanTests
             "N6: with nothing running a declining hold stands as before and stays watched");
 
         RunPause(check);
+        RunDropEnds(check);
         RunHeldProgress(check);
         RunKeepAskFollow(check);
+        FinalTidy(check);
+    }
+
+    private enum TidyEnd { Confirmed, Blocked, Stopped, NoWay, NoRoom }
+
+    private static void FinalTidy(Action<bool, string> check)
+    {
+        void Finish(TidyEnd end, Judge mark = Judge.Unused, bool host = false, bool hasGear = true)
+        {
+            Harness.Reset();
+            AITestSwitches.ChestSortActive = true;
+            var state = AIPlanner.Cur;
+            state._inAnswer = true;  // keep the end report queued while inspecting its gear question and events
+            state.PlanTrigger = host ? "host_said" : "periodic";
+            var request = new PlanStep("store", null, -1);
+            state.Plan.Set("llm:gemini#90", new[] { new PlanStep("home", null, -1), request });
+            state.Plan.Advance();
+            var piece = new GearPiece { At = GearAt.Bag, Owner = "Gemini", Item = "CopperBreastArmor", Kind = "BreastArmor", Slot = 4 };
+            var row = new PlanStep("store", piece.Item, 1, "chest:1,2", slot: piece.Slot);
+            if (!state.Plan.ReplaceTidy(request, new[] { row })) throw new InvalidOperationException("Failed to expand the final tidy");
+            var ledger = AIPlanner.MarkTidyGearForTest(row, piece, mark);
+            bool moved = end == TidyEnd.Confirmed;
+            if (end == TidyEnd.NoWay)
+            {
+                AIUnusedGearFacts.Bag = new GearFacts { Me = piece.Owner, Pieces = { piece } };
+                AIChestSortBase.UnusedChest = new SortChest { Key = row.Where, Opened = true, Free = 1 };
+                AIWayLayer.Memory.ChestRankForTest = 1;
+                check(!AIPlanner.UnusedStepGate(Harness.World, Harness.Player, row, out bool keep) && keep,
+                    "pol.upper-ask-no-refuse: past ChestRank does not pre-defer the explicit tidy unused gear row at its start gate");
+                state._inAnswer = false;
+                return;
+            }
+            if (end == TidyEnd.NoRoom)
+            {
+                AIUnusedGearFacts.Bag = new GearFacts { Me = piece.Owner, Pieces = { piece } };
+                AIChestSortBase.UnusedChest = new SortChest { Key = row.Where, Opened = true, Free = 0 };
+                AIWayLayer.Memory.ChestRankForTest = 0;
+                check(AIPlanner.UnusedStepGate(Harness.World, Harness.Player, row, out bool keep) && keep,
+                    $"BAG-F1: {end} defers the last unused gear row at its actual start gate");
+            }
+            else
+            {
+                AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Store, ObjectID.CopperBreastArmor, piece.Item,
+                    row.Count, state.Plan.Source, row.Where, row.Keep, row.Slot);
+                var goal = AIGoals.Goal;
+                AIInventory.MovedForGoalFn = g => moved && ReferenceEquals(goal, g) && ReferenceEquals(AIGoals.Goal, g) ? 1 : 0;
+                if (end == TidyEnd.Stopped)
+                    check(AIPlanner.ApplyStep(Harness.World, Harness.Player, 2f, -1, true, goal, true) == "stopped",
+                        "BAG-F1: step.stop ends the active store before any movement");
+                else if (end == TidyEnd.Blocked)
+                    AIGoals.EndGoal(Harness.World, Harness.Player, 2f, AIGoals.EndIn(StepPath.ExecBlocked, "no room", "no room"),
+                        EndOrder.ClearStopReport, "blocked");
+                else
+                {
+                    AIInventory.Observed = true;
+                    check(AIGoals.CheckDone(Harness.World, Harness.Player, 2f), "BAG-F1: observed store goes through goal completion");
+                }
+                AIInventory.MovedForGoalFn = null;
+            }
+            state._inAnswer = false;
+            var result = AIPlanner.LastEndForTest;
+            var stash = state.BagStash;
+            bool record = AIPlanner.PendingEventRecordsForTest().Exists(e => e.Kind == EventKind.StorageEvent && e.SubKind == (int)StorageEventKind.GearMoved);
+            var path = end == TidyEnd.Blocked ? StepPath.SoftFail : end == TidyEnd.Stopped ? StepPath.UpperStop : StepPath.Finished;
+            check(!state.Plan.Active && AIPlanner.PendingTriggerForTest == "plan_done"
+                && result?.Path == path && result.Done == (moved ? 1 : 0)
+                && (moved ? ledger.Get(piece.Key) == null : ledger.Get(piece.Key)?.Value == mark)
+                && Harness.Trace.Contains("tidy-failed " + piece.Item) == (end == TidyEnd.Blocked)
+                && record == moved && stash.Puts.ContainsKey(piece.Item) == moved,
+                $"BAG-F1/BAG-C3 final {mark} {end}: only confirmed movement records a put, removes the mark and emits GearMoved");
+            bool endAsk = stash.EndAsk;
+            AIPlanner.BagTidyTestHasGear = hasGear;
+            bool asked = AIPlanner.BagTidyGatherForTest("plan_done", 91);
+            check(endAsk == !host && asked == (!host && hasGear) && !stash.EndAsk
+                && stash.AskReport == (asked ? 91 : -1) && !AIPlanner.BagTidyGatherForTest("plan_done", 92),
+                $"BAG-C2 final tidy {end}, host={host}, candidates={hasGear}: one end question with its report number");
+        }
+        try
+        {
+            Finish(TidyEnd.Confirmed);
+            Finish(TidyEnd.Blocked);
+            Finish(TidyEnd.Blocked, Judge.Share);
+            Finish(TidyEnd.Confirmed, host: true);
+            Finish(TidyEnd.Confirmed, hasGear: false);
+            Finish(TidyEnd.Stopped);
+            Finish(TidyEnd.NoWay);
+            Finish(TidyEnd.NoRoom);
+        }
+        finally
+        {
+            AIInventory.MovedForGoalFn = null;
+            AIInventory.Observed = false;
+            AIUnusedGearFacts.Bag = null;
+            AIChestSortBase.UnusedChest = null;
+            AIWayLayer.Memory.ChestRankForTest = 0;
+            Harness.Reset();
+        }
     }
 
     // t1283.8: plan [smelt take CopperBar 16 → follow] (answer #30); the take finishes with 16 bars in the bag that the
@@ -158,10 +256,101 @@ public static class UpperPlanTests
         check(AIGoals.Goal.kind == GoalKind.Follow && !Harness.Trace.Exists(t => t.StartsWith("report ")), "N7: results the rest uses: the next step starts without a call, as before");
     }
 
+    private sealed class PendingDrop : ProbeSkill
+    {
+        private readonly InventoryDropProgress _drop;
+        public PendingDrop(InventoryDropProgress drop) : base("inventory:drop") { _drop = drop; }
+        public override void Cleanup(Unity.Entities.World server) => _drop.Interrupt(true, "Friend", false);
+    }
+
+    private static void RunDropEnds(Action<bool, string> check)
+    {
+        var w = Harness.World;
+        var p = Harness.Player;
+        InventoryDropProgress Start()
+        {
+            Harness.Reset();
+            var step = new PlanStep("drop", "Wood", 5);
+            AIPlanner.Cur.Plan.Set("llm:gemini#38", new List<PlanStep> { step, new PlanStep("follow", null, 0) });
+            AIGoals.SetGoal(w, p, GoalKind.Drop, ObjectID.Wood, "Wood", 5, "llm:gemini#38");
+            return AIInventory.DropProgress = new InventoryDropProgress(step, 5);
+        }
+
+        foreach (string decision in new[] { "keep", "ask" })
+        {
+            var drop = Start();
+            Time.realtimeSinceStartup = 10f;
+            drop.Sent(5, 7, 9f);
+            var skill = new PendingDrop(drop);
+            AIBody.StartSkill(w, p, skill, 9f);
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson(decision, 1, AIBrain.GoalRevision, "중단", "확인 중단", null, "\"step\":{\"stop\":true}"));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIPlanner.FinishAnswerForTest(w, p, 10f);
+            var result = AIPlanner.LastEndForTest;
+            check(skill.Status == SkillStatus.Cancelled && drop.Unconfirmed && !drop.CanSend(1)
+                && result?.Path == StepPath.Unconfirmed && result.Outcome == "unknown" && result.Trigger == "goal_stalled"
+                && result.StopAnswerReport == 1 && result.What == drop.Summary() && result.EndWhy == result.What
+                && result.What.Contains("Friend 습득 시도 관측") && AIPlanner.Cur.Plan.IsHeld && AIPlanner.Cur.Plan.Held.Index == 0,
+                $"drop: {decision} + step.stop interrupts the request before settlement, preserving observed pickup and holding the same step");
+        }
+        foreach (string state in new[] { "unsent", "completed", "unknown" })
+        {
+            var drop = Start();
+            if (state != "unsent")
+            {
+                drop.Sent(5, 5, 1f);
+                drop.Observe(state == "completed" ? 0 : -1, 7f, false, null, false);
+            }
+            AIPlanner.ApplyStep(w, p, 8f, -1, true, AIGoals.Goal, true);
+            check(AIPlanner.LastEndForTest?.Path == (state == "unknown" ? StepPath.Unconfirmed : StepPath.UpperStop),
+                $"drop: step.stop preserves {state} handling");
+        }
+
+        var partial = Start();
+        partial.Sent(2, 2, 1f);
+        var pendingSnapshot = AIWText.Freeze(partial);
+        partial.Observe(0, 2f, true, "Friend", true);
+        var snapshot = AIWText.Of(AIWText.Freeze(partial));
+        check(AIWText.Of(pendingSnapshot).Contains("\"_pending\":2") && snapshot == AIWText.Of(partial)
+            && snapshot.Contains("\"_pending\":0") && snapshot.Contains("Friend") && snapshot.Contains("Confirmed"),
+            "drop: W snapshot isolates pending count, confirmed count and pickup evidence");
+        AIInventory.MovedForGoalFn = g => partial.Confirmed;
+        try
+        {
+            var rules = AIBrain.EnsureCraftStateForTest(AIGoals.GoalRevision);
+            var pick = rules.Decide(Array.Empty<CraftRow>(), new CraftFacts
+            {
+                Step = GoalKind.Drop, Now = 3f, StepKey = "drop Wood 5", InBag = false, Hp = 100, MaxHp = 100
+            }, CraftScriptParams.Default);
+            AIBrain.QueueAndApplyCraftDecisionForTest(w, p, 3f, pick);
+            var result = AIPlanner.LastEndForTest;
+            check(result?.Path == StepPath.ExecBlocked && result.Cls == "no_item" && result.Done == 2
+                && result.What == partial.Summary() + " · " + pick.BlockedWhy
+                && result.EndWhy == result.What
+                && !result.What.Contains(AIGoals.BlockedWhy)
+                && !result.EndWhy.Contains(AIGoals.BlockedWhy)
+                && AIPlanner.Cur.Plan.Held?.Done == 2,
+                "drop: blocked after two of five preserves the no-item reason and pickup evidence cleanly in report and cause");
+        }
+        finally { AIInventory.MovedForGoalFn = null; }
+    }
+
     private static void RunHeldProgress(Action<bool, string> check)
     {
         try
         {
+            Harness.Reset();
+            var step = new PlanStep("drop", "Wood", 4);
+            AIPlanner.Cur.Plan.Set("llm:gemini#39", new List<PlanStep> { step });
+            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Drop, ObjectID.Wood, "Wood", 4, "llm:gemini#39");
+            var drop = AIInventory.DropProgress = new InventoryDropProgress(step, 4);
+            drop.Sent(4, 7, 1f);
+            drop.Observe(6, 7f, false, null, false);
+            check(AIGoals.CheckDone(Harness.World, Harness.Player, 7f) && AIPlanner.Cur.Plan.IsHeld
+                && AIPlanner.LastEndForTest?.Path == StepPath.Unconfirmed && AIPlanner.LastEndForTest.Outcome == "unknown"
+                && AIPlanner.LastEndForTest.Trigger == "goal_stalled" && AIPlanner.LastEndForTest.What == drop.Summary()
+                && AIPlanner.LastEndForTest.EndWhy == drop.Summary(), "drop: timeout closes unknown with the same observation for the report and memory");
+
             // Blocked take captures moved progress before ClearGoal and preserves it on PlanHeld.Done
             Harness.Reset();
             AIInventory.MovedForGoalFn = g => 1;

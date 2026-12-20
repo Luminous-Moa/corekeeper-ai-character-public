@@ -22,6 +22,9 @@ static partial class Program
     static int Main()
     {
         DirectFirstSupply(); DirectHold(); DirectWalledChest(); DirectErrandRuns();
+        ChestFailureCases();
+        ExactChestSlotCases();
+        TakeReplacementCases();
         WalkStage5aMenuChecks();
         ChestPointMenuChecks();
         Console.WriteLine($"INVENTORY DIRECT ROW CHECKS {count}, FAILED {failed}");

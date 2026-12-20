@@ -57,11 +57,11 @@ public static class TileReadSourceTests
         string fjStep = fj < 0 ? "" : Body(tun, "public bool Step(int n, double maxMs = 0)", "\n        }\n", fj);
         Program.Check(fj >= 0 && !tun.Contains("public FrontierJob(World server, Entity player, Func<int2, bool> skip)")
             && evalCost.Length > 0 && evalCost.Contains("_batch.Fact(t)") && evalCost.Contains("_batch.CostOf(f, _batch.Damage)")
-            && evalCost.Contains("AIWallData.IsExplosive(_server, f.Object)") && evalCost.Contains("_batch.OpensEdge(t)")
+            && evalCost.Contains("if (f.Wall && f.Explosive)") && evalCost.Contains("_batch.OpensEdge(t)")
             && evalCost.Contains("_nodes") && tun.Contains("public FrontierBlockedCounts Blocked")
             && fjStep.Contains("_batch.BeginReadStep()") && tunBatch.Contains("internal static PlanBatch ForFrontier(")
             && !tun.Contains("AIWayLayer") && !tunBatch.Contains("AIWayLayer") && !tunJob.Contains("AIWayLayer"),
-            "TR3c. FrontierJob: single fill-aware ctor sharing PlanBatch.ForFrontier (Fact/CostOf/BeginReadStep/IsExplosive/_nodes/Blocked) with zero AIWayLayer refs");
+            "TR3c. FrontierJob: single fill-aware ctor sharing PlanBatch.ForFrontier (Fact/CostOf/BeginReadStep/f.Explosive/_nodes/Blocked) with zero AIWayLayer refs");
         // ---- the bench's copies (what the tileread bench runs in their place) keep the same order
         string bFact = Body(bench, "static Fact ReadFactTiles(AITileReader tr, int2 t)", "#else");
         string bCost = Body(bench, "static int FrontierTiles(AITileReader tr, int2 t)", "#else");
@@ -77,21 +77,18 @@ public static class TileReadSourceTests
         string wmem = NoProgressTests.Src("AIWayLayer.Memory.cs").Replace("\r\n", "\n");
         string hc = NoProgressTests.Src("AIHomeCost.cs").Replace("\r\n", "\n");
         string tsk = NoProgressTests.Src("AITunnelSkill.cs").Replace("\r\n", "\n");
-        string fcg = NoProgressTests.Src("AIFillCrossGame.cs").Replace("\r\n", "\n");
         string share = NoProgressTests.Src("AIPlanner.Share.cs").Replace("\r\n", "\n");
         string hcMap = Body(hc, "internal static int Map(int2 t)", "\n    }\n");
-        string nearWalls = Body(fcg, "public static Dictionary<string, int> NearWalls(int x, int y)", "\n    }\n");
         string layerSig = Body(wmem, "static long LayerSig(bool bodyKnown, int x, int y)", "\n        }\n");
         string trapCell = Body(pol, "private static bool CanPassTrappedCell(", "\n    }\n");
         string stepOf = Body(exp, "Func<AITravelRules.Cell, AIExploreJudge.DigStep> stepOf = c =>", "\n            };");
         Program.Check(
             hcMap.Length > 0 && !hcMap.Contains("tr.Read") && hcMap.Contains("AITravel.TryGetObservedTile(t, out var obs)")
             && InOrder(hcMap, "if (obs.WaterOverGround) return -1;", "AIEdge.PassDoorTile(t)")
-            && InOrder(oovPart, "if (waterOverGround)", "if (why == AIMapWhy.Wall)", "bool passDoor = AIEdge.PassDoorTile(t);")
-            && nearWalls.Length > 0 && !nearWalls.Contains("tr.Read") && !nearWalls.Contains("new AITileReader") && nearWalls.Contains("AITravel.TryGetObservedTile")
-            && InOrder(share, "AITravel.ObserveView(server, player, true);", "AIFillCrossGame.NearWalls(dx, dy)")
+            && InOrder(oovPart, "if (waterOverGround)", "if (why == AIMapWhy.Wall || why == AIMapWhy.ImmuneWall)", "bool passDoor = AIEdge.PassDoorTile(t);")
+            && !share.Contains("AIFillCrossGame.NearWalls(")
             && !tsk.Contains("KindAt(") && tsk.Contains("_kindFails.AnyOff && _kindFails.Off(k)") && tunJob.Contains("banFill(t, f.Fill)")
-            && tsk.Contains("AIVision.CanSee(pos, p.path[i]) ? tr.HasWall(p.path[i], out _, out _, out _) : AITravel.MapWhy(p.path[i]) == AIMapWhy.Wall")
+            && tsk.Contains("AIVision.CanSee(pos, p.path[i]) ? HasMineableWall(tr, p.path[i]) : AITravel.MapWhy(p.path[i]) == AIMapWhy.Wall")
             && exp.Contains("if (AIVision.CanSee(o.pos, f.t))") && exp.Contains("mapWhy == AIMapWhy.Wall")
             && stepOf.Contains("if (AIVision.CanSee(o.pos, t))") && stepOf.Contains("AITravel.TryGetObservedTile(t, out var obs)")
             && trapCell.Contains("bool seen = AIVision.CanSee(pos, (float2)t, halfView);") && trapCell.IndexOf("bool seen =", StringComparison.Ordinal) < trapCell.IndexOf("tr.Read(", StringComparison.Ordinal)

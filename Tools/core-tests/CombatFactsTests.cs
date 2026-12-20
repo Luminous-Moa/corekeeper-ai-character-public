@@ -254,8 +254,8 @@ public static class CombatFactsTests
         string bossFightBody = MethodBody(bs, "private BodyInput BossFight(");
         Program.Check(InOrder(MethodBody(sk, "private BodyInput Step("), "if (_firstTick < 0f)", "_swingSeqSaid = AIMotion.SwingSeq;")
             && sk.Contains("private void TrackMeleeSwing(") && sk.Contains("private void TrackBossRangedShot(")
-            && jp.Contains("TrackMeleeSwing(server, player, eat.Active);")
-            && mn.Contains("TrackMeleeSwing(server, player, eat.Active);")
+            && jp.Contains("TrackMeleeSwing(server, player, eat.Active, target, now);")
+            && mn.Contains("TrackMeleeSwing(server, player, eat.Active, tf, now);")
             && bs.Contains("TrackMeleeSwing(server, player, eat.Active);") && bs.Contains("TrackBossRangedShot(server, player, eat.Active);")
             && InOrder(bossFightBody, "if (boss == null || boss.Hp <= 0)", "TrackMeleeSwing(server, player, false);", "TrackBossRangedShot(server, player, false);", "HandleBossGone(server, player, em, now);"),
             "wiring: JumpFight, ManyFight, and BossFight track melee swings and boss ranged shots including final-frame boss death");
@@ -422,8 +422,10 @@ public static class CombatFactsTests
         Program.Check(AICombatDecide.Escape(X(0, 4, 1), P).Rule == "no-threat" && AICombatDecide.Escape(X(0, 4, 1), P).Fight && AICombatDecide.Escape(X(1, 1, 1), P).Rule == "one-swing-left",
             "escape: no threat — stay; the target has one swing left — stay");
         c = AICombatDecide.Escape(X(1, 3, 1), P);
-        Program.Check(c.Decided && !c.Fight && c.Health && c.Rule == "one-hit-down" && AICombatDecide.Acts(c, P) && !AICombatDecide.Acts(c, P0) && !AICombatDecide.Escape(X(1, 2, 1), P).Decided,
-            "escape: one hit can down me and three swings — leave (health: acts by default, held back only with InterimReleaseOn off); two swings — no rule");
+        var cTwo = AICombatDecide.Escape(X(1, 2, 1), P);
+        Program.Check(c.Decided && !c.Fight && c.Health && c.Rule == "one-hit-down" && AICombatDecide.Acts(c, P) && !AICombatDecide.Acts(c, P0)
+            && cTwo.Decided && !cTwo.Fight && cTwo.Health && cTwo.Rule == "one-hit-down",
+            "escape: one hit can down me with three or two swings left — leave via one-hit-down (only 1-swing-left finishes)");
         var xb = X(1, 4, 3); xb.WeaponBroken = true; var xo = xb; xo.OtherWeapon = true;
         Program.Check(AICombatDecide.Escape(xb, P).Rule == "weapon-broken" && AICombatDecide.Acts(AICombatDecide.Escape(xb, P), P) && !AICombatDecide.Escape(xo, P).Decided && !AICombatDecide.Escape(X(1, 4, 3), P).Decided,
             "escape: the weapon broke and no other — leave (acts); another weapon — no rule (switching is stage 2b); else no rule (Q2's place: fight on)");
@@ -588,8 +590,9 @@ public static class CombatFactsTests
         var atTake = AICombatDecide.Engage(take, P);
         var afterHit = AICombatDecide.Escape(new CombatEscapeFacts { Threats = 1, TargetHitsToKill = 4, WorstHitsICanTake = AICombatFacts.HitsICanTake(81, 83), SumHitsToKill = 4 }, P);
         var afterSwing = AICombatDecide.Escape(new CombatEscapeFacts { Threats = 1, TargetHitsToKill = AICombatFacts.HitsToKill(171, 153), WorstHitsICanTake = 1, SumHitsToKill = AICombatFacts.HitsToKill(171, 153) }, P);
-        Program.Check(atTake.Fight && atTake.Rule == "interim" && afterHit.Rule == "one-hit-down" && AICombatDecide.Acts(afterHit, P) && !AICombatDecide.Acts(afterHit, P0) && !afterSwing.Decided,
-            "1b-2 on03 replayed: taken (163 takes two hits of 83); after the hit (81 left, four swings) the rule says leave and it acts now (InterimReleaseOn on since 2026-11-15; off held it back in 1b-2); after two swings landed (171 left, seen 174 + 165 → 170 a swing: two swings) no rule");
+        Program.Check(atTake.Fight && atTake.Rule == "interim" && afterHit.Rule == "one-hit-down" && AICombatDecide.Acts(afterHit, P) && !AICombatDecide.Acts(afterHit, P0)
+            && afterSwing.Decided && !afterSwing.Fight && afterSwing.Rule == "one-hit-down",
+            "1b-2 on03 replayed: taken (163 takes two hits of 83); after the hit (81 left, four swings) and with two swings left at one-hit-down, both leave via one-hit-down");
 
         // ---- the record's JSON (AIYesNo.NoteCode / Note): strict JSON, quotes escaped
         EngageRecords();
@@ -626,10 +629,12 @@ public static class CombatFactsTests
             "wiring: NoteOutcome closes the final engage stretch via CloseEngageStretch and records the outcome");
         Program.Check(InOrder(MethodBody(brainCode, "private static void CombatScriptRound("),
             "int roundHp = downed ? 0 : sense.Hp;", "bool fled = ", "bool escaped = AICombatFlee.RoundEscaped(taken, run.Ep, st.FightN);",
+            "bool stretchFled = AICombatFlee.StretchFled(taken, run.Ep, st.FightN);",
+            "bool stretchEscaped = AICombatFlee.StretchEscaped(taken, run.Ep, st.FightN);",
             "bool emergencyStopped = st.EmergencyStopped || st.HadEmergencyStop || run.BurstStopped;",
             "bool released = AICombatDecide.OutcomeReleased(", "released={(released ? 1 : 0)}",
-            "hp={roundHp} downed=", "AICombatRules.NoteOutcome(st, taken, killedAt, run.FightAt, roundHp, m.HitsCounted, downed, fled, escaped, released, releaseWhy);"),
-            "wiring: the round log and outcome share health, flee/escape, persistent emergency stop, and OutcomeReleased");
+            "hp={roundHp} downed=", "AICombatRules.NoteOutcome(st, taken, killedAt, run.FightAt, roundHp, m.HitsCounted, downed, stretchFled, stretchEscaped, released, releaseWhy);"),
+            "wiring: the round log keeps fight-wide flee/escape while OutcomeReleased and NoteOutcome use stretch-scoped escape");
 
         string leaveBody = MethodBody(brainCode, "private static CombatObserved CombatScriptLeave(");
         int takingBlock = leaveBody.IndexOf("if (taking)\n        {", StringComparison.Ordinal);
@@ -650,7 +655,7 @@ public static class CombatFactsTests
         foreach (var f in System.IO.Directory.GetFiles(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts"), "*.cs", System.IO.SearchOption.AllDirectories))
             if (System.Text.RegularExpressions.Regex.IsMatch(System.IO.File.ReadAllText(f), @"AICombatRules\.[A-Z]")) callers.Add(System.IO.Path.GetFileName(f));
         callers.Sort(StringComparer.Ordinal);
-        Program.Check(string.Join(",", callers) == "AIApproachRules.cs,AIBody.Commands.cs,AIBrain.CombatScript.cs,AICombatArms.cs,AICombatScriptSkill.Commit.cs,AICombatScriptSkill.Flee.cs,AICombatScriptSkill.GuardApproach.cs,AICombatScriptSkill.Many.cs,AICombatScriptSkill.Shoot.cs,AICombatScriptSkill.cs,AIEdge.Reach.cs", /* ⑥r 2026-11-26: the many body's escape with others; 2d-1a review: the charge body reads my armour; 재실기 3: the test command hp onehit (testcmds.on only) reads my effects; C2 guard-help evaluation in AIEdge.Reach; guard-breach C4 re-evaluation in AICombatScriptSkill.GuardApproach */ "wiring: only the combat script's own files (and the hp onehit test command) call AICombatRules (switch off: never reached): " + string.Join(",", callers));
+        Program.Check(string.Join(",", callers) == "AIApproachRules.cs,AIBody.Commands.cs,AIBrain.CombatScript.cs,AICombatArms.cs,AICombatScriptSkill.Commit.cs,AICombatScriptSkill.Flee.cs,AICombatScriptSkill.GuardApproach.cs,AICombatScriptSkill.Jump.cs,AICombatScriptSkill.Many.cs,AICombatScriptSkill.Shoot.cs,AICombatScriptSkill.cs,AIEdge.Reach.cs", /* combat script files + hp onehit test command */ "wiring: only the combat script's own files (and the hp onehit test command) call AICombatRules (switch off: never reached): " + string.Join(",", callers));
 
         // ---- the per-kind measure tally (design 2.3, 9.3-5): the lunge and the hit's delay per kind, kept over fights
         var m = new CombatMeasure();

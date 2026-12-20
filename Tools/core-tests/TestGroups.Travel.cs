@@ -60,6 +60,9 @@ internal static partial class TestGroups
         ("W4", WalkStage4Tests.Run),
         ("FLW", FollowScriptTests.Run),
         ("W5A", WalkStage5aTests.Run),
+        ("DOOR-SAFE", DoorSafetyTests.Run),
+        ("PATH-ROOT", PathRootFixTests.Run),
+        ("STALE-OBS", StaleObstacleTests.Run),
     };
 
     static readonly (string, Action)[] RootGathering = { ("RF", RootFastTests.Run) };

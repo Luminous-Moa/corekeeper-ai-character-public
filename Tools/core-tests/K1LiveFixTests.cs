@@ -323,7 +323,7 @@ public static class K1LiveFixTests
         string pl = Src("AIPlanner.cs"), ask = Src("AIPlanner.CraftAsk.cs"), place = Src("AIPlace.cs");
         string sr = Src("AIPlanner.StepResult.cs"), ended = Between(sr, "internal static void Settle(", "\n    }\n");
         int owed = ended.IndexOf("AIShare.OwedStoreEnded(S.Plan.Current, done);"), soft = ended.IndexOf("if (r.Path == StepPath.SoftFail) SoftSide(r);");
-        int takeDone = ended.IndexOf("DoneSide(server, player, r, now);");
+        int takeDone = ended.IndexOf("DoneSide(server, player, r, now, done);");
         Program.Check(owed >= 0 && soft > owed && takeDone > soft && Between(sr, "private static void DoneSide(", "\n    }\n").Contains("K1TakeDone(now);"),
             "K1L wiring: Settle runs OwedStoreEnded, SoftSide, DoneSide (closing K1 take wait)");
         string wait = Between(ask, "private static void TickSmeltWait(", "\n    }\n");

@@ -418,30 +418,17 @@ public static class ReportStockTests
 
     static void TidyAskJsonValidity()
     {
-        var putRows = new List<AIBagTidy.Row> { new AIBagTidy.Row { Item = "HeartBerrySeed", N = 4, To = "[음식] -8,3", Word = "씨앗" } };
-        string putPart = AIBagTidy.PutPart(putRows, Esc);
-        Check(!putPart.StartsWith(",", StringComparison.Ordinal) && putPart.StartsWith("\"put\":", StringComparison.Ordinal),
-            "RG4-24 PutPart emits no leading comma");
-
-        var bagRows = BagTidyDraft.CopyRows(new List<AIBagTidy.Row> { new AIBagTidy.Row { Item = "Mushroom", N = 4, To = "[음식] -2,1", Word = "음식" } });
-        var soonRows = BagTidyDraft.CopyRows(new List<AIBagTidy.Row> { new AIBagTidy.Row { Item = "Torch", N = 5, To = "[설치물] -1,2", Word = "횃불" } });
-        var putCopy = BagTidyDraft.CopyRows(putRows);
-        var keptCopy = BagTidyDraft.CopyKept(new List<AIBagTidy.KeptRow> { new AIBagTidy.KeptRow { Item = "Wood", Keep = 0, LeftMinutes = 50 } });
-        var cases = new[]
+        var kept = new List<AIBagTidy.KeptRow> { new AIBagTidy.KeptRow { Item = "Wood", Keep = 0, LeftMinutes = 50 } };
+        foreach (var draft in new[] { null, new BagTidyDraft(), new BagTidyDraft { KeptRows = kept } })
         {
-            new BagTidyDraft { HasTidyAsk = true, ShowBag = true, BagRows = bagRows },
-            new BagTidyDraft { HasTidyAsk = true, ShowSoon = true, SoonRows = soonRows },
-            new BagTidyDraft { HasTidyAsk = true, PutRows = putCopy },
-            new BagTidyDraft { HasTidyAsk = true, ShowBag = true, BagRows = bagRows, ShowSoon = true, SoonRows = soonRows, PutRows = putCopy, KeptRows = keptCopy },
-        };
-        for (int i = 0; i < cases.Length; i++)
-        {
-            string frag = AIReportGear.BagTidyJson(cases[i], null, Esc);
+            string frag = AIReportGear.BagTidyJson(draft, new ReportGearFacts(), Esc);
             string wrapped = "{" + frag.TrimEnd(',') + "}";
             var parsed = ExpJson.Parse(wrapped) as Dictionary<string, object>;
-            var doc = JsonDocument.Parse(wrapped).RootElement;
-            Check(parsed != null && doc.TryGetProperty("tidy_ask", out var ta) && !ta.TryGetProperty("how", out _),
-                $"RG4-25 tidy_ask case {i} produces valid JSON without leading comma or how key: {frag}");
+            using var doc = JsonDocument.Parse(wrapped);
+            bool show = draft?.KeptRows.Count > 0;
+            Check(parsed != null && parsed.Count == (show ? 1 : 0)
+                  && doc.RootElement.TryGetProperty("stash_kept", out _) == show,
+                $"RG4-25 no gear means no question or storage preview: {frag}");
         }
     }
 

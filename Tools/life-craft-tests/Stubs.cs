@@ -15,6 +15,7 @@ namespace Unity.Entities {
  public sealed class EntityQueryDesc {public object[] All;public object[] None;public EntityQueryOptions Options;}
  public class EntityManager {
  public void CompleteAllTrackedJobs(){}
+ public void CompleteDependencyBeforeRO<T>(){}
  readonly Dictionary<int,int> versions=new();readonly Dictionary<(int,Type),object> data=new();readonly HashSet<int> deleted=new();
  public bool Exists(Entity e)=>e.Index>0&&!deleted.Contains(e.Index);
  public void Remove(Entity e)=>deleted.Add(e.Index);
@@ -32,6 +33,7 @@ namespace Unity.Entities {
  public sealed class TempEntities:IEnumerable<Entity>,IDisposable {readonly Entity[] items;public TempEntities(Entity[] x){items=x;}public IEnumerator<Entity> GetEnumerator()=>((IEnumerable<Entity>)items).GetEnumerator();IEnumerator IEnumerable.GetEnumerator()=>items.GetEnumerator();public void Dispose(){}}
  public class Query:IDisposable {readonly EntityManager em;readonly Type[] types;public Query(EntityManager e,Type[] t){em=e;types=t;}public int CalculateEntityCount()=>em.Find(types).Length;public T GetSingleton<T>()=>em.GetComponentData<T>(em.Find(types)[0]);public Entity GetSingletonEntity()=>em.Find(types)[0];public TempEntities ToEntityArray(Unity.Collections.Allocator a)=>new(em.Find(types));public void Dispose(){}}
 }
+public static class AIReadQuery<T> {public static Unity.Entities.Query Of(Unity.Entities.World w)=>w.EntityManager.CreateEntityQuery(Unity.Entities.ComponentType.ReadOnly<T>());}
 public enum ObjectID {None,Wood,WallDirtBlock,CopperOre,TinOre,TinMiningPick,IronMiningPick,ScarletMiningPick,OctarineMiningPick,GalaxiteMiningPick,SolariteMiningPick,WoodenWorkBench,WoodSword,WoodMiningPick,CopperMiningPick,CopperBar,Furnace,Torch,SalvageAndRepairStation,CopperBreastArmor,CopperHelm,CopperSword,MiningPick,Chest,Ring,Pouch,Bag,UpgradeForge,Leash,LarvaBossStatue,SlimeBossStatue,LarvaHiveBossStatue,NatureBossStatue,LarvaBossCrystal,SlimeBossCrystal,HiveBossCrystal,RitualDagger,BirdBossScanner}
 public enum ObjectType {Helm,BreastArmor,PantsArmor,Necklace,Ring,Offhand,Bag,Lantern,Pouch,MiningPick,MeleeWeapon,NonUsable,Pet,Eatable,CastingItem,Instrument}
 public enum Rarity {Common,Legendary}
@@ -70,7 +72,7 @@ public static class PugDatabase {public struct CraftingSettings {public ObjectCa
  public static Unity.Entities.Entity GetPrimaryPrefabEntity(ObjectID id,object blob,int variation)=>new(){Index=1000+(int)id};
 }
 public static class PlayerController {public static bool ItemIsBroken(ObjectDataCD d)=>d.amount==0;}
-public class AIGoal {public string Text=>kind.ToString();public GoalKind kind=GoalKind.None;public bool IsReal=>kind!=GoalKind.None;public bool byCode;public ObjectID item;public string source="host";public int slot=-1,keep=-1,count,startCount;public int[] slots;public bool all;public string where="",itemName="",mode="",second="",countIs="";public GoalRefFact Ref=>new GoalRefFact(kind,item.ToString(),item!=ObjectID.None,itemName,count,-1,-1,keep,slot,slots,all,where,mode,second,false);}
+public class AIGoal {public string Text=>kind.ToString();public GoalKind kind=GoalKind.None;public bool IsReal=>kind!=GoalKind.None;public bool byCode;public ObjectID item;public string source="host";public int slot=-1,keep=-1,count,startCount;public int[] slots;public bool all;public string where="",itemName="",mode="",second="",from="",countIs="";public GoalRefFact Ref=>new GoalRefFact(kind,item.ToString(),item!=ObjectID.None,itemName,count,-1,-1,keep,slot,slots,all,where,mode,second,false,from);}
 // 목표 수 규칙 (13969afd): StepProgress as the mod counts it, with the main inventory of AICraft.MainCount as the bag (the fixture has no gear, broken or cursor slots)
 public static class AIGoals {public static int GoalRevision;public static AIGoal Goal=new AIGoal();public static bool StepProgress(Unity.Entities.World w,Unity.Entities.Entity p,out AIGoalCount.HaveResult have,out long acquired,out int bag,out long progress){have=null;acquired=0;bag=0;progress=0;if(Goal==null||(Goal.kind!=GoalKind.Gather&&Goal.kind!=GoalKind.Craft))return false;bag=AICraft.MainCount(w,p,Goal.item);have=new AIGoalCount.HaveResult{Total=bag,Bag=bag};acquired=Math.Max(0,bag-Goal.startCount);progress=AIGoalCount.Progress(Goal.countIs,have.Total,acquired);return true;}}
 public class AIAgent {public string Id=Guid.NewGuid().ToString();public object[] Slots=new object[1];public T Get<T>(int slot) {if(Slots[slot]==null)Slots[slot]=Activator.CreateInstance(typeof(T),true);return(T)Slots[slot];}public string Name="fixture";public static AIAgent Cur=new();public static AIAgent Find(string token)=>null;}
@@ -182,6 +184,7 @@ public static class AIMaintenance {
  public static string MoveReceiptReady(Unity.Entities.World w,Unity.Entities.Entity p,AIInventoryMove m)=>null;
  public static string MoveObservationReady(Unity.Entities.World w,Unity.Entities.Entity p,AIInventoryMove m)=>null;
  public static void MoveObserved(Unity.Entities.World w,Unity.Entities.Entity p,AIInventoryMove m,int amount){}
+ public static void RecordUnusedTaken(Unity.Entities.World w,Unity.Entities.Entity p,int slot,ContainedObjectsBuffer item,int salvageGoalRev=0){}
  public static void NoteInventoryMove(Unity.Entities.World w,Unity.Entities.Entity p,AIInventoryMove m){
   if (m == null) return;
   NotedMoves.Add(m);
@@ -240,7 +243,10 @@ public sealed class TunnelSkill : AISkill
     public override string Progress(Unity.Entities.World w, Unity.Entities.Entity p) => "fixture";
 }
 
-public static class AIPlanner {public static bool Salvaging;/* a give run first (AIPlanner.SalvagingGoal): only then the give limits hold */internal static bool SalvagingGoal(AIGoal g)=>Salvaging&&g!=null;internal static void OnCoopItemDelivered(string fromId,string toId,string itemId,int count,float now){}}
+public static class AIPlanner {
+    public static class Cur { public static readonly AIPlanQueue Plan = new(); }
+    public static bool PlanOwns(string source) => Cur.Plan.Owns(source);
+    public static bool Salvaging;/* a give run first (AIPlanner.SalvagingGoal): only then the give limits hold */internal static bool SalvagingGoal(AIGoal g)=>Salvaging&&g!=null;internal static void OnCoopItemDelivered(string fromId,string toId,string itemId,int count,float now){}}
 // AIWayLayer boundary (the failure memory's plan read): this fixture's route stub is a whole way, no plan is no way (AIWayMemory.PlanSays on its facts)
 public static class AIWayLayer {internal static class Memory {internal static WayPlanSays PlanResult(Unity.Mathematics.int2 t,AIApproach.Route p,string key,ref string why)=>AIWayMemory.PlanSays(p!=null,false,false,false);internal static void NoteChestToolSeal(Unity.Mathematics.int2 t,int need,int tested,(int x,int y)[] tiles,string why){}} internal static class Facts {internal static string ErrandRouteWords(Unity.Entities.World w,Unity.Entities.Entity p,Unity.Mathematics.int2 t,AIApproach.Route plan)=>$"아는 길 {plan.path.Count}칸";}}
 // AIChestWay boundary (the way record of a chest): ErrandRoute writes PlanFound; this fixture's route stub is AIApproach.Route (a whole way)

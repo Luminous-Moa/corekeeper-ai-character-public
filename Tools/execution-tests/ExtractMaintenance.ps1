@@ -16,7 +16,6 @@ foreach ($decl in @(
     'internal static void MaintenanceScriptOnGoalEnded\(',
     'private static MaintenanceScriptState MtsState\(',
     'private static void MaintenanceScriptStats\(',
-    'private static bool IsMaintScrapFetchSkill\(',
     'private static bool IsMaintWorkSkill\(',
     'private static bool IsRunningMaintWorkSkill\(',
     'internal static void MaintenanceScriptBlockFromApproach\(',

@@ -44,7 +44,7 @@ public static class BaseCraftTests
         Program.Check(same.Count == 1 && same[0].ax == -82 && d0 == 0 && b0 == 1 && none.Count == 0 && builds == AIPlaceGrid.OverlapRepicks + 1,
             $"BC 1: no overlap = one build, the same option; all overlapped = none after {AIPlaceGrid.OverlapRepicks} more picks (builds {builds})");
         string pl = Src("AIPlace.cs");
-        int clear = pl.IndexOf("var pick = AIPlaceGrid.GoalOptionsClear(refusedNow =>"), ovAt = pl.IndexOf("ov[t] = v = OverlapAt(server, player, t, out _);"), none0 = pl.IndexOf("if (pick.Count == 0)", Math.Max(clear, 0));
+        int clear = pl.IndexOf("var pick = AIPlaceGrid.GoalOptionsClear(refusedNow =>"), ovAt = pl.IndexOf("ov[t] = v = OverlapAt(server, player, item, t, out _, out _);"), none0 = pl.IndexOf("if (pick.Count == 0)", Math.Max(clear, 0));
         Program.Check(clear > 0 && ovAt > clear && none0 > ovAt && pl.Contains("note += $\"; 몸이 겹친 칸 {overlapped}곳 뺌\";"),
             "BC 1 wiring: AIPlace.Candidates picks the goal options through GoalOptionsClear with OverlapAt (the check before pressing), before 'no spot'; the log says how many");
     }
@@ -272,10 +272,10 @@ public static class BaseCraftTests
         string ce = Between(m, "private static AICandidate ChestErrand(", "\n    }\n");
         Program.Check(se.Contains("g.item == ObjectID.None && g.kind != GoalKind.Store) return null;") && se.Contains("foreach (var x in AIBase.Storable(world, player, ObjectID.None)) if (!items.Contains(x.id)) items.Add(x.id);")
             && se.Contains("if (named && g.item != ObjectID.None) return null;") && se.Contains("if (named) chests = chests.FindAll(m => math.all(m.tile == tile));")
-            && se.Contains("ChestErrand(world, player, observation, currentKey, g, memory, it)") && ce.Contains("var it = item != ObjectID.None ? item : g.item;") && ce.Split(new[] { "g.item" }, StringSplitOptions.None).Length == 2,
+            && se.Contains("ChestErrandCore(world, player, observation, currentKey, g, memory, it, pass == 1, blocks)") && ce.Contains("var it = item != ObjectID.None ? item : g.item;") && ce.Split(new[] { "g.item" }, StringSplitOptions.None).Length == 2,
             "BC 5 wiring: a store with no item gets the errand of a storable bag item in turn (a named chest: that chest only); the errand uses that item, not the goal's empty one");
         string cs = Src("AIBrain.CraftScript.cs");
-        Program.Check(cs.Contains("var d = AIInventoryMenu.ScriptChestErrand(server, player, o, cur);") && m.Contains("(g.item == ObjectID.None || g.item == item);"),
+        Program.Check(cs.Contains("var d = AIInventoryMenu.ScriptChestErrand(server, player, o, cur, blocks: _buildingJob?.ChestBlocks);") && m.Contains("(g.item == ObjectID.None || g.item == item);"),
             "BC 5 wiring: the ① rules load it (CraftScriptLoad) and an errand of any item is progress of a store with no item (ErrandLeaf)");
     }
 

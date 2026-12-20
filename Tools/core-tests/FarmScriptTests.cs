@@ -1877,6 +1877,143 @@ public static class FarmScriptTests
                 && RoslynRules.HasCall(endedMethod, "FarmScriptNoteDoneTiles");
             Program.Check(loadNoNote && notesAtStartEnd,
                 $"FS7-6: checked plots — no check note in Load, the idle plots built there by FarmWorkTiles {loadNoNote}; noted at a row's start (idle / walk) and a farm skill's end through FarmWorkTiles {notesAtStartEnd}");
+
+            // FS7-7: RunningUnownedTravel does not deadlock RequestApproach or terminal end in F-잠시대기, while owned running / transient flags still wait and usable rows still win.
+            {
+                var st = new FarmScriptState(42);
+                var p = FarmScriptParams.Default;
+
+                var fWalk = new FarmScriptFacts
+                {
+                    Now = 10f, Hp = 100, MaxHp = 100, Hunger = 80, StepKey = "farm:1:::0",
+                    HasHoe = true, Want = 4,
+                    Running = true, RunningUnownedTravel = true, RunningKey = "travel",
+                    HasApproachTarget = true, ApproachTargetLabel = "기지 밭 자리 (0,0)",
+                };
+                var walkRows = new List<FarmRow>
+                {
+                    new FarmRow { Kind = "dig", Key = "dig:10,0", ExKey = "dig:10,0", Role = FarmRole.BaseHomeWalk },
+                };
+                var dPick = st.Decide(walkRows, fWalk, p);
+
+                var st2 = new FarmScriptState(43);
+                var fReenter = new FarmScriptFacts
+                {
+                    Now = 10f, Hp = 100, MaxHp = 100, Hunger = 80, StepKey = "farm:2:::0",
+                    Running = true, RunningUnownedTravel = true, RunningKey = "travel",
+                    HasApproachTarget = true, ApproachDirectNamed = false, ApproachTargetLabel = "기지 밭 자리 (0,0)",
+                };
+                var dReenter = st2.Decide(new List<FarmRow>(), fReenter, p);
+
+                var st3 = new FarmScriptState(44);
+                var fDirect = new FarmScriptFacts
+                {
+                    Now = 10f, Hp = 100, MaxHp = 100, Hunger = 80, StepKey = "farm:3:hoe::0", Mode = "hoe", HasHoe = true,
+                    Running = true, RunningUnownedTravel = true, RunningKey = "travel",
+                    HasApproachTarget = true, ApproachDirectNamed = true, ApproachTargetLabel = "지정 일굴 칸 (8,0)",
+                };
+                var dDirect = st3.Decide(new List<FarmRow>(), fDirect, p);
+
+                var st4 = new FarmScriptState(45);
+                var fOwned = new FarmScriptFacts
+                {
+                    Now = 10f, Hp = 100, MaxHp = 100, Hunger = 80, StepKey = "farm:4:::0",
+                    Running = true, RunningUnownedTravel = false, RunningKey = "farm:hoe:1,1",
+                    HasApproachTarget = true, ApproachDirectNamed = false, ApproachTargetLabel = "기지 밭 자리 (0,0)",
+                };
+                var dOwned = st4.Decide(new List<FarmRow>(), fOwned, p);
+
+                var st5 = new FarmScriptState(46);
+                var fMin = new FarmScriptFacts
+                {
+                    Now = 10f, Hp = 100, MaxHp = 100, Hunger = 80, StepKey = "farm:5:::0",
+                    Running = true, RunningUnownedTravel = true, RunningKey = "travel", MinimalBuild = true,
+                    HasApproachTarget = true, ApproachDirectNamed = false, ApproachTargetLabel = "기지 밭 자리 (0,0)",
+                };
+                var dMin = st5.Decide(new List<FarmRow>(), fMin, p);
+
+                var st6 = new FarmScriptState(47);
+                var fEnd = new FarmScriptFacts
+                {
+                    Now = 10f, Hp = 100, MaxHp = 100, Hunger = 80, StepKey = "farm:6:::0",
+                    Running = true, RunningUnownedTravel = true, RunningKey = "travel",
+                    HasApproachTarget = false, GoalDoneNow = true, GoalDoneFact = FarmGoalDoneFact.Empty,
+                };
+                var dEnd = st6.Decide(new List<FarmRow>(), fEnd, p);
+
+                Program.Check(dPick.Kind == FarmPickKind.Action && dPick.Index == 0
+                    && dReenter.Kind == FarmPickKind.RequestApproach && dReenter.Rule == "F-목적지접근"
+                    && dDirect.Kind == FarmPickKind.RequestApproach && dDirect.Rule == "F-지정목적지접근"
+                    && dOwned.Kind == FarmPickKind.StandRetry && dOwned.Rule == "F-잠시대기"
+                    && dMin.Kind == FarmPickKind.StandRetry && dMin.Rule == "F-잠시대기"
+                    && dEnd.Kind == FarmPickKind.TriggerCheckDone,
+                    $"FS7-7: RunningUnownedTravel matrix (pick={dPick.Kind}, reenter={dReenter.Kind}/{dReenter.Rule}, direct={dDirect.Kind}/{dDirect.Rule}, owned={dOwned.Kind}, min={dMin.Kind}, end={dEnd.Kind})");
+            }
+
+            // 8. Duplicate candidate key in FarmScriptLoad (e.g. generic break:<entity> progress=false colliding with WildSeed progress=true)
+            // must promote existing.progress so RefineForGoal keeps the farm row instead of dropping it and triggering FilteredAllFarmRows stall.
+            {
+                var farmGoal = new FieldGoal { kind = GoalKind.Farm, item = "" };
+                var cNoProgress = AIFieldChoices.Describe("break", "break:42", false, false, null, null, "HeartBerryPlant", progress: false, hungerFood: false, _ => false);
+                var cPromoted = AIFieldChoices.Describe("break", "break:42", false, false, null, null, "HeartBerryPlant", progress: true, hungerFood: false, _ => false);
+                string dropNoProg = AIFieldChoices.Refine(new List<FieldChoice> { cNoProgress }, farmGoal);
+                string dropPromoted = AIFieldChoices.Refine(new List<FieldChoice> { cPromoted }, farmGoal);
+
+                string farmScriptSrc = System.IO.File.ReadAllText(System.IO.Path.Combine(
+                    System.AppContext.BaseDirectory, "..", "..", "..", "..", "..", "Assets", "AIPlayerSpike", "Scripts", "AIBrain.FarmScript.cs"));
+                bool promotesProgress = farmScriptSrc.Contains("existingByKey.TryGetValue(c.key, out var existing)")
+                    && farmScriptSrc.Contains("if (c.progress) existing.progress = true;");
+
+                Program.Check(cNoProgress.removed && dropNoProg.Contains("break")
+                    && !cPromoted.removed && string.IsNullOrEmpty(dropPromoted)
+                    && promotesProgress,
+                    $"FS7-8: WildSeed duplicate key progress promotion prevents RefineForGoal drop/FilteredAllFarmRows stall (noProgDrop='{dropNoProg}', promotedDrop='{dropPromoted}', wiring={promotesProgress})");
+            }
+
+            // 9. FARM2-C1: PeerClaimedDeferred avoids false F-막힘 when a peer holds the sole remaining farm work in auto-farm,
+            // still allows other usable rows immediately, and suppresses unnecessary SeedFetch when all plant tiles are peer-claimed.
+            {
+                var p = FarmScriptParams.Default;
+                var stWait = new FarmScriptState(48);
+                var fDeferred = new FarmScriptFacts
+                {
+                    Now = 10f, Hp = 100, MaxHp = 100, Hunger = 80, StepKey = "farm:9:::0",
+                    Mode = "", PeerClaimedDeferred = true, GoalDoneNow = false,
+                };
+                var dWait = stWait.Decide(new List<FarmRow>(), fDeferred, p);
+
+                var stOther = new FarmScriptState(49);
+                var waterRows = new List<FarmRow>
+                {
+                    new FarmRow { Kind = "farm", Key = "farm:water:1,1", ExKey = "farm:water:1,1", Role = FarmRole.Water },
+                };
+                var dWater = stOther.Decide(waterRows, fDeferred, p);
+
+                // When all empty plots are peer-claimed, eligibleBySeed is 0 for both bag and chest seeds -> Rank emits 0 (no SeedFetch).
+                var bag = new List<FarmBagSeed> { new FarmBagSeed { Seed = "HeartBerrySeed", Slot = 0, Count = 4 } };
+                var chest = new List<FarmChestSeed>
+                {
+                    new FarmChestSeed { Seed = "HeartBerrySeed", Count = 8, ChestX = 2, ChestY = -12 },
+                    new FarmChestSeed { Seed = "BombPepperSeed", Count = 8, ChestX = 2, ChestY = -12 },
+                };
+                var eligZero = new Dictionary<string, int>(StringComparer.Ordinal) { ["HeartBerrySeed"] = 0, ["BombPepperSeed"] = 0 };
+                var rankedEmpty = FarmSeedSelect.Rank("", farmPlanExists: true, planActive: true, new[] { "HeartBerrySeed", "BombPepperSeed" }, bag, 4, chest, eligZero);
+
+                string farmScriptSrc = System.IO.File.ReadAllText(System.IO.Path.Combine(
+                    System.AppContext.BaseDirectory, "..", "..", "..", "..", "..", "Assets", "AIPlayerSpike", "Scripts", "AIBrain.FarmScript.cs"));
+                string farmSkillsSrc = System.IO.File.ReadAllText(System.IO.Path.Combine(
+                    System.AppContext.BaseDirectory, "..", "..", "..", "..", "..", "Assets", "AIPlayerSpike", "Scripts", "AIFarm.Skills.cs"));
+                bool wired = farmScriptSrc.Contains("PeerClaimedDeferred = box?.PeerClaimedDeferred ?? false")
+                    && farmScriptSrc.Contains("AIFarm.EligibleCountForSeed(server, player, o.pos, pReq, snap, seed, excludePeerAll, out bool peerAll)")
+                    && farmScriptSrc.Contains("if (cnt == 0 && !peerAll && string.IsNullOrEmpty(mode) && !box.FarmPlanExists && totalBagSeeds == 0 && snap.Want > 0)")
+                    && farmSkillsSrc.Contains("logKind == \"fixed-start\" ? \", re-aiming\" : \", size planned again\"");
+
+                Program.Check(dWait.Kind == FarmPickKind.StandRetry && dWait.Rule == "F-잠시대기" && dWait.Why.Contains("다른 동료가 남은 밭 칸을 처리 중")
+                    && dWater.Kind == FarmPickKind.Action && dWater.Index == 0
+                    && rankedEmpty.Count == 0
+                    && wired,
+                    $"FS7-9: FARM2-C1 PeerClaimedDeferred wait={dWait.Kind}/{dWait.Rule}, otherWork={dWater.Kind}, rankedEmpty={rankedEmpty.Count}, wired={wired}");
+            }
         }
     }
 }

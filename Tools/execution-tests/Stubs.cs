@@ -25,8 +25,10 @@ namespace Unity.Entities
     public sealed class EntityManager
     {
         public readonly Dictionary<Entity, Unity.Mathematics.float3> Positions = new Dictionary<Entity, Unity.Mathematics.float3>();
+        public readonly Dictionary<Entity, int> Healths = new Dictionary<Entity, int>();
         public bool Exists(Entity entity) => true;
-        public bool HasComponent<T>(Entity entity) => typeof(T) == typeof(Unity.Transforms.LocalTransform) && Positions.ContainsKey(entity);
+        public bool HasComponent<T>(Entity entity) => (typeof(T) == typeof(Unity.Transforms.LocalTransform)
+            || typeof(T) == typeof(HealthCD)) && Positions.ContainsKey(entity);
         public T GetComponentData<T>(Entity entity)
         {
             if (typeof(T) == typeof(Unity.Transforms.LocalTransform))
@@ -95,6 +97,8 @@ public static class AIWayLayer
     internal static class Memory
     {
         static AIAgent _who; static AIWayMemory _mem;
+        internal static int ChestRank(int2 tile) => ChestRankForTest;
+        internal static int ChestRankForTest;
         internal static AIWayMemory Of() { if (!ReferenceEquals(_who, AIAgent.Cur)) { _who = AIAgent.Cur; _mem = new AIWayMemory(); } return _mem; }
         sealed class Knows : IWayNow
         {
@@ -243,7 +247,8 @@ public sealed class AIAgent
     public readonly object[] Slots = new object[AISlot.Count];
     public static AIAgent Cur = new AIAgent();
     public static AIAgent[] All = new AIAgent[0];
-    public static AIAgent ById(string id) => Cur != null && Cur.Id == id ? Cur : null;
+    public static AIAgent ById(string id) => Cur != null && Cur.Id == id ? Cur : Array.Find(All, a => a.Id == id);
+    public T Peek<T>(int slot) where T : class => Slots[slot] as T;
     public struct Scope : IDisposable
     {
         internal AIAgent prev;
@@ -267,7 +272,8 @@ public static class AIPlayerSpikeMod
 {
     public static string WorldId = "test";
     public static string WorldIdNow => WorldId;
-    public static bool IsJoined(AIAgent a) => a != null && ReferenceEquals(a, AIAgent.Cur);
+    public static bool IsJoined(AIAgent a) => a != null && (ReferenceEquals(a, AIAgent.Cur) || Array.IndexOf(AIAgent.All,a) >= 0);
+    public static Entity ServerPlayerOf(AIAgent a) => new Entity { Index = Array.IndexOf(AIAgent.All,a) + 1 };
     public static int ErrorReplies;
     public static string LastErrorReply;
     public static Exception LastError;
@@ -361,7 +367,7 @@ public static class AIBed
     public static void ResetForTest() => ScriptSleepRowHook = null;
 }
 // Inventory engine/Unity is tested in its separate adapter. This boundary supplies observed receipts to real AIGoals.
-public sealed class AIInventoryMove { public string mode = ""; public string key = ""; public Entity fromEntity, toEntity; public int from = -1, to = -1; public int2 errandTile; public ObjectID errandItem; public AIGoal goal; }
+public sealed class AIInventoryMove { public string mode = ""; public string key = ""; public Entity fromEntity, toEntity; public int from = -1, to = -1, count = 1; public int2 errandTile; public ObjectID errandItem; public AIGoal goal; public bool salvageTake; public int salvageGoalRev; }
 public static class AIInventoryBulk
 {
     public static bool SortBagOffered = true;
@@ -373,6 +379,9 @@ public static class AIInventoryBulk
 }
 public static partial class AIInventory
 {
+    internal static InventoryDropProgress DropProgress;
+    internal static InventoryDropProgress DropFor(AIGoal g) => g?.kind == GoalKind.Drop ? DropProgress : null;
+    internal static bool DropUnconfirmed(PlanStep step) => DropProgress?.Owns(step) == true && DropProgress.Unconfirmed;
     public static Func<World, Entity, bool?> CarriedBagFullHook;
     internal static bool? CarriedBagFull(World world, Entity player) => CarriedBagFullHook != null ? CarriedBagFullHook(world, player) : false;
     internal static HashSet<int2> VisibleChestTiles(World world, Entity player) => new HashSet<int2>();
@@ -457,13 +466,17 @@ public static partial class AIInventory
     internal static bool Delivered(AIGoal g) => false;   // the give step (salvage) has its own tests
     public static bool ChestIsOpen => ChestOpen;
     internal static string FloorLeft(AIGoal g) => FloorLeftForTest;
-    internal static void AllowShareShort(AIGoal g) { }
+    internal static void AllowShareShort(AIGoal g)
+    {
+        if (g == AIGoals.Goal && AIShareRules.TakeShortDone(MovedForTake, g.count, true)) Observed = true;
+    }
     internal static string GoalChestWhere(string mode, out int2 tile) { tile = NamedChestTileForTest; return NamedChestWhereForTest; }
 }
 public static partial class AIBody
 {
     public static float3 PosValue;   // 3차 실기 검수: the body position the tests move
-    public static float3 Pos(World world, Entity player) => PosValue;
+    public static float3 Pos(World world, Entity player) => AIAgent.All?.Length > 1 && world != null
+        && world.EntityManager.Positions.TryGetValue(player, out var position) ? position : PosValue;
     public static Entity HostEntity(World world) => Entity.Null;
     public static float3 HostPosition(World world, Entity player) => float3.zero;
     public static int2 TileOf(float3 pos) => new int2((int)pos.x, (int)pos.z);
@@ -624,14 +637,17 @@ public static class AIVitals
 // ChestErrandHook.
 public static partial class AIInventoryMenu
 {
-    internal static bool ChestMayAcceptStore(World server, Entity player, AIBase.ChestMem memory, IReadOnlyList<ObjectID> items, int slot) => memory.free > 0;
-    internal static AICandidate IdleStoreRow(World world, Entity player, AIObservation obs, ObjectID item, int want, string where, string currentKey, int slot = -1) => null;
+    internal static AICandidate IdleStoreRow(World world, Entity player, AIObservation obs, ObjectID item, int want, string where, string currentKey, out ChestBlock block, int slot = -1)
+    {
+        block = ChestBlock.FromErrand(ErrandFailKind.WalkBlocked, "deposit route unavailable");
+        return null;
+    }
     public static int2? NextPreferredChest;
     public static void SetNextPreferredChest(int2? tile) => NextPreferredChest = tile;
     public static Func<World, Entity, AIObservation, string, AICandidate> ChestErrandHook;
     public static bool ReadableForTest = true;
     private static bool Readable(World world, Entity player) => ReadableForTest;
-    private static AICandidate GoalChestDirect(World world, Entity player, AIObservation observation, string currentKey) => ChestErrandHook?.Invoke(world, player, observation, currentKey);
+    private static AICandidate GoalChestDirect(World world, Entity player, AIObservation observation, string currentKey, ChestBlocks blocks = null) => ChestErrandHook?.Invoke(world, player, observation, currentKey);
     // the pointed chest's approach probe (the product asks the chest memory and the way; here the test says what they give)
     public static Func<int2, Func<int2, bool>, DestApproachProbe> ChestPointProbeHook;
     public static readonly List<int2> ChestPointProbeTiles = new List<int2>();
@@ -753,7 +769,8 @@ public static class AITeammates
     public static void SampleHostStill(World server, Entity host, float3 pos, float now) { }
     public static void SampleWorldHost(World server, Entity player, float now) { }
     public static bool IsHostToken(string where) => string.IsNullOrEmpty(where) || string.Equals(where.Trim(), "host", StringComparison.OrdinalIgnoreCase) || where.Trim() == "호스트";
-    public static bool IsTargetAlive(World server, Entity target) => true;
+    public static bool IsTargetAlive(World server, Entity target)
+        => server == null || !server.EntityManager.Healths.TryGetValue(target, out int hp) || hp > 0;
     public static bool IsSelf(Entity player, string where) => false;
     public static string NormalizeTargetWhere(string where) => IsHostToken(where) ? "" : where.Trim();
     public static string FollowTargetName(World server, Entity player, string where, string fallbackHostName) => IsHostToken(where) ? (fallbackHostName ?? "") : where.Trim();
@@ -775,6 +792,8 @@ public static partial class AIBrain
     public static bool _issuePending { get => S._issuePending; set => S._issuePending = value; }
     public static string BlockNoteNow => _blockNote;
     internal static int _toolShortRed;   // the build's tool-short reduction (AIBrain.cs); R5t's facts read it
+    internal static bool _nonExploreGoal;
+    internal static bool _nonExploreVisible;
     internal static IReadOnlyList<string> BlockedTargetsNow => AIStallText.SplitTargets(_blockNote);
     public static int PlanDamage;   // 3차 실기 검수: the real AIBrain.PlanDamageNow reads the planned mining damage
     public static int PlanDamageNow => PlanDamage;
@@ -859,8 +878,6 @@ public static partial class AIBrain
     internal static bool NeedCallForTest { get => _needCall; set => _needCall = value; }
     internal static string NeedReasonForTest { get => _needReason; set => _needReason = value; }
     internal static string TakeOthersWordsForTest = "", OthersWordsForTest = "", CraftStationNoteForTest = "", LastCraftExhaustedKeyForTest = "";
-    internal static AIBasePick.StoreBlock PickedBaseStoreBlockForTest = AIBasePick.StoreBlock.NoWay;
-    private static AIBasePick.StoreBlock EvalPickedBaseStoreBlock(World server, Entity player, bool sMain) => PickedBaseStoreBlockForTest;
     private static string TakeOthersWords(World server, Entity player, int2 skip, long nowUnix, string head, string itemName) => TakeOthersWordsForTest;
     private static string OthersWords(World server, Entity player, bool store, int2 skip, long nowUnix, string lead, string head) => OthersWordsForTest;
     private static void CraftStationFacts(World server, Entity player, AIObservation obs, Entity e, bool b, string w, int2 tile, ObjectID memId, CraftFacts cf, string exhaustedTargetKey = null) { LastCraftExhaustedKeyForTest = exhaustedTargetKey ?? ""; cf.StationNote = CraftStationNoteForTest; }
@@ -885,7 +902,6 @@ public static partial class AIBrain
         OthersWordsForTest = "";
         CraftStationNoteForTest = "";
         LastCraftExhaustedKeyForTest = "";
-        PickedBaseStoreBlockForTest = AIBasePick.StoreBlock.NoWay;
     }
     internal static void MarkDestApproachExhaustedForTest() { if (TryGetActiveDestApproach(out var st)) AIDestApproachRules.MarkExhausted(st); }
     internal static DestApproachState ActiveDestApproachForTest() => TryGetActiveDestApproach(out var st) ? st : null;
@@ -894,7 +910,7 @@ public static partial class AIBrain
     internal static void QueueAndApplyCraftDecisionForTest(World server, Entity player, float now, CraftPick decision, AICandidate pick = null)
     {
         var run = CsRun;
-        run.IdleD = null; run.TidyD = null;
+        run.IdleD = null;
         run.Pick = pick; run.Row = null; run.Decision = decision;
         run.Pending = true; run.Id = ++_reqId; run.Rev = Revision;
         CraftScriptApply(server, player, now);
@@ -1136,7 +1152,7 @@ public sealed class BagTidySkill : ProbeSkill
         FinishImmediatelyInStart = ThrowInStart = ThrowInTick = ThrowInCleanup = false;
     }
 }
-public sealed class BreakSkill : ProbeSkill { public BreakSkill() : base("break") { } }
+public sealed class BreakSkill : ProbeSkill { public BreakSkill() : base("break") { } public bool GraveRecoveryPending; }
 public sealed class TakeSkill : ProbeSkill { public TakeSkill(string key = "take") : base(key) { } }
 public static partial class AITestSwitches
 {
@@ -1199,6 +1215,7 @@ public static class Harness
         AIBrain.ResetDestApproachForTest();
         AIPlanner.ResetRecheckForTest();
         AIInventory.FloorLeftForTest = null;
+        AIInventory.DropProgress = null;
         AIInventory.NamedChestWhereForTest = null;
         AIInventory.NamedChestTileForTest = default;
         AIInventory.TestSlots.Clear();
@@ -1248,6 +1265,7 @@ internal sealed class ReportFacts
 
 internal sealed class BuiltReport
 {
+    public CoopNoticeBatch CoopShown;
     public int ReportId;
     public string ReportJson;
     public long Unix;
@@ -1297,6 +1315,8 @@ public static class AIPlanReport
         var gearFacts = AIMaintenance.GatherMaintenanceForTest();
         Harness.Trace.Add("report " + trigger + " " + AIExpedition.Report());
         var takenFailures = AIPlanner.TakeAlertsForReportForTest(reportId);
+        var coopAlerts = AIPlanner.TakeCoopAlerts(server, AIAgent.Cur?.Id, UnityEngine.Time.realtimeSinceStartup,
+            out var coop, out var notices);
         var taken = AIPlanner.TakeEventsForReport();
         string meId = AIAgent.Cur?.Id ?? "";
         var farmNotes = AIBasePlan.FarmFixNotesTake(meId);
@@ -1358,9 +1378,23 @@ public static class AIPlanReport
         rf.Obs = AIReportObsGather.ObsFactsGather(server, player, rf);
         long nowUnix = AIPlanner.UnixNowForTest;
         var stockFacts = new ReportStockFacts { AsOfUnix = nowUnix };
+        if (coop.Count > 0) stockFacts.Team = new TeamFacts(coop: coop);
         var vitalsFacts = new ReportVitalsFacts { Unix = nowUnix, NowT = rf.NowT };
         var worldFacts = new ReportWorldFacts { Unix = nowUnix };
-        var tidyDraft = tidyAsked ? new BagTidyDraft { HasTidyAsk = true, ShowBag = true } : null;
+        BagTidyDraft tidyDraft = null;
+        if (tidyAsked)
+        {
+            var gear = new GearFacts { Me = "Claude", Members = new List<string> { "Claude" } };
+            gear.Pieces.Add(new GearPiece { Item = "CopperSword", Kind = "MeleeWeapon", At = GearAt.Bag, Owner = gear.Me, Slot = 4, Amount = 95, Max = 100 });
+            var draft = AIReportGear.SelectUnusedGear(gear, _ => true);
+            tidyDraft = new BagTidyDraft { UnusedGear = draft };
+            rf.Gear ??= new ReportGearFacts();
+            rf.Gear.UnusedGear = new UnusedGearSnapshot
+            {
+                Facts = draft.Facts, KindOrder = draft.KindOrder, KeptByKind = draft.KeptByKind,
+                CutByKind = draft.CutByKind, AskedKeys = draft.AskedKeys
+            };
+        }
         var rendered = AIReportFourZone.Render(new FourZoneInput
         {
             Trigger = trigger,
@@ -1376,6 +1410,7 @@ public static class AIPlanReport
             Events = rf.EventsFacts,
             Chat = rf.ChatFacts,
             Obs = rf.Obs ?? ReportObsFacts.Empty,
+            CoopAlerts = coopAlerts,
             Me = MeBodyFacts.Empty,
             BagTidyDraft = tidyDraft,
             ChatNameOf = id => id,
@@ -1413,6 +1448,7 @@ public static class AIPlanReport
             Obs = rf.Obs,
             Exposure = rendered.Exposure,
             TeamSucceeded = rendered.Team.Succeeded,
+            CoopShown = rendered.Team.Succeeded ? CoopNoticeTracker.Shown(notices, rendered.Team.CoopShown) : null,
         };
         AIPlanner.AfterBuildReportHook?.Invoke(reportId);
         return built;

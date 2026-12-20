@@ -51,8 +51,10 @@ public static partial class AIPlanner
     public static Action<List<PlanStep>> TestDropSnapshotHook;
     public static Action<int, bool> OnUnusedAnswerEnd;
     public static Func<List<BaseInput>, HostOrder, bool> TestApplyBaseHook;
+    public static Action<World, Entity> TestShareSetFrontHook;
+    public static Action<World, Entity, float> TestStartCurrentStepHook;
     public static int PlanPrefAppliedCountForTest => _planPrefOrdersApplied.Count;
-    public static bool BagTidyTestHasBag;
+    public static bool BagTidyTestHasGear;
     public static bool BagTidyTestStanding;
 
     // Gather helpers invoked by AIPlanReport.BuildReport boundary (mirrors AIReportGather.Run)
@@ -62,7 +64,6 @@ public static partial class AIPlanner
         S.SmeltAlert.Take(e => e.Clone(), e => e.DedupKey);
         S.FindAlert.Take();
         S.OverlapAlert.Take(UnixNowF);
-        S.CoopAlert.Take();
         S.PlanDrop.Mark(reportId, S.PlanDrop.OwnerLive(S.Plan));
         return TakeRecentFailuresFacts(UnixNow, Time.realtimeSinceStartup);
     }
@@ -71,13 +72,9 @@ public static partial class AIPlanner
     {
         if (!AITestSwitches.ChestSortActive) return false;
         var led = S.BagStash;
-        float now = Time.realtimeSinceStartup;
-        string kind = led.TakeAsk(trigger, BagTidyTestStanding || S.Idle.Active || S.TidyWait.Active || (S.HeldWatch && !S.Plan.Active && !AIGoals.Goal.IsReal));
-        if (kind == null || !BagTidyTestHasBag) return false;
-        bool retry = kind == "retry";
-        string sig = "bag:test-sig";
-        if (!retry && !led.BagShows(sig, now)) return false;
-        led.Asked(reportId, sig, null, 1, now, trigger);
+        string kind = led.TakeAsk(trigger, BagTidyTestStanding || S.Idle.Active || (S.HeldWatch && !S.Plan.Active && !AIGoals.Goal.IsReal));
+        if (kind == null || !BagTidyTestHasGear) return false;
+        led.Asked(reportId, trigger);
         return true;
     }
 
@@ -94,8 +91,6 @@ public static partial class AIPlanner
     public static float RetryAtForTest { get => _retryAt; set => _retryAt = value; }
     public static bool HasInFlightForTest => S.Delivery != null;
     public static int TriesForTest { get => _tries; set => _tries = value; }
-    public static Func<int> SafeBagEdibleCountHook;
-    private static int SafeBagEdibleCountNow(World server, Entity player) => SafeBagEdibleCountHook?.Invoke() ?? 0;
     public static int ShareBeforeCallsForTest;
     public static int DeferReturnBeforeCallsForTest;
     public static bool PendingIsReaskForTest { get => S._pendingIsReask; set => S._pendingIsReask = value; }
@@ -178,16 +173,16 @@ public static partial class AIPlanner
         TestDropSnapshotHook = null;
         OnUnusedAnswerEnd = null;
         TestApplyBaseHook = null;
-        SafeBagEdibleCountHook = null;
         ShareBeforeCallsForTest = 0;
         DeferReturnBeforeCallsForTest = 0;
-        BagTidyTestHasBag = false;
+        BagTidyTestHasGear = false;
         BagTidyTestStanding = false;
         _coopBoardTest.Clear();
         _ansCoopTxnTest = null;
         CoopOnlineForTest = null;
-        FillEscortJoinFactsHook = null;
         S.CoopAlert.Clear();
+        S.CoopNotices.Clear();
+        _coopExpireNextAt = 0;
         UnityWebRequest.ResetForTest();
     }
 
@@ -221,7 +216,12 @@ public static partial class AIPlanner
         var steps = S.Plan.Steps();
         return steps.GetRange(i, steps.Count - i);
     }
-    private static void ShareSetFront(World server, Entity player) { }
+    private static void ShareSetFront(World server, Entity player) => TestShareSetFrontHook?.Invoke(server, player);
+    internal static bool DeferForIdleDepositForTest(World server, Entity player) => DeferForIdleDeposit(server, player);
+    internal static void TickDeferredCurrentStepForTest(World server, Entity player, float now)
+    {
+        if (PrepareDeferredCurrentStep(server, player)) StartCurrentStep(server, player, now);
+    }
     private static void DeferReturnFront(World server, Entity player) { }
     private static List<PlanStep> OverlapCheckBeforeSet(World server, Entity player, List<PlanStep> steps) => steps;
     private static void OverlapNotesAfterSet() { }
@@ -230,20 +230,19 @@ public static partial class AIPlanner
     private static void StationIntentReset() { S.SI.Clear(); }
     private static void FindReset() { S.FindAlert.ReleaseAll(out _); }
     private static void FindTold(List<(int id, int x, int y)> keys) { }
-    private static void TidyWaitClose(string why) { }
     private static void UnusedAnswerEnd(int report, bool taken) { OnUnusedAnswerEnd?.Invoke(report, taken); }
     private static void BagTidyStash(World server, Entity player, PlanAnswer an, string decision, bool talkOnly, bool refusedAll)
     {
         if (!AITestSwitches.ChestSortActive) return;
         var led = S.BagStash;
         if (talkOnly) { if (led.AskReport == _reqReport) led.AskDropped(); return; }
-        if (refusedAll || decision != "set") { if (led.AskReport == _reqReport) led.AskTaken(false, Time.realtimeSinceStartup); }
+        if (refusedAll || decision != "set") { if (led.AskReport == _reqReport) led.AskTaken(); }
     }
     private static void BagTidySetTaken(string src)
     {
         if (!AITestSwitches.ChestSortActive) return;
         var led = S.BagStash;
-        if (led.AskReport == _reqReport) led.AskTaken(false, Time.realtimeSinceStartup);
+        if (led.AskReport == _reqReport) led.AskTaken();
     }
     private static void BagTidyOverlapKeep() { }
     internal static string CheckGoalForTest(World w, Entity p, PlanStep st, int count) => CheckGoal(w, p, st, count);
@@ -257,12 +256,12 @@ public static partial class AIPlanner
         // sleep and use check form only at acceptance; non-usable items block immediately at execution.
         if (d == "sleep" || d == "use")
         {
-            var formStep = new PlanStep(d, item, count, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder) { Slots = st.Slots, All = st.All, SlotsInvalid = st.SlotsInvalid, AllInvalid = st.AllInvalid, AllGiven = st.AllGiven, CountGiven = st.CountGiven };
+            var formStep = new PlanStep(d, item, count, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder) { Slots = st.Slots, All = st.All, SlotsInvalid = st.SlotsInvalid, AllInvalid = st.AllInvalid, AllGiven = st.AllGiven, CountGiven = st.CountGiven, From = st.From, FromInvalid = st.FromInvalid };
             return StepForm(formStep);
         }
         // look / sort_chest: the production CheckGoal's branch — the real StepForm, then whether the where names a known chest
         if (AIChestPointRules.IsVerbWire(d))
-            return StepForm(new PlanStep(d, item, count, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder) { Slots = st.Slots, All = st.All, SlotsInvalid = st.SlotsInvalid, AllInvalid = st.AllInvalid, AllGiven = st.AllGiven, CountGiven = st.CountGiven, OtherField = st.OtherField })
+            return StepForm(new PlanStep(d, item, count, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder) { Slots = st.Slots, All = st.All, SlotsInvalid = st.SlotsInvalid, AllInvalid = st.AllInvalid, AllGiven = st.AllGiven, CountGiven = st.CountGiven, From = st.From, FromInvalid = st.FromInvalid, OtherField = st.OtherField })
                 ?? AIStepRefusal.WhereWords(AIInventory.ChestPointKnownWhy(w, p, st.Where));
         if (d != "drop") return null;
         var step = new PlanStep(d, item, count, st.Where, st.Keep, st.Slot);
@@ -273,8 +272,6 @@ public static partial class AIPlanner
     }
 
     private static bool HostStoreGoOn(World server, Entity player, string trigger, string goalText, string source) => false;
-    private static void SoftSide(StepResult r) { }
-    private static void BagTidyHeld() { }
     private static void PublishShareWalk(World server, Entity player, PlanWorld w = null) { }
     private static bool StationIntentOn => true;
     private static void StationIntentRow(World server, Entity player, long ms) { }
@@ -287,12 +284,33 @@ public static partial class AIPlanner
         StationIntentTaken(server, player, now, at, ref note);
     }
     private static void K1TakeDone(float now) { }
+    private static void K1CloseWaitOnPlanSet(float now) { }
     private static bool K1PutBack(World server, Entity player, float now, string end, K1PutBackKind kind, double elapsedSec = 0d, double leftAtStartSec = 0d, string trigger = "", string detail = "", bool orphaned = false) => false;
     private static bool C5Fill(World server, Entity player, PlanStep st, string why) => false;
-    private static void StartCurrentStep(World server, Entity player, float now) { }
+    private static void StartCurrentStep(World server, Entity player, float now) => TestStartCurrentStepHook?.Invoke(server, player, now);
     private static void OverlapPutDone(string source, string goalText) { }
     private static bool OverlapSendNow(World server, Entity player, float now) => true;
-    private static void ShareAfterDone(World server, Entity player, string goalText, string source) { }
+    private static bool AtAnyBase(World server, Entity player) => true;
+    private static bool AtMainBase(World server, Entity player) => true;
+    private static void PickupAfterDone(World server, Entity player, string goalText, string source) { }
+    private static readonly GearJudgedSlot _unusedWorld = new GearJudgedSlot();
+    private static GearJudged UnusedJudged() => _unusedWorld.J;
+    private static long UnusedUnix => UnixNow;
+    private static void UnusedSave() { }
+    private sealed class GearMoves
+    {
+        public readonly Dictionary<PlanStep, GearMove> Steps = new Dictionary<PlanStep, GearMove>();
+    }
+    private static readonly GearMoves UMove = new GearMoves();
+    internal static GearJudged MarkTidyGearForTest(PlanStep row, GearPiece piece, Judge mark)
+    {
+        _unusedWorld.Reset("fixture");
+        _unusedWorld.J = new GearJudged();
+        _unusedWorld.J.Answer(piece, mark, 42, piece.Owner, UnixNow);
+        UMove.Steps.Clear();
+        UMove.Steps[row] = new GearMove { Key = piece.Key, Item = piece.Item, Slot = piece.Slot, Value = mark, To = row.Where, ToKey = row.Where };
+        return _unusedWorld.J;
+    }
     private static PlanStep ShareBeforeStep(World server, Entity player, PlanStep st, bool doneFirst = false) { ShareBeforeCallsForTest++; return st; }
     private static PlanStep DeferReturnBefore(World server, Entity player, PlanStep st) { DeferReturnBeforeCallsForTest++; return st; }
     private static void SoftSkip(World server, Entity player, PlanStep st, string kind, string why) { }
@@ -301,10 +319,14 @@ public static partial class AIPlanner
     private static void RouteFlushIdle(bool replaced = false) { }
     private static bool CoveredTakeGate(World server, Entity player, PlanStep st) => false;
     private static bool ChestStepGate(World server, Entity player, PlanStep st) => false;
+    private static List<PlanStep> TidyRows(World server, Entity player, out ChestBlock block)
+    {
+        block = null;
+        return new List<PlanStep>();
+    }
     private static bool StoreRouteGate(World server, Entity player, ref PlanStep st, float now) => false;
     private static bool OwedStoreGate(World server, Entity player, PlanStep st) => false;
-    private static void BagTidyPlanDone(string source) { }
-    private static void BagTidyAfterAnswer(World server, Entity player, float now, string decision, bool stopped) { }
+    private static void BagTidyAfterAnswer(string decision, bool stopped) { }
     private static void BagTidyMissing(PlanStep st, string bad) { }
     private static void IdleStart(World server, Entity player, string why, bool afterDone = false, bool endReport = true) { }
 
@@ -312,22 +334,33 @@ public static partial class AIPlanner
     private static CoopApplyTxn _ansCoopTxnTest;
     public static AICoopBoard CoopBoardForTests => _coopBoardTest;
     public static List<CoopMemberInfo> CoopOnlineForTest;
-    public static Action<World, Entity, MoveRunFacts, float> FillEscortJoinFactsHook;
-
-    internal static void FillEscortJoinFacts(World server, Entity player, ref MoveRunFacts f, float now)
+    private static AICoopBoard _coopBoard => _coopBoardTest;
+    private static string ResolveMemberId(string name) => ResolveTestMemberId(name, CoopOnlineForTest);
+    private static bool TryResolveActiveGrave(World server, string where, out int gx, out int gy, bool recovery = false)
     {
-        FillEscortJoinFactsHook?.Invoke(server, player, f, now);
+        gx = gy = 0;
+        string w = AILifeGoalForm.Text(where);
+        bool hasWhere = false;
+        int wx = 0, wy = 0;
+        if (w != null)
+        {
+            if (!AIPlaces.Parse(w, out var place, out _) || !(recovery ? place.HasTile : place.Kind == "tile")) return false;
+            hasWhere = true;
+            wx = place.X;
+            wy = place.Y;
+        }
+        else if (!recovery) return false;
+        var known = AIGrave.Visible.ConvertAll(g => new AIGraveRules.Known { X = g.tile.x, Y = g.tile.y });
+        int index = AIGraveRules.Pick(known, hasWhere, wx, wy);
+        if (index < 0) return false;
+        gx = known[index].X;
+        gy = known[index].Y;
+        return true;
     }
 
     internal static string CheckFollowGoal(World server, Entity player, string where) => null;
 
     private static void ClearCoopTxn() { _ansCoopTxnTest = null; }
-
-    private static void ClearCoopEscortAbandon(string requesterId, float maxClosedAt = float.MaxValue)
-    {
-        if (!string.IsNullOrEmpty(requesterId))
-            _coopBoardTest.ClearEscortAbandon(requesterId, maxClosedAt);
-    }
 
     private static string ResolveTestMemberId(string raw, List<CoopMemberInfo> online)
     {
@@ -374,13 +407,14 @@ public static partial class AIPlanner
             now,
             raw => ResolveTestMemberId(raw, online),
             raw => AIBrain.TryItemPublic(raw, out ObjectID oid, out _) && oid != ObjectID.None ? oid.ToString() : null,
-            null,
+            (string w, out int gx, out int gy) => TryResolveActiveGrave(server, w, out gx, out gy),
             AITimelineSeq.Next,
             NoteRejected,
             null,
             out coopRefusedSet,
             out coopRefusedWhy,
             AITeammates.NormalizeTargetWhere);
+        if (decision != "set") LinkEscortGrave(server);
     }
 
     private static void RollbackCoopCommit(float now)
@@ -393,6 +427,38 @@ public static partial class AIPlanner
     internal static void OnCoopAnswerApplied(string actorId, long timelineSeqAtGather, float now)
     {
         if (!string.IsNullOrEmpty(actorId)) _coopBoardTest.ReleaseWaitingReply(actorId, timelineSeqAtGather, now);
+    }
+    private readonly struct SettleUnusedScope : IDisposable { public void Dispose() { } }
+    private static SettleUnusedScope BeginSettleUnusedScope() => default;
+    private static void StoreSettleUnused(World server, Entity player, GearFacts facts, object unusedChests) { }
+}
+
+public static partial class AIShare
+{
+    internal static void UnusedMainRoles(World server, out string mainId) => mainId = "main";
+    internal static List<PlanStep> DepositSteps(bool first) => null;
+    internal static void TidyPut(string item, string where) => AIPlanner.Cur.BagStash.Put(item, false, where, Time.realtimeSinceStartup);
+    internal static void TidyFailed(string source, string item, ErrandFailKind fail) => Harness.Trace.Add("tidy-failed " + item);
+}
+
+public static partial class AISmelt
+{
+    internal static IReadOnlyList<OwedBatchSnap> OwedAfterStep(string source, string goalText) => null;
+}
+
+internal static class AIUnusedGearFacts
+{
+    internal static GearFacts Bag;
+    internal static GearFacts Read(World world, Entity player, bool chests, out string why) { why = ""; return Bag ?? new GearFacts(); }
+}
+
+internal static class AIChestSortBase
+{
+    internal static SortChest UnusedChest;
+    internal static List<SortChest> Rows(string mainId, out bool live)
+    {
+        live = true;
+        return new List<SortChest> { UnusedChest };
     }
 }
 

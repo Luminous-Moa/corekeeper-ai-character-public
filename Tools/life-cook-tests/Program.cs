@@ -13,7 +13,7 @@ public static class Program
   public World W=new World();public Entity Player,Pot1,Pot2;public AIObservation O;
   public Scene()
   {
-   AICook.Clock=()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();AIAgent.Cur=new AIAgent();AIAgent.All=new System.Collections.Generic.List<AIAgent>{AIAgent.Cur};AIShare.Reset();AICraft.Requests.Clear();AICraft.Refuse=false;AIVision.Visible=true;PugDatabase.Prefabs.Clear();AIFood.Bag.Clear();AIBody.Current=null;
+   AICook.Clock=()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();AIAgent.Cur=new AIAgent();AIAgent.All=new System.Collections.Generic.List<AIAgent>{AIAgent.Cur};AIShare.Reset();AICraft.Requests.Clear();AICraft.CreatedItems.Clear();AICraft.Refuse=false;AICraft.NextTick=1u;AICraft.SettledTick=0u;AIVision.Visible=true;PugDatabase.Prefabs.Clear();PugDatabase.Infos.Clear();AIFood.Bag.Clear();AIBody.Current=null;UnityEngine.Random.value=0.99f;
    var em=W.EntityManager;var bank=em.New();em.Set(bank,new PugDatabase.DatabaseBankCD());
    foreach(ObjectID id in new[]{ObjectID.Mushroom,ObjectID.Root,ObjectID.Berry,ObjectID.CookedSoup,ObjectID.CookingPot})
    {
@@ -38,9 +38,12 @@ public static class Program
   public MoveRequest Consume(int limit=int.MaxValue,bool cursor=false)
   {
    var r=AICraft.Requests.Dequeue();var from=W.EntityManager.GetBuffer<ContainedObjectsBuffer>(r.From);var to=W.EntityManager.GetBuffer<ContainedObjectsBuffer>(r.To);var x=from[r.FromSlot];int target=r.ToSlot;
+   if(r.Tick>AICraft.SettledTick)AICraft.SettledTick=r.Tick;
+   if(x.objectID==ObjectID.None||x.amount<=0)return r;
    if(target<0){target=cursor?r.Cursor:Enumerable.Range(0,AIInventory.MainEnd(W,r.To)).First(i=>to[i].objectID==ObjectID.None||AIInventory.Identity(to[i],x));}
    int n=Math.Min(Math.Min(limit,r.N),x.amount);var dest=to[target];to[target]=Item(x.objectID,(dest.objectID==ObjectID.None?0:dest.amount)+n,x.variation);from[r.FromSlot]=x.amount==n?default:Item(x.objectID,x.amount-n,x.variation);return r;
   }
+  public void SettleQueued(){if(AICraft.NextTick>1u&&AICraft.NextTick-1u>AICraft.SettledTick)AICraft.SettledTick=AICraft.NextTick-1u;}
  }
  public static void Main()
  {
@@ -107,6 +110,7 @@ public static class Program
   SharedPots();
   ChoiceHeadProductionChecks();
   WalkStage5aCookChecks();
+  CookingSkillRewardChecks();
   Console.WriteLine($"Life cooking production adapter: {passed} passed, 0 failed");
  }
  // 솥 공용 (2026-11-28, 설계 8절 L1~L5): two members and one pot — what is taken out, by whom, where it goes, and who avoids what.
@@ -634,5 +638,279 @@ public static class Program
    AILife.GoalSel=null;AILife.GoalMode="";
    AIBrain.Goal=new AIGoal();
   }
+ }
+
+ static System.Collections.Generic.List<AddSkillValueCD> SkillAwards(Scene s)
+ {
+  var em = s.W.EntityManager;
+  var list = new System.Collections.Generic.List<AddSkillValueCD>();
+  foreach (var e in em.All)
+   if (em.HasComponent<AddSkillValueCD>(e)) list.Add(em.GetComponentData<AddSkillValueCD>(e));
+  return list;
+ }
+
+ static void SetupCookingSkillScene(Scene s, int extraEffectValue, int rareCondValue, bool withVariants = true, bool useRandomCd = false)
+ {
+  var em = s.W.EntityManager;
+  if (withVariants)
+  {
+   var rarePrefab = em.New(); PugDatabase.Prefabs[ObjectID.CookedSoupRare] = rarePrefab; em.Set(rarePrefab, new CookedFoodCD());
+   var epicPrefab = em.New(); PugDatabase.Prefabs[ObjectID.CookedSoupEpic] = epicPrefab; em.Set(epicPrefab, new CookedFoodCD());
+   em.Set(PugDatabase.Prefabs[ObjectID.CookedSoup], new CookedFoodCD { rareVersion = ObjectID.CookedSoupRare, epicVersion = ObjectID.CookedSoupEpic });
+  }
+  else
+  {
+   em.Set(PugDatabase.Prefabs[ObjectID.CookedSoup], new CookedFoodCD());
+  }
+  var rareFlower = em.New(); PugDatabase.Prefabs[ObjectID.RareFlower] = rareFlower; em.Set(rareFlower, new FlowerCD());
+  PugDatabase.Infos[ObjectID.RareFlower] = new ObjectInfo { rarity = Rarity.Rare };
+  var legIng = em.New(); PugDatabase.Prefabs[ObjectID.LegendaryIng] = legIng;
+  PugDatabase.Infos[ObjectID.LegendaryIng] = new ObjectInfo { rarity = Rarity.Legendary };
+
+  var effBuf = em.Buffer<SummarizedConditionEffectsBuffer>(s.Player);
+  for (int i = 0; i <= (int)ConditionEffect.ChanceToGainExtraCookedFood; i++) effBuf.Add(default);
+  effBuf[(int)ConditionEffect.ChanceToGainExtraCookedFood] = new SummarizedConditionEffectsBuffer { value = extraEffectValue };
+
+  var condBuf = em.Buffer<SummarizedConditionsBuffer>(s.Player);
+  for (int i = 0; i <= (int)ConditionID.ChanceForExtraCookedFoodToBeRare; i++) condBuf.Add(default);
+  condBuf[(int)ConditionID.ChanceForExtraCookedFoodToBeRare] = new SummarizedConditionsBuffer { value = rareCondValue };
+
+  if (useRandomCd)
+   em.Set(s.Player, new RandomCD { Value = Unity.Mathematics.Random.CreateFromIndex(42u) });
+ }
+
+ static void CookingSkillRewardChecks()
+ {
+  // 1) Normal take grants SkillID.Cooking exactly once for confirmed received amount; put/fill/clear/cursor/pending grant 0.
+  var s = new Scene();
+  SetupCookingSkillScene(s, extraEffectValue: 0, rareCondValue: 0);
+  var pot = s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);
+  pot[2] = Item(ObjectID.CookedSoup, 5, CookedFoodCD.GetFoodVariation(ObjectID.Mushroom, ObjectID.Berry));
+  var c = s.Candidate(s.Select("take", 3, $"CookedSoup#v{pot[2].variation}", ""));
+  var skill = s.Skill(c);
+  skill.Tick(s.W, s.Player, 0f);
+  Check(SkillAwards(s).Count == 0, "cook-skill: pending take before receipt grants 0 XP");
+  s.Consume();
+  skill.Tick(s.W, s.Player, 0.1f);
+  var awards = SkillAwards(s);
+  Check(skill.Status == SkillStatus.Done && awards.Count == 1
+   && awards[0].entity == s.Player && awards[0].skillID == SkillID.Cooking && Math.Abs(awards[0].amount - 3f) < 1e-6f
+   && AICraft.CreatedItems.Count == 0,
+   "cook-skill: normal take grants SkillID.Cooking once for confirmed amount with 0 bonus at 0% chance");
+
+  // 2) Put, clear (raw ingredient), and cursor-only take NEVER grant Cooking XP or bonus food.
+  s = new Scene();
+  SetupCookingSkillScene(s, extraEffectValue: 1000, rareCondValue: 100);
+  UnityEngine.Random.value = 0.0f;
+  c = s.Candidate(s.Select("put", 2, "Root#v7", "Mushroom#v2"));
+  skill = s.Skill(c);
+  skill.Tick(s.W, s.Player, 0f); s.Consume(); skill.Tick(s.W, s.Player, 0.1f); s.Consume(); skill.Tick(s.W, s.Player, 0.2f);
+  Check(skill.Status == SkillStatus.Done && SkillAwards(s).Count == 0 && AICraft.CreatedItems.Count == 0,
+   "cook-skill: put never grants Cooking XP or bonus food");
+
+  s = new Scene();
+  SetupCookingSkillScene(s, extraEffectValue: 1000, rareCondValue: 100);
+  UnityEngine.Random.value = 0.0f;
+  pot = s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);
+  pot[1] = Item(ObjectID.Root, 3, 7); s.Mine(s.Pot2, ObjectID.Mushroom, 2, ObjectID.Root, 7);
+  c = s.Candidate(s.Select("clear", 0, "slot1", ""));
+  skill = s.Skill(c);
+  skill.Tick(s.W, s.Player, 0f); s.Consume(); skill.Tick(s.W, s.Player, 0.1f);
+  Check(skill.Status == SkillStatus.Done && SkillAwards(s).Count == 0 && AICraft.CreatedItems.Count == 0,
+   "cook-skill: clear input slot never grants Cooking XP or bonus food");
+
+  s = new Scene();
+  SetupCookingSkillScene(s, extraEffectValue: 1000, rareCondValue: 100);
+  UnityEngine.Random.value = 0.0f;
+  pot = s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);
+  pot[2] = Item(ObjectID.CookedSoup, 3, CookedFoodCD.GetFoodVariation(ObjectID.Mushroom, ObjectID.Berry));
+  c = s.Candidate(s.Select("take", 2, $"CookedSoup#v{pot[2].variation}", ""));
+  skill = s.Skill(c);
+  skill.Tick(s.W, s.Player, 0f); s.Consume(cursor: true); skill.Tick(s.W, s.Player, 0.1f);
+  Check(skill.Status == SkillStatus.Running && SkillAwards(s).Count == 0 && AICraft.CreatedItems.Count == 0,
+   "cook-skill: cursor residue does not grant Cooking XP or bonus food");
+
+  // 3) Shared pot: taking another member's dish (FromOther / Clearout) grants Cooking XP to the taker (game rule).
+  s = new Scene();
+  SetupCookingSkillScene(s, extraEffectValue: 0, rareCondValue: 0);
+  var other = new AIAgent { Name = "other" }; AIAgent.All.Add(other);
+  pot = s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);
+  pot[2] = Item(ObjectID.CookedSoup, 2, CookedFoodCD.GetFoodVariation(ObjectID.Mushroom, ObjectID.Berry));
+  var clearoutSel = new LifeSelection { Branch = "cook", Mode = "clearout", Item = "out", Where = "pot:CookingPot@2,0", RequestedCount = 2, MatchesGoal = false };
+  c = s.Candidate(clearoutSel);
+  Check(c != null && c.cook.FromOther && c.cook.Clearout, "cook-skill: clearout of other member's dish sets FromOther & Clearout");
+  skill = s.Skill(c);
+  skill.Tick(s.W, s.Player, 0f); s.Consume(); skill.Tick(s.W, s.Player, 0.1f);
+  awards = SkillAwards(s);
+  Check(skill.Status == SkillStatus.Done && awards.Count == 1 && Math.Abs(awards[0].amount - 2f) < 1e-6f,
+   "cook-skill: taking another member's dish from shared pot grants Cooking XP to the taking AI");
+
+  // 4) Normal bonus food + UIActionSettled wait (no double XP/Facts during wait, completes once settled, survives pot disappearance during wait, and supports 1.5s timeout).
+  s = new Scene();
+  SetupCookingSkillScene(s, extraEffectValue: 1000, rareCondValue: 0); // 100% extra, 0% rare
+  UnityEngine.Random.value = 0.0f;
+  int plainVar = CookedFoodCD.GetFoodVariation(ObjectID.Mushroom, ObjectID.Berry);
+  pot = s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);
+  pot[2] = Item(ObjectID.CookedSoup, 3, plainVar);
+  c = s.Candidate(s.Select("take", 3, $"CookedSoup#v{plainVar}", ""));
+  skill = s.Skill(c);
+  skill.Tick(s.W, s.Player, 0f); s.Consume();
+  skill.Tick(s.W, s.Player, 0.1f);
+  int factsAfterConfirm = skill.Facts.Count;
+  Check(skill.Status == SkillStatus.Running && skill.ConfirmedReceived == 3 && skill.ResultStage == "received"
+   && SkillAwards(s).Count == 1
+   && AICraft.CreatedItems.Count == 1 && AICraft.CreatedItems[0].ObjectId == ObjectID.CookedSoup
+   && AICraft.CreatedItems[0].Amount == 3 && AICraft.CreatedItems[0].Variation == plainVar,
+   "cook-skill: normal bonus records receipt immediately, queues CreateItem, and waits for UIActionSettled");
+  // Pot disappears while waiting for bonus settle; extra ticks must NOT fail or double-award XP/Facts.
+  s.W.EntityManager.All.Remove(s.Pot2);
+  skill.Tick(s.W, s.Player, 0.2f);
+  Check(skill.Status == SkillStatus.Running && SkillAwards(s).Count == 1 && AICraft.CreatedItems.Count == 1 && skill.Facts.Count == factsAfterConfirm,
+   "cook-skill: bonus settle wait does not fail if pot disappears and never double-awards");
+  s.SettleQueued();
+  skill.Tick(s.W, s.Player, 0.3f);
+  Check(skill.Status == SkillStatus.Done && skill.ConfirmedReceived == 3 && SkillAwards(s).Count == 1 && skill.Facts.Count == factsAfterConfirm,
+   "cook-skill: completes Done once UIActionSettled returns true without duplicating Facts");
+
+  // 4b) Bonus settle 1.5s timeout fallback completes Done without duplicating award/Facts.
+  s = new Scene();
+  SetupCookingSkillScene(s, extraEffectValue: 1000, rareCondValue: 0);
+  UnityEngine.Random.value = 0.0f;
+  pot = s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);
+  pot[2] = Item(ObjectID.CookedSoup, 2, plainVar);
+  c = s.Candidate(s.Select("take", 2, $"CookedSoup#v{plainVar}", ""));
+  skill = s.Skill(c);
+  skill.Tick(s.W, s.Player, 0f); s.Consume(); skill.Tick(s.W, s.Player, 0.1f);
+  int factsTimeout = skill.Facts.Count;
+  Check(skill.Status == SkillStatus.Running, "cook-skill: bonus waits before timeout");
+  skill.Tick(s.W, s.Player, 1.7f);
+  Check(skill.Status == SkillStatus.Done && skill.ConfirmedReceived == 2 && SkillAwards(s).Count == 1 && skill.Facts.Count == factsTimeout,
+   "cook-skill: bonus settle 1.5s timeout finishes Done without duplicating award or Facts");
+
+  // 4c) COOK-C1 regression: cancelling during bonus settle wait preserves Clearout owed ledger and normal take receipt.
+  s = new Scene();
+  SetupCookingSkillScene(s, extraEffectValue: 1000, rareCondValue: 0);
+  UnityEngine.Random.value = 0.0f;
+  var otherCancel = new AIAgent { Name = "other-cancel" }; AIAgent.All.Add(otherCancel);
+  pot = s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);
+  pot[2] = Item(ObjectID.CookedSoup, 2, plainVar);
+  var clearoutBonusSel = new LifeSelection { Branch = "cook", Mode = "clearout", Item = "out", Where = "pot:CookingPot@2,0", RequestedCount = 2, MatchesGoal = false };
+  c = s.Candidate(clearoutBonusSel);
+  skill = s.Skill(c);
+  skill.Tick(s.W, s.Player, 0f); s.Consume(); skill.Tick(s.W, s.Player, 0.1f);
+  Check(skill.Status == SkillStatus.Running && skill.ConfirmedReceived == 2 && skill.ResultStage == "received"
+   && AIShare.Owed.Count == 1 && AIShare.Owed[0].item == "CookedSoup" && AIShare.Owed[0].n == 2 && SkillAwards(s).Count == 1,
+   "cook-skill C1: Clearout && !Keep records owed ledger and ConfirmedReceived before bonus settle");
+  skill.Cleanup(s.W);
+  Check(skill.ConfirmedReceived == 2 && skill.ResultStage == "received" && AIShare.Owed.Count == 1 && SkillAwards(s).Count == 1,
+   "cook-skill C1: cancel during bonus settle preserves Clearout owed ledger and receipt");
+
+  s = new Scene();
+  SetupCookingSkillScene(s, extraEffectValue: 1000, rareCondValue: 0);
+  UnityEngine.Random.value = 0.0f;
+  pot = s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);
+  pot[2] = Item(ObjectID.CookedSoup, 3, plainVar);
+  c = s.Candidate(s.Select("take", 3, $"CookedSoup#v{plainVar}", ""));
+  skill = s.Skill(c);
+  skill.Tick(s.W, s.Player, 0f); s.Consume(); skill.Tick(s.W, s.Player, 0.1f);
+  skill.Cleanup(s.W);
+  Check(skill.ConfirmedReceived == 3 && skill.ResultStage == "received" && SkillAwards(s).Count == 1,
+   "cook-skill C1: cancel during bonus settle preserves normal take receipt");
+
+  // 5) Rare flower (FlowerCD + Rare) upgrades bonus food to Rare even at 0% rare talent; Legendary + rare talent upgrades to Epic (both go through settle wait).
+  s = new Scene();
+  SetupCookingSkillScene(s, extraEffectValue: 1000, rareCondValue: 0);
+  UnityEngine.Random.value = 0.0f;
+  int flowerVar = CookedFoodCD.GetFoodVariation(ObjectID.RareFlower, ObjectID.Mushroom);
+  pot = s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);
+  pot[2] = Item(ObjectID.CookedSoup, 2, flowerVar);
+  c = s.Candidate(s.Select("take", 2, $"CookedSoup#v{flowerVar}", ""));
+  skill = s.Skill(c);
+  skill.Tick(s.W, s.Player, 0f); s.Consume(); skill.Tick(s.W, s.Player, 0.1f);
+  Check(skill.Status == SkillStatus.Running && AICraft.CreatedItems.Count == 1
+   && AICraft.CreatedItems[0].ObjectId == ObjectID.CookedSoupRare && AICraft.CreatedItems[0].Amount == 2 && AICraft.CreatedItems[0].Variation == flowerVar,
+   "cook-skill: rare flower ingredient upgrades extra dish to Rare even with 0% rare talent and waits to settle");
+  s.SettleQueued(); skill.Tick(s.W, s.Player, 0.2f);
+  Check(skill.Status == SkillStatus.Done && SkillAwards(s).Count == 1, "cook-skill: rare flower bonus completes Done after settle");
+
+  s = new Scene();
+  SetupCookingSkillScene(s, extraEffectValue: 1000, rareCondValue: 100);
+  UnityEngine.Random.value = 0.0f;
+  int legVar = CookedFoodCD.GetFoodVariation(ObjectID.LegendaryIng, ObjectID.Mushroom);
+  pot = s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);
+  pot[2] = Item(ObjectID.CookedSoup, 2, legVar);
+  c = s.Candidate(s.Select("take", 2, $"CookedSoup#v{legVar}", ""));
+  skill = s.Skill(c);
+  skill.Tick(s.W, s.Player, 0f); s.Consume(); skill.Tick(s.W, s.Player, 0.1f);
+  Check(skill.Status == SkillStatus.Running && AICraft.CreatedItems.Count == 1
+   && AICraft.CreatedItems[0].ObjectId == ObjectID.CookedSoupEpic && AICraft.CreatedItems[0].Amount == 2 && AICraft.CreatedItems[0].Variation == legVar,
+   "cook-skill: legendary ingredient + rare talent upgrades extra dish to Epic and waits to settle");
+  s.SettleQueued(); skill.Tick(s.W, s.Player, 0.2f);
+  Check(skill.Status == SkillStatus.Done && SkillAwards(s).Count == 1, "cook-skill: legendary epic bonus completes Done after settle");
+
+  // 6) Missing rareVersion/epicVersion on CookedFoodCD safely skips spawning without error (still awards XP, finishes immediately without bonus wait).
+  s = new Scene();
+  SetupCookingSkillScene(s, extraEffectValue: 1000, rareCondValue: 100, withVariants: false);
+  UnityEngine.Random.value = 0.0f;
+  pot = s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);
+  pot[2] = Item(ObjectID.CookedSoup, 2, legVar);
+  c = s.Candidate(s.Select("take", 2, $"CookedSoup#v{legVar}", ""));
+  skill = s.Skill(c);
+  skill.Tick(s.W, s.Player, 0f); s.Consume(); skill.Tick(s.W, s.Player, 0.1f);
+  Check(skill.Status == SkillStatus.Done && SkillAwards(s).Count == 1 && AICraft.CreatedItems.Count == 0,
+   "cook-skill: dish without rareVersion/epicVersion safely skips bonus spawn while granting XP");
+
+  // 7) Entity RandomCD is used and its state advances when present on player (settles cleanly when bonus triggers).
+  s = new Scene();
+  SetupCookingSkillScene(s, extraEffectValue: 1000, rareCondValue: 50, withVariants: true, useRandomCd: true);
+  uint stateBefore = s.W.EntityManager.GetComponentData<RandomCD>(s.Player).Value.state;
+  pot = s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);
+  pot[2] = Item(ObjectID.CookedSoup, 4, plainVar);
+  c = s.Candidate(s.Select("take", 4, $"CookedSoup#v{plainVar}", ""));
+  skill = s.Skill(c);
+  skill.Tick(s.W, s.Player, 0f); s.Consume(); skill.Tick(s.W, s.Player, 0.1f);
+  uint stateAfter = s.W.EntityManager.GetComponentData<RandomCD>(s.Player).Value.state;
+  Check(skill.Status == SkillStatus.Running && stateAfter != stateBefore && SkillAwards(s).Count == 1 && AICraft.CreatedItems.Count > 0,
+   "cook-skill: player RandomCD state advances on bonus roll and waits for settle");
+  s.SettleQueued(); skill.Tick(s.W, s.Player, 0.2f);
+  Check(skill.Status == SkillStatus.Done && SkillAwards(s).Count == 1, "cook-skill: RandomCD bonus completes Done after settle");
+
+  // 8) COOK-C2 regression: mid-walk pickup of same dish + another member empties pot before take settles -> 0 XP, 0 bonus, Fail (no false credit).
+  s = new Scene();
+  SetupCookingSkillScene(s, extraEffectValue: 1000, rareCondValue: 0);
+  UnityEngine.Random.value = 0.0f;
+  s.W.EntityManager.Set(s.Player, new LocalTransform { Position = new float3(-5, 0, 0) }); // > ChestReach so walk starts
+  pot = s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);
+  pot[2] = Item(ObjectID.CookedSoup, 2, plainVar);
+  c = s.Candidate(s.Select("take", 2, $"CookedSoup#v{plainVar}", ""));
+  AIWalkStep.Result = WalkStatus.Moving;
+  skill = s.Skill(c);
+  skill.Tick(s.W, s.Player, 0f);
+  // While walking, AI picks up 1 identical CookedSoup from ground into bag slot 5.
+  s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Player)[5] = Item(ObjectID.CookedSoup, 1, plainVar);
+  AIWalkStep.Result = WalkStatus.Arrived;
+  s.W.EntityManager.Set(s.Player, new LocalTransform { Position = new float3(1.5f, 0, 0) });
+  skill.Tick(s.W, s.Player, 0.1f); // arrives & sends take (recaptures _beforeReceived = 1)
+  Check(AICraft.Requests.Count == 1 && SkillAwards(s).Count == 0, "cook-skill C2: mid-walk pickup does not trigger XP before take settles");
+  // Another member empties the pot before the queued take executes.
+  pot[2] = default;
+  s.Consume(); // moves 0, advances SettledTick to take's postedTick
+  skill.Tick(s.W, s.Player, 0.2f);
+  Check(skill.Status == SkillStatus.Failed && skill.ConfirmedReceived == 0 && SkillAwards(s).Count == 0 && AICraft.CreatedItems.Count == 0,
+   "cook-skill C2: mid-walk identical pickup + emptied pot yields 0 XP, 0 bonus, and Failed");
+
+  // 9) COOK-C2 preservation: concurrent automatic pot production (removed == 0, received == 2) still awards Cooking XP once.
+  s = new Scene();
+  SetupCookingSkillScene(s, extraEffectValue: 0, rareCondValue: 0);
+  pot = s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);
+  pot[2] = Item(ObjectID.CookedSoup, 5, plainVar);
+  c = s.Candidate(s.Select("take", 2, $"CookedSoup#v{plainVar}", ""));
+  skill = s.Skill(c);
+  skill.Tick(s.W, s.Player, 0f); s.Consume();
+  pot[2] = Item(ObjectID.CookedSoup, 5, plainVar); // pot concurrently produced +2 back to 5
+  skill.Tick(s.W, s.Player, 0.1f);
+  awards = SkillAwards(s);
+  Check(skill.Status == SkillStatus.Done && skill.ConfirmedReceived == 2 && awards.Count == 1 && Math.Abs(awards[0].amount - 2f) < 1e-6f,
+   "cook-skill C2: concurrent pot production (removed==0, received==2) preserves Cooking XP award");
  }
 }

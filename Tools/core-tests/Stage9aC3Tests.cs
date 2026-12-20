@@ -535,20 +535,20 @@ public static class Stage9aC3Tests
         var sortList = new List<MeBagSortEntry> { new MeBagSortEntry("TinOre", 4), new MeBagSortEntry("Wood", 2) };
         var deferList = new List<MeBagDeferEntry> { new MeBagDeferEntry("CopperOre", 10) };
         var storedList = new List<StoredSpecialEntry> { new StoredSpecialEntry("CaveGuardianKey", 1, "chest:Chest@-1,4") };
-        var meFull = new MeBodyFacts(75, 14, 2, bagList, "핫바 밖: Stone 3", sortList, deferList, "Wood 5 → 상자 1,2(재료)에 넣는 중", storedList);
+        var meFull = new MeBodyFacts(75, 14, 2, bagList, "핫바 밖: Stone 3", sortList, deferList, storedList);
         // Mutate input lists after construction
         bagList.Clear(); sortList.Clear(); deferList.Clear(); storedList.Clear();
 
         string renderedFull = AIReportGear.MeField(meFull, vitals, gear, Esc);
         const string expectHand = "CopperMiningPick — 쓸 만함(내구도 80/100, 80%)";
         const string expectGear = "캐는 도구 없음 — 캐기는 맨손 수준 / 근접 무기 없음 — 공격은 맨손 수준";
-        const string expectFull = "\"me\":{\"hp\":\"90/120\",\"hunger\":75,\"hand\":\"" + expectHand + "\",\"core_dist\":14,\"tile\":\"5,-3\",\"bag\":{\"CopperOre\":12,\"Wood\":5},\"bag_outside\":\"핫바 밖: Stone 3\",\"bag_sort\":\"TinOre 4·Wood 2 — 정리 운반 중(용도 상자에 넣을 것, 쓰거나 착용하지 않음)\",\"bag_defer\":\"기지에 들어가면 넣을 것: CopperOre 10 (써도 됨 — 쓰면 그만큼 덜 넣음)\",\"enemies_in_view\":2,\"bag_tidy\":\"Wood 5 → 상자 1,2(재료)에 넣는 중\",\"stored_special\":\"상자에 넣은 귀한 물건: CaveGuardianKey 1 → chest:Chest@-1,4 (꺼내려면 take)\",\"gear\":\"" + expectGear + "\"},";
+        const string expectFull = "\"me\":{\"hp\":\"90/120\",\"hunger\":75,\"hand\":\"" + expectHand + "\",\"core_dist\":14,\"tile\":\"5,-3\",\"bag\":{\"CopperOre\":12,\"Wood\":5},\"bag_outside\":\"핫바 밖: Stone 3\",\"bag_sort\":\"TinOre 4·Wood 2 — 정리 운반 중(용도 상자에 넣을 것, 쓰거나 착용하지 않음)\",\"bag_defer\":\"기지에 들어가면 넣을 것: CopperOre 10 (써도 됨 — 쓰면 그만큼 덜 넣음)\",\"enemies_in_view\":2,\"stored_special\":\"상자에 넣은 귀한 물건: CaveGuardianKey 1 → chest:Chest@-1,4 (꺼내려면 take)\",\"gear\":\"" + expectGear + "\"},";
 
-        var meMin = new MeBodyFacts(50, 0, 0, null, "", null, null, "", null);
+        var meMin = new MeBodyFacts(50, 0, 0, null, "", null, null, null);
         string renderedMin = AIReportGear.MeField(meMin, vitals, gear, Esc);
         const string expectMin = "\"me\":{\"hp\":\"90/120\",\"hunger\":50,\"hand\":\"" + expectHand + "\",\"core_dist\":0,\"tile\":\"5,-3\",\"bag\":{},\"enemies_in_view\":0,\"gear\":\"" + expectGear + "\"},";
 
         Program.Check(renderedFull == expectFull && renderedMin == expectMin,
-            "C3-B6/N10 MeBodyFacts preserves 13-key exact order with fixed baseline hand/gear literals, isolation, and optional key omission");
+            "C3-B6/N10 MeBodyFacts preserves key order with fixed baseline hand/gear literals, isolation, and optional key omission");
     }
 }

@@ -688,6 +688,41 @@ internal static class MemoryRecordingTests
                 "maintenance observers & single confirmation points record FacilityOk exactly once for repair/salvage/upgrade and 0 for queued/running/duplicate/late/unconfirmed/recover");
         });
 
+        Scenario("batch salvage SettleSalvage 2-slot continuation and unconfirmed partial close", rec =>
+        {
+            const string repWhere = "station:SalvageAndRepairStation@3,4";
+            string src = "llm:" + AIAgent.Cur.Id + "#89";
+            AIExperience.FacilityOkCallCount = 0;
+            AIGoals.SetGoal(w, p, GoalKind.Maintenance, ObjectID.None, "", 1, src, repWhere, -1, -1, "salvage", slots: new[] { 10, 11 });
+            var batchGoal = AIGoals.Goal;
+            int batchRev = AIGoals.GoalRevision;
+            var batchSg = new GoalSalvageState { GoalRev = batchRev, FromUnused = false, TargetCount = 2 };
+            batchSg.Queue.Add(new SalvageBatchPin(10, "CopperMiningPick", new InventoryStamp(1, 0, 10, 10, 1, false)));
+            batchSg.Queue.Add(new SalvageBatchPin(11, "CopperSword", new InventoryStamp(2, 0, 11, 10, 1, false)));
+            AIMaintenance.SeedSalvageGoalForTest(w, p, batchSg);
+            var batchReq1 = new MaintenanceRequest { Mode = "salvage", Where = repWhere, SourceSlot = 10, InputSlot = 0, BeforeItem = new ContainedObjectsBuffer { objectID = ObjectID.CopperMiningPick, amount = 10 } };
+            var batchPend1 = new AIMaintenance.Pending { Run = 301, Posted = true, PostedKind = "salvage", PostedRev = batchRev, Request = batchReq1, Current = batchReq1.BeforeItem };
+            AIMaintenance.ConfirmSalvageDoneResult = true;
+            bool b1Done = AIMaintenance.RunSettleSalvageForTest(w, p, batchPend1, batchGoal, out _, 301);
+            bool b1Continues = b1Done && !batchSg.IsCompleted && batchSg.Cursor == 1 && AIMaintenance.SalvageEndedStageForTest(w, p) == -1 && AIExperience.FacilityOkCallCount == 1;
+            var batchReq2 = new MaintenanceRequest { Mode = "salvage", Where = repWhere, SourceSlot = 11, InputSlot = 0, BeforeItem = new ContainedObjectsBuffer { objectID = ObjectID.CopperSword, amount = 10 } };
+            var batchPend2 = new AIMaintenance.Pending { Run = 302, Posted = true, PostedKind = "salvage", PostedRev = batchRev, Request = batchReq2, Current = batchReq2.BeforeItem };
+            bool b2Done = AIMaintenance.RunSettleSalvageForTest(w, p, batchPend2, batchGoal, out _, 302);
+            bool b2Completes = b2Done && batchSg.IsCompleted && AIMaintenance.SalvageEndedStageForTest(w, p) == 1 && AIExperience.FacilityOkCallCount == 2;
+            var batchSg2 = new GoalSalvageState { GoalRev = batchRev, FromUnused = false, TargetCount = 2 };
+            batchSg2.Queue.Add(new SalvageBatchPin(10, "CopperMiningPick", new InventoryStamp(1, 0, 10, 10, 1, false)));
+            batchSg2.Queue.Add(new SalvageBatchPin(11, "CopperSword", new InventoryStamp(2, 0, 11, 10, 1, false)));
+            AIMaintenance.SeedSalvageGoalForTest(w, p, batchSg2);
+            AIMaintenance.RunSettleSalvageForTest(w, p, new AIMaintenance.Pending { Run = 303, Posted = true, PostedKind = "salvage", PostedRev = batchRev, Request = batchReq1, Current = batchReq1.BeforeItem }, batchGoal, out _, 303);
+            AIMaintenance.ConfirmSalvageDoneResult = false;
+            bool b2Unconf = !AIMaintenance.RunSettleSalvageForTest(w, p, new AIMaintenance.Pending { Run = 304, Posted = true, PostedKind = "salvage", PostedRev = batchRev, Request = batchReq2, Current = batchReq2.BeforeItem }, batchGoal, out _, 304);
+            AIMaintenance.ConfirmSalvageDoneResult = true;
+            bool b2UnconfCloses = b2Unconf && !batchSg2.IsCompleted && AIMaintenance.SalvageEndedStageForTest(w, p) == 2 && AIMaintenance.SalvageEndedFactForTest(w, p).Contains("1개 분해 완료");
+            check(b1Continues && b2Completes && b2UnconfCloses, "batch salvage SettleSalvage: 1st confirmed continues (SalvageEnded cleared), 2nd confirmed completes (Stage==1), unconfirmed closes (Stage==2) with partial summary");
+            AIMaintenance.SeedSalvageGoalForTest(w, p, null);
+            AIGoals.ClearGoal(new GoalEnd("done", "completed"));
+        });
+
         Scenario("B1 Q1 first NoPath and live follow-up", rec =>
         {
             AIActLog.ResetBook();

@@ -277,11 +277,11 @@ public static class CaptureTests
 
         var fullBagInv = new Dictionary<ObjectID, int>
         {
-            [ObjectID.HeartBerry] = 2,
             [ObjectID.Mushroom] = 2,
+            [ObjectID.HeartBerry] = 2,
             [ObjectID.Wood] = 10, // non-ingredient must be filtered out
         };
-        // Full bag has pair, main slots empty -> BestText populated, CanCook stays false
+        // Full bag has pair, main slots empty -> Ingredients sorted, CanCook stays false
         AIInventory.MainBag = new List<ContainedObjectsBuffer>();
         var bagOnlyRes = AICook.CaptureReport(world, player, fullBagInv, bagFoodCount: 1, hungerFromObs: 80, nowUnix: 10000);
 
@@ -296,12 +296,14 @@ public static class CaptureTests
         var memSec = bagOnlyRes.MemPots.Find(m => m.X == 1 && m.Y == 1);
         var memMin = bagOnlyRes.MemPots.Find(m => m.X == 2 && m.Y == 2);
         var memHr = bagOnlyRes.MemPots.Find(m => m.X == 3 && m.Y == 3);
-        string cookJson = AIReportWorld.CookField(new ReportWorldFacts { Unix = 10000, Cook = new CookFacts { MemPots = bagOnlyRes.MemPots } }, s => s);
+        string cookJson = AIReportWorld.CookField(new ReportWorldFacts { Unix = 10000, Cook = new CookFacts { MemPots = bagOnlyRes.MemPots, Ingredients = bagOnlyRes.Ingredients } }, s => s);
 
         Program.Check(bagOnlyRes.Ingredients.Count == 2
-            && bagOnlyRes.BestText == "HeartBerry+Mushroom x2" && bagOnlyRes.BestWhy == "배고픔 이득"
+            && bagOnlyRes.Ingredients[0].Id == "HeartBerry" && bagOnlyRes.Ingredients[1].Id == "Mushroom"
             && !bagOnlyRes.CanCook
-            && mainSplitRes.BestText == "Mushroom+Mushroom x1" && mainSplitRes.CanCook
+            && mainSplitRes.CanCook
+            && cookJson.Contains("\"ingredients\":\"HeartBerry 2, Mushroom 2\"")
+            && !cookJson.Contains("\"best\"")
             && memSec != null && memSec.SeenUnix == 9955 && memSec.Avoid == null
             && memMin != null && memMin.SeenUnix == 9700 && memMin.Avoid != null && memMin.Avoid.Stalled && memMin.Avoid.By == "Grok"
             && memMin.Last != null && !ReferenceEquals(memMin.Last, minLook) && memMin.Last.InA == "HeartBerry"
@@ -309,7 +311,7 @@ public static class CaptureTests
             && cookJson.Contains("(1,1) 화면 밖, 45초 전에 봄: CookingPot (1,1) 1.4칸: 입력 [빈 칸, 빈 칸], 출력 빈 칸;")
             && cookJson.Contains("(2,2) 화면 밖, 5분 전에 봄: CookingPot (2,2) 2.8칸: 입력 [HeartBerry 1, 빈 칸], 출력 빈 칸 — 한쪽 입력만 남아 멈춤(Grok가 넣음);")
             && cookJson.Contains("(3,3) 화면 밖, 2시간 전에 봄: 상태 모름"),
-            "RC7 AICook.CaptureReport distinguishes full-bag vs main-slot cook pairs, filters non-ingredients, and captures MemPots SeenUnix/Avoid for CookField");
+            "RC7 AICook.CaptureReport distinguishes full-bag vs main-slot cook pairs, filters/sorts ingredients, and captures MemPots SeenUnix/Avoid for CookField");
     }
 
     static void TestWorldGatherCapture()

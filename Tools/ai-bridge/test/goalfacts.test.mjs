@@ -88,14 +88,45 @@ const stopV6 = (o = {}) => ({
   srcRepairSlots.push(88);
   ok(rBatch.known && J(rBatch.now.slots) === '[4,51]' && rBatch.now.all === false && J(rBatch.now.repair_slots) === '[51]'
     && J(rBatch.last.slots) === '[4,51]' && rBatch.last.all === true
-    && J(rBatch.plan[0].slots) === '[9,10]' && rBatch.plan[0].all === false,
+    && J(rBatch.plan[0].slots) === '[9,10]' && rBatch.plan[0].all === false
+    && !('from' in rBatch.now) && !('from' in rBatch.last) && !('from' in rBatch.plan[0]),
     'v6 read: optional slots / all / repair_slots parsed and defensively copied');
+  const rSalvageFrom = readGoalFacts(GF({
+    now: { do: 'maintain', item: '', count: -1, mode: 'salvage', slot: -1, from: 'unused' },
+    last: lastV6({ do: 'maintain', item: 'CopperSword', mode: 'salvage', slot: -1, from: 'unused' }),
+    plan: [{ do: 'maintain', item: '', count: 5, count_is: '', mode: 'salvage', slot: -1, from: 'unused', at: 'next' }],
+  }));
+  ok(rSalvageFrom.known && rSalvageFrom.now.from === 'unused' && rSalvageFrom.last.from === 'unused' && rSalvageFrom.plan[0].from === 'unused',
+    'v6 read: optional from:"unused" parsed on now / last / plan');
+
+  const rCookSec = readGoalFacts(GF({
+    now: { do: 'cook', item: 'BombPepper', second: 'GlowingTulipFlower', count: 2, mode: 'put', slot: -1 },
+    plan_now: { do: 'cook', item: 'BombPepper', second: 'GlowingTulipFlower' },
+    plan: [
+      { do: 'cook', item: 'Carrock', second: 'HeartBerry', count: 1, count_is: '', mode: 'put', slot: -1, at: 'next' },
+      { do: 'cook', item: 'Mushroom', count: 1, count_is: '', mode: 'put', slot: -1, at: 'left' },
+    ],
+  }));
+  ok(rCookSec.known && rCookSec.now.second === 'GlowingTulipFlower'
+    && rCookSec.plan_now.second === 'GlowingTulipFlower'
+    && rCookSec.plan[0].second === 'HeartBerry'
+    && rCookSec.plan[1].second === ''
+    && r.now.second === '' && (r.plan_now === null || r.plan_now.second === '') && r.plan[0].second === '',
+    'v6 read: optional second preserved on now/plan_now/plan[] and defaults to empty string when omitted');
   for (const [whatBad, gfBad, warnBad] of [
     ['now negative slots', GF({ now: { do: 'maintain', item: '', count: 1, mode: 'repair', slot: -1, slots: [-1] } }), 'body.goal_facts has no now'],
     ['now non-bool all', GF({ now: { do: 'maintain', item: '', count: 1, mode: 'repair', slot: -1, all: 'true' } }), 'body.goal_facts has no now'],
     ['now float repair_slots', GF({ now: { do: 'maintain', item: '', count: 1, mode: 'repair', slot: -1, repair_slots: [1.5] } }), 'body.goal_facts has no now'],
+    ['now empty from', GF({ now: { do: 'maintain', item: '', count: -1, mode: 'salvage', slot: -1, from: '' } }), 'body.goal_facts has no now'],
+    ['now non-string from', GF({ now: { do: 'maintain', item: '', count: -1, mode: 'salvage', slot: -1, from: 123 } }), 'body.goal_facts has no now'],
+    ['now null from', GF({ now: { do: 'maintain', item: '', count: -1, mode: 'salvage', slot: -1, from: null } }), 'body.goal_facts has no now'],
+    ['now non-string second', GF({ now: { do: 'cook', item: 'BombPepper', second: 123, count: 1, mode: 'put', slot: -1 } }), 'body.goal_facts has no now'],
+    ['plan_now non-string second', GF({ plan_now: { do: 'cook', item: 'BombPepper', second: 456 } }), 'body.goal_facts has invalid plan_now'],
     ['last bad slots', GF({ last: lastV6({ do: 'maintain', item: '', mode: 'repair', slot: -1, slots: '4' }) }), 'body.goal_facts has no last'],
+    ['last empty from', GF({ last: lastV6({ do: 'maintain', item: '', mode: 'salvage', slot: -1, from: '' }) }), 'body.goal_facts has no last'],
     ['plan bad all', GF({ plan: [{ do: 'maintain', item: '', count: 1, count_is: '', mode: 'repair', slot: -1, all: 1, at: 'next' }] }), 'body.goal_facts has invalid plan step'],
+    ['plan non-string from', GF({ plan: [{ do: 'maintain', item: '', count: 3, count_is: '', mode: 'salvage', slot: -1, from: true, at: 'next' }] }), 'body.goal_facts has invalid plan step'],
+    ['plan non-string second', GF({ plan: [{ do: 'cook', item: 'BombPepper', second: null, count: 1, count_is: '', mode: 'put', slot: -1, at: 'next' }] }), 'body.goal_facts has invalid plan step'],
   ]) {
     const rb = readGoalFacts(gfBad);
     ok(!rb.known && rb.warning === warnBad + ': goal values not known', `v6 optional field rejection (${whatBad}): ${rb.warning}`);

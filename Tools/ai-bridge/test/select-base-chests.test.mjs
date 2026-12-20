@@ -274,6 +274,68 @@ console.log('SBC2. formatBaseChests LOD 0, LOD 1 role folding, single attributio
   const cutRes = cutReport(cutRep);
   ok(cutRes.cuts.some((c) => c.id === 'chests') && cutRes.report.state.world.chests.includes(jlTail),
     'select-report.mjs preserves "방금 열어 본 상자:" tail line when state.world.chests is cut');
+
+  // SALV-D5: [안 씀] chest saturation reporting (non-saturated <80%, saturated >=80% and 0 free, empty unusedIds full chest, null free/slots unknown)
+  {
+    const runUnused = (chests) => {
+      const sc = makeBaseScenario({ trigger: 'host_said', standing: 'base', chests });
+      const res = formatBaseChests(sc.report, { side: readSideBundle(sc.body, sc.report), game: fakeGame, search: { seeds: [], lack: [] }, sw: { cut: true, facts: true }, canRecall: true });
+      return res.report.state.world.team.base[1];
+    };
+    const mkChest = (x, role, items, free, slots) => ({
+      key: `chest:InventoryChest@${x},0`, id: 'InventoryChest', x, y: 0, base: 'base', opened: true,
+      free, slots, opened_unix: 100, noway: false, from_table: true, table_live: true, table_stale: false, prompt_visible: true,
+      role, items,
+    });
+    const mineral = mkChest(1, { kind: 'groups', groups: ['mineral'], tag: '[광물]' }, { CopperOre: 10 }, 10, 18);
+    const unusedRole = { kind: 'unused', groups: [], tag: '[안 씀]' };
+
+    // <80%: 4/18 free (77.8%) -> byte-identical non-saturated output
+    const lineBelow = runUnused([mineral, mkChest(2, unusedRole, { WoodHelm: 2, PeasantHelm: 1 }, 4, 18)]);
+    ok(lineBelow.includes('[안 씀] 2종(3점) — recall 조회') && !lineBelow.includes('포화'),
+      'SALV-D5: <80% unused chest (4/18 free) keeps byte-identical non-saturated output', lineBelow);
+
+    // >=80%: exact 80% (4/20 free) and 0/18 free -> saturated with salvage hint
+    const lineExact80 = runUnused([mineral, mkChest(2, unusedRole, { WoodHelm: 2, PeasantHelm: 1 }, 4, 20)]);
+    ok(lineExact80.includes('[안 씀] 2종(3점, 빈칸 4/20 · 포화 — 분해 가능한 장비가 있으면 maintain salvage from:"unused"로 일괄 분해 정리 가능) — recall 조회'),
+      'SALV-D5: exact 80% unused chest (4/20 free) emits saturated line with salvage hint', lineExact80);
+
+    const lineZeroFree = runUnused([mineral, mkChest(2, unusedRole, { WoodHelm: 18 }, 0, 18)]);
+    ok(lineZeroFree.includes('[안 씀] 1종(18점, 빈칸 0/18 · 포화 — 분해 가능한 장비가 있으면 maintain salvage from:"unused"로 일괄 분해 정리 가능) — recall 조회'),
+      'SALV-D5: 0/18 free unused chest emits saturated line with salvage hint', lineZeroFree);
+
+    // unusedIds === 0 (all items already attributed to EXPAND chest) + full unused chest (0/18) -> still emits saturated!
+    const lineEmptyIdsFull = runUnused([
+      mkChest(1, { kind: 'groups', groups: ['mineral'], tag: '[광물]' }, { CopperOre: 10, WoodHelm: 1 }, 10, 18),
+      mkChest(2, unusedRole, { WoodHelm: 18 }, 0, 18),
+    ]);
+    ok(lineEmptyIdsFull.includes('[안 씀] 빈칸 0/18 · 포화 — 분해 가능한 장비가 있으면 maintain salvage from:"unused"로 일괄 분해 정리 가능') && !lineEmptyIdsFull.includes('[안 씀] 0종'),
+      'SALV-D5: saturated unused chest with unusedIds.length === 0 still emits saturated line', lineEmptyIdsFull);
+
+    // unusedIds === 0 + non-saturated -> byte-identical [안 씀] 0종
+    const lineEmptyIdsOk = runUnused([
+      mkChest(1, { kind: 'groups', groups: ['mineral'], tag: '[광물]' }, { CopperOre: 10, WoodHelm: 1 }, 10, 18),
+      mkChest(2, unusedRole, { WoodHelm: 1 }, 17, 18),
+    ]);
+    ok(lineEmptyIdsOk.includes('[안 씀] 0종') && !lineEmptyIdsOk.includes('포화'),
+      'SALV-D5: non-saturated unused chest with unusedIds.length === 0 keeps [안 씀] 0종', lineEmptyIdsOk);
+
+    // free == null or slots == null must NOT be treated as 0
+    const lineNullFree = runUnused([mineral, mkChest(2, unusedRole, { WoodHelm: 3 }, null, 18)]);
+    const lineNullSlots = runUnused([mineral, mkChest(2, unusedRole, { WoodHelm: 3 }, 0, null)]);
+    const lineBothNull = runUnused([mineral, mkChest(2, unusedRole, { WoodHelm: 3 }, null, null)]);
+    const lineMixed = runUnused([
+      mineral,
+      mkChest(2, unusedRole, { WoodHelm: 2 }, 10, 18),
+      mkChest(3, unusedRole, { PeasantHelm: 1 }, null, null),
+    ]);
+    ok(lineNullFree.includes('[안 씀] 1종(3점) — recall 조회') && !lineNullFree.includes('포화')
+      && lineNullSlots.includes('[안 씀] 1종(3점) — recall 조회') && !lineNullSlots.includes('포화')
+      && lineBothNull.includes('[안 씀] 1종(3점) — recall 조회') && !lineBothNull.includes('포화')
+      && lineMixed.includes('[안 씀] 2종(3점) — recall 조회') && !lineMixed.includes('포화'),
+      'SALV-D5: null free/slots unused chests are excluded from saturation calculation (never treated as 0)',
+      JSON.stringify({ lineNullFree, lineNullSlots, lineBothNull, lineMixed }));
+  }
 }
 
 if (!game) {

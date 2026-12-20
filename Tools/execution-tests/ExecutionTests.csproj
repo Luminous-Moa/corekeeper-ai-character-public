@@ -25,6 +25,8 @@
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIWText.cs" Link="AIWText.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIExpedition.cs" Link="AIExpedition.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIGoals.cs" Link="AIGoals.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIPlanner.CoopProgress.cs" Link="AIPlanner.CoopProgress.cs" />
+    <Compile Include="CoopProgressExecutionTests.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AISkill.cs" Link="AISkill.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIPlanner.ReplanAfterAnswer.cs" Link="AIPlanner.ReplanAfterAnswer.cs" />   <!-- RequestReplan and the let-go of a waiting replan (its rule: Core ReplanLetGo) -->
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIPlanner.Failures.cs" Link="AIPlanner.Failures.cs" />

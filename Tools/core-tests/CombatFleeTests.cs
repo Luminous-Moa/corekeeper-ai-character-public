@@ -147,7 +147,7 @@ public static class CombatFleeTests
                 "S1: stale = open for another fight only; its end: Escaped while running away, AllKilled when all were seen dead, else ModeEnded");
         }
         AICombatEvents.ClearForTests();
-        Program.Check(Code(Src("AIBrain.CombatScript.cs")).IndexOf("if (run.Ep.StaleFor(st.FightN)) CombatScriptReleased(run, AICombatFlee.StaleWhy(", StringComparison.Ordinal) is int sa && sa > 0 && sa < Code(Src("AIBrain.CombatScript.cs")).IndexOf("if (!run.Ep.Take(st.FightN, st.HeldId, now, x, y)) return;", StringComparison.Ordinal),
+        Program.Check(Code(Src("AIBrain.CombatScript.cs")).IndexOf("if (run.Ep.StaleFor(st.FightN)) CombatScriptReleased(run, AICombatFlee.StaleWhy(", StringComparison.Ordinal) is int sa && sa > 0 && sa < Code(Src("AIBrain.CombatScript.cs")).IndexOf("if (!run.Ep.Take(st.FightN, st.HeldId, now, x, y", StringComparison.Ordinal),
             "wiring S1: CombatScriptTaken releases a stale stretch before it takes the new one");
 
         // ---- the wiring: ONE place raises each event; Taken only at the takeover; the sweep, the skill's end and a replaced brain
@@ -218,7 +218,7 @@ public static class CombatFleeTests
         st.LatchCannotFlee("① no way", 10f, P);
         Program.Check(st.CannotFlee(24.9f) && !st.CannotFlee(25.1f), "cannot flee: once true it holds 15 s (review 2, 2.2-14)");
         st.BeginFight(7, 12f);
-        Program.Check(st.CannotFlee(20f) && st.CannotFleeWhy == "① no way" && !st.FleeOrder && !st.Fleeing, "cannot flee: a time, not a fight's — a new fight does not clear it (its flight orders are cleared)");
+        Program.Check(!st.CannotFlee(20f) && st.CannotFleeWhy == "" && !st.FleeOrder && !st.Fleeing, "cannot flee: scoped per fight — a new fight clears general cannot-flee and its flight orders");
 
         // ---- re-entry: the same enemy within 30 s of an escape from it is counted (design 6, cs-flee)
         Program.Check(AICombatFlee.Reentry(9, 100f, 9, 129.9f, P) && !AICombatFlee.Reentry(9, 100f, 9, 130.1f, P) && !AICombatFlee.Reentry(9, 100f, 8, 110f, P) && !AICombatFlee.Reentry(-1, -99f, -1, 0f, P),

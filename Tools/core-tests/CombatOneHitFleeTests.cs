@@ -99,8 +99,8 @@ public static class CombatOneHitFleeTests
             bool kept = skK.RunTryKiteBreakLeave(wK, pK, senseK, null, "line-shut", weaponLost: false, 11f, out _);
             // Weapon lost / unequippable while CannotFlee with MeleeSlot=1 -> clears ranged, keeps RangedKiteOnly, enters Hold (never melee FightOn)
             bool held = skK.RunTryKiteBreakLeave(wK, pK, senseK, null, "bag-no-room", weaponLost: true, 12f, out _);
-            Program.Check(!kept && held && !stK.Ranged && stK.RangedSlot == -1 && stK.RangedKiteOnly && stK.HoldNoStrike,
-                $"COHF D1 TryKiteBreakLeave (SrcCut): valid arm under CannotFlee keeps running ({!kept}); lost/unequippable arm enters Hold without melee fallback (held={held}, holdNoStrike={stK.HoldNoStrike})");
+            Program.Check(!kept && held && !stK.Ranged && stK.RangedSlot == -1 && stK.RangedKiteOnly && stK.HoldNoStrike && stK.Answers == 1,
+                $"COHF D1 TryKiteBreakLeave (SrcCut): valid arm under CannotFlee keeps running ({!kept}); lost/unequippable arm enters Hold without melee fallback and increments Answers (held={held}, holdNoStrike={stK.HoldNoStrike}, answers={stK.Answers})");
         }
 
         // Wiring checks for D1

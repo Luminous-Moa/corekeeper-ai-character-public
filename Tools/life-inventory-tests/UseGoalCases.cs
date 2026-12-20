@@ -16,13 +16,13 @@ static void UseGoalCases(){
  UseGoal(w,p,ObjectID.Mushroom,12);m=UseRow(w,p,out why);Check(m==null&&why!=null&&why.Contains("지정한")&&why.Contains("Wood"),"U row: the named slot holding another item -> that fact, no row ("+why+")");
  UseGoal(w,p,ObjectID.Mushroom,55);m=UseRow(w,p,out why);Check(m==null&&why!=null&&why.Contains("가방·파우치 칸이 아님"),"U row: a named slot outside the carried slots -> that fact");
  UseGoal(w,p,ObjectID.Guitar);m=UseRow(w,p,out why);Check(m==null&&why=="가방·파우치에 Guitar이 없음","U row: the item not carried -> that fact, no chest looked at");
- UseGoal(w,p,ObjectID.Wood);m=UseRow(w,p,out why);Check(m==null&&why!=null&&AIInventoryRules.IsInvalidUseDetail(why)&&why.Contains("자동 식사로도 먹지 않음")&&why.Contains("배고픔 안내"),"U row: carried non-usable item -> clear invalid-use reason ("+why+")");
- UseGoal(w,p,ObjectID.Wood,13);m=UseRow(w,p,out why);Check(m==null&&why!=null&&AIInventoryRules.IsInvalidUseDetail(why),"U row: non-usable item with slot mismatch -> invalid-use reason beats slot mismatch ("+why+")");
+ UseGoal(w,p,ObjectID.Wood);m=UseRow(w,p,out why);Check(m==null&&why!=null&&why.Contains(AIInventoryRules.InvalidUseCorePhrase)&&why.Contains("자동 식사로도 먹지 않음")&&why.Contains("배고픔 안내"),"U row: carried non-usable item -> clear invalid-use reason ("+why+")");
+ UseGoal(w,p,ObjectID.Wood,13);m=UseRow(w,p,out why);Check(m==null&&why!=null&&why.Contains(AIInventoryRules.InvalidUseCorePhrase),"U row: non-usable item with slot mismatch -> invalid-use reason beats slot mismatch ("+why+")");
  b[12]=default;
- UseGoal(w,p,ObjectID.Wood);m=UseRow(w,p,out why);Check(m==null&&why!=null&&AIInventoryRules.IsInvalidUseDetail(why)&&!why.Contains("가방·파우치에"),"U row: uncarried non-usable item -> invalid-use reason beats not-in-bag ("+why+")");
- UseGoal(w,p,ObjectID.CopperSword);m=UseRow(w,p,out why);Check(m==null&&why!=null&&AIInventoryRules.IsInvalidUseDetail(why)&&why.Contains("도구·무기")&&!why.Contains("배고픔 안내"),"U row: uncarried weapon -> tool/weapon invalid-use reason without hunger hint ("+why+")");
+ UseGoal(w,p,ObjectID.Wood);m=UseRow(w,p,out why);Check(m==null&&why!=null&&why.Contains(AIInventoryRules.InvalidUseCorePhrase)&&!why.Contains("가방·파우치에"),"U row: uncarried non-usable item -> invalid-use reason beats not-in-bag ("+why+")");
+ UseGoal(w,p,ObjectID.CopperSword);m=UseRow(w,p,out why);Check(m==null&&why!=null&&why.Contains(AIInventoryRules.InvalidUseCorePhrase)&&why.Contains("도구·무기")&&!why.Contains("배고픔 안내"),"U row: uncarried weapon -> tool/weapon invalid-use reason without hunger hint ("+why+")");
  b[12]=Item(ObjectID.UnknownThing,0,1);
- UseGoal(w,p,ObjectID.UnknownThing);m=UseRow(w,p,out why);Check(m==null&&why!=null&&why.Contains("물품 정보를 확인할 수 없어")&&!AIInventoryRules.IsInvalidUseDetail(why),"U row: null ObjectInfo item -> unknown-info message, never confirmed non-usable ("+why+")");
+ UseGoal(w,p,ObjectID.UnknownThing);m=UseRow(w,p,out why);Check(m==null&&why!=null&&why.Contains("물품 정보를 확인할 수 없어")&&!why.Contains(AIInventoryRules.InvalidUseCorePhrase),"U row: null ObjectInfo item -> unknown-info message, never confirmed non-usable ("+why+")");
  b[12]=Item(ObjectID.Wood,0,5);
  Goal(w,p,new(){kind=GoalKind.Hold,item=ObjectID.Mushroom});m=UseRow(w,p,out why);Check(m==null&&why==null,"U row: another goal -> no row and no reason");
  (w,p,b)=Setup();b[3]=Item(ObjectID.Mushroom,0,2);b[12]=Item(ObjectID.Mushroom,0,2);UseGoal(w,p,ObjectID.Mushroom);m=UseRow(w,p,out why);

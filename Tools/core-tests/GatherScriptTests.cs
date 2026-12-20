@@ -644,7 +644,7 @@ public static class GatherScriptTests
         var full = new List<GatherRow> { Cont("mine:2,0"), Mine(3, 0, 3f), Exit(7, 0, true), Row("wait", "wait") };
         var ff = F(0, running: "mine:2,0"); ff.BagFull = true;
         p = st.Decide(full, ff, P);
-        Program.Check(p.Rule == "R5-가방가득" && full[p.Index].Kind == "wait" && p.Replan && p.ReplanReason.Contains("가방이 가득 차 목표 물건이 더 들어오지 않음"), "5: a full bag → no more mining, the fact goes upward: " + p.Rule + " / " + p.ReplanReason);
+        Program.Check(p.Rule == "R5-가방가득" && full[p.Index].Kind == "wait" && p.Replan && p.ReplanReason.Contains("가방이 가득 차 목표 물건이 더 들어오지 않음") && !p.ReplanReason.Contains("보관"), "5: a full bag → no more mining, the fact goes upward: " + p.Rule + " / " + p.ReplanReason);
         ff = F(10); ff.BagFull = true;
         p = st.Decide(full, ff, P);
         Program.Check(p.Rule == "R5-가방가득" && !p.Replan, $"5: … once per {P.ReplanGapSeconds} s");

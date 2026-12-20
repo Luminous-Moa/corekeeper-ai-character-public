@@ -47,10 +47,9 @@ internal static partial class TestGroups
         ("SPF", SharePlanTests.RunFix),   // 공용생활 dev-3a impl-5-share-review S1 · S2 · K1 · K3 · G2 · G7 + 실기 craftbase-1 s7 (길 없는 상자)
         ("SPG", SharePlanTests.RunReview),   // 공용생활 dev-3a impl-5-share-review K2 · G6 · M4 S1 · R6 · G1 · G3 · G4 · G5 + 실기 s7 막힘 문구 · s1 대기 작업 광석 한 칸
         ("SPD", SharePlanTests.RunDepositFirst),   // 공용생활 dev-3a impl-6: the craft button draws the bag first (공용 검수 B-2) — deposit first, the queue hook
-        ("SHL", ShareLeaveTests.Run),   // 공용생활 5-2 T2 잠깐 나감 (사용자 결정 2026-11-13): the tidy by two facts — the trip guess and the base steps after it
+        ("SHL", ShareLeaveTests.Run),   // departure and owed deposits
         ("TIDYT", TidyTakenTests.Run),   // 사용자 결정 D-K5b (2026-11-15, 기지자원동기화 live-k5/cause.md 3-4 (나)): T1 keeps what the plan's take steps took out
-        ("TIDYGK", TidyGoalKeptTests.Run),   // 기지 선택 실기 결함 1·2 (사용자 결정 2026-11-26): a host take / counted store that ended well — T3 · ⑥ keep what it left until the next goal / plan
-        ("QSTACK", QuickStackTests.Run),   // the main base's quick stack while waiting (the slot lock way): classes, the game's send, the start, the states, the landing, the order, the wiring
+        ("QSTACK", QuickStackTests.Run),   // menu actions, slot locks and historical events
         ("BSTP", BaseStockPrincipleTests.Run),   // 기지 자원 원칙 (사용자 2026-11-15, live-k5/principle-gap.md): base chests by the table on the menu's lists and words, take base, onward take, the old paths, the sum line, the first-screen errand
         ("K5B", BaseStockK5bTests.Run),   // 기지 자원 동기화 K5b 실기 고침 (2026-11-16, live-k5b-result.md N2 · N1): take base done at its count, chest_ids as the executor knows them
         ("N3", BaseStockN3Tests.Run),   // 기지 자원 동기화 K5b N3 (2026-11-16, live-k5b-result.md S2b): a store with no where holding another's share — a base chest only, else held (the owed kept)

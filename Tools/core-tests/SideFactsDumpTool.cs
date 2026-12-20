@@ -766,7 +766,13 @@ public static class SideFactsDumpTool
                 Overlaps = new[] { new OverlapAlertEvent(1, 1000, 1, "m|station:Furnace@3,0|CopperBar#1", "", 995, "", -1f, 100f, new OverlapFacts { Station = "station:Furnace@3,0", Output = "CopperBar", W = 100f }) },
             },
             Smelt = new SmeltStateFacts { Stations = stationsList, Usable = dumpUsable },
-            Cook = new CookFacts { HasOutput = true },
+            Cook = new CookFacts
+            {
+                HasOutput = true,
+                Ingredients = new List<(string, int)> { ("HeartBerry", 4) },
+                BaseChestIngredients = new List<(string, int)> { ("BombPepper", 12), ("Mushroom", 20) },
+                BaseChestScope = "base",
+            },
             Food = new FoodFacts { Hunger = 68 },
             Farm = new FarmFacts { Ripe = 2, CanFarm = true },
             Experience = new ExpReportFacts

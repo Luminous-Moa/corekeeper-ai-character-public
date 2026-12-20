@@ -12,7 +12,7 @@ class Program
     static void Reset(string name,float half=1,float halfY=-1)
     {
         AIAgent.Cur=new AIAgent(name);AIPlayerSpikeMod.WorldId="world";AIBody.Position=new float3();AIBody.Current=null;
-        AITileReader.Open.Clear();AITileReader.WallTilesets.Clear();AITileReader.RootTilesets.Clear();AITileReader.OverGroundTiles.Clear();AITileReader.OnRead=null;AIObjects.Blocked.Clear();AIObjects.Critters.Clear();AIBrain.Observations.Clear();Time.realtimeSinceStartup=100;AIVision.Half=half;AIVision.HalfY=halfY;
+        AITileReader.Open.Clear();AITileReader.WallTilesets.Clear();AITileReader.RootTilesets.Clear();AITileReader.OverGroundTiles.Clear();AITileReader.ImmuneTiles.Clear();AITileReader.OnRead=null;AIObjects.Blocked.Clear();AIObjects.Critters.Clear();AIBrain.Observations.Clear();Time.realtimeSinceStartup=100;AIVision.Half=half;AIVision.HalfY=halfY;
         AIBrain.Goal=new AIGoal { kind=GoalKind.Explore };AIBrain.AreaQuestions=0;
     }
     static List<AICandidate> Choices()
@@ -903,7 +903,134 @@ class Program
             &&AITravel.TryGetObservedTile(T(6,0),out var mixOov)&&mixOov.Why==AIMapWhy.Wall&&mixOov.Tileset==1;
         Check(mixOk,$"forced ObserveView updates in-view replaced wall and preserves out-of-view wall memory (inViewReads={mixInViewReads}, oovReads={mixOovReads})");
 
+        // ImmuneWall ('I') + tileset save/reload roundtrip, walkable immune floor preservation, and immunity-lifted transition with MapRev++
+        Reset("immune-wall-roundtrip",3);
+        AIPlayerSpikeMod.WorldId="immworld";
+        AITileReader.Open.Add(T(0,0));
+        AITileReader.Open.Add(T(1,0));
+        AITileReader.ImmuneTiles.Add(T(1,0)); // protected walkable floor
+        AITileReader.WallTilesets[T(2,0)]=12;
+        AITileReader.ImmuneTiles.Add(T(2,0)); // protected wall with tileset 12
+        AIBody.Position=new float3(0,0,0);
+        AITravel.ObserveView(world,player,true);
+        bool immObsOk=AITravel.TryGetObservedTile(T(1,0),out var immFloor)&&immFloor.State==AITravel.MapWalk&&immFloor.Why==AIMapWhy.Walk
+            &&AITravel.TryGetObservedTile(T(2,0),out var immWall)&&immWall.State==AITravel.MapBlocked&&immWall.Why==AIMapWhy.ImmuneWall&&immWall.Tileset==12;
+        AITravel.SaveNow();
+        AIAgent.Cur=new AIAgent("immune-wall-roundtrip");
+        bool immReloadOk=AITravel.TryGetObservedTile(T(1,0),out var immFloor2)&&immFloor2.State==AITravel.MapWalk&&immFloor2.Why==AIMapWhy.Walk
+            &&AITravel.TryGetObservedTile(T(2,0),out var immWall2)&&immWall2.State==AITravel.MapBlocked&&immWall2.Why==AIMapWhy.ImmuneWall&&immWall2.Tileset==12;
+        int immRevBefore=AITravel.MapRev;
+        AITileReader.ImmuneTiles.Remove(T(2,0));
+        AITravel.ObserveView(world,player,true);
+        bool immLiftedOk=AITravel.MapRev>immRevBefore
+            &&AITravel.TryGetObservedTile(T(2,0),out var immWallLifted)&&immWallLifted.State==AITravel.MapBlocked&&immWallLifted.Why==AIMapWhy.Wall&&immWallLifted.Tileset==12;
+        Check(immObsOk&&immReloadOk&&immLiftedOk,$"ImmuneWall('I')+tileset persists across save/reload, protected floor stays Walk, and immunity lift restores Wall+MapRev (obs={immObsOk}, reload={immReloadOk}, lifted={immLiftedOk})");
+
         SkillCarryTests.Run(Check);
+
+        // P3B-1: SaveIntervalSecs=60f, ExitDirty move-end gating, NoteExitTaken 0-step preservation (Kind!=Cut), superseded-write ExitPendingSeq handoff, sync/async failure ResetGen guard
+        {
+            Reset("p3b1-save", 2);
+            AIPlayerSpikeMod.WorldId = "p3b1w";
+            AITileReader.Open.Add(T(0, 0));
+            AITileReader.Open.Add(T(1, 0));
+            AITileReader.WallTilesets[T(2, 0)] = 7;
+            AIRecords.Writer.InterceptReplace = null;
+            AIRecords.Writer.DeferDone = false;
+            Check(AITravel.SaveIntervalSecs == 60f, "P3B-1a0: SaveIntervalSecs constant is 60f");
+            int baseCalls = AIRecords.Writer.ReplaceCalls;
+            // Ensure initializes NextSave = now + 60f; first tile observe does NOT immediately write
+            AITravel.ObserveView(world, player, true);
+            Check(AIRecords.Writer.ReplaceCalls == baseCalls, "P3B-1a: initial ObserveView within 60s does not immediately write travel-memory.json");
+            // Tile-only SaveAtMoveEnd within 60s is skipped
+            Time.realtimeSinceStartup += 10f;
+            AITravel.SaveAtMoveEnd();
+            Check(AIRecords.Writer.ReplaceCalls == baseCalls, "P3B-1b: tile-only SaveAtMoveEnd within 60s is skipped");
+            // Seed an exit with a real prior outcome (Kind = DeadEnd != Cut), then revisit and 0-step abort (hits NoteExitResult early-return!)
+            AITravel.NoteExitTaken(C(1, 0), 0);
+            AITravel.NoteExitResult(C(1, 0), 0, "막다른 길", ExitOutcome.DeadEnd, 5, aborted: false);
+            AITravel.SaveAtMoveEnd();
+            int afterSeed = AIRecords.Writer.ReplaceCalls;
+            var seedExits = AITravel.ExitsNow(out int seedSeq);
+            AITravel.NoteExitTaken(C(1, 0), 0);
+            AITravel.NoteExitResult(C(1, 0), 0, "결과 전에 다른 행동으로 바꿈", ExitOutcome.Aborted, 0, aborted: true);
+            AITravel.SaveAtMoveEnd();
+            bool saved0Step = AIRecords.Writer.ReplaceCalls == afterSeed + 1;
+            // Reload from disk to verify Visits++, Seq++, and prior DeadEnd preserved
+            AIAgent.Cur = new AIAgent("p3b1-save");
+            AITravel.Known(T(0, 0));
+            var reloaded = AITravel.ExitsNow(out int reloadSeq);
+            bool visitPreserved = reloaded.Count == 1 && reloaded[0].visits == 2 && reloadSeq > seedSeq && reloaded[0].outcome == "막다른 길";
+            Check(saved0Step && visitPreserved, "P3B-1c: NoteExitTaken sets ExitDirty so 0-step abort on existing DeadEnd exit persists Visits++/Seq++ while keeping DeadEnd");
+            // Second immediate SaveAtMoveEnd does not write again
+            int afterReload = AIRecords.Writer.ReplaceCalls;
+            AITravel.SaveAtMoveEnd();
+            Check(AIRecords.Writer.ReplaceCalls == afterReload, "P3B-1d: repeated SaveAtMoveEnd writes nothing once ExitDirty/Dirty cleared");
+            // 60s boundary: 59s elapsed -> no save, +2s (61s) -> saves
+            AITileReader.Open.Add(T(-1, 0));
+            Time.realtimeSinceStartup += 59f;
+            AITravel.ObserveView(world, player, true);
+            bool notAt59 = AIRecords.Writer.ReplaceCalls == afterReload;
+            Time.realtimeSinceStartup += 2f;
+            AITravel.ObserveView(world, player, true);
+            bool savedAt61 = AIRecords.Writer.ReplaceCalls == afterReload + 1;
+            Check(notAt59 && savedAt61, "P3B-1e: ObserveView enforces 60s boundary (no save at +59s, saves at +61s)");
+            // Async failure callback restores ExitDirty when ResetGen matches
+            Action<string> capturedFail = null;
+            string capturedPath = null;
+            AIRecords.Writer.InterceptReplace = (p, fn, fail) => { capturedPath = p; capturedFail = fail; fn(); return true; };
+            AITravel.NoteExitTaken(C(1, 0), 0);
+            AITravel.SaveAtMoveEnd();
+            int afterFailPost = AIRecords.Writer.ReplaceCalls;
+            AIRecords.Writer.InterceptReplace = null;
+            capturedFail(capturedPath);
+            AITravel.SaveAtMoveEnd();
+            Check(AIRecords.Writer.ReplaceCalls == afterFailPost + 1, "P3B-1f: async failure callback restores ExitDirty+Dirty for same ResetGen");
+            // Stale async failure callback after world switch (A -> B -> A) must NOT re-dirty new ResetGen
+            AIRecords.Writer.InterceptReplace = (p, fn, fail) => { capturedPath = p; capturedFail = fail; fn(); return true; };
+            AITravel.NoteExitTaken(C(1, 0), 0);
+            AITravel.SaveAtMoveEnd();
+            AIRecords.Writer.InterceptReplace = null;
+            AIPlayerSpikeMod.WorldId = "p3b1w-other"; AITravel.Known(T(0, 0));
+            AIPlayerSpikeMod.WorldId = "p3b1w"; AITravel.Known(T(0, 0));
+            int beforeStale = AIRecords.Writer.ReplaceCalls;
+            capturedFail(capturedPath);
+            AITravel.SaveAtMoveEnd();
+            Check(AIRecords.Writer.ReplaceCalls == beforeStale, "P3B-1g: stale async failure callback with old ResetGen does not dirty reloaded state");
+            // Sync catch restores ExitDirty when Writer.Replace throws
+            AIRecords.Writer.InterceptReplace = (p, fn, fail) => throw new InvalidOperationException("injected sync fail");
+            AITravel.NoteExitTaken(C(1, 0), 0);
+            try { AITravel.SaveAtMoveEnd(); } catch { }
+            AIRecords.Writer.InterceptReplace = null;
+            int beforeRetry = AIRecords.Writer.ReplaceCalls;
+            AITravel.SaveAtMoveEnd();
+            Check(AIRecords.Writer.ReplaceCalls == beforeRetry + 1, "P3B-1h: sync catch restores ExitDirty+Dirty for immediate retry");
+            // SaveNow always saves tile-only dirty within 60s
+            AITileReader.Open.Add(T(0, 1));
+            AITravel.ObserveView(world, player, true);
+            int beforeNow = AIRecords.Writer.ReplaceCalls;
+            AITravel.SaveNow();
+            Check(AIRecords.Writer.ReplaceCalls == beforeNow + 1, "P3B-1i: SaveNow persists tile-only changes immediately within 60s");
+            // P3B-C2: queued exit save A (not yet done) superseded by tile-only save B; if B fails, ExitDirty is still restored for immediate next SaveAtMoveEnd
+            Action<string> failB = null;
+            string pathB = null;
+            AIRecords.Writer.DeferDone = true;
+            AIRecords.Writer.InterceptReplace = (p, fn, fail) => { pathB = p; failB = fail; fn(); return true; };
+            AITravel.NoteExitTaken(C(1, 0), 0);
+            AITravel.SaveAtMoveEnd(); // Save A (ExitDirty=true, pending in queue)
+            // Supersede A with tile-only Save B while A is not done (ObserveView after 61s)
+            AITileReader.Open.Add(T(0, -1));
+            Time.realtimeSinceStartup += 61f;
+            AITravel.ObserveView(world, player, true); // Save B (ExitDirty=false, inherits ExitPendingSeq from A)
+            AIRecords.Writer.InterceptReplace = null;
+            AIRecords.Writer.DeferDone = false;
+            AIRecords.Writer.MarkAllDone();
+            failB(pathB); // B fails asynchronously (A's callback was dropped by writer superseding)
+            int beforeSupersededRetry = AIRecords.Writer.ReplaceCalls;
+            Time.realtimeSinceStartup += 5f; // Still well inside 60s NextSave
+            AITravel.SaveAtMoveEnd();
+            Check(AIRecords.Writer.ReplaceCalls == beforeSupersededRetry + 1, "P3B-1j: superseded exit save A -> tile save B failure still restores ExitDirty for immediate SaveAtMoveEnd retry");
+        }
 
         Console.WriteLine($"Travel production checks: {checks-failures}/{checks}");Environment.ExitCode=failures;
     }

@@ -75,16 +75,14 @@ public static class BaseStockPrincipleTests
         // BSTP-named-pinned: a take naming one chest (where chest:x,y) stays pinned to that chest only (no silent switch to another base chest).
         {
             string cw = Body(inv, "internal static bool ChestWhere(");
-            string script = Body(menu, "internal static AICandidate ScriptChestErrand("), cs = Src("AIBrain.CraftScript.cs");
-            string note = "상자 (-70,30)에 Wood 2 있으나 목표 장소(chest:-60,20) 밖";
+            var facts = new CraftFacts { Step = GoalKind.Take, StepKey = "take", Hp = 100, MaxHp = 100, Hunger = 80,
+                TakeMoved = 2, TakeCount = 4, ChestFailure = new ChestBlock(StepWhy.NotInChest, "지목한 상자 chest:-60,20에 Wood 없음") };
+            var pick = new CraftScriptState(1).Decide(new List<CraftRow>(), facts, CraftScriptParams.Default);
             Program.Check(cw.Contains("return where == $\"chest:{chest.tile.x},{chest.tile.y}\";")
-                && !inv.Contains("OnwardTake") && !inv.Contains("SpentTableChest") && !inv.Contains("TakeOnward")
-                && !script.Contains("TakeOnward")
                 && Body(menu, "internal static List<AIBase.ChestMem> ScriptChestOrder(").Contains("if (named) chests = chests.FindAll(m => math.all(m.tile == tile));")
-                && cs.Contains("if (mem != null && mem.fromTable) { string why = AIInventory.TakeUnusedWhy(server, player, Goal, mem, c.Items[item]); if (why != null) held.Add($\"상자 ({c.X},{c.Y})에 {item} {c.Items[item]} 있으나 {why}\"); }")
-                && inv.Contains("if (!ChestWhere(world, player, g.where, m, TakeItem(g))) return $\"목표 장소({g.where}) 밖\";")
-                && CraftScriptState.TakeNoChestWhy(2, 4, note) == "꺼낼 상자 없음 — 이번 단계에 2/4개는 꺼내 가방에 있음, 나머지 2개: " + note,
-                $"BSTP-onward. named take stays pinned to the named chest (no onward switch to other base chests); block note preserved ({CraftScriptState.TakeNoChestWhy(2, 4, note)})");
+                && pick.Blocked && pick.BlockedKind == StepWhy.NotInChest && pick.BlockedWhy.Contains("2/4개")
+                && pick.BlockedWhy.Contains("나머지 2개") && pick.BlockedWhy.Contains("chest:-60,20"),
+                "BSTP-onward. named take stays pinned to the named chest and preserves partial progress: " + pick.BlockedWhy);
         }
 
         // BSTP-take: Core take rules — base range holds main-base table chests; P1 walk counts only the named chest when where=chest:x,y.
@@ -133,10 +131,10 @@ public static class BaseStockPrincipleTests
         // keeps its own errand first; off: GoalChestDirect as before (no item or no named chest: none)
         {
             string direct = Body(menu, "private static AICandidate GoalChestDirect(");
-            int own = direct.IndexOf("var direct = g.item == ObjectID.None ? null : GoalChestErrand(world, player, observation, currentKey, g);", StringComparison.Ordinal);
-            int then = direct.IndexOf("if (direct == null) direct = ScriptChestErrand(world, player, observation, currentKey);", StringComparison.Ordinal);
+            int own = direct.IndexOf("var direct = g.item == ObjectID.None ? null : GoalChestErrand(world, player, observation, currentKey, g, blocks);", StringComparison.Ordinal);
+            int then = direct.IndexOf("if (direct == null) direct = ScriptChestErrand(world, player, observation, currentKey, blocks: blocks);", StringComparison.Ordinal);
             Program.Check(direct.Contains("if (!AIInventory.OwnsGoal(g) || g.kind != GoalKind.Store && g.kind != GoalKind.Take) return null;") && own > 0 && then > own && direct.Contains("return direct;")
-                && menu.Contains("var direct = GoalChestDirect(world, player, observation, currentKey);\n        if (direct != null) direct.goalChestDirect = true;"),
+                && menu.Contains("var direct = GoalChestDirect(world, player, observation, currentKey, blocks);\n        if (direct != null) direct.goalChestDirect = true;"),
                 "BSTP-entry. a take / store naming no chest: the ① rules' errand is the first supply's row (basestock.on); a named chest's own errand first; off as before");
         }
 

@@ -401,7 +401,7 @@ export async function rebuildScene(t, run, id, sc, form = 'new', { strip = [], r
   if (!t.asm) throw new Error(`tree ${t.tree} has no ${ASSEMBLE_MODULE}`);
   const lastjoin = lastjoinOf();
   const a = t.asm.assemble({ selector: si.on ? selectorOf() : null, body: { report_id: sc.report_id, goal_rev: sc.goal_rev, report }, brief, index, searchNote: b.searchNote, lasting: b.lasting, resultChain: b.resultChain || '',
-    itemNames: t.itemNames, blocks: { pf: b.pf, front: b.front, lastjoin, failCarried: b.failCarried } },
+    itemNames: t.itemNames, blocks: { pf: b.pf, front: b.front, recentGame: b.recentGame || '', lastjoin, failCarried: b.failCarried } },
     { pk, report, view: ctx?.view || null, name: sc.name, hostName: si.hostName || '', recall: !!si.recall, ...(typeof si.canRecall === 'boolean' ? { canRecall: si.canRecall } : {}), mem: ctx, nowSec, stock, goalFacts, eventsFacts, gearFacts, vitalsFacts, worldFacts, obsFacts, ...(side ? { side } : {}) });
   if (a.error) throw a.error;   // a selection that throws stops the rebuild (the scene's own selection did not throw: select_in.on)
   return { brief: a.brief, turn: a.turn, sys_hash: sysHashOf(a.brief), report, index, view: ctx?.view || null, cut, chunks: a.sel ? a.sel.log?.varying_ids || a.sel.log?.sections || null : null };
@@ -970,6 +970,7 @@ export async function build9b2(run, { a = null, b = null, revA = null, revB = nu
     const pfBaseDiff = frozen.hasPfBlock && !sameSet(baseChestsOf(to, bodyA.stock), baseChestsOf(tn, bodyB.stock));
     const frontDep = frozen.front;
     const pfDep = frozen.pf || pfBaseDiff;
+    const recentGameDep = frozen.recentGame;
     const shapeA = detectShape(bodyA.report), shapeB = detectShape(bodyB.report);
     const crossShape = shapeA !== shapeB;
     const flatA = toCanonicalFlat(bodyA.report).flat, flatB = toCanonicalFlat(bodyB.report).flat;
@@ -1049,10 +1050,11 @@ export async function build9b2(run, { a = null, b = null, revA = null, revB = nu
       }
     }
     const rcDep = frozen.resultChain || rcDiff;
-    if (frontDep || pfDep || rcDep) {
+    if (frontDep || pfDep || rcDep || recentGameDep) {
       const reasons = [
         ...(frontDep ? ['front_report_dependent'] : []),
         ...(pfDep ? ['pf_report_dependent'] : []),
+        ...(recentGameDep ? ['recentGame_report_dependent'] : []),
         ...(rcDep ? ['resultChain_report_dependent'] : []),
       ];
       const reason = reasons.length === 1 ? reasons[0]
@@ -1060,6 +1062,7 @@ export async function build9b2(run, { a = null, b = null, revA = null, revB = nu
       const names = [
         ...(frontDep ? ['front'] : []),
         ...(pfDep ? ['pf'] : []),
+        ...(recentGameDep ? ['recentGame'] : []),
         ...(rcDep ? ['resultChain'] : []),
       ].join(' and ');
       separate(row, reason, `${names} depends on the report without per-side reproduction basis`, {

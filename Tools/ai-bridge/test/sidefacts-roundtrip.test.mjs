@@ -255,6 +255,10 @@ if (dump) {
     && !wf.smelt.stations.some((s) => s.key === 'station:Furnace@99,0')
     && cb.pending === 6 && cb.out === 1 && cb.outNow === 1 && cb.usableNow === 0 && cb.usablePending === 4 && cb.usableKnown === true && cb.secs === 19 && cb.unknownCount === 1
     && wf.cook.hasOutput === true
+    && wf.cook.ingredientsKnown === true
+    && JSON.stringify(wf.cook.bag) === '[["HeartBerry",4]]'
+    && JSON.stringify(wf.cook.chest) === '[["BombPepper",12],["Mushroom",20]]'
+    && wf.cook.chestBase === 'base'
     && wf.food.hunger === 68
     && wf.farm.hasWork === true
     && wf.experience.recent.length === 2

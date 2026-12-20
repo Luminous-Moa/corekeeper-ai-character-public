@@ -580,24 +580,23 @@ internal static class WalkStage5aExecutionTests
                 && relOk;
         }
 
-        bool kStore = VerifyKind(GoalKind.Store, ObjectID.Wood, "", "", "", StepWhy.NoChestRoom, "", "다른 상자: (1,1)");
-        bool kTake = VerifyKind(GoalKind.Take, ObjectID.Wood, "", "", "", StepWhy.NotInChest, "", "다른 상자: (2,2)");
+        bool kStore = VerifyKind(GoalKind.Store, ObjectID.Wood, "", "", "", StepWhy.ChestNoWay, "", "다른 상자: (1,1)");
+        bool kTake = VerifyKind(GoalKind.Take, ObjectID.Wood, "", "", "", StepWhy.ChestNoWay, "", "다른 상자: (2,2)");
         bool kCraft = VerifyKind(GoalKind.Craft, ObjectID.Torch, "", "station:CopperWorkbench@20,0", "CopperWorkbench", StepWhy.NothingToDo, "CopperWorkbench", "제작대 대안 사실");
         bool kSmelt = VerifyKind(GoalKind.Smelt, ObjectID.CopperBar, "put", "station:Furnace@20,0", "Furnace", StepWhy.NothingToDo, "Furnace", "시설 대안 사실");
         bool kPlace = VerifyKind(GoalKind.Place, ObjectID.Torch, "", "tile:20,0", "", StepWhy.NoSpot, "", "놓기 대안 사실");
         bool kCook = VerifyKind(GoalKind.Cook, ObjectID.None, "put", "pot:CookingPot@20,0", "", StepWhy.NothingToDo, "CookingPot", "솥 대안 사실");
         bool sixKindsOk = kStore && kTake && kCraft && kSmelt && kPlace && kCook;
 
-        // 1b) Store picked-base block reason reflects actual block (NoRoom, not hardcoded NoWay) and non-named Craft passes exhausted target key.
+        // Approach failure preserves the path diagnosis even with a picked base.
         Harness.Reset();
         AIGoals.SetGoal(w, p, GoalKind.Store, ObjectID.Wood, "Wood", 2, "llm:sb#1", where: "base:tile:10,20");
-        AIBrain.PickedBaseStoreBlockForTest = AIBasePick.StoreBlock.NoRoom;
         AIBrain.CraftScriptBlockFromApproach(w, p, 51f, new DestApproachBlock { AreaId = "craft", Cause = DestApproachCause.NoCloser, Why = "상자 접근: 90초", X = 10, Y = 20, TargetKey = "chest:10,20" });
-        string expectedNoRoom = AIBasePick.StoreWhy(false, 10, 20, AIBasePick.StoreBlock.NoRoom);
-        string unexpectedNoWay = AIBasePick.StoreWhy(false, 10, 20, AIBasePick.StoreBlock.NoWay);
-        bool storeBaseActualReason = AIBrain.LastCraftDecisionForTest != null
-            && AIBrain.LastCraftDecisionForTest.BlockedWhy.Contains(expectedNoRoom)
-            && !AIBrain.LastCraftDecisionForTest.BlockedWhy.Contains(unexpectedNoWay);
+        string expectedNoWay = AIBasePick.StoreWhy(false, 10, 20, AIBasePick.StoreBlock.NoWay);
+        string unexpectedNoRoom = AIBasePick.StoreWhy(false, 10, 20, AIBasePick.StoreBlock.NoRoom);
+        bool storeBaseActualReason = AIBrain.LastCraftDecisionForTest?.BlockedKind == StepWhy.ChestNoWay
+            && AIBrain.LastCraftDecisionForTest.BlockedWhy.Contains(expectedNoWay)
+            && !AIBrain.LastCraftDecisionForTest.BlockedWhy.Contains(unexpectedNoRoom);
 
         Harness.Reset();
         AIGoals.SetGoal(w, p, GoalKind.Craft, ObjectID.Torch, "Torch", 2, "llm:cb#1", where: "");
@@ -606,6 +605,20 @@ internal static class WalkStage5aExecutionTests
         bool craftExhaustedKeyForwarded = AIBrain.LastCraftExhaustedKeyForTest == "station:CopperWorkbench@25,-4"
             && AIBrain.LastCraftDecisionForTest != null
             && AIBrain.LastCraftDecisionForTest.BlockedWhy.Contains("소진 제작대 설명");
+
+        foreach (var (why, tried) in new[] { (StepWhy.BagNoRoom, false), (StepWhy.ChestNoWay, false),
+            (StepWhy.NotInChest, false), (StepWhy.ChestUnknown, false), (StepWhy.ShareShort, true), (StepWhy.ShareShort, false) })
+        {
+            Harness.Reset();
+            AIGoals.SetGoal(w, p, GoalKind.Take, ObjectID.Wood, "Wood", 6, "llm:take#3");
+            AIInventory.MovedForTake = 1;
+            if (tried) AIBase.ErrandEnded(new int2(3, 0), "몫 변동", AIGoals.Goal, true, ErrandFailKind.ShareShort);
+            AIBrain.QueueAndApplyCraftDecisionForTest(w, p, 58f, new CraftPick {
+                Blocked = true, BlockedKind = why, BlockedWhy = "1/6", MoveBlocked = why == StepWhy.ChestNoWay });
+            bool completed = why == StepWhy.ShareShort && !tried;
+            check(AIPlanner.LastEndForTest?.Outcome == (completed ? "completed" : "blocked"),
+                $"partial take 1/6: {why} tried={tried}, completed only for remaining share shortage");
+        }
 
         // 2) Standard CraftScriptApply recheck pipeline gates:
         //    (a) CheckDone holds -> completed instead of EndBlocked!

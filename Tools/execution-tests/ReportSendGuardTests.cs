@@ -11,7 +11,7 @@ using UnityEngine.Networking;
 
 public static class ReportSendGuardTests
 {
-    private static AIRecordWriter StartBlockedWriter(out ManualResetEventSlim gate, out string tmpDir)
+    internal static AIRecordWriter StartBlockedWriter(out ManualResetEventSlim gate, out string tmpDir)
     {
         tmpDir = Path.Combine(Path.GetTempPath(), "ck-exec-held-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tmpDir);
@@ -27,7 +27,7 @@ public static class ReportSendGuardTests
         return w;
     }
 
-    private static void StopWriter(AIRecordWriter w, ManualResetEventSlim gate, string tmpDir)
+    internal static void StopWriter(AIRecordWriter w, ManualResetEventSlim gate, string tmpDir)
     {
         try { gate?.Set(); } catch { }
         try { w?.Stop(2000); } catch { }
@@ -92,7 +92,8 @@ public static class ReportSendGuardTests
     {
         if (string.IsNullOrEmpty(body)) return false;
         using (var doc = JsonDocument.Parse(body))
-            return TestExecInputs.BodyOf(doc.RootElement.GetProperty("report")).TryGetProperty("tidy_ask", out _);
+            return TestExecInputs.BodyOf(doc.RootElement.GetProperty("report")).TryGetProperty("tidy_ask", out var ask)
+                && ask.EnumerateObject().Count() == 1 && ask.TryGetProperty("gear", out var gear) && gear.GetArrayLength() == 1;
     }
 
     private static string RequestTrigger(string body)
@@ -635,7 +636,7 @@ public static class ReportSendGuardTests
                 "farm root confirm (2): switching to keep clears gate and re-arms 1-time hold for later RootSeed attempt");
         }
 
-        // (3) Explicit host request bypasses hold on turn 1
+        // (3) Host chat request for RootSeed still holds once with host-request opt-in guidance and executes on turn 2 reaffirmation (no fragile text-scraping bypass)
         {
             Harness.Reset();
             AIPlanner.Auto = true;
@@ -644,9 +645,18 @@ public static class ReportSendGuardTests
                 extraFields: "\"goal\":{\"do\":\"farm\",\"mode\":\"plant\",\"item\":\"RootSeed\",\"count\":2,\"where\":\"rect:-14,-14,-12,-12\"}"));
             HostSpeaks("@Gemini 저쪽 구역에 뿌리 씨앗 심어줘", 10f);
             AIPlanner.FinishAnswerForTest(w, p, 11f);
-            check(AIGoals.Goal.IsReal && AIGoals.Goal.kind == GoalKind.Farm && AIGoals.Goal.item == ObjectID.RootSeed
+            bool heldOnceWithHostGuidance = !AIGoals.Goal.IsReal
+                && AIPlanner.Cur.RootPlantConfirm.HasWarned
+                && AIPlanner.RejectedForTest?.Contains("호스트 요청") == true;
+
+            QueueJson(AnswerJson("set", 2, AIBrain.GoalRevision,
+                extraFields: "\"goal\":{\"do\":\"farm\",\"mode\":\"plant\",\"item\":\"RootSeed\",\"count\":2,\"where\":\"rect:-14,-14,-12,-12\"}"));
+            AIPlanner.TickPending(w, p, 12f);
+            AIPlanner.FinishAnswerForTest(w, p, 13f);
+            check(heldOnceWithHostGuidance
+                && AIGoals.Goal.IsReal && AIGoals.Goal.kind == GoalKind.Farm && AIGoals.Goal.item == ObjectID.RootSeed
                 && !AIPlanner.Cur.RootPlantConfirm.HasWarned,
-                "farm root confirm (3): explicit host request for RootSeed passes immediately without hold");
+                "farm root confirm (3): host chat request holds once with host-request guidance and executes unconditionally on turn 2 reaffirmation");
         }
 
         // (4) RootSeed already included in farm_plan.Crops bypasses hold on turn 1
@@ -713,17 +723,27 @@ public static class ReportSendGuardTests
                 "farm root confirm (6): refusedAll settles and clears pending root confirmation so next RootSeed plant holds again");
         }
 
-        // (7) host_said with omitted order (받음) does NOT exempt autonomous RootSeed planting
+        // (7) Negative or unrelated host orders containing '뿌리' ("뿌리는 심지 마", "밭에 물 뿌리고 와") still trigger 1-time hold even with order="follow"
         {
             Harness.Reset();
             AIPlanner.Auto = true;
             AIBasePlan.MainFarmPlanResult = MakePlan();
-            QueueJson(AnswerJson("set", 1, AIBrain.GoalRevision,
+            QueueJson(AnswerJson("set", 1, AIBrain.GoalRevision, order: "follow",
                 extraFields: "\"goal\":{\"do\":\"farm\",\"mode\":\"plant\",\"item\":\"RootSeed\",\"count\":2,\"where\":\"farm\"}"));
-            HostSpeaks("@Gemini 뿌리 씨앗 상자에 몇 개 있어?", 10f);
+            HostSpeaks("@Gemini 뿌리는 심지 마", 10f);
             AIPlanner.FinishAnswerForTest(w, p, 11f);
-            check(!AIGoals.Goal.IsReal && AIPlanner.Cur.RootPlantConfirm.HasWarned,
-                "farm root confirm (7): host question with omitted order (받음) does not bypass root confirmation");
+            bool negHeld = !AIGoals.Goal.IsReal && AIPlanner.Cur.RootPlantConfirm.HasWarned;
+
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            AIBasePlan.MainFarmPlanResult = MakePlan();
+            QueueJson(AnswerJson("set", 1, AIBrain.GoalRevision, order: "follow",
+                extraFields: "\"goal\":{\"do\":\"farm\",\"mode\":\"plant\",\"item\":\"RootSeed\",\"count\":2,\"where\":\"farm\"}"));
+            HostSpeaks("@Gemini 밭에 물 뿌리고 와", 10f);
+            AIPlanner.FinishAnswerForTest(w, p, 11f);
+            bool verbHeld = !AIGoals.Goal.IsReal && AIPlanner.Cur.RootPlantConfirm.HasWarned;
+            check(negHeld && verbHeld,
+                "farm root confirm (7): negative/verb host orders containing '뿌리' still hold once instead of falsely bypassing confirmation");
         }
 
         // (8) Lowercase 'rootseed' normalizes & holds; non-seed 'RootPlant' is not held by root-seed confirmation
@@ -1232,7 +1252,7 @@ public static class ReportSendGuardTests
             AIPlanner.TestUnixNow = 30000;
             Time.realtimeSinceStartup = 10f;
             AITestSwitches.ChestSortActive = true;
-            AIPlanner.BagTidyTestHasBag = true;
+            AIPlanner.BagTidyTestHasGear = true;
             AIPlanner.BagTidyTestStanding = true;
             AIPlanner.Auto = true;
 
@@ -1635,7 +1655,7 @@ public static class ReportSendGuardTests
             // Subcase B: Delivery created, immediate SendWebRequest throws -> Calls==0, SendCalls==0, req.Disposed, BagTidy & all state restored (T7)
             Harness.Reset();
             AITestSwitches.ChestSortActive = true;
-            AIPlanner.BagTidyTestHasBag = true;
+            AIPlanner.BagTidyTestHasGear = true;
             AIPlanner.Cur.BagStash.EndAsk = true;
             QueueMarkerEvent("ev-p13b");
             AIPlanner.NoteChestHostEvent();
@@ -1792,7 +1812,7 @@ public static class ReportSendGuardTests
                 AIRecords.Writer = writer;
                 AIPlanner.Auto = true;
                 AITestSwitches.ChestSortActive = true;
-                AIPlanner.BagTidyTestHasBag = true;
+                AIPlanner.BagTidyTestHasGear = true;
                 AIPlanner.Cur.BagStash.EndAsk = true;
                 QueueMarkerEvent("ev-p16");
                 UnityWebRequest.OnSend = () => throw new InvalidOperationException("held socket fail");
@@ -2565,7 +2585,7 @@ public static class ReportSendGuardTests
             // tidy_ask Case A: same trigger re-sent (goal_done -> 409 -> goal_done) carries tidy_ask ONCE on re-sent body, not on 3rd
             Harness.Reset();
             AITestSwitches.ChestSortActive = true;
-            AIPlanner.BagTidyTestHasBag = true;
+            AIPlanner.BagTidyTestHasGear = true;
             AIPlanner.Cur.BagStash.EndAsk = true;
             QueueError(UnityWebRequest.Result.ProtocolError, 409, "Conflict", "{\"error\":\"busy\"}");
             AIPlanner.ReportForTest(w, p, "goal_done");
@@ -2582,7 +2602,7 @@ public static class ReportSendGuardTests
             // tidy_ask Case B: higher-priority trigger (host_said) wins over lost goal_done -> host_said body does NOT carry tidy_ask
             Harness.Reset();
             AITestSwitches.ChestSortActive = true;
-            AIPlanner.BagTidyTestHasBag = true;
+            AIPlanner.BagTidyTestHasGear = true;
             AIPlanner.Cur.BagStash.EndAsk = true;
             QueueError(UnityWebRequest.Result.ProtocolError, 409, "Conflict", "{\"error\":\"busy\"}");
             AIPlanner.ReportForTest(w, p, "goal_done");
@@ -2596,7 +2616,7 @@ public static class ReportSendGuardTests
             // tidy_ask Case C: parse 1st error queues "retry" -> retry body carries tidy_ask ONCE
             Harness.Reset();
             AITestSwitches.ChestSortActive = true;
-            AIPlanner.BagTidyTestHasBag = true;
+            AIPlanner.BagTidyTestHasGear = true;
             AIPlanner.Cur.BagStash.EndAsk = true;
             QueueJson("{\"error\":\"parse\",\"detail\":\"bad\"}", 200);
             AIPlanner.ReportForTest(w, p, "goal_done");

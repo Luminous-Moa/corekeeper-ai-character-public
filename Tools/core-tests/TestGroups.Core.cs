@@ -35,6 +35,8 @@ internal static partial class TestGroups
         ("PC2", PerfCut2Tests.Run),   // 모드성능 2차 R0·R1·R2 (design-2.md, impl-4.md): the same results with less work (veins, scans, report, home map blocks, steps)
         ("P2B1", PerfStage2b1Tests.Run),
         ("P2B2", PerfStage2b2Tests.Run),
+        ("P3A", PerfStage3ATests.Run),
+        ("P3B", PerfStage3BTests.Run),
         ("AL", AllocTests.Run),   // 할당줄이기 alloc1 (impl-5.md): the same results with less garbage per decision preparation
         ("R2", R2SplitTests.Run),   // 모드성능2 R2 (impl-7-r2.md): split points in the preparation's big blocks — without them the sources are 9dacf6f6's
         ("PF", PrepBudgetTests.Run),   // 모드성능 S0/S1 (2026-11-23): the frame period, the budgets tied to it, the BUDGET line, the sync-search site tallies

@@ -88,6 +88,8 @@ for (const [src, expected] of [
   ['"개체" 신탁 카드(OracleCardCore)', '"개체" 신탁 카드'],
   ['곰팡이 매미(낫)(MoldCicada)', '곰팡이 매미(낫)'],
   ['이끼 블록(WallTurfBlock)', '이끼 블록(토양)'],
+  ['ScrapPart 없음', '폐품 조각 없음'],
+  ['공용 상자 chest:1,2에서 ScrapPart 꺼내기 실패', '공용 상자 chest:1,2에서 폐품 조각 꺼내기 실패'],
   ['폐품 조각(ScrapPart)과 CopperHelm(CopperHelm)', '폐품 조각과 구리 투구'],
   ['슬라임(Slime) Larva(Larva)', '슬라임 애벌레'],
   ['store:Slime IronOre 3·Slime 2 Slime 0/5', 'store:슬라임 철광석 3·슬라임 2 슬라임 0/5'],
@@ -240,6 +242,29 @@ assert.deepEqual(decodeAnswer({ decision: 'keep', base: [{ at: 'ore:없는물건
   assert.equal(followPlan.error, null);
   assert.equal(followPlan.answer.plan[0].where, 'ore:Wood');
 
+  // maintain salvage from:"unused" with Korean item reverse-translates item while preserving from:"unused" and count
+  const salvageUnusedKo = decodeAnswer({
+    decision: 'set',
+    goal: { do: 'maintain', mode: 'salvage', from: 'unused', item: displayOf('CopperSword'), count: 3, where: 'station:' + displayOf('SalvageAndRepairStation') + '@-1,-2' },
+  });
+  assert.equal(salvageUnusedKo.error, null);
+  assert.deepEqual(salvageUnusedKo.drops, []);
+  assert.deepEqual(salvageUnusedKo.answer.goal, {
+    do: 'maintain', mode: 'salvage', from: 'unused', item: 'CopperSword', count: 3, where: 'station:SalvageAndRepairStation@-1,-2',
+  });
+  assert.equal(shape(salvageUnusedKo.answer, [], []), null);
+  const salvageReport = translateReport({
+    state: {
+      body: {
+        maintain_options: ['[안 씀] 상자 분해 후보: 5개(예상 ScrapPart +15, CopperSword 등) — maintain salvage from:"unused"로 꺼내 분해'],
+      },
+    },
+  });
+  assert.equal(
+    salvageReport.state.body.maintain_options[0],
+    `[안 씀] 상자 분해 후보: 5개(예상 ${displayOf('ScrapPart')} +15, ${displayOf('CopperSword')} 등) — maintain salvage from:"unused"로 꺼내 분해`,
+  );
+
   const coopSingleOk = decodeAnswer({ decision: 'keep', coop: { op: 'open', kind: 'help', what: '구리 좀', item: '구리 광석', count: 3 } });
   assert.equal(coopSingleOk.error, null);
   assert.deepEqual(coopSingleOk.drops, []);
@@ -289,6 +314,14 @@ assert.deepEqual(decodeAnswer({ decision: 'keep', base: [{ at: 'ore:없는물건
     { op: 'open', kind: 'help', what: '구리', item: 'CopperOre' },
   ]);
 
+  const coopNotify = decodeAnswer({
+    decision: 'keep',
+    coop: { op: 'notify', id: 'c2', note: '구리 광석 챙겨서 북쪽으로 우회하자', to: 'Gemini' },
+  });
+  assert.equal(coopNotify.error, null);
+  assert.deepEqual(coopNotify.drops, []);
+  assert.deepEqual(coopNotify.answer.coop, { op: 'notify', id: 'c2', note: '구리 광석 챙겨서 북쪽으로 우회하자', to: 'Gemini' });
+
   const coopReport = translateReport({
     state: {
       world: {
@@ -299,6 +332,7 @@ assert.deepEqual(decodeAnswer({ decision: 'keep', base: [{ at: 'ore:없는물건
             item: 'CopperOre', count: 5,
             to: ['Bed', 'Furnace'], partners: ['Bed'],
             responses: [{ who: 'Bed', state: 'propose', note: 'Wood 캐고 갈게', rounds: 1 }],
+            progress: [{ who: 'Wood', at: 'tile:1,2', dist: 5, now: 'gather CopperOre 3', next: ['follow Bed'] }],
           }],
         },
       },
@@ -315,6 +349,8 @@ assert.deepEqual(decodeAnswer({ decision: 'keep', base: [{ at: 'ore:없는물건
   assert.deepEqual(c.to, ['Bed', 'Furnace']);
   assert.deepEqual(c.partners, ['Bed']);
   assert.deepEqual(c.responses, [{ who: 'Bed', state: 'propose', note: 'Wood 캐고 갈게', rounds: 1 }]);
+  assert.equal(c.progress[0].who, 'Wood');
+  assert.equal(c.progress[0].now, 'gather 구리 광석 3');
   assert.deepEqual(coopReport.timeline[0], { kind: 'coop_event', seq: 9, ago_s: 2, id: 'Wood', text: '[c1] Wood가 CopperOre 요청' });
 }
 

@@ -110,10 +110,10 @@ public static class SharePlanTests
             "SPG M4 S1: a bench outside the base / chests the board does not know — pressed (NearOutside); the same 4 in the base's board chests are Claude's — not pressed");
         // live s7: the ① rules' take block names the chest with no way (not 'no known chest holds it')
         var P = CraftScriptParams.Default;
-        var f = new CraftFacts { Step = GoalKind.Take, Now = 0f, StepKey = "s1", Hp = 100, MaxHp = 100, Hunger = 80, ChestNote = "상자 (-32,30)에 Wood 4 있으나 길 없음" };
+        var f = new CraftFacts { Step = GoalKind.Take, Now = 0f, StepKey = "s1", Hp = 100, MaxHp = 100, Hunger = 80, ChestFailure = new ChestBlock(StepWhy.ChestNoWay, "상자 (-32,30)에 Wood 4 있으나 길 없음", true) };
         var p = new CraftScriptState(1).Decide(new List<CraftRow>(), f, P);
-        f.ChestNote = ""; var p0 = new CraftScriptState(1).Decide(new List<CraftRow>(), f, P);
-        Program.Check(p.Blocked && p.BlockedWhy == "꺼낼 상자 없음 — 상자 (-32,30)에 Wood 4 있으나 길 없음" && p0.BlockedWhy == "꺼낼 상자 없음(꺼낼 상자에 그 품목이 없음)",
+        f.ChestFailure = null; var p0 = new CraftScriptState(1).Decide(new List<CraftRow>(), f, P);
+        Program.Check(p.Blocked && p.BlockedWhy == "상자 (-32,30)에 Wood 4 있으나 길 없음" && p.MoveBlocked && p0.BlockedKind == StepWhy.ChestUnknown,
             "SPG 실기 s7: the take's block says the chest has no way (the upper LLM no longer gives the same plan again and again); without such a chest as before: " + p.BlockedWhy);
         // live s1: ore walls two tiles apart make no group — each one's own 'mine' row is an ore for the idle work outside the base
         var rows = new List<IdleRow> { new IdleRow { Kind = "mine", Key = "mine:-73,32", Item = "CopperOre", Members = 1, OreWalls = 1, Dist = 7f }, new IdleRow { Kind = "mine", Key = "mine:-73,31", Item = "WallDirtBlock", Members = 0, OreWalls = 0, Dist = 6f }, new IdleRow { Kind = "wait", Key = "wait" } };
@@ -143,8 +143,9 @@ public static class SharePlanTests
             "SPG G6 AST: ReceiveFill -> ReceiveFailed -> ShareSetFront, guarded by IsHostTrigger and AtAnyBase");
         Program.Check(RoslynRules.HasCall(ac, "AIPlanShare.Need") && RoslynRules.HasCall(ac, "AIShare.NearShared") && RoslynRules.HasCall(ac, "AIShare.HeldByOthers")
             && RoslynRules.HasCall(bc, "AISmelt.TakeFactsForMe") && RoslynRules.HasCall(bc, "AIShare.StationsOfKind")
-            && RoslynRules.HasMemberAccess(bc, "CraftRole.TeamStation") && RoslynRules.HasCall(bc, "AIChestWay.Check") && RoslynRules.HasStringLiteral(bc, "mine"),
-            "SPG AST wiring: M4 NearOutside, R6 TakeFactsForMe, C4 TeamStation/StationsOfKind, AIChestWay.Check, idle mine");
+            && RoslynRules.HasMemberAccess(bc, "CraftRole.TeamStation") && RoslynRules.HasStringLiteral(bc, "mine")
+            && RoslynRules.HasCall(bc, "CandidateChestBlock") && RoslynRules.HasCall(RoslynRules.Parse("AIInventoryMenu.cs"), "AIChestStock.NoWayAt"),
+            "SPG AST wiring: shared materials, team stations, chest candidate route evidence, idle mine");
         Program.Check(RoslynRules.HasCall(ps, "AIShare.SameBase") && RoslynRules.HasCall(ps, "AIShareBoard.RankForSmelt")
             && ps.DescendantNodes().OfType<FinallyClauseSyntax>().Any(f => RoslynRules.HasAssignmentTo(f, "S._shareWalkDirty"))
             && RoslynRules.HasAssignmentTo(ps, "S._shareWalkFailed") && RoslynRules.HasCall(ps, "AIPlanShare.DrawsShared"),
@@ -162,8 +163,9 @@ public static class SharePlanTests
         var f = new IdleFacts { InBase = true, InBag = i => 1, WaitRow = 0 };
         st.Note(AIIdleWork.Decide(st, f, P));
         string inWait = st.NowText();
-        f.Tidy.Add(("Wood", 2, "chest:1,1")); var dg = AIIdleWork.Decide(st, f, P); st.Note(dg);
-        string tidy = st.NowText();
+        f.SortTake = () => new IdleSortPick { Item = "Wood", Count = 2, From = "chest:1,1", To = "chest:2,2" };
+        st.Note(AIIdleWork.Decide(st, f, P));
+        string sorted = st.NowText();
         st.Note(new IdleDecision { Action = "keep", InBase = true }); string kept = st.NowText();
         var st2 = new IdleWorkState(); st2.Start("멈춤", 0f);
         var fo = new IdleFacts { InBase = false, InBag = i => 0, WaitRow = 0 }; fo.Ores.Add((3, "CopperOre", false));
@@ -172,9 +174,9 @@ public static class SharePlanTests
         var st3 = new IdleWorkState(); st3.Start("멈춤", 0f);
         var fd = new IdleFacts { InBase = true, InBag = i => 6 }; fd.Deposits.Add(("CopperBar", 4, "chest:-2,1"));
         st3.Note(AIIdleWork.Decide(st3, fd, P)); string dep = st3.NowText();
-        Program.Check(inWait == "기지 안 기다림" && tidy == "가방 정리" && kept == tidy && ore == "기지 밖 CopperOre 캐는 중" && outWait == "기지 밖 기다림" && dep == "맡기기 CopperBar→공용 상자",
-            $"SPI: the words — '{inWait}' / '{tidy}' (kept while it goes on: '{kept}') / '{ore}' / '{outWait}' / '{dep}'");
-        Program.Check(AIShareBoard.NowText(-1, 0, "", tidy) == "대기 작업: 가방 정리" && AIShareBoard.NowText(0, 2, "craft CopperHelm 1", tidy) == "1/2 craft CopperHelm 1",
+        Program.Check(inWait == "기지 안 기다림" && sorted == "정리" && kept == sorted && ore == "기지 밖 CopperOre 캐는 중" && outWait == "기지 밖 기다림" && dep == "맡기기 CopperBar→공용 상자",
+            $"SPI: the words — '{inWait}' / '{sorted}' (kept while it goes on: '{kept}') / '{ore}' / '{outWait}' / '{dep}'");
+        Program.Check(AIShareBoard.NowText(-1, 0, "", sorted) == "대기 작업: 정리" && AIShareBoard.NowText(0, 2, "craft CopperHelm 1", sorted) == "1/2 craft CopperHelm 1",
             "SPI: team.members.now — '대기 작업: …' only with no plan step");
         st.Stop("답: set");
         Program.Check(st.NowText() == "", "SPI: the idle work ended (a set answer) — no words");
@@ -467,7 +469,6 @@ public static class SharePlanTests
         Program.Check(q.CodeKind.Count == 0, "SPQ: Set empties the kinds (a new plan starts with none)");
 
         // R1: soft failure — the step only is passed over (never C5, never P3); the last one ends the plan as done
-        Program.Check(AIPlanCode.Deposit == ShareTidyGate.DepositKind && AIPlanCode.Tidy == ShareTidyGate.TidyKind && AIPlanShare.Deposit == AIPlanCode.Deposit, "SPQ: the queue's kind words are the 공용 side's (ShareTidyGate.DepositKind / TidyKind)");
         Program.Check(AIPlanShare.Soft("deposit") && AIPlanShare.Soft("tidy") && !AIPlanShare.Soft("prep") && !AIPlanShare.Soft(null)
             && AIPlanShare.AfterSoft(true) == AIPlanShare.SoftNext.NextStep && AIPlanShare.AfterSoft(false) == AIPlanShare.SoftNext.PlanDone,
             "SPQ R1: deposit / tidy are soft (prep keeps C5 / P3); a soft failure goes on to the next step, or ends the plan as done when it was the last");
@@ -483,14 +484,11 @@ public static class SharePlanTests
         var next = soft && AIPlanShare.AfterSoft(p.HasNext) == AIPlanShare.SoftNext.NextStep ? p.Advance() : null;
         Program.Check(soft && ReferenceEquals(next, c1) && p.Active && p.StoppedWhy == null,
             "SPQ R1 scene: take 2 → deposit store (Claude's 4) cannot start (chest full) → passed over, the craft starts; the plan never stops for a step the upper LLM did not write");
-        // T1 tidy last and failing: plan_done (never plan_step_failed); never a T1 after a tidy (M5)
         var p2 = new AIPlanQueue(); var g2 = S("craft", "CopperHelm", 1, "station:CopperAnvil@-4,-1"); p2.Set("llm:claude#7", new List<PlanStep> { g2 });
         bool t1ok = AIPlanShare.T1(true, p2.HasNext, true, p2.KindOf(p2.Current));
-        if (t1ok) p2.InsertBefore(p2.Count, new List<PlanStep> { S("store", "Wood", 0, "chest:-2,1") }, AIPlanShare.Tidy);
-        int idx = p2.Index; var ts = p2.Advance();
-        Program.Check(t1ok && idx == 0 && p2.KindOf(ts) == "tidy" && AIPlanShare.AfterSoft(p2.HasNext) == AIPlanShare.SoftNext.PlanDone && !AIPlanShare.T1(true, p2.HasNext, true, p2.KindOf(ts))
+        Program.Check(t1ok && p2.Count == 1 && AIPlanShare.T1(true, false, true, AIPlanShare.Tidy)
             && !AIPlanShare.T1(true, false, false, null) && !AIPlanShare.T1(false, false, true, null) && !AIPlanShare.T1(true, true, true, null),
-            "SPQ T1: the last step done at the base gets the tidy at the end (Index stays, N5); a failing last tidy ends as done; no T1 after a tidy, outside the base, not done or with a next step");
+            "SPQ T1: final steps at base trigger gear review, including an explicit tidy");
         Program.Check(!AIPlanShare.DepositAfter(true, "deposit") && !AIPlanShare.DepositAfter(true, "tidy") && AIPlanShare.DepositAfter(true, "prep") && AIPlanShare.DepositAfter(true, null) && !AIPlanShare.DepositAfter(false, null),
             "SPQ G1: the deposit goes after a step that ended well, never after a deposit / tidy itself (no loop on a ledger it could not empty)");
         // G5 · R3 2a: before a step that leaves the base, once per step object; not before follow, a code deposit / tidy, nor in a host-answer plan
@@ -556,7 +554,7 @@ public static class SharePlanTests
             && RoslynRules.HasMemberAccess(shareAfterDone, "AIPlanShare.Tidy") && RoslynRules.HasMemberAccess(shareAfterDone, "AIPlanShare.Deposit")
             && !RoslynRules.HasMemberAccess(shareAfterDone, "AITestSwitches.CraftScript")
             && !RoslynRules.HasMemberAccess(shareSetFront, "AITestSwitches.CraftScript"),
-            "SPQ AST wiring: TidyFailed, SoftFail, Tidy/Deposit inserts in ShareAfterDone, not gated by CraftScript (G8)");
+            "SPQ AST wiring: TidyFailed, SoftFail, tidy result and deposit insert in ShareAfterDone, not gated by CraftScript (G8)");
     }
 
     // ---- SPD: impl-6 — the craft button draws the bag first (공용 검수 impl-2 B-2): deposit first, and the queue hook

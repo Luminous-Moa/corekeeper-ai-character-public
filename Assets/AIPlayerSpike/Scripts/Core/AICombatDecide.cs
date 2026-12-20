@@ -53,6 +53,8 @@ public struct CombatEngageFacts
     public bool RecoveryWait;        // waiting to recover after a health-based escape
     public int MaxHpHitsICanTake;    // full-HP hits-to-down against this foe (<= 0 or int.MaxValue means uncomputed)
     public bool RangedKiteOk;        // safe ranged one-hit kiting conditions met (straight-shot ranged arm, open line, avoidable non-ranged non-boss foe)
+    public bool OtherThreats;        // true when another active threat besides this target remains
+    public bool ImminentHit;         // true when an incoming attack is about to land before a 1-swing finish can complete
 }
 
 public struct CombatEscapeFacts
@@ -69,6 +71,11 @@ public struct CombatEscapeFacts
     public bool NewFoeOneHitDown;    // true if a newly joined foe put me in one-hit-down danger at its join transition
     public bool RangedKiteSafe;      // true while ranged one-hit kiting safety invariants remain intact
     public bool OthersIn;            // true when ManyEscape merged additional threats targeting me
+    public bool ImminentHit;         // true when an incoming attack is about to land before a 1-swing finish can complete
+    public bool OverlapFatal;        // multi-threat only: confirmed overlapping attacks within next action window reach >= HP with no shared sidestep
+    public string OverlapWhy;
+    public bool ExitClosing;         // multi-threat only: surrounding threats are closing the last open escape direction
+    public string ExitClosingWhy;
 }
 
 // P1a (전투 전종 설계 3.5.1-3): the leave check of a fight the script does not hold (made by S/AICombatRules.cs) — the worst threat,
@@ -104,6 +111,7 @@ public struct CombatEatFacts
 {
     public bool HasFood;             // a healing food in the hotbar or the bag
     public int Missing;              // max health (with conditions) − health
+    public int DotNow;               // remaining expected burn/DoT damage added when picking food
     public int FoodHeal;             // the full heal of the food PickFood chose (0: none fits without waste)
     public int SmallestHeal;         // the smallest full heal among the foods (for the line)
     public string PotionWhy;         // 전투 물약 (2026-11-25): why a potion was drunk or kept (AICombatDecide.PickFoodOrPotion; null / "": no potion on hand fits)
@@ -159,9 +167,11 @@ public static class AICombatDecide
     {
         bool ok = !f.Boss && f.HasWeapon && !f.NoDamage && f.HitsICanTake != int.MaxValue
             && (f.RecoveryWait ? RecoveryAllows(f.HitsICanTake, f.MaxHpHitsICanTake, f.HpRatio, P) : f.HitsICanTake >= P.GuardMinHitsICanTake);
-        return ok
-            ? Fight("guard-help", "호스트·동료를 노리는 적을 도움")
-            : Leave("guard-avoid", f.RecoveryWait ? "회복 대기 중 — 동료 돕기 보류" : "호스트·동료를 노리는 적 — 돕기 조건 미달", false);
+        if (ok) return Fight("guard-help", "호스트·동료를 노리는 적을 도움");
+        if (!f.Boss && f.HasWeapon && !f.NoDamage && !f.RecoveryWait && f.RangedKiteOk
+            && f.HitsICanTake != int.MaxValue && f.HitsICanTake <= P.OneHitDown)
+            return Fight("guard-help-ranged", "호스트·동료를 노리는 적을 원거리 안전 거리에서 도움");
+        return Leave("guard-avoid", f.RecoveryWait ? "회복 대기 중 — 동료 돕기 보류" : "호스트·동료를 노리는 적 — 돕기 조건 미달", false);
     }
 
     // Returns whether safe ranged one-hit kiting can begin against a single avoidable non-ranged, non-boss enemy.
@@ -192,9 +202,13 @@ public static class AICombatDecide
     }
 
     // Returns whether a pure mate-guard helper should stop due to one-hit danger immediately, or low hits-to-down after minimum engage time.
-    public static bool GuardHelpStop(int worstHitsICanTake, float engageElapsed, CombatScriptParams P)
-        => worstHitsICanTake != int.MaxValue
-            && (worstHitsICanTake <= P.OneHitDown || (engageElapsed >= P.MinEngageSeconds && worstHitsICanTake <= P.EscapeMaxHitsToLeave));
+    // Under rangedKiteOnly, only the one-hit exception is governed by RangedOneHitCanKeep; existing 2-hit 10s stop remains enforced.
+    public static bool GuardHelpStop(int worstHitsICanTake, float engageElapsed, CombatScriptParams P, bool rangedKiteOnly = false)
+    {
+        if (worstHitsICanTake == int.MaxValue) return false;
+        if (rangedKiteOnly && worstHitsICanTake <= P.OneHitDown) return false;
+        return worstHitsICanTake <= P.OneHitDown || (engageElapsed >= P.MinEngageSeconds && worstHitsICanTake <= P.EscapeMaxHitsToLeave);
+    }
 
     // Decides whether to engage a threat based on weapon, boss, damage, mate-guard, pursuit, one-hit-down, and recovery wait rules.
     public static CombatCall EngageRule(in CombatEngageFacts f, CombatScriptParams P)
@@ -204,10 +218,10 @@ public static class AICombatDecide
         if (f.Boss) return Leave("boss", "보스", false);
         if (f.NoDamage) return Leave("no-damage", "내 무기 피해가 들어가지 않음", false);
         if (f.OnlyOthers) return GuardRule(f, P);
-        if (f.HitsToKill == 1) return Fight("one-swing", "한 타면 잡음");
+        if (f.HitsToKill == 1 && !f.OtherThreats && !f.ImminentHit) return Fight("one-swing", "한 타면 잡음");
         if (f.CannotFlee) return Fight("cannot-flee", "달아날 수 없음");
         if (f.Pursued) return Fight("ranged-pursuit", "달아나는 동안 원거리 추격자의 탄에 쓰러짐 — 남아 싸움");
-        if (f.HitsICanTake <= P.OneHitDown && f.HitsToKill > P.InterimFinishHits)
+        if (f.HitsICanTake <= P.OneHitDown)
         {
             if (f.RangedKiteOk)
                 return Fight("ranged-one-hit-kite", $"원거리 무기+열린 사선+회피 가능 적(버팀 {N(f.HitsICanTake)}대) — 거리 유지 사격");
@@ -242,13 +256,18 @@ public static class AICombatDecide
     {
         if (f.Threats <= 0) return Fight("no-threat", "위협 적 0");
         if (f.WeaponBroken && !f.OtherWeapon) return Leave("weapon-broken", "무기가 부서졌고 바꿀 근접 무기·도구가 없음(가방 포함)", false);
-        if (f.TargetHitsToKill == 1 && (!f.OthersIn || f.SumHitsToKill <= 0)) return Fight("one-swing-left", "대상이 한 타 남음");
+        if (f.TargetHitsToKill == 1 && (!f.OthersIn || f.SumHitsToKill <= 1) && !f.ImminentHit) return Fight("one-swing-left", "대상이 한 타 남음");
         if (f.CannotFlee) return Fight("cannot-flee", "달아날 수 없음");
         if (f.Pursued) return Fight("ranged-pursuit", "달아나는 동안 원거리 추격자의 탄에 쓰러짐 — 남아 싸움");
         if (f.HasEngageClock && f.EngageElapsed < P.MinEngageSeconds && f.NewFoeOneHitDown)
             return Leave("new-foe-one-hit-down", "새 합류 적 1대에 쓰러짐 위험 — 즉시 도주", true);
-        if (f.WorstHitsICanTake <= P.OneHitDown && !f.RangedKiteSafe && (f.HasEngageClock || f.SumHitsToKill > P.InterimFinishHits))
+        if (f.WorstHitsICanTake <= P.OneHitDown && !f.RangedKiteSafe)
             return Leave("one-hit-down", $"한 대에 쓰러질 수 있고(버팀 {N(f.WorstHitsICanTake)}대) {N(f.SumHitsToKill)}타 남음", true);
+        bool multiThreat = f.OthersIn || f.Threats >= 2;
+        if (multiThreat && f.OverlapFatal && !f.RangedKiteSafe)
+            return Leave("overlap-fatal", string.IsNullOrEmpty(f.OverlapWhy) ? "다수 공격 중첩 치명 위험 — 즉시 도주" : f.OverlapWhy, true);
+        if (multiThreat && f.ExitClosing && !f.RangedKiteSafe)
+            return Leave("exit-closing", string.IsNullOrEmpty(f.ExitClosingWhy) ? "포위 악화·마지막 퇴로 상실 위험 — 즉시 도주" : f.ExitClosingWhy, true);
         if (f.HasEngageClock && f.EngageElapsed < P.MinEngageSeconds)
             return CombatCall.None;
         if (f.HasEngageClock && !f.RangedKiteSafe && f.WorstHitsICanTake <= P.EscapeMaxHitsToLeave && f.WorstHitsICanTake != int.MaxValue)
@@ -256,23 +275,31 @@ public static class AICombatDecide
         return CombatCall.None;
     }
 
-    // ---- P1a (전투 전종 설계 개정 2, 3.5.1-1 · 3): the leave of a fight the script does not hold — the SAME rows as EscapeRule
-    // (one hit can down me: hitsICanTake ≤ OneHitDown with the worst one hit of the threats, AND the target more than
-    // InterimFinishHits swings from dead; one swing left: stay). 'Cannot flee' is not asked here: the take answers it (3.5.1-4).
+    // Evaluates the unified one-hit leave check for fights not yet owned by the fighting body.
     public static CombatCall HeldLeave(int worstHitsICanTake, int targetHitsToKill, CombatScriptParams P)
+        => HeldLeave(worstHitsICanTake, targetHitsToKill, 1, false, targetHitsToKill, false, false, P);
+
+    public static CombatCall HeldLeave(int worstHitsICanTake, int targetHitsToKill, int threats, bool othersIn, int sumHitsToKill, bool imminentHit, bool rangedKiteSafe, CombatScriptParams P)
     {
-        var c = EscapeRule(new CombatEscapeFacts { Threats = 1, TargetHitsToKill = targetHitsToKill, WorstHitsICanTake = worstHitsICanTake, SumHitsToKill = targetHitsToKill }, P);
+        var c = EscapeRule(new CombatEscapeFacts
+        {
+            Threats = Math.Max(1, threats),
+            TargetHitsToKill = targetHitsToKill,
+            WorstHitsICanTake = worstHitsICanTake,
+            SumHitsToKill = sumHitsToKill,
+            OthersIn = othersIn,
+            ImminentHit = imminentHit,
+            RangedKiteSafe = rangedKiteSafe,
+        }, P);
         return c.Decided && !c.Fight && c.Rule == "one-hit-down" ? c : CombatCall.None;
     }
-    // Combines the target's escape facts with other threats targeting this character:
-    // WorstHitsICanTake takes the minimum hits-to-down across threats, SumHitsToKill sums remaining hits,
-    // and TargetHitsToKill preserves the target's own remaining hits (using SumHitsToKill only when targetGone).
-    // A target with one swing left or already gone is excluded from the combined worst/sum so the remaining threats decide.
+    // Combines the target's escape facts with other threats targeting this character.
+    // A still-living 1-swing target stays in the threat set; only targetGone removes it.
     public static CombatEscapeFacts ManyEscape(in CombatEscapeFacts one, int othersWorstHitsICanTake, int othersSumHitsToKill, int others, bool targetGone = false)
     {
         if (others <= 0) return one;
         var f = one;
-        bool done = TargetDone(one.TargetHitsToKill, targetGone);
+        bool done = targetGone;
         f.WorstHitsICanTake = done ? othersWorstHitsICanTake : Math.Min(one.WorstHitsICanTake, othersWorstHitsICanTake);
         long sum = (done ? 0L : one.SumHitsToKill) + (long)othersSumHitsToKill;
         f.SumHitsToKill = sum >= int.MaxValue ? int.MaxValue : (int)sum;
@@ -281,7 +308,7 @@ public static class AICombatDecide
         f.OthersIn = true;
         return f;
     }
-    public static bool TargetDone(int targetHitsToKill, bool targetGone) => targetGone || targetHitsToKill == 1;
+    public static bool TargetDone(int targetHitsToKill, bool targetGone) => targetGone;
     // 3.5.1-1: the worst one hit among the threats that target me (the largest; not summed — 사용자 결정 D3 '가')
     public static int WorstIndex(IReadOnlyList<int> oneHits)
     {
@@ -647,10 +674,11 @@ public static class AICombatDecide
     public static CombatEatCall EatRule(in CombatEatFacts f, CombatScriptParams P)
     {
         if (!f.HasFood) return EatNo("no-food", "회복 음식 없음");
-        if (f.FoodHeal <= 0) return string.IsNullOrEmpty(f.PotionWhy) ? EatNo("waste", $"잃은 체력 {f.Missing} < 가장 작은 음식 회복 {f.SmallestHeal}(먹으면 남음)")
+        string missText = f.DotNow > 0 ? $"잃은 체력 {f.Missing}(+화상 {f.DotNow}={f.Missing + f.DotNow})" : $"잃은 체력 {f.Missing}";
+        if (f.FoodHeal <= 0) return string.IsNullOrEmpty(f.PotionWhy) ? EatNo("waste", $"{missText} < 가장 작은 음식 회복 {f.SmallestHeal}(먹으면 남음)")
             : EatNo("potion-save", $"맞는 음식 없음, {f.PotionWhy}");
         if (f.BuffLeft > P.EatBuffSeconds) return EatNo("buff", $"회복 버프가 {f.BuffLeft:F1}초 남음(> {P.EatBuffSeconds:F0}초)");
-        string fit = $"잃은 체력 {f.Missing} ≥ 음식 회복 {f.FoodHeal}(낭비 없음){(string.IsNullOrEmpty(f.PotionWhy) ? "" : ", " + f.PotionWhy)}";
+        string fit = $"{missText} ≥ 음식 회복 {f.FoodHeal}(낭비 없음){(string.IsNullOrEmpty(f.PotionWhy) ? "" : ", " + f.PotionWhy)}";
         if (f.ChargeDanger) return new CombatEatCall { Decided = true, Eat = false, Wait = true, Rule = "no-waste-wait", Why = fit + ", 돌진 위험 대기(" + (string.IsNullOrEmpty(f.ChargeDangerWhy) ? "돌진 중" : f.ChargeDangerWhy) + ")" };
         if (!f.Attached) return new CombatEatCall { Decided = true, Eat = true, Rule = "no-waste", Why = fit + ", 붙은 위협 없음" };
         if (f.Gap) return new CombatEatCall { Decided = true, Eat = true, Rule = "no-waste-gap", Why = fit + ", 틈(" + f.GapWhy + ")" };
@@ -670,19 +698,34 @@ public static class AICombatDecide
     // 재확인 M3: the multiplier is SummarizedConditionsBuffer[ConditionID 105 = IncreasedHealthRegenEffectiveness] (:173).
     // Not counted: the healing potions' extra heal over time from HealingPotionAddHealOverTime (a gear effect; 0 without it),
     // poison's × 0.25 (the heal is smaller then: still no waste).
-    public static int FoodHeal(IReadOnlyList<(string id, int value, float duration)> conds, int maxHp, float effectivenessPct = 0f, int extraTicks = 1)
+    public static int FoodHeal(IReadOnlyList<(string id, int value, float duration)> conds, int maxHp, float effectivenessPct = 0f, int extraTicks = 1, bool poisoned = false)
     {
         if (conds == null) return 0;
-        double mult = 1.0 + effectivenessPct / 100.0, total = 0;
+        double hotMult = Math.Max(0.0, (1.0 + effectivenessPct / 100.0) * (poisoned ? 0.25 : 1.0));
+        double total = 0;
         foreach (var c in conds)
         {
             if (c.value <= 0) continue;
             switch (c.id)
             {
-                case "HealthAddition": total += c.value; break;
-                case "HealthAdditionPercentage": total += Math.Round(maxHp * c.value / 100.0, MidpointRounding.ToEven); break;
-                case "HealOverTime": total += Math.Floor(c.value / 10.0 * mult * Ticks(c.duration, extraTicks) + 1e-9); break;
-                case "HealOverTimePercentage": total += Math.Floor(maxHp * c.value / 1000.0 * mult * Ticks(c.duration, extraTicks) + 1e-9); break;
+                case "HealthAddition":
+                {
+                    double v = c.value;
+                    total += poisoned ? Math.Max(1.0, Math.Round(v * 0.25, MidpointRounding.ToEven)) : v;
+                    break;
+                }
+                case "HealthAdditionPercentage":
+                {
+                    double v = Math.Round(maxHp * c.value / 100.0, MidpointRounding.ToEven);
+                    total += poisoned ? Math.Max(1.0, Math.Round(v * 0.25, MidpointRounding.ToEven)) : v;
+                    break;
+                }
+                case "HealOverTime":
+                    total += Math.Floor(c.value / 10.0 * hotMult * Ticks(c.duration, extraTicks) + 1e-9);
+                    break;
+                case "HealOverTimePercentage":
+                    total += Math.Floor(maxHp * c.value / 1000.0 * hotMult * Ticks(c.duration, extraTicks) + 1e-9);
+                    break;
             }
         }
         return (int)Math.Min(int.MaxValue, total);

@@ -1,7 +1,7 @@
 // assemble.test.mjs — the one assembly of the first input (assemble.mjs), no CLI, no LLM:
 //  1. plan.mjs decisions (assemble-drive.mjs: host_said, goal_done, back_up, periodic; no side block / every prefetched block
 //     and the lasting block) keep a single fixed brief hash across scenes and match their 4-zone golden hashes;
-//  2. assemble() = the assembly plan.mjs did inline before it (ref below, those lines as they were), byte for byte, on the
+//  2. assemble() = the reference assembly below (original inline order plus recent game answers), byte for byte, on the
 //     live reports with their memory, every order of present blocks, the selection on / brief whole / off;
 //  3. a selection that throws: the whole brief and the report as they are, sel null, selErr, the error;
 //  4. Tools/prompt-compare/rebuild.mjs loads this assemble.mjs from the tree and its scene rebuild goes through it, giving
@@ -17,7 +17,7 @@ import { findGame, createMemoryOpener, memoryIndex } from '../memory.mjs';
 import { viewForCall } from '../select-retrieve.mjs';
 import { cutReport, BIG_CHARS } from '../select-report.mjs';
 import { createSelector } from '../select.mjs';
-import { splitBrief } from '../select-brief.mjs';
+import { splitBrief, stripSoloCoop } from '../select-brief.mjs';
 import { createItemNames } from '../item-names.mjs';
 import { reportTurn } from '../recall-loop.mjs';
 import { assemble, BLOCK_ORDER } from '../assemble.mjs';
@@ -41,8 +41,8 @@ ok(split.ok && split.whole.split('\n').length === 164 && split.chunks.length ===
 
 // ---- 1. the decisions against the 4-zone golden hashes on assemble-drive.mjs
 const GOLDEN = {
-  'host_said/none': '2b7ae24cdb680be3', 'goal_done/none': '7d0918a3d825da97', 'back_up/none': '5548d49276488add', 'periodic/none': '138989440763118f',
-  'host_said/all': '6c1e04bb4494097e', 'goal_done/all': 'e0c2ca453121531f', 'back_up/all': 'ac0f7c425860f3dc', 'periodic/all': 'e53bdb750c38fac5',
+  'host_said/none': 'f0e2c40f34859b4e', 'goal_done/none': '86fab78094447a58', 'back_up/none': '53743b55e933a757', 'periodic/none': '64d6e7a07d546af1',
+  'host_said/all': '9cb3ac12bd63a190', 'goal_done/all': 'deb037af57c6b784', 'back_up/all': '53aa4834babb7998', 'periodic/all': 'b469df2139565efd',
 };
 const hash = (x) => crypto.createHash('sha256').update(`${x.brief}\n===== TURN =====\n${x.turn}`).digest('hex').slice(0, 16);
 const hashText = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
@@ -51,6 +51,19 @@ const briefHashes = new Set(D.map((x) => hashText(x.brief)));
 ok(D.length === 8 && briefHashes.size === 1, `plan.mjs 8 scenes share one fixed system brief hash (${[...briefHashes].join(',')})`);
 ok(D[0].brief.includes('"n:구리 광석"') && D[0].brief.includes('보고·기억에 나온 이름 그대로, 띄어쓰기·괄호 포함')
   && !/CopperOre|ObjectID|한글 이름은 빠진다/.test(D[0].brief), 'the fixed brief uses the names shown in the report and memory');
+const rules = D[0].brief;
+ok(/호스트 대기 지시는 order follow\..*안전·약속.*다른 할 일.*다른 사건이 없으면 약 2분.*hold\+order defer\/drop/.test(rules)
+  && !rules.includes('cook의 mode=take')
+  && /수확이 목적이면 동료 작업과 겹치지 않는 대상 작물.*farm harvest.*60초 내 익을 작물 있으면 곁 대기/.test(rules),
+  'selected brief keeps neutral hold guidance and timed harvest without hardcoded action examples');
+ok(/만피여도 실제 회복 효과와 가방 보유량, 현재 기지 상자의 동료 몫 제외 가용량.*회복 음식과 치유 물약.*실제 가방에 들어온 수량 기준.*확인량은 동료 몫 포함·가용량은 제외.*가방 조리식은 재료별 회복 효과까지 반영/.test(rules)
+  && !rules.includes('한 품목으로 필요한 만큼') && !rules.includes('별도 take 단계로'),
+  'selected brief gives recovery supply facts and legend without prescriptive step procedures');
+ok(/예약 결과\(prefetched\)와 최근 게임 조회도 이미 확인.*"how".*새로 본 제작대.*다른 용도.*묶음 중 새 대상/.test(rules)
+  && /set\/keep\/hold\/ask 답에 "prefetch".*질의 ≤3.*한 번.*3번.*이번에 보인 ID만.*"recall_keep":\["g1"\].*다음부터 3번/.test(rules),
+  'selected brief counts prior answers, allows new questions and distinguishes reservation from extension');
+ok(/progress\[\].*위치\(at\).*거리\(dist\).*현재 실행 행동\(now\).*다음 계획\(next: \[\] 없음·생략 미확인, more\).*summary:true 요약 행은 진행 상세 미확인.*need\(현재 접속 동료 AI 수 이내\).*start\(id, open escort에서 요청자 본인만 출발 확정.*notify\(id·note, active에서 상대 호출 알림.*동행 방식은 하나로 고정되지 않으므로/s.test(split.chunks.find((c) => c.id === 'b.f.coop')?.text || ''),
+  'b.f.coop describes neutral progress[], next/summary semantics, dynamic need, open/active notify rules, and flexible coordination');
 for (const x of D) {
   const k = `${x.label}/${x.blocks ? 'all' : 'none'}`;
   const got = hash(x);
@@ -66,7 +79,7 @@ for (const x of D) {
   const at = ['prefetched (지난 판단', 'memory front block (goal_done)', `carried failures of ${W}/claude`, '이번 판단의 기억 찾아보기', 'lasting block of claude'].map((s) => t.indexOf(s));
   ok(at.every((i, k) => i > 0 && (k === 0 || i > at[k - 1])), `the blocks in the turn, in order: prefetch, front, carried failures, search note, lasting (${at.join(',')})`); }
 
-// ---- 2. assemble() = the inline assembly of plan.mjs before it
+// ---- 2. independent reference assembly
 function ref({ selector, body, briefOf, pk, report, ctx, name, index, noSearch, recvAt, blocks, searchNote, lastingBlock }) {
   let brief = briefOf(), prefetched = '';
   if (blocks.pf) prefetched = blocks.pf;
@@ -80,6 +93,8 @@ function ref({ selector, body, briefOf, pk, report, ctx, name, index, noSearch, 
       if (sel.split) { lead = sel.varying || ''; numberLast = true; }
     } catch (e) { sel = null; turnBody = body; facts = ''; lead = ''; numberLast = false; brief = briefOf(); selErr = String(e?.stack || e).slice(0, 300); }
   }
+  if (!sel) brief = stripSoloCoop(brief, turnBody?.report);
+  if (blocks.recentGame) prefetched = prefetched ? `${prefetched}\n\n${blocks.recentGame}` : blocks.recentGame;
   if (blocks.lastjoin) prefetched = prefetched ? `${prefetched}\n\n${blocks.lastjoin}` : blocks.lastjoin;
   const carried = blocks.failCarried; if (carried) prefetched = prefetched ? `${prefetched}\n\n${carried}` : carried;
   const baseTurn = reportTurn(turnBody, { index, prefetched, searchNote, facts, lead, numberLast, lasting: lastingBlock });
@@ -102,9 +117,20 @@ const openMemory = createMemoryOpener(viewForCall);
 const noMs = (l) => (l ? { ...l, ms: 0 } : l);
 const sameOut = (a, b) => a.brief === b.brief && a.turn === b.turn && a.prefetched === b.prefetched && a.selErr === b.selErr && a.facts === b.facts
   && JSON.stringify(a.turnBody) === JSON.stringify(b.turnBody) && !!a.sel === !!b.sel && JSON.stringify(noMs(a.sel?.log)) === JSON.stringify(noMs(b.sel?.log));
-// every subset of the four blocks (each block's text names it)
-const SUBSETS = Array.from({ length: 16 }, (_, m) => Object.fromEntries(BLOCK_ORDER.filter((_, i) => m & (1 << i)).map((k) => [k, `${k} block\n두 줄`])));
+// every subset of the blocks (each block's text names it)
+const SUBSETS = Array.from({ length: 2 ** BLOCK_ORDER.length }, (_, m) => Object.fromEntries(BLOCK_ORDER.filter((_, i) => m & (1 << i)).map((k) => [k, `${k} block\n두 줄`])));
 const CFGS = [['selection on', {}], ['brief whole', { selectBrief: false }], ['selection off', { selectCut: false, selectFacts: false, selectBrief: false }]];
+const bagRules = (text) => text.includes('{"do":"store"}') && text.includes('{"do":"store","where":"base"}') && text.includes('{"do":"store","where":"base:main"}')
+  && text.includes('{"do":"store","item":') && text.includes('stash만으로 물건을 옮기지 않는다')
+  && text.split('탐험할 때는 물을 메워 건널 벽 블록을 조금 들고 다니면 좋다.').length === 2
+  && text.includes('횃불·특수품(열쇠·펫·무덤 물건·고유 부품)은 기본 보관')
+  && text.includes('건너기용 벽 블록(벽 종류 합계 200개까지 보호, 다른 보호분 제외 초과분 보관)은 남긴다')
+  && text.includes('음식·회복약·시설은 기본 남기며')
+  && text.includes('가방 장비의 share·unused 표시는 단독 이동 없이 본 기지 일괄 store 단계에서 옮겨지며')
+  && text.includes('(코드: 맡기기)는 프로그램이 동료 몫을 공용 상자에 돌려놓는 단계다')
+  && text.includes('(코드: 정리)는 네가 선택한 일괄 store를 품목별로 나눈 단계다')
+  && text.includes('take의 slot은 꺼낼 상자의 출발 칸 번호(0부터)') && text.includes('가방 물건의 slot은 bag_slots 번호')
+  && !/me\.bag_tidy|tidy_put|stash_hint|빠른 쌓기|기본 자동 보관|초과분 자동 보관|밖에서는 귀환 후 실행/.test(text);
 let n = 0, bad = [];
 for (const [label, rid, trigger] of SCENES) {
   const report = structuredClone(LIVE[rid].report);
@@ -121,23 +147,23 @@ for (const [label, rid, trigger] of SCENES) {
       const o = ref({ selector: s1, body, briefOf: () => whole, pk, report, ctx, name: 'Claude', index, noSearch, recvAt: NOW * 1000, blocks, searchNote, lastingBlock });
       const a = assemble({ selector: s2, body, brief: whole, index, searchNote, lasting: lastingBlock, blocks },
         { pk, report, view: ctx.view || null, name: 'Claude', hostName: ctx.store.meta().hostName || '', recall: !!index || !noSearch, mem: ctx, nowSec: NOW, stock: body.stock, goalFacts: body.goal_facts, eventsFacts: body.events_facts });
-      n++; if (!sameOut(a, o) || a.error) bad.push(`${label} ${cl} ${Object.keys(blocks).join('+') || '-'} ${lastingBlock ? 'lasting' : ''} ${noSearch ? 'nosearch' : ''}`);
+      n++; if (!sameOut(a, o) || a.error || !bagRules(a.brief)) bad.push(`${label} ${cl} ${Object.keys(blocks).join('+') || '-'} ${lastingBlock ? 'lasting' : ''} ${noSearch ? 'nosearch' : ''}`);
     }
   }
 }
-ok(!bad.length && n === SCENES.length * CFGS.length * 16 * 4, `assemble = the inline assembly before it: ${n} cases (4 triggers × selection on / brief whole / off × 16 block sets × lasting × search), brief, turn, prefetched, sent report, facts, selection log`, bad.slice(0, 5).join(' | '));
+ok(!bad.length && n === SCENES.length * CFGS.length * SUBSETS.length * 4, `assemble = reference: ${n} cases (4 triggers × selection on / brief whole / off × ${SUBSETS.length} block sets × lasting × search), brief, turn, prefetched, sent report, facts, selection log`, bad.slice(0, 5).join(' | '));
 { const report = LIVE.r12.report, body = { report_id: 12, goal_rev: 22, report };
   const flag = (blocks) => { let f; assemble({ selector: { on: () => true, select: (x) => { f = x.prefetched; return { report, facts: '', brief: '', varying: '', split: false, log: {} }; } }, body, brief: whole, blocks }, { report }); return f; };
-  ok(flag({ pf: 'p' }) === true && flag({ front: 'f' }) === true && flag({ lastjoin: 'l', failCarried: 'c' }) === false && flag({}) === false, 'the selection\'s prefetched flag: the prefetch or the front only (not the join-end block, not the carried failures)'); }
+  ok(flag({ pf: 'p' }) === true && flag({ front: 'f' }) === true && flag({ recentGame: 'r', lastjoin: 'l', failCarried: 'c' }) === false && flag({}) === false, 'only prefetch and front set the selection prefetched flag'); }
 
 // ---- 3. a selection that throws: as with the selection off (the old fallback), and the log's selErr
 { const report = LIVE.r14.report, body = { report_id: 14, goal_rev: 22, report };
   const boom = { on: () => true, select: () => { throw new Error('boom in select'); } };
-  const blocks = { pf: 'pf', lastjoin: 'lj' };
+  const blocks = { pf: 'pf', recentGame: 'rg', lastjoin: 'lj' };
   const a = assemble({ selector: boom, body, brief: whole, index: 'idx', searchNote: 'note', lasting: 'L', blocks }, { report });
   const o = ref({ selector: boom, body, briefOf: () => whole, pk: '', report, ctx: null, name: 'Claude', index: 'idx', noSearch: true, recvAt: NOW * 1000, blocks, searchNote: 'note', lastingBlock: 'L' });
-  ok(a.sel === null && a.brief === whole && a.turn === reportTurn(body, { index: 'idx', prefetched: 'pf\n\nlj', searchNote: 'note', lasting: 'L' }) && a.turnBody === body && a.facts === '',
-    'a selection that throws: sel null, the whole brief, the report as it is in the turn');
+  ok(a.sel === null && a.brief === stripSoloCoop(whole, report) && !a.brief.includes('coop') && a.turn === reportTurn(body, { index: 'idx', prefetched: 'pf\n\nrg\n\nlj', searchNote: 'note', lasting: 'L' }) && a.turnBody === body && a.facts === '',
+    'a selection that throws: sel null, whole brief minus coop for solo, the report as it is in the turn');
   ok(/boom in select/.test(a.selErr) && a.selErr.length <= 300 && a.error?.message === 'boom in select' && a.selErr.split('\n')[0] === o.selErr.split('\n')[0] && sameOut({ ...a, selErr: '' }, { ...o, selErr: '' }), `selErr (the stack's head, ≤ 300) and the error; the rest as the old fallback (${a.selErr.split('\n')[0]})`);
   const s = createSelector({ game, briefRaw, cfg: {}, logsDir: null });
   const b2 = { report_id: 3, goal_rev: 1, report: 'not an object' };
@@ -161,6 +187,9 @@ ok(!bad.length && n === SCENES.length * CFGS.length * 16 * 4, `assemble = the in
   ok(calls === 1 && r1.brief === d1.brief && r1.turn === d1.turn && JSON.stringify(r1.chunks) === JSON.stringify(d1.sel?.log?.varying_ids || d1.sel?.log?.sections || null) && r1.turn.includes('pf block\n\ncarried'), `rebuildScene goes through assemble once and matches direct assemble (${r1.turn.length} chars)`);
   let threw = false; try { await rebuildScene({ ...t, asm: null }, T, 'x', sc); } catch { threw = true; }
   ok(threw, 'rebuildScene rejects a tree without assemble.mjs');
+  const recent = await rebuildScene(t, T, 'x', { ...sc, blocks: { ...sc.blocks, front: 'front', recentGame: '최근 게임 조회' } });
+  ok(recent.turn === r1.turn.replace('pf block\n\ncarried', 'pf block\n\nfront\n\n최근 게임 조회\n\ncarried'),
+    'new scene rebuilds recent answers after front, old scenes remain unchanged');
   const off = { ...sc, select_in: { ...sc.select_in, on: false } };
   const r2 = await rebuildScene(spy, T, 'x', off);
   const d2 = assemble({ selector: null, body: { report_id: 12, goal_rev: 22, report }, brief: whole, index: 'index', searchNote: 'note', lasting: 'lasting', blocks: { pf: 'pf block', front: '', lastjoin: '', failCarried: 'carried' } },

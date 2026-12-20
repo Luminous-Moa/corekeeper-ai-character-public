@@ -71,8 +71,7 @@ public static partial class CombatManyTests
                 $"CMY 척후병 2안: 'hp onehit CavelingSkirmisher' sets {hpv} and the escape rule still leaves (one-hit-down; 23 swings at 900)");
         }
 
-        // ManyEscape: a target with one swing left (or dead) is left out — the Caveling (one hit 83 at health 83, one swing left) and the
-        // Skirmisher (one hit 24, three swings)
+        // ManyEscape: a live 1-swing target stays in the threat set (only targetGone removes it)
         {
             int hp = 83;
             var one = new CombatEscapeFacts { Threats = 2, TargetHitsToKill = 1, WorstHitsICanTake = AICombatFacts.HitsICanTake(hp, 83), SumHitsToKill = 1 };
@@ -82,9 +81,9 @@ public static partial class CombatManyTests
             var cA = AICombatDecide.EscapeRule(AICombatDecide.ManyEscape(alive, AICombatFacts.HitsICanTake(hp, 24), 3, 1), P);
             var gone = alive; gone.TargetHitsToKill = 3; gone.SumHitsToKill = 3;
             var cG = AICombatDecide.EscapeRule(AICombatDecide.ManyEscape(gone, AICombatFacts.HitsICanTake(hp, 24), 3, 1, targetGone: true), P);
-            Program.Check(!(c3.Decided && !c3.Fight) && mix3.WorstHitsICanTake == 4 && mix3.SumHitsToKill == 3 && cA.Decided && !cA.Fight && cA.Rule == "one-hit-down" && !(cG.Decided && !cG.Fight)
-                && AICombatDecide.TargetDone(1, false) && AICombatDecide.TargetDone(5, true) && !AICombatDecide.TargetDone(2, false),
-                $"CMY 척후병 2안: the dying Caveling (one swing left) is no reason to leave — the Skirmisher alone (can take {mix3.WorstHitsICanTake}, {mix3.SumHitsToKill} swings) stays; two swings left still leaves; a target gone from the sense is left out too");
+            Program.Check(c3.Decided && !c3.Fight && c3.Rule == "one-hit-down" && mix3.WorstHitsICanTake == 1 && mix3.SumHitsToKill == 4 && cA.Decided && !cA.Fight && cA.Rule == "one-hit-down" && !(cG.Decided && !cG.Fight)
+                && !AICombatDecide.TargetDone(1, false) && AICombatDecide.TargetDone(5, true) && !AICombatDecide.TargetDone(2, false),
+                $"CMY 척후병 2안: live 1-swing lethal Caveling stays in ManyEscape (worst {mix3.WorstHitsICanTake}, sum {mix3.SumHitsToKill} -> one-hit-down); only targetGone removes it");
         }
 
         // a shot's damage record names the projectile — its owner read the first frame, kept while the slot holds (the shot is gone next frame)

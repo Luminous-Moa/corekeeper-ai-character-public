@@ -11,7 +11,7 @@ public static class BaseStockK5bTests
 
     public static void Run()
     {
-        string menu = Src("AIInventoryMenu.cs"), inv = Src("AIInventory.cs");
+        string inv = Src("AIInventory.cs");
 
         // K5B-N2 (P3r t=3167.0~3168.7): 'take Wood 2 base' took 2/2 at the table chest (-76,38) — Claude at (-77.0,36.9), 6 tiles off the
         // base centre (-81,32) — and GoalDone held it back ('명시한 기지 기준점에 아직 도착하지 않음': HomeArrive 0.7); the ① rules then
@@ -31,12 +31,8 @@ public static class BaseStockK5bTests
                 && AIBaseStockTake.ErrandTakeCount(false, 2, 2, 9) == 9              // off: as before (left 0 → seen)
                 && AIBaseStockTake.ErrandTakeCount(false, 2, 0, 11) == 2 && AIBaseStockTake.ErrandTakeCount(false, 10, 4, 3) == 3;
             string done = Body(inv, "public static bool GoalDone(World world, Entity player, out string note)");
-            string errand = Body(menu, "private static AICandidate ChestErrand(");
             bool wired = done.Contains("if (g != null && (g.kind == GoalKind.Store || g.kind == GoalKind.Take) && !AtBaseFor(world, player, g.where, g.kind == GoalKind.Store, true)) { note = \"명시한 기지 기준점에 아직 도착하지 않음\"; return false; }")
-                && inv.Contains("=> !IsBaseWhere(where) || !AIBaseStockTake.BaseGate(true, !store, forDone) || AIBase.ArrivedAtBase(world, player, out _);")
-                && errand.Contains("int count = unseen >= 0 ? unseen : AIBaseStockTake.ErrandTakeCount(true, g.count, AIInventory.MovedForGoal(g), seen); if (count <= 0) return null;")
-                && !errand.Contains("int count = left > 0 ? math.min(left, seen) : seen;")
-                && errand.Contains("count = AIInventory.ShareTakeCap(memory.tile, it, unseen >= 0 ? count : seen, count); if (count <= 0) return null;");
+                && inv.Contains("=> !IsBaseWhere(where) || !AIBaseStockTake.BaseGate(true, !store, forDone) || AIBase.ArrivedAtBase(world, player, out _);");
             Program.Check(gate && count && wired,
                 $"K5B-N2. take base with basestock.on: done where its count is met (no base-centre gate; a store never waits for the core — 보관base-통합), a met take gets no errand (2/2 → {AIBaseStockTake.ErrandTakeCount(true, 2, 2, 9)}, was 9); off as before{(gate ? "" : " — gate FAILED")}{(count ? "" : " — count FAILED")}{(wired ? "" : " — wiring FAILED")}");
         }

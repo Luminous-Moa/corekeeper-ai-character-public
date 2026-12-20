@@ -312,6 +312,7 @@ public static class Program
         MemoryRecordingTests.Run(Check);
         WalkStage5aExecutionTests.Run(Check);
         CoopExecutionTests.Run(Check);
+        CoopProgressExecutionTests.Run(Check);
         foreach (string line in Harness.Trace) Console.WriteLine("TRACE " + line);
         Console.WriteLine($"{_checks - _failures}/{_checks} checks passed");
         Console.WriteLine(_failures == 0 ? $"EXECUTION CHECKS OK ({_checks})" : $"FAILED {_failures} of {_checks}");   // the gates read this line

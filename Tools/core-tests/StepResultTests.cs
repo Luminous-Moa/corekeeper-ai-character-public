@@ -182,8 +182,8 @@ public static partial class StepResultTests
     static void Settle()
     {
         var blocked = AIStepResult.Decide(In(StepPath.ExecBlocked));
-        Check(Steps(AIStepResult.SettleSteps(blocked, true, false, false)) == "RecordLast>Hold>TidyHeld>OrderNote>EventLine>Report>IdleStart",
-            "SR-S0 blocked in a plan: record, hold, T3 keep, order note, event, report, then idle work");
+        Check(Steps(AIStepResult.SettleSteps(blocked, true, false, false)) == "RecordLast>Hold>OrderNote>EventLine>Report>IdleStart",
+            "SR-S0 blocked in a plan: record, hold, order note, event, report, then idle work");
         Check(Steps(AIStepResult.SettleSteps(blocked, true, false, true)) == "RecordLast>CodeHandled", "SR-S0 a block the code handles: recorded, nothing else");
         var sr = RoslynRules.Parse("AIPlanner.StepResult.cs");
         var heldM = RoslynRules.FindMethod(sr, "HeldAnswer");
@@ -308,9 +308,29 @@ public static partial class StepResultTests
             && src.Contains("if (by !== undefined) return CANCEL_BY_KO[by] || CANCEL_BY_KO.code;")
             && AIStepResult.OutcomeWord("cancelled", EndBy.Host) == "호스트가 취소" && AIStepResult.OutcomeWord("cancelled", EndBy.Hold) == "내려놓음(hold)" && AIStepResult.OutcomeWord("cancelled", EndBy.Code) == "코드가 바꿈",
             "SR-W memrender outWord matches OutcomeWord cancelled wording across host / hold / code");
-        bool cls = true;
-        foreach (var c in new[] { "no_target", "no_spot", "no_item", "stalled", "ground_mismatch", "held_tiles", "wrong_where", "root_covered", "tool_weak", "no_source", "cannot_craft", "only_wait", "no_place" }) cls &= clsKo.TryGetValue(c, out var w) && w == ExpReport.ClsKo(c);
-        Check(cls, "SR-W CLS_KO = ExpReport.ClsKo (the new words and the old ones they share)");
+        var clsFromWhy = new HashSet<string>(StringComparer.Ordinal);
+        foreach (StepWhy sw in Enum.GetValues(typeof(StepWhy)))
+        {
+            string mapped = AIStepResult.ClsOf(sw);
+            if (!string.IsNullOrEmpty(mapped)) clsFromWhy.Add(mapped);
+        }
+        bool cls = clsFromWhy.SetEquals(clsKo.Keys)
+            && outKo.TryGetValue("exhausted", out var exhaustedW) && exhaustedW == ExpReport.ClsKo("exhausted");
+        foreach (var kv in clsKo) cls &= !string.IsNullOrEmpty(kv.Value) && ExpReport.ClsKo(kv.Key) == kv.Value;
+        Check(cls, $"SR-W CLS_KO = ExpReport.ClsKo = AIStepResult.ClsOf ({clsKo.Count} block classes + exhausted 1:1 parity)");
+        foreach (string cause in new[] { "bag_no_room", "share_short", "chest_no_way", "chest_unknown" })
+        {
+            var runs = new List<ExpRun> { new ExpRun { key = "take:Wood", outcome = "blocked", cls = cause,
+                c1 = new ExpCond { seen = 1, ore = 1 }, craftMissing = 2, craftStation = 0 } };
+            var later = new ExpCond { seen = 1000, ore = 100 };
+            string keyJson = ExpReport.KeyPart(runs, later, 1, _ => 100, _ => (0, 2));
+            Check(AIStepResult.TransientStateCls(cause) && !AIStepResult.PlaceBoundCls(cause)
+                && ExpReport.BlocksSinceDone(runs).Count == 0
+                && ExpReport.TransientState(runs).Count == 1
+                && ExpReport.BlockState(runs, later, 1, _ => 100, _ => (0, 2)) == ExpVerdict.None
+                && keyJson.Contains("\"block\":\"없음\"") && keyJson.Contains(ExpReport.ClsKo(cause)) && keyJson.Contains("판정 밖"),
+                $"SR-W {cause} is excluded from by_goal standing verdict and noted as transient state");
+        }
     }
 
     static List<PlanStep> Plan3() => new List<PlanStep> { new PlanStep("gather", "Wood", 5), new PlanStep("craft", "WoodPlank", 2), new PlanStep("give", "WoodPlank", 2, "host") };
@@ -536,8 +556,8 @@ public static partial class StepResultTests
             "SR-H12 a host /ai goal and a stopping hold let a held plan go ('버림(…) —' once); a hold while held is a stop (work running)");
         var idleStart = RoslynRules.FindMethod(pl, "IdleStart");
         Check(!RoslynRules.HasIdentifier(idleStart, "IdleGive") && !RoslynRules.HasIdentifier(idleWork, "IdleGive")
-            && RoslynRules.HasCall(bt, "AIShare.TidyIdleStart") && RoslynRules.HasMemberAccess(bt, "S.Plan.IsHeld"),
-            "SR-H13 the idle work gives nothing of a held plan and its T3 keep is filled when the plan is held, not again here");
+            && !RoslynRules.HasCall(bt, "AIShare.TidyIdleStart"),
+            "SR-H13 idle never gives or tidies the held plan's items");
         var acceptIf = held.DescendantNodes().OfType<IfStatementSyntax>().FirstOrDefault(i => RoslynRules.HasCall(i.Condition, "S.Plan.AcceptHeld"));
         Check(acceptIf != null && RoslynRules.HasCall(acceptIf.Statement, "IdleStart") && !RoslynRules.HasCall(held, "Report")
             && RoslynRules.HasStringLiteral(held, "plan closed by acceptance (no plan_done)"),
@@ -546,8 +566,8 @@ public static partial class StepResultTests
             && RoslynRules.HasCall(so, "SmeltOverlap.TakeAheadKnown") && RoslynRules.HasCall(so, "S.Plan.KeepsSteps")
             && RoslynRules.HasMemberAccess(un, "plan.HeldStep")
             && RoslynRules.HasMemberAccess(route, "Held.Steps")
-            && RoslynRules.HasCall(sbt, "pl.HeldRest"),
-            "SR-H16 the places that keep what the plan keeps read the held plan too (station rows, smelt shares, gear use, store routes, tidy rest)");
+            && !RoslynRules.HasCall(sbt, "pl.HeldRest"),
+            "SR-H16 the places that keep what the plan keeps read the held plan too (station rows, smelt shares, gear use, store routes)");
         Check(RoslynRules.HasCall(held, "AIPlanHoldRules.OtherGoalRefused"),
             "SR-H17 another real goal running: the held step is neither started again nor accepted (last_answer_rejected)");
         var carryCalls = bt.DescendantNodes().OfType<InvocationExpressionSyntax>().Concat(sbt.DescendantNodes().OfType<InvocationExpressionSyntax>())
@@ -556,8 +576,8 @@ public static partial class StepResultTests
         Check(RoslynRules.HasMemberAccess(door, "AIPlanner.PlanKeeps") && RoslynRules.HasMemberAccess(widen, "AIPlanner.PlanKeeps")
             && pl.DescendantNodes().OfType<PropertyDeclarationSyntax>().Any(p => p.Identifier.ValueText == "PlanKeeps" && RoslynRules.HasMemberAccess(p, "S.Plan.Keeps"))
             && carryNoActiveBranch && carryCalls.Count == 5
-            && RoslynRules.HasMemberAccess(sr, "SettleStep.TidyHeld") && RoslynRules.HasCall(sr, "BagTidyHeld"),
-            $"SR-H18 a held member is not an idle one for the base door craft; the five Carry calls keep the held plan's names ({carryCalls.Count}); T3 filled at the hold");
+            && !RoslynRules.HasCall(sr, "BagTidyHeld"),
+            $"SR-H18 a held plan keeps its names without preparing storage ({carryCalls.Count} Carry calls)");
         // SR-B: the brief's sentences and the Core answers they describe
         string brief = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")).Replace("\r\n", "\n");
         var r = AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, Step = "craft X", InPlan = true, PlanAt = 2, PlanOf = 3, Detail = "재료 부족" });

@@ -83,7 +83,8 @@ async function recorder(out, { kg, fromDir, memRead = null }) {
   const rec = createSceneRecord({ logsDir: logs, cfg: { sceneRecord: true }, here: B, gameDir: kg, game, gitCmd: path.join(out, 'no-git'), warn: () => {} });
   let n = 0;
   const answer = () => (++n % 3 === 1 ? { decision: 'set', goal: { do: 'craft', item: 'CopperMiningPick', count: 1 }, prefetch: [{ q: 'near', place: 'here' }] } : { decision: 'keep' });
-  const fake = async () => ({ ok: true, text: JSON.stringify(answer()), ms: 5, detail: '', usage: { input: 1, output: 1 } });
+  const refs = new Map();
+  const fake = async member => ({ ok: true, text: JSON.stringify({ ...answer(), for: refs.get(member) }), ms: 5, detail: '', usage: { input: 1, output: 1 } });
   const plan = createPlan({ MEMBERS: { claude: { cli: 'claude', name: 'Claude' }, gpt: { cli: 'codex', name: 'ChatGPT' } }, cfg: { prefetchTtlMin: 1e9, aiPlayers: aiplayers, memoryIndex: true, recall: true, recallBudget: {} }, SEATS: {}, VIA_CLI: {},
     call: fake, FAKE_CHAT: fake, adapters: null, game, briefFor: () => 'BRIEF', busy: new Set(),
     preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: () => {}, recallLog: () => {}, lat: { claude: [], gpt: [] }, p90Sec: () => 10, DEADLINE_SEC: 1e9,
@@ -91,6 +92,7 @@ async function recorder(out, { kg, fromDir, memRead = null }) {
   const writes = [];
   const origWrite = rec.write; rec.write = (o) => { const p = origWrite(o); writes.push(p); return p; };
   const go = (member, rid, extra = {}, world = W) => {
+    refs.set(member, { report: extra.report_id ?? rid, goal_rev: extra.goal_rev ?? 22 });
     const rep = structuredClone(LIVE[`r${rid}`].report);
     const me = rep.state?.body?.me || rep.me || {};
     const worldObj = rep.state?.world || rep;

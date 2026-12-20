@@ -20,6 +20,7 @@ public static class ChoiceMemoryTests
         DesignatedChoiceMemory(check);
         StoredChestPrep(check);
         StoredChestPlaced(check);
+        SlotStoreFullAndIdleDeposit(check);
     }
 
     // ● the chest the preparation took out is placed: two full base chests, the chest stored in (42,2). Its take frees one slot there and
@@ -86,7 +87,7 @@ public static class ChoiceMemoryTests
 
     // ● a store with no chest to put into, a chest stored in a base chest in view: the build's take of it (AIBase, labelled
     // AIChestSort.StoredChestTakeLabel) passes the real bag surface — the other flat take rows do not — and the ① rules' store step takes
-    // it as its chest preparation (CraftScriptState.StorePrepRow, CraftRoleOf's store rule): 'C6-상자준비', not '넣을 상자 없음'
+    // it as its chest preparation. Without a row or evidence, the cause remains unknown.
     static void StoredChestPrep(Action<bool, string> check)
     {
         Harness.Reset();
@@ -102,9 +103,28 @@ public static class ChoiceMemoryTests
         var p = new CraftScriptState(1).Decide(rows, Store(), CraftScriptParams.Default);
         var none = new CraftScriptState(1).Decide(new List<CraftRow>(), Store(), CraftScriptParams.Default);
         check(shown.Exists(c => c.key == stored) && !shown.Exists(c => c.key == material) && !p.Blocked && p.Rule == "C6-상자준비" && p.Index >= 0 && rows[p.Index].Key == stored
-              && none.Blocked && none.BlockedWhy == "넣을 상자 없음",
+              && none.Blocked && none.BlockedKind == StepWhy.ChestUnknown && !none.MoveBlocked && none.BlockedWhy == "상자 조작이 막힌 원인 미확인",
             $"● stored chest take: the labelled take passes the bag surface (the material take does not: {string.Join(" ", shown.ConvertAll(c => c.key))}); the store step takes it ({p.Rule} {(p.Index >= 0 ? rows[p.Index].Key : "-")}, blocked {p.Blocked}); without it: '{none.BlockedWhy}'");
         AIInventoryMenu.ResetForTest();
+
+        foreach (var reason in new[] { new ChestBlock(StepWhy.BagNoRoom, "가방 자리 없음"),
+            new ChestBlock(StepWhy.NotInChest, "꺼낼 품목 없음"), new ChestBlock(StepWhy.ChestNoWay, "길 없음", true) })
+        {
+            Harness.Reset();
+            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Take, ObjectID.Wood, "Wood", 2, "llm:take#1");
+            // Self-defence advances the brain's revision without replacing the goal.
+            AIBrain.Revision++;
+            var blocks = new ChestBlocks();
+            bool empty = reason.Kind == StepWhy.NotInChest;
+            blocks.Note(1, 2, "Wood", empty ? 0 : 12, empty ? 0 : 6, 0, true, reason);
+            AIBrain.PickCraftDirectForTest(1f, new List<AICandidate>(), blocks: blocks);
+            var blocked = AIBrain.LastCraftDecisionForTest;
+            check(AIBrain.Revision != AIGoals.GoalRevision && blocked?.BlockedKind == reason.Kind && blocked.Blocked
+                  && blocked.MoveBlocked == reason.MoveBlocked && blocked.BlockedWhy.Contains(reason.Words)
+                  && (empty ? blocked.BlockedWhy.Contains("재고 0개") :
+                      blocked.BlockedWhy.Contains("12개") && blocked.BlockedWhy.Contains("내 몫 6개")),
+                $"take after self-defence retains {reason.Kind} and observed stock ('{blocked?.BlockedWhy}')");
+        }
     }
 
     // ● the direct errand: two walk failures of the goal's chest across two goals (the entrance notes them at the chest's cell) — the
@@ -161,5 +181,131 @@ public static class ChoiceMemoryTests
               && followNoSkip && vFollow1.Kind == WayVerdictKind.UseWithFact && !followNote.Contains("45초 동안 후보에서 빠짐") && followNote.Contains("그 뒤 바뀐 것 없음")
               && vFollow2.Kind == WayVerdictKind.UseWithFact && !vFollow2.Skip,
             $"● designated candidate memory: farm noSkip={asm.noSkip} ({vFarm.Kind}), follow x1/x2 ({vFollow1.Kind}/{vFollow2.Kind}), Named note ok");
+    }
+
+    static void SlotStoreFullAndIdleDeposit(Action<bool, string> check)
+    {
+        // 1. InventoryChoiceSurface strips legacy life-bound errand_store / errand_take rows while preserving non-errand life rows.
+        Harness.Reset();
+        var ordinary = new List<AICandidate>
+        {
+            new AICandidate { kind = "inventory", key = "inventory:errand_store:4,-7:1:0:16:1", progress = true, life = new LifeSelection { Mode = "store", Slot = 16 }, inventory = new AIInventoryMove { mode = "errand_store" } },
+            new AICandidate { kind = "inventory", key = "inventory:errand_take:4,-7:1:0:-1:1", progress = true, life = new LifeSelection { Mode = "take", Slot = 0 }, inventory = new AIInventoryMove { mode = "errand_take" } },
+            new AICandidate { kind = "inventory", key = "life-other", life = new LifeSelection() },
+        };
+        var shown = AIBrain.Surface(Harness.World, Harness.Player, new AIObservation(), ordinary);
+        check(!shown.Exists(c => c.inventory != null && (c.inventory.mode == "errand_store" || c.inventory.mode == "errand_take"))
+              && shown.Exists(c => c.key == "life-other"),
+            $"● surface strips legacy life-bound errand_store/errand_take while keeping other life rows ({string.Join(" ", shown.ConvertAll(c => c.key))})");
+
+        // 2. CraftScriptPick reports StepWhy.NoChestRoom (not ChestUnknown) even if an unroled progress=true candidate is present.
+        Harness.Reset();
+        AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Store, ObjectID.CopperSword, "CopperSword", 1, "llm:tidy#1", "chest:4,-7", -1, 16);
+        var blocks = new ChestBlocks();
+        blocks.Note(4, -7, "CopperSword", 0, -1, 100, true, new ChestBlock(StepWhy.NoChestRoom, "1개를 넣을 상자 공간 부족"));
+        var rogue = new List<AICandidate>
+        {
+            new AICandidate { kind = "inventory", key = "inventory:errand_store:4,-7:99:0:16:1", progress = true, inventory = new AIInventoryMove { mode = "errand_store" } },
+        };
+        AIBrain.PickCraftDirectForTest(1f, rogue, blocks: blocks);
+        var dec = AIBrain.LastCraftDecisionForTest;
+        check(dec != null && dec.Blocked && dec.BlockedKind == StepWhy.NoChestRoom && dec.BlockedWhy.Contains("상자 공간 부족"),
+            $"● slot>=0 full chest retains NoChestRoom even with unroled progress row (kind={dec?.BlockedKind}, why='{dec?.BlockedWhy}')");
+
+        // 3. TryRunningIdleDeposit / IsIdleDepositInFlight read structured errand_store fields and reject door-closing tails.
+        Harness.Reset();
+        bool noneWhenEmpty = !AIBrain.TryRunningIdleDeposit(out _, out _) && !AIBrain.IsIdleDepositInFlight();
+        var mv = new AIInventoryMove { mode = "errand_store", key = "inventory:errand_store:10,-2:5:0:13:2", errandItem = ObjectID.CopperBar, count = 2 };
+        var sk = new InventorySkill(mv) { Status = SkillStatus.Running };
+        AIBody.StartSkill(Harness.World, Harness.Player, sk, 1f);
+        AIBrain.SetIdleDepositKeyForTest(mv.key);
+        bool fullHit = AIBrain.TryRunningIdleDeposit(out var it1, out int cnt1) && it1 == ObjectID.CopperBar && cnt1 == 2 && AIBrain.IsIdleDepositInFlight();
+        sk.ConfirmedWork = 1;
+        bool partialHit = AIBrain.TryRunningIdleDeposit(out var it2, out int cnt2) && it2 == ObjectID.CopperBar && cnt2 == 1;
+        AIBody.BeginTail();
+        bool ignoredInTail = AIBody.TailRunning && !AIBrain.TryRunningIdleDeposit(out _, out _) && !AIBrain.IsIdleDepositInFlight();
+        sk.Status = SkillStatus.Done;
+        bool noneWhenDone = !AIBrain.TryRunningIdleDeposit(out _, out _) && !AIBrain.IsIdleDepositInFlight();
+        AIBrain.SetIdleDepositKeyForTest("");
+        check(noneWhenEmpty && fullHit && partialHit && ignoredInTail && noneWhenDone,
+            $"● TryRunningIdleDeposit reads structured errand_store and excludes closing tails (empty={noneWhenEmpty}, full={fullHit}({it1}:{cnt1}), part={partialHit}({it2}:{cnt2}), tail={ignoredInTail}, done={noneWhenDone})");
+
+        // 4. BAG2-C2: DeferForIdleDeposit + TickDeferredCurrentStep protects in-flight IDLE deposit until end, then runs ShareSetFront against current owed state.
+        // 4a. Normal completion: owed clears to 0 before ShareSetFront runs -> no duplicate code:deposit; original step 1 starts.
+        // 4b. Mid-way cancellation: owed stays > 0 -> ShareSetFront inserts code:deposit at front and starts it.
+        // 4c. Multi-slot (2+2, total owed 4): IDLE finishes slot 13 (2 units, owed 4->2) -> ShareSetFront inserts remaining 2 without currentKey/slot collision.
+        // 4d. Door-closing tail: DeferForIdleDeposit does not defer.
+        (bool ok, string msg) RunDeferCase(string name, int initialOwed, int idleCount, bool completeIdle, bool tailOnly)
+        {
+            Harness.Reset();
+            int owed = initialOwed;
+            int frontCalls = 0, startCalls = 0;
+            PlanStep started = null;
+            var mvCase = new AIInventoryMove { mode = "errand_store", key = "inventory:errand_store:10,-2:5:0:13:" + idleCount, errandItem = ObjectID.CopperBar, count = idleCount };
+            var skCase = new InventorySkill(mvCase) { Status = SkillStatus.Running };
+            AIBody.StartSkill(Harness.World, Harness.Player, skCase, 1f);
+            AIBrain.SetIdleDepositKeyForTest(mvCase.key);
+            if (tailOnly) AIBody.BeginTail();
+
+            var origStep = new PlanStep("goto", null, -1, "tile:20,0");
+            AIPlanner.Cur.Plan.Set("llm:set#1", new List<PlanStep> { origStep });
+            AIPlanner.Cur.PlanTrigger = "goal_done";
+            AIPlanner.TestShareSetFrontHook = (_, __) =>
+            {
+                frontCalls++;
+                if (owed > 0)
+                    AIPlanner.Cur.Plan.InsertBefore(0, new List<PlanStep> { new PlanStep("store", "CopperBar", owed, "chest:10,-2") }, AIPlanShare.Deposit);
+            };
+            AIPlanner.TestStartCurrentStepHook = (_, __, ___) =>
+            {
+                startCalls++;
+                started = AIPlanner.Cur.Plan.Current;
+            };
+            try
+            {
+                bool deferred = AIPlanner.DeferForIdleDepositForTest(Harness.World, Harness.Player);
+                if (tailOnly)
+                    return (!deferred && !AIPlanner.Cur._shareFrontPending && !AIPlanner.Cur._startCurrent, $"{name}: deferred={deferred}");
+                if (!deferred || !AIPlanner.Cur._startCurrent || !AIPlanner.Cur._shareFrontPending)
+                    return (false, $"{name}: expected defer");
+
+                // While IDLE deposit is still running, TickDeferredCurrentStep keeps holding and never cancels IDLE deposit.
+                AIPlanner.TickDeferredCurrentStepForTest(Harness.World, Harness.Player, 1.2f);
+                bool heldWhileRunning = frontCalls == 0 && startCalls == 0 && skCase.Status == SkillStatus.Running && AIPlanner.Cur._shareFrontPending;
+
+                // IDLE deposit finishes or gets cancelled.
+                if (completeIdle)
+                {
+                    owed = Math.Max(0, owed - idleCount);
+                    skCase.ConfirmedWork = idleCount;
+                    skCase.Status = SkillStatus.Done;
+                }
+                else
+                {
+                    skCase.Status = SkillStatus.Cancelled;
+                }
+                AIBrain.SetIdleDepositKeyForTest("");
+                AIPlanner.TickDeferredCurrentStepForTest(Harness.World, Harness.Player, 1.5f);
+
+                bool released = !AIPlanner.Cur._startCurrent && !AIPlanner.Cur._shareFrontPending && frontCalls == 1 && startCalls == 1;
+                bool stepOk = owed == 0
+                    ? ReferenceEquals(started, origStep) && AIPlanner.Cur.Plan.Count == 1
+                    : started != null && started.Do == "store" && started.Item == "CopperBar" && started.Count == owed && AIPlanner.Cur.Plan.KindOf(started) == AIPlanShare.Deposit;
+                return (heldWhileRunning && released && stepOk,
+                    $"{name}: held={heldWhileRunning} rel={released} started={started?.Text} owed={owed}");
+            }
+            finally
+            {
+                AIPlanner.TestShareSetFrontHook = null;
+                AIPlanner.TestStartCurrentStepHook = null;
+                AIBrain.SetIdleDepositKeyForTest("");
+            }
+        }
+        var cDone = RunDeferCase("done", 1, 1, completeIdle: true, tailOnly: false);
+        var cCancel = RunDeferCase("cancel", 1, 1, completeIdle: false, tailOnly: false);
+        var cMulti = RunDeferCase("multi2+2", 4, 2, completeIdle: true, tailOnly: false);
+        var cTail = RunDeferCase("tail", 1, 1, completeIdle: true, tailOnly: true);
+        check(cDone.ok && cCancel.ok && cMulti.ok && cTail.ok,
+            $"● BAG2-C2 IDLE deposit deferral handoff ({cDone.msg} | {cCancel.msg} | {cMulti.msg} | {cTail.msg})");
     }
 }

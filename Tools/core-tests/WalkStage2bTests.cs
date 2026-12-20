@@ -719,7 +719,7 @@ public static class WalkStage2bTests
         int skillMaxFillsSites = CountOf(tunnelSkill, "maxFills: RemainingMaxFills");
         int exploreBlockGuards = CountOf(explore, "if (!suppressBlocks) blocks.Add(");
         Program.Check(prep.Contains("MoveBlindRules.PlanKeyWithFills(")
-            && prep.Contains("TryBlindCachedPlan(Dictionary<long, (float at, int2 from, TunnelPlan plan, string why)> plans, int2 target, bool trapped, out TunnelPlan plan, int maxFills = -1)")
+            && prep.Contains("TryBlindCachedPlan(Dictionary<long, (float at, int2 from, TunnelPlan plan, string why, int mapRev)> plans, int2 target, bool trapped, out TunnelPlan plan, int maxFills = -1)")
             && gather.Contains("TryBlindCachedPlan(prepared.Context.Plans, t.tile, prepared.Context.Trapped, out var blindPlan, t.digMaxFills)"),
             "W2B-32 J1 wiring: PlanC/PrewarmKey/TryBlindCachedPlan and GatherScript isolate cache keys by maxFills");
         Program.Check(exploreBlockGuards == 3
@@ -728,13 +728,13 @@ public static class WalkStage2bTests
             && explore.Contains("BRAIN: frontier search start")
             && explore.Contains("BRAIN: frontier search discard reason="),
             $"W2B-33 B1/J2/Scene7 wiring: blockGuards={exploreBlockGuards} (expected 3), ShouldSetFrontierPending & frontier start/discard logs wired");
-        Program.Check(skillMaxFillsSites == 3
+        Program.Check(skillMaxFillsSites == 4
             && tunnelSkill.Contains("MoveBlindRules.RemainingFillBudget(MaxFills, _crossFilled)")
             && tunnelSkill.Contains("MoveBlindRules.FillBudgetReached(MaxFills, _crossFilled)")
             && actions.Contains("MaxFills = c.digMaxFills")
             && batch.Contains("if (existingFillCaps != null) b.FillCaps = existingFillCaps;")
             && !batch.Contains("WithoutStaleWhy"),
-            $"W2B-34 B8/D2/H2 wiring: TunnelSkill maxFills sites={skillMaxFillsSites} (expected 3), budget helpers & direct existingFillCaps reuse wired");
+            $"W2B-34 B8/D2/H2 wiring: TunnelSkill maxFills sites={skillMaxFillsSites} (expected 4), budget helpers & direct existingFillCaps reuse wired");
 
         // Open-walk frontier cache freshness / usability boundaries
         bool freshOk = !MoveBlindRules.FrontierCacheFresh(false, 0f, 0, false)

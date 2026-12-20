@@ -65,11 +65,11 @@ public static class Bagfix5Tests
         string first = Between(menu, "internal static AICandidate GoalChestFirst(", "private static ObjectID GoalItem()"),
             direct = Between(menu, "private static AICandidate GoalChestDirect(", "public static bool IsGoalChestDirect(");
         string surface = Between(loop, "private static List<AICandidate> InventoryChoiceSurface(", "return ordinary;\n    }\n");
-        Program.Check(first.Contains("if (!Readable(world, player)) return null;") && first.Contains("var direct = GoalChestDirect(world, player, observation, currentKey);") && first.Contains("if (direct != null) direct.goalChestDirect = true;")
-            && menu.Split(new[] { "GoalChestDirect(world, player, observation, currentKey)" }, StringSplitOptions.None).Length == 2
-            && direct.Contains("if (direct == null) direct = ScriptChestErrand(world, player, observation, currentKey);")
+        Program.Check(first.Contains("if (!Readable(world, player)) return null;") && first.Contains("var direct = GoalChestDirect(world, player, observation, currentKey, blocks);") && first.Contains("if (direct != null) direct.goalChestDirect = true;")
+            && menu.Split(new[] { "GoalChestDirect(world, player, observation, currentKey, blocks)" }, StringSplitOptions.None).Length == 2
+            && direct.Contains("if (direct == null) direct = ScriptChestErrand(world, player, observation, currentKey, blocks: blocks);")
             && menu.Contains("public static bool IsGoalChestDirect(AICandidate c) => c != null && c.goalChestDirect && c.inventory != null && AIInventory.Errand(c.inventory.mode);")
-            && surface.Contains("first = AIInventoryMenu.GoalChestFirst(server, player, observation, AIBody.Current?.Key ?? \"\");")
+            && surface.Contains("first = AIInventoryMenu.GoalChestFirst(server, player, observation, AIBody.Current?.Key ?? \"\", _buildingJob?.ChestBlocks);")
             && surface.Split(new[] { "AIInventoryMenu.GoalChestFirst(" }, StringSplitOptions.None).Length == 2 && !surface.Contains("ScriptChestErrand(")
             && surface.IndexOf("ordinary.RemoveAll(", StringComparison.Ordinal) < surface.IndexOf("AIInventoryMenu.GoalChestFirst(", StringComparison.Ordinal),
             "BF5 B4b. wiring: the first supply is asked once by the build after the inventory row filter and marks what it gives (named or not); the mark, not the words, is the direct errand; ScriptChestErrand is reached through GoalChestDirect, not the build");

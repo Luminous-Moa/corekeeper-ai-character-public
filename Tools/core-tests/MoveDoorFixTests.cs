@@ -249,7 +249,7 @@ public static class MoveDoorFixTests
             && nav.Contains("win = AIDoorFacts.InWindowLastByTile(server, AIBody.TileOf(pos), AIDoorPass.WayDoorRange);")
             && nav.Contains("foreach (var t in AIDoorPass.DoorsNow(present, p => AIEdge.PassDoorTile(new int2(p.x, p.y))))")
             && nav.Contains("if (_doorsPassable) TakeDoorsNow(server, pos);")
-            && nav.Contains("_path = AITravel.KnownPath(from, _segGoal ?? Target, allowed, _segGoal.HasValue ? 0f : Tolerance, _doorsPassable ? (Func<int2, bool>)DoorOpenToo : null);")
+            && nav.Contains("_path = AITravel.KnownPath(from, _segGoal ?? Target, allowed, _segGoal.HasValue ? 0f : Tolerance, _doorsPassable ? (Func<int2, bool>)DoorOpenToo : null, edgeAllowed);")
             && System.Text.RegularExpressions.Regex.Matches(Between(nav, "private bool WayDoorToward(", "private void InvalidatePath("), @"PassDoorTile\(").Count == 0,
             "MDF1 AIWalkStep: the way door search reads the doors present now within WayDoorRange (one set, no PassDoorTile per cell), runs only with a closed one there, is capped at WayDoorMaxCells; the A* with doors passable reads the same set");
         Check(nav.Contains("if (_doorsPassable && _segGoal.HasValue && _doorStep == null && math.distance(pos.xz, (float2)_segGoal.Value) <= AIDoorPass.DoorBeside")

@@ -8,7 +8,7 @@ namespace StoreRouteScene
 {
     public sealed class World { }
     public struct Entity { }
-    public enum ObjectID { None = 0, CopperOre, Wood, Trophy, CopperHelm }
+    public enum ObjectID { None = 0, CopperOre, Wood, Trophy, CopperHelm, TinSword }
     public struct ContainedObjectsBuffer { public ObjectID objectID; public int amount; }
 
     public static class AITestSwitches
@@ -71,7 +71,12 @@ namespace StoreRouteScene
         public static bool Read(World w, Entity p, int slot, out ContainedObjectsBuffer x) { x = default; return false; }
         public static int Available(World w, Entity p, ObjectID id) => Bag.TryGetValue(id, out int n) ? n : 0;
         public static void ErrandRoute(World w, Entity p, AIBase.ChestMem m, out int steps) { steps = 2; }
-        internal static void ErrandRoute(World w, Entity p, AIBase.ChestMem m, out int steps, out string noWayWhy, bool recordFound = true, AITunnel.MaterialPlans materialPlans = null) { steps = 2; noWayWhy = ""; }
+        internal static string ErrandRoute(World w, Entity p, AIBase.ChestMem m, out int steps, out string noWayWhy, bool recordFound = true, AITunnel.MaterialPlans materialPlans = null)
+        {
+            steps = m.NoWay ? -1 : 2;
+            noWayWhy = m.NoWay ? "아는 길 없음" : "";
+            return m.NoWay ? noWayWhy : "2 steps";
+        }
     }
 
     public static class AIChestAreas
@@ -84,7 +89,8 @@ namespace StoreRouteScene
     {
         public static class Memory
         {
-            public static int ChestRank(int2 tile) => 0;
+            public static Func<int2, int> ChestRankFn;
+            public static int ChestRank(int2 tile) => ChestRankFn != null ? ChestRankFn(tile) : 0;
         }
     }
 
@@ -97,6 +103,7 @@ namespace StoreRouteScene
             public int free;
             public int slots = 18;
             public bool fromTable = true;
+            public bool NoWay;
             public readonly Dictionary<ObjectID, int> items = new Dictionary<ObjectID, int>();
         }
 
@@ -151,6 +158,7 @@ namespace StoreRouteScene
     public static class AIChestSortFacts
     {
         public static int Group(World w, ObjectID id) => ChestSortTests.GroupOf(id.ToString());
+        public static ItemFacts Read(World w, ObjectID id) => new ItemFacts { Name = id.ToString(), Stack = ChestSortTests.StackOf(id.ToString()) };
     }
 
     public static partial class AIShare
@@ -166,6 +174,7 @@ namespace StoreRouteScene
         private static ChestSortScope ScopeOfBase(ShareBase b) => b.Main ? ChestSortScope.Full : ChestSortScope.CapOnly;
         private static ChestRoleTable RolesFor(World server, ShareBase b, List<SortChest> rows, bool live) => RolesForFn(server, b, rows, live);
         private static int StackOf(ObjectID id) => ChestSortTests.StackOf(id.ToString());
+        public static int DepositRoom(ShareChestSpot spot, ObjectID item) => AIShareClaims.Room(spot, StackOf(item));
         private static void LogChest(string key, string line) { }
         private static List<StoreItem> StoreItemsNow(World server, Entity player, StoreAsk ask) => new List<StoreItem>(BagStoreItems);
 
@@ -177,6 +186,7 @@ namespace StoreRouteScene
             Registry = new ShareRegistry();
             AIPlayerSpikeMod.Errors.Clear();
             AIPlanner.Events.Clear();
+            AIWayLayer.Memory.ChestRankFn = null;
             AITestSwitches.ChestSortActive = true;
             AIBody.PosValue = float3.zero;
             NowMs = nowMs;

@@ -65,11 +65,12 @@ public static partial class AIBrain
         CraftScriptLoadDirect(Harness.World, Harness.Player, now, add);
         return add;
     }
-    internal static void PickCraftDirectForTest(float now, List<AICandidate> cands, AIObservation o = null)
+    internal static void PickCraftDirectForTest(float now, List<AICandidate> cands, AIObservation o = null, ChestBlocks blocks = null)
     {
-        var prep = new Preparation { Candidates = cands, Observation = o ?? new AIObservation() };
+        var prep = new Preparation { Candidates = cands, Observation = o ?? new AIObservation(), ChestBlocks = blocks };
         CraftScriptPickSafe(Harness.World, Harness.Player, now, prep, prep.Observation, cands);
     }
+    internal static void SetIdleDepositKeyForTest(string key) => CsRun.IdleDepositKey = key ?? "";
     internal static void ApplyCraftDirectForTest(float now) => CraftScriptApply(Harness.World, Harness.Player, now);
     // look / sort_chest: the real probe of the picked chest, the chest kept for this goal revision and the count of cut walks
     internal static DestApproachProbe DirectChestProbeForTest() => DirectChestApproachProbe(Harness.World, Harness.Player);
@@ -184,6 +185,8 @@ public static partial class AIBase
         public readonly Dictionary<ObjectID, int> items = new Dictionary<ObjectID, int>();
     }
     internal static List<ChestMem> KnownChests() => new List<ChestMem>();
+    internal static bool PickedBaseKnown(string where) => AIBasePick.Is(where);
+    internal static bool InPickedBase(string where, int2 tile) => false;
     internal static bool InWorldBase(int2 tile) => false;
     internal static List<(int slot, ObjectID id)> Storable(World server, Entity player, ObjectID item) => new List<(int, ObjectID)>();
 }
@@ -203,28 +206,15 @@ public static partial class AIChestStock
 public static partial class AIShare
 {
     internal static bool InMainBase(float x, float y) => true;
-    internal static bool TidyIdleRunning => false;
-    internal static List<(string item, int count, string where)> TestTidyRows;
-    internal static List<(string item, int count, string where)> TidyIdleRows(World w, Entity p, bool wait) => TestTidyRows ?? new List<(string, int, string)>();
     internal static void SortIdleFacts(World server, Entity player, AIObservation o, IdleWorkState st, float now, IdleFacts f) { }
     internal static AICandidate SortRow(World server, Entity player, AIObservation o, IdleDecision d, string currentKey, float now) => null;
     internal static void SortApplied(IdleSortPick p, string key) { }
     internal static void DeferIdleTry(string item) { }
     internal static void DeferDepositFailed(string item) { }
-    internal static void TidyErrandApplied(bool wait, string item, int count, string where) { }
     internal static bool OwedHostIs(string item, string where) => false;
     internal static List<(int x, int y)> OwedStoreOrder(World server, Entity player, ObjectID item) => new List<(int, int)>();
-    internal static bool StoreRoledChests(World server, Entity player, List<ObjectID> items, out List<(AIBase.ChestMem m, ObjectID it)> picks)
+    internal static bool StoreRoledChests(World server, Entity player, List<ObjectID> items, out List<(AIBase.ChestMem m, ObjectID it)> picks, ChestBlocks blocks = null)
     { picks = null; return false; }
-}
-// the base quick stack's game side (AIQuickStack.cs): what a look reads and whether a round was started
-public static partial class AIQuickStack
-{
-    internal static bool BusyNow, HoldsReflex, TestReady;
-    internal static int Begins;
-    internal static void ResetForTest() { BusyNow = HoldsReflex = TestReady = false; Begins = 0; }
-    internal static bool Ready(World server, Entity player, AIObservation o, IList<(string item, int count, string where)> tidy, bool wait, float now) => TestReady;
-    internal static bool Begin(World server, Entity player, float now) { Begins++; BusyNow = true; return true; }
 }
 public static partial class AIInventory
 {
@@ -237,13 +227,12 @@ public static partial class AIInventory
     internal static int ChestCount(World server, Entity chest, ObjectID item, int variation) => 0;
     internal static Entity MenuVisibleChest(World server, Entity player, AIBase.ChestMem chest) => Entity.Null;
     internal static string ErrandRoute(World server, Entity player, AIBase.ChestMem chest, out int steps) { steps = -1; return ""; }
-    internal static string TakeUnusedWhy(World server, Entity player, AIGoal goal, AIBase.ChestMem chest, int count) => null;
     internal static List<int2> ChestStands(World server, Entity player, AIBase.ChestMem chest, out bool wall) { wall = false; return new List<int2>(); }
     internal static bool UseKind(ObjectInfo info) => info != null && (info.objectType == ObjectType.Eatable || info.objectType == ObjectType.CastingItem || info.objectType == ObjectType.Instrument);
 }
 public static partial class AIPlanner
 {
-    internal static List<PlanStep> IdleDeposits(World server, Entity player) => new List<PlanStep>();
-    internal static int UnusedRowSlot(World server, Entity player, string item, string where) => -1;
+    internal static readonly List<PlanStep> TestIdleDeposits = new List<PlanStep>();
+    internal static List<PlanStep> IdleDeposits(World server, Entity player) => TestIdleDeposits;
     internal static int UnusedCarrySlot(World server, Entity player, string item) => -1;
 }

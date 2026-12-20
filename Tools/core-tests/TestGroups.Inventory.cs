@@ -16,28 +16,30 @@ internal static partial class TestGroups
         ("MAINT-STALE", MaintStaleTests.Run),   // 결함 8 (base14g 2026-11-15): the maintenance result sentence of another goal is not carried; a repair / upgrade goal is judged at its first report
         ("MAINT-FACTS", MaintFacts7aTests.Run),
         ("SALVTAKE", SalvTakeTests.Run),   // 분해대 되찾기 자동 (2026-11-25, Core/AIMaintenanceRules.AutoTake): the code takes a put item back at a step boundary unless the goal salvages it; bag full / far / failures leave it with the report's words
+        ("SALV-BATCH", SalvageBatchTests.Run),   // 장비 일괄 분해 (slots / from:"unused"), ScrapFetch 기지 상자 한정, 자율 분해 계기
         ("BF2", Bagfix2Tests.Run),
         ("IGP", InstrGapsTests.Run),   // the frame profiler's sections around Update's per-frame work and the planner tick's parts
         ("BF2R1", Review1Tests.Run),
         ("BF3", Bagfix3Tests.Run),
         ("BF4", Bagfix4Tests.Run),
         ("BF5", Bagfix5Tests.Run),
+        ("BAGFIX1220", BagFix1220Tests.Run),
         ("LATE-HC", LateHardcodeTests.Run),
     };
 
     static readonly (string, Action)[] BagTidyingAndUnusedGear =
     {
         ("BAGTIDY-X0", BagTidyTests.RunX0),   // Bag and unused-item handling follow the shared chest prerequisites.
-        ("BAGTIDY-X1", BagTidyTests.RunX1),   // 안 쓰는 물건 정리 X1 (Core/AIShareRules.cs KeepInBagOn · KeepOf, Core/AIBagStash.cs, design.md 2-1 · 2-2 · 2-9): the on table, the stash over the defaults, the guards, the ledger, the deferred defaults, off = the old table
-        ("BAGTIDY-X2", BagTidyTests.RunX2),   // 안 쓰는 물건 정리 X2 (Core/AIIdleWork.cs tidy · DecideTidyOnly, Core/AITidyWait.cs, design.md 2-3 · 2-5 · 2-9): T3, ① · ②, the 정리 전용 대기 ⑥ and its seven gates, HostHeld, (가), off
-        ("BAGTIDY-X2b", BagTidyTests.RunX2b),   // 안 쓰는 물건 정리 X2b (Core/AIBagTidy.cs report words, AIBagStash report marks, AIPlanProtocol stash, design.md 2-4 · 2-8 · 4-2 · 4-3): tidy_ask, stash, dropped answers, stash_hint, stored_special, the measures, off
+        ("BAGTIDY-X1", BagTidyTests.RunX1),   // 안 쓰는 물건 정리 X1 (Core/AIShareRules.cs KeepInBagOn · KeepOf, Core/AIBagStash.cs, design.md 2-1 · 2-2 · 2-9): the on table, the stash over the defaults, the guards, the ledger, off = the old table
+        ("BAGTIDY-X2", BagTidyTests.RunX2),   // idle work, host stop and gear review
+        ("BAGTIDY-X2b", BagTidyTests.RunX2b),   // 안 쓰는 물건 정리 X2b (Core/AIBagTidy.cs report words, AIBagStash report marks, AIPlanProtocol stash, design.md 2-4 · 2-8 · 4-2 · 4-3): tidy_ask.gear, stash, dropped answers, stored_special, the measures, off
         ("BAGTIDY-CHESTFROM", BagTidyTests.RunChestFrom),   // 가방 남김 기본값 후속 (Core/AIChestSort.cs ChestFrom · WantRows): a stored chest item taken before one is made (store goal, widen store), the place want without chest items, on only
         ("BAGTIDY-CHESTOUTSIDE", BagTidyTests.RunChestOutside),   // 상자-후보-기지밖 (Core/AIChestSort.cs StoreChestOffered · StoreNamesPlace · BaseRoomForStore, AIBase.cs): on — no store / walk to a chest outside every base unless named, the take / place / make room by the roles; off as before
         ("BAGTIDY-BASEPICK", ErrandScene.BasePickTests.Run),   // 기지 선택 (AIBasePick, AIWorldBaseSet.InPickedBase, the blocked words, chest_ids · brief.md words); the scene's BP-1~7 run inside BAGTIDY-ERRAND-F1
         ("BAGTIDY-ERRAND-F1", ErrandScene.ErrandTests.Run),   // 상자-후보-기지밖 F1 (AIInventoryMenu.ScriptChestErrand cut by srccut, ErrandScene.cs): a bare store gets a base chest's errand; on — never a chest outside every base unless named; takes as before
-        ("BAGTIDY-LIVE1", BagTidyTests.RunLive1),   // 가방 남김 실기 (live-result.md): D1 the put row with stash_hint / tidy_ask in the main base, D3 T3 keeps what T1 kept
-        ("BAGTIDY-D5", BagTidyTests.RunD5),   // 가방 남김 D5 (live-result-2.md, Core/AIBagStash.cs Carry · PlanEnded · Set): stash names carried past the plan's end (60 min), through a set without them, overwritten by a new stash; ⑥ keeps them; the words
-        ("BAGTIDY-FIX1", BagTidyTests.RunFix1),   // 안 쓰는 물건 정리 고침 1 (code-review-1.md): 상-1 the stop before ⑥ closes, 중-1 the same trigger re-sent carries tidy_ask, 하-1 ~ 하-5
+        ("BAGTIDY-LIVE1", BagTidyTests.RunLive1),   // 가방 남김 실기 (live-result.md): D1 no storage preview at the main base, D3 explicit storage respects completed takes
+        ("BAGTIDY-D5", BagTidyTests.RunD5),   // 가방 남김 D5 (live-result-2.md, Core/AIBagStash.cs Carry · PlanEnded · Set): stash names carried past the plan's end (60 min), through a set without them, overwritten by a new stash; the words
+        ("BAGTIDY-FIX1", BagTidyTests.RunFix1),   // 안 쓰는 물건 정리 고침 1 (code-review-1.md): 중-1 the same trigger re-sent carries tidy_ask, 하-1 ~ 하-5
         ("UNUSED-X3", UnusedTests.RunX3),   // 안 쓰는 물건 정리 X3 (묶음 ②, Core/AIChestSort.cs · AIChestRoles.cs · AIChestReport.cs, design.md 3장): the [안 씀] chest — keep rules, labels, no ping-pong, the named gear store, kept through Assign · Sync · Revive · 다시 and on → off → on, 뺌 풀기 · 안씀, the rule line (Q8), the audit
         ("UNUSED-X4", UnusedTests.RunX4),   // 안 쓰는 물건 정리 X4 (Core/AIUnusedGear.cs · AIGearJudged.cs, design.md 4-4 · 2-7 · 6장): the gear facts lines (value order, u numbers, the best, the members' best, caps, the signature by words) and the judged ledger (slot keys without durability, Q2 (a), marks taken back, records follow, 30 days, the file)
         ("UNUSED-X5", UnusedTests.RunX5),   // 안 쓰는 물건 정리 X5 (AIUnusedGearFacts.cs · AIShare.Unused.cs, design.md 6장 · 2-7): a plan's piece, the main value of a kind, and the game reads — members on the server World, the chests apart from the base stock reads, the guards, /ai unused facts behind ChestSortActive

@@ -49,8 +49,10 @@ public static class GatherMoreTests
         var off = typeof(AIGatherMore).GetMethod("OffWhy").GetParameters().Select(p => p.Name).ToList();
         Program.Check(!off.Any(n => n.Contains("host") || n.Contains("source")),
             "GM1 사용자 결정 3. a host's /ai goal gather is armed like the upper LLM's (OffWhy has no source input): " + string.Join(",", off));
-        Program.Check(AIGatherMore.Word(null, true) == "on" && AIGatherMore.Word(null, false) == "ready" && AIGatherMore.Word("hand_end", false) == "off:hand_end" && AIGatherMore.Word("max_count", true) == "off:max_count",
-            "GM1. step.more: on (past the count, going on) / ready (armed, not reached) / off:<why>");
+        Program.Check(AIGatherMore.Word(null, true) == "on" && AIGatherMore.Word(null, false) == "ready" && AIGatherMore.Word("hand_end", false) == "off:hand_end" && AIGatherMore.Word("max_count", true) == "off:max_count"
+            && AIGatherMore.OffWhy(true, true, -1, 0, "", true) == "wall_block" && AIGatherMore.Word("wall_block", false) == "off:wall_block"
+            && AIGatherMore.OffWhy(true, true, 10, 0, "", true) == "max_count" && AIGatherMore.OffWhy(true, true, -1, 0, "x", true) == "hand_end",
+            "GM1. step.more: on (past the count, going on) / ready (armed, not reached) / off:<why> (including wall_block)");
     }
 
     // ---------------------------------------------------------------- GM2
@@ -83,11 +85,16 @@ public static class GatherMoreTests
             (With(f => f.Done = "none"), "none", "the script's verdict: no target"),
             (With(f => f.Done = "hits"), "hits", "the script's verdict: what is left is too hard"),
             (With(f => f.Upper = true), "upper", "the upper LLM gave a count at or under the progress"),
+            (With(f => f.UpperDown = true), "offline", "the bridge / upper LLM is offline"),
+            (With(f => { f.Over = 19; f.OverCap = 20; }), null, "over 19 under OverCap 20 — goes on"),
+            (With(f => { f.Over = 20; f.OverCap = 20; }), "over_cap", "over 20 reached OverCap 20 — stops"),
             (With(f => f.MaxS = true), "maxs", "a K3 step's max_s (HEAD 결정 4: the 240 s stay)"),
             (With(f => { f.Down = true; f.BagEmpty = 0; }), "down", "a down before the bag"),
         };
         var bad = cases.Where(c => AIGatherMore.StopWhy(c.f) != c.want).Select(c => c.what + " → " + (AIGatherMore.StopWhy(c.f) ?? "goes on")).ToList();
         Program.Check(bad.Count == 0, $"GM2. the stop table ({cases.Length} cases, each threshold on both sides){(bad.Count == 0 ? "" : ": wrong — " + string.Join("; ", bad))}");
+        Program.Check(AIGatherMore.OverCapFor(5) == 20 && AIGatherMore.OverCapFor(20) == 20 && AIGatherMore.OverCapFor(50) == 50 && AIGatherMore.OverCapFor(100) == 100 && AIGatherMore.OverCapFor(500) == 100,
+            "GM2. OverCapFor clamps count to [20, 100]: 5→20, 20→20, 50→50, 100→100, 500→100");
         Program.Check(AIGatherMore.BagKeep == 1 && AIGatherMore.HpLow == 0.5f && AIGatherMore.HungerLow == 25 && AIGatherMore.MaxHits == 8 && AIGatherMore.SlowSeconds == 30f && AIGatherMore.NearCost == 40f && AIGatherMore.NoTargetWait == 10f
             && AIGatherMore.HungerLow == new StepScriptParams().HungerEatStart && AIGatherMore.HpLow == new StepScriptParams().FleeHpEnd && AIGatherMore.NearCost == P.Q1NearCost && AIGatherMore.SlowSeconds == new MoveScriptParams().StallSeconds,
             "GM2. the thresholds: 빈 칸 1, 체력 50 %, 배고픔 25, 타격 8 (사용자 결정 1), 30 s, 40 tiles, 10 s — the borrowed ones equal their sources (FleeHpEnd, HungerEatStart, Q1NearCost, StallSeconds)");
@@ -131,8 +138,10 @@ public static class GatherMoreTests
             && AIGatherMore.ReadyLine("Wood", 12, 9).StartsWith("GOAL more ready: item=Wood count=12 have=9")
             && AIGatherMore.MetLine("Wood", 5, 30).StartsWith("GOAL more skip: item=Wood count=5 have=30"),
             "GM5. the log lines (logshape-allow-gathermore.txt): " + AIGatherMore.StopLine("Wood", 5, 9, "bag", "가방 빈 칸 1"));
-        foreach (var code in new[] { "bag", "heal", "hunger", "down", "slow", "fight", "onehit", "retreat", "none", "hits", "upper", "maxs" })
+        foreach (var code in new[] { "bag", "heal", "hunger", "down", "slow", "fight", "onehit", "retreat", "none", "hits", "upper", "maxs", "over_cap", "offline" })
             if (AIGatherMore.StopWords(code, new AIGatherMore.Facts()) == code) Program.Check(false, "GM5. stop words for " + code);
+        Program.Check(AIGatherMore.StopWords("over_cap", new AIGatherMore.Facts { OverCap = 20 }).Contains("20") && AIGatherMore.StopWords("offline", new AIGatherMore.Facts()).Contains("브리지"),
+            "GM5. stop words for over_cap and offline");
         string old = AIGoalCount.StepJson("total", 8, Bag(12), 4, 12);
         Program.Check(AIGoalCount.StepJson("total", 8, Bag(12), 4, 12, null) == old
             && AIGoalCount.StepJson("total", 8, Bag(12), 4, 12, "on") == "{\"count_is\":\"total\",\"count\":8,\"have\":12,\"left\":0,\"close\":false,\"over\":4,\"more\":\"on\"}"
@@ -228,8 +237,10 @@ public static class GatherMoreTests
         Program.Check(AIGatherMore.TargetOut(8, -1, true, false, false, false) == null && AIGatherMore.TargetOut(9, -1, true, false, false, false) == "hits"
             && AIGatherMore.TargetOut(9, -1, false, false, false, false) == "hits" && AIGatherMore.TargetOut(-1, -1, true, false, false, false) == null
             && AIGatherMore.TargetOut(5, 4, true, false, false, false) == "pick" && AIGatherMore.TargetOut(5, 4, false, false, false, false) == null && AIGatherMore.TargetOut(5, 5, true, false, false, false) == null
+            && AIGatherMore.TargetOut(7, 0, true, false, false, false) == "pick" && AIGatherMore.TargetOut(-1, 0, true, false, false, false) == "pick"
+            && AIGatherMore.TargetOut(7, 0, false, false, false, false) == null && AIGatherMore.TargetOut(-1, 0, false, false, false, false) == null
             && AIGatherMore.TargetOut(1, 50, true, true, false, false) == "base" && AIGatherMore.TargetOut(1, 50, true, false, true, false) == "yield" && AIGatherMore.TargetOut(1, 50, true, false, false, true) == "room",
-            "GMT 사용자 결정 1. a target is left out over 8 hits with its tool (8 kept, 9 out; the same 8 for an object hit with the weapon), for a pick short of its hits (not for a weapon's object), a base (HEAD 결정 7), another member, no room");
+            "GMT 사용자 결정 1. a target is left out over 8 hits with its tool (8 kept, 9 out; the same 8 for an object hit with the weapon), for a broken/short pick (pickDur == 0 or hits > pickDur, not for a weapon's object), a base (HEAD 결정 7), another member, no room");
         AIGatherMore.ClearMarks();
         AIGatherMore.SetMark("gpt", "Wood", true, 10f, 0f, 100f); AIGatherMore.SetMark("grok", "Wood", false, 20f, 0f, 100f); AIGatherMore.SetMark("claude", "Wood", true, 0f, 0f, 100f);
         var wood = new List<string> { "Wood" };
@@ -291,9 +302,19 @@ public static class GatherMoreTests
             .Where(f => Regex.IsMatch(File.ReadAllText(f), @"\.More = |\.MoreOut = |\.MoreStop = ")).Select(Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal).ToList();
         Program.Check(setMore.SequenceEqual(new[] { "AIBrain.GatherMore.cs" }) && !sc.Contains("f.More = ") ,
             "GMW. GatherFacts.More, GatherRow.More / MoreOut and EndedRow.MoreStop are written only by the wiring: " + string.Join(", ", setMore));
-        Program.Check(w.Contains("AIEdge.IsProtectedRoot(t.tile) || AIEdge.IsProtectedWall(t.tile)") && w.Contains("GatherPickDurability(server, player, out pickDur,")
+        Program.Check(w.Contains("AIEdge.IsProtectedRoot(t.tile) || AIEdge.IsProtectedGatherWall(t.tile)") && w.Contains("GatherPickDurability(server, player, out int pickDur,")
+            && w.Contains("AIBody.PlannedMiningTool(server, player, wall,")
             && w.Contains("AITunnel.PlannedDamage(server, player, out _, out _, wall: false)") && w.Contains("AITunnel.PlannedBreakDamage(server, player, rootDmg, out _)") && w.Contains("planned.plan.totalHits"),
-            "GMW. a row's left-out facts: protected base perimeter/door-side root or wall, the pick durability the hand rules read, hits with the wall / root / object damage, a dig's planned hits");
+            "GMW. a row's left-out facts: protected base perimeter/door-side/area root or wall, the pick durability (bare hands → 0, infinite tools preserved), hits with the wall / root / object damage, a dig's planned hits");
+        string ga = Src("AIGathering.cs");
+        Program.Check(pl.Contains("internal static bool IsUpperDown => S._down != null;")
+            && w.Contains("f.UpperDown = AIPlanner.IsUpperDown;")
+            && w.Contains("OverCap = AIGatherMore.OverCapFor(g.count)")
+            && w.Contains("AIBaseWidenSteps.IsWallItem(id)")
+            && w.Contains("internal static bool GatherMoreOnActive => GatherMoreOffWhy() == null && MoreRunNow()?.On == true && MoreRunNow()?.StopCode == null;")
+            && w.Contains("internal static bool GatherMoreHasWorkingPick(World server, Entity player, bool wall = true)")
+            && ga.Contains("AIBrain.GatherMoreOnActive && !AIBrain.GatherMoreHasWorkingPick(server, player, wall: target.Kind == \"mine\")"),
+            "GMW. safety guards wired: upper offline (IsUpperDown), OverCapFor, wall block exclusion (IsWallItem), and gather_group active pick check");
     }
 
     static void Brief()

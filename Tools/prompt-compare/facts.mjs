@@ -508,14 +508,38 @@ export const FACTS = [
   } },
   { id: 'cook.ingredients', stage: '6a', what: '요리 재료 가방 수량(key = 품목)', find({ report: r }) {
     const raw = String(r.cook?.ingredients || '').trim();
-    if (!raw || raw === '없음') return [];
+    if (!raw || raw === '없음' || raw.startsWith('보유 재료 ')) return [];
     const out = [], bag = r.me?.bag || {};
-    for (const m of raw.matchAll(/([A-Z][A-Za-z0-9_]*)\s+(\d+)/g)) {
-      const item = m[1], qty = m[2];
-      out.push({ place: 'cook.ingredients', key: item, value: qty, form: 'ko', text: `${item} ${qty}` });
+    const pushItem = (item, qty, text) => {
+      out.push({ place: 'cook.ingredients', key: item, value: qty, form: 'ko', text });
       const bq = bag[item] ?? 0;
       out.push({ place: 'me.bag', key: item, value: String(bq), form: 'num', text: `"${item}":${bq}` });
+    };
+    const parseNameQtyList = (s) => {
+      for (const part of s.split(/\s*,\s*/)) {
+        const trimmed = part.trim();
+        const m = trimmed.match(/^(.+?)\s+(\d+)$/);
+        if (m) pushItem(m[1].trim(), m[2], trimmed);
+      }
+    };
+    const segs = raw.split(/\s*\/\s*/);
+    if (segs.some((seg) => /^.+?\((?:가방|상자|전초기지\s)/.test(seg))) {
+      for (const seg of segs) {
+        const m = seg.match(/^(.+?)\((가방\s+(\d+)(?:·[^()]+)?)\)(?::.*)?$/);
+        if (!m) continue;
+        const item = m[1].trim();
+        pushItem(item, m[3], `${item}(${m[2]})`);
+      }
+      return out;
     }
+    if (/^(?:가방|상자|전초기지\s[^\n/]*?상자):\s*/.test(raw)) {
+      for (const seg of segs) {
+        const bagSeg = seg.match(/^가방:\s*(.+)$/);
+        if (bagSeg) parseNameQtyList(bagSeg[1]);
+      }
+      return out;
+    }
+    parseNameQtyList(raw);
     return out;
   } },
   { id: 'station.known', stage: '6b', what: '아는 시설 하나(key = 품목@x,y, 자리만 셈)', find({ report: r, facts }) {

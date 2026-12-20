@@ -196,13 +196,11 @@ public static partial class UnusedTests
     {
         string share = BagTidyTests.Src("AIShare.Tidy.cs"), bag = BagTidyTests.Src("AIShare.BagTidy.cs"), cs = BagTidyTests.Src("AIBrain.CraftScript.cs"), menu = BagTidyTests.Src("AIInventoryMenu.cs"),
             pshare = BagTidyTests.Src("AIPlanner.Share.cs"), sort = BagTidyTests.Src("AIShare.ChestSort.cs"), mv = BagTidyTests.Src("AIPlanner.UnusedMove.cs");
-        Check(share.Contains("if (AITestSwitches.ChestSortActive) res.AddRange(AIPlanner.UnusedSteps(")
-            && share.Contains("AppendTidySteps(res,") && bag.Contains("AppendTidySteps(res,")
-            && bag.Contains("res.AddRange(AIPlanner.UnusedRows(w, p, wait, "),
-            "X7a wiring 5-1: T1 · T2 (TidySteps), ① · ② (NamedTidySteps) put the moves as store steps; T3 · ⑥ as rows after the bag rows");
-        Check(System.Text.RegularExpressions.Regex.Matches(cs, @"IdleStoreRow\(server, player, o, id, d\.TidyCount, d\.TidyWhere, AIBody\.Current\?\.Key \?\? """", AIPlanner\.UnusedRowSlot\(server, player, d\.Item, d\.TidyWhere\)\)").Count == 2
-            && menu.Contains("string where, string currentKey, int slot = -1)") && menu.Contains("&& (slot == -1 || i.slot == slot));"),
-            "X7a wiring: the idle tidy's two store rows (T3 · ⑥) name the gear row's slot; IdleStoreRow's slot (-1 the first as before, -2 none)");
+        Check(share.Contains("res.AddRange(AIPlanner.UnusedSteps(") && !bag.Contains("NamedTidySteps(")
+            && !bag.Contains("AIPlanner.UnusedRows(") && !cs.Contains("AIPlanner.UnusedRowSlot("),
+            "X7a: explicit tidy expands marked gear moves without idle or per-step storage");
+        Check(mv.Contains("AIUnusedMove.StepCheck(mv, now, room)") && menu.Contains("slot == -1 || i.slot == slot"),
+            "X7a: marked gear is rechecked and moved from its designated slot");
         Check(pshare.Contains("if (cur.Slot >= 0) UnusedStepDone(server, player, cur);")
             && sort.Contains("f.UnusedWaiting = UnusedWaitBoard.Shared.Waiting(b.Id, now);")
             && mv.Contains("new PlanStep(\"store\", mv.Item, 1, mv.To, slot: mv.Slot)") && mv.Contains("if (!AITestSwitches.ChestSortActive || server == null) return none;"),

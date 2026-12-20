@@ -145,6 +145,7 @@ namespace BrkScene
     public sealed partial class Build
     {
         public World server; public Entity player; public Obs o; public List<ObjectID> wanted = new List<ObjectID>(); public bool gatherOre, foodNeed;
+        public ObjectID gatherGoalItem; public bool nonExploreVisible;
         // the scan as it is: its rows hold no text (the drop words and the why the 254a5837 scan built had no reader left)
         public List<(float d, Entity e, ObjectID id, float3 p, int hp, bool prog, List<ObjectID> gives, bool hunger)> brk
             = new List<(float d, Entity e, ObjectID id, float3 p, int hp, bool prog, List<ObjectID> gives, bool hunger)>();
@@ -211,6 +212,19 @@ namespace BrkScene
             var ore = Scan(true, true, ObjectID.Mushroom); var oreSelf = Scan(true, true, ObjectID.CopperOreBoulder);
             Program.Check(!Has(ore, ObjectID.CopperOreBoulder) && ore.blocks.Count == 1 && ore.blocks[0].Contains("드릴이 필요") && oreSelf.blocks.Count == 1 && !Has(oreSelf, ObjectID.CopperOreBoulder),
                 $"FP9f an ore boulder a goal wants (its ore, or itself): never offered, the drill note once [{string.Join(" | ", ore.blocks)}]");
+
+            // D2 blocking grave break: offered only on explicit Gather goal for Grave (never via craft-prep wanted or other goals)
+            var gw = new World(); var gem = gw.EntityManager;
+            var gp = gem.New(); gem.Put(gp, new ObjectDataCD()); gem.Put(gp, new LocalTransform { Position = float3.zero }); gem.Put(gp, new HealthCD { health = 100 });
+            var ge = gem.New(); gem.Put(ge, new ObjectDataCD { objectID = ObjectID.Grave }); gem.Put(ge, new LocalTransform { Position = new float3(2, 0, 0) }); gem.Put(ge, new HealthCD { health = 20 }); gem.Put(ge, new PlayerGraveCD());
+            var gents = gem.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<LocalTransform>(), ComponentType.ReadOnly<HealthCD>()).ToEntityArray(Allocator.Temp);
+            var gNo = new Build { server = gw, player = gp, o = new Obs { pos = float3.zero, hunger = 90 }, wanted = new List<ObjectID> { ObjectID.Grave }, gatherOre = true, gatherGoalItem = ObjectID.Wood };
+            gNo.ScanNow(gents);
+            var gYes = new Build { server = gw, player = gp, o = new Obs { pos = float3.zero, hunger = 90 }, wanted = new List<ObjectID> { ObjectID.Grave }, gatherOre = true, gatherGoalItem = ObjectID.Grave };
+            gYes.ScanNow(gents);
+            Program.Check(!Has(gNo, ObjectID.Grave) && !gNo.nonExploreVisible
+                && Prog(gYes, ObjectID.Grave) && gYes.nonExploreVisible && gYes.brk.Find(x => x.id == ObjectID.Grave).gives.Contains(ObjectID.Grave),
+                "FP9i D2: PlayerGrave break offered and marked visible only for explicit gather Goal.item match, never for wanted-only or other goals");
         }
     }
 

@@ -629,7 +629,7 @@ public static partial class BasePlanMoveTests
                       && startTake.Contains("AIActions.Make(AIInventory.MenuCandidate(move))") && startTake.Contains("AIBody.StartSkill(server, player, skill, now)")
                       && startTake.Contains("takeRun.WorldId =") && startTake.Contains("takeRun.BaseX = rec.BaseX;") && startTake.Contains("takeRun.BaseY = rec.BaseY;")
                       && invMoveSrc.Contains("public bool silentFailure;")
-                      && invSrc.Contains("public override bool SuppressFailureReport => _move != null && _move.silentFailure;")
+                      && invSrc.Contains("public override bool SuppressFailureReport => _move != null && _move.silentFailure || _drop?.Unconfirmed == true;")
                       && invSrc.Contains("if (AIInventory.Errand(_move.mode) && !_move.silentFailure) _errandGoal = AIGoals.Goal;")
                       && invSrc.Contains("if (_move == null || !_move.silentFailure)")
                       && brain.Contains("|| s.SuppressFailureReport;"),

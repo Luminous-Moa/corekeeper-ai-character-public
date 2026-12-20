@@ -156,7 +156,7 @@ public static class ChestSortDS1Tests
         string share = Src("AIShare.Deposits.cs"), dep = Body(share, "public static List<PlanStep> DepositSteps(bool atBaseOnly, bool carried = false)");
         int first = dep.IndexOf("if ((owed.Count == 0 && !(carried && DeferAny())) || !m.Placed) return res;", StringComparison.Ordinal), dl = dep.IndexOf("var defer = atBaseOnly && carried ? DeferDeposits(m.Server, m.Player, dbase) : null;", StringComparison.Ordinal),
             empty = dep.IndexOf("if (owed.Count == 0 && defer == null) return res;", StringComparison.Ordinal), sum = dep.IndexOf("        if (defer != null) foreach (var (dit, dn) in defer) sum[dit] = AIChestSortDefer.DepositSum(sum.TryGetValue(dit, out int dv) ? dv : 0, dn);", StringComparison.Ordinal),
-            only = dep.IndexOf("if (only != null) foreach", StringComparison.Ordinal), pick = dep.IndexOf("DepositChestIn(m.Server, m.Player, id, m.X, m.Y, dbase)", StringComparison.Ordinal);
+            only = dep.IndexOf("if (only != null) foreach", StringComparison.Ordinal), pick = dep.IndexOf("DepositChestInInternal(m.Server, m.Player, id, m.X, m.Y, dbase, materialPlans: mp)", StringComparison.Ordinal);
         Check(first > 0 && dl > first && empty > dl && sum > empty && only > sum && pick > only, "규칙 5: DepositSteps(true) — the carried items into the one sum per item, then the bag cut and DepositChestIn (by the roles) as for any owed item");
         Check(dep.Contains("int bag = AIInventory.Available(m.Server, m.Player, id), n = Math.Min(kv.Value, bag);"), "the bag cuts the deposit as before (min(carried, bag))");
         string d = Src("AIShare.ChestSortDefer.cs"), dd = Body(d, "internal static List<(string item, int n)> DeferDeposits(");
@@ -322,7 +322,7 @@ public static class ChestSortDS1Tests
         Check(Early(gate) && ifirst > 0 && dg > ifirst && ex > dg, "the step-start gate: after the marks and the step done first, before the A path's expansion (only a marked LLM store reaches it)");
         string first = Body(pr, "private static bool StoreRouteFirst(");
         Check(first.Contains("bool defer = AIShare.StoreDeferPick(server, player, c, AIPlanRules.IsHostTrigger(S.PlanTrigger)) == DeferPick.Defer;") && first.Contains("var r = defer ? null : AIShare.StoreRouteExpand(server, player, c, 0, out ask);")
-              && first.IndexOf("DeferReceivedFirstStep(", StringComparison.Ordinal) > first.IndexOf("bool defer", StringComparison.Ordinal), "step 1 carried: the goal that ran ends, the start helper ends it on the next tick (as done / blocked)");
+              && first.IndexOf("bool ran = DeferReceivedFirstStep(", StringComparison.Ordinal) > first.IndexOf("bool defer", StringComparison.Ordinal), "step 1 carried: the goal that ran ends, the start helper ends it on the next tick (as done / blocked)");
         Check(Early(Body(pr, "private static PlanStep DeferReturnBefore(")) && Body(pr, "private static void DeferReturnFront(").Contains("AITestSwitches.ChestSortActive"), "규칙 6's hooks return first while off");
         string sw = Src("AIDecisions.cs");
         Check(sw.Contains("public static bool ChestSortDefer = true;") && sw.Contains("ChestSortDefer = !cdOff;") && sw.Contains("string cdSay = !ChestSortActive ? null :") && AIChestSortDefer.SwitchOffFile == "chestsort-defer.off",

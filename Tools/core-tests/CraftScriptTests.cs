@@ -394,25 +394,34 @@ public static class CookWorkScene
 
         foreach (var chestStep in new[] { GoalKind.Store, GoalKind.Take })
         {
-            var errNoWay = F(chestStep, 1); errNoWay.ErrandFailed = true; errNoWay.ChestNoWay = true; errNoWay.ChestNote = "가지 못함";
+            var errNoWay = F(chestStep, 1); errNoWay.ErrandFailed = true; errNoWay.ChestNoWay = true;
+            errNoWay.ChestFailure = ChestBlock.FromErrand(ErrandFailKind.WalkBlocked, "가지 못함");
             var pErrNoWay = new CraftScriptState(1).Decide(new List<CraftRow>(), errNoWay, P);
             Program.Check(pErrNoWay.Blocked && pErrNoWay.FacilityAccess && pErrNoWay.MoveBlocked && pErrNoWay.WorkWay == default,
                 "chest errand WalkBlocked sets FacilityAccess: " + chestStep);
 
-            var errOther = F(chestStep, 1); errOther.ErrandFailed = true; errOther.ChestNoWay = false; errOther.ChestNote = "품목 부족 또는 가득 참";
+            var errOther = F(chestStep, 1); errOther.ErrandFailed = true;
+            errOther.ChestFailure = ChestBlock.FromErrand(chestStep == GoalKind.Store ? ErrandFailKind.ChestFull : ErrandFailKind.MissingItem, "품목 부족 또는 가득 참");
             var pErrOther = new CraftScriptState(1).Decide(new List<CraftRow>(), errOther, P);
             Program.Check(pErrOther.Blocked && !pErrOther.FacilityAccess && !pErrOther.MoveBlocked,
                 "chest errand non-walk failure leaves FacilityAccess false: " + chestStep);
 
-            var noCandNoWay = F(chestStep, 1); noCandNoWay.ChestNoWay = true; noCandNoWay.ChestNote = "가는 길 없음";
+            var noCandNoWay = F(chestStep, 1); noCandNoWay.ChestNoWay = true;
+            noCandNoWay.ChestFailure = new ChestBlock(StepWhy.ChestNoWay, "가는 길 없음", true);
             var pNoCandNoWay = new CraftScriptState(1).Decide(new List<CraftRow>(), noCandNoWay, P);
             Program.Check(pNoCandNoWay.Blocked && pNoCandNoWay.FacilityAccess && pNoCandNoWay.MoveBlocked && pNoCandNoWay.WorkWay == default,
                 "chest no-candidate route failure sets FacilityAccess: " + chestStep);
 
-            var noCandFull = F(chestStep, 1); noCandFull.ChestNoWay = false; noCandFull.ChestNote = "빈 칸 없음";
+            var noCandFull = F(chestStep, 1);
+            noCandFull.ChestFailure = new ChestBlock(chestStep == GoalKind.Store ? StepWhy.NoChestRoom : StepWhy.BagNoRoom, "빈 칸 없음");
             var pNoCandFull = new CraftScriptState(1).Decide(new List<CraftRow>(), noCandFull, P);
-            Program.Check(pNoCandFull.Blocked && !pNoCandFull.FacilityAccess,
-                "chest no-candidate full/missing leaves FacilityAccess false: " + chestStep);
+            Program.Check(pNoCandFull.Blocked && !pNoCandFull.FacilityAccess && pNoCandFull.BlockedKind == noCandFull.ChestFailure.Kind,
+                "chest no-candidate full leaves FacilityAccess false: " + chestStep);
+
+            var missing = F(chestStep, 1); missing.ChestNoWay = true;
+            var fallback = new CraftScriptState(1).Decide(new List<CraftRow>(), missing, P);
+            Program.Check(fallback.BlockedKind == StepWhy.ChestUnknown && !fallback.MoveBlocked && !fallback.FacilityAccess,
+                "no candidate diagnosis yields an unknown reason even with a named access flag: " + chestStep);
         }
     }
 
@@ -500,7 +509,7 @@ public static class CookWorkScene
         Program.Check(p.Blocked && p.BlockedWhy == "꺼낼 것도 기다릴 가공도 없음", "smelttake C: another running skill (no wait row under its key) → blocked as before: " + p.Rule + " " + p.BlockedWhy);
 
         // A — O 판 0 t=5270.7 #1734: beside the furnace, its output CopperBar 13 mine, the bag with no free slot (no take row, no wait row)
-        const string bagWhy = "가방에 CopperBar을(를) 받을 자리 없음 — 가방을 비우거나(store) 다른 일";
+        const string bagWhy = "가방에 CopperBar을(를) 받을 자리 없음";
         p = new CraftScriptState(1).Decide(new List<CraftRow> { R("", "travel:x", "explore") }, At(5270.7f, busy: false, why: bagWhy), P);
         Program.Check(p.Blocked && p.BlockedWhy == "꺼낼 것도 기다릴 가공도 없음: " + bagWhy, "smelttake A (O 판 0 t=5270.7): the bag full → still blocked, with the why the build had: " + p.BlockedWhy);
         // B — L8 t=4157.9 #941: the furnace out of view and no way to it (no walk row; AISmelt's why)
@@ -546,7 +555,9 @@ public static class CookWorkScene
     static void SmeltTakeNoRowWhy()
     {
         const string note = "이 시설의 CopperBar은(는) 남이 넣은 것의 결과 20 — 내가 꺼낼 수 있는 수 지금 0·나올 것 0";
-        const string bag = "가방에 CopperBar을(를) 받을 자리 없음 — 가방을 비우거나(store) 다른 일";
+        const string bag = "가방에 CopperBar을(를) 받을 자리 없음";
+        string clear = AISmeltRules.ClearLabel("CopperBar", 2, "출력 칸", "Furnace", "다른 재료");
+        Program.Check(clear.Contains("기지 공용 자원") && !clear.Contains("store"), "smelt clear retains the shared ownership fact without a storage suggestion");
         string Block(string why, bool empty)
         {
             var f = F(GoalKind.Smelt, 7868f, "take"); f.SmeltWhy = empty ? "" : why ?? "";   // AISmelt.ScriptWhy
@@ -561,7 +572,7 @@ public static class CookWorkScene
         Program.Check(w == note && e && Block(w, e) == "꺼낼 것도 기다릴 가공도 없음", "smelttake 중-1: an empty take, the bag with room → the same");
         // O 판 D Gemini #2476 / O 판 0 #1734: mine 20 there, the bag full → the bag's words
         w = AISmeltRules.TakeNoRowWhy("CopperBar", true, 0, true, 20, 20, "", out e);
-        Program.Check(w == bag && !e && Block(w, e) == "꺼낼 것도 기다릴 가공도 없음: " + bag, "smelttake 중-1: mine there and the bag full → the bag's why (one '—'): " + Block(w, e));
+        Program.Check(w == bag && !e && Block(w, e) == "꺼낼 것도 기다릴 가공도 없음: " + bag, "smelttake 중-1: mine there and the bag full → the bag's why alone: " + Block(w, e));
         // no TakeShare → the bag's words as before; nothing there → none
         w = AISmeltRules.TakeNoRowWhy("CopperBar", true, 0, false, 0, 0, "", out e);
         Program.Check(w == bag && !e, "smelttake 중-1: no share and the bag full → the bag's words as before");
@@ -592,23 +603,49 @@ public static class CookWorkScene
 
     static void Chest()
     {
+        var observed = new ChestBlocks();
+        observed.Note(2, 1, "Wood", 8, 0, 42, false, new ChestBlock(StepWhy.ShareShort, "내 몫 부족"));
+        observed.Note(2, 1, "Wood", 4, 3, 0, true, new ChestBlock(StepWhy.BagNoRoom, "가방 공간 부족"));
+        observed.Note(2, 1, "Wood", 8, 0, 43, false, new ChestBlock(StepWhy.ShareShort, "내 몫 부족"));
+        observed.Note(7, 1, "Wood", 5, 0, 44, false, new ChestBlock(StepWhy.ShareShort, "내 몫 부족"));
+        var summary = observed.Summary(false, "상자", 100);
+        Program.Check(summary.Kind == StepWhy.BagNoRoom && summary.Words.Contains("재고 9개") && summary.Words.Contains("내 몫 3개")
+            && summary.Words.Contains("(7,1)") && !summary.MoveBlocked, "chest observations count a visible chest once and keep the furthest failure");
+        var unknown = new ChestBlocks();
+        unknown.Note(1, 1, "Wood", 0, 0, 23, false, new ChestBlock(StepWhy.NotInChest, "확인한 품목 없음"));
+        unknown.Note(2, 1, "Wood", -1, -1, 0, false, ChestBlock.Unknown());
+        Program.Check(unknown.Summary(false, "상자", 100).Kind == StepWhy.ChestUnknown, "an unread chest rules out a global stockout");
+        foreach (var (kind, cls) in new[] { (ErrandFailKind.BagNoRoom, "bag_no_room"), (ErrandFailKind.ShareShort, "share_short"),
+            (ErrandFailKind.WalkBlocked, "chest_no_way"), (ErrandFailKind.Other, "chest_unknown"), (ErrandFailKind.MissingItem, "no_source"),
+            (ErrandFailKind.ChestFull, "no_place"), (ErrandFailKind.NoItem, "no_item") })
+        {
+            var failure = ChestBlock.FromErrand(kind, "사유");
+            var f = F(GoalKind.Take, 0); f.ChestFailure = failure; f.TakeMoved = 2; f.TakeCount = 5;
+            var blocked = new CraftScriptState(1).Decide(new List<CraftRow>(), f, P);
+            var start = AIStepResult.Decide(new StepEndIn { Path = StepPath.CannotStart, GoalDo = "store", Why = failure.Kind, MoveBlocked = failure.MoveBlocked });
+            Program.Check(blocked.Blocked && blocked.BlockedWhy.Contains("나머지 3개") && AIStepResult.ClsOf(blocked.BlockedKind) == cls &&
+                start.Cls == cls && start.MoveBlocked == (kind == ErrandFailKind.WalkBlocked), $"candidate and pre-start block share class {cls}");
+        }
         var rows = new List<CraftRow> { R(CraftRole.Chest, "chest:take:1,1") };
         var p = new CraftScriptState(1).Decide(rows, F(GoalKind.Take, 0), P);
         Program.Check(K(rows, p) == "chest:take:1,1" && p.Rule == "C6-상자심부름", "take: the chest errand first (the targeted chest's direct row or the loaded one)");
         rows = new List<CraftRow>();
         p = new CraftScriptState(1).Decide(rows, F(GoalKind.Take, 0), P);
-        Program.Check(p.Blocked && p.BlockedWhy.StartsWith(CraftScriptState.TakeNoChestHead, StringComparison.Ordinal), "take: no chest errand row → blocked at once (no chest is opened to look; the words say the scope)");
+        Program.Check(p.Blocked && p.BlockedKind == StepWhy.ChestUnknown, "take: no chest errand row → blocked at once (no chest is opened to look; the words say the scope)");
         rows = new List<CraftRow> { R(CraftRole.ChestPrep, "prep:chest") };
         Program.Check(K(rows, new CraftScriptState(1).Decide(rows, F(GoalKind.Store, 0), P)) == "prep:chest" && new CraftScriptState(1).Decide(rows, F(GoalKind.Take, 0), P).Blocked,
             "store: no chest → the chest preparation way; take never builds a chest (blocked)");
         // CS-1 (이동 재구축 3c-3): a chest errand of this goal failed — tried once: blocked though a chest row (another chest) is there, the
-        // step's why as before (Store NoChestRoom · Take NotInChest), the words the tried chest's (ChestNote); not failed — the errand as before
+        // failure classification and words are from the attempted errand.
         rows = new List<CraftRow> { R(CraftRole.Chest, "chest:take:2,2"), R(CraftRole.ChestPrep, "prep:chest") };
-        var ft = F(GoalKind.Take, 0); ft.ErrandFailed = true; ft.ChestNote = "상자 (1,1)에 Wood 꺼내러 갔으나 가는 길에서 막힘(x) — 길이 열리면(막은 것이 비키거나 파이면) 꺼낼 수 있음";
-        var fs = F(GoalKind.Store, 0); fs.ErrandFailed = true; fs.ChestNote = "아직 안 넣음 — 상자 (1,1)에 …";
+        var ft = F(GoalKind.Take, 0); ft.ErrandFailed = true;
+        var fs = F(GoalKind.Store, 0); fs.ErrandFailed = true;
+        ft.ChestFailure = ChestBlock.FromErrand(ErrandFailKind.WalkBlocked, AIStockWords.TriedChestWords(1, 1, "Wood", false, "길 막힘", ErrandFailKind.WalkBlocked));
+        fs.ChestFailure = ChestBlock.FromErrand(ErrandFailKind.ChestFull, AIStockWords.TriedChestWords(1, 1, "Wood", true, "빈 칸 없음", ErrandFailKind.ChestFull));
         var pt = new CraftScriptState(1).Decide(rows, ft, P); var ps = new CraftScriptState(1).Decide(rows, fs, P);
         var ok = new CraftScriptState(1).Decide(rows, F(GoalKind.Take, 0), P);
-        Program.Check(pt.Blocked && pt.BlockedWhy == ft.ChestNote && pt.BlockedKind == StepWhy.NotInChest && ps.Blocked && ps.BlockedWhy == fs.ChestNote && ps.BlockedKind == StepWhy.NoChestRoom
+        Program.Check(pt.Blocked && pt.BlockedWhy == ft.ChestFailure.Words && pt.BlockedKind == StepWhy.ChestNoWay && pt.MoveBlocked && !pt.FacilityAccess
+                      && ps.Blocked && ps.BlockedWhy == fs.ChestFailure.Words && ps.BlockedKind == StepWhy.NoChestRoom
                       && !ok.Blocked && ok.Rule == "C6-상자심부름",
             $"CS-1 a failed chest errand of this goal: tried once — blocked with the tried chest's words though another chest row stands ({pt.BlockedWhy}); not failed: the errand row as before");
     }
@@ -812,7 +849,7 @@ public static class CookWorkScene
         Program.Check(cs.Contains("internal static bool CraftScriptGoal => Goal.IsReal && CraftStepRules.It.Owns(Goal.kind);")
             && cs.Contains("internal static bool CraftScriptInCharge => CraftScriptGoal && !DestApproachOn && !AICombatChoices.On && !S._inCombat && !AITestControl.Held;"),
             "scope: an owned goal outside destination approach, combat and host hold");
-        Program.Check(ss.Contains("InCharge = () => CraftScriptInCharge || IdleInCharge || TidyWaitInCharge,")
+        Program.Check(ss.Contains("InCharge = () => CraftScriptInCharge || IdleInCharge,")
             && ss.Contains("PickSafe = CraftScriptPickSafe, Apply = CraftScriptApply, Frame = CraftScriptFrame, Ended = CraftScriptEnded,"),
             "craft owns regular, idle and tidy work and its supporting inventory rules stay enabled");
         var safe = RoslynRules.FindMethod(RoslynRules.Parse("AIBrain.CraftScript.cs"), "CraftScriptPickSafe", "AIBrain");
@@ -839,10 +876,9 @@ public static class CookWorkScene
         var frame = RoslynRules.FindMethod(RoslynRules.Parse("AIBrain.CraftScript.cs"), "CraftScriptFrame", "AIBrain");
         Program.Check(!cs.Contains("AIExpedition.Active") && !cs.Contains("AIExpedition.CloseList") && !cs.Contains("AILife.LeaveNavigation()") && !cs.Contains("AIInventoryMenu.Reset(")
             && !RoslynRules.HasMemberAccess(frame, "AIExpedition.Active") && RoslynRules.HasIdentifier(frame, "IdleInCharge")
-            && cs.Contains("internal static bool IdleInCharge => !Goal.IsReal && AIPlanner.Idle.Active && !AICombatChoices.On && !S._inCombat && !AITestControl.Held;")
-            && cs.Contains("!AIPlanner.HostHoldOpen && !AICombatChoices.On && !S._inCombat && !AITestControl.Held;"),
-            "menus (2-7): no menu guard or close in the frame or the ownership checks; the combat and host-hold holds stay (regular, idle, tidy)");
-        Program.Check(menu.Contains("        return ChestErrand(world, player, observation, currentKey, g, memory);") && menu.Contains("private static AICandidate ChestErrand(World world, Entity player, AIObservation observation, string currentKey, AIGoal g, AIBase.ChestMem memory, ObjectID item = ObjectID.None)"),
+            && cs.Contains("internal static bool IdleInCharge => !Goal.IsReal && AIPlanner.Idle.Active && !AICombatChoices.On && !S._inCombat && !AITestControl.Held;"),
+            "menus: combat and test holds stay in the idle work ownership check");
+        Program.Check(menu.Contains("        return ChestErrand(world, player, observation, currentKey, g, memory, blocks: blocks);") && menu.Contains("private static AICandidate ChestErrand(World world, Entity player, AIObservation observation, string currentKey, AIGoal g, AIBase.ChestMem memory, ObjectID item = ObjectID.None, ChestBlocks blocks = null)"),
             "the goal chest errand is the same code split at its chest (the ① rules use the second half for a chest they choose)");
     }
 }

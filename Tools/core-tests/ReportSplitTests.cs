@@ -73,8 +73,8 @@ public static class ReportSplitTests
         var gatRoot = RoslynRules.Parse("AIReportGather.cs");
 
         var effects = root.GetProperty("effects").EnumerateArray().ToList();
-        Program.Check(root.GetProperty("v").GetInt32() == 3 && effects.Count == 65 && effects.Select(e => e.GetProperty("row").GetInt32()).Distinct().Count() == 33,
-            $"RSPLIT-0 rereads.json v3: the report's side effects, 33 rows of 65 places ({effects.Count} places)");
+        Program.Check(root.GetProperty("v").GetInt32() == 3 && effects.Count == 69 && effects.Count(e => e.GetProperty("how").GetString() != "gone") == 56 && effects.Select(e => e.GetProperty("row").GetInt32()).Distinct().Count() == 33,
+            $"RSPLIT-0 rereads.json v3: the report's side effects, 33 rows of 69 places, 56 non-gone ({effects.Count} places)");
 
         // (가) Render and all reachable AIPlanReport methods call no non-gone effect of rereads.json
         var reachable = ReachableMethods(repRoot, "Render");

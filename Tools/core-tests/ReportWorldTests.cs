@@ -29,6 +29,7 @@ public static class ReportWorldTests
         Stage9bB2BaseFurnaceV4AndN11Prime();
         Stage9bB3BaseFurnaceSingleReadConsistency();
         Stage9bB4SmeltUsableAndShareAlignment();
+        CookComboFactsAndOrdering();
     }
 
     static void FoodAndHunger()
@@ -144,33 +145,26 @@ public static class ReportWorldTests
 
     static void CookPairsAndPots()
     {
-        CookPairEval Pred(string a, string b, int n)
-        {
-            if (a == "BadA" && b == "BadB") return new CookPairEval { Better = false, CookedHunger = 5, RawA = 10, RawB = 10, Text = "bad", Why = "날로 먹는 편이 나음" };
-            if (a == "Tie1" && b == "Tie1") return new CookPairEval { Better = true, CookedHunger = 30, RawA = 10, RawB = 10, Text = $"Tie1+Tie1 x{n}", Why = "같음1" };
-            if (a == "Tie2" && b == "Tie2") return new CookPairEval { Better = true, CookedHunger = 30, RawA = 10, RawB = 10, Text = $"Tie2+Tie2 x{n}", Why = "같음2" };
-            if (a == "Berry" && b == "Mushroom") return new CookPairEval { Better = true, CookedHunger = 40, RawA = 10, RawB = 10, Text = $"Berry+Mushroom x{n}", Why = "좋음" };
-            if (a == "Mushroom" && b == "Mushroom") return new CookPairEval { Better = true, CookedHunger = 25, RawA = 8, RawB = 8, Text = $"Mushroom+Mushroom x{n}", Why = "좋음" };
-            return null;
-        }
+        bool IsValid(string a, string b)
+            => (a == "BadA" && b == "BadB")
+            || (a == "Tie1" && b == "Tie1")
+            || (a == "Tie2" && b == "Tie2")
+            || (a == "Berry" && b == "Mushroom")
+            || (a == "Mushroom" && b == "Mushroom");
 
-        // Case 1: empty bag
-        AIReportWorld.SelectCookPairs(new List<(string, int)>(), new List<(string, int)>(), Pred, 5, out bool m1, out var b1);
-        // Case 2: valid pair only outside main slots
-        AIReportWorld.SelectCookPairs(new List<(string, int)> { ("Berry", 2), ("Mushroom", 2) }, new List<(string, int)>(), Pred, 5, out bool m2, out var b2);
+        // Case 1: empty main slots
+        AIReportWorld.SelectCookPairs(new List<(string, int)>(), IsValid, out bool m1);
+        // Case 2: single item with count 1 cannot pair with itself
+        AIReportWorld.SelectCookPairs(new List<(string, int)> { ("Mushroom", 1) }, IsValid, out bool m2);
         // Case 3: same ingredient split across two main slots (1 + 1)
-        AIReportWorld.SelectCookPairs(new List<(string, int)> { ("Mushroom", 2) }, new List<(string, int)> { ("Mushroom", 1), ("Mushroom", 1) }, Pred, 5, out bool m3, out var b3);
-        // Case 4: better=false pair in main slots -> hasValidMainPair true, best null
-        AIReportWorld.SelectCookPairs(new List<(string, int)> { ("BadA", 1), ("BadB", 1) }, new List<(string, int)> { ("BadA", 1), ("BadB", 1) }, Pred, 5, out bool m4, out var b4);
-        // Case 5: tied gain & cookedHunger -> keeps first pair
-        AIReportWorld.SelectCookPairs(new List<(string, int)> { ("Tie1", 4), ("Tie2", 4) }, new List<(string, int)> { ("Tie1", 4), ("Tie2", 4) }, Pred, 5, out bool m5, out var b5);
+        AIReportWorld.SelectCookPairs(new List<(string, int)> { ("Mushroom", 1), ("Mushroom", 1) }, IsValid, out bool m3);
+        // Case 4: valid pair in main slots even if raw hunger is higher
+        AIReportWorld.SelectCookPairs(new List<(string, int)> { ("BadA", 1), ("BadB", 1) }, IsValid, out bool m4);
+        // Case 5: single slot with count >= 2 forms a pair
+        AIReportWorld.SelectCookPairs(new List<(string, int)> { ("Tie1", 2) }, IsValid, out bool m5);
 
-        Program.Check(!m1 && b1 == null
-            && !m2 && b2 != null && b2.Text == "Berry+Mushroom x2"
-            && m3 && b3 != null && b3.Text == "Mushroom+Mushroom x1"
-            && m4 && b4 == null
-            && m5 && b5 != null && b5.Text == "Tie1+Tie1 x2",
-            "RW6-9 SelectCookPairs covers all 5 cases (empty, outside-main, split 1+1 main, better=false main, tie keeps first)");
+        Program.Check(!m1 && !m2 && m3 && m4 && m5,
+            "RW6-9 SelectCookPairs covers all 5 main-slot cases (empty, single count=1, split 1+1, valid non-better pair, single count>=2)");
 
         // HungerCD absent (-1) x bagFoodCount (1 vs 0) and threshold boundaries via AIReportWorld.IsHungryForCook
         var otherUsePot = new List<CookInViewPotFact>
@@ -234,7 +228,7 @@ public static class ReportWorldTests
                         bar, null, 1000, true),
                 },
             },
-            Cook = new CookFacts { HasOutput = true, CanCook = true, Ingredients = new List<(string, int)> { ("HeartBerry", 4) }, BestText = "HeartBerry+HeartBerry", BestWhy = "좋음" },
+            Cook = new CookFacts { HasOutput = true, CanCook = true, Ingredients = new List<(string, int)> { ("HeartBerry", 4) } },
             Food = new FoodFacts { Hunger = 68 },
             CanDo = new CanDoCoreFacts
             {
@@ -299,8 +293,6 @@ public static class ReportWorldTests
             {
                 MemPots = new List<CookMemPotFact> { new CookMemPotFact { X = 2, Y = -3, SeenUnix = 700, Last = new PotLook { Id = "CookingPot", X = 2, Y = -3, Dist = 4f, OutId = "CookedSoup", OutN = 1 } } },
                 Ingredients = new List<(string, int)> { ("HeartBerry", 4) },
-                BestText = "HeartBerry+HeartBerry → CookedSoup",
-                BestWhy = "날로 둘 먹는 것보다 배고픔이 같거나 많음",
             },
         };
         string unJson = AIReportWorld.SmeltCanDoJson(wGold, s => s);
@@ -312,7 +304,7 @@ public static class ReportWorldTests
             && unseenJson == "[\"station:Furnace@3,0: 기억한 시설, 칸 상태는 본 적 없음(가서 확인), 내가 넣은 기록 CopperBar 4개분\"]"
             && ckEl.GetProperty("pots").GetString() == "(2,-3) 화면 밖, 5분 전에 봄: CookingPot (2,-3) 4.0칸: 입력 [빈 칸, 빈 칸], 출력 CookedSoup 1"
             && ckEl.GetProperty("ingredients").GetString() == "HeartBerry 4"
-            && ckEl.GetProperty("best").GetString() == "HeartBerry+HeartBerry → CookedSoup — 날로 둘 먹는 것보다 배고픔이 같거나 많음",
+            && !ckEl.TryGetProperty("best", out _),
             "RW6-12b exact golden string parity for unsupported smelt row, unseen remembered station, and CookField");
 
         // Attach experience facts covering: index 0 itemless follow (excluded), index 1 blocked maintain:CopperMiningPick,
@@ -396,7 +388,7 @@ using System.Collections.Generic;
 public static class MemoryOreScene
 {
     enum ObjectID { None, TinOre, IronOre, CopperOre }
-    static class AITravel { public const int ObservedCount = 120; }
+    static class AITravel { public const int ObservedCount = 120; public static byte MapWhy(int p) => p == 99 ? AIMapWhy.ImmuneWall : AIMapWhy.Wall; }
     static void Ensure() { }
     static readonly List<int> _stations = new List<int> { 1 };
     static readonly Dictionary<int, (ObjectID ore, int tile)> _ores = new Dictionary<int, (ObjectID, int)>();
@@ -405,6 +397,7 @@ public static class MemoryOreScene
         foreach (var id in new[] { ObjectID.TinOre, ObjectID.None, ObjectID.IronOre, ObjectID.CopperOre,
             ObjectID.None, ObjectID.CopperOre, ObjectID.None })
             _ores.Add(_ores.Count, (id, _ores.Count));
+        _ores.Add(99, (ObjectID.IronOre, 99));
         return CaptureReportCounts();
     }
 " + capture + "}");
@@ -836,7 +829,7 @@ public static class MemoryOreScene
             !places.Contains("public static string ReportFields(")
             && !exp.Contains("public static string ReportPart(")
             && !planner.Contains("public static string AvoidReportJson(")
-            && mem.Contains("AIReportWorld.MemorySummaryText(AITravel.ObservedCount, _ores.Count, _stations.Count)")
+            && mem.Contains("AIReportWorld.MemorySummaryText(AITravel.ObservedCount, CountOres(ObjectID.None), _stations.Count)")
             && wfacts.Contains("f.KnownPots") && wfacts.Contains("f.SharedStations") && wfacts.Contains("f.WorldBases") && wfacts.Contains("f.StandingBase")
             && !wfacts.Contains("f.Stations")
             && fourZone.Contains("AIReportStock.RenderTeam(input.Stock, esc, out Exception teamError)")
@@ -1725,5 +1718,140 @@ public static class MemoryOreScene
                 && errors.Count == 1 && !uErr.ContainsKey("CopperBar"),
                 "9b-B4 T15-5 (B4-b + error). Input->InProcess->Output never exceeds physical (out, pending) for 1 or 2 members, and share errors omit item without total fallback");
         }
+    }
+
+    static void CookComboFactsAndOrdering()
+    {
+        // 1. SumConfirmedBaseChestItems shared quota deduction across multiple chests
+        var entries = new List<BaseChestHealInput>
+        {
+            new BaseChestHealInput { ItemId = "BombPepper", InChest = 5, Shared = true, BoardN = 5, MineUnseen = 0, SharedBudget = 7 },
+            new BaseChestHealInput { ItemId = "BombPepper", InChest = 5, Shared = true, BoardN = 5, MineUnseen = 0, SharedBudget = 7 },
+            new BaseChestHealInput { ItemId = "Mushroom", InChest = 4, Shared = true, BoardN = 4, MineUnseen = 0, SharedBudget = 0 },
+            new BaseChestHealInput { ItemId = "HeartBerry", InChest = 6, Shared = false },
+        };
+        var summed = AIReportVitals.SumConfirmedBaseChestItems(entries);
+        Program.Check(summed.Count == 2 && summed["BombPepper"] == 7 && summed["HeartBerry"] == 6 && !summed.ContainsKey("Mushroom"),
+            "RW-COOK-1 SumConfirmedBaseChestItems deducts shared budget once across chests and drops zero-available items");
+
+        // 2. CookField renders bag-only, chest-only, outpost chest, both, and empty without best
+        string CookIng(CookFacts ck)
+        {
+            using var d = JsonDocument.Parse("{" + AIReportWorld.CookField(new ReportWorldFacts { Cook = ck }, s => s) + "}");
+            var c = d.RootElement.GetProperty("cook");
+            Program.Check(!c.TryGetProperty("best", out _), "RW-COOK-2a CookField omits best");
+            return c.GetProperty("ingredients").GetString();
+        }
+        string ingNone = CookIng(new CookFacts());
+        string ingBag = CookIng(new CookFacts { Ingredients = new List<(string, int)> { ("Mushroom", 4), ("HeartBerry", 2) } });
+        string ingChest = CookIng(new CookFacts { BaseChestIngredients = new List<(string, int)> { ("BombPepper", 75), ("Mushroom", 56) }, BaseChestScope = "base" });
+        string ingOutpost = CookIng(new CookFacts { BaseChestIngredients = new List<(string, int)> { ("Carrock", 9) }, BaseChestScope = "tile:40,-12" });
+        string ingBoth = CookIng(new CookFacts
+        {
+            Ingredients = new List<(string, int)> { ("Mushroom", 4) },
+            BaseChestIngredients = new List<(string, int)> { ("BombPepper", 75), ("Mushroom", 56) },
+            BaseChestScope = "base",
+        });
+        Program.Check(ingNone == "없음"
+            && ingBag == "HeartBerry 2, Mushroom 4"
+            && ingChest == "상자: BombPepper 75, Mushroom 56"
+            && ingOutpost == "전초기지 tile:40,-12 상자: Carrock 9"
+            && ingBoth == "가방: Mushroom 4 / 상자: BombPepper 75, Mushroom 56",
+            "RW-COOK-2 CookField formats empty, bag, main chest, outpost chest, and combined ingredients without best");
+
+        // 3. BridgeJson serializes cook.bag, cook.chest, and cook.chest_base (sorted, positive-only, empty chest_base="")
+        var wCook = new ReportWorldFacts
+        {
+            Cook = new CookFacts
+            {
+                HasOutput = true,
+                Ingredients = new List<(string, int)> { ("Mushroom", 4), ("ZeroItem", 0), ("HeartBerry", 2) },
+                BaseChestIngredients = new List<(string, int)> { ("Mushroom", 56), ("BombPepper", 75) },
+                BaseChestScope = "tile:10,20",
+            },
+        };
+        using var wCookDoc = JsonDocument.Parse(AIReportWorld.BridgeJson(wCook, s => s));
+        var ckWire = wCookDoc.RootElement.GetProperty("cook");
+        using var wEmptyDoc = JsonDocument.Parse(AIReportWorld.BridgeJson(new ReportWorldFacts { Cook = new CookFacts { BaseChestScope = "base" } }, s => s));
+        var ckEmpty = wEmptyDoc.RootElement.GetProperty("cook");
+        Program.Check(ckWire.GetProperty("has_output").GetBoolean()
+            && ckWire.GetProperty("bag").GetRawText() == "[[\"HeartBerry\",2],[\"Mushroom\",4]]"
+            && ckWire.GetProperty("chest").GetRawText() == "[[\"BombPepper\",75],[\"Mushroom\",56]]"
+            && ckWire.GetProperty("chest_base").GetString() == "tile:10,20"
+            && ckEmpty.GetProperty("bag").GetRawText() == "[]"
+            && ckEmpty.GetProperty("chest").GetRawText() == "[]"
+            && ckEmpty.GetProperty("chest_base").GetString() == "",
+            "RW-COOK-3 BridgeJson serializes cook bag/chest/chest_base sorted and positive-only");
+
+        // 4. goal_facts.second optional serialization on now and plan[]
+        var plan = new AIPlanQueue();
+        plan.Set("llm:test#1", new List<PlanStep>
+        {
+            new PlanStep("take", "BombPepper", 2),
+            new PlanStep("cook", "BombPepper", 2, mode: "put", second: "GlowingTulipFlower"),
+            new PlanStep("cook", "Mushroom", 1, mode: "put"),
+        });
+        var gf = new GoalFacts
+        {
+            Real = true, Do = "cook", Item = "BombPepper", Second = "GlowingTulipFlower", Mode = "put", Count = 2, Slot = -1,
+            Plan = plan, Steps = AIReportGoal.StepsOf(plan),
+        };
+        var exp = AIReportFourZone.Render(new FourZoneInput { Goal = gf, Esc = s => s }).Exposure;
+        using var gDoc = JsonDocument.Parse(AIReportGoal.BridgeJson(gf, s => s, exp));
+        var gRoot = gDoc.RootElement;
+        var gNow = gRoot.GetProperty("now");
+        var gPlanNow = gRoot.GetProperty("plan_now");
+        var gPlan = gRoot.GetProperty("plan");
+        var planCookNow = new AIPlanQueue();
+        planCookNow.Set("llm:test#2", new List<PlanStep>
+        {
+            new PlanStep("cook", "BombPepper", 2, mode: "put", second: "GlowingTulipFlower"),
+            new PlanStep("cook", "Mushroom", 1, mode: "put"),
+        });
+        var gfDeferred = new GoalFacts { Plan = planCookNow, Steps = AIReportGoal.StepsOf(planCookNow) };
+        var expDeferred = AIReportFourZone.Render(new FourZoneInput { Goal = gfDeferred, Esc = s => s }).Exposure;
+        using var gDocDef = JsonDocument.Parse(AIReportGoal.BridgeJson(gfDeferred, s => s, expDeferred));
+        var gPlanNowCook = gDocDef.RootElement.GetProperty("plan_now");
+        Program.Check(gNow.GetProperty("second").GetString() == "GlowingTulipFlower"
+            && !gPlanNow.TryGetProperty("second", out _)
+            && gPlanNowCook.GetProperty("do").GetString() == "cook"
+            && gPlanNowCook.GetProperty("item").GetString() == "BombPepper"
+            && gPlanNowCook.GetProperty("second").GetString() == "GlowingTulipFlower"
+            && gPlan.GetArrayLength() == 2
+            && gPlan[0].GetProperty("second").GetString() == "GlowingTulipFlower"
+            && !gPlan[1].TryGetProperty("second", out _),
+            "RW-COOK-4 goal_facts BridgeJson serializes optional second on now, plan_now, and plan[] only when non-empty");
+
+        // 5. CookPairBefore strict weak ordering (transitivity, 5-unit bucket, buff/distinct preference)
+        var tuples = new (bool better, int gain, int buffs, bool distinct, int hunger, int count)[]
+        {
+            (true, 12, 0, false, 30, 5), // bucket 2, 0 buffs
+            (true, 10, 2, true, 25, 3),  // bucket 2, 2 buffs -> beats (12, 0 buffs)
+            (true, 14, 2, false, 35, 5), // bucket 2, 2 buffs, same ingredient -> loses to distinct
+            (true, 15, 0, false, 30, 1), // bucket 3 -> beats bucket 2 even with 0 buffs
+            (true, 4, 3, true, 20, 5),   // bucket 0
+            (true, -1, 5, true, 50, 5),  // negative gain loses to non-negative gain
+            (false, 20, 5, true, 60, 5), // better=false always last
+        };
+        bool Before((bool better, int gain, int buffs, bool distinct, int hunger, int count) x, (bool better, int gain, int buffs, bool distinct, int hunger, int count) y)
+            => AIReportWorld.CookPairBefore(x.better, x.gain, x.buffs, x.distinct, x.hunger, x.count, y.better, y.gain, y.buffs, y.distinct, y.hunger, y.count);
+        bool swoOk = true;
+        for (int i = 0; i < tuples.Length; i++)
+        {
+            if (Before(tuples[i], tuples[i])) swoOk = false;
+            for (int j = 0; j < tuples.Length; j++)
+            {
+                if (Before(tuples[i], tuples[j]) && Before(tuples[j], tuples[i])) swoOk = false;
+                for (int k = 0; k < tuples.Length; k++)
+                    if (Before(tuples[i], tuples[j]) && Before(tuples[j], tuples[k]) && !Before(tuples[i], tuples[k])) swoOk = false;
+            }
+        }
+        Program.Check(swoOk
+            && Before(tuples[1], tuples[0])   // buff beats +2 hunger within same 5-unit bucket
+            && Before(tuples[1], tuples[2])   // distinct beats same-ingredient when buffs tie in same bucket
+            && Before(tuples[3], tuples[1])   // higher 5-unit bucket beats lower bucket
+            && Before(tuples[4], tuples[5])   // non-negative gain beats negative gain
+            && Before(tuples[5], tuples[6]),  // better=true beats better=false
+            "RW-COOK-5 CookPairBefore satisfies strict weak ordering and prefers buffs/distinct within 5-unit hunger gain buckets");
     }
 }

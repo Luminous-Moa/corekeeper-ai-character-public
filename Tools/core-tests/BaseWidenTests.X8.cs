@@ -95,10 +95,10 @@ public static partial class BaseWidenTests
         Program.Check(k1 == 20 && k2 == 10 && k3 == 0,
             "BASEWIDENREVIEW2 하14: KeepFor is one count over every natural wall block kind (20 dirt + 10 stone of 30), not the whole count for each kind");
         string share = NoComments(Src("AIShare.Tidy.cs")), door = NoComments(Src("AIBaseWidenDoorRun.cs")), store = NoComments(Src("AIBaseWidenStoreRun.cs")), sort = NoComments(Src("AIShare.ChestSort.cs"));
-        Program.Check(share.Contains("keepWiden: trigger == \"T1\"") && door.Contains("f.Bags.AddRange(AIBaseWiden.DoorBags(members, Me,") && door.Contains("var r = AIBase.StoredRow(id, x, y, n, false);") && door.Contains("if (!AIChestSort.StoredOk(r)) return;") && Src("AIBase.cs").Contains("if (r.MayTake > 0) r.HostUsing = AIHostUse.Using(AIBaseTidyRun.HostUse(), x, y, 1, 1);")   /* 가방 남김 후속 review.md 중요-1: the host check moved into the shared StoredRow / StoredOk */
+        Program.Check(share.Contains("keepWiden: true") && door.Contains("f.Bags.AddRange(AIBaseWiden.DoorBags(members, Me,") && door.Contains("var r = AIBase.StoredRow(id, x, y, n, false);") && door.Contains("if (!AIChestSort.StoredOk(r)) return;") && Src("AIBase.cs").Contains("if (r.MayTake > 0) r.HostUsing = AIHostUse.Using(AIBaseTidyRun.HostUse(), x, y, 1, 1);")   /* 가방 남김 후속 review.md 중요-1: the host check moved into the shared StoredRow / StoredOk */
                       && door.Contains("_back = new TakeSkill(_chest, _item, put - _n)") && door.Contains("AIBaseTidyRun.Tell(AIBaseWiden.NoDoorText(_e.SX, _e.SY, why));")
                       && store.Contains("PathOk = t => AIBaseWiden.ChestSpotLocalOk(") && !Body(sort, "public static ChestPlaceDecision WidenChestCheck(").Contains("ChestTaken("),
-            "BASEWIDENREVIEW2 하 wiring: T1 only keeps (14), ③ filtered (1), ④ skips the host's open chest (2), door_store takes the member's own doors back (5), the open line (13), the chest spot's local path rule (8), the widen check takes nothing by itself (7)");
+            "BASEWIDENREVIEW2 하 wiring: explicit tidy keeps (14), ③ filtered (1), ④ skips the host's open chest (2), door_store takes the member's own doors back (5), the open line (13), the chest spot's local path rule (8), the widen check takes nothing by itself (7)");
     }
 
     // 꼭5 (A8 · D19): the store step's 10 min end held while the host has the chest open; 30 min of it → put in; the start forgotten when not using

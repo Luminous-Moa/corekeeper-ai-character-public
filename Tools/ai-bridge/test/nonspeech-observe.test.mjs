@@ -137,6 +137,23 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
   // the path failure in the first input
   const rp = { ...r, timeline: [{ kind: 'event', text: 'BASE: 상자 (-2,0)로 가는 길 없음' }] };
   ok(item(observe(input(rp, ctx, { search }), {}), 'b', 'b2', (x) => x.src === 'T1')?.status === 'first_input', 'a first-input line with the tile and a path word: b2 first_input');
+
+  // chest_no_way always counts as a path block even without PATH_RE wording; bag_no_room, share_short, chest_unknown never count even with PATH_RE wording.
+  const clsEvents = [
+    ev(1, 'session_start', 0),
+    ev(2, 'plan_result', 100, { result: 'accepted', report: 21, decision: 'set', goal: 'take CopperBar 2 chest:-2,0' }, { src: 'llm' }),
+    ev(3, 'goal_end', 110, { run: 's1.21', sess: 's1', key: 'take:CopperBar', kind: 'take', item: 'CopperBar', count: 2, source: 'llm', source_raw: 'llm:gemini#21', outcome: 'blocked', cls: 'chest_no_way', cause: '상자 접근 실패', secs: 1 }, { run: 's1.21' }),
+    ev(4, 'plan_result', 120, { result: 'accepted', report: 22, decision: 'set', goal: 'take CopperBar 2 chest:-2,0' }, { src: 'llm' }),
+    ev(5, 'goal_end', 130, { run: 's1.22', sess: 's1', key: 'take:CopperBar', kind: 'take', item: 'CopperBar', count: 2, source: 'llm', source_raw: 'llm:gemini#22', outcome: 'blocked', cls: 'bag_no_room', cause: '받을 방법이 없음', secs: 1 }, { run: 's1.22' }),
+    ev(6, 'plan_result', 140, { result: 'accepted', report: 23, decision: 'set', goal: 'take CopperBar 2 chest:-2,0' }, { src: 'llm' }),
+    ev(7, 'goal_end', 150, { run: 's1.23', sess: 's1', key: 'take:CopperBar', kind: 'take', item: 'CopperBar', count: 2, source: 'llm', source_raw: 'llm:gemini#23', outcome: 'blocked', cls: 'share_short', cause: '길 없음이라 몫 부족', secs: 1 }, { run: 's1.23' }),
+    ev(8, 'plan_result', 160, { result: 'accepted', report: 24, decision: 'set', goal: 'take CopperBar 2 chest:-2,0' }, { src: 'llm' }),
+    ev(9, 'goal_end', 170, { run: 's1.24', sess: 's1', key: 'take:CopperBar', kind: 'take', item: 'CopperBar', count: 2, source: 'llm', source_raw: 'llm:gemini#24', outcome: 'blocked', cls: 'chest_unknown', cause: '경로 없음 미확인', secs: 1 }, { run: 's1.24' }),
+  ];
+  const clsRows = blockedTakes(makeCtx({ events: clsEvents, mem }).idx).get('-2,0') || [];
+  const pathKinds = clsRows.filter((x) => x.path).map((x) => x.kind);
+  ok(clsRows.length === 4 && pathKinds.length === 1 && pathKinds[0] === 'goal_blocked:chest_no_way',
+    `b2 cls classification: chest_no_way is path without PATH_RE; bag_no_room/share_short/chest_unknown excluded (${JSON.stringify(clsRows.map((x) => [x.kind, x.path]))})`);
 }
 
 // ---- 4. periodic (c): old records (no session_end: connections by session_start)

@@ -48,7 +48,7 @@ public static class WalkEndTests
             var k = E(WalkEndStatus.Failed, nav: nf).Kind;
             if (k != (nf == NavFail.None ? WalkEndKind.FailedOther : WalkEndKind.NoPath)) navs.Add($"{nf}→{k}");
         }
-        Program.Check(ends.Count == 0 && stops.Count == 0 && navs.Count == 0 && Enum.GetValues(typeof(SkillEnd)).Length == 6 && Enum.GetValues(typeof(WalkStop)).Length == 4 && Enum.GetValues(typeof(NavFail)).Length == 4,
+        Program.Check(ends.Count == 0 && stops.Count == 0 && navs.Count == 0 && Enum.GetValues(typeof(SkillEnd)).Length == 7 && Enum.GetValues(typeof(WalkStop)).Length == 4 && Enum.GetValues(typeof(NavFail)).Length == 4,
             $"WE1. a failed end by its skill end (NoPath / Stuck / Timeout / Down their own, Killed / None other), its walk stop (3, each its kind) and the navigator's failure (3, all NoPath): {string.Join(" ", ends)} {string.Join(" ", stops)} {string.Join(" ", navs)}");
         bool order = E(WalkEndStatus.Halted, MoveHalt.DeadEnd, SkillEnd.Down, NavFail.NoWay, WalkStop.TripDrift).Kind == WalkEndKind.HaltDeadEnd
             && E(WalkEndStatus.Failed, MoveHalt.DeadEnd, SkillEnd.Down, NavFail.NoWay, WalkStop.TripDrift).Kind == WalkEndKind.TripDrift

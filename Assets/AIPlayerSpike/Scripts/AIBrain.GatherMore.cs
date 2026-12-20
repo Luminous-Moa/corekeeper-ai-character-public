@@ -25,19 +25,44 @@ public static partial class AIBrain
     }
     private static GatherMoreRun MoreRunNow() => _moreRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var r) && r.Rev == AIGoals.GoalRevision ? r : null;
 
+    private static bool IsWallBlockItem(ObjectID id)
+    {
+        if (id == ObjectID.None) return false;
+        try { return AIBaseWidenSteps.IsWallItem(id); } catch { return false; }
+    }
+
     // why the step now is not armed (null: armed)
-    internal static string GatherMoreOffWhy()
+    internal static string GatherMoreOffWhy(World server = null)
     {
         var g = Goal;
+        bool nonExplore = server != null
+            ? IsNonExploreGatherGoal(server, g)
+            : (g.IsReal && g.kind == GoalKind.Gather && _nonExploreGoalRev == AIGoals.GoalRevision && _nonExploreGoal);
+        if (nonExplore) return "비탐험 대상(무덤)";
         int limits = 0; try { limits = AIExpedition.ActiveLimits().Count; } catch { }
-        return AIGatherMore.OffWhy(g.IsReal && g.kind == GoalKind.Gather, AIGoals.MeasuredStep(g), g.maxCount, limits, g.endWhy);
+        bool wallBlock = g.IsReal && g.kind == GoalKind.Gather && IsWallBlockItem(g.item);
+        return AIGatherMore.OffWhy(g.IsReal && g.kind == GoalKind.Gather, AIGoals.MeasuredStep(g), g.maxCount, limits, g.endWhy, wallBlock);
     }
     // armed and not stopped: RootPull.Goal gives no count then (the root group never holds for the goal — the step does not end at it)
     internal static bool GatherMoreArmed => GatherMoreOffWhy() == null && MoreRunNow()?.StopCode == null;
+    internal static bool GatherMoreOnActive => GatherMoreOffWhy() == null && MoreRunNow()?.On == true && MoreRunNow()?.StopCode == null;
+    private static int GatherMorePickDur(World server, Entity player, bool wall = true)
+    {
+        try
+        {
+            GatherPickDurability(server, player, out int pickDur, out _, out _, out _, out _);
+            if (pickDur >= 0) return pickDur;
+            bool hasInfiniteTool = AIBody.PlannedMiningTool(server, player, wall, out _, out ObjectID toolId, out _, out _, out bool broken, out _)
+                && toolId != ObjectID.None && !broken;
+            return hasInfiniteTool ? -1 : 0;
+        }
+        catch { return -1; }
+    }
+    internal static bool GatherMoreHasWorkingPick(World server, Entity player, bool wall = true) => GatherMorePickDur(server, player, wall) != 0;
     private static bool GatherMoreOnNow(World server, Entity player, out long progress)
     {
         progress = 0;
-        if (GatherMoreOffWhy() != null || MoreRunNow()?.StopCode != null) return false;
+        if (GatherMoreOffWhy(server) != null || MoreRunNow()?.StopCode != null) return false;
         // a step met with nothing gathered in it is not gone on (GatherMoreHold: met)
         return AIGoals.StepProgress(server, player, out _, out long acquired, out _, out progress) && progress >= Goal.count && (MoreRunNow()?.On == true || acquired > 0);
     }
@@ -47,7 +72,7 @@ public static partial class AIBrain
     {
         var g = Goal;
         if (!g.IsReal || g.kind != GoalKind.Gather) return null;
-        string off = GatherMoreOffWhy();
+        string off = GatherMoreOffWhy(server);
         return AIGatherMore.Word(off, off == null && GatherMoreOnNow(server, player, out _));
     }
 
@@ -56,7 +81,7 @@ public static partial class AIBrain
     {
         var s = new HashSet<ObjectID>();
         if (Goal.item != ObjectID.None) s.Add(Goal.item);
-        try { foreach (var x in AIPlanner.ExtraGoalsNow(server, player)) if (Enum.TryParse(x.Item, out ObjectID id) && id != ObjectID.None) s.Add(id); } catch { }
+        try { foreach (var x in AIPlanner.ExtraGoalsNow(server, player)) if (Enum.TryParse(x.Item, out ObjectID id) && id != ObjectID.None && !IsWallBlockItem(id)) s.Add(id); } catch { }
         if (wanted) foreach (var w in S._wantedNow) if (w != ObjectID.None) s.Add(w);
         return s;
     }
@@ -73,8 +98,9 @@ public static partial class AIBrain
     {
         var g = Goal;
         if (!g.IsReal || g.kind != GoalKind.Gather) return false;
+        if (IsNonExploreGatherGoal(server, g)) return false;
         if (!AIGoals.StepProgress(server, player, out _, out long acquired, out _, out long progress) || progress < g.count) return false;   // ended by max_s / the hand rules: as before
-        if (GatherMoreOffWhy() != null) return false;
+        if (GatherMoreOffWhy(server) != null) return false;
         var run = MoreRun();
         if (run.StopCode != null) return false;
         // a step met with nothing gathered in it (a total already in the bag at its start, or brought by others): completed as
@@ -82,7 +108,7 @@ public static partial class AIBrain
         if (!run.On && acquired <= 0) { run.StopCode = AIGatherMore.Met; AIPlayerSpikeMod.Log(AIGatherMore.MetLine(g.item.ToString(), g.count, progress)); return false; }
         if (!run.On) { run.On = true; run.At = now; run.CountAt = g.count; run.DownsAt = AIVitals.Downs; run.LastGainAt = now; AIPlayerSpikeMod.Log(AIGatherMore.OnLine(g.item.ToString(), g.count, progress)); }
         run.Tick(GatherMoreGain(server, player), now);
-        var f = GatherMoreFacts(server, player, now, run);
+        var f = GatherMoreFacts(server, player, now, run, progress);
         string code = AIGatherMore.StopWhy(f);
         if (code == null) return true;
         string cat = _gsRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var gr) && gr.St != null && gr.GoalRev == AIGoals.GoalRevision ? gr.St.CommitCat : "";
@@ -94,11 +120,13 @@ public static partial class AIBrain
         AIPlayerSpikeMod.Log(AIGatherMore.StopLine(g.item.ToString(), g.count, progress, code, AIGatherMore.StopWords(code, f)));
         return false;
     }
-    private static AIGatherMore.Facts GatherMoreFacts(World server, Entity player, float now, GatherMoreRun run)
+    private static AIGatherMore.Facts GatherMoreFacts(World server, Entity player, float now, GatherMoreRun run, long progress)
     {
         var g = Goal;
         var f = new AIGatherMore.Facts { Upper = run.Upper, Fight = run.Fight, OneHit = run.OneHit, Retreated = run.Retreated, Done = run.Done ?? "",
+            Over = Math.Max(0L, progress - g.count), OverCap = AIGatherMore.OverCapFor(g.count),
             SinceGain = run.LastGainAt >= 0f ? now - run.LastGainAt : 0f, MaxS = g.maxSeconds > 0 && now - g.startTime >= g.maxSeconds };
+        try { f.UpperDown = AIPlanner.IsUpperDown; } catch { }
         try { f.Down = AIVitals.Downs > run.DownsAt; } catch { }
         try { f.BagEmpty = AIBody.BagEmptySlots(server, player); } catch { }
         try
@@ -169,7 +197,7 @@ public static partial class AIBrain
     // 진행 이하로 주면 바로 끝난다'), over it the step is an ordinary one again until it reaches the new count
     internal static void GatherMoreCount(World server, Entity player, int count)
     {
-        if (Goal.kind != GoalKind.Gather || GatherMoreOffWhy() != null) return;
+        if (Goal.kind != GoalKind.Gather || GatherMoreOffWhy(server) != null) return;
         if (!AIGoals.StepProgress(server, player, out _, out _, out _, out long progress)) return;
         var run = MoreRun();
         if (count <= progress) { run.Upper = true; AIGoals.CheckSoon(); }
@@ -194,7 +222,7 @@ public static partial class AIBrain
         if (!on) return;
         f.More = true;
         var extras = new HashSet<ObjectID>();
-        try { foreach (var x in AIPlanner.ExtraGoalsNow(server, player)) if (Enum.TryParse(x.Item, out ObjectID id) && id != ObjectID.None) extras.Add(id); } catch { }
+        try { foreach (var x in AIPlanner.ExtraGoalsNow(server, player)) if (Enum.TryParse(x.Item, out ObjectID id) && id != ObjectID.None && !IsWallBlockItem(id)) extras.Add(id); } catch { }
         // the extra items are counted for the gains too (the script's progress clock), item by item
         if (f.GoalItems != null && extras.Count > 0)
         {
@@ -202,9 +230,8 @@ public static partial class AIBrain
             f.GoalItems = items.ToArray();
         }
         var tiles = new AITileReader(server);
-        int est = 0, rootDmg = 0, breakDmg = 0, pickDur = -1;
+        int est = 0, rootDmg = 0, breakDmg = 0, pickDur = GatherMorePickDur(server, player, wall: true), rootPickDur = GatherMorePickDur(server, player, wall: false);
         try { est = AITunnel.PlannedDamage(server, player, out _, out _); rootDmg = AITunnel.PlannedDamage(server, player, out _, out _, wall: false); breakDmg = AITunnel.PlannedBreakDamage(server, player, rootDmg, out _); } catch (Exception e) { AIPlayerSpikeMod.LogError("gather more: damage read failed", e); }
-        try { GatherPickDurability(server, player, out pickDur, out _, out _, out _, out _); } catch { pickDur = -1; }
         var room = new Dictionary<ObjectID, bool>();
         bool Room(ObjectID id) { if (!room.TryGetValue(id, out bool r)) { int u = -1; try { u = RootPull.RoomUnits(server, player, id, 0); } catch { } room[id] = r = u != 0; } return r; }
         string me = AIAgent.Cur.Id ?? "";
@@ -220,10 +247,11 @@ public static partial class AIBrain
             try { hits = GatherMoreHits(server, player, prepared, tiles, t, r, est, rootDmg, breakDmg); } catch { hits = -1; }
             bool noRoom = items.Count > 0; foreach (var id in items) if (Room(id)) noRoom = false;
             bool inBase = false;
-            try { inBase = t.kind != "pickup" && (AIEdge.IsProtectedRoot(t.tile) || AIEdge.IsProtectedWall(t.tile)); } catch { }
+            try { inBase = t.kind != "pickup" && (AIEdge.IsProtectedRoot(t.tile) || AIEdge.IsProtectedGatherWall(t.tile)); } catch { }
             var names = new List<string>(); foreach (var id in items) names.Add(id.ToString());
             bool yields = AIGatherMore.Yields(me, names, t.tile.x, t.tile.y, now);
-            r.MoreOut = AIGatherMore.TargetOut(hits, pickDur, pick, inBase, yields, noRoom) ?? "";
+            int usePickDur = t.kind == "root" ? rootPickDur : pickDur;
+            r.MoreOut = AIGatherMore.TargetOut(hits, usePickDur, pick, inBase, yields, noRoom) ?? "";
             if (r.MoreOut == "" && hits == 0 && (t.kind == "mine" || t.kind == "root" || t.kind == "break")) r.MoreOut = "tool";   // its tool does no damage to it (an extra item's wall the build did not judge)
         }
     }

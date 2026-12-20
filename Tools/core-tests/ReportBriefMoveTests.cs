@@ -123,15 +123,15 @@ public static class ReportBriefMoveTests
             "RB12. bag_slots carries the state values and renders StateFacts (AIReportStock.SlotState); worn slots and AIInventory.Text keep the full slot state");
     }
 
-    // The cooking field provides pots, ingredients and the best pair. The brief explains the cooking rule.
+    // The cooking field provides pots and ingredients. The brief explains the cooking rule.
     static void Cook(string brief)
     {
         string cook = Src("AICook.cs"), rule = Const(cook, "Rule");
         string rep = Body(Src(Path.Combine("Core", "AIReportWorld.cs")), "public static string CookField(ReportWorldFacts w, Func<string, string> esc)");
-        Program.Check(rule != null && rule.StartsWith("요리 솥 입력 칸 둘에", StringComparison.Ordinal) && Line(brief, "- state.world.cook:").EndsWith("만들 수 있는 요리가 0개면 \"없음\"). 게임 규칙: " + rule, StringComparison.Ordinal),
+        Program.Check(rule != null && rule.StartsWith("요리 솥 입력 칸 둘에", StringComparison.Ordinal) && Line(brief, "- state.world.cook:").EndsWith("0종이면 \"없음\"). 게임 규칙: " + rule, StringComparison.Ordinal),
             "RB13. the brief's cook line ends with AICook.Rule as it is: " + rule);
-        Program.Check(rep.Contains("\\\"cook\\\":{{\\\"pots\\\":\\\"{E(esc, pots)}\\\",\\\"ingredients\\\":\\\"{E(esc, ingredients)}\\\",\\\"best\\\":\\\"{E(esc, best)}\\\"}}") && !rep.Contains("note") && !rep.Contains("Rule"),
-            "RB14. the report's cook field has pots, ingredients and best, no note");
+        Program.Check(rep.Contains("\\\"cook\\\":{{\\\"pots\\\":\\\"{E(esc, pots)}\\\",\\\"ingredients\\\":\\\"{E(esc, ingredients)}\\\"}}") && !rep.Contains("best") && !rep.Contains("note") && !rep.Contains("Rule"),
+            "RB14. the report's cook field has pots and ingredients, no best or note");
         Program.Check(cook.Contains("가장 나은 짝 {(best == null ? \"없음\" : best.Text + \" — \" + best.why)}. 규칙: {Rule}.\";"), "RB15. the cooking summary includes AICook.Rule");
     }
 

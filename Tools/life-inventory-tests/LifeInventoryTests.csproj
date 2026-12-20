@@ -11,7 +11,6 @@
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIChestAreas.cs" Link="AIChestAreas.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIHandLease.cs" Link="AIHandLease.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIQuickStack.Swap.cs" Link="AIQuickStack.Swap.cs"/>
-<Compile Include="../../Assets/AIPlayerSpike/Scripts/AIQuickStack.Locks.cs" Link="AIQuickStack.Locks.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/**/*.cs" LinkBase="Core"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIExpCore.cs" Link="AIExpCore.cs"/>
 <Reference Include="Unity.Mathematics"><HintPath>$(GameManaged)\Unity.Mathematics.dll</HintPath><Private>true</Private></Reference>

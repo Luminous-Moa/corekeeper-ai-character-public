@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ruleKeys } from '../../knowledge/kg.mjs';
+import { openView, ruleKeys } from '../../knowledge/kg.mjs';
+import { currentGameResult } from '../memquery.mjs';
 import { createFront, fallbackQueries, gateRequest, nameList, queryParts, splitParts, splitQueries, wantTilesFor } from '../front.mjs';
 import { context, findGame, runQuery, runQueries } from '../memgraph.mjs';
 import { createPlan } from '../plan.mjs';
@@ -197,7 +198,9 @@ try {
   const line = '이 낱말에 맞는 공개 규칙 없음';
   const direct = runQuery(ctx, miss);
   assert.equal(direct.hits, 0);
-  assert.match(direct.text, /맞는 규칙 없음\n.*규칙 \d+개/);
+  assert.match(direct.text, /^게임 규칙 '심기' 0건\..*목차.*target.*비워.*$/);
+  assert.doesNotMatch(direct.text, /직전|\n/);
+  assert.match(runQuery(ctx, { ...miss, target: '' }).text, /규칙 \d+개/);
   assert.deepEqual(runQuery(ctx, miss, a1), { text: line, hits: 0 });
   assert.deepEqual(runQuery(ctx, { ...miss, autoSpeech: true, compactMiss: true }), direct);
   assert.match(runQuery(ctx, { q: 'game', op: 'rule', item: '심기' }, a1).text, /칸 이름을 고쳐 읽음.*\n이 낱말에 맞는 공개 규칙 없음$/);
@@ -209,6 +212,8 @@ try {
   }
   const hiddenOnly = { ...ctx, game: { nodes: { 'r:dev': { facts: 'farm', text: 'secret' } } } };
   assert.match(runQuery(hiddenOnly, miss, a1).text, /규칙 자료 없음/);
+  assert.deepEqual(runQuery(hiddenOnly, miss), runQuery(hiddenOnly, miss, a1));
+  assert.equal(runQuery({ ...ctx, game: null }, miss).err, 'nodata');
   assert.equal(runQuery({ ...ctx, game: null }, miss, a1).err, 'nodata');
   assert.equal(runQuery(ctx, { ...miss, op: '?' }, a1).err, 'arg');
   const front = ask([miss], { memFrontAll: true });
@@ -219,7 +224,64 @@ try {
   assert.equal(automatic.log.results[0].chars, line.length);
   assert.ok((await run(front, ctx, { wake: { trigger: 'periodic' }, timeline: [] })).block.endsWith(direct.text));
   assert.ok(runQueries(ctx, [miss]).text.endsWith(direct.text));
-  console.log('A1 OK: automatic miss %d → %d chars, direct and list unchanged', direct.text.length, line.length);
+  console.log('A1 OK: automatic miss %d chars, direct miss %d chars, explicit index preserved', line.length, direct.text.length);
+
+  const rules = { ...ctx, game: { nodes: {
+    'r:private': { facts: 'farm', title: '비공개', topics: ['작물'], text: 'secret' },
+    'r:first': { facts: 'farm', open: true, title: '생장 조건', topics: ['작물'], pub: '공개 사실', text: 'secret' },
+    'r:second': { facts: 'farm', open: true, title: '다른 규칙', topics: ['작물'], pub: '두 번째' },
+    'r:plain': { topics: ['손질'], text: '제목이 없는 규칙' },
+  } } };
+  const crop = { ...miss, target: '작물' }, plain = { ...miss, target: '손질' };
+  const found = [], opts = { ruleHistory: {}, onGameResult: r => found.push(r) };
+  const orderedRules = splitParts(runQueries(rules, [miss, crop, miss], opts).text).parts;
+  assert.ok(orderedRules[0].endsWith(direct.text));
+  assert.match(orderedRules[2], /직전 성공 '작물'.*생장 조건/);
+  assert.doesNotMatch(orderedRules[2], /비공개|secret|다른 규칙|공개 사실/);
+  runQueries(rules, [plain, miss], { ...opts, autoSpeech: true });
+  runQueries(rules, [{ ...miss, target: '' }], opts);
+  assert.ok(runQueries(rules, [miss], opts).text.endsWith(orderedRules[2].split('\n').at(-1)));
+  const untitled = runQueries(rules, [plain, miss], opts).text.split('\n').at(-1);
+  assert.match(untitled, /직전 성공 '손질'/);
+  assert.doesNotMatch(untitled, /생장 조건|제목/);
+  assert.ok(runQueries(rules, [miss]).text.endsWith(direct.text));
+  const mixedRules = runQueries(rules, [{ ...crop, target: '작물 r:private' }, miss], opts);
+  assert.ok(mixedRules.log[0].hits > 0 && mixedRules.text.endsWith(direct.text));
+  assert.deepEqual(found.map(r => r.target), ['작물', '손질']);
+  assert.match(found[0].summary, /2건.*생장 조건/);
+  assert.doesNotMatch(JSON.stringify(found), /secret|비공개|공개 사실|private/);
+  assert.ok(currentGameResult(rules, found[0]));
+  const changed = { ...rules.game.nodes, 'r:second': { ...rules.game.nodes['r:second'], pub: '수정됨' } };
+  assert.equal(currentGameResult({ ...rules, game: { nodes: changed } }, found[0]), false);
+  assert.equal(currentGameResult(hiddenOnly, found[0]), false);
+
+  const beforeSaw = { ...ctx, view: openView(game, { seenId: [1030] }) };
+  const afterSaw = { ...ctx, view: openView(game, { seenId: [1030, 4009] }) };
+  const how = { q: 'game', op: 'how', target: '널빤지, Plank, 테이블톱, 나무' };
+  const uses = { q: 'game', op: 'uses', item: 'Plank' };
+  const find = { q: 'game', op: 'find', target: '나무, 널빤지' };
+  const station = { q: 'game', op: 'station', target: '테이블톱' };
+  const results = [], collect = { onGameResult: r => results.push(r) };
+  const queries = [how, uses, find, station];
+  assert.deepEqual(runQueries(beforeSaw, queries, collect), runQueries(beforeSaw, queries));
+  assert.deepEqual(results.map(r => [r.op, r.target]), [['how', 'o:1030'], ['how', 'o:1610'], ['uses', 'o:1030'], ['find', find.target]]);
+  assert.match(results[0].summary, /널빤지.*아직 본 적 없는 제작대/);
+  assert.match(results[3].summary, /건.*나무/);
+  assert.doesNotMatch(JSON.stringify(results), /테이블톱|4009|TableSaw/);
+  assert.ok(results.every(r => !r.summary.includes('\n') && currentGameResult(beforeSaw, r)));
+  assert.equal(currentGameResult(ctx, results[0]), false);
+  assert.equal(currentGameResult(afterSaw, results[0]), false);
+  assert.equal(currentGameResult(afterSaw, results[3]), false);
+  assert.equal(currentGameResult({ ...beforeSaw, view: null }, results[0]), false);
+  results.length = 0;
+  const mixedFind = runQueries(beforeSaw, [{ ...find, target: '나무,o:4009' }], collect);
+  assert.ok(mixedFind.log[0].hits > 0 && results.length === 0);
+  runQueries(afterSaw, [station, how, { ...how, target: '1,2,3,4,5,6,널빤지' }], collect);
+  assert.deepEqual(results.map(r => r.target), ['o:4009', 'o:1030', 'o:4009', 'o:1610']);
+  assert.match(results[0].summary, /테이블톱.*널빤지/);
+  assert.match(results[1].summary, /만드는 곳: 테이블톱.*재료: 나무.*×1/);
+  assert.ok(results.every(r => currentGameResult(afterSaw, r)));
+  console.log('Game recall OK: ordered public rule hits and misses, single targets, discovery and changed facts');
 
   await checkReplantQueryTurn();
   const farm = farmScene();

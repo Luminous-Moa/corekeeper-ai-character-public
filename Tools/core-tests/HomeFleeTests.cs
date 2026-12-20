@@ -107,19 +107,21 @@ public static class HomeFleeTests
             var old = AICombatFlee.PlanFlightHome(In((0, 0), boxed), P, AICombatFlee.HomeWayKind.Wait, null, "집 거리 지도 준비 중", () => (null, busy), out bool ex4);
             var st = new CombatScriptState(1); st.BeginFight(1, 0f);
             st.LatchFleePending("① " + wait.Why, 10f, P);
-            bool shortWait = st.CannotFlee(10.1f) && st.FleePending(10.1f) && !st.CannotFlee(10f + P.FleePendingSeconds + 0.01f) && !st.FleePending(10f + P.FleePendingSeconds + 0.01f) && P.FleePendingSeconds <= 0.25f;
+            bool shortWait = !st.CannotFlee(10.1f) && st.FleePending(10.1f) && !st.CannotFlee(10f + P.FleePendingSeconds + 0.01f) && !st.FleePending(10f + P.FleePendingSeconds + 0.01f) && P.FleePendingSeconds <= 0.25f;
             st.LatchCannotFlee("① 열린 길 없음", 20f, P);
             bool longHold = st.CannotFlee(20f + 14f) && !st.FleePending(20.1f);
             string fl = Src("AICombatScriptSkill.Flee.cs"), sk = Src("AICombatScriptSkill.cs");
             int fcs = fl.IndexOf("internal static bool FleeCanStart(", StringComparison.Ordinal), pfs = fl.IndexOf("internal static CombatFlightPlan PlanFlight(", StringComparison.Ordinal);
             string canStart = fcs > 0 && pfs > fcs ? fl.Substring(fcs, pfs - fcs) : "";
             bool wired = canStart.IndexOf("if (plan.Pending)", StringComparison.Ordinal) > 0 && canStart.IndexOf("st.LatchFleePending(\"① \" + plan.Why, now, P);", StringComparison.Ordinal) > 0
-                && canStart.IndexOf("if (plan.Pending)", StringComparison.Ordinal) < canStart.IndexOf("st.LatchCannotFlee(\"① \" + plan.Why, now, P);", StringComparison.Ordinal)
+                && canStart.IndexOf("if (plan.Pending)", StringComparison.Ordinal) < canStart.IndexOf("st.LatchCannotFlee(\"① \" + plan.Why, now, P,", StringComparison.Ordinal)
                 && fl.Contains("if (!ft.Done) { lastWayPending = true; return (null, \"물러날 곳 쪽 길을 창 안에서 계산하는 중(전투 차선)\"); }") && fl.Contains("}, out bool exact, () => lastWayPending);")
-                && fl.Contains("if (pending) _st.LatchFleePending(why, now, P); else _st.LatchCannotFlee(why, now, P);") && fl.Contains("_fPending = !plan.Ok && plan.Pending;")
+                && fl.Contains("if (pending) _st.LatchFleePending(why, now, P); else _st.LatchCannotFlee(why, now, P,") && fl.Contains("_fPending = !plan.Ok && plan.Pending;")
                 && fl.Contains("if (pending && table == CombatHandAnswer.None && _st.HasArm) fight = true;")
-                && sk.Contains("if (_st.FleeRetry || _st.FleePending(now)) bin.NoStrike = true;") && sk.Contains("if (_st.FleePending(now)) { _st.EngageClockPending = true; return BodyInput.Idle; }")
-                && sk.Contains("{ if (!_st.FleePending(now)) _st.LatchCannotFlee(_st.CannotFleeWhy, now, P); return false; }");
+                && sk.Contains("if (_st.FleeRetry || _st.FleePending(now) || now < _st.MeleeMissHoldUntil) bin.NoStrike = true;")
+                && sk.Contains("if (_st.FleePending(now))") && sk.Contains("_st.EngageClockPending = true;")
+                && sk.Contains("if (fightOn) ResetFightOnClocks(now);")
+                && sk.Contains("if (!_st.FleePending(now) && !_st.CannotFlee(now)) _st.LatchCannotFlee(_st.CannotFleeWhy, now, P,");
             Program.Check(!wait.Ok && wait.Pending && ex1 && !none.Ok && !none.Pending && ex2 && done.Ok && !done.Pending && ex3 && !old.Pending && ex4 && shortWait && longHold && wired,
                 $"HF7 (검수 3 M4). the last way still searched on the combat lane: the plan is Pending (not 'no way': {wait.Why}), and 'cannot flee' holds {P.FleePendingSeconds:F2}s, not {P.CannotFleeHoldSeconds:F0}s — the leave is judged again then and takes the finished way; a real 'no way' still holds 15 s; the body dodges with no strike meanwhile and a non-health leave is not let go ({wired})");
         }

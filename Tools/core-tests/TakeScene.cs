@@ -25,7 +25,7 @@ namespace TakeScene
         public static bool operator ==(Entity a, Entity b) => a.Index == b.Index;
         public static bool operator !=(Entity a, Entity b) => a.Index != b.Index;
     }
-    public sealed class AIGoal { public ObjectID item = ObjectID.None; public string where = ""; public int count; }
+    public sealed class AIGoal { public GoalKind kind = GoalKind.Take; public ObjectID item = ObjectID.None; public string where = ""; public int count, slot = -1; }
     public static class AIGoals { public static AIGoal Goal = new AIGoal(); }
     public static class AITestSwitches { public static bool ChestSortActive; }
     public static class AIBody { public static float3 At; public static float3 Pos(World w, Entity p) => At; public static int2 TileOf(float3 p) => new int2((int)math.round(p.x), (int)math.round(p.z)); }
@@ -34,6 +34,9 @@ namespace TakeScene
         public sealed class ChestMem { public ObjectID id = ObjectID.WoodenChest; public int2 tile; public long openedUnix; public bool fromTable, tableFresh; public int free = 3, slots = 10; public Dictionary<ObjectID, int> items = new Dictionary<ObjectID, int>(); }
         public static readonly List<ChestMem> Known = new List<ChestMem>();
         public static List<ChestMem> KnownChests() => new List<ChestMem>(Known);
+        public static string Picked;
+        public static bool PickedBaseKnown(string where) => Picked == where;
+        public static bool InPickedBase(string where, int2 tile) => Picked == where && math.all(tile == new int2(-52,23));
         // the cut StoredChestOk / StoredChestKnown are private: the scene asks through these
         public static bool Ok(ChestMem c, ObjectID ci) => StoredChestOk(c, ci);
         public static bool KnownHolds(ObjectID ci) => StoredChestKnown(ci);
@@ -46,13 +49,11 @@ namespace TakeScene
     // the main base's tiles, the share's take (0: all of it held by another member's plan), the host's open chest
     public static class AIBasePlanPlace { public static readonly HashSet<int2> Main = new HashSet<int2>(); public static bool InMain(int2 p) => Main.Contains(p); }
     public static class AIBaseTidyRun { public static HostUseSight Sight; public static HostUseSight HostUse() => Sight; }
-    // AIChestWay: Of — the failure memory's 'no way' record of a tile; Check — a walk asked now (found none: the tiles in CheckNone)
     public static class AIChestWay
     {
-        public static readonly HashSet<int2> NoWay = new HashSet<int2>(), CheckNone = new HashSet<int2>();
+        public static readonly HashSet<int2> NoWay = new HashSet<int2>();
         public static string LastWhy = "";
         public static ChestWay Of(int2 t) => NoWay.Contains(t) ? new ChestWay(true, 1000, true, 0, 0, "길 못 찾음") : default(ChestWay);
-        public static ChestWay Check(World w, Entity p, AIBase.ChestMem m) => NoWay.Contains(m.tile) || CheckNone.Contains(m.tile) ? new ChestWay(true, 1000, true, 0, 0, "길 못 찾음") : default(ChestWay);
         // a take's plan that did not stand: the way not found (PlanNone) at the chest's cell
         public static void NotFound(int2 tile, int2? from, string why) { NoWay.Add(tile); LastWhy = why ?? ""; AIWayLayer.Memory.Rank[tile] = 2; }
     }
@@ -61,44 +62,20 @@ namespace TakeScene
         public static readonly Dictionary<int2, int> Allowed = new Dictionary<int2, int>();   // a chest's take the share allows (absent: all)
         public static int ChestTakeAllowed(string item, int cx, int cy, int inChest, int want, out string why) { why = ""; return Allowed.TryGetValue(new int2(cx, cy), out int n) ? n : inChest; }
     }
-    // the snapshot (AIChestStock.Now) of the known chests and the know part a where-less take reads (AIChestStock.TakeIn)
-    public static class AIChestStock
-    {
-        static StockChest Of(AIBase.ChestMem m)
-        {
-            var c = new StockChest { Key = $"chest:{m.tile.x},{m.tile.y}", X = m.tile.x, Y = m.tile.y, FromTable = m.fromTable, Opened = m.openedUnix != 0, Free = m.free, Slots = m.slots, Way = AIChestWay.Of(m.tile) };
-            foreach (var kv in m.items) if (kv.Value > 0) c.Items[kv.Key.ToString()] = kv.Value;
-            return c;
-        }
-        public static HashSet<int2> VisibleChestTiles(World w, Entity p) => new HashSet<int2>(AIInventory.VisibleChests.Keys);
-        public static StockPart TakeIn(World w, Entity p, string where, ObjectID item, HashSet<int2> visibleTiles = null, long nowUnix = 0)
-            => AIStockScope.Part(AIStockScope.KnowKey, AIStockScope.KnowLabel, AIBase.Known.FindAll(m => !AIInventory.InactiveTiles.Contains(m.tile)).ConvertAll(Of), true);
-        public static AIBase.ChestMem MemAt(int x, int y) => AIBase.Known.Find(m => m.tile.x == x && m.tile.y == y);
-    }
     public static class AITunnel { internal sealed class MaterialPlans { } }
     public static class AIInventory
     {
         public static int2 Named; public static bool HasNamed;
         public static readonly HashSet<int2> InactiveTiles = new HashSet<int2>();
-        internal static HashSet<int2> VisibleChestTiles(World w, Entity p) => new HashSet<int2>(VisibleChests.Keys);
+        internal static HashSet<int2> VisibleChestTiles(World w, Entity p) => new HashSet<int2>();
         internal static bool IsActiveTakeChest(World w, Entity p, AIBase.ChestMem m, HashSet<int2> visibleTiles = null, long nowUnix = 0) => m != null && !InactiveTiles.Contains(m.tile);
         internal static string GoalChestWhere(string mode, out int2 tile) { tile = Named; return HasNamed ? $"chest:{Named.x},{Named.y}" : null; }
-        internal static string TakeUnusedWhy(World w, Entity p, AIGoal g, AIBase.ChestMem m, int has) => null;
         public static int Routes;   // how often a way was planned
         public static readonly HashSet<int2> RouteNone = new HashSet<int2>();
         internal static string ErrandRoute(World w, Entity p, AIBase.ChestMem m, out int steps) => ErrandRoute(w, p, m, out steps, out _);
         internal static string ErrandRoute(World w, Entity p, AIBase.ChestMem m, out int steps, out string noWayWhy, bool recordFound = true, AITunnel.MaterialPlans materialPlans = null)
         { Routes++; steps = RouteNone.Contains(m.tile) ? -1 : 5; noWayWhy = steps < 0 ? "길 없음" : ""; return noWayWhy; }
-        public static readonly Dictionary<int2, (Entity e, Dictionary<ObjectID, int> items)> VisibleChests = new Dictionary<int2, (Entity, Dictionary<ObjectID, int>)>();
-        internal static Entity MenuVisibleChest(World w, Entity p, AIBase.ChestMem m) => m != null && VisibleChests.TryGetValue(m.tile, out var v) ? v.e : Entity.Null;
-        internal static int ChestCount(World w, Entity chest, ObjectID item, int variation)
-        {
-            foreach (var v in VisibleChests.Values) if (v.e == chest) return v.items.TryGetValue(item, out int n) ? n : 0;
-            return 0;
-        }
     }
-    // AIWayLayer.Memory: the failure memory's order of a chest (ChestRank: 0 no record, 1 a walk failed there, 2 a way not found) and the
-    // records at a cell (FactsFor: a walk failure's Count)
     public static class AIWayLayer
     {
         public static class Memory
@@ -124,9 +101,11 @@ namespace TakeScene
     }
     public sealed class AICandidate { public string kind = "", key = "", targetLabel = ""; public Entity entity; public int2 tile; public ObjectID itemId; public int itemCount; public WalkTargetKind walkTarget; public bool progress; }
     public static class AIPlayerSpikeMod { public static void Log(string s) { } }
-    // the cut take block note's goal and its two helpers (local functions of the brain's facts method; the 'others' words are not this scene's)
     public static partial class TakeNoteCut
     {
+        // The production formatter receives explicit observations. InventoryMenuTests covers eligibility.
+        internal static ChestBlock Format(ChestBlocks facts)
+            => CandidateChestBlock(new World(), new Entity(), facts);
         static AIGoal Goal => AIGoals.Goal;
         static string OthersWords(World server, Entity player, bool store, int2 skip, long nowUnix, string lead, string head) => "";
         // AIInventoryMenu.ScriptChestOrder for a take, nearest first: the chests not opened or seen holding the item (the brain's OrderedChests)
@@ -152,43 +131,51 @@ namespace TakeScene
         }
         static void Reset()
         {
-            AIBase.Known.Clear(); AIChestWay.NoWay.Clear(); AIChestWay.CheckNone.Clear(); AIChestWay.LastWhy = ""; AIShare.Allowed.Clear(); AIBasePlanPlace.Main.Clear();
-            AIInventory.HasNamed = false; AIInventory.InactiveTiles.Clear(); AIInventory.Routes = 0; AIInventory.RouteNone.Clear(); AIInventory.VisibleChests.Clear(); AIWayLayer.Memory.Rank.Clear(); AIWayLayer.Memory.Facts.Clear(); AIApproach.Stands = true; AIApproach.FailWhy = "벽으로 막힘"; AIBaseTidyRun.Sight = null;
+            AIBase.Known.Clear(); AIChestWay.NoWay.Clear(); AIChestWay.LastWhy = ""; AIShare.Allowed.Clear(); AIBasePlanPlace.Main.Clear();
+            AIInventory.HasNamed = false; AIInventory.InactiveTiles.Clear(); AIInventory.Routes = 0; AIInventory.RouteNone.Clear(); AIWayLayer.Memory.Rank.Clear(); AIWayLayer.Memory.Facts.Clear(); AIApproach.Stands = true; AIApproach.FailWhy = "벽으로 막힘"; AIBaseTidyRun.Sight = null;
             AIBody.At = new float3(0, 0, 0); AITestSwitches.ChestSortActive = true;
         }
-        static string Note(ObjectID item)
+        static string Note(params (int x, int y, int seen, int mine, ChestBlock reason)[] observations)
         {
-            AIGoals.Goal = new AIGoal { item = item, count = 5 };
-            var f = new CraftFacts(); TakeNoteCut.Run(new World(), new Entity(), f); return f.ChestNote ?? "";
+            AIGoals.Goal = new AIGoal { item = ObjectID.Wood, count = 5 };
+            var facts = new ChestBlocks();
+            foreach (var f in observations)
+                facts.Note(f.x, f.y, "Wood", f.seen, f.mine, Now - 300, false, f.reason);
+            return TakeNoteCut.Format(facts).Words;
         }
 
         internal static void Run()
         {
             // TK1 the common case: seven opened chests, none holds Wood — what was seen and when is said (before: reach 7 > 0, no list)
             Reset();
-            for (int i = 0; i < 7; i++) Chest(2 + i, -12);
-            string n1 = Note(ObjectID.Wood);
-            C(n1.Contains("아는 상자 가운데 Wood이(가) 있다고 본 곳 없음. 마지막으로 본 내용: 상자 (2,-12) 막힘 5분 전 열어 봄") && n1.Contains("외 3곳") && n1.EndsWith("Wood을(를) 구하면 꺼낼 수 있음", StringComparison.Ordinal),
+            var empty = new ChestBlock(StepWhy.NotInChest, "꺼낼 품목 없음");
+            var noWay = new ChestBlock(StepWhy.ChestNoWay, "길 없음", true);
+            var observations = new (int, int, int, int, ChestBlock)[7];
+            for (int i = 0; i < observations.Length; i++) observations[i] = (2 + i, -12, 0, 0, empty);
+            string n1 = Note(observations);
+            C(n1.Contains("확인한 재고 0개") && n1.Contains("(2,-12) Wood 0개") && n1.Contains("막힘 5분 전") && n1.Contains("외 3곳") && n1.Contains("꺼낼 품목 없음"),
                 "TK1-1 a where-less take, opened chests with none of it: what was seen and when, the nearest first — " + n1);
             // the only chest holding Wood has no way (a record): never 'none seen' of it — the no-way chest is said apart (before: it was the seen list)
             Reset();
-            Chest(4, 4, ObjectID.Wood, 4); AIChestWay.NoWay.Add(new int2(4, 4));
-            string n2 = Note(ObjectID.Wood);
-            C(!n2.Contains("있다고 본 곳 없음") && n2.Contains("가는 길 없는 상자 (4,4)에 Wood 4"), "TK1-2 the only chest holding it has no way: no 'none seen' line against the no-way tail — " + n2);
+            string n2 = Note((4, 4, 4, 4, noWay));
+            C(!n2.Contains("확인한 재고 0개") && n2.Contains("(4,4) Wood 4개") && n2.Contains("길 없음"), "TK1-2 the only chest holding it has no way: no 'none seen' line against the no-way tail — " + n2);
             // chests with a way and none of it beside a no-way chest holding it: the seen list is the ones with a way, said as such
             Reset();
-            Chest(1, 1); Chest(9, 9); Chest(4, 4, ObjectID.Wood, 4); AIChestWay.CheckNone.Add(new int2(4, 4));
-            string n3 = Note(ObjectID.Wood);
-            C(n3.Contains("가는 길 있는 상자 가운데 Wood이(가) 있다고 본 곳 없음. 마지막으로 본 내용: 상자 (1,1) 막힘 5분 전 열어 봄 · 상자 (9,9)") && !n3.Contains("상자 (4,4) 막힘") && n3.Contains("가는 길 없는 상자 (4,4)에 Wood 4"),
+            string n3 = Note((1, 1, 0, 0, empty), (9, 9, 0, 0, empty), (4, 4, 4, 4, noWay));
+            C(n3.Contains("확인한 재고 4개") && n3.Contains("(1,1) Wood 0개") && n3.Contains("막힘 5분 전") && n3.Contains("(4,4) Wood 4개") && n3.Contains("길 없음"),
                 "TK1-3 a no-way chest holding it (found now) beside chests with a way: the seen list is those with a way, the no-way chest apart — " + n3);
-            // a chest with a way holds it (the take gives no row for another reason): no 'none seen' words
             Reset();
-            Chest(1, 1); Chest(3, 3, ObjectID.Wood, 2);
-            C(!Note(ObjectID.Wood).Contains("있다고 본 곳 없음"), "TK1-4 a chest with a way seen holding it: no 'none seen' words");
-            // a take naming a chest: not this list (its own named-chest words)
+            var noRoom = new ChestBlock(StepWhy.BagNoRoom, "가방 자리 없음");
+            string n4 = Note((3, 3, 2, 2, noRoom));
+            C(n4.Contains("(3,3) Wood 2개") && n4.Contains("가방 자리 없음"), "TK1-4 shows stock and the reason it cannot be taken");
             Reset();
-            Chest(1, 1); AIInventory.HasNamed = true; AIInventory.Named = new int2(7, 7);
-            C(!Note(ObjectID.Wood).Contains("있다고 본 곳 없음"), "TK1-5 a take naming a chest: no where-less seen list");
+            AIInventory.HasNamed = true; AIInventory.Named = new int2(7, 7);
+            var named = new ChestBlocks();
+            named.Note(7, 7, "Wood", 3, 3, Now, true, noRoom);
+            AIGoals.Goal = new AIGoal { where = "chest:7,7", item = ObjectID.Wood, count = 5 };
+            var n5 = TakeNoteCut.Format(named);
+            C(n5.Kind == StepWhy.BagNoRoom && n5.Words.Contains("지목한 상자 chest:7,7") && n5.Words.Contains("Wood 3개"),
+                "TK1-5 identifies the named chest and its actual rejection");
             // default take blocked in active scope with far remembered chests holding the item -> nearest 4 hints with where guidance
             Reset();
             Chest(1, 1);
@@ -197,21 +184,21 @@ namespace TakeScene
                 var fc = Chest(50 + i * 10, 0, ObjectID.Wood, 3 + i);
                 AIInventory.InactiveTiles.Add(fc.tile);
             }
-            string nFar = Note(ObjectID.Wood);
+            string nFar = Note((1, 1, 0, 0, empty));
             C(nFar.Contains("기지·시야 내 상자 가운데 Wood 없음") && nFar.Contains("chest:50,0(3개, ") && nFar.Contains("chest:80,0(6개, ") && !nFar.Contains("chest:90,0") && nFar.Contains("외 1곳") && nFar.Contains("where:\"chest:x,y\""),
                 "TK1-6 default take with inactive far remembered chests appends nearest 4 far hints: " + nFar);
             // active noWay chest holds Wood + inactive far chest holds Wood -> non-contradictory far hint
             Reset();
             Chest(4, 4, ObjectID.Wood, 4); AIChestWay.NoWay.Add(new int2(4, 4));
             var farNoWay = Chest(50, 0, ObjectID.Wood, 6); AIInventory.InactiveTiles.Add(farNoWay.tile);
-            string nFarNoWay = Note(ObjectID.Wood);
-            C(!nFarNoWay.Contains("기지·시야 내 상자 가운데 Wood 없음") && nFarNoWay.Contains("지금 꺼낼 수 있는 기지·시야 내 상자 없음") && nFarNoWay.Contains("chest:50,0(6개, ") && nFarNoWay.Contains("가는 길 없는 상자 (4,4)에 Wood 4"),
+            string nFarNoWay = Note((4, 4, 4, 4, noWay));
+            C(!nFarNoWay.Contains("기지·시야 내 상자 가운데 Wood 없음") && nFarNoWay.Contains("지금 꺼낼 수 있는 기지·시야 내 상자 없음") && nFarNoWay.Contains("chest:50,0(6개, ") && nFarNoWay.Contains("(4,4) Wood 4개") && nFarNoWay.Contains("길 없음"),
                 "TK1-7a active noWay chest + far chest uses non-contradictory far hint: " + nFarNoWay);
             // active held-by-others chest holds Wood + inactive far chest holds Wood -> non-contradictory far hint
             Reset();
             var activeHeld = Chest(3, 3, ObjectID.Wood, 4); AIShare.Allowed[activeHeld.tile] = 0;
             var farHeld = Chest(55, 0, ObjectID.Wood, 5); AIInventory.InactiveTiles.Add(farHeld.tile);
-            string nFarHeld = Note(ObjectID.Wood);
+            string nFarHeld = Note((3, 3, 4, 0, new ChestBlock(StepWhy.ShareShort, "몫 부족")));
             C(!nFarHeld.Contains("기지·시야 내 상자 가운데 Wood 없음") && nFarHeld.Contains("지금 꺼낼 수 있는 기지·시야 내 상자 없음") && nFarHeld.Contains("chest:55,0(5개, "),
                 "TK1-7b active held chest + far chest uses non-contradictory far hint: " + nFarHeld);
 
@@ -332,7 +319,7 @@ namespace TakeScene
             string cs = global::NoProgressTests.Src("AIBrain.CraftScript.cs"), menu = global::NoProgressTests.Src("AIInventoryMenu.cs");
             C(cs.Contains("TakeOthersWords(server, player, t, nowUnix, \"where 없이 시키면 고를 상자\", item)") && cs.Contains("TakeOthersWords(server, player, t, nowUnix, \"아직 안 가 본 상자\", item)")
                   && cs.Contains("string farHint = BuildFarTakeHint(server, player, Goal.item, AIBase.ErrandFailKind != ErrandFailKind.MissingItem);")
-                  && menu.Contains("bool unopened = vis == Entity.Null && memory.openedUnix == 0;") && menu.Contains("int unseen = seen <= 0 ? AIBaseStockTake.UnseenNamedTakeCount(allowUnopened, confirmed, g.count, AIInventory.MovedForGoal(g)) : -1;"),
+                  && menu.Contains("bool unopened = memory.openedUnix == 0 && AIInventory.MenuVisibleChest(world, player, memory) == Entity.Null;") && menu.Contains("int unseen = seen <= 0 ? AIBaseStockTake.UnseenNamedTakeCount(allowUnopened, confirmed, want, moved) : -1;"),
                 "TK4-5 wiring: tried take words preserve BuildFarTakeHint on ErrandFailed and keep unopened/named rules");
             // named take recommending "where 없이 시키면 고를 상자" filters out inactive far outside chests
             Reset(); AIGoals.Goal = new AIGoal { item = ObjectID.Wood, count = 5, where = "chest:2,-12" };

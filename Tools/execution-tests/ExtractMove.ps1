@@ -7,6 +7,7 @@ foreach ($decl in @(
     'private static MoveScriptRun MsRun\b',
     'internal static bool MoveScriptGoal\b',
     'internal static bool MoveScriptInCharge\b',
+    'internal static bool\? AppliedFollowBlocked\b',
     'internal static bool MoveScriptGraveTidyHolds\(',
     'private static \(int x, int y, int dir\)\[\] MoveMouth\(',
     'private static void MoveScriptFrame\(',

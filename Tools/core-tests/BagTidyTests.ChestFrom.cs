@@ -24,7 +24,7 @@ public static partial class BagTidyTests
         var kept = AIChestSort.WantRows(rows);
         Check(kept.Count == 3 && !kept.Exists(t => t.Kind == ShareKind.Chest) && kept.Select(t => t.Item).SequenceEqual(new[] { "Wood", "BombPepperSeed", "SmallBomb" }) && kept.All(t => rows.Contains(t)),
             "CF-2 WantRows drops the chest rows only (the same rows, in order)");
-        Check(Txt(AIShareRules.TidyPlan(rows, null, AIShareRules.TidyAt.T2)).Contains("WoodenChest:2/keep0") && !Txt(AIShareRules.TidyPlan(kept, null, AIShareRules.TidyAt.T2)).Contains("WoodenChest"),
+        Check(Txt(AIShareRules.TidyPlan(rows, null)).Contains("WoodenChest:2/keep0") && !Txt(AIShareRules.TidyPlan(kept, null)).Contains("WoodenChest"),
             "CF-2 the tidy still puts the chests (TidyPlan over every row); the want has none");
         Check(AIChestSort.WantRows(null).Count == 0 && AIChestSort.WantRows(new List<TidyItem> { null }).Count == 0, "CF-2 null / null rows: nothing");
 
@@ -34,7 +34,7 @@ public static partial class BagTidyTests
         ChestPlaceFacts F(SortChest c, List<TidyItem> bag) => new ChestPlaceFacts
         {
             IsChest = true, InBase = true, Count = 1, Item = "WoodenChest", TableLive = true, BaseId = "b", Chests = new List<SortChest> { c },
-            Want = AIChestSort.WantOf(null, AIShareRules.TidyPlan(bag, null, AIShareRules.TidyAt.T2).ConvertAll(p => new ChestWant { Item = p.Item, N = p.Put, Group = ChestGroup.Placeable, Stack = 1 })),
+            Want = AIChestSort.WantOf(null, AIShareRules.TidyPlan(bag, null).ConvertAll(p => new ChestWant { Item = p.Item, N = p.Put, Group = ChestGroup.Placeable, Stack = 1 })),
         };
         var onlyChest = new List<TidyItem> { On("WoodenChest", ShareKind.Chest, 1) };
         var dFull = AIChestSort.PlaceAllowed(F(full, AIChestSort.WantRows(onlyChest)));

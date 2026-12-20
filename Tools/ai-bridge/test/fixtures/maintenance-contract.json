@@ -80,6 +80,27 @@
     {"name":"salvage empty item","goal":{"do":"maintain","mode":"salvage","item":"","slot":12},"valid":false},
     {"name":"salvage null slot","goal":{"do":"maintain","mode":"salvage","item":"CopperMiningPick","slot":null},"valid":false},
     {"name":"salvage batch count","goal":{"do":"maintain","mode":"salvage","item":"CopperMiningPick","slot":12,"count":2},"valid":false},
-    {"name":"salvage_all unknown mode","goal":{"do":"maintain","mode":"salvage_all","item":"CopperMiningPick","slot":12},"valid":false}
+    {"name":"salvage_all unknown mode","goal":{"do":"maintain","mode":"salvage_all","item":"CopperMiningPick","slot":12},"valid":false},
+    {"name":"salvage batch slots","goal":{"do":"maintain","mode":"salvage","slots":[10,11,12]},"valid":true},
+    {"name":"salvage batch slots zero","goal":{"do":"maintain","mode":"salvage","slots":[0]},"valid":true},
+    {"name":"salvage batch slots with station","goal":{"do":"maintain","mode":"salvage","slots":[10,11],"where":"station:SalvageAndRepairStation@-1,-2"},"valid":true},
+    {"name":"salvage from unused all","goal":{"do":"maintain","mode":"salvage","from":"unused"},"valid":true},
+    {"name":"salvage from unused with item","goal":{"do":"maintain","mode":"salvage","from":"unused","item":"WarriorHelmet"},"valid":true},
+    {"name":"salvage from unused with count","goal":{"do":"maintain","mode":"salvage","from":"unused","count":5},"valid":true},
+    {"name":"salvage from unused with item and count","goal":{"do":"maintain","mode":"salvage","from":"unused","item":"WarriorHelmet","count":3},"valid":true},
+    {"name":"salvage from null omitted with item and slot","goal":{"do":"maintain","mode":"salvage","item":"CopperMiningPick","slot":12,"from":null},"valid":true},
+    {"name":"salvage empty slots refused","goal":{"do":"maintain","mode":"salvage","slots":[]},"valid":false},
+    {"name":"salvage duplicate slots refused","goal":{"do":"maintain","mode":"salvage","slots":[10,10]},"valid":false},
+    {"name":"salvage slots with item refused","goal":{"do":"maintain","mode":"salvage","slots":[10,11],"item":"WarriorHelmet"},"valid":false},
+    {"name":"salvage slots with count refused","goal":{"do":"maintain","mode":"salvage","slots":[10,11],"count":2},"valid":false},
+    {"name":"salvage slots with from unused refused","goal":{"do":"maintain","mode":"salvage","slots":[10,11],"from":"unused"},"valid":false},
+    {"name":"salvage from unused with slot refused","goal":{"do":"maintain","mode":"salvage","from":"unused","slot":10},"valid":false},
+    {"name":"salvage from unused with zero count refused","goal":{"do":"maintain","mode":"salvage","from":"unused","count":0},"valid":false},
+    {"name":"salvage from unused with all true refused","goal":{"do":"maintain","mode":"salvage","from":"unused","all":true},"valid":false},
+    {"name":"salvage from unknown source refused","goal":{"do":"maintain","mode":"salvage","from":"chest:1,2"},"valid":false},
+    {"name":"salvage from non-string refused","goal":{"do":"maintain","mode":"salvage","from":1},"valid":false},
+    {"name":"repair from unused refused","goal":{"do":"maintain","mode":"repair","from":"unused"},"valid":false},
+    {"name":"upgrade from unused refused","goal":{"do":"maintain","mode":"upgrade","item":"CookingPotHelm","slot":12,"from":"unused"},"valid":false},
+    {"name":"recover from unused refused","goal":{"do":"maintain","mode":"recover","from":"unused"},"valid":false}
   ]
 }

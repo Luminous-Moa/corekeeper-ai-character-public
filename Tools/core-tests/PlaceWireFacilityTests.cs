@@ -240,6 +240,13 @@ public static class PlaceWireFacilityTests
               && place.Contains("|| occupied.Contains(t);")
               && widen.Contains("WalkBlockedObjs") && placement.Contains("AIObjects.PassOccupiedInView(server, player)") && placement.Contains("!live.WalkBlockedObjs.Contains((x, y))"),
             "PWF D1 wiring: OccupiedInView preserved while Grid.pass and ReadWallAccess.Walk pass walkable pseudo-tiles");
+        Check(AIPlaceGrid.PassOccupiedSkipsEntity(walkablePseudoTile: true, hasPlantOrGrowing: false, hasRoot: false)
+              && AIPlaceGrid.PassOccupiedSkipsEntity(walkablePseudoTile: false, hasPlantOrGrowing: true, hasRoot: false)
+              && !AIPlaceGrid.PassOccupiedSkipsEntity(walkablePseudoTile: false, hasPlantOrGrowing: true, hasRoot: true)
+              && !AIPlaceGrid.PassOccupiedSkipsEntity(walkablePseudoTile: false, hasPlantOrGrowing: false, hasRoot: false)
+              && objects.Contains("AIPlaceGrid.PassOccupiedSkipsEntity(")
+              && widen.Contains("AIPlaceGrid.PassOccupiedSkipsEntity("),
+            "PWF D1 crop stand passability: PassOccupiedInView and WalkBlockedObjs skip walkable planted crops (non-root) while preserving OccupiedInView and solid/root blockers");
         Check(planPlace.Contains("if (!AIBasePlan.On || !BaseItem(server, item)) return;")
               && planPlace.Contains("internal static bool SlotOccupantItem(World server, ObjectID id)")
               && planPlace.Contains("if (!SlotOccupantItem(server, there)) return;")
@@ -265,5 +272,100 @@ public static class PlaceWireFacilityTests
               && !baseFacts.Contains("IsSharedBaseFacility") && !baseFacts.Contains("AIMaintenanceRules.IsFacility")
               && worldFacts.Contains("if (f.SharedStations != null)") && !worldFacts.Contains("IsSharedBaseFacility") && !worldFacts.Contains("AIMaintenanceRules.IsFacility"),
             "PWF D2 wiring: AIReportGather pre-filters SharedStations as single input for StockFactsGather and CapturePlaces");
+
+        // D1-v2: OverlapBlocksPlacement truth table + unclearable OverlapNote + OverlapAt item wiring
+        Check(!AIPlaceGrid.OverlapBlocksPlacement(true, false, false, false, false, false, true, false, false, false, false)
+              && !AIPlaceGrid.OverlapBlocksPlacement(false, true, false, false, false, false, false, false, false, false, false),
+            "PWF D1-v2: item or hit with canBePlacedOnBlockingObjects passes ordinary neighbor overlap (wire/generator vs grave)");
+        Check(AIPlaceGrid.OverlapBlocksPlacement(false, false, false, false, false, false, false, false, false, false, false),
+            "PWF D1-v2: regular item without canBePlacedOnBlockingObjects still blocks on ordinary overlap (door vs grave)");
+        Check(AIPlaceGrid.OverlapBlocksPlacement(true, false, false, false, false, false, true, true, false, false, false)
+              && !AIPlaceGrid.OverlapBlocksPlacement(true, false, false, false, false, false, true, true, true, false, false)
+              && !AIPlaceGrid.OverlapBlocksPlacement(false, false, false, false, false, false, false, false, false, true, false),
+            "PWF D1-v2: electronic overlap still blocks except circuitPlate; ancientCircuitPlate passes");
+        Check(AIPlaceGrid.OverlapBlocksPlacement(true, false, true, false, false, false, false, false, false, false, false)
+              && !AIPlaceGrid.OverlapBlocksPlacement(true, false, true, true, false, false, false, false, false, false, false)
+              && AIPlaceGrid.OverlapBlocksPlacement(true, false, false, false, true, false, false, false, false, false, false)
+              && AIPlaceGrid.OverlapBlocksPlacement(true, false, false, false, false, true, false, false, false, false, false)
+              && AIPlaceGrid.OverlapBlocksPlacement(true, false, false, false, false, false, false, false, false, false, true),
+            "PWF D1-v2: same item (non-firefly), unclearable, requiresDrill, and same pseudo-tile remain blocked");
+        string ovClear = AIPlaceGrid.OverlapNote("PlayerGrave", 4.4f, -0.1f, 5, -1, clearable: true);
+        string ovUnclear = AIPlaceGrid.OverlapNote("WayPoint", 4.4f, -0.1f, 5, -1, clearable: false);
+        Check(ovClear.Contains("몸이 겹침") && ovClear.Contains("0.9칸 상자") && ovClear.Contains("먼저 치워야 놓임")
+              && ovUnclear.Contains("몸이 겹침") && ovUnclear.Contains("치울 수 없는 물체라 다른 자리를 써야 함") && !ovUnclear.Contains("먼저 치워야"),
+            "PWF D1-v2: OverlapNote preserves IsOverlapStale contract and distinguishes unclearable obstacles");
+        string overlapAtBody = RoslynRules.Compact(RoslynRules.FindMethod(placeTree, "OverlapAt", "AIPlaceSpot"));
+        Check(overlapAtBody.Contains("AllowsBlockingObjects(item)") && overlapAtBody.Contains("Pug.Automation.ElectricityCD")
+              && overlapAtBody.Contains("AIPlaceGrid.OverlapBlocksPlacement("),
+            "PWF D1-v2 wiring: AIPlaceSpot.OverlapAt reads 119039444, ElectricityCD, and delegates to AIPlaceGrid.OverlapBlocksPlacement");
+
+        // D2-v2: AIGatherScript NoExplore (PlayerGrave) behavior
+        var gsP = GatherScriptParams.Default;
+        var exitNewRow = new GatherRow { Kind = "explore", Key = "explore:new", ExKey = "explore:new", ExitMark = AIExploreJudge.ExitNew, X = 10f, Y = 0f, HasPos = true };
+        var exitKnownRow = new GatherRow { Kind = "explore", Key = "explore:known", ExKey = "explore:known", ExitMark = AIExploreJudge.ExitKnown, X = -10f, Y = 0f, HasPos = true };
+        var waitRow = new GatherRow { Kind = "wait", Key = "wait", ExKey = "wait" };
+        var graveBreakRow = new GatherRow { Kind = "break", Key = "break:42", ExKey = "break:42", Progress = true, X = 2f, Y = 0f, HasPos = true, Dist = 2f };
+
+        // Absent in view (even with bag full or HandQ2 OffOre nearby): immediate R5g block, no exploration and no HandOffOre preemption (PG-C2)
+        var offOreRow = new GatherRow { Kind = "mine", Key = "mine:1,0", ExKey = "mine:1,0", Progress = false, OffOre = true, OreSeen = 3, Item = "CopperOre", X = 1f, Y = 0f, HasPos = true, Dist = 1f, Walk = 1 };
+        var gs1 = new GatherScriptState(1);
+        var dAbsent = gs1.Decide(new[] { exitNewRow, exitKnownRow, waitRow }, new GatherFacts { Now = 10f, Hp = 100, MaxHp = 100, Hunger = 100, NoExplore = true, NoExploreVisible = false, BagFull = false }, gsP);
+        var gs1b = new GatherScriptState(1);
+        var dAbsentFull = gs1b.Decide(new[] { exitNewRow, exitKnownRow, waitRow }, new GatherFacts { Now = 10f, Hp = 100, MaxHp = 100, Hunger = 100, NoExplore = true, NoExploreVisible = false, BagFull = true }, gsP);
+        var gs1c = new GatherScriptState(1);
+        var dAbsentOffOre = gs1c.Decide(new[] { offOreRow, exitNewRow, waitRow }, new GatherFacts { Now = 10f, Hp = 100, MaxHp = 100, Hunger = 100, NoExplore = true, NoExploreVisible = false, HandQ2 = true, BagEmpty = 5 }, gsP);
+        Check(dAbsent.Blocked && dAbsent.BlockWhy == StepWhy.NothingToDo && dAbsent.Rule == "R5g-시야내대상없음"
+              && dAbsentFull.Blocked && dAbsentFull.BlockWhy == StepWhy.NothingToDo && dAbsentFull.Rule == "R5g-시야내대상없음"
+              && dAbsentOffOre.Blocked && dAbsentOffOre.BlockWhy == StepWhy.NothingToDo && dAbsentOffOre.Rule == "R5g-시야내대상없음",
+            "PWF D2-v2: NoExplore absent in view blocks immediately (R5g, StepWhy.NothingToDo) regardless of BagFull or HandQ2 OffOre, never explores");
+
+        // Visible in view but currently unusable (e.g. unreachable/deferred): never explores caves or known exits, and action_replan distinguishes visible-but-unreachable (PG-C2)
+        var gs2 = new GatherScriptState(1);
+        var dVisBlocked = gs2.Decide(new[] { exitNewRow, exitKnownRow, waitRow }, new GatherFacts { Now = 10f, Hp = 100, MaxHp = 100, Hunger = 100, NoExplore = true, NoExploreVisible = true, BagFull = false }, gsP);
+        var gs2b = new GatherScriptState(1);
+        var dVisFull = gs2b.Decide(new[] { exitNewRow, exitKnownRow, waitRow }, new GatherFacts { Now = 10f, Hp = 100, MaxHp = 100, Hunger = 100, NoExplore = true, NoExploreVisible = true, BagFull = true }, gsP);
+        Check(!dVisBlocked.Blocked && dVisBlocked.Rule != "R5-기다리며탐험" && (dVisBlocked.Index < 0 || dVisBlocked.Index == 2)
+              && dVisBlocked.Replan && dVisBlocked.ReplanReason.Contains("시야 안에 목표 대상은 보이나 지금 접근할 수 있는 후보가 0개")
+              && !dVisBlocked.ReplanReason.Contains("지금 보이는 목표 대상 0개") && !dVisBlocked.ReplanReason.Contains("걸어서 갈 새 곳 없음")
+              && !dVisFull.Blocked && dVisFull.Rule == "R5-가방가득",
+            $"PWF D2-v2: NoExploreVisible suppresses false R5g, blocks known-exit exploration, and reports visible-but-unreachable accurately (vis={dVisBlocked.Rule}, full={dVisFull.Rule})");
+
+        // Visible breakable grave candidate: picks R6a-보이는대상 normally
+        var gs3 = new GatherScriptState(1);
+        var dVisBreak = gs3.Decide(new[] { graveBreakRow, exitNewRow, waitRow }, new GatherFacts { Now = 10f, Hp = 100, MaxHp = 100, Hunger = 100, NoExplore = true, NoExploreVisible = true }, gsP);
+        Check(!dVisBreak.Blocked && dVisBreak.Index == 0 && dVisBreak.Rule == "R6a-보이는대상",
+            $"PWF D2-v2: visible grave target picked directly ({dVisBreak.Rule})");
+
+        // PG-C1: own-grave recovery settlement chain (PickupNext -> Tidy -> BagFullWhy -> NoteOpened records MissingFullNear for recover_grave)
+        var lostMap = new Dictionary<string, int> { ["CopperOre"] = 5 };
+        var emptyRec = new Dictionary<string, int>();
+        var step1 = AIGraveRules.PickupNext(lostMap, emptyRec, room: false, tidied: false, sinceWait: 0.5f, sinceRise: 0.5f, out _);
+        var step2 = AIGraveRules.PickupNext(lostMap, emptyRec, room: false, tidied: true, sinceWait: 2.0f, sinceRise: 2.0f, out string fullWhy);
+        var dl = new DownLoss { Down = 1, GraveX = 4, GraveZ = -2, Items = new Dictionary<string, int>(lostMap) };
+        AIDownLossRules.NoteOpened(dl, emptyRec, lostMap, "tile:4,-2", null);
+        Check(step1 == AIGraveRules.PickupStep.Tidy && step2 == AIGraveRules.PickupStep.Over && fullWhy == AIGraveRules.BagFullWhy
+              && dl.MissingFullNear == "tile:4,-2" && AIDownLossRules.GroundLeft(dl),
+            "PWF PG-C1: own-grave PickupNext -> Tidy -> BagFullWhy -> NoteOpened preserves MissingFullNear for floor re-recovery");
+
+        // Wiring checks for D2 safeguards: PG-C1 CheckDone hold, PG-C3 Goal/Rev GatherMoreOffWhy, PG-C4 structured BagChanged, R-1 GroundTick hold
+        string brkSrc = NoComments(Src("AIBreakSkills.cs"));
+        string goalsSrc = NoComments(Src("AIGoals.cs"));
+        string graveSrc = NoComments(Src("AIGrave.cs"));
+        string gmoreSrc = NoComments(Src("AIBrain.GatherMore.cs"));
+        string gathSrc = NoComments(Src("AIGathering.cs"));
+        int chkIdx = goalsSrc.IndexOf("if (!MeasuredStep(Goal) || !CompletionObserved || AIBrain.InCombatNow) return false;", StringComparison.Ordinal);
+        int graveHoldIdx = goalsSrc.IndexOf("graveBreak.GraveRecoveryPending) return false;", StringComparison.Ordinal);
+        int endGoalIdx = goalsSrc.IndexOf("EndIn(StepPath.Finished,", StringComparison.Ordinal);
+        Check(brkSrc.Contains("AIGrave.IsOwnGrave(em, player, _target)") && brkSrc.Contains("if (!_isPlayerGrave) AIDrops.Note(")
+              && brkSrc.Contains("public bool GraveRecoveryPending => Status == SkillStatus.Running && _grave && !_opened;")
+              && brkSrc.Contains("!BagChanged(_before, after)") && !brkSrc.Contains("!_fromRecoverGrave && !_noRoom && !AIGraveRules.LostKnown(_lost) && diff ==")
+              && chkIdx > 0 && graveHoldIdx > chkIdx && endGoalIdx > graveHoldIdx
+              && graveSrc.Contains("bk2.IsPlayerGrave) return;")
+              && gmoreSrc.Contains("internal static string GatherMoreOffWhy(World server = null)")
+              && gmoreSrc.Contains("IsNonExploreGatherGoal(server, g)")
+              && gmoreSrc.Contains("_nonExploreGoalRev == AIGoals.GoalRevision && _nonExploreGoal")
+              && gmoreSrc.Contains("string off = GatherMoreOffWhy(server);")
+              && gathSrc.Contains("!em.HasComponent<PlayerGraveCD>(candidate.entity)"),
+            "PWF D2-v2 wiring: CheckDone holds while own-grave BreakSkill settles, GatherMoreOffWhy uses live server/rev, structured BagChanged, GroundTick/AIDrops/gather_group safe");
     }
 }

@@ -21,7 +21,7 @@ test('(e) at stage 1: the side-effect places with their render-path call for a p
   assert.match(m.rule.e, /^person/);
   assert.equal(m.ok, false, 'person rule fails ok unless allowPerson is set');
   assert.equal(metrics({ run, stage: 1, rereads: { old: c, new: c, sorted: { bridge: { ok: true }, cs: { ok: true } } }, allowPerson: true }).ok, true);
-  assert.equal(m.rereads.new.e.list.length, 65);   // rereads.json v2 (stage 1): 33 rows, 65 places
+  assert.equal(m.rereads.new.e.list.length, 69);   // 33 rows including retired storage previews
   assert.ok(m.rereads.new.e.list.filter((x) => x.call).length >= 58 && m.rereads.new.e.list.every((x) => 'call_present' in x));
 });
 

@@ -353,8 +353,8 @@ public static class ObsReplan7bTests
         string tidyRoute = Render(EventRecord.StorageTidyFailed("Wood", TidyFailKind.NoChestRoute));
         string tidySkill = Render(EventRecord.StorageTidyFailed("Wood", TidyFailKind.SkillFailed, "상자 가득"));
         Check(depLine == "대기 중 맡기기 못 함 — 상자 길 없음(가방의 남의 몫은 그대로, 다음 기회에 맡김)"
-            && tidyRoute == "tidy: Wood 넣기 못 함 — 넣을 상자 줄을 만들지 못함(길·자리)(이번 대기에서는 다시 넣지 않음)"
-            && tidySkill == "tidy: Wood 넣기 못 함 — 상자 가득(이번 대기에서는 다시 넣지 않음)"
+            && tidyRoute == "tidy: Wood 넣기 못 함 — 넣을 상자 줄을 만들지 못함(길·자리)"
+            && tidySkill == "tidy: Wood 넣기 못 함 — 상자 가득"
             && Enum.GetValues(typeof(HostDoorOpenWhyKind)).Length == 4
             && !Src("AIEdge.Guard.cs").Contains("CloseFailed")
             && !Src("Core/AIReportEvents.World.cs").Contains("CloseFailed")

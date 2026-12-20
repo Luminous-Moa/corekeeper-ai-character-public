@@ -60,7 +60,7 @@ public static class Program
         if (args.Length > 2 && args[0] == "--memdb-replay") return MemDbReplay.Run(args[1], args[2], args.Length > 3 ? args[3] : null);   // 기억 SQLite B6: a world folder replayed into a new memory database (events, the attach snapshot of memory.json / avoid-zones.json, known.json, chat.jsonl) — its rows counted and ordered against the files
         if (args.Length > 0 && args[0] == "--sidefacts-dump") return SideFactsDumpTool.Run();
         string only = args.Length > 0 ? args[0] : null;
-        var groups = TestGroups.InRunOrder().Concat(new (string name, Action run)[] { ("BOS", BossCombatTests.Run), ("BH", BossHuntTests.Run), ("PRE-RELEASE", PreReleaseHardcodingTests.Run), ("PERF-STAGE1", PerfStage1Tests.Run) });
+        var groups = TestGroups.InRunOrder().Concat(new (string name, Action run)[] { ("BOS", BossCombatTests.Run), ("BH", BossHuntTests.Run), ("PRE-RELEASE", PreReleaseHardcodingTests.Run), ("PERF-STAGE1", PerfStage1Tests.Run), ("COOK-SKILL", CookSkillTests.Run) });
         bool matched = false;
         foreach (var g in groups)
         {

@@ -51,16 +51,19 @@ public partial class AITileReader
 {
  public struct Cell
  {
-  public bool HasWall,HasRoot,Walkable,HasWater,HasBridge;
+  public bool HasWall,HasOre,HasRoot,HasImmune,Walkable,HasWater,HasBridge;
+  public int OreTileset;
   public PugTilemap.TileCD Wall,Root,Top;
  }
+ public static readonly HashSet<int2> Immune=new HashSet<int2>();
  public PugTilemap.TileCD Top(int2 p)=>default;
  public bool Walkable(int2 p)=>!Walls.ContainsKey(p);
  public void Read(int2 p,out Cell c,List<PugTilemap.TileCD> layers=null)
  {
-  bool w=HasWall(p,out var wt,out _,out _);
+  bool w=HasWall(p,out var wt,out bool hasOre,out int oreTs);
   bool r=Roots.TryGetValue(p,out int rt);
-  c=new Cell{HasWall=w,HasRoot=r,Walkable=!w,Wall=wt,Root=new PugTilemap.TileCD{tileset=rt,tileType=PugTilemap.TileType.bigRoot},Top=wt};
+  bool imm=Immune.Contains(p);
+  c=new Cell{HasWall=w,HasOre=hasOre,OreTileset=oreTs,HasRoot=r,HasImmune=imm,Walkable=!w,Wall=wt,Root=new PugTilemap.TileCD{tileset=rt,tileType=PugTilemap.TileType.bigRoot},Top=wt};
   if(layers!=null){layers.Clear();if(w)layers.Add(wt);if(r)layers.Add(c.Root);}
  }
 }
@@ -157,6 +160,7 @@ public static class AIRareFinds
 }
 public static class AIGrave
 {
+ public static bool IsOwnGrave(EntityManager em, Entity p, Entity g)=>false;
  public static Dictionary<string,int> LostOf(Entity e,float3 p)=>null;
  public static void GraveGone(Entity e,float3 p,Dictionary<string,int> lost,Dictionary<ObjectID,int> before,float now){}
  public static Dictionary<string,int> RecoveredOf(Dictionary<string,int> lost,Dictionary<ObjectID,int> before,Dictionary<ObjectID,int> after)=>new Dictionary<string,int>();

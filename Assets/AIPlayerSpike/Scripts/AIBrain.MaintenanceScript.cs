@@ -39,6 +39,7 @@ public static partial class AIBrain
         public string BlockedWhy = "";
         public StepWhy BlockedKind;
         public bool MoveBlocked;
+        public ChestBlock ScrapFailure;
         public List<string> RelatedItems;
     }
 
@@ -131,16 +132,9 @@ public static partial class AIBrain
         AIPlayerSpikeMod.Log($"SCRIPT-STATS ({why}) goal rev {run.GoalRev}: {run.St.StatsText(run.Standing, 0)}; excluded now {run.St.ExcludedCount(now)} area=maintenance");
     }
 
-    private static bool IsMaintScrapFetchSkill(AISkill cur)
-    {
-        if (cur == null) return false;
-        string key = cur.Key ?? "";
-        return key.StartsWith("inventory:errand_take:", StringComparison.Ordinal)
-            && key.Contains(":" + (int)ObjectID.ScrapPart + ":");
-    }
-
     private static bool IsMaintWorkSkill(AISkill cur)
-        => cur != null && (cur is MaintenanceStationSkill || IsMaintScrapFetchSkill(cur));
+        => cur is MaintenanceStationSkill
+            || (cur is InventorySkill inv && ((inv.ErrandMode == "errand_take" && inv.ErrandItem == ObjectID.ScrapPart) || inv.IsSalvageTake));
 
     private static bool IsRunningMaintWorkSkill()
     {
@@ -224,6 +218,17 @@ public static partial class AIBrain
             hasFacilityAccessBlock: facilityAccess, directFailActId: directActId, liveNoPath: liveNoPath);
     }
 
+    internal static ChestBlock LastScrapFailure()
+    {
+        var run = MtsRun;
+        if (run.GoalRev != AIGoals.GoalRevision || !AIBase.ErrandFailedFor(Goal)
+            || AIBase.ErrandFailKey != run.St?.LastDiscardOrFailKey
+            || AIBase.ErrandFailMode != "errand_take" || AIBase.ErrandFailItem != ObjectID.ScrapPart) return null;
+        var t = AIBase.ErrandFailTile;
+        return ChestBlock.FromErrand(AIBase.ErrandFailKind,
+            AIStockWords.TriedChestWords(t.x, t.y, ObjectID.ScrapPart.ToString(), false, AIBase.ErrandFailWords, AIBase.ErrandFailKind));
+    }
+
     // StepArea("maintenance").Load: runs after InventoryChoiceSurface; seals Load exceptions into MaintBuildBox.
     private static void MaintenanceScriptLoad(World server, Entity player, AIObservation o, CandBuild b, List<AICandidate> candidates)
     {
@@ -273,7 +278,7 @@ public static partial class AIBrain
         try { run.St.NoteEnd(s.Key, endStatus, s.Reason, now, MaintenanceScriptParams.For(AIAgent.Cur.Id), walkFailure); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("maintenance script: end note failed", e); }
 
-        if (s is MaintenanceSkill && s.Status == SkillStatus.Done && s is ILifeResult lr && lr.ConfirmedWork > 0)
+        if (s is MaintenanceStationSkill && s.Status == SkillStatus.Done && s is ILifeResult lr && lr.ConfirmedWork > 0)
         {
             string pinned = AIMaintenance.ActivePinnedWhere();
             if (!string.IsNullOrEmpty(pinned)) NotifyDestApproachProgress(pinned);
@@ -396,7 +401,7 @@ public static partial class AIBrain
             Hunger = o.hunger,
             RunningKey = cur?.Key ?? "",
             ReplanPending = AIPlanner.ReplanPending,
-            StepKey = $"maintenance:{AIGoals.GoalRevision}:{Goal.mode}:{Goal.item}:{Goal.slot}:{slotsKey}:{(Goal.all ? "1" : "0")}:{Goal.where}",
+            StepKey = $"maintenance:{AIGoals.GoalRevision}:{Goal.mode}:{Goal.item}:{Goal.slot}:{slotsKey}:{(Goal.all ? "1" : "0")}:{Goal.from}:{Goal.where}",
             Mode = Goal.mode ?? "",
             NamedStationWhere = Goal.whereExplicit && !Goal.byCode ? (Goal.where ?? "") : "",
             Running = cur != null,
@@ -414,6 +419,7 @@ public static partial class AIBrain
             BlockedWhy = box?.BlockedWhy ?? "",
             BlockedKind = box != null ? box.BlockedKind : StepWhy.None,
             MoveBlocked = box != null && box.MoveBlocked,
+            ScrapFailure = box?.ScrapFailure,
             RelatedItems = box?.RelatedItems,
             CheckDoneDeferred = IsCheckDoneDeferred(server, player, o.health),
             FilteredAllRows = box != null && box.SuppliedMaintKeys.Count > 0 && survivingMaintRows == 0,

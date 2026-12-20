@@ -227,7 +227,7 @@ public static class BaseStockReaderTests
                 && read.Contains("AIBaseStationSync.ApplyReportStates(AIShare.Board, StationState, id, slotReads[id], BaseOf, markFresh: isReport, existingOnly: !ids.Contains(id));")
                 && rep.Contains("F.BaseFurnaces = AISmelt.CaptureBaseFurnaceStates(F.Stations);")
                 && rep.Contains("F.SmeltUsable = AIShare.CaptureSmeltUsable(F.SmeltStationFacts, reportNowMs, out F.ReportShareEvals, F.BaseFurnaces);")
-                && rep.Contains("AIShare.TeamGather(F.ReportId, out F.TeamShown, out F.TeamNames, F.BaseFurnaces, reportNowMs, F.ReportShareEvals)")
+                && rep.Contains("AIShare.TeamGather(F.ReportId, out F.TeamShown, out F.TeamNames, F.BaseFurnaces, reportNowMs, F.ReportShareEvals, coop)")
                 && board.Contains("SharedRows(a.Name, baseFurnaces, ms, reportShareEvals)")
                 && sharesSrc.Contains("Board.ChestStockOf(item, BoardBase, ChestNoWay)")
                 && sharesSrc.Contains("AIShareClaims.ComputeReportSmeltUsable("),

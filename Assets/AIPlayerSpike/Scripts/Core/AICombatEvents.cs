@@ -67,6 +67,9 @@ public sealed class CombatEpisode
     public bool Fleeing;              // the body is running away now
     public bool Fled;                 // it ran away in this episode
     public bool Escaped;              // the flight ended by itself (arrived / clear): the end is Escaped
+    public bool KeptFled, KeptEscaped;
+    public bool FightFled, FightEscaped;
+    public int FightFlights;
     public int Sent;                  // Released events sent for this object (tests)
     // 실기 뒤 고침 D: the flight of this stretch and its ONE end (AICombatFlee.FlightEndLine — every end writes one `flee end`
     // line: escaped, a drop, fought on, down, the mode's end). Escaped above is set from that same end, so the round line's
@@ -88,10 +91,44 @@ public sealed class CombatEpisode
         return true;
     }
 
-    // the takeover: true when this opens an episode (send Taken); an episode already open stays (no second Taken)
-    public bool Take(int fightN, int foeId, float now, float x, float y)
+    // Opens an episode (returns true to send Taken); accumulates fight-wide escape totals across same-fight stretches
+    // while keeping stretch-scoped KeptFled/KeptEscaped only when keepPriorEscape is set (noThreatHurt follow-ups).
+    public bool Take(int fightN, int foeId, float now, float x, float y, bool keepPriorEscape = false)
     {
-        if (Open) { Note(now, x, y); return false; }
+        if (Open)
+        {
+            if (!keepPriorEscape)
+            {
+                KeptFled = false; KeptEscaped = false;
+                if (foeId >= 0) FoeId = foeId;
+            }
+            Note(now, x, y);
+            return false;
+        }
+        if (FightN == fightN)
+        {
+            FightFled = Fled || FightFled;
+            FightEscaped = Escaped || FightEscaped;
+            FightFlights += Flights;
+            if (keepPriorEscape)
+            {
+                KeptFled = Fled || KeptFled;
+                KeptEscaped = Escaped || KeptEscaped;
+            }
+            else
+            {
+                KeptFled = false;
+                KeptEscaped = false;
+            }
+        }
+        else
+        {
+            FightFled = false;
+            FightEscaped = false;
+            FightFlights = 0;
+            KeptFled = false;
+            KeptEscaped = false;
+        }
         Open = true; FightN = fightN; FoeId = foeId; TakenAt = now; TakeX = x; TakeY = y; Fleeing = false; Fled = false; Escaped = false;
         FlightOn = false; FlightAt = -1f; FlightKind = CombatFleeCause.None; FlightFoe = ""; FlightPlans = 0; Flights = 0; FlightTo = ""; FlightEnd = ""; RetreatDone = false; HasRetreat = false; RetreatTile = default;
         Note(now, x, y);

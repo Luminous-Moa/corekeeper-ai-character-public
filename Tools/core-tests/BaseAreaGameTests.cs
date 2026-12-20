@@ -66,6 +66,7 @@ public static class BaseAreaGameTests
             "AIEdge.Guard.cs: AIBaseArea.DigTilesOut(b)) gapLeft += b.tiles.Count;",   // C5b 검수 L5: the blocks still to find
             "AIEdge.Guard.cs: AIBaseArea.DigTilesOut(x));",   // S4 C5b (6.7): the repair lines
             "AIEdge.Guard.cs: AIBaseArea.FillExempt(new int2(t.x, t.y)));",   // 기지 넓히기 W4 (3.2): the breach scan leaves the dug tiles out
+            "AIEdge.Guard.cs: AIBaseArea.IsProtectedGatherWall(t);",   // S4 non-disk base inside/edge natural wall gather protection
             "AIEdge.cs: AIBaseArea.DigTilesOut(b)) continue;",   // S4 C5b (6.7): the fill lines
             "AIPlayerSpikeMod.Chat.cs: AIBaseArea.HostSaid(server, _serverPlayer, a, text, all); } catch (Exception e) { LogError($\"basearea: host line for {a.Name} failed\", e); }",   // S4 C6 (9.3): the host's @line
             "AIPlayerSpikeMod.cs: AIBaseArea.Frame(hosted, server); } catch (Exception e) { LogError(\"basearea frame failed\", e); }",
@@ -314,7 +315,7 @@ public static class BaseAreaGameTests
                       && exNow.Contains("_exemptFrame = f; _exempt = null;") && Regex.IsMatch(dto, @"var s = ExemptNow\(\);\s*if \(s == null \|\| b == null \|\| b.tiles.Count == 0\) return false;")
                       && odr.Contains("if (f == null) return new List<(int y, int x0, int x1)>();") && s.Contains("public static Func<string, IList<OpenDig>> OpenDigs;") && !Regex.IsMatch(s, @"\bclass OpenDig\b")
                       && loop > 0 && cand.IndexOf("if (AIBaseArea.DigTilesOut(b)) continue;", loop, StringComparison.Ordinal) - loop < 80 && Regex.Matches(edge, @"AIBaseArea\.").Count == 1
-                      && sc > 0 && ro > sc && ro < gc.IndexOf("foreach (var b in batches)", StringComparison.Ordinal) && Regex.Matches(guard, @"AIBaseArea\.").Count == 3 && Regex.Matches(guard, @"AIBaseArea\.FillExempt\(").Count == 1,   /* 기지 넓히기 W4: the third — the breach scan leaves the dug tiles out (BASEWIDEN breach wired) */
+                      && sc > 0 && ro > sc && ro < gc.IndexOf("foreach (var b in batches)", StringComparison.Ordinal) && Regex.Matches(guard, @"AIBaseArea\.").Count == 4 && Regex.Matches(guard, @"AIBaseArea\.FillExempt\(").Count == 1 && Regex.Matches(guard, @"AIBaseArea\.IsProtectedGatherWall\(").Count == 1,
             "BASEAREAGAME C5b wiring (6.7): the edge fill's two batch loops (Candidates: edgefill, GuardCandidates: edgerepair — the four lines) take the exempt tiles out first; the hooks null and no dug tile → no set → the batches untouched (the lines byte for byte as before); the dug tiles only with the switch on (no basearea.off); OpenDig is the base design's (not defined here)");
     }
 

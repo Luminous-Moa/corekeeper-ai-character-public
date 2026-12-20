@@ -304,7 +304,7 @@ static partial class Program
             finally { AIBase.TestOutOfView = false; }
         }
 
-        // 10) Delta-1 C12 (store): single confirmed full chest holding mergeable Wood with blocked path -> ChestMayAcceptStore == true (NOT NoRoom)!
+        // 10) Same confirmed full chest, with a matching Wood stack and no route.
         {
             var (w, p, b) = Setup();
             b[10] = Item(ObjectID.Wood, 10);
@@ -319,20 +319,23 @@ static partial class Program
             AIApproach.TestNoRoute = true;
             try
             {
-                bool woodMayAccept = AIInventoryMenu.ChestMayAcceptStore(w, p, memMergeable, new[] { ObjectID.Wood });
-                AIInventory.ErrandRoute(w, p, memMergeable, out int stepsWood, recordFound: false);
-                bool roomNoWayWood = woodMayAccept && stepsWood < 0;
-                var blockWood = AIBasePick.StoreBlockOf(known: true, chests: 1, rolesDecide: false, rolePicks: 0, roomNoWay: roomNoWayWood, roleWhy: AIBasePick.StoreBlock.NoRole);
-
-                bool swordMayAccept = AIInventoryMenu.ChestMayAcceptStore(w, p, memMergeable, new[] { ObjectID.IronSword });
-                var blockSword = AIBasePick.StoreBlockOf(known: true, chests: 1, rolesDecide: false, rolePicks: 0, roomNoWay: swordMayAccept && stepsWood < 0, roleWhy: AIBasePick.StoreBlock.NoRole);
-
-                Check(woodMayAccept && blockWood == AIBasePick.StoreBlock.NoWay && blockWood != AIBasePick.StoreBlock.NoRoom
-                    && !swordMayAccept && blockSword == AIBasePick.StoreBlock.NoRoom,
-                    $"W5a-C12 store: mergeable Wood chest with blocked path yields NoWay (not NoRoom), while non-stackable full yields NoRoom (wood={blockWood} sword={blockSword})");
+                var o = new AIObservation { pos = AIBody.Pos(w, p) };
+                var wood = AIInventoryMenu.IdleStoreRow(w, p, o, ObjectID.Wood, 1, "chest:16,0", "", out var blockWood);
+                var sword = AIInventoryMenu.IdleStoreRow(w, p, o, ObjectID.IronSword, 1, "chest:16,0", "", out var blockSword);
+                Check(wood == null && blockWood?.Kind == StepWhy.ChestNoWay && blockWood.MoveBlocked
+                    && sword == null && blockSword?.Kind == StepWhy.NoChestRoom && !blockSword.MoveBlocked,
+                    $"W5a-C12: a matching Wood stack reaches the route check and a sword stops at the room check (wood={blockWood?.Kind} sword={blockSword?.Kind})");
+                AIApproach.TestNoRoute = false;
+                AIShare.TestQuota = 2;
+                var goal = new AIGoal();
+                SetGoal(w, p, goal);
+                var idle = AIInventoryMenu.IdleTakeRow(w, p, o, ObjectID.Wood, 5, "chest:16,0", "", out var refused);
+                Check(idle != null && refused == null && idle.inventory.mode == "errand_take" && idle.inventory.count == 2
+                    && !idle.progress && ReferenceEquals(AIGoals.Goal, goal), "idle take uses only its quota and leaves the goal unchanged");
             }
             finally
             {
+                AIShare.TestQuota = int.MaxValue;
                 AIBase.TestOutOfView = false;
                 AIApproach.TestNoRoute = false;
             }

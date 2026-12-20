@@ -169,6 +169,15 @@ export function factsOpen(g, k, view) {
   if (n.shotBy?.length) return view.open.has(k) && n.shotBy.some((s) => s !== k && factsOpen(g, s, view));
   return view.open.has(k);
 }
+
+export function potionFlag(g, k, view) {
+  if (!view?.open?.has(k) || !factsOpen(g, k, view)) return null;
+  const node = g.nodes[k], item = node.facts?.item;
+  if (node.type !== 'Eatable' || !item || typeof item !== 'object' || Array.isArray(item)) return null;
+  // Game dump 26332184 omits the flag on non-potions.
+  return item.isPotion === undefined ? false : typeof item.isPotion === 'boolean' ? item.isPotion : null;
+}
+
 // The fact lines of a node in Korean (facts-lines.mjs): attacks, special attacks, behaviour, tile, farming, item use,
 // base object. Inside an open node a character still does not read drop tables, chests or spawning.
 export function factLines(g, k, view) {
@@ -369,6 +378,39 @@ export function condText(g, c, v, d, own = false) {
   const tpl = own && n.koOwn ? n.koOwn : n.ko;
   const t = tpl ? (tpl.includes('{0}') ? tpl.replace('{0}', val) : tpl) : `${n.name || c} ${val}`;
   return d > 0 ? `${t} (${d}초)` : t;
+}
+
+// Cooked food effects of one ingredient node (facts.item.cookedEffects), formatted via condText with hunger first.
+export function cookedEffectsOf(g, k, { requireKo = true } = {}) {
+  const list = g?.nodes?.[k]?.facts?.item?.cookedEffects;
+  if (!Array.isArray(list) || !list.length) return null;
+  let hunger = 0;
+  let posBuffCount = 0;
+  const hungerTexts = [];
+  const otherTexts = [];
+  for (const e of list) {
+    if (!e || typeof e !== 'object') continue;
+    const id = e.conditionId ?? e.condition?.id;
+    const v = e.scaled?.nominal ?? e.value ?? e.rawValue;
+    if (!(id > 0) || v == null) continue;
+    const cKey = `c:${id}`;
+    const cNode = g.nodes[cKey];
+    if (cNode?.hide) continue;
+    if (requireKo && !cNode?.ko) continue;
+    const isHunger = id === 8 || cNode?.name === 'HungerAddition';
+    const dur = e.durationSec > 0 ? e.durationSec : 0;
+    const text = condText(g, cKey, v, dur);
+    if (isHunger) {
+      if (v > hunger) hunger = v;
+      hungerTexts.push(text);
+    } else {
+      if (v > 0 && !cNode?.neg) posBuffCount++;
+      otherTexts.push(text);
+    }
+  }
+  const texts = [...hungerTexts, ...otherTexts];
+  if (!texts.length) return null;
+  return { hunger, posBuffCount, texts };
 }
 
 // Effect texts of an object's gives edges (equip by default, or eat). level: an upgrade level index from eqLv.

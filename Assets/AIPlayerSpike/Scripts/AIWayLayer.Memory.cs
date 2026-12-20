@@ -41,6 +41,17 @@ internal static partial class AIWayLayer
         static readonly Dictionary<string, bool> _recoveryWait = new Dictionary<string, bool>(StringComparer.Ordinal);
         static readonly Dictionary<string, float> _respawnGraceUntil = new Dictionary<string, float>(StringComparer.Ordinal);
 
+        static Memory() { AITravel.OnImmuneCleared = ReleaseImmuneCleared; }
+
+        internal static void ReleaseImmuneCleared(int2 p)
+        {
+            var h = HeldOf(AIAgent.InScope?.Id);
+            if (h == null) return;
+            float now = Time.realtimeSinceStartup;
+            long unix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (h.Mem.ReleaseImmuneCleared(p.x, p.y, now, unix) > 0) Save(h, "immune_cleared");
+        }
+
         internal static void SetRecoveryWait(string member, bool value)
         {
             if (string.IsNullOrEmpty(member)) return;
@@ -317,6 +328,7 @@ internal static partial class AIWayLayer
             if (e == null || s == null) return;
             if (e.Status == WalkEndStatus.Done) { Done(e, notWalk, now, dest); return; }
             if (e.Status != WalkEndStatus.Failed) return;
+            if (e.End == SkillEnd.TargetGone || s.End == SkillEnd.TargetGone) return;
             int preId = s is TakeSkill ts ? ts.PreRecordedWayId : -1;
             if (AIWayMemory.TakePreRecorded(s is TakeSkill, preId)) { e.WayId = preId; return; }
             bool walk = s.Walk != null && s.Walk.Owns(s.Reason) || s.IsWalkSkill;

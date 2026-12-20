@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using System.IO;
 
@@ -166,7 +167,7 @@ public static class FillCrossTests
         X5();
         X6();
         X7();
-        Review();
+        Review2();
     }
 
     // FC12 (X2) the planner's wiring: the fill tile read only with caps, priced in CostOf, kept apart in FillNext (before the walls'
@@ -206,7 +207,7 @@ public static class FillCrossTests
             && t.Contains("if (banFill != null && f.Break == PathBreak.Fill && cost >= 0 && banFill(t, f.Fill))")
             && ts.Contains("banFill: BanFillNow") && ts.Contains("foreach (var f in _plan.fills) if (left.Contains(f.p)) return false;"),
             "FC13. X3 walk: the first of walls and fill tiles, the fill child from the tile before (a bridge first: AIFillCross.Pick), the watch, the ban as a closed cell, a rest leg with a fill tile planned again");
-        int ft = place.IndexOf("if (fillMode) { string fw = FillFault(tr, f, item, groundFix);", StringComparison.Ordinal), wr = place.IndexOf("bool water = AIFarm.IsWater(tr, f) && !IsLava(tr, f);", StringComparison.Ordinal);
+        int ft = place.IndexOf("if (fillMode) { string fw = FillFault(tr, f, item, out bool alreadyFilled, groundFix);", StringComparison.Ordinal), wr = place.IndexOf("bool water = AIFarm.IsWater(tr, f) && !IsLava(tr, f);", StringComparison.Ordinal);
         int tick = place.IndexOf("private BodyInput FillTick(", StringComparison.Ordinal), tickEnd = tick < 0 ? -1 : place.IndexOf("private string SpotText()", tick, StringComparison.Ordinal);
         string fillTick = tick > 0 && tickEnd > tick ? place.Substring(tick, tickEnd - tick) : "";
         Program.Check(ft > 0 && wr > ft && place.Contains("if (have < _before && FillMode && _target.HasValue) return FillTick(server, now);")
@@ -245,88 +246,54 @@ public static class FillCrossTests
             $"FC14b. the option's fill sentence ('{AIFillCross.CrossSentence(2, 0, 0, 30)}'; none without a fill tile)");
     }
 
-    // FC15 (X5) the words: move hint and 200-block tidy rules live in brief.md; report adds no move_hint or stash_hint/how prose
+    // FC15: one exploration tip, no refill or storage prompt.
     static void X5()
     {
-        string rep = S("AIPlanReport.cs"), bt = S("AIPlanner.BagTidy.cs"), coreTidy = S("Core/AIBagTidy.cs"), dec = S("AIDecisions.cs"), brief = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")), sel = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief-select.md"));
-        Program.Check(brief.Contains("블록은 건너기용으로 200개까지 들고 다님(초과분 자동 보관, stash 지정 우선)")
-            && !coreTidy.Contains("HowFor(") && !coreTidy.Contains("HintJson(") && !coreTidy.Contains("StashHint"),
-            "FC15. 200-block fill-keep rule lives in brief.md; report code drops tidy_ask.how and stash_hint prose");
-        string rg = S("Core/AIReportGear.cs");
-        Program.Check(!rep.Contains("move_hint\\\":") && brief.Contains("기지 밖 물은 다리 우선/블록, 구덩이는 블록 메우기") && brief.Contains("블록은 건너기용으로 200개까지 들고 다님")
-            && sel.Contains("기지 밖 물·구덩이 블록 메우기")
-            && bt.Contains("Fallback = BagTidyFallbackKind.PutAndKept, PutRows = BagTidyDraft.CopyRows(put), KeptRows = TakeKept()")
-            && rg.Contains("AIBagTidy.PutTopJson(draft.PutRows, E) + keptJson") && rg.Contains("AIBagTidy.PutPart(draft.PutRows, E)")
-            && !dec.Contains("blockkeep."),
-            "FC15b. X8: move hint and 200-block tidy rule in brief.md·brief-select.md; report emits no move_hint or stash_hint; PutTopJson/PutPart carry values only");
+        string brief = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
+        string sel = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief-select.md"));
+        const string tip = "탐험할 때는 물을 메워 건널 벽 블록을 조금 들고 다니면 좋다.";
+        Program.Check(brief.Split(new[] { tip }, StringSplitOptions.None).Length == 2
+            && brief.Split('\n').Any(l => l.StartsWith("  - explore:") && l.TrimEnd().EndsWith(tip))
+            && !brief.Contains("초과분 자동 보관") && !brief.Contains("tidy_put") && !brief.Contains("stash_hint"),
+            "FC15. only explore carries the optional tip, with no automatic storage preview");
+        Program.Check(!S("AIPlanReport.cs").Contains("move_hint\\\":") && brief.Contains("기지 밖 물은 다리 우선/블록, 구덩이는 블록 메우기")
+            && sel.Contains("기지 밖 물·구덩이 블록 메우기") && !sel.Contains(tip)
+            && !S("AIDecisions.cs").Contains("blockkeep."),
+            "FC15b. crossing rules remain available without a repeated tip or move_hint");
     }
 
-    // FC16 (X6) the tidy keeps 200 fill blocks (4-2, 12절): their share (KeepShare over the bag's fill blocks) is a default keep — at every
-    // tidy that keeps a kind (T1, T2, Idle; the old table too), with the plan's need / the widen keep on top; the LLM's stash wins (12절 3:
-    // under 200 too); Front / StepEnd keep everything as before; FillKeep 0 = before
+    // Crossing blocks share the protection across kinds. Explicit stash settings override that default.
     static void X6()
     {
         TidyItem Row(int bag, int fill, int need = 0, bool on = true, int stash = AIBagStash.NoStash) => new TidyItem { Item = "DirtBlock", Kind = ShareKind.Block, Bag = bag, PlanNeed = need, On = on, Stash = stash, FillKeep = fill };
-        int s1 = AIShareRules.SurplusOf(Row(250, 200), AIShareRules.TidyAt.T1), s2 = AIShareRules.SurplusOf(Row(250, 200), AIShareRules.TidyAt.T2), s3 = AIShareRules.SurplusOf(Row(250, 200), AIShareRules.TidyAt.Idle);
-        int st0 = AIShareRules.SurplusOf(Row(250, 200, 0, true, 0), AIShareRules.TidyAt.T2), st30 = AIShareRules.SurplusOf(Row(250, 200, 0, true, 30), AIShareRules.TidyAt.T2), stF = AIShareRules.SurplusOf(Row(250, 200, 0, true, AIBagStash.AllStay), AIShareRules.TidyAt.T2);
-        int front = AIShareRules.SurplusOf(Row(250, 200), AIShareRules.TidyAt.Front), widen = AIShareRules.SurplusOf(Row(300, 200, 60), AIShareRules.TidyAt.T1), none = AIShareRules.SurplusOf(Row(250, 0), AIShareRules.TidyAt.T2);
-        var oldPut = AIShareRules.TidyPlan(new List<TidyItem> { Row(250, 200, 0, false) }, null, AIShareRules.TidyAt.T2);
-        var oldNone = AIShareRules.TidyPlan(new List<TidyItem> { Row(250, 0, 0, false) }, null, AIShareRules.TidyAt.T2);
-        Program.Check(s1 == 50 && s2 == 50 && s3 == 50 && st0 == 250 && st30 == 220 && stF == 0 && front == 0 && widen == 40 && none == 250
-            && oldPut.Count == 1 && oldPut[0].Put == 50 && oldPut[0].Keep == 200 && oldNone.Count == 1 && oldNone[0].Put == 250 && oldNone[0].Keep == 0,
-            $"FC16. the 200 kept at T1 / T2 / Idle ({s1}/{s2}/{s3} put of 250), the stash wins (true {st0}, 30 left {st30}, false {stF}), Front as before ({front}), the widen need on top ({widen} of 300), FillKeep 0 as before ({none}); the old table too ({(oldPut.Count > 0 ? oldPut[0].Put : -1)} put, keep {(oldPut.Count > 0 ? oldPut[0].Keep : -1)})");
+        int over = AIShareRules.SurplusOf(Row(250, 200));
+        int putAll = AIShareRules.SurplusOf(Row(250, 200, stash: 0));
+        int putSome = AIShareRules.SurplusOf(Row(250, 200, stash: 30));
+        int keepAll = AIShareRules.SurplusOf(Row(250, 200, stash: AIBagStash.AllStay));
+        var oldPut = AIShareRules.TidyPlan(new List<TidyItem> { Row(250, 200, on: false) }, null);
+        Program.Check(over == 50 && putAll == 250 && putSome == 220 && keepAll == 0
+            && AIShareRules.SurplusOf(Row(300, 200, 60)) == 40 && AIShareRules.SurplusOf(Row(250, 0)) == 250
+            && oldPut.Count == 1 && oldPut[0].Keep == 200 && oldPut[0].Put == 50,
+            "FC16. explicit storage protects 200 crossing blocks, adds later needs and respects stash settings");
         int left = -1; int a = AIBlockCarry.KeepShare(150, ref left), b = AIBlockCarry.KeepShare(100, ref left), c = AIBlockCarry.KeepShare(80, ref left);
         Program.Check(a == 150 && b == 50 && c == 0, $"FC16b. 200 together over the kinds (150 + {b} + {c}) — Q1 '종류 상관없이 합쳐'");
         string tidy = S("AIShare.Tidy.cs");
         Program.Check(tidy.Contains("if (AIFillCrossGame.IsFillBlock(kv.Key)) row.FillKeep = AIBlockCarry.KeepShare(available, ref fillLeft);") && !tidy.Contains("keepFill"),
-            "FC16c. ReadTidyItems (every tidy: T1, T1Host, T2, Idle, Front, StepEnd, the forecast) sets the fill share");
+            "FC16c. ReadTidyItems sets the crossing block share");
     }
 
-    // FC17 (X7) the take before leaving (4-3 · 4-4 · 12절): below 150 up to 200; not when this plan put fill blocks away (stash true / a number,
-    // store / drop — a stash false is no put); the kind of the walls seen round the destination when a chest holds it, else the most in the
-    // chests; the chests nearest first; the wiring (the leaving base's chests and fill blocks only: S6; the plan's end T1 too)
     static void X7()
     {
-        Program.Check(AIBlockCarry.Want(149) == 51 && AIBlockCarry.Want(150) == 0 && AIBlockCarry.Want(0) == 200 && AIBlockCarry.Want(-3) == 200,
-            "FC17. below 150 taken up to 200; 150 or more: none (사용자 문턱 150)");
-        Func<string, bool> fill = n => n == "WallDirtBlock" || n == "WallStoneBlock";
-        bool put1 = AIBlockCarry.PlanPutsBlocks(new[] { ("gather", "CopperOre"), ("store", "WallDirtBlock") }, null, fill);
-        bool put2 = AIBlockCarry.PlanPutsBlocks(new[] { ("drop", "WallStoneBlock") }, null, fill);
-        bool put3 = AIBlockCarry.PlanPutsBlocks(null, new[] { ("WallDirtBlock", 0) }, fill), put4 = AIBlockCarry.PlanPutsBlocks(null, new[] { ("WallDirtBlock", 40) }, fill);
-        bool no1 = AIBlockCarry.PlanPutsBlocks(null, new[] { ("WallDirtBlock", AIBagStash.AllStay), ("WallDirtBlock", AIBagStash.NoStash) }, fill), no2 = AIBlockCarry.PlanPutsBlocks(new[] { ("store", "CopperBar") }, new[] { ("Torch", 0) }, fill);
-        Program.Check(put1 && put2 && put3 && put4 && !no1 && !no2, "FC17b. the plan put fill blocks away (store / drop / stash true / a number): no take this plan (12절 3); a stash false, another item: taken as usual");
-        var stock = new Dictionary<string, int> { ["WallDirtBlock"] = 300, ["WallStoneBlock"] = 90 };
-        string k1 = AIBlockCarry.PickKind(new Dictionary<string, int> { ["WallStoneBlock"] = 40, ["WallDirtBlock"] = 10 }, stock);
-        string k2 = AIBlockCarry.PickKind(new Dictionary<string, int> { ["WallSandBlock"] = 99 }, stock);
-        string k3 = AIBlockCarry.PickKind(null, new Dictionary<string, int>());
-        Program.Check(k1 == "WallStoneBlock" && k2 == "WallDirtBlock" && k3 == "", $"FC17c. the kind: the walls seen round the destination when a chest holds it ({k1}), else the most in the chests ({k2}), none ('{k3}') — Q3");
-        var takes = AIBlockCarry.Takes(new List<(int x, int y, string item, int may)> { (1, 1, "WallDirtBlock", 30), (2, 2, "WallStoneBlock", 99), (3, 3, "WallDirtBlock", 100) }, "WallDirtBlock", 51);
-        Program.Check(takes.Count == 2 && takes[0] == (1, 1, 30) && takes[1] == (3, 3, 21), "FC17d. the take over the chests nearest first (30 + 21 of 51)");
-        string sh = S("AIPlanner.Share.cs"), game = S("AIFillCrossGame.cs");
-        int dep = sh.IndexOf("if (tidy != null && tidy.Count > 0) S.Plan.InsertBefore(S.Plan.IndexOf(st), tidy, AIPlanShare.Tidy);", StringComparison.Ordinal), rf = sh.IndexOf("var refill = BlockRefill(server, player, st, leavesHere ? sb.X : mx, leavesHere ? sb.Y : my, me, \"leave\");", StringComparison.Ordinal);
-        Program.Check(dep > 0 && rf > dep && sh.Contains("refill = BlockRefill(server, player, null, mainB.x, mainB.y, AIBody.Pos(server, player), \"T1\");") && !sh.Contains("AIFillCrossGame.KeepOn")
-            && game.Contains("if (!AIShareBases.InBaseAt(bx, by, c.tile.x, c.tile.y, AIShareRules.TidyRadius)) continue;") && game.Contains("IsFillBlock(kv.Key)") && game.Contains("AIBaseWiden.BlocksTakeable(mem,")
-            && game.Contains("if (!AITravel.TryGetObservedTile(t, out var obs)) continue;"),
-            "FC17e. the wiring: after the deposit and the T2 tidy before a leaving step, and at the plan's end T1; the leaving base's chests (an outpost too) and fill blocks only (S6), the widen take's filters; the walls round the destination from seen tiles only");
-    }
-
-    // ---- code-review.md (2026-11-24) 반영: FR1 (I2 · S1 · S8) the destination's tile read for real, a store with no item, the running count
-    static void Review()
-    {
-        bool a = AIBlockCarry.DestTile("tile:40,-60", out int ax, out int ay), b = AIBlockCarry.DestTile("chest:WoodenChest@3,4", out int bx, out int by);
-        bool c = AIBlockCarry.DestTile("rect:0,0,10,4", out int cx, out int cy), d = AIBlockCarry.DestTile("base", out _, out _), e = AIBlockCarry.DestTile(null, out _, out _);
-        bool f = AIBlockCarry.DestTile("chest:12, -34", out int fx, out int fy), g = AIBlockCarry.DestTile("ore:TinOre@-7,9", out int gx, out int gy), h = AIBlockCarry.DestTile("어딘가", out _, out _);
-        Program.Check(a && (ax, ay) == (40, -60) && b && (bx, by) == (3, 4) && c && (cx, cy) == (5, 2) && !d && !e && f && (fx, fy) == (12, -34) && g && (gx, gy) == (-7, 9) && !h,
-            $"FR1. 검수 I2: the destination tile — tile:40,-60 ({ax},{ay}), chest:ID@3,4 ({bx},{by}), rect centre ({cx},{cy}), chest:12, -34 by the x,y form ({fx},{fy}), ore ({gx},{gy}); base / none / a word: none (the chests' most)");
-        Func<string, bool> fill = n => n == "WallDirtBlock";
-        Program.Check(AIBlockCarry.PlanPutsBlocks(new[] { ("store", "") }, null, fill) && AIBlockCarry.PlanPutsBlocks(new[] { ("store", (string)null) }, null, fill) && AIBlockCarry.PlanPutsBlocks(new[] { ("store", "none") }, null, fill)
-            && !AIBlockCarry.PlanPutsBlocks(new[] { ("drop", "") }, null, fill),
-            "FR1b. 검수 S1: a store with no item puts every storable item — blocks too: no take this plan");
-        string sh = S("AIPlanner.Share.cs");
-        Program.Check(sh.Contains("AIBlockCarry.DestTile(leaving.Where, out int dx, out int dy)") && !sh.Contains("@\"(-?d+)") && sh.Contains("AIBlockCarry.TakeWords(kind, have + taken, t.n, t.x, t.y)")
-            && sh.Contains("return k != AIPlanShare.Deposit && k != AIPlanShare.Tidy && k != AIPlanShare.Refill;") && sh.Contains("AIBrain.TryItemPublic(n, out ObjectID id, out _)"),
-            "FR1c. the wiring: DestTile (no broken pattern), the running count over chests (S8), the code's deposit / tidy left out (S3), the item words (S2)");
-        Review2();
+        string share = S("AIPlanner.Share.cs");
+        Program.Check(!share.Contains("BlockRefill") && !share.Contains("AIPlanShare.Refill") && !S("AIPlanner.cs").Contains("_blockNone")
+            && !AIPlanCode.Soft("refill") && !S("AIFillCrossGame.cs").Contains("ChestRows("),
+            "FC17. departure and plan completion never take crossing blocks from storage");
+        var q = new AIPlanQueue();
+        var put = new PlanStep("store", "WallDirtBlock", 200, "chest:1,2");
+        q.Set("llm", new List<PlanStep> { put });
+        Program.Check(q.KindOf(put) == null && !q.HasNext && AIPlanShare.T1(true, q.HasNext, true, q.KindOf(put))
+            && q.Count == 1 && q.Current.Count == 200,
+            "FC17b. explicit full storage stays a single step even when the plan ends at home");
     }
 
     // FR2 (I3, HEAD 결정): a fill that took the block but left the tile unwalkable fails in SettleSeconds (not 40 s); the second failure of a kind
@@ -349,29 +316,11 @@ public static class FillCrossTests
         Program.Check(t.Contains("bool kindOff = cellFault && _kindFails.Fail(k);") && t.Contains("_kindFails.AnyOff && _kindFails.Off(k)") && t.Contains("AIWayLayer.Memory.NoteFill(_who, at, k, why, kindOff);")
             && place.Contains("if (AIFillCross.SettleFailed(now - _lessAt, false))") && game.Contains("var bans = AIWayLayer.Memory.FillBans();") && game.Contains("if (bans.Cells.Count > 0) caps.Banned = (x, y) => bans.Cells.Contains((x, y));"),
             "FR2d. the wiring: the walk's kind-off closer, the member's failure memory written on a failure and read by the capture, the place child's settle check");
-        Review3();
-    }
-
-    // FR3 (HEAD 결정: take 단계는 code-take 종류를 따로): the refill is its own soft code kind — no tidy failure mark, no tidy_ask cut, no
-    // '넣음' record, not the plan's take (T1 / T3 keep no taken + 200), no T1 after it
-    static void Review3()
-    {
-        var q = new AIPlanQueue();
-        var a = new PlanStep("gather", "Wood", 5); var r = new PlanStep("take", "WallDirtBlock", 60, "chest:1,2");
-        q.Set("llm", new List<PlanStep> { a }); q.InsertBefore(q.Count, new List<PlanStep> { r }, AIPlanShare.Refill);
-        Program.Check(AIPlanCode.Soft(AIPlanCode.Refill) && AIPlanShare.Refill == "refill" && q.KindOf(r) == AIPlanShare.Refill && AIPlanCode.ReportMark(AIPlanCode.Refill) == " (코드: 건너기 블록 채우기)"
-            && !AIPlanShare.T1(true, false, true, AIPlanShare.Refill) && AIPlanShare.T1(true, false, true, null),
-            "FR3. the block refill is its own soft code kind (passed over when it cannot go), said '(코드: 건너기 블록 채우기)', no T1 after it");
-        string sh = S("AIPlanner.Share.cs"), rules = S(Path.Combine("Core", "AIShareRules.cs"));
-        Program.Check(sh.Contains("S.Plan.InsertBefore(S.Plan.IndexOf(st), refill, AIPlanShare.Refill);") && sh.Contains("S.Plan.InsertBefore(S.Plan.Count, refill, AIPlanShare.Refill);")
-            && !sh.Contains("refill, AIPlanShare.Tidy") && !sh.Contains("tidy.AddRange(refill)") && sh.Contains("if (kind == AIPlanShare.Tidy && st != null) { try { AIShare.TidyFailed(")
-            && rules.Contains("ended.RemoveAll(s => plan.KindOf(s) == AIPlanCode.Refill);"),
-            "FR3b. the wiring: both inserts as Refill (the tidy-only marks — TidyFailed, T1Plan, TidyPut — stay on Tidy), the plan's takes leave it out");
         Review4();
     }
 
     // FR4 (code-review-2.md R1~R5): the kind turned off kept 10 min too; the book takes the tile's faults only; the why of a banned cell
-    // passed; T1's tidy with only the refill after it is the last (tidy_ask rule as before); the same-cell stop said as a stop
+    // passed, and the same-cell stop said as a stop
     static void Review4()
     {
         var me = new WayMemoryTests.Me { T = 100f }; var mem = new AIWayMemory(); mem.NoteFill(me, 1, 1, FillKind.Lava, "게임 거절", true);
@@ -384,8 +333,8 @@ public static class FillCrossTests
         Program.Check(ts.Contains("bool kindOff = cellFault && _kindFails.Fail(k);") && ts.Contains("if (cellFault) try { AIWayLayer.Memory.NoteFill(_who, at, k, why, kindOff); } catch { }")
             && ts.Contains("\"가방에 이 칸을 메울 블록 없음\", false); return false; }") && ts.Contains("bool cellFault = c is PlaceSkill fps && (fps.TileFault || fps.FillCellFault) || _crossCutPresses;")
             && place.Contains("FillCellFault = true; return Finish(") && S("Core/AIFillCross.cs").Contains("caps.Banned?.Invoke(x, y) == true") && t.Contains("batch.FillCaps.Banned?.Invoke(vt.x, vt.y) == true") && ts.Contains("_banWhy = twice ? $\"{cellWords} — 같은 칸 두 번째라 걸음을 멈춤\"")
-            && sh.Contains("kind == AIPlanShare.Tidy && OnlyRefillAfter()) S.BagStash.T1Plan = \"\";"),
-            "FR4b. 재검수 R2~R5: the book takes the tile's faults (refused, a wall, no ground, 4 presses) — not a missing block, a stand, the time; the banned cell's why passed; T1's tidy before the refill is the last; the stop said as a stop");
+            && !sh.Contains("S.BagStash.T1Plan =") && sh.Contains("BagTidyT1Held();"),
+            "FR4b. cell faults and bans are preserved. A skipped final tidy preserves the gear review marker");
         Live1();
     }
 

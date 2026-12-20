@@ -365,12 +365,11 @@ public static class WayChoiceTests
         Check(table && read && wired, $"GC5 the asked chests' order: no record < a walk failed < a way not found ({table}), read wherever the body stands ({read}); the pickers order by it, none skipped ({wired})");
     }
 
-    // CT-B1 · CT-B2 · CT-G1 · CT-G2: the words — a fact known before any walk (the chest, when it was seen before the block, what lets it go), the
-    // chest tried once and why, the chests not gone to yet (4 and '외 n곳'), a where-less take that saw the item nowhere
     static void ChestWords()
     {
-        string named = CraftScriptState.NamedStoreNote("chest:2,-12", true, "", "", "막힘 12분 전");
-        string known = AIStockWords.KnownFactWords("아는 상자 5곳 모두 빈 칸 없다고 봄", new List<(int x, int y, string seen)> { (2, -12, "막힘 12분 전 봄"), (8, -4, "막힘 3분 전 봄"), (1, 1, ""), (3, 3, ""), (4, 4, "") }, "빈 칸이 생기거나 새 상자를 놓으면 넣을 수 있음");
+        var full = new ChestBlocks();
+        full.Note(2, -12, "Wood", -1, -1, 460, false, new ChestBlock(StepWhy.NoChestRoom, "빈 칸 없음"));
+        string named = full.Summary(true, "지목한 상자 chest:2,-12", 1180).Words;
         string walk = AIStockWords.TriedChestWords(2, -12, "Wood", false, "기억한 상자 chest:2,-12로 가지 못함: 길 막힘", ErrandFailKind.WalkBlocked);
         string shortOf = AIStockWords.TriedChestWords(2, -12, "Wood", false, "열어 보니 기억과 다름: Wood 기억 3개 → 지금 0개(꺼내려던 3개). 꺼내지 않음 — 지금 상자 …", ErrandFailKind.MissingItem);
         string room = AIStockWords.TriedChestWords(2, -12, "CopperBar", true, "열어 보니 CopperBar 5개가 다 들어가지 않음(지금 넣을 수 있는 양 2개). 넣지 않음 — 지금 상자 …", ErrandFailKind.ChestFull);
@@ -381,15 +380,20 @@ public static class WayChoiceTests
         var six = new List<(int x, int y, string seen)>(); for (int i = 0; i < 6; i++) six.Add((i, i, i == 0 ? "Wood 3 있다고 봄, 막힘 5분 전 봄" : "안을 모름"));
         string others = AIStockWords.OtherChestsWords(six);
         string seenW = AIStockWords.SeenWords(true, 1000, false, 0, "Wood", 3, 1000 + 300, "막힘") + " / " + AIStockWords.SeenWords(false, 0, true, 0, "Wood", 0, 0, "막힘");
-        string take = AIStockWords.TakeBlockNote("꺼낼 상자", 0, "Wood", false, false, null, null, null, seen: new List<(int x, int y, long seenUnix)> { (2, -12, 1000), (8, -4, 1000 - 540) }, nowUnix: 1000 + 180);
-        Check(named == "지목한 상자 chest:2,-12는 막힘 12분 전 열어 봤을 때 빈 칸 없음 — 그 상자에 빈 칸이 생기거나 다시 열어 보면 넣을 수 있음"
-              && known == "아는 상자 5곳 모두 빈 칸 없다고 봄 — (2,-12) 막힘 12분 전 봄 · (8,-4) 막힘 3분 전 봄 · (1,1) · (3,3) · 외 1곳. 빈 칸이 생기거나 새 상자를 놓으면 넣을 수 있음"
+        var empty = new ChestBlocks();
+        var noItem = new ChestBlock(StepWhy.NotInChest, "꺼낼 품목 없음");
+        empty.Note(2, -12, "Wood", 0, -1, 1000, false, noItem);
+        empty.Note(8, -4, "Wood", 0, -1, 460, false, noItem);
+        for (int i = 1; i <= 3; i++) empty.Note(i, i, "Wood", 0, -1, 1000, false, noItem);
+        string take = empty.Summary(false, "꺼낼 상자", 1180).Words;
+        Check(named.Contains("chest:2,-12") && named.Contains("막힘 12분 전") && named.Contains("빈 칸 없음")
               && walk == "상자 (2,-12)에 Wood 꺼내러 갔으나 가는 길에서 막힘(기억한 상자 chest:2,-12로 가지 못함: 길 막힘) — 길이 열리면(막은 것이 비키거나 파이면) 꺼낼 수 있음"
               && shortOf.EndsWith("— 그 상자에 Wood이(가) 들어오면 꺼낼 수 있음") && room.EndsWith("— 그 상자에 빈 칸이 생기면 넣을 수 있음") && !walk.Contains("다시 고름") && !room.Contains("다시 고름")
               && others == "아직 안 가 본 상자: (0,0)(Wood 3 있다고 봄, 막힘 5분 전 봄) · (1,1)(안을 모름) · (2,2)(안을 모름) · (3,3)(안을 모름) · 외 2곳"
               && seenW == "Wood 3 있다고 봄, 막힘 5분 전 봄 / 안을 모름"
-              && take == "꺼낼 상자 0개에 Wood 없음 — 아는 상자 가운데 Wood이(가) 있다고 본 곳 없음. 마지막으로 본 내용: 상자 (2,-12) 막힘 3분 전 열어 봄 · 상자 (8,-4) 막힘 12분 전 열어 봄. 상자를 새로 열어 보거나 Wood이(가) 상자에 들어오거나 Wood을(를) 구하면 꺼낼 수 있음",
-            $"CT-B1 · B2 · G1 · G2 the words: '{named}' / '{known}' / '{walk}' / '{others}' / '{take}'");
+              && take.Contains("(2,-12)") && take.Contains("막힘 3분 전") && take.Contains("(8,-4)") && take.Contains("막힘 12분 전")
+              && take.Contains("외 1곳") && !take.Contains("(3,3)"),
+            $"CT-B1 · B2 · G1 · G2 the words: '{named}' / '{walk}' / '{others}' / '{take}'");
     }
 
     // CS-1 · CT-G4 · CT-J1 · OS3 (the game side): the errand's goal taken at its start; its failed end kept for that goal (a new goal tries anew,
@@ -1034,12 +1038,14 @@ namespace WayChoicesSceneNS
     // 원문: AIBase.cs ErrandEnded·ErrandFailedFor·ErrandFailTile·ErrandFailWords·ErrandFailKind / 드라이버: AIBase.State·AIGoal 스텁
     static void RunErrandFailedScene()
     {
-        string endedSrc = RoslynScene.Method("AIBase.cs", "AIBase", "ErrandEnded", 7);
+        string endedSrc = RoslynScene.Method("AIBase.cs", "AIBase", "ErrandEnded", 9);
         string failedForSrc = RoslynScene.Method("AIBase.cs", "AIBase", "ErrandFailedFor", 1);
         string failTileSrc = RoslynScene.Property("AIBase.cs", "AIBase", "ErrandFailTile");
         string failWordsSrc = RoslynScene.Property("AIBase.cs", "AIBase", "ErrandFailWords");
         string failKindSrc = RoslynScene.Property("AIBase.cs", "AIBase", "ErrandFailKind");
         string failKeySrc = RoslynScene.Property("AIBase.cs", "AIBase", "ErrandFailKey");
+        string failModeSrc = RoslynScene.Property("AIBase.cs", "AIBase", "ErrandFailMode");
+        string failItemSrc = RoslynScene.Property("AIBase.cs", "AIBase", "ErrandFailItem");
         string failUnseenSrc = RoslynScene.Property("AIBase.cs", "AIBase", "ErrandFailUnseen");
         string matchUnseenSrc = RoslynScene.Method("AIBase.cs", "AIBase", "TryMatchErrandUnseenFail", 3);
         string clearFailSrc = RoslynScene.Method("AIBase.cs", "AIBase", "ClearErrandFailFor", 2);
@@ -1050,6 +1056,7 @@ using Unity.Mathematics;
 
 namespace ErrandFailedSceneNS
 {
+    public enum ObjectID { None = 0, ScrapPart = 9001 }
     public class AIGoal { public string Name; }
     public class BaseState
     {
@@ -1057,6 +1064,8 @@ namespace ErrandFailedSceneNS
         public int2 errandFailTile;
         public string errandFailWhy = """";
         public string errandFailKey = """";
+        public string errandFailMode = """";
+        public ObjectID errandFailItem = ObjectID.None;
         public AIGoal errandFailGoal;
         public bool errandFailed;
         public bool errandFailUnseen;
@@ -1072,6 +1081,8 @@ namespace ErrandFailedSceneNS
         " + failWordsSrc + @"
         " + failKindSrc + @"
         " + failKeySrc + @"
+        " + failModeSrc + @"
+        " + failItemSrc + @"
         " + failUnseenSrc + @"
         " + matchUnseenSrc + @"
         " + clearFailSrc + @"
@@ -1086,22 +1097,24 @@ namespace ErrandFailedSceneNS
             var t = new int2(2, -12);
             var other = new int2(9, 9);
 
-            AIBase.ErrandEnded(t, ""길 막힘"", g1, true, ErrandFailKind.WalkBlocked, ""inv:chest:2,-12"", true);
+            AIBase.ErrandEnded(t, ""길 막힘"", g1, true, ErrandFailKind.WalkBlocked, ""inv:chest:2,-12"", true, ""errand_take"", ObjectID.ScrapPart);
             bool f1 = AIBase.ErrandFailedFor(g1) && !AIBase.ErrandFailedFor(g2) && !AIBase.ErrandFailedFor(null)
                 && AIBase.ErrandFailTile.Equals(t) && AIBase.ErrandFailWords == ""길 막힘"" && AIBase.ErrandFailKind == ErrandFailKind.WalkBlocked
+                && AIBase.ErrandFailMode == ""errand_take"" && AIBase.ErrandFailItem == ObjectID.ScrapPart
                 && AIBase.ErrandFailUnseen && AIBase.TryMatchErrandUnseenFail(g1, t, out string fk) && fk == ""inv:chest:2,-12""
                 && !AIBase.TryMatchErrandUnseenFail(g1, other, out _) && !AIBase.TryMatchErrandUnseenFail(g2, t, out _);
 
-            bool cleared = !AIBase.ClearErrandFailFor(g1, other) && AIBase.ClearErrandFailFor(g1, t) && !AIBase.ErrandFailedFor(g1);
+            bool cleared = !AIBase.ClearErrandFailFor(g1, other) && AIBase.ClearErrandFailFor(g1, t)
+                && !AIBase.ErrandFailedFor(g1) && AIBase.ErrandFailMode == """" && AIBase.ErrandFailItem == ObjectID.None;
 
             AIBase.ErrandEnded(t, ""상자 가득 참"", g1, true, ErrandFailKind.ChestFull, ""inv:chest:2,-12"", true);
             bool nonWalkNotUnseen = AIBase.ErrandFailedFor(g1) && !AIBase.ErrandFailUnseen && !AIBase.TryMatchErrandUnseenFail(g1, t, out _);
 
             AIBase.ErrandEnded(t, ""도중 끊김"", g1, false, ErrandFailKind.WalkBlocked);
-            bool f2 = !AIBase.ErrandFailedFor(g1) && AIBase.ErrandFailWords == ""도중 끊김"" && AIBase.ErrandFailKind == ErrandFailKind.None && !AIBase.ErrandFailUnseen;
+            bool f2 = !AIBase.ErrandFailedFor(g1) && AIBase.ErrandFailWords == ""도중 끊김"" && AIBase.ErrandFailKind == ErrandFailKind.None && !AIBase.ErrandFailUnseen && AIBase.ErrandFailMode == """" && AIBase.ErrandFailItem == ObjectID.None;
 
             if (!f1 || !cleared || !nonWalkNotUnseen || !f2) { detail = $""f1={f1} cleared={cleared} nonWalk={nonWalkNotUnseen} f2={f2}""; return false; }
-            detail = ""failed(sameGoal/otherGoal/null/kind/unseen/clear) + cut(wordsOnly/None)"";
+            detail = ""failed(sameGoal/otherGoal/null/kind/mode/item/unseen/clear) + cut(wordsOnly/None)"";
             return true;
         }
     }

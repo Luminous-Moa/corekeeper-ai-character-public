@@ -395,6 +395,14 @@ public static class ReportGearTests
               && lines[0].Contains("station:SalvageAndRepairStation@-80,33 앎") && p1.Repair == "" && p2.Repair == "",
             "RG3-5 UnusedGearLines preserves u1..u2 order and attaches RepairStationSnapshot repair words without mutating pieces");
 
+        var mixed = new BagTidyDraft { UnusedGear = draft, KeptRows = BagTidyDraft.CopyKept(
+            new List<AIBagTidy.KeptRow> { new AIBagTidy.KeptRow { Item = "Mushroom", Keep = 2, LeftMinutes = 45 } }) };
+        Check(AIReportGear.BagTidyJson(new BagTidyDraft(), f, Esc) == "",
+            "RG3-5 gear facts without this report's question do not request judgment");
+        string json = AIReportGear.BagTidyJson(mixed, f, Esc);
+        Check(json == $"\"tidy_ask\":{{\"gear\":[\"{Esc(lines[0])}\"]}},\"stash_kept\":\"Mushroom 2개 남김(45분)\",",
+            "RG3-5 mixed inventory emits only gear questions and carried settings: " + json);
+
         // Even when attaching repair text pushes the rendered line over AIUnusedGear.LineChars, UnusedGearLines never re-cuts AskedKeys
         var bigGf = new GearFacts { Me = "Claude", Members = new List<string> { "Claude" } };
         string pad = new string('x', 80);
@@ -604,7 +612,7 @@ public static class ReportGearTests
             "RG3-8 gear TryRead, ReportGather, slot history snapshot, and options sig preserve Read -> ReportGather -> SnapshotGearSlotHistory -> PeekOptionsSigChanged order with CommitOptionsSig at settlement");
     }
 
-    // 9b-A20: FirstRepairSnapshot derives report key + BridgeJson field from Form; BagTidyDraft stores copied rows + fallback kind and renders in Core
+    // 9b-A20: FirstRepairSnapshot derives report key + BridgeJson field from Form; BagTidyDraft stores copied kept rows and renders in Core
     static void A20FirstRepairAndBagTidyValues()
     {
         // 1. FirstRepair FieldOf + FirstRepairField + BridgeJson parity across all forms ('F', 'b', 'c', 'N', '\0', unknown)
@@ -653,7 +661,7 @@ public static class ReportGearTests
               && frSrc.Contains("return new FirstRepairSnapshot { Form = p.Form, ChestKey = f.ChestKey ?? \"\", ChestN = f.ChestN };"),
             "9b-A20 first_repair 2 FirstRepairField and BridgeJson derive report key and side field consistently from Form while keeping wait/settlement unchanged");
 
-        // 2. BagTidyDraft removes PutPartJson/KeptJson/FallbackJson and deep-copies PutRows/KeptRows
+        // 2. BagTidyDraft removes PutPartJson/KeptJson/FallbackJson and deep-copies KeptRows
         Check(typeof(BagTidyDraft).GetField("PutPartJson") == null && typeof(BagTidyDraft).GetProperty("PutPartJson") == null
               && typeof(BagTidyDraft).GetField("KeptJson") == null && typeof(BagTidyDraft).GetProperty("KeptJson") == null
               && typeof(BagTidyDraft).GetField("FallbackJson") == null && typeof(BagTidyDraft).GetProperty("FallbackJson") == null,
@@ -672,59 +680,31 @@ public static class ReportGearTests
         var keptRows = stash.KeptRows(inBag.Contains, now, out string ksigRows);
         string legacyKeptLine = stash.KeptLine(inBag.Contains, now, AIBagTidy.KeptChars, out string ksigLine);
         string renderedKeptLine = AIBagTidy.KeptLine(keptRows, AIBagTidy.KeptChars);
-        var putSrc = new List<AIBagTidy.Row>
-        {
-            new AIBagTidy.Row { Item = "BombPepperSeed", N = 2, To = "[음식] -80,36", Word = "씨앗" },
-            new AIBagTidy.Row { Item = "HeartBerrySeed", N = 6, To = "[음식] -80,36", Word = "씨앗" },
-        };
-        var putCopy = BagTidyDraft.CopyRows(putSrc);
         var keptCopy = BagTidyDraft.CopyKept(keptRows);
-        // Mutate sources after snapshot copy
-        putSrc[0].Item = "MutatedPut"; putSrc[0].N = 999; putSrc.Clear();
         keptRows[0].Item = "MutatedKept"; keptRows[0].Keep = 99; keptRows[0].LeftMinutes = 1; keptRows.Clear();
 
-        string expectedPutTop = AIBagTidy.PutTopJson(putCopy, Esc);
         string expectedKeptJson = AIBagTidy.KeptJson(legacyKeptLine, Esc);
-        string fallbackPutAndKept = AIReportGear.BagTidyJson(new BagTidyDraft { Fallback = BagTidyFallbackKind.PutAndKept, PutRows = putCopy, KeptRows = keptCopy }, null, Esc);
-        string fallbackKeptOnly = AIReportGear.BagTidyJson(new BagTidyDraft { Fallback = BagTidyFallbackKind.KeptOnly, KeptRows = keptCopy }, null, Esc);
-        string fallbackNone = AIReportGear.BagTidyJson(new BagTidyDraft { Fallback = BagTidyFallbackKind.None, PutRows = putCopy, KeptRows = keptCopy }, null, Esc);
+        var keptOnly = new BagTidyDraft { KeptRows = keptCopy };
         Check(ksigRows == ksigLine && renderedKeptLine == legacyKeptLine
-              && fallbackPutAndKept == expectedPutTop + expectedKeptJson
-              && fallbackKeptOnly == expectedKeptJson
-              && fallbackNone == "",
-            "9b-A20 bagtidy 2 KeptRows/CopyKept/CopyRows stay immutable after source mutation and match PutTopJson+KeptJson/KeptJson/None parity");
+              && AIReportGear.BagTidyJson(keptOnly, null, Esc) == expectedKeptJson
+              && AIReportGear.BagTidyJson(keptOnly, new ReportGearFacts(), Esc) == expectedKeptJson,
+            "9b-A20 bagtidy 2 copied stash settings survive mutation and emit without gear");
+        Check(AIReportGear.BagTidyJson(new BagTidyDraft(), new ReportGearFacts(), Esc) == ""
+              && AIReportGear.BagTidyJson(null, null, Esc) == "",
+            "9b-A20 bagtidy 3 no gear or carried settings means no report fields");
 
-        // 3. Empty gear regression on HasTidyAsk=true when bag/soon/put are empty -> falls back to stash_kept only (no empty tidy_ask:{})
-        var emptyGearDraft = new BagTidyDraft { HasTidyAsk = true, KeptRows = keptCopy };
-        var emptyGearNoKept = new BagTidyDraft { HasTidyAsk = true };
-        string emptyGearWithKept = AIReportGear.BagTidyJson(emptyGearDraft, new ReportGearFacts(), Esc);
-        string emptyGearNullGear = AIReportGear.BagTidyJson(emptyGearDraft, null, Esc);
-        string emptyGearBlank = AIReportGear.BagTidyJson(emptyGearNoKept, new ReportGearFacts(), Esc);
-        var bagSrc = new List<AIBagTidy.Row> { new AIBagTidy.Row { Item = "Mushroom", N = 4, To = "[음식] -2,1", Word = "음식" } };
-        string askWithPutAndKept = AIReportGear.BagTidyJson(new BagTidyDraft
-        {
-            HasTidyAsk = true, ShowBag = true, BagRows = BagTidyDraft.CopyRows(bagSrc), PutRows = putCopy, KeptRows = keptCopy,
-        }, new ReportGearFacts(), Esc);
-        string expectedAsk = $"\"tidy_ask\":{{\"bag\":\"{Esc(AIBagTidy.Line(bagSrc, AIBagTidy.BagChars))}\",{AIBagTidy.PutPart(putCopy, Esc)}}},{expectedKeptJson}";
-        Check(emptyGearWithKept == expectedKeptJson && emptyGearNullGear == expectedKeptJson && emptyGearBlank == ""
-              && askWithPutAndKept == expectedAsk,
-            "9b-A20 bagtidy 3 HasTidyAsk with empty gear/bag/soon/put emits stash_kept only (or empty) without empty tidy_ask; full tidy_ask matches exact bytes");
-
-        // 4. KeptTold throttle wiring: KeptTold is called only via TakeKept on emitted paths, never on null return when !putDue && !KeptAlone
         string btSrc = BagTidyTests.Src("AIPlanner.BagTidy.cs");
         int gStart = btSrc.IndexOf("internal static BagTidyDraft BagTidyGather(", StringComparison.Ordinal);
         int gEnd = gStart > 0 ? btSrc.IndexOf("\n    }\n", gStart, StringComparison.Ordinal) : -1;
         string gatherBody = gStart > 0 && gEnd > gStart ? btSrc.Substring(gStart, gEnd - gStart) : "";
         int keptToldCount = gatherBody.Split(new[] { "led.KeptTold(reportId, ksig);" }, StringSplitOptions.None).Length - 1;
         int takeKeptHelper = gatherBody.IndexOf("IReadOnlyList<AIBagTidy.KeptRow> TakeKept()", StringComparison.Ordinal);
-        int notPutDue = gatherBody.IndexOf("if (!putDue)", StringComparison.Ordinal);
-        int returnNull = notPutDue > 0 ? gatherBody.IndexOf("return null;", notPutDue, StringComparison.Ordinal) : -1;
-        string notPutDueHead = notPutDue > 0 && returnNull > notPutDue ? gatherBody.Substring(notPutDue, returnNull - notPutDue) : "";
-        Check(keptToldCount == 1 && takeKeptHelper > 0 && !notPutDueHead.Contains("TakeKept") && !notPutDueHead.Contains("KeptTold")
-              && gatherBody.Contains("KeptRows = TakeKept(),")
-              && gatherBody.Contains("Fallback = BagTidyFallbackKind.KeptOnly, KeptRows = TakeKept()")
-              && gatherBody.Contains("Fallback = BagTidyFallbackKind.PutAndKept, PutRows = BagTidyDraft.CopyRows(put), KeptRows = TakeKept()"),
-            "9b-A20 bagtidy 4 KeptTold runs only through TakeKept on the 3 emitted branches and never on the suppressed null branch");
+        int suppress = gatherBody.IndexOf("!led.KeptAlone(", StringComparison.Ordinal);
+        int keptOnlyReturn = gatherBody.IndexOf("return new BagTidyDraft { KeptRows = TakeKept()", StringComparison.Ordinal);
+        Check(keptToldCount == 1 && takeKeptHelper > 0 && suppress > takeKeptHelper && keptOnlyReturn > suppress
+              && gatherBody.Contains("UnusedGear = gear, KeptRows = TakeKept()")
+              && !gatherBody.Contains("PutTold"),
+            "9b-A20 bagtidy 4 mark only emitted settings with a gear question or on their own");
     }
 
 }

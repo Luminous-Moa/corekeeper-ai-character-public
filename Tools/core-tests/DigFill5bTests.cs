@@ -287,8 +287,8 @@ public static class DigFill5bTests
         bool keepCountsOk = keep.TryGetValue(100, out int k100) && k100 == 1 && keep.TryGetValue(200, out int k200) && k200 == 1;
         var tidyOff = new TidyItem { Item = "WallWoodBlock", Kind = ShareKind.Block, Bag = 5, On = false, DebtKeep = 2 };
         var tidyStash0 = new TidyItem { Item = "WallWoodBlock", Kind = ShareKind.Block, Bag = 5, On = true, Stash = 0, DebtKeep = 2 };
-        var planOff = AIShareRules.TidyPlan(new[] { tidyOff }, null, AIShareRules.TidyAt.T1);
-        var planStash0 = AIShareRules.TidyPlan(new[] { tidyStash0 }, null, AIShareRules.TidyAt.T1);
+        var planOff = AIShareRules.TidyPlan(new[] { tidyOff }, null);
+        var planStash0 = AIShareRules.TidyPlan(new[] { tidyStash0 }, null);
         bool tidyOk = planOff.Count == 1 && planOff[0].Put == 3 && planOff[0].Keep == 2
             && planStash0.Count == 1 && planStash0[0].Put == 3 && planStash0[0].Keep == 2;
 
@@ -377,7 +377,7 @@ public static class DigFill5bTests
             && ss.Contains("DebtStaleBackoff = 10f")
             && edgePlace.Contains("TeamDoorTiles()") && edgePlace.Contains("ExtraWalkDoorTiles")
             && !coreDf.Contains("CellDepth")
-            && loop.Contains("IdleInCharge || TidyWaitInCharge, !running && Goal.kind == GoalKind.None && DebtWorkReady()")
+            && loop.Contains("IdleInCharge, !running && Goal.kind == GoalKind.None && DebtWorkReady()")
             && mod.Contains("DigFillDebt.ClearAll();");
         bool wire1E = ts.Contains("DigFillRules.MineNoPickupWait(_targetIsWall && math.all(w.p == _target), _childMine)");
 

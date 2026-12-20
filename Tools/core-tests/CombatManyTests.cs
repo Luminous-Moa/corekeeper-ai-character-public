@@ -141,7 +141,7 @@ public static partial class CombatManyTests
         var callTwo = AICombatDecide.EscapeRule(manyTwo, P);
         var manyGone = AICombatDecide.ManyEscape(one, 1, 4, 1, targetGone: true);
         var callGone = AICombatDecide.EscapeRule(manyGone, P);
-        Program.Check(many.WorstHitsICanTake == 1 && many.SumHitsToKill == 4 && many.TargetHitsToKill == 1 && !call.Fight && call.Rule == "one-hit-down"
+        Program.Check(many.WorstHitsICanTake == 1 && many.SumHitsToKill == 5 && many.TargetHitsToKill == 1 && !call.Fight && call.Rule == "one-hit-down"
             && callZero.Fight && callZero.Rule == "one-swing-left"
             && callOne.Fight && callOne.Rule == "one-swing-left"
             && manyTwo.TargetHitsToKill == 2 && callTwo.Decided && !callTwo.Fight && callTwo.Rule == "one-hit-down"
@@ -252,7 +252,7 @@ public static partial class CombatManyTests
         var bad = AICombatDecide.EscapeRule(AICombatDecide.ManyEscape(one, AICombatFacts.HitsICanTake(hp, byTarget.OneHit), 4, 1), P);
         string rules = Src("AICombatRules.cs"), many = Src("AICombatScriptSkill.Many.cs"), brain = Src("AIBrain.CombatScript.cs");
         Program.Check(byOwn.OneHit >= 30 && byTarget.OneHit < 20 && good.Decided && !good.Fight && good.Rule == "one-hit-down" && !(bad.Decided && !bad.Fight)
-            && rules.Contains("seenOf != null ? seenOf(o.E.Index) : 0") && rules.Contains("many ? seenOf(target.E.Index) : -1") && many.Contains("others, AIBrain.CombatScriptSeen)") && brain.Contains("r.SeenBy.TryGetValue(index, out int v) ? v : 0"),
+            && rules.Contains("seenOf != null ? seenOf(o.E.Index) : 0") && rules.Contains("many ? seenOf(target.E.Index) : -1") && many.Contains("others, AIBrain.CombatScriptSeen") && brain.Contains("r.SeenBy.TryGetValue(index, out int v) ? v : 0"),
             $"CMY 검수 1 차단 1: after a 1:1 with a slime (seen 8) a caveling joins (reckoned {byOwn.OneHit}), health 30 — its own record → leave (the slime's seen 8 → {byTarget.OneHit}: stays); the escape reads run.SeenBy per enemy");
         // 재검수 2 차단 1: ⑥r with no others (the slime died) — the caveling (reckoned 33) by its own record, not the slime's seen 8; the held one's record follows it
         {
@@ -327,7 +327,7 @@ public static partial class CombatManyTests
             var o = AICombatMany.Frame(new ManyFrameIn { Now = now, MeX = 0f, MeY = 0f, WalkEff = 5.7f, T = near, G = box, CanShoot = true, ShootMax = 10f, HasMelee = true, ArmOk = true, SinceSwap = 9f, NoCornerMelee = true }, mh, P);
             toMelee |= o.ToMelee; shot |= o.Shoot;
         }
-        Program.Check(!toMelee && shot && many.Contains("NoStrike = _st.FleeRetry || noArmHold, NoCornerMelee = _st.HoldNoStrike"), "CMY 검수 1 중요 5: the health flight's rest (Hold) in ⑥r shoots (design 3.8) and takes no melee switch when boxed in");
+        Program.Check(!toMelee && shot && many.Contains("NoStrike = _st.FleeRetry || noArmHold || _st.FleePending(now), NoCornerMelee = _st.HoldNoStrike"), "CMY 검수 1 중요 5: the health flight's rest (Hold) in ⑥r shoots (design 3.8) and takes no melee switch when boxed in");
     }
 
     // ---- 7.3 the model
@@ -661,7 +661,7 @@ public static partial class CombatManyTests
             "CMY wiring 2.2: the ranged read before the valve, the '유효 safety' (why = ManyWhy, N4), the !anyBoss-guarded category input, the skip only with the ranged weapon set (N5); the 1:1 ranged take untouched");
         Program.Check(!shoot.Contains("ManyArmLost") && !many.Contains("ManyArmLost") && shoot.Contains("_st.Category != CombatFightCategory.ManyRanged && _shStretchShots > 0") && many.Contains("bool noArmHold = _st.HoldNoStrike && !_st.Ranged && _st.MeleeSlot < 0;"),
             "CMY wiring (근접여러마리 설계 1.2) / I5: no ranged weapon left in ⑥r — the melee one (ToMelee, ⑥m), no melee either: the weapon leave; the no-weapon hold dodges and walks away; the 1:1 no-progress row skipped in ⑥r");
-        Program.Check(!sw.Contains("combatmanyranged.off") && rules.Contains("IList<AICombatSense.Foe> others = null") && rules.Contains("AICombatDecide.ManyEscape(") && many.Contains("AICombatRules.Escape(server, player, target, sense, _st, now, others, AIBrain.CombatScriptSeen)"),
+        Program.Check(!sw.Contains("combatmanyranged.off") && rules.Contains("IList<AICombatSense.Foe> others = null") && rules.Contains("AICombatDecide.ManyEscape(") && many.Contains("AICombatRules.Escape(server, player, target, sense, _st, now, others, AIBrain.CombatScriptSeen"),
             "CMY wiring: combatmanyranged.off removed (always enabled); the escape with the other threats only from the many body (others = null elsewhere)");
         Program.Check(many.Contains("_st.Progress(-2,") && many.Contains("RangedStuckSeconds") && many.Contains("ManyAllOff(now, P)"),
             "CMY wiring 3.8: the progress over every threat (id −2), 8 s no damage → leave, OffTarget = all threats");

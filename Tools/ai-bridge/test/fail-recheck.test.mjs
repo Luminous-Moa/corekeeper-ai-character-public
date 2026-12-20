@@ -1402,6 +1402,19 @@ console.log('12. named chest (store/take) and maintenance (repair/upgrade/salvag
   const mEmptyFact = factsText([mGood], { store: storeOf(mCorr) });
   ok(mEmptyFact.includes(`정비 수리(${M1}): 시설까지 가지 못함`) && !mEmptyFact.includes(`정비 수리 (${M1})`),
     'maintain empty-item fact line has no extra space');
+  // maintain salvage batch forms (from:"unused" and slots:[...]) match approach_no_path recheck without requiring item
+  for (const [label, goal] of [
+    ['salvage from:unused', { do: 'maintain', mode: 'salvage', from: 'unused', where: M1 }],
+    ['salvage from:unused + count', { do: 'maintain', mode: 'salvage', from: 'unused', count: 5, where: M1 }],
+    ['salvage from:unused + item', { do: 'maintain', mode: 'salvage', from: 'unused', item: 'CopperSword', count: 2, where: M1 }],
+    ['salvage slots', { do: 'maintain', mode: 'salvage', slots: [10, 11], where: M1 }],
+  ]) {
+    const steps = answerSteps({ decision: 'set', goal });
+    const fg = failGroups(mStore, steps, { noPathLive: live });
+    const picked = await runPick(mStore, goal);
+    ok(steps.length === 1 && fg.length === 1 && picked.turns.length === 1 && picked.h.facts.includes(M1),
+      `maintain ${label} matches approach_no_path recheck`, JSON.stringify({ steps, fgLen: fg.length, turns: picked.turns.length }));
+  }
   const keptSameChestOtherOp = await runPick(cStore, { do: 'take', item: 'CopperOre', count: 5, where: C1 }, {
     reply: { decision: 'set', goal: { do: 'store', item: 'Wood', where: C1Named } },
   });

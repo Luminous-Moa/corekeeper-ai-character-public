@@ -10,7 +10,7 @@ import { findGame } from '../memgraph.mjs';
 import * as kg from '../../knowledge/kg.mjs';
 import { createSelector } from '../select.mjs';
 import { retrieve, viewForCall, loadTable } from '../select-retrieve.mjs';
-import { dropRules } from '../select-brief.mjs';
+import { dropRules, stripSoloCoop } from '../select-brief.mjs';
 import { stockFrom, vitalsFrom, worldFrom, eventsFrom, goalFacts, gearFacts, makeReport } from './report-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -289,7 +289,10 @@ console.log('E. switches');
   for (const [how, mkS] of [['config selectBrief:false', () => sel({ selectBrief: false })], ['file select-brief.off', () => sel({}, ['select-brief.off'])]]) {
     const o = run(mkS()), o2 = run(mkS(), rep2);
     const whole = briefRaw.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').trimEnd().split('{{name}}').join('Gemini');
-    ok(o.log.switches?.brief === false && o.brief.startsWith(whole) && o.brief.slice(whole.length).includes('goal.do 전체 목록') && !o.brief.includes('이번 보고에 맞춰 붙인 부분') && !o.brief.includes('아래에 붙는다') && o.varying === '' && o.split === false && o.log.sections === null, `${how}: the whole brief.md, then only the new text (no varying part)`);
+    const wholeSolo = stripSoloCoop(whole, rep);
+    const teamRep = { ...rep, state: { ...rep.state, world: { ...rep.state.world, team: { members: [{ name: 'Claude', goal: '나무' }] } } } };
+    const ot = run(mkS(), teamRep);
+    ok(o.log.switches?.brief === false && o.brief.startsWith(wholeSolo) && !o.brief.includes('coop') && ot.brief.startsWith(whole) && o.brief.slice(wholeSolo.length).includes('goal.do 전체 목록') && !o.brief.includes('이번 보고에 맞춰 붙인 부분') && !o.brief.includes('아래에 붙는다') && o.varying === '' && o.split === false && o.log.sections === null, `${how}: solo omits coop from whole brief, multi-AI keeps full whole brief (no varying part)`);
     ok(o.brief === o2.brief && o.log.cuts.length === 1, `${how}: the brief is the same bytes in two different calls; lists still cut`);
   }
   const off3 = [sel({ selectCut: false, selectFacts: false, selectBrief: false }), sel({}, ['select-cut.off', 'select-facts.off', 'select-brief.off']), sel({ promptSelect: false }), sel({}, ['prompt-select.off'])];
@@ -333,7 +336,8 @@ console.log('E. switches');
     ok(base.seen.length === 3 && base.seen[0].turn.includes('memory_index') && base.seen[0].brief.startsWith('\uFEFF너는 Gemini다.'), 'the base commit\'s plan.mjs ran (3 calls, with the memory index)');
     for (const [how, s] of [['promptSelect:false', off3[2]], ['prompt-select.off', off3[3]], ['the three config keys false', off3[0]], ['the three mark files', off3[1]]]) {
       const cur = await sent(createPlan, here, { selector: s });
-      ok(cur.seen.every((x, i) => x.brief === base.seen[i].brief && x.turn === base.seen[i].turn) && cur.outs.every((o, i) => o === base.outs[i]), `${how}: brief, turn and reply are the bytes the base commit's code sends (whole brief.md, whole report)`);
+      const expectBrief = (i) => i < 2 ? stripSoloCoop(base.seen[i].brief, i === 0 ? rep : rep2) : base.seen[i].brief;
+      ok(cur.seen.every((x, i) => x.brief === expectBrief(i) && x.turn === base.seen[i].turn && (i >= 2 || !x.brief.includes('coop'))), `${how}: solo strips coop from whole brief while keeping turn bytes identical to base`);
     }
     const on = await sent(createPlan, here, { selector: sel({}) });
     ok(on.seen[0].turn !== base.seen[0].turn && on.seen[0].brief.includes('## 기억 찾아보기') && on.seen[1].brief.includes('## 기억 찾아보기') && on.seen[2].turn === base.seen[2].turn && on.seen[2].brief === base.seen[2].brief, 'on: selected; the recall section is there with the index in both calls; a report that is an array is sent as before');
@@ -551,7 +555,12 @@ if (game) {
   const WANT = '지시 4의 구리 곡괭이(CopperMiningPick) ×1 — 기억 기록: 이 지시를 따름으로 바꾼 답(보고 #12)이 세운 목표 "craft CopperMiningPick 1 station:CopperWorkbench@-44,16 → give CopperMiningPick 1 Luminous"의 결과 — '
     + '방금 [r:live1111.721] craft:CopperMiningPick×1 → 완료 1/1, 0분, Slime, llm · 그때 캐는 도구 Lv1; 방금 [r:live1111.723] give:CopperMiningPick×1 → 다른 목표로 바뀜, 0분, Slime, llm · 그때 캐는 도구 Lv1'
     + ' · 그 뒤에 끝난 이 품목의 다른 목표 — 방금 [r:live1111.726] drop:CopperMiningPick×1 → 완료, 0분, Slime, llm · 그때 캐는 도구 Lv1 · 가방에 지금 0개 · 만드는 법은 이번 입력에 싣지 않음';
-  ok(R14.facts.length === 1 && R14.facts[0] === WANT, 'r14 with the graph: no recipe line; one line with the answer, its goals and their results as the memory queries write them, and the later drop apart', R14.facts.join('\n'));
+  ok(R14.facts.length === 1 && R14.facts[0] === WANT, 'r14 with the graph: no recipe line; same-report drop step_end suppresses duplicate observation tail in facts', R14.facts.join('\n'));
+  const r14Past = r14();
+  r14Past.timeline = r14Past.timeline.filter((e) => e.kind !== 'step_end');
+  const R14Past = run(r14Past, memOf(liveIdx));
+  ok(R14Past.facts.length === 1 && R14Past.facts[0].includes('[r:live1111.726] drop:CopperMiningPick×1 → 완료 · 출발 슬롯 10 감소와 새 바닥 물품 1개 생성 확인, 0분'),
+    'r14 past recall (drop step_end not in current report timeline): drop observation tail is preserved honestly', R14Past.facts.join('\n'));
   ok(R14.goals.has('craft') && R14.seeds.length === 1 && (R14.forced.get('chests')?.size || 0) > 0 && R14.forced.get('exp.recent')?.size > 0 && R14.orderGraph.asked === 1 && R14.orderGraph.found === 1, 'r14: the search itself is as before (goal kinds, seeds, kept list lines); the log counts the order as found in the graph');
   // through plan.mjs: the character's events.jsonl on disk, the report arriving at NOW
   {

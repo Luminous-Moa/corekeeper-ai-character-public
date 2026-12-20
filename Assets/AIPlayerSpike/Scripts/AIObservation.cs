@@ -31,7 +31,7 @@ public class AIObservation
     public ObjectID equipped;
     public float2 half;
     public int walls, walkable, ores;
-    public readonly List<(int2 p, int tileset, bool ore, int oreTileset)> wallTiles = new List<(int2, int, bool, int)>();
+    public readonly List<(int2 p, int tileset, bool ore, int oreTileset, bool immune)> wallTiles = new List<(int2, int, bool, int, bool)>();
     public readonly List<(int2 p, int tileset)> rootTiles = new List<(int2, int)>();
     public readonly List<SeenEnemy> enemies = new List<SeenEnemy>();
     // pull: 0 = lying, 1 = being pulled into the AI (the game's auto pickup started; a player sees it fly in), 2 = pulled
@@ -110,7 +110,7 @@ public class AIObservation
                     {
                         o.walls++;
                         if (cell.HasOre) o.ores++;
-                        o.wallTiles.Add((p, cell.Wall.tileset, cell.HasOre, cell.OreTileset));
+                        o.wallTiles.Add((p, cell.Wall.tileset, cell.HasOre, cell.OreTileset, cell.HasImmune));
                     }
                     else if (cell.Walkable) o.walkable++;
                 }
@@ -173,5 +173,53 @@ public class AIObservation
         }
         o.objects.Sort((a, b) => a.dist.CompareTo(b.dist));
         return o;
+    }
+
+    private struct NearEnemy { public ObjectID id; public float dist; public int health; }
+
+    // Lightweight top-3 visible hostile enemy summary for AIVitals 0.5 s sampling (avoids item/object queries and observation lists).
+    internal static string NearestEnemiesText(World server, Entity player, float3 pos)
+    {
+        var em = server.EntityManager;
+        AIVision.HalfExtents();
+        NearEnemy e0 = default, e1 = default, e2 = default;
+        int n = 0;
+        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<EnemyCD>(), ComponentType.ReadOnly<HealthCD>(), ComponentType.ReadOnly<LocalTransform>()))
+        using (var ents = q.ToEntityArray(Allocator.Temp))
+        {
+            foreach (var e in ents)
+            {
+                var h = em.GetComponentData<HealthCD>(e);
+                if (h.health <= 0) continue;
+                if (em.HasComponent<EntityDestroyedCD>(e) && em.IsComponentEnabled<EntityDestroyedCD>(e)) continue;
+                if (!AIEnemyFilter.IsHostileEnemy(em, e, player)) continue;
+                float3 p = em.GetComponentData<LocalTransform>(e).Position;
+                if (!AIVision.CanSee(pos, p.xz)) continue;
+                var cur = new NearEnemy
+                {
+                    id = em.HasComponent<ObjectDataCD>(e) ? em.GetComponentData<ObjectDataCD>(e).objectID : ObjectID.None,
+                    dist = math.distance(p.xz, pos.xz),
+                    health = h.health,
+                };
+                if (n == 0) { e0 = cur; n = 1; }
+                else if (n == 1) { if (cur.dist < e0.dist) { e1 = e0; e0 = cur; } else e1 = cur; n = 2; }
+                else if (n < 3 || cur.dist < e2.dist)
+                {
+                    if (cur.dist < e0.dist) { e2 = e1; e1 = e0; e0 = cur; }
+                    else if (cur.dist < e1.dist) { e2 = e1; e1 = cur; }
+                    else e2 = cur;
+                    if (n < 3) n = 3;
+                }
+            }
+        }
+        if (n == 0) return "";
+        var sb = new StringBuilder(n * 24);
+        for (int i = 0; i < n; i++)
+        {
+            if (i > 0) sb.Append(", ");
+            var x = i == 0 ? e0 : i == 1 ? e1 : e2;
+            sb.Append(x.id).Append(' ').Append(x.dist.ToString("F1")).Append(" hp").Append(x.health);
+        }
+        return sb.ToString();
     }
 }

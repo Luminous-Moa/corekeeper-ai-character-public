@@ -97,10 +97,12 @@ export function frozenBlocksOf(sc) {
   if (b.resultChain) set.add('resultChain');
   if (widened && b.index) set.add('index');
   if (widened && b.pf) set.add('pf');
+  if (widened && b.recentGame) set.add('recentGame');
   return {
     declared: [...declared],
     front: set.has('front'),
     pf: set.has('pf'),
+    recentGame: set.has('recentGame'),
     index: set.has('index'),
     resultChain: set.has('resultChain'),
     hasPfBlock: Boolean(b.pf),

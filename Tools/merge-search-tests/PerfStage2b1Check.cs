@@ -60,10 +60,10 @@ public static class PerfStage2b1Check
     {
         Require(Tiles.PoolMax == 4 && Tiles.KeepMaxTiles == (1 << 14),
             $"windowed TileScratch caps expected (4, {1 << 14}), got ({Tiles.PoolMax}, {Tiles.KeepMaxTiles})");
-        Require(Tiles.FrontierPoolMax == 2 && Tiles.FrontierKeepMaxTiles == (1 << 17),
-            $"frontier TileScratch caps expected (2, {1 << 17}), got ({Tiles.FrontierPoolMax}, {Tiles.FrontierKeepMaxTiles})");
-        Require(FScratch.PoolMax == 2 && FScratch.KeepMaxNodes == (1 << 17),
-            $"FrontierScratch caps expected (2, {1 << 17}), got ({FScratch.PoolMax}, {FScratch.KeepMaxNodes})");
+        Require(Tiles.FrontierPoolMax == 4 && Tiles.FrontierKeepMaxTiles == (1 << 17),
+            $"frontier TileScratch caps expected (4, {1 << 17}), got ({Tiles.FrontierPoolMax}, {Tiles.FrontierKeepMaxTiles})");
+        Require(FScratch.PoolMax == 4 && FScratch.KeepMaxNodes == (1 << 17),
+            $"FrontierScratch caps expected (4, {1 << 17}), got ({FScratch.PoolMax}, {FScratch.KeepMaxNodes})");
 
         ResetSim();
         for (int x = -2; x <= 10; x++)
@@ -80,17 +80,21 @@ public static class PerfStage2b1Check
         var fb1 = AITunnel.PlanBatch.ForFrontier(Program.Server, Program.Player, allowEdge: false);
         var fb2 = AITunnel.PlanBatch.ForFrontier(Program.Server, Program.Player, allowEdge: false);
         var fb3 = AITunnel.PlanBatch.ForFrontier(Program.Server, Program.Player, allowEdge: false);
-        Require(Tiles.FrontierTaken == fTaken0 + 3 && Tiles.Taken == wTaken0,
+        var fb4 = AITunnel.PlanBatch.ForFrontier(Program.Server, Program.Player, allowEdge: false);
+        var fb5 = AITunnel.PlanBatch.ForFrontier(Program.Server, Program.Player, allowEdge: false);
+        Require(Tiles.FrontierTaken == fTaken0 + 5 && Tiles.Taken == wTaken0,
             "PlanBatch.ForFrontier must take from frontier pool, not windowed pool");
         fb1.Release();
         fb2.Release();
         fb3.Release();
+        fb4.Release();
+        fb5.Release();
         Require(Tiles.FrontierPooled == Tiles.FrontierPoolMax && Tiles.Pooled == 0,
             $"ForFrontier release must return to frontier pool capped at {Tiles.FrontierPoolMax} without touching windowed pool (frontier={Tiles.FrontierPooled}, window={Tiles.Pooled})");
 
-        var fb4 = AITunnel.PlanBatch.ForFrontier(Program.Server, Program.Player, allowEdge: false);
+        var fb6 = AITunnel.PlanBatch.ForFrontier(Program.Server, Program.Player, allowEdge: false);
         Require(Tiles.FrontierReused == fReused0 + 1, "subsequent ForFrontier must reuse frontier pool slot");
-        fb4.Release();
+        fb6.Release();
 
         var wb = AITunnel.BeginBatch(Program.Server, Program.Player, Sim.Pos);
         wb.Release();

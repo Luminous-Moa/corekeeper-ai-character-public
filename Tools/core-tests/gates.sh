@@ -107,11 +107,14 @@ gate memdb-catalog 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/memdb-catalog.te
 if [ -f "$KG_DATA/current.txt" ]; then gate memgraph 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/memgraph.test.mjs"; else line memgraph "SKIPPED (no KG data at $KG_DATA)"; fi
 if [ -f "$KG_DATA/current.txt" ]; then gate mem-front 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/front.test.mjs"; else line mem-front "SKIPPED (no KG data at $KG_DATA)"; fi
 if [ -f "$KG_DATA/current.txt" ]; then gate front-recall 'FRONT RECALL CHECKS OK' node "$ROOT/Tools/ai-bridge/test/front-recall.test.mjs"; else line front-recall "SKIPPED (no KG data at $KG_DATA)"; fi
+if [ -f "$KG_DATA/current.txt" ]; then gate recent-game 'recent-game OK' node "$ROOT/Tools/ai-bridge/test/recent-game.test.mjs"; else line recent-game "SKIPPED (no KG data at $KG_DATA)"; fi
+if [ -f "$KG_DATA/current.txt" ] && [ -f "$KG_DATA/$(cat "$KG_DATA/current.txt")/facts/manifest.json" ]; then gate departure 'OK departure:' node "$ROOT/Tools/ai-bridge/test/departure.test.mjs"; else line departure "SKIPPED (no game facts in the KG data at $KG_DATA: build.mjs --facts)"; fi
 if [ -f "$KG_DATA/current.txt" ] && [ -f "$KG_DATA/$(cat "$KG_DATA/current.txt")/facts/manifest.json" ]; then gate kg-facts 'FACTS CHECKS OK' node "$ROOT/Tools/knowledge/test/facts.test.mjs"; else line kg-facts "SKIPPED (no game facts in the KG data at $KG_DATA: build.mjs --facts)"; fi
 gate prompt-select 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/select.test.mjs"   # prompt selection (the game-graph part is skipped inside when there is no KG data)
 gate prompt-select-review 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/select-review.test.mjs"   # the cases of the 2026-11-10 review (fact lines, switches, off = the base commit's bytes)
 gate prompt-select-stock 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/select-basestock.test.mjs"   # 보고 사실 층 상자 재료: the condition search reads the chests from body.stock (the know scope), never the report's text
 gate prompt-select-base-chests 'SELECT-BASE-CHESTS CHECKS OK' node "$ROOT/Tools/ai-bridge/test/select-base-chests.test.mjs"   # 상자보고 후반 최적화: 기지 상자 LOD 0/1 · 용도별 접기 · 지목 상자 병기 · 방금 본 상자 보호
+gate prompt-select-cook 'SELECT-COOK CHECKS OK' node "$ROOT/Tools/ai-bridge/test/select-cook.test.mjs"   # 요리 재료 LOD 0/1 · 상자/전초기지 수량 · 한글 요리 효과 · 14종 상한
 gate stock-bridge 'STOCK CHECKS OK' node "$ROOT/Tools/ai-bridge/test/stock.test.mjs"   # 보고 사실 층 상자 재료 S9: stock.mjs — the judge table shared with core-tests STK-4, body.stock as sent, no stock → 조회하지 않음
 gate sidefacts 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/sidefacts.test.mjs"   # 프롬프트 구조 단계 2 S2c0: the side-value rule (sidefacts.mjs readSide: version, missing → unknown + warning), readStock on it = as before
 if [ -f "$KG_DATA/current.txt" ]; then gate item-names 'ITEM NAMES CHECKS OK' node "$ROOT/Tools/ai-bridge/test/item-names.test.mjs"; else line item-names "SKIPPED (no KG data at $KG_DATA)"; fi

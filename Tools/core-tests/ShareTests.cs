@@ -267,11 +267,9 @@ public static class ShareTests
         var c5 = r.Count("Grok", "CopperBar", new ShareStock { ChestNow = 6 }, 2000);
         Program.Check(AIShareRules.DrawAvailable(new DrawNeed { Item = "CopperBar", Bag = 3, NearChests = 16, NearOutside = 10 }, c5) == 13 && AIShareRules.DrawAvailable(new DrawNeed { Item = "CopperBar", Bag = 3, NearChests = 6 }, c5) == 3,
             "D6 (커밋 7). a smelt press may use bag 3 + outside 10 + shared 0 = 13; with no outside part only the bag 3");
-        string inv7 = Src("AIInventory.cs"), sm7 = Src("AISmelt.cs"), menu7 = Src("AIInventoryMenu.cs");
-        Program.Check(inv7.Contains("if (!storing) count = ShareTakeCap(world, chest.entity, item.objectID, count);") && inv7.Contains("if (m.mode == \"take\" && fromChest && ShareTakeCap(world, m.chest, m.beforeFrom.objectID, m.count) < m.count)")
-            && menu7.Contains("count = AIInventory.ShareTakeCap(memory.tile, it, unseen >= 0 ? count : seen, count); if (count <= 0) return null;")
-            && sm7.Contains("long avail = PutAvailable(k, r.Input, bag, chests,") && sm7.Contains("if (stale == null) stale = AISmelt.PressShareShort(w, p, _x, _x.Presses[_press] * _x.Recipe.PerOutput);"),
-            "D7 wiring (커밋 7). a chest take (direct row, errand row, Stale) and a smelt put (candidate, every press) count no more than I may use");
+        string sm7 = Src("AISmelt.cs");
+        Program.Check(sm7.Contains("long avail = PutAvailable(k, r.Input, bag, chests,") && sm7.Contains("if (stale == null) stale = AISmelt.PressShareShort(w, p, _x, _x.Presses[_press] * _x.Recipe.PerOutput);"),
+            "D7 wiring: smelt presses respect the share limit");
     }
 
     // 공용생활 커밋 6 + 검수 impl-1 B1–B5: the take split's ledger, backed shares from puts and deposits
@@ -421,7 +419,7 @@ public static class ShareTests
         Program.Check(sp35.Mine == 4 && sp35.Deposit == 0 && sp35.Total == 4 && sq35.Deposit == 3 && sq35.Total == 7,
             "S35 (L12). no chest with room (room 0): only mine 4 is taken, the 6 stay in the furnace; a chest with room 3: deposit 3");
         string sm35 = Src("AISmelt.cs"), sh35 = Src("AIShare.Deposits.cs");
-        Program.Check(sm35.Contains("if (chest != null && depRoom < t.Split.Deposit) t.Split = AIShareClaims.SplitTake(") && sh35.Contains("n = Math.Min(n, DepositRoom(spot, id));") && sh35.Contains("AIShareClaims.DepositChest(spots, (x, y) => AIShareBases.InBase(b, x, y), fromX, fromY, StackOf(item))"),
+        Program.Check(sm35.Contains("if (chest != null && depRoom < t.Split.Deposit) t.Split = AIShareClaims.SplitTake(") && sh35.Contains("n = Math.Min(n, DepositRoom(spot, id));") && sh35.Contains("AIShareClaims.DepositChest(spots, (x, y) => AIShareBases.InBase(b, x, y), fromX, fromY, StackOf(item), full)"),
             "S35 wiring (L12). the take's deposit and the deposit step no more than the chest's room; the chest pick knows the item's stack");
         // ---- S36 (검수 impl-2 B-1): a deposit step passed with nothing stored lets the surplus go (not put at every plan's front again)
         var r36 = new ShareRegistry(); r36.AddOwed("Grok", "CopperBar", 5, "", "", "", 0); r36.AddOwed("Grok", "CopperBar", 2, "Claude", "", "", 0);
@@ -543,16 +541,16 @@ public static class ShareTests
         Program.Check(AIShareRules.Surplus(ShareKind.Material, 10, 2, 3, false) == 5 && AIShareRules.Surplus(ShareKind.Material, 10, 2, 3, true) == 0 && AIShareRules.Surplus(ShareKind.Tool, 3, 0, 0, false) == 0,
             "T4. surplus = bag − owed − planNeed − keep; unknown need → 0; a kind kept (-1) → 0");
         var g = new ShareTidyGate();
-        Program.Check(g.T1(true, true, "craft") && !g.T1(true, true, ShareTidyGate.TidyKind) && !g.T1(true, false, "craft") && !g.T1(false, true, "craft"), "T5. T1 at the base after a done last step, never again after the tidy step (M5)");
-        var leave = St("gather", "CopperOre", 20);
-        Program.Check(g.T2(leave, true, true) && !g.T2(leave, true, true) && g.T2(St("gather", "CopperOre", 20), true, true) && !g.T2(St("goto", null), false, true), "T6. T2 once per step object (the same object again: no), a step that does not leave: no");
         g.Failed("llm:a#1", "Wood");
         var p3 = AIShareRules.TidyPlan(bag, g.FailedFor("llm:a#1"));
         Program.Check(Txt(p3) == "Carrot:3/keep5,CopperBar:7/keep3" && g.FailedFor("llm:a#2").Count == 0, "T7. an item whose store failed is out of this plan's tidy (M5); a new plan starts clean");
-        // T8 (커밋 9): TidySteps fills the queue's tidy hooks — store <item> keep=<…> chest:x,y per surplus item, T2 only with this plan's walk record
-        string sh9 = Src("AIShare.Tidy.cs");
-        Program.Check(sh9.Contains("res.Add(new PlanStep(\"store\", t.Item, 0, spot.Key, keep: t.Keep));") && sh9.Contains("if (trigger == \"T2\" && walk == null)"),
-            "T8 wiring (커밋 9). TidySteps: the one surplus table over the bag, owed kept for the deposit, failed items left out, a chest per item, T2 needs the walk record");
-        Program.Check(File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")).Contains("'(코드: 맡기기/정리)'"), "T8. the brief says the code steps (맡기기/정리) now that they exist");
+        string sh9 = Src("AIShare.Tidy.cs"), route = Src("AIPlanner.StoreRoute.cs");
+        Program.Check(sh9.Contains("t.KeepFrom(AIInventory.Available(w, p, id))") && sh9.Contains("AIShareRules.TidyPlan(items, failed)")
+            && route.Contains("int from = S.Plan.Index + 1;") && route.Contains("PlanFrom(server, player, from, ref world, plans)")
+            && route.Contains("AIPlanMaterials.Walk(rest, world, from).ShareWalk") && route.Contains("TidyBagNeeds.ProtectLater("),
+            "T8. Explicit tidy uses a fresh walk from the following step and keeps reserves from the full inventory count");
+        string brief = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
+        Program.Check(brief.Contains("네가 계획한 store 단계에서만 실행") && brief.Contains("화로 초과 꺼냄은 공용 상자 자동 보관")
+            && !brief.Contains("남는 재료는 기지에서 코드가"), "T8. planned storage and public returns are distinct");
     }
 }

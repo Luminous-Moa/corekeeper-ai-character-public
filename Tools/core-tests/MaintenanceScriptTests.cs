@@ -27,6 +27,7 @@ public static class MaintenanceScriptTests
         TestDecisionOrderAndInFlightGuard();
         TestWiringAstPins();
         TestBatchContractAndScrapChecks();
+        TestScrapFailures();
         TestFacilityAccess();
     }
 
@@ -327,7 +328,11 @@ public static class MaintenanceScriptTests
             && goals.Contains("AIBrain.MaintenanceScriptOnGoalEnded(")
             && goals.Contains("if (g.kind == GoalKind.Maintenance) AIMaintenance.OnGoalSet(server, player, g);")
             && maintSrc.Contains("AIApproach.FirstCached(world, player, stands, out _, out _, walkOnly: true)")
-            && maintSrc.Contains("words = AIRepairFacts.StillShortWords(firstShortBy, 0);")
+            && maintSrc.Contains("AIInventoryMenu.TakeStock(world, player, m, ObjectID.ScrapPart")
+            && maintSrc.Contains("box.BlockedKind = scrapBlock?.Kind ?? StepWhy.MaterialShort;")
+            && maintSrc.Contains("box.MoveBlocked = scrapBlock?.MoveBlocked == true;")
+            && maintBrain.Contains("AIBase.ErrandFailedFor(Goal)") && maintBrain.Contains("ChestBlock.FromErrand(")
+            && maintSrc.Contains("AIBrain.LastScrapFailure()")
             && maintSrc.Contains("FindAt(world, facility, tile, includeDisabled: true) == Entity.Null")
             && maintSrc.Contains("EntityDestroyedCD")
             && salvSrc.Contains("AIMaintenanceRules.WhereMatches(g.where, p.Request.Where)")
@@ -372,9 +377,9 @@ public static class MaintenanceScriptTests
         var plannerRoot = RoslynRules.Parse("AIPlanner.cs");
         string ParamTypes(string name) => string.Join(",", RoslynRules.FindMethod(plannerRoot, name, "AIPlanner").ParameterList.Parameters.Select(p => p.Type.ToString()));
         string setGoalFromSig = ParamTypes("SetGoalFrom"), checkGoalSig = ParamTypes("CheckGoal");
-        Program.Check(setGoalFromCalls == 5 && checkGoalCalls == 8 && restCalls == 4 && badCalls.Count == 0
+        Program.Check(setGoalFromCalls == 5 && checkGoalCalls == 7 && restCalls == 4 && badCalls.Count == 0
             && setGoalFromSig == "World,Entity,PlanStep,int,string" && checkGoalSig == "World,Entity,PlanStep,int",
-            $"MS-20: AIPlanner*.cs SetGoalFrom (5) and CheckGoal (8) call sites hand over the whole PlanStep with its Count, or its GoalCount at the 4 step starts (SetGoalFrom={setGoalFromCalls}, CheckGoal={checkGoalCalls}, rest={restCalls}, bad=[{string.Join(",", badCalls)}], sig={setGoalFromSig}|{checkGoalSig})");
+            $"MS-20: AIPlanner*.cs SetGoalFrom (5) and CheckGoal (7) call sites hand over the whole PlanStep with its Count, or its GoalCount at the 4 step starts (SetGoalFrom={setGoalFromCalls}, CheckGoal={checkGoalCalls}, rest={restCalls}, bad=[{string.Join(",", badCalls)}], sig={setGoalFromSig}|{checkGoalSig})");
 
         // MS-21: SameRepairSlots order sensitivity ([4,51] != [51,4]) and AIGoals.SameAim AST pin.
         Program.Check(
@@ -449,7 +454,7 @@ public static class MaintenanceScriptTests
             && planEnough.Take == 5 && planEnough.Still == 0
             && f2 == 5 && t2 == 7 && fs2 == 4 && ts2 == 6
             && planShortFirst.Total == 3 && planShortFirst.Total < fs2
-            && AIRepairFacts.StillShortWords(fs2, planShortFirst.Total) == "공용 상자에서 꺼낼 수 있는 폐품 조각 3개, 그 뒤에도 1개 모자람"
+            && AIRepairFacts.ScrapBlock(planShortFirst, chestsShortFirst, fs2, false, new ChestBlocks(), 100).Words.Contains("1개 모자람")
             && maintSrc.Contains("AIRepairFacts.BatchScrapNeed(")
             && maintSrc.Contains("if (plan.Total < firstShortBy)"),
             "MS-23: BatchScrapNeed computes combined shortfall (4+4 with bag 3 -> 5) and stops immediately when chests cannot cover 1st-priority shortfall");
@@ -548,6 +553,59 @@ public static class MaintenanceScriptTests
             "MS-24: repair queue preserves PendingRead/FullAtStart slots, counts 1 failure per Load reread (0 on Probe), resolves mixed full to NothingToDo, and reports skipped full slots on GoalDone");
     }
 
+    static void TestScrapFailures()
+    {
+        var stock = new AIRepairFacts.ScrapChest { X = 1, Y = 2, Seen = 8, May = 8, OpenedUnix = 90 };
+        var empty = new AIRepairFacts.ScrapChest { X = 3, Y = 4, Seen = 0, Live = true };
+        var unknown = new AIRepairFacts.ScrapChest { X = 5, Y = 6, Seen = -1 };
+        ChestBlock Block(int cap, bool routeLimited, params AIRepairFacts.ScrapChest[] chests)
+        {
+            var plan = AIRepairFacts.PlanScrap(chests, 3, 0, 0, 0, 0, cap);
+            return AIRepairFacts.ScrapBlock(plan, chests, 3, routeLimited, new ChestBlocks(), 100);
+        }
+        var zero = Block(0, false, empty);
+        var unknownStock = Block(0, false, empty, unknown);
+        var share = Block(2, false, stock);
+        stock.NoWay = true;
+        var way = Block(0, true, stock);
+        Program.Check(zero.Kind == StepWhy.MaterialShort && zero.Words.Contains("3개 모자람")
+            && AIReportGear.ShortageHint("repair", true, zero).Contains("분해")
+            && unknownStock.Kind == StepWhy.ChestUnknown && !unknownStock.Words.Contains("모자람")
+            && Block(0, false).Kind == StepWhy.ChestUnknown
+            && share.Kind == StepWhy.ShareShort && share.Words.Contains("8개") && share.Words.Contains("2개")
+            && way.Kind == StepWhy.ChestNoWay && way.MoveBlocked && way.Words.Contains("(1,2)") && !way.Words.Contains("내 몫 8개"),
+            "MS-Scrap: distinguish actual shortage, unknown, share cap and route discount");
+
+        stock.NoWay = false;
+        var full = new ChestBlock(StepWhy.BagNoRoom, "받을 칸 없음");
+        foreach (int request in new[] { 3, 12 })
+        {
+            var plan = AIRepairFacts.PlanScrap(new[] { stock }, request, 0, 0, 0, 0, 8);
+            var refused = new ChestBlocks();
+            plan.Order[0].Note(refused, full);
+            var result = AIRepairFacts.ScrapBlock(plan, new[] { stock }, 3, false, refused, 100);
+            Program.Check(plan.Take == Math.Min(8, request) && result.Kind == StepWhy.BagNoRoom
+                && result.Words.Contains("8개") && result.Words.Contains("10초 전") && !result.Words.Contains("모자람"),
+                "MS-Scrap: single or batch can pay for first item but no room — " + result.Words);
+        }
+        foreach (var reason in new[] { unknownStock, share, way, full })
+        {
+            var fact = Facts();
+            fact.BlockedKind = reason.Kind;
+            fact.BlockedWhy = reason.Words;
+            fact.MoveBlocked = reason.MoveBlocked;
+            foreach (bool blocked in new[] { true, false })
+            {
+                fact.BlockedNow = blocked;
+                var pick = new MaintenanceScriptState(1).Decide(new List<MaintRow>(), fact, P);
+                Program.Check(pick.Kind == MaintPickKind.Block && pick.BlockedKind == reason.Kind
+                    && !pick.FacilityAccess && pick.MoveBlocked == (reason == way)
+                    && !AIRepairFacts.NeedsMaterials(reason) && AIReportGear.ShortageHint("repair", true, reason) == "",
+                    "MS-Scrap: no repair station or salvage advice for " + reason.Kind + " / " + pick.Rule);
+            }
+        }
+    }
+
     static void TestFacilityAccess()
     {
         const string repairStation = "station:SalvageAndRepairStation@-7,-3";
@@ -587,6 +645,7 @@ public static class MaintenanceScriptTests
                 t += P.FailExcludeSeconds + 1f;
             }
             var fin = Facts(t, "repair", "fa:rep"); fin.NamedStationWhere = namedWhere;
+            if (role == MaintRole.ScrapFetch) fin.ScrapFailure = ChestBlock.FromErrand(ErrandFailKind.WalkBlocked, "상자 경로 막힘");
             return st.Decide(rows, fin, P);
         }
         var repWalk = RepeatFail(MaintRole.Repair, repairStation, repairStation, walkFailure: true);
@@ -598,7 +657,9 @@ public static class MaintenanceScriptTests
             && repStationWalk.Rule == "M-같은키반복막힘" && repStationWalk.FacilityAccess
             && repUseFail.Rule == "M-같은키반복막힘" && !repUseFail.FacilityAccess
             && repWrongStation.Rule == "M-같은키반복막힘" && !repWrongStation.FacilityAccess
-            && repScrapFetch.Rule == "M-같은키반복막힘" && !repScrapFetch.FacilityAccess,
+            && repScrapFetch.Rule == "M-같은키반복막힘" && !repScrapFetch.FacilityAccess
+            && repScrapFetch.BlockedKind == StepWhy.ChestNoWay && repScrapFetch.MoveBlocked
+            && repScrapFetch.BlockedWhy.Contains("상자 경로 막힘"),
             "MS-FA2: M-같은키반복막힘 sets FacilityAccess only for named station walk failures");
 
         var stRetryExcl = new MaintenanceScriptState(3);

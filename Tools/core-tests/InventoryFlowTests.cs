@@ -35,5 +35,40 @@ public static class InventoryFlowTests
         Program.Check(AIInventoryRules.ObservedDelivery(5, 5, true, true, 2, 2) == 2, "inventory: matching actual floor decrease and receiver gain prove exactly two partial units");
         Program.Check(AIInventoryRules.ObservedDelivery(5, 5, true, true, 5, 2) == 0, "inventory: original floor gone with only partial receiver gain leaves overflow attribution unconfirmed");
         Program.Check(AIInventoryRules.ObservedDelivery(5, 5, true, true, 2, 5) == 0, "inventory: receiver growth beyond observed floor decrease is not promoted to delivery");
+
+        var step = new PlanStep("drop", "Wood", 7);
+        var drop = new InventoryDropProgress(step, 7);
+        Program.Check(drop.CanSend(4) && !drop.CanSend(8) && drop.Confirmed == 0, "drop: before queue acceptance nothing is in flight or confirmed");
+        drop.Sent(4, 10, 1f);
+        foreach (int n in new[] { 10, -1, 8, 5 })
+        {
+            drop.Observe(n, 6.99f, true, "Friend", true);
+            Program.Check(drop.Pending && !drop.CanSend(1) && drop.Confirmed == 0, $"drop: unchanged, unreadable or wrong total {n} cannot confirm or repeat");
+        }
+        drop.Observe(6, 7f, false, null, false);
+        Program.Check(drop.Confirmed == 4 && drop.CanSend(3) && !drop.CanSend(4) && !drop.Summary().Contains("Friend"),
+            "drop: exact reduction wins at 6s despite missing floor, only remaining three allowed");
+        drop.Sent(3, 6, 8f);
+        drop.Observe(3, 8.1f, true, "Friend", true);
+        drop.Observe(3, 9f, true, "Friend", true);
+        Program.Check(drop.Complete && drop.Confirmed == 7 && !drop.CanSend(1)
+            && drop.Summary().Contains("바닥 귀속 미확인 4개") && drop.Summary().Contains("Friend 습득 요청 관측 3개") && !drop.Summary().Contains("수령"),
+            "drop: split stacks count once, immediate pickup is evidence but never a receipt");
+        var gear = new InventoryDropProgress(new object(), 1);
+        gear.Sent(1, newArmor.Count, 0f);
+        gear.Observe(0, 0.1f, true, "Friend", false);
+        Program.Check(gear.Complete && gear.Summary().Contains("습득 시도 관측 1개"), "drop: durable armor is a single unit");
+        foreach (bool cancel in new[] { false, true })
+        {
+            var partial = new InventoryDropProgress(step, 7);
+            partial.Sent(3, 7, 0f);
+            partial.Observe(4, 1f, false, null, false);
+            partial.Sent(4, 4, 2f);
+            if (cancel) partial.Interrupt(false, null, false);
+            else partial.Observe(-1, 8f, false, null, false);
+            partial.Observe(0, 10f, true, "Friend", true);
+            Program.Check(partial.Unconfirmed && partial.Confirmed == 3 && !partial.CanSend(4)
+                && partial.Owns(step) && !partial.Owns(new PlanStep("drop", "Wood", 7)), $"drop: interruption ({cancel}) or timeout locks the same step and keeps only confirmed units");
+        }
     }
 }

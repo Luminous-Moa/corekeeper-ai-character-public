@@ -150,7 +150,7 @@ has(gr.text, 'r:floor-remove-tool', 'game rule: words find the rule (spawn floor
 has(gr.text, '[사용자+게임 데이터]', 'game rule: each line says how it is known');
 ok(gr.hits > 0, 'game rule: hits counted');
 has(M.runQuery(ctx, { q: 'game', op: 'rule' }).text, `규칙 ${ruleKeys(game, ctx.view).length}개`, 'game rule without target: the list of rules (those open to a character)');
-has(M.runQuery(ctx, { q: 'game', op: 'rule', target: '없는낱말xyz' }).text, '맞는 규칙 없음', 'game rule with no hit: says so and lists');
+has(M.runQuery(ctx, { q: 'game', op: 'rule', target: '없는낱말xyz' }).text, "'없는낱말xyz' 0건", 'game rule with no hit: identifies the unsuccessful search');
 has(M.runQuery(ctx, { q: 'game', op: 'rule', target: 'core-no-place' }).text, '놓을 수 없는', 'game rule by id');
 has(idxText, `게임 규칙 ${ruleKeys(game, ctx.view).length}개`, 'memory index tells the rule query exists');
 // game facts (2026-11-10 정보추출 연결): the fact lines kg.mjs makes reach the answer the upper LLM gets. claude has seen

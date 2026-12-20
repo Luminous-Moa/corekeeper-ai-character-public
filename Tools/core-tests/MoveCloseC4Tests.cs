@@ -249,15 +249,16 @@ public static class MoveCloseC4Tests
         string tunnel = Src("AITunnelSkill.cs");
         string mem = Src("AIMemory.cs");
 
-        bool gatherGuardWired = gatherCand.Contains("if (AIEdge.IsProtectedWall(w.p)) continue;")
+        bool gatherGuardWired = gatherCand.Contains("if (AIEdge.IsProtectedGatherWall(w.p)) continue;")
             && gatherCand.Contains("if (AIEdge.IsProtectedRoot(t)) continue;")
-            && actions.Contains("if (AIEdge.IsProtectedWall(c.tile))")
+            && actions.Contains("if (AIEdge.IsProtectedGatherWall(c.tile))")
             && actions.Contains("if (AIEdge.IsProtectedRoot(c.tile))")
-            && gathering.Contains("if (AIEdge.IsProtectedWall(target.Tile))")
+            && gathering.Contains("if (AIEdge.IsProtectedGatherWall(target.Tile))")
             && gathering.Contains("if (AIEdge.IsProtectedRoot(target.Tile))")
             && guard.Contains("public static bool IsProtectedWall(int2 t) => AIBaseGuard.IsProtectedWall(WallFact(t));")
+            && guard.Contains("public static bool IsProtectedGatherWall(int2 t) => IsProtectedWall(t) || AIBaseArea.IsProtectedGatherWall(t);")
             && guard.Contains("public static bool IsProtectedRoot(int2 t) => RootJoinRefusal(t) != null || AnyIsEdgeTile(t);")
-            && guard.Contains("if (IsEdgeTile(w.p) || IsProtectedWall(w.p) || w.ore) continue;")
+            && guard.Contains("if (IsEdgeTile(w.p) || IsProtectedGatherWall(w.p) || w.ore || w.immune) continue;")
             && tunnel.Contains("AIBaseGuard.TunnelMineProtectedWallStop(AIEdge.IsProtectedWall(w.p), _targetIsWall && math.all(w.p == _target), _allowEdge, inEdgeOk)")
             && tunnel.Contains("AIBaseGuard.TunnelBreakProtectedRootStop(AIEdge.IsProtectedRoot(w.p), _allowEdge, inEdgeOk)");
 

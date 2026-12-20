@@ -656,4 +656,20 @@ test('build --stage 9b2 separates resultChain_report_dependent, incomplete side-
   const rowDualClk = rDualClk.rows.find((x) => x.id === idDualClk);
   assert.equal(rowDualClk.comparable, false);
   assert.equal(rowDualClk.reason, 'clock_mismatch');
+
+  // 5) recentGame with widened_at_memory=true separates as recentGame_report_dependent even when flags are empty
+  const runRg = runOf('rg-dep-9b2');
+  const fRg = sceneFile(runRg, /claude-r12/);
+  const idRg = path.basename(fRg, '.json');
+  edit(fRg, (sc) => {
+    sc.select_in = { ...sc.select_in, widened_at_memory: true };
+    sc.blocks = { ...sc.blocks, recentGame: '최근 게임 조회\n[g1] how Plank (보고 10, 2026-12-19 00:00 UTC, 이번 포함 2회) 널빤지 · 아직 본 적 없는 제작대' };
+    sc.flags = { frozen_report_dependent: [] };
+  });
+  await reRecordScene(path.join(runRg, 'tree-new'), runRg, fRg);
+  const rRg = await build9b2(runRg, { a: bodiesFrom('rg-a', path.join(runRg, 'scenes')), b: bodiesFrom('rg-b', path.join(runRg, 'scenes')) });
+  const rowRg = rRg.rows.find((x) => x.id === idRg);
+  assert.equal(rowRg.comparable, false);
+  assert.equal(rowRg.reason, 'recentGame_report_dependent');
+  assert.equal(rowRg.origin_verified, true);
 });

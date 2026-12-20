@@ -239,9 +239,9 @@ public static class RecWriterTests
             var recorder = new ExpRecorder(blocked, "w1", "claude") { Writer = new AIRecordWriter(true) { RetryDelaysMs = Array.Empty<int>() } };
             recorder.Load();
             recorder.Writer.Pump(null);
-            Program.Check(mem.Contains("p => { if (st._path == p) st._dirty = true; }") && known.Contains("p => { if (s.path == p) s.dirty = true; }") && travel.Contains("p => { if (s.Path == p) s.Dirty = true; }")
+            Program.Check(mem.Contains("p => { if (st._path == p) st._dirty = true; }") && known.Contains("p => { if (s.path == p) s.dirty = true; }") && travel.Contains("p => { if (s.Path == p && s.ResetGen == savedGen) { s.Dirty = true; if (hadExitDirty) s.ExitDirty = true; } }")
                 && exp.Contains("else if (r.StateFailed && s.nextSave - now > 5f) s.nextSave = now + 5f;") && recorder.StateFailed,
-                "RW7h. 구현 2: a whole-file write that failed for good marks its owner dirty again (memory, known, travel; exp_state saved again in 5 s)");
+                "RW7h. 구현 2: a whole-file write that failed for good marks its owner dirty again (memory, known, travel with ResetGen+ExitDirty guard; exp_state saved again in 5 s)");
             int dispose = mod.IndexOf("internal static void DisposeThinWorld", StringComparison.Ordinal);
             Program.Check(dispose > 0 && mod.IndexOf("AIRecords.Flush(\"leaving (\" + reason + \")\");", dispose, StringComparison.Ordinal) > mod.IndexOf("ResetState(reason);", dispose, StringComparison.Ordinal)
                 && mod.IndexOf("AIRecords.Stop(\"mod shutdown\")", StringComparison.Ordinal) > mod.IndexOf("DisposeAll(\"mod shutdown\");", StringComparison.Ordinal)

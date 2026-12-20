@@ -908,8 +908,141 @@ public static class FarmBoundaryTests
         check(seventhWalkPicked && tenthBuild1Waits && tenthBuild2Walks,
             $"farm boundary uncapped PlanRoomOutWalk: 7thWalk={seventhWalkPicked} 10thB1Wait={tenthBuild1Waits} 10thB2Walk={tenthBuild2Walks}");
 
+        HandbackPartialAndUnownedTravel(check);
         CheckedPlots(check);
         HeldGround(check);
+    }
+
+    // Reproduces the 12-18 live handback deadlock:
+    // (1) Partial-route handback keeps shared AIWayLayer.Memory PlanNone intact while letting the handed-back farm goal bypass PlanNoneOut
+    //     to take over the new walk leg (surviving a mid-build cancel before start, and clearing once FarmScriptOnStarting actually starts).
+    // (2) When farm cannot take over after handback while an unowned TravelSkill is still running, FarmScript re-enters DestApproach
+    //     (F-목적지접근) instead of deadlocking in F-잠시대기, whereas a UserCommand TravelSkill or owned FarmSkill still waits.
+    static void HandbackPartialAndUnownedTravel(Action<bool, string> check)
+    {
+        var dp = Harness.Player;
+        var target = new int2(25, 0);
+        var obs = new AIObservation { pos = float3.zero, health = 100, maxHealth = 100, hunger = 80 };
+
+        // Part A: Partial-route handback with global PlanNoneOut=true -> survives PreparationChanged -> takes over walk & replaces TravelSkill.
+        Harness.Reset();
+        AIFarm.RespectPlanNoneInStub = true;
+        AIGoals.SetGoal(Harness.World, dp, GoalKind.Farm, ObjectID.None, "밭 가꾸기", 0, "llm:hb#1", where: "", keep: -1, slot: -1, mode: "");
+        AIBody.PosValue = float3.zero;
+        AIWayLayer.Memory.Planned(target, WayPlanSays.None, "길 없음", "farm:go:25,0");
+        bool globalNoneBefore = AIWayLayer.Memory.PlanNoneOut(target, false);
+        AIFarm.CollectGoStandsHook = (_, __) => new List<int2> { new int2(24, 0) };
+        AIApproach.FirstCachedHook = _ => null;
+
+        // Enter DestApproach for (25,0) and simulate TravelSkill running under MoveScript.
+        var enterBox = new AIBrain.FarmBuildBox { HasHoe = true, HasCan = true, Snap = new AIFarm.Snap { Want = 4 } };
+        int bud = 8;
+        AIBrain.RunTryFarmApproachForTest(Harness.World, dp, float3.zero, target, "기지 밭 자리", "test", "",
+            FarmRole.BaseHomeWalk, designated: false, ref bud, enterBox, out _, out _, out _, out _);
+        AIBrain.RunCompletePrepForTest(Harness.World, dp, 10f, MakePrep(new List<AICandidate>(), enterBox, 10f));
+        AIBrain.RunFarmApplyForTest(Harness.World, dp, 10.1f);
+        var travel = new TravelSkill { Key = "travel", Status = SkillStatus.Running };
+        AIBody.Current = travel;
+
+        // DestApproach probes a valid partial route (FrontAtEdge=true) -> hands back without clearing global PlanNoneOut.
+        AIApproach.FirstCachedHook = _ =>
+        {
+            var tp = new TunnelPlan { partial = true, FrontAtEdge = true };
+            tp.path.Add(new int2(12, 0));
+            return tp;
+        };
+        AIBrain.UpdateDestApproach(Harness.World, dp, obs);
+        bool handedBackPartial = !AIBrain.DestApproachOn
+            && AIWayLayer.Memory.PlanNoneOut(target, false)
+            && AIBrain.FarmApproachHandbackPartialKeyForTest == "farm:tile@25,0";
+
+        // Simulate build 1 (cancelled before start) + build 2: both still bypass PlanNoneOut for (25,0), while another tile (30,0) does not.
+        AIWayLayer.Memory.Planned(new int2(30, 0), WayPlanSays.None, "길 없음", "farm:go:30,0");
+        AIFarm.GoOptionExHook = (tile, _) => (true, new AICandidate { kind = "dig", key = $"dig:{tile.x},{tile.y}", tile = tile }, false, false);
+        var hbBox1 = new AIBrain.FarmBuildBox { HasHoe = true, HasCan = true, Snap = new AIFarm.Snap { Want = 4 } };
+        int hbBud1 = 8;
+        bool otherBlocked = !AIBrain.RunTryFarmApproachForTest(Harness.World, dp, float3.zero, new int2(30, 0), "다른 밭", "test", "travel",
+            FarmRole.FieldWalk, designated: false, ref hbBud1, hbBox1, out _, out _, out _, out _);
+        bool tookLeg1 = AIBrain.RunTryFarmApproachForTest(Harness.World, dp, float3.zero, target, "기지 밭 자리", "test", "travel",
+            FarmRole.BaseHomeWalk, designated: false, ref hbBud1, hbBox1, out var walkCand1, out _, out _, out _);
+        bool survivedBeforeStart = AIBrain.FarmApproachHandbackPartialKeyForTest == "farm:tile@25,0";
+
+        // Build 2 actually picks and starts the walk leg -> FarmScriptOnStarting clears ApproachHandbackPartialKey; global PlanNoneOut stays intact.
+        var hbBox2 = new AIBrain.FarmBuildBox { HasHoe = true, HasCan = true, Snap = new AIFarm.Snap { Want = 4 } };
+        int hbBud2 = 8;
+        bool tookLeg2 = AIBrain.RunTryFarmApproachForTest(Harness.World, dp, float3.zero, target, "기지 밭 자리", "test", "travel",
+            FarmRole.BaseHomeWalk, designated: false, ref hbBud2, hbBox2, out var walkCand2, out _, out _, out _);
+        var hbCands = new List<AICandidate>();
+        if (walkCand2 != null)
+        {
+            hbBox2.MetaByKey[walkCand2.key] = new AIBrain.FarmRowMeta { Role = FarmRole.BaseHomeWalk, TileX = target.x, TileY = target.y };
+            hbBox2.SuppliedActionCount++;
+            hbBox2.SuppliedFarmKeys.Add(walkCand2.key);
+            hbCands.Add(walkCand2);
+        }
+        AIBrain.RunCompletePrepForTest(Harness.World, dp, 12f, MakePrep(hbCands, hbBox2, 12f));
+        bool pickedWalkOverTravel = AIBrain.FarmLastDecisionForTest.Kind == FarmPickKind.Action
+            && AIBrain.FarmPendingPickForTest?.key == "dig:25,0";
+        AIBrain.ArmFarmPendingStartForTest(walkCand2, hbBox2.MetaByKey[walkCand2.key], hbBox2);
+        AIBrain.FarmScriptOnStarting(Harness.World, dp, walkCand2, new ProbeSkill(walkCand2.key));
+        bool clearedAfterStart = AIBrain.FarmApproachHandbackPartialKeyForTest == ""
+            && AIWayLayer.Memory.PlanNoneOut(target, false);
+
+        // Part B: If farm cannot take over after handback while unowned TravelSkill is still running, re-enters DestApproach instead of F-잠시대기 deadlock.
+        Harness.Reset();
+        AIFarm.RespectPlanNoneInStub = true;
+        AIGoals.SetGoal(Harness.World, dp, GoalKind.Farm, ObjectID.None, "밭 가꾸기", 0, "llm:hb#2", where: "", keep: -1, slot: -1, mode: "");
+        AIBody.PosValue = float3.zero;
+        AIWayLayer.Memory.Planned(target, WayPlanSays.None, "길 없음", "farm:go:25,0");
+        AIFarm.CollectGoStandsHook = (_, __) => new List<int2> { new int2(24, 0) };
+        AIApproach.FirstCachedHook = _ => null;
+
+        var enterBox2 = new AIBrain.FarmBuildBox { HasHoe = true, HasCan = true, Snap = new AIFarm.Snap { Want = 4 } };
+        int bud2 = 8;
+        AIBrain.RunTryFarmApproachForTest(Harness.World, dp, float3.zero, target, "기지 밭 자리", "test", "",
+            FarmRole.BaseHomeWalk, designated: false, ref bud2, enterBox2, out _, out _, out _, out _);
+        AIBrain.RunCompletePrepForTest(Harness.World, dp, 10f, MakePrep(new List<AICandidate>(), enterBox2, 10f));
+        AIBrain.RunFarmApplyForTest(Harness.World, dp, 10.1f);
+        var orphanTravel = new TravelSkill { Key = "travel", Status = SkillStatus.Running, UserCommand = false };
+        AIBody.Current = orphanTravel;
+        // Track recent walk movement on TravelSkill to prove RunningWalkingForward does not exempt unowned travel.
+        AIBrain.RunFarmTrackWalkForTest(orphanTravel, new float2(0f, 0f), 10.2f);
+        AIBrain.RunFarmTrackWalkForTest(orphanTravel, new float2(1f, 0f), 10.5f);
+
+        AIApproach.FirstCachedHook = _ =>
+        {
+            var tp = new TunnelPlan { partial = true, FrontAtEdge = true };
+            tp.path.Add(new int2(12, 0));
+            return tp;
+        };
+        AIBrain.UpdateDestApproach(Harness.World, dp, obs);
+
+        // Route disappears before FarmScriptLoad -> TryFarmApproach clears partial key and registers ApproachProbe.
+        AIFarm.GoOptionExHook = (_, __) => (false, null, false, false);
+        var missBox = new AIBrain.FarmBuildBox { HasHoe = true, HasCan = true, Snap = new AIFarm.Snap { Want = 4 } };
+        int missBud = 8;
+        bool missWalk = AIBrain.RunTryFarmApproachForTest(Harness.World, dp, float3.zero, target, "기지 밭 자리", "test", "travel",
+            FarmRole.BaseHomeWalk, designated: false, ref missBud, missBox, out _, out _, out _, out bool missDef);
+        bool partialClearedOnMiss = !missWalk && missDef && AIBrain.FarmApproachHandbackPartialKeyForTest == "";
+        AIBrain.RunCompletePrepForTest(Harness.World, dp, 11f, MakePrep(new List<AICandidate>(), missBox, 11f));
+        bool reenteredNotStandRetry = AIBrain.FarmLastDecisionForTest.Kind == FarmPickKind.RequestApproach
+            && AIBrain.FarmLastDecisionForTest.Rule == "F-목적지접근";
+
+        // Contrast: UserCommand TravelSkill or owned FarmSkill still waits in F-잠시대기.
+        orphanTravel.UserCommand = true;
+        AIBrain.RunCompletePrepForTest(Harness.World, dp, 11.5f, MakePrep(new List<AICandidate>(), missBox, 11.5f));
+        bool userTravelWaits = AIBrain.FarmLastDecisionForTest.Kind == FarmPickKind.StandRetry
+            && AIBrain.FarmLastDecisionForTest.Rule == "F-잠시대기";
+
+        AIBody.Current = new FarmSkill("farm:hoe:1,1") { Status = SkillStatus.Running };
+        AIBrain.RunCompletePrepForTest(Harness.World, dp, 12f, MakePrep(new List<AICandidate>(), missBox, 12f));
+        bool ownedFarmWaits = AIBrain.FarmLastDecisionForTest.Kind == FarmPickKind.StandRetry
+            && AIBrain.FarmLastDecisionForTest.Rule == "F-잠시대기";
+
+        check(globalNoneBefore && handedBackPartial && otherBlocked && tookLeg1 && survivedBeforeStart && tookLeg2
+              && pickedWalkOverTravel && clearedAfterStart && partialClearedOnMiss && reenteredNotStandRetry
+              && userTravelWaits && ownedFarmWaits,
+            $"farm boundary partial handback & unowned travel: hbPartial={handedBackPartial} otherBlk={otherBlocked} leg1={tookLeg1} surv={survivedBeforeStart} leg2={tookLeg2} pick={pickedWalkOverTravel} clr={clearedAfterStart} missClr={partialClearedOnMiss} reenter={reenteredNotStandRetry} userWait={userTravelWaits} ownWait={ownedFarmWaits}");
     }
 
     static void HeldGround(Action<bool, string> check)

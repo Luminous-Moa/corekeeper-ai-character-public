@@ -131,25 +131,16 @@ public static class CraftAskReviewTests
         // R3
         Program.Check(K1Rule.WaitEnd(true) == "가공 끝" && K1Rule.WaitEnd(false) == "단계 바뀜", "K1R R3: an open wait ends as '가공 끝' only while the take is still the step");
     }
-    // 공용 5-2: a step done first gets the owed deposit, once as such (its own turn again if put back). Whether the T2 tidy goes in is
-    // the two facts' (사용자 결정 2026-11-13 '그럼 규칙 넓혀': the K1 line of its own is gone) — a near trip back to the take: deposit only
     public static void RunT2()
     {
         var seen = new HashSet<PlanStep>(); var seenFirst = new HashSet<PlanStep>();
         PlanStep take = Take(), x = new PlanStep("gather", "CopperOre", 5), b = new PlanStep("craft", "Torch", 1);
-        var dep = new List<PlanStep> { new PlanStep("store", "Wood", 3, "chest:1,1") }; var tidy = new List<PlanStep> { new PlanStep("store", "Stone", 0, "chest:2,2") };
-        double ore = 40;   // the nearest known CopperOre (tiles from where the member stands)
-        // what ShareBeforeStep does with the rules' answers (AIPlanner.Share.cs): deposit at the step now, tidy right before the step
+        var dep = new List<PlanStep> { new PlanStep("store", "Wood", 3, "chest:1,1") };
         void Before(AIPlanQueue q, PlanStep st, bool doneFirst)
         {
             if (!AIPlanShare.BeforeStep(st, q.KindOf(st), false, AIPlanShare.SeenFor(doneFirst, seen, seenFirst))) return;
-            var all = q.Steps(); int at = all.IndexOf(st);
-            var w = new K1LaterWorld { Bag = new Dictionary<string, int>(), MeX = 0, MeY = 0, NearestSource = item => item == "CopperOre" ? ((double, string)?)(ore, "기억한 CopperOre 광맥") : null };
-            var lf = AIPlanShare.Leave(st, all.GetRange(at + 1, all.Count - at - 1), q.KindOf, 0, 0, AIShareRules.TidyRadius, s => AIPlanShare.TripGuess(s, w));
-            var put = AIPlanShare.Before(true, true, lf.Short);   // x leaves the main base (gather: its ore is out there)
-            if (!put.deposit) return;
+            if (!AIPlanShare.LeavesBase(st, 0, 0, AIShareRules.TidyRadius)) return;
             q.InsertBefore(q.Index, new List<PlanStep>(dep), AIPlanShare.Deposit);
-            if (put.tidy) q.InsertBefore(q.IndexOf(st), new List<PlanStep>(tidy), AIPlanShare.Tidy);
         }
         var q1 = new AIPlanQueue(); q1.Set("llm:t#1", new List<PlanStep> { take, x, b });
         q1.MoveToCurrent(x, "T", "K", 0f, 90f);
@@ -158,17 +149,15 @@ public static class CraftAskReviewTests
         Program.Check(string.Join(",", kinds) == "deposit,answer,answer,answer" && ReferenceEquals(q1.Steps()[1], x), "K1R T2: a step done first that leaves the base on a near trip (71 s) with the take after it: the owed deposit only — no T2 tidy (deposit > X > take > …)");
         Before(q1, x, true);
         Program.Check(q1.Count == 4, "K1R T2: looked at once as a step done first (no second deposit when X starts after it)");
-        // X put back: in its own turn later it is looked at again as any step that leaves the base (a far trip now: deposit + tidy)
         q1.Advance(); q1.MoveBack("budget"); q1.Advance();
         Program.Check(ReferenceEquals(q1.Current, x) && !q1.IsFirst(x), "K1R T2: (X put back runs in its own turn)");
-        ore = 700;
         Before(q1, x, false);
         var k2 = q1.Steps().GetRange(q1.Index, q1.Count - q1.Index).ConvertAll(s => q1.KindOf(s) ?? "answer");
-        Program.Check(string.Join(",", k2) == "deposit,tidy,answer,answer", "K1R T2: in its own turn the step that leaves the base is looked at again — a long trip (401 s): the deposit and the T2 tidy");
-        var q2 = new AIPlanQueue(); PlanStep x2 = new PlanStep("gather", "CopperOre", 5); q2.Set("llm:t#1", new List<PlanStep> { x2 }); seen.Clear(); ore = 40;
+        Program.Check(string.Join(",", k2) == "deposit,answer,answer", "K1R: in its own turn only the owed deposit is inserted");
+        var q2 = new AIPlanQueue(); PlanStep x2 = new PlanStep("gather", "CopperOre", 5); q2.Set("llm:t#1", new List<PlanStep> { x2 }); seen.Clear();
         Before(q2, x2, false);
-        Program.Check(string.Join(",", q2.Steps().ConvertAll(s => q2.KindOf(s) ?? "answer")) == "deposit,tidy,answer" && AIPlanShare.Before(false, true, false).tidy && !AIPlanShare.Before(true, false, false).tidy,
-            "K1R T2: a plan's last step (no base step after it): deposit and T2 tidy as before (the tidy only when it leaves the main base)");
+        Program.Check(string.Join(",", q2.Steps().ConvertAll(s => q2.KindOf(s) ?? "answer")) == "deposit,answer",
+            "K1R: departure as the last step returns only what was owed");
     }
     // N1 (review-2): the held take progress goes back only to the same plan's take
     public static void RunN1()

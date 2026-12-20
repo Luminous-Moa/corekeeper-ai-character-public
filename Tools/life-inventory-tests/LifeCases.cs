@@ -19,7 +19,7 @@ static void LifeCases() {
  var leaf=errands.Find(x=>x.inventory.mode=="errand_take");
  Check(leaf!=null&&leaf.inventory.errandItem==ObjectID.Wood&&leaf.inventory.count==3&&leaf.inventory.errandRemembered>0&&leaf.life.MatchesGoal,"상자 트리: after the look the chest step offers the remembered Wood with the request's 3 (goal bound)");
  var direct=AIInventory.ExactCandidate(w,p,Observe(w,p),"",new LifeSelection{Branch="inventory",Mode="take",Where="chest:1,0",Item="Wood",Slot=0,RequestedCount=3,MatchesGoal=true,Goal=AIGoals.Goal});
- Check(direct!=null&&direct.inventory.mode=="errand_take"&&direct.key==leaf.key,"상자 트리: the direct exact entrance gives the same errand while the chest is not open");
+ Check(direct!=null&&direct.inventory.mode=="errand_take"&&direct.key==leaf.key+":s0"&&direct.inventory.errandExactSlot&&direct.inventory.errandSlot==0&&direct.inventory.count==3,"상자 트리: a closed chest keeps the requested source slot distinct from an unrestricted take");
  var moving=Start(w,p,leaf.inventory);
  Check(AIInventory.ChestIsOpen&&AICraft.Requests.Last().mode=="move"&&AICraft.Requests.Last().count==3,"상자 트리: at the chest the errand opens it and queues one normal MoveAmount of the requested 3");
  box[0]=Item(ObjectID.Wood,0,7);b[0]=Item(ObjectID.Wood,0,3);moving.Tick(w,p,1);moving.Tick(w,p,2);

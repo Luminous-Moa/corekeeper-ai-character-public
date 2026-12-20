@@ -139,26 +139,26 @@ static partial class Program
                     $"A3-3 (auto={isAuto}): sort queue refusal -> requests=0, RecordFailure={(isAuto ? 0 : 1)}");
             }
 
-            // (4) Sort 3s observe + 8s timeout no change -> 1 request, 3s obs 1x, >8s Failed -> auto 0 vs grave 1 RecordFailure
+            // (4) Automatic sort ends at one second. Grave sort still observes at three and expires after eight.
             foreach (bool isAuto in new[] { true, false })
             {
                 (w, p, b) = SetupFullBag();
                 var t = MakeTidy(isAuto);
                 t.Start(w, p, 0f);
                 t.Tick(w, p, 0f);      // queues sort once
-                t.Tick(w, p, 4f);      // >3s ObserveOnce
-                t.Tick(w, p, 5f);      // duplicate key suppressed
-                t.Tick(w, p, 8f);      // still <=8s -> running
-                bool stillRunningAt8 = t.Status == SkillStatus.Running;
-                t.Tick(w, p, 8.1f);    // >8s -> sort Failed, restore plan empty -> parent Done
+                if (!isAuto) { t.Tick(w, p, 4f); t.Tick(w, p, 5f); }
+                t.Tick(w, p, isAuto ? 0.99f : 8f);
+                bool waiting = t.Status == SkillStatus.Running;
+                t.Tick(w, p, isAuto ? 1f : 8.1f);
                 t.Cleanup(w);
                 int bulkObs = AISkill.AllObservations.Count(x => x.Key == "inventory-bulk-pending");
-                Check(stillRunningAt8 && t.Status == SkillStatus.Done && AICraft.Requests.Count == 1
-                    && bulkObs == 1 && AIPlanner.RecordedFailures.Count == (isAuto ? 0 : 1),
-                    $"A3-4 (auto={isAuto}): sort 3s obs (1x) + 8s timeout -> RecordFailure={(isAuto ? 0 : 1)}");
+                Check(waiting && t.Status == SkillStatus.Done && AICraft.Requests.Count == 1
+                    && t.Reason.Contains(isAuto ? "1초 동안 정렬만의 칸 변화 미확인" : "8초 동안 정리 결과를 확인하지 못함")
+                    && bulkObs == (isAuto ? 0 : 1) && AIPlanner.RecordedFailures.Count == (isAuto ? 0 : 1),
+                    $"A3-4 (auto={isAuto}): one request, unconfirmed sort within its own time limit");
             }
 
-            // (5) Sort mixed total change (extra pickup altered totals) -> ignored by Diff -> 8s timeout
+            // (5) Mixed total change (extra pickup altered totals) cannot confirm the sort.
             foreach (bool isAuto in new[] { true, false })
             {
                 (w, p, b) = SetupFullBag();
@@ -167,13 +167,13 @@ static partial class Program
                 t.Start(w, p, 0f);
                 t.Tick(w, p, 0f);
                 b[10] = Item(ObjectID.Wood, 0, 9);   // mixed change: total rose from 5 to 9
-                t.Tick(w, p, 4f);
-                bool waitingAt4 = t.Status == SkillStatus.Running;
-                t.Tick(w, p, 8.1f);
+                t.Tick(w, p, isAuto ? 0.5f : 4f);
+                bool waiting = t.Status == SkillStatus.Running;
+                t.Tick(w, p, isAuto ? 1f : 8.1f);
                 t.Cleanup(w);
-                Check(waitingAt4 && t.Status == SkillStatus.Done && AICraft.Requests.Count == 1
+                Check(waiting && t.Status == SkillStatus.Done && AICraft.Requests.Count == 1
                     && AIPlanner.RecordedFailures.Count == (isAuto ? 0 : 1),
-                    $"A3-5 (auto={isAuto}): mixed total change not accepted as sort, times out at 8s -> RecordFailure={(isAuto ? 0 : 1)}");
+                    $"A3-5 (auto={isAuto}): mixed total change not accepted as sort, expires once");
             }
 
             // (6) Recovery row absent (inventory locked in place after sort) -> auto 0 vs grave 1 RecordFailure

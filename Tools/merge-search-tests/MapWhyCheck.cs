@@ -253,6 +253,121 @@ public static partial class CrossFillCheck
                 Fail($"C11e protected perimeter root: mergedClosed={pMergedClosed.plan != null}, sepClosed={pSepClosed.plan != null}, bodyClosed={pBodyClosed.Result != null}, mergedOpen={pMergedOpen.plan != null}, shared={sharedClosedOk}");
         }
 
-        Console.WriteLine("C11 out-of-view memory: 0 out-of-view tr.Read across Wall/Root/Water/Pit/Lava/WaterOverGround/LegacyUnknown/Object, live in-view override, validation, and protected root 2-pass guard OK");
+        // C11f: ImmuneWall (in-view & out-of-view) blocks without ToolShort, detours around when open, protected floor stays walkable, and in-view immunity lift restores digging
+        Corridor(AIMapWhy.ImmuneWall, memTileset: 1, liveKind: K.Open, sideKind: K.Obj);
+        Sim.Pos = new float3(0, 0, 0);
+        AssertNoOutOfViewReads(() =>
+        {
+            var p = Plans(one, allBlocks, true, false, out _)[0];
+            var b = Body(t, allBlocks);
+            bool ok = p.plan == null && !p.job.ConfirmedToolShort && AITunnel.LastToolShortRed == 0
+                && p.job.Reason.Contains("피해 면역(보호) 벽") && !p.job.Reason.Contains("도구 부족")
+                && b.Result == null && !b.ConfirmedToolShort;
+            if (!ok) Fail($"C11f oov immune wall: plan={p.plan != null}, confTS={p.job.ConfirmedToolShort}, red={AITunnel.LastToolShortRed}, why='{p.job.Reason}'");
+        }, "C11f-oov-immune");
+        // Open a 1-tile detour around the immune wall at (20,0) -> path detours around (20,0) and crosses protected floor at (19,1)
+        {
+            foreach (var dp in new[] { new int2(19, 1), new int2(20, 1), new int2(21, 1) })
+            {
+                var c = Sim.Map[dp]; c.Kind = dp.x == 19 ? K.ImmuneFloor : K.Open;
+                Sim.Map[dp] = Sim.Observe(c);
+            }
+            var det = Plans(one, allBlocks, true, false, out _)[0];
+            bool ok = det.plan != null && det.plan.walls.Count == 0 && det.plan.path.Exists(q => math.all(q == new int2(19, 1))) && !det.plan.path.Exists(q => math.all(q == new int2(20, 0)));
+            if (!ok) Fail($"C11f immune detour + protected floor: plan={det.plan != null}, walls={det.plan?.walls.Count}");
+        }
+        // In-view live K.ImmuneWall overrides stale Wall memory, blocks without ToolShort, and detours when open
+        Corridor(AIMapWhy.Wall, memTileset: 1, liveKind: K.ImmuneWall, sideKind: K.Obj);
+        Sim.Pos = new float3(18, 0, 0);
+        {
+            var liveImm = Plans(one, allBlocks, true, false, out _)[0];
+            var liveBody = Body(t, allBlocks);
+            bool blockOk = liveImm.plan == null && !liveImm.job.ConfirmedToolShort && AITunnel.LastToolShortRed == 0
+                && liveImm.job.Reason.Contains("피해 면역(보호) 벽") && !liveImm.job.Reason.Contains("도구 부족")
+                && liveBody.Result == null && !liveBody.ConfirmedToolShort;
+            if (!blockOk) Fail($"C11f in-view live immune wall: plan={liveImm.plan != null}, confTS={liveImm.job.ConfirmedToolShort}, red={AITunnel.LastToolShortRed}, why='{liveImm.job.Reason}'");
+            foreach (var dp in new[] { new int2(19, 1), new int2(20, 1), new int2(21, 1) })
+            {
+                var c = Sim.Map[dp]; c.Kind = dp.x == 19 ? K.ImmuneFloor : K.Open;
+                Sim.Map[dp] = Sim.Observe(c);
+            }
+            var liveDet = Plans(one, allBlocks, true, false, out _)[0];
+            bool detOk = liveDet.plan != null && liveDet.plan.walls.Count == 0 && liveDet.plan.path.Exists(q => math.all(q == new int2(19, 1))) && !liveDet.plan.path.Exists(q => math.all(q == new int2(20, 0)));
+            if (!detOk) Fail($"C11f in-view live immune detour: plan={liveDet.plan != null}, walls={liveDet.plan?.walls.Count}");
+        }
+        // In-view immune wall lifted -> immediately diggable again
+        Corridor(AIMapWhy.ImmuneWall, memTileset: 1, liveKind: K.Wall, sideKind: K.Obj);
+        Sim.Pos = new float3(18, 0, 0);
+        {
+            var lifted = Plans(one, allBlocks, true, false, out _)[0];
+            bool ok = lifted.plan != null && lifted.plan.walls.Count == 1 && math.all(lifted.plan.walls[0].p == new int2(20, 0));
+            if (!ok) Fail($"C11f in-view immunity lifted: plan={lifted.plan != null}, walls={lifted.plan?.walls.Count}");
+        }
+
+        // C11g: 4-combination mixed-path checks (immune-only, tool-short-only, front-immune+side-toolshort, front-toolshort+side-immune) across merged, separate, shared
+        {
+            Sim.Pos = new float3(0, 0, 0);
+            Sim.ViewRadius = 6f;
+            void RunCombo(string name, byte frontWhy, byte frontTs, byte sideWhy, byte sideTs, bool expectToolShort, bool expectImmuneWords, bool expectSideToolShortObserved, bool expectSideImmuneObserved)
+            {
+                Corridor(frontWhy, memTileset: frontTs, liveKind: K.Open, sideKind: K.Obj);
+                // Side dead-end wall at (-2,0) behind start (in view so live Kind is actually observed by all 3 searches, not toward target (28,0))
+                var sc = Sim.Map[new int2(-2, 0)];
+                sc.Kind = sideWhy == AIMapWhy.ImmuneWall ? K.ImmuneWall : sideWhy == AIMapWhy.Wall ? K.Wall : K.Obj;
+                sc.Tileset = sideTs;
+                sc.Map = AITravel.MapBlocked; sc.Why = sideWhy; sc.HasMemTileset = AIMapWhy.HasTileset(sideWhy); sc.MemTileset = sideTs; sc.MemTilesetUnknown = false; sc.OverGround = false;
+                Sim.Map[new int2(-2, 0)] = sc;
+                var mergedP = Plans(one, allBlocks, true, false, out _)[0];
+                int mergedRed = AITunnel.LastToolShortRed;
+                bool prevMergeOff = AITunnel.PlanBatch.MergeOff;
+                (string line, TunnelPlan plan, long cost, AITunnel.PlanJob job) sepP;
+                int sepRed;
+                try { AITunnel.PlanBatch.MergeOff = true; sepP = Plans(one, allBlocks, true, false, out _)[0]; sepRed = AITunnel.LastToolShortRed; }
+                finally { AITunnel.PlanBatch.MergeOff = prevMergeOff; }
+                var sb = AITunnel.BeginBatch(Program.Server, Program.Player, Sim.Pos);
+                while (!sb.StepCapture(32)) { }
+                while (!sb.StepSearches(64)) { }
+                var sh = sb.BeginPlan(t);
+                while (!sh.Step(64)) { }
+                int shRed = AITunnel.LastToolShortRed;
+                Program.ReleaseBatch(sb);
+                bool sideTsOk = !expectSideToolShortObserved || (mergedP.job.Reason.Contains("그 밖에 본") && sepP.job.Reason.Contains("그 밖에 본") && sh.Reason.Contains("그 밖에 본"));
+                bool sideImmOk = !expectSideImmuneObserved ? (expectImmuneWords || (mergedP.job.ImmuneWallCount == 0 && sepP.job.ImmuneWallCount == 0 && sh.ImmuneWallCount == 0))
+                    : (mergedP.job.ImmuneWallCount > 0 && sepP.job.ImmuneWallCount > 0 && sh.ImmuneWallCount > 0);
+                bool ok = mergedP.plan == null && sepP.plan == null && sh.Result == null
+                    && mergedP.job.ConfirmedToolShort == expectToolShort && sepP.job.ConfirmedToolShort == expectToolShort && sh.ConfirmedToolShort == expectToolShort
+                    && (expectToolShort ? (mergedRed > 0 && sepRed > 0 && shRed > 0) : (mergedRed == 0 && sepRed == 0 && shRed == 0))
+                    && (!expectImmuneWords || (mergedP.job.Reason.Contains("피해 면역(보호) 벽") && sepP.job.Reason.Contains("피해 면역(보호) 벽") && sh.Reason.Contains("피해 면역(보호) 벽")))
+                    && (!expectToolShort ? (!mergedP.job.Reason.Contains("도구 부족") && !sepP.job.Reason.Contains("도구 부족") && !sh.Reason.Contains("도구 부족")) : (mergedP.job.Reason.Contains("도구 부족") && sepP.job.Reason.Contains("도구 부족") && sh.Reason.Contains("도구 부족")))
+                    && sideTsOk && sideImmOk;
+                if (!ok) Fail($"C11g {name}: m=({mergedP.job.ConfirmedToolShort},{mergedRed},imm={mergedP.job.ImmuneWallCount},'{mergedP.job.Reason}') s=({sepP.job.ConfirmedToolShort},{sepRed},imm={sepP.job.ImmuneWallCount},'{sepP.job.Reason}') sh=({sh.ConfirmedToolShort},{shRed},imm={sh.ImmuneWallCount},'{sh.Reason}')");
+            }
+            RunCombo("immune-only", AIMapWhy.ImmuneWall, 1, AIMapWhy.Object, 0, false, true, false, false);
+            RunCombo("toolshort-only", AIMapWhy.Wall, 4, AIMapWhy.Object, 0, true, false, false, false);
+            RunCombo("front-immune+side-toolshort", AIMapWhy.ImmuneWall, 1, AIMapWhy.Wall, 4, false, true, true, false);
+            RunCombo("front-toolshort+side-immune", AIMapWhy.Wall, 4, AIMapWhy.ImmuneWall, 1, true, false, false, true);
+
+            // Unbounded (!frontRun) search with immune wall present must clear LastToolShortRed and keep ConfirmedToolShort false
+            Corridor(AIMapWhy.ImmuneWall, memTileset: 1, liveKind: K.Open, sideKind: K.Obj);
+            {
+                var sc = Sim.Map[new int2(-2, 0)];
+                sc.Kind = K.Wall; sc.Tileset = 4; sc.Map = AITravel.MapBlocked; sc.Why = AIMapWhy.Wall; sc.HasMemTileset = true; sc.MemTileset = 4; sc.MemTilesetUnknown = false; sc.OverGround = false;
+                Sim.Map[new int2(-2, 0)] = sc;
+                AITunnel.PlanBatch.WindowOff = true;
+                try
+                {
+                    var unb = Plans(one, allBlocks, true, false, out _)[0];
+                    int unbRed = AITunnel.LastToolShortRed;
+                    var unbBody = Body(t, allBlocks);
+                    int unbBodyRed = AITunnel.LastToolShortRed;
+                    bool unbOk = unb.plan == null && !unb.job.ConfirmedToolShort && unbRed == 0 && unb.job.ImmuneWallCount > 0
+                        && unbBody.Result == null && !unbBody.ConfirmedToolShort && unbBodyRed == 0 && unbBody.ImmuneWallCount > 0;
+                    if (!unbOk) Fail($"C11g unbounded mixed immune+toolshort: m=({unb.job.ConfirmedToolShort},{unbRed},imm={unb.job.ImmuneWallCount},'{unb.job.Reason}') body=({unbBody.ConfirmedToolShort},{unbBodyRed},imm={unbBody.ImmuneWallCount},'{unbBody.Reason}')");
+                }
+                finally { AITunnel.PlanBatch.WindowOff = false; }
+            }
+        }
+
+        Console.WriteLine("C11 out-of-view memory: 0 out-of-view tr.Read across Wall/Root/Water/Pit/Lava/WaterOverGround/LegacyUnknown/Object/ImmuneWall, live in-view override, validation, protected root 2-pass guard, and 4-combo immune/tool-short parity OK");
     }
 }

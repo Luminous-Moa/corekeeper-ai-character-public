@@ -22,8 +22,9 @@ public static class IdleWorkTests
         {
             string csIdle = Src("AIBrain.CraftScript.cs"), coreIdle = Src("Core/AIIdleWork.cs");
             int reads = System.Text.RegularExpressions.Regex.Matches(csIdle, @"f\.InBase = AIShare\.InMainBase\(o\.pos\.x, o\.pos\.z\);").Count;
-            Program.Check(reads == 2 && !csIdle.Contains("InBuiltBase(tile.x, tile.y, out bool shaped); f.BaseShaped") && !coreIdle.Contains("BaseRadiusTiles") && !coreIdle.Contains("BaseShaped"),
-                $"IDLE 기지범위-판정-통일 wiring: the idle work and the tidy wait read the shared judgement (AIShare.InMainBase) — {reads} of 2; no shape / 15-tile rule left");
+            Program.Check(reads == 1 && !csIdle.Contains("InBuiltBase(tile.x, tile.y, out bool shaped); f.BaseShaped") && !coreIdle.Contains("BaseRadiusTiles") && !coreIdle.Contains("BaseShaped")
+                && RoslynRules.HasCall(RoslynRules.FindMethod(RoslynRules.Parse("AIBrain.CraftScript.cs"), "IdlePick"), "AIShare.InMainBase"),
+                $"IDLE 기지범위-판정-통일 wiring: idle work alone reads the shared judgement (AIShare.InMainBase) — {reads} of 1; no shape / 15-tile rule left");
         }
         // 4-2 inside: nothing to deposit, tidy or sort → stand; a held plan's gives stay in the plan, never the idle work's
         var st = Started();

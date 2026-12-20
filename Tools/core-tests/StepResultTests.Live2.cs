@@ -23,14 +23,14 @@ public static partial class StepResultTests
     {
         PlanStep S(string d, string item, int n = 0, string where = null, string mode = null) => new PlanStep(d, item, n, where, mode: mode);
         PlanWorld W(int seeds) { var w = new PlanWorld(); w.BagMaterial["HeartBerrySeed"] = seeds; w.BagTotal["HeartBerrySeed"] = seeds; return w; }
-        // the idle work's tidy (T3) with chest sorting on, as AIShare.TidyIdleRows reads a bag row: seeds are put away unless the plan keeps them
+        // Explicit tidy with chest sorting on keeps seeds that the plan needs.
         int Put(ShareWalk walk, IList<PlanStep> rest, int bag)
         {
             var row = new TidyBagNeeds(rest, walk, null).Row("HeartBerrySeed", ShareKind.Seed, bag, 0, out _); row.On = true;
-            var put = AIShareRules.TidyPlan(new List<TidyItem> { row }, new HashSet<string>(), AIShareRules.TidyAt.Idle);
+            var put = AIShareRules.TidyPlan(new List<TidyItem> { row }, new HashSet<string>());
             return put.Count == 0 ? 0 : put[0].Put;
         }
-        Check(Put(new ShareWalk(), new List<PlanStep>(), 9) == 9, "SR-M1 no plan use: the idle tidy puts all 9 seeds away (the kind keeps none)");
+        Check(Put(new ShareWalk(), new List<PlanStep>(), 9) == 9, "SR-M1 no plan use: explicit tidy puts all 9 seeds away (the kind keeps none)");
 
         var plan = new List<PlanStep> { S("goto", null, 0, "tile:9,-11"), S("farm", "HeartBerrySeed", 0, "rect:11,-10,13,-8", "plant"), S("goto", null, 0, "tile:9,-11") };
         var range = AIPlanMaterials.Walk(plan, W(9)).ShareWalk;

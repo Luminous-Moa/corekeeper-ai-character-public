@@ -489,12 +489,13 @@ public static class DoorSettleTests
             string body = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBody.cs")).Replace("\r\n", "\n");
             string guard = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIEdge.Guard.cs")).Replace("\r\n", "\n");
 
-            int iBlkAhead = nav.IndexOf("if (_blockedDoors.Contains(_path[i]))", StringComparison.Ordinal);
+            int iBlkAhead = nav.IndexOf("if (IsDoorBlocked(_path[i]))", StringComparison.Ordinal);
             int iWalkAhead = nav.IndexOf("if (AITravel.KnownWalkable(_path[i]) && (math.all(_path[i] == Target) || !ob.Contains(_path[i]))) continue;", StringComparison.Ordinal);
-            Program.Check(iBlkAhead > 0 && iWalkAhead > iBlkAhead
-                && nav.Contains("w = !_blockedDoors.Contains(t) && AITravel.KnownWalkable(t) && !_objBlockedNow.Contains(t);")
-                && nav.Contains("if (_blockedDoors.Contains(_doorTile))")
-                && nav.Contains("allowed = n => !_blockedDoors.Contains(n) && baseAllowed(n);")
+            Program.Check(nav.Contains("private bool IsDoorBlocked(int2 t) => _blockedDoors.Contains(t) || _snapBlocked.Contains(t);")
+                && iBlkAhead > 0 && iWalkAhead > iBlkAhead
+                && nav.Contains("w = !IsDoorBlocked(t) && AITravel.KnownWalkable(t) && !_objBlockedNow.Contains(t);")
+                && nav.Contains("if (IsDoorBlocked(_doorTile))")
+                && nav.Contains("allowed = n => !IsDoorBlocked(n) && baseAllowed(n);")
                 && nav.Contains("bool mustDoorPending = _mustPassDoor.HasValue && !_doorsDone.Contains(_mustPassDoor.Value);")
                 && nav.Contains("_doorsDone.Add(_doorTile);"),
                 "GB-C1 G5 wiring: _blockedDoors precedes KnownWalkable ahead-check, blocks Clear/allowed/RunDoorStep, and _doorsDone locks mustPassDoor");

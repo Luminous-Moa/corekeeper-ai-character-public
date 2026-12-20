@@ -220,7 +220,7 @@ static class TileReadBench
     {
         public readonly List<(int2, int)> rootTiles = new List<(int2, int)>();
         public List<(int2, int, int)> grid; public List<(int, int)> gridLayers;
-        public readonly List<(int2 p, int tileset, bool ore, int oreTileset)> wallTiles = new List<(int2, int, bool, int)>();
+        public readonly List<(int2 p, int tileset, bool ore, int oreTileset, bool immune)> wallTiles = new List<(int2, int, bool, int, bool)>();
         public int walls, ores, walkable;
         public Obs(bool withGrid) { if (withGrid) { grid = new List<(int2, int, int)>(); gridLayers = new List<(int, int)>(); } }
         public void Clear() { rootTiles.Clear(); grid?.Clear(); gridLayers?.Clear(); wallTiles.Clear(); walls = ores = walkable = 0; }
@@ -230,7 +230,7 @@ static class TileReadBench
             sb.Append("walls=").Append(walls).Append(" ores=").Append(ores).Append(" walkable=").Append(walkable).Append(" roots=");
             foreach (var r in rootTiles) sb.Append(r.Item1.x).Append(',').Append(r.Item1.y).Append(':').Append(r.Item2).Append(' ');
             sb.Append(" wallTiles=");
-            foreach (var w in wallTiles) sb.Append(w.p.x).Append(',').Append(w.p.y).Append(':').Append(w.tileset).Append(w.ore ? "o" : "-").Append(w.oreTileset).Append(' ');
+            foreach (var w in wallTiles) sb.Append(w.p.x).Append(',').Append(w.p.y).Append(':').Append(w.tileset).Append(w.ore ? "o" : "-").Append(w.oreTileset).Append(w.immune ? "i" : "").Append(' ');
             if (grid != null)
             {
                 sb.Append(" grid=");
@@ -255,7 +255,7 @@ static class TileReadBench
         {
             o.walls++;
             if (ore) o.ores++;
-            o.wallTiles.Add((p, wall.tileset, ore, oreTs));
+            o.wallTiles.Add((p, wall.tileset, ore, oreTs, OldIsImmune(tr, p)));
         }
         else if (tr.Walkable(p)) o.walkable++;
     }
@@ -302,7 +302,7 @@ static class TileReadBench
         {
             o.walls++;
             if (cell.HasOre) o.ores++;
-            o.wallTiles.Add((p, cell.Wall.tileset, cell.HasOre, cell.OreTileset));
+            o.wallTiles.Add((p, cell.Wall.tileset, cell.HasOre, cell.OreTileset, cell.HasImmune));
         }
         else if (cell.Walkable) o.walkable++;
     }
@@ -322,7 +322,7 @@ static class TileReadBench
     static readonly (string file, string text)[] CallerLines =
     {
         ("AIObservation.cs", "var cellLayers = new List<TileCD>(8);"),
-        ("AIObservation.cs", "                    cellLayers.Clear();\n                    tr.Read(p, out var cell, cellLayers);\n                    foreach (var layer in cellLayers)\n                    {\n                        if (layer.tileType == TileType.bigRoot) o.rootTiles.Add((p, layer.tileset));\n                        o.gridLayers?.Add(((int)layer.tileType, layer.tileset));\n                    }\n                    o.grid?.Add((p, gs, o.gridLayers.Count - gs));\n                    if (cell.HasWall)\n                    {\n                        o.walls++;\n                        if (cell.HasOre) o.ores++;\n                        o.wallTiles.Add((p, cell.Wall.tileset, cell.HasOre, cell.OreTileset));\n                    }\n                    else if (cell.Walkable) o.walkable++;"),
+        ("AIObservation.cs", "                    cellLayers.Clear();\n                    tr.Read(p, out var cell, cellLayers);\n                    foreach (var layer in cellLayers)\n                    {\n                        if (layer.tileType == TileType.bigRoot) o.rootTiles.Add((p, layer.tileset));\n                        o.gridLayers?.Add(((int)layer.tileType, layer.tileset));\n                    }\n                    o.grid?.Add((p, gs, o.gridLayers.Count - gs));\n                    if (cell.HasWall)\n                    {\n                        o.walls++;\n                        if (cell.HasOre) o.ores++;\n                        o.wallTiles.Add((p, cell.Wall.tileset, cell.HasOre, cell.OreTileset, cell.HasImmune));\n                    }\n                    else if (cell.Walkable) o.walkable++;"),
         ("AIWState.cs", "                layers.Clear();\n                var tiles = _warmTiles; tiles.Clear();\n                w.TR.Read(p, out _, tiles);"),
         ("AIWState.cs", "                foreach (var l in tiles) layers.Add(((int)l.tileType, l.tileset));\n                AIWTiles.SetLayers(x, z, layers, 0, layers.Count);"),
         ("AIEdge.Guard.cs", "internal static bool DoorWall(AITileReader tr, int2 u) { tr.Read(u, out var c); return c.HasWall || c.HasFence; }"),
@@ -374,9 +374,9 @@ static class TileReadBench
         int gs = o.gridLayers?.Count ?? 0;
         foreach (var l in layers) { if (l.tileType == TileType.bigRoot) o.rootTiles.Add((p, l.tileset)); o.gridLayers?.Add(((int)l.tileType, l.tileset)); }
         o.grid?.Add((p, gs, (o.gridLayers?.Count ?? 0) - gs));
-        TileCD w = default; bool wall = false, ore = false; int oreTs = -1;
-        foreach (var t in layers) { if (t.tileType == TileType.wall) { w = t; wall = true; } if (t.tileType == TileType.ore) { ore = true; oreTs = t.tileset; } }
-        if (wall) { o.walls++; if (ore) o.ores++; o.wallTiles.Add((p, w.tileset, ore, oreTs)); }
+        TileCD w = default; bool wall = false, ore = false, immune = false; int oreTs = -1;
+        foreach (var t in layers) { if (t.tileType == TileType.wall) { w = t; wall = true; } if (t.tileType == TileType.ore) { ore = true; oreTs = t.tileset; } if (t.tileType == TileType.immune) immune = true; }
+        if (wall) { o.walls++; if (ore) o.ores++; o.wallTiles.Add((p, w.tileset, ore, oreTs, immune)); }
         else if (TopWalk(layers)) o.walkable++;
     }
     static bool OracleAny(Sim s, int2 p, TileType a, TileType b) { foreach (var l in s.Layers(p)) if (l.tileType == a || l.tileType == b) return true; return false; }
@@ -566,6 +566,7 @@ static class TileReadBench
             }
             return 0;
         }
+        if (OldIsImmune(tr, t)) return 0;
         if (!byTileset.TryGetValue(w.tileset, out int h)) { h = WallHits(w.tileset); byTileset[w.tileset] = h; }
         return h;
     }
@@ -610,6 +611,7 @@ static class TileReadBench
             }
             return 0;
         }
+        if (cell.HasImmune) return 0;
         if (!byTileset.TryGetValue(w.tileset, out int h)) { h = WallHits(w.tileset); byTileset[w.tileset] = h; }
         return h;
     }
@@ -651,7 +653,7 @@ static class TileReadBench
     {
         ("AIBreakSkills.cs", "public static bool IsRoot(AITileReader tr, int2 t) { tr.Read(t, out var c); return c.HasRoot; }"),
         ("AIBrain.Candidates.Gather.cs", "if (!AIVision.CanSee(o.pos, (float2)t) || !RootSkill.IsRoot(trr, t)) continue;"),
-        ("AIBrain.Candidates.Explore.cs", "                    tr.Read(t, out var cell);\n                    if (cell.HasWall) return WallStep(t, cell.Wall.tileset);\n                    if (cell.HasRoot) return RootStep(cell.Root.tileset);\n                    if (!cell.Walkable) return FillStep(t, AIPlaceSpot.FillKindOf(cell));\n                    return default;"),
+        ("AIBrain.Candidates.Explore.cs", "                    tr.Read(t, out var cell);\n                    if (cell.HasWall) return cell.HasImmune ? default : WallStep(t, cell.Wall.tileset);\n                    if (cell.HasRoot) return RootStep(cell.Root.tileset);\n                    if (!cell.Walkable) return FillStep(t, AIPlaceSpot.FillKindOf(cell));\n                    return default;"),
         ("AIBrain.Candidates.Explore.cs", "                if (edgeRule && AIEdge.AnyPlanActive && AIEdge.OpensEdge(t)) return default;\n                if (!byTileset.TryGetValue(ts, out int h))"),
         ("AIBrain.Candidates.Explore.cs", "                if (fillCaps == null || !AIFillCross.Fillable(fillCaps, fk, t.x, t.y)) return default;\n                return new AIExploreJudge.DigStep(fk == FillKind.Water ? AIExploreJudge.DigStepKind.FillWater : fk == FillKind.Pit ? AIExploreJudge.DigStepKind.FillPit : AIExploreJudge.DigStepKind.FillLava);"),
         ("AIPlace.cs", "                    int2 f = anchor + new int2(fx, fy);\n                    layers.Clear();\n                    tr.Read(f, out _, layers);\n                    foreach (var l in layers)\n                        if (l.tileType == info.tileType && (layersBefore == null || !layersBefore.Contains((f, l.tileType, l.tileset))))"),
@@ -667,9 +669,9 @@ static class TileReadBench
     static int OracleHits(Sim s, int2 t, int rootDmg)
     {
         var layers = s.Layers(t);
-        bool wall = false; TileCD w = default;
-        foreach (var l in layers) if (l.tileType == TileType.wall) { wall = true; w = l; }   // the last wall
-        if (wall) return WallHits(w.tileset);
+        bool wall = false, immune = false; TileCD w = default;
+        foreach (var l in layers) { if (l.tileType == TileType.wall) { wall = true; w = l; } if (l.tileType == TileType.immune) immune = true; }   // the last wall
+        if (wall) return immune ? 0 : WallHits(w.tileset);
         if (rootDmg <= 0) return 0;
         foreach (var l in layers) if (l.tileType == TileType.bigRoot) return -RootHits(l.tileset);   // the first big root
         return 0;

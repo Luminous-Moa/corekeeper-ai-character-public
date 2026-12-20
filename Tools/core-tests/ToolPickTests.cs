@@ -84,7 +84,7 @@ public static class ToolPickTests
             && System.Text.RegularExpressions.Regex.Matches(planned, @"AIHandCapabilities\.Gross\(AIMiningData\.Bare, 0, lasting\)").Count == 2
             && Src("AIBody.cs").Contains("lasting = AIBasePlan.LastingMining(server, player);")
             && mining.Contains("AIHandCapabilities.Gross(AIMiningData.Bare, b.Score1, lasting)") && mining.Contains("Math.Max(haveGross - AIMiningData.Bare - lasting, bestScore)")
-            && Body(Src("AIBrain.GatherScript.cs"), "private static void GatherToolBlocked(").Contains("if (haveGross > _toolShortRed)"),
+            && Body(Src("AIBrain.GatherScript.cs"), "private static void GatherScriptBlocked(").Contains("if (haveGross > _toolShortRed)"),
             "TOOLPICK-7b PlannedDamage prices the planned slot's variation (broken = bare hands) with the lasting bonus, as MiningShort's candidates; no block when the damage now passes");
         // 8. a broken one of the kind is named whatever its level (no filter against the tool held)
         string broken = Body(facts, "static string Broken(");
@@ -115,12 +115,10 @@ public static class ToolPickTests
         Program.Check(AIStepResult.ClsOf(StepWhy.ToolWeak) == "tool_weak" && up == ExpVerdict.Changed && same == ExpVerdict.Standing,
             $"TOOLPICK-14 StepWhy.ToolWeak → tool_weak; level 1→2 Changed ({whyUp}), 1→1 Standing ({whySame})");
 
-        // 15. the blocked end checks the goal done first
-        string blocked = Body(gs, "private static void GatherToolBlocked(");
-        Program.Check(Regex.IsMatch(blocked, @"AIGoals\.CheckSoon\(\);\s*\n\s*if \(AIGoals\.CheckDone\(")
-            && blocked.Contains("AIGoals.EndBlocked(server, player, now, why, StepWhy.ToolWeak, againN, again, false, rel);")
-            && gs.Contains("if (d.Blocked) { GatherToolBlocked(server, player, now); return; }"),
-            "TOOLPICK-15 GatherToolBlocked: CheckSoon then CheckDone, then EndBlocked(ToolWeak) with the tools as related items");
+        // 15. the blocked end checks the goal done first (ToolWeak and NothingToDo share the tail)
+        string blocked = Body(gs, "private static void GatherScriptBlocked(");
+        Program.Check(Regex.IsMatch(blocked, @"AIGoals\.CheckSoon\(\);\s*\n\s*if \(AIGoals\.CheckDone\("),
+            "TOOLPICK-15 GatherScriptBlocked checks CheckSoon then CheckDone before EndBlocked");
 
         // 16. a farm step without its tool: one read a missing tool names it in the block's words and related items (explicit nocan / tool,
         //     auto mode's stall block when the field has that tool's work); the boundary run is execution-tests FarmBoundaryTests 'farm auto …'

@@ -150,6 +150,60 @@ test('ended.when / ended.which: experience.recent lines count as history so pair
   assert.deepEqual(conflicts(parsePrompt(prompt(bare))), [], 'bare key with whyWord does not pair against a different outcome word');
 });
 
+test('cook.ingredients: extracts only bag quantities across legacy, LOD 1, C# fallback, and ignores chest-only/LOD 0', () => {
+  const keys = (r) => (measure(parsePrompt(prompt(r)))['cook.ingredients'] || []).map((x) => [x.key, x.list.map((o) => [o.place, o.value])]);
+  // Legacy bag-only format
+  assert.deepEqual(keys({ me: { bag: { Mushroom: 4, HeartBerry: 2 } }, cook: { ingredients: 'Mushroom 4, HeartBerry 2' } }), [
+    ['Mushroom', [['cook.ingredients', '4'], ['me.bag', '4']]],
+    ['HeartBerry', [['cook.ingredients', '2'], ['me.bag', '2']]],
+  ]);
+  // LOD 0 summary -> ignored (no conflict)
+  assert.deepEqual(keys({ me: { bag: { HeartBerry: 4 } }, cook: { ingredients: '보유 재료 6종(가방 1·상자 5)' } }), []);
+  // New LOD 1 expanded format -> extracts only explicit bag quantities, skips chest-only and outpost-only
+  const lod1 = {
+    me: { bag: { HeartBerry: 4, Mushroom: 2 } },
+    cook: {
+      ingredients: 'HeartBerry(가방 4): 음식 +19 / Mushroom(가방 2·상자 56): 음식 +19 / BombPepper(상자 75): 음식 +10 / Carrock(전초기지 tile:10,20 상자 9): 음식 +15 / 외 2종(상자)',
+    },
+  };
+  assert.deepEqual(keys(lod1), [
+    ['HeartBerry', [['cook.ingredients', '4'], ['me.bag', '4']]],
+    ['Mushroom', [['cook.ingredients', '2'], ['me.bag', '2']]],
+  ]);
+  assert.deepEqual(conflicts(parsePrompt(prompt(lod1))), []);
+  // C# fallback chest-only -> ignored (no false conflict with empty bag)
+  assert.deepEqual(conflicts(parsePrompt(prompt({ me: { bag: {} }, cook: { ingredients: '상자: BombPepper 75, Mushroom 56' } }))), []);
+  assert.deepEqual(conflicts(parsePrompt(prompt({ me: { bag: {} }, cook: { ingredients: '전초기지 tile:40,-12 상자: Carrock 9' } }))), []);
+  // C# fallback combined -> extracts only bag part
+  assert.deepEqual(keys({ me: { bag: { Mushroom: 4 } }, cook: { ingredients: '가방: Mushroom 4 / 상자: BombPepper 75, Mushroom 56' } }), [
+    ['Mushroom', [['cook.ingredients', '4'], ['me.bag', '4']]],
+  ]);
+  // Korean display-name reports (with spaces) -> extracts bag quantities and detects M-f mismatches
+  const koLod1Ok = {
+    me: { bag: { '원기 베리': 4, '금색 원기 베리': 2 } },
+    cook: {
+      ingredients: '원기 베리(가방 4·상자 56): 음식 +19, 최대 체력 +25 (600초) / 금색 원기 베리(가방 2): 음식 +18 / 폭탄 후추(상자 75): 음식 +10, 이동 속도 +21.0% (60초) / 돌당근(전초기지 tile:10,20 상자 9): 음식 +15 / 외 2종(가방)',
+    },
+  };
+  assert.deepEqual(keys(koLod1Ok), [
+    ['원기 베리', [['cook.ingredients', '4'], ['me.bag', '4']]],
+    ['금색 원기 베리', [['cook.ingredients', '2'], ['me.bag', '2']]],
+  ]);
+  assert.deepEqual(conflicts(parsePrompt(prompt(koLod1Ok))), []);
+  const koLod1Bad = {
+    me: { bag: { '원기 베리': 1 } },
+    cook: { ingredients: '원기 베리(가방 4·상자 56): 음식 +19 / 폭탄 후추(상자 75): 음식 +10' },
+  };
+  assert.deepEqual(conflicts(parsePrompt(prompt(koLod1Bad))), [{ f: 'cook.ingredients', key: '원기 베리', kind: 'M-f' }]);
+  const koFallbackBad = {
+    me: { bag: { '원기 베리': 1 } },
+    cook: { ingredients: '가방: 원기 베리 4 / 상자: 폭탄 후추 75' },
+  };
+  assert.deepEqual(conflicts(parsePrompt(prompt(koFallbackBad))), [{ f: 'cook.ingredients', key: '원기 베리', kind: 'M-f' }]);
+  const koText = measure(parsePrompt(prompt(koLod1Ok)))['cook.ingredients'][0].list[0].text;
+  assert.equal(koText, '원기 베리(가방 4·상자 56)');
+});
+
 test('gear.durability: broken hand item with "내구도 0/최대 N" is matched', () => {
   const r = { me: { hand: 'CopperMiningPick — 부서짐(내구도 0/최대 90)', gear: '곡괭이 1자루: CopperMiningPick[슬롯 0, 손] 부서짐(내구도 0/최대 90)' } };
   const m = measure(parsePrompt(prompt(r)));

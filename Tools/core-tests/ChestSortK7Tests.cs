@@ -446,7 +446,7 @@ public static class ChestSortK7Tests
     static bool Early(string body, string word = "ChestSortActive") { int i = body.IndexOf(word, StringComparison.Ordinal); return body.Length > 0 && i >= 0 && i < 300; }
     static void Wiring()
     {
-        string sort = Src("AIShare.ChestSortIdle.cs"), cs = Src("AIBrain.CraftScript.cs"), share = Src("AIShare.cs"), chat = Src("AIPlayerSpikeMod.Chat.cs"), menu = Src("AIInventoryMenu.cs"),
+        string sort = Src("AIShare.ChestSortIdle.cs"), cs = Src("AIBrain.CraftScript.cs"), share = Src("AIShare.cs"), chat = Src("AIPlayerSpikeMod.Chat.cs"),
             body = Src("AIBody.cs"), report = Src("Core/AIReportFourZone.cs"), route = Src("AIShare.StoreRoute.cs"), cssort = Src("AIShare.ChestSort.cs"), facts = Src("AIChestSortFacts.cs");
         // 42: every game entry returns first while off
         var entries = new[] { "internal static void SortIdleFacts(", "internal static AICandidate SortRow(", "internal static void SortApplied(", "internal static void SortEnded(", "private static void SortTakenNote(", "internal static bool SortCarried(", "internal static List<MeBagSortEntry> CaptureSortCarry(", "internal static bool SortHostWord(" };
@@ -468,10 +468,6 @@ public static class ChestSortK7Tests
         string sr = Body(route, "private static void ChestStoredRole(");
         Check(sr.Contains("SortTouch(x, y);") && sr.IndexOf("SortTouch", StringComparison.Ordinal) > sr.IndexOf("ChestSortActive", StringComparison.Ordinal), "5-4: every confirmed put notes the chest (a member's change, not the host's)");
         Check(share.Contains("        SortTick(server, player);   // 상자분류정리 K7") && Body(cssort, "public static void ChestSortClear(").Contains("SortClear();"), "the tick's line; the world left clears the sort's statics");
-        // 5-1: the take errand — no goal, IdleStoreRow's take form, ShareTakeCap; the errand places' KnownChests as they were (BSTC-menu 5)
-        string take = Body(menu, "internal static AICandidate IdleTakeRow(");
-        Check(take.Contains("AIInventory.ShareTakeCap(memory.tile, item, seen, math.min(want, seen))") && take.Contains("ErrandLeaf(world, player, frame, \"errand_take\", item, count)") && !take.Contains("AIGoals.SetGoal") && Count(menu, "AIBase.KnownChests()") == 5,
-            "5-1: IdleTakeRow — a take errand with no goal, the count through ShareTakeCap (others' plan shares stay), the errand places' KnownChests count as it was");
         // review-k12 B6: /ai sort now|plan|off is a host command (before the test-command gate), facts stays a test command
         string disp = Body(chat, "private static void Dispatch(");
         int hw = disp.IndexOf("if (arg == \"sort\" && AIShare.SortHostWord(parts))", StringComparison.Ordinal), gate = disp.IndexOf("if (AIBody.IsTestCommand(arg) && !AIBody.TestCommandsOn", StringComparison.Ordinal);

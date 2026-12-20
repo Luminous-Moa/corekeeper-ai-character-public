@@ -148,25 +148,28 @@ public static class UnusedFix8cRepairTests
         var pe = AIRepairFacts.PlanScrap(chests, 4, -80, 33, -75, 30);
         Check(pe.TakeKey == "chest:-79,33" && pe.Take == 4 && pe.Still == 0 && pe.Total == 30, $"나 bag short 4, a chest has enough: take 4 from the chest nearest the station (chest:-79,33), then the repair ({pe.TakeKey} {pe.Take}, total {pe.Total})");
         var ps = AIRepairFacts.PlanScrap(new List<AIRepairFacts.ScrapChest> { chests[1] }, 15, -80, 33, -75, 30);
-        Check(ps.Take == 10 && ps.Still == 5 && AIRepairFacts.StillShortWords(15, ps.Total) == "공용 상자에서 꺼낼 수 있는 폐품 조각 10개, 그 뒤에도 5개 모자람", "나 the chests short too: what they give, what stays short — the stop says it: " + AIRepairFacts.StillShortWords(15, ps.Total));
+        var shortStock = AIRepairFacts.ScrapBlock(ps, new[] { chests[1] }, 15, false, new ChestBlocks(), 100);
+        Check(ps.Take == 10 && ps.Still == 5 && shortStock.Kind == StepWhy.MaterialShort && shortStock.Words.Contains("10개")
+            && shortStock.Words.Contains("5개 모자람"), "나 the chests short too: " + shortStock.Words);
         var pn = AIRepairFacts.PlanScrap(new List<AIRepairFacts.ScrapChest> { chests[2] }, 3, -80, 33, -75, 30);
         Check(pn.TakeKey == "" && pn.Take == 0 && pn.Still == 3 && pn.Total == 0, "나 a chest it may not take from (another member's share, reserved — ShareTakeCap 0): not taken");
         Check(AIRepairFacts.PlanScrap(chests, 0, 0, 0, 0, 0).Take == 0, "나 not short: no take");
-        Check(mt.Contains("var fetch = ScrapFetch(world, player, observation, currentKey, request, tile, out string words);") && mt.Contains("if (why != null && chosen.Mode == \"repair\")")
-            && mt.Contains("int may = AIInventory.ShareTakeCap(m.tile, ObjectID.ScrapPart, seen, seen);") && mt.Contains("AIInventoryMenu.IdleTakeRow(world, player, observation, ObjectID.ScrapPart, take, c.Key, currentKey);")
-            && mt.Contains("if (words != \"\") why += \"; \" + words;") && mt.Contains("AIReportGear.ShortageHint(chosen.Mode, scrapShort)"),
-            "나 wiring: repair only (upgrade as before); the known chests seen holding ScrapPart, what ShareTakeCap lets it take, the chest take errand with no goal; still short: the stop with ShortageHint");
+        Check(mt.Contains("if (block != null) msg += \"; \" + block.Words;"),
+            "the maintenance report includes the chest failure together with the repair cost");
         // 재검수 하-a1 · 하-a2 · 하-a3
         Check(pe.Order.Count == 2 && pe.Order[0].Key == "chest:-79,33" && pe.Order[1].Key == "chest:-70,30" && pn.Order.Count == 0, "하-a2 the chests it may take from, in order (beside the station first; a chest it may not take from out) — the next one is tried when no row is made for the first");
         // the shortage line's fetch words: the head alone (no trailing " — "), its count the row's own (what IdleTakeRow lets it take)
         Check(AIRepairFacts.FetchWords(4, "chest:-79,33", 4) == "수리에 쓸 폐품 조각 4개를 공용 상자 chest:-79,33에서 꺼냄(가방에 4개 더 필요)"
             && AIRepairFacts.FetchWords(3, "chest:-79,33", 4) == "수리에 쓸 폐품 조각 3개를 공용 상자 chest:-79,33에서 꺼냄(가방에 4개 더 필요)"
-            && !mt.Contains("WithoutIdleHead") && !mt.Contains("fetch.desc") && !BagTidyTests.Src("AIInventoryMenu.cs").Contains("customHead")
-            && mt.Contains("words = AIRepairFacts.FetchWords(row.itemCount, c.Key, shortBy);")
+            && !mt.Contains("fetch.desc")
             && mt.Contains("{why} — {words}\", null); return fetch; }") && mt.Contains("{missWhy} — {words}\", null);"),
             "하-a1 the repair take row's shortage words are made after the row (its own count, no idle sort head, no trailing dash) and both callers say them");
-        Check(AIRepairFacts.StillShortWords(4, 0) == "공용 상자에서 꺼낼 수 있는 폐품 조각 0개, 그 뒤에도 4개 모자람" && mt.Contains("foreach (var c in plan.Order)") && mt.Contains("words = AIRepairFacts.StillShortWords(firstShortBy, 0);"),
-            "하-a2 no chest could be used: what stays short is all of it (not 'N개, 그 뒤에도 0개')");
+        var refused = new ChestBlocks();
+        foreach (var c in pe.Order) c.Note(refused, new ChestBlock(StepWhy.BagNoRoom, "가방 자리 없음"));
+        var fullBag = AIRepairFacts.ScrapBlock(pe, chests, 4, false, refused, 100);
+        Check(fullBag.Kind == StepWhy.BagNoRoom && fullBag.Words.Contains("36개") && fullBag.Words.Contains("30개")
+            && !fullBag.Words.Contains("모자람") && mt.Contains("foreach (var c in plan.Order)") && mt.Contains("c.Note(blocks, refused)"),
+            "하-a2 rows refused for lack of bag room retain actual stock and quota: " + fullBag.Words);
         Check(AIRepairFacts.KeepFor(true, "repair", true, 4) == 4 && AIRepairFacts.KeepFor(true, "upgrade", true, 4) == 0 && AIRepairFacts.KeepFor(false, "repair", true, 4) == 0 && AIRepairFacts.KeepFor(true, "repair", false, 4) == 0 && AIRepairFacts.KeepFor(true, "repair", true, -1) == 0,
             "하-a3 tidy keeps the ScrapPart only for the open repair goal it was read under (not upgrade, not another goal, not an old revision)");
         string bp = BagTidyTests.Src("AIBasePlan.Moves.cs");

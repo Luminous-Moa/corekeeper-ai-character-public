@@ -877,7 +877,7 @@ public static class SleepUseExecutionTests
                 bool standaloneBlocked = !AIGoals.Goal.IsReal
                     && AIPlanner.LastEndForTest?.Outcome == "blocked"
                     && AIPlanner.LastEndForTest?.Trigger == "goal_stalled"
-                    && AIInventoryRules.IsInvalidUseDetail(AIPlanner.LastEndForTest?.What)
+                    && (AIPlanner.LastEndForTest?.What ?? "").Contains(AIInventoryRules.InvalidUseCorePhrase)
                     && AIPlanner.LastEndForTest.What.Contains("자동 식사로도 먹지 않음")
                     && AIPlanner.LastEndForTest.What.Contains("배고픔 안내에서 확인");
 
@@ -891,21 +891,21 @@ public static class SleepUseExecutionTests
                     && !AIGoals.Goal.IsReal && AIPlanner.Cur.Plan.IsHeld
                     && AIPlanner.LastEndForTest?.Outcome == "blocked"
                     && AIPlanner.LastEndForTest?.Trigger == "plan_step_failed"
-                    && AIInventoryRules.IsInvalidUseDetail(AIPlanner.LastEndForTest?.What)
+                    && (AIPlanner.LastEndForTest?.What ?? "").Contains(AIInventoryRules.InvalidUseCorePhrase)
                     && AIPlanner.LastEndForTest.What.Contains("꺼내지 않고 막힘")
                     && AIPlanner.PendingTriggerForTest == "plan_step_failed"
                     && Math.Abs(AIPlanner.RetryAtForTest - 21f) < 0.01f;
 
-                // (iii) Repeat identical [take Wood, use Wood] within 30s -> accepted & held, report waits 30s (no plan-intake refusal); higher-priority host_said not overwritten.
+                // (iii) Repeat identical [take Wood, use Wood] within 30s (queue=true path): unified policy reports immediately (retryAt==now, no 30s report delay); higher-priority host_said not overwritten.
                 Time.realtimeSinceStartup = 22f;
                 QueueAnswer(SetGoalJson(2, AIBrain.GoalRevision, "\"plan\":[{\"do\":\"take\",\"item\":\"Wood\",\"count\":1},{\"do\":\"use\",\"item\":\"Wood\"}]"));
                 AIPlanner.TickPending(Harness.World, Harness.Player, 22f);
                 Time.realtimeSinceStartup = 23f;
                 AIPlanner.FinishAnswerForTest(Harness.World, Harness.Player, 23f);
-                bool repeatWaited = AIPlanner.Applied == 2 && string.IsNullOrEmpty(AIPlanner.RejectedForTest)
+                bool repeatImmediateQueued = AIPlanner.Applied == 2 && string.IsNullOrEmpty(AIPlanner.RejectedForTest)
                     && AIPlanner.Cur.Plan.IsHeld
                     && AIPlanner.PendingTriggerForTest == "plan_step_failed"
-                    && Math.Abs(AIPlanner.RetryAtForTest - (23f + AIPlanHoldRules.RepeatWaitSeconds)) < 0.01f;
+                    && Math.Abs(AIPlanner.RetryAtForTest - 23f) < 0.01f;
 
                 // Higher-priority waiting host_said is preserved when a repeated invalid-use block fires.
                 Time.realtimeSinceStartup = 24f;
@@ -925,8 +925,7 @@ public static class SleepUseExecutionTests
                 bool standaloneTakeOk = AIPlanner.Applied == 1 && AIGoals.Goal.IsReal && AIGoals.Goal.kind == GoalKind.Take && AIGoals.Goal.item == ObjectID.Wood;
 
                 // (v) Multi-step [store CopperOre, take Wood, use Wood]: step 1 starts; advancing to step 2 blocks in PreparePlannedStep
-                // BEFORE ShareBeforeStep/DeferReturnBefore (NU-C3); submitting the same multi-step plan a 2nd time within 30s does NOT clear
-                // repeat history on step 1 store, so step 2 waits 30s (NU-C1).
+                // BEFORE ShareBeforeStep/DeferReturnBefore (NU-C3); 2nd submission within 30s (queue=false path) reports immediately without 30s delay.
                 Harness.Reset(); SeedUseInfo(); AIPlanner.Auto = true; Time.realtimeSinceStartup = 40f;
                 QueueAnswer(SetGoalJson(1, AIBrain.GoalRevision, "\"plan\":[{\"do\":\"store\",\"item\":\"CopperOre\",\"count\":1},{\"do\":\"take\",\"item\":\"Wood\",\"count\":1},{\"do\":\"use\",\"item\":\"Wood\"}]"));
                 AIPlanner.ReportForTest(Harness.World, Harness.Player, "periodic");
@@ -945,10 +944,10 @@ public static class SleepUseExecutionTests
                     && AIPlanner.ShareBeforeCallsForTest == 0 && AIPlanner.DeferReturnBeforeCallsForTest == 0
                     && AIPlanner.LastEndForTest?.Outcome == "blocked"
                     && AIPlanner.LastEndForTest?.Trigger == "plan_step_failed"
-                    && AIInventoryRules.IsInvalidUseDetail(AIPlanner.LastEndForTest?.What)
+                    && (AIPlanner.LastEndForTest?.What ?? "").Contains(AIInventoryRules.InvalidUseCorePhrase)
                     && AIPlanner.LastEndForTest.What.Contains("꺼내지 않고 막힘");
 
-                // 2nd submission of [store CopperOre, take Wood, use Wood] within 30s: step 1 store must NOT wipe repeat state (NU-C1).
+                // 2nd submission of [store CopperOre, take Wood, use Wood] within 30s (queue=false): step-2 block dispatches report immediately.
                 Time.realtimeSinceStartup = 43f;
                 AIPlanner.FinishAnswerForTest(Harness.World, Harness.Player, 43f);
                 bool step1RepeatStarted = AIGoals.Goal.IsReal && AIGoals.Goal.kind == GoalKind.Store;
@@ -957,9 +956,8 @@ public static class SleepUseExecutionTests
                 AIGoals.CheckDone(Harness.World, Harness.Player, 44f);
                 Time.realtimeSinceStartup = 44.1f;
                 AIPlanner.TickNextStep(Harness.World, Harness.Player, 44.1f);
-                bool multiStepRepeatWaited = !AIGoals.Goal.IsReal && AIPlanner.Cur.Plan.IsHeld
-                    && AIPlanner.PendingTriggerForTest == "plan_step_failed"
-                    && Math.Abs(AIPlanner.RetryAtForTest - (44.1f + AIPlanHoldRules.RepeatWaitSeconds)) < 0.01f;
+                bool multiStepRepeatImmediate = !AIGoals.Goal.IsReal && AIPlanner.Cur.Plan.IsHeld
+                    && AIPlanner.HasInFlightForTest;
 
                 // (vi) NU-C2: When no known chest exists (CheckGoal returns "지정 범위에 알고 있는 상자가 없음"),
                 // [take Wood, use Wood] is STILL accepted and blocked immediately via ReceiveFailed, while standalone take Wood & bad-form take are refused.
@@ -971,7 +969,7 @@ public static class SleepUseExecutionTests
                 AIPlanner.FinishAnswerForTest(Harness.World, Harness.Player, 51f);
                 bool unknownChestPairBlocked = AIPlanner.Applied == 1 && string.IsNullOrEmpty(AIPlanner.RejectedForTest)
                     && AIPlanner.Cur.Plan.IsHeld && AIPlanner.LastEndForTest?.Trigger == "plan_step_failed"
-                    && AIInventoryRules.IsInvalidUseDetail(AIPlanner.LastEndForTest?.What)
+                    && (AIPlanner.LastEndForTest?.What ?? "").Contains(AIInventoryRules.InvalidUseCorePhrase)
                     && AIPlanner.LastEndForTest.What.Contains("꺼내지 않고 막힘");
 
                 Harness.Reset(); SeedUseInfo(); AIPlanner.Auto = true; Time.realtimeSinceStartup = 55f;
@@ -990,25 +988,35 @@ public static class SleepUseExecutionTests
                 AIPlanner.FinishAnswerForTest(Harness.World, Harness.Player, 59f);
                 bool badFormPairRefused = !string.IsNullOrEmpty(AIPlanner.RejectedForTest) && !AIPlanner.Cur.Plan.IsHeld;
 
-                // (vii) R-4: `keep` resuming a held invalid-use plan shares the same Source and does not trigger repeat-set 30s delay on 2nd block.
+                // (vii) Unified AIPlanHold keep: 2nd block reports immediately; 3rd block keep resumes after RepeatWaitSeconds (30s).
                 Harness.Reset(); SeedUseInfo(); AIPlanner.Auto = true; Time.realtimeSinceStartup = 60f;
                 QueueAnswer(SetGoalJson(1, AIBrain.GoalRevision, "\"plan\":[{\"do\":\"take\",\"item\":\"Wood\",\"count\":1},{\"do\":\"use\",\"item\":\"Wood\"}]"));
                 AIPlanner.ReportForTest(Harness.World, Harness.Player, "periodic");
                 Time.realtimeSinceStartup = 61f;
                 AIPlanner.FinishAnswerForTest(Harness.World, Harness.Player, 61f);
-                QueueAnswer($"{{\"ok\":true,\"answer\":{{\"decision\":\"keep\",\"for\":{{\"report\":2,\"goal_rev\":{AIBrain.GoalRevision}}},\"why\":\"retry keep\"}}}}");
+                QueueAnswer($"{{\"ok\":true,\"answer\":{{\"decision\":\"keep\",\"for\":{{\"report\":2,\"goal_rev\":{AIBrain.GoalRevision}}},\"why\":\"retry keep 2\"}}}}");
                 Time.realtimeSinceStartup = 62f;
                 AIPlanner.TickPending(Harness.World, Harness.Player, 62f);
                 Time.realtimeSinceStartup = 62.5f;
                 AIPlanner.FinishAnswerForTest(Harness.World, Harness.Player, 62.5f);
+                QueueAnswer($"{{\"ok\":true,\"answer\":{{\"decision\":\"keep\",\"for\":{{\"report\":3,\"goal_rev\":{AIBrain.GoalRevision}}},\"why\":\"retry keep 3\"}}}}");
                 Time.realtimeSinceStartup = 63f;
                 AIPlanner.TickNextStep(Harness.World, Harness.Player, 63f);
-                bool keepSameSourceImmediate = AIPlanner.Cur.Plan.IsHeld && AIPlanner.HasInFlightForTest;
+                bool keep2Immediate = AIPlanner.Cur.Plan.IsHeld && AIPlanner.HasInFlightForTest && AIPlanner.LastEndForTest?.Nth == 2;
+                Time.realtimeSinceStartup = 63.5f;
+                AIPlanner.FinishAnswerForTest(Harness.World, Harness.Player, 63.5f);
+                QueueAnswer($"{{\"ok\":true,\"answer\":{{\"decision\":\"keep\",\"for\":{{\"report\":4,\"goal_rev\":{AIBrain.GoalRevision}}},\"why\":\"retry keep 4\"}}}}");
+                Time.realtimeSinceStartup = 64f;
+                AIPlanner.TickNextStep(Harness.World, Harness.Player, 64f);
+                Time.realtimeSinceStartup = 64.5f;
+                AIPlanner.FinishAnswerForTest(Harness.World, Harness.Player, 64.5f);
+                bool keep3Delayed30s = AIPlanner.Cur.Plan.IsHeld && AIPlanner.LastEndForTest?.Nth == 3
+                    && AIPlanner.Cur.Plan.Held != null && Math.Abs(AIPlanner.Cur.Plan.Held.ResumeAt - (64f + AIPlanHoldRules.RepeatWaitSeconds)) < 0.01f;
 
-                check(standaloneAccepted && standaloneBlocked && pairStep1Blocked && repeatWaited && repeatPreservedHost && standaloneTakeOk
-                    && step1StoreStarted && step2BlockedBeforeWalk && step1RepeatStarted && multiStepRepeatWaited
-                    && unknownChestPairBlocked && unknownChestSoloTakeRefused && badFormPairRefused && keepSameSourceImmediate,
-                    $"F1/F2 non-usable use execution: solo={standaloneAccepted}/{standaloneBlocked}, pair1={pairStep1Blocked}, repeat={repeatWaited}/{repeatPreservedHost}, takeSolo={standaloneTakeOk}, step2={step1StoreStarted}/{step2BlockedBeforeWalk}, multiRep={step1RepeatStarted}/{multiStepRepeatWaited}, noChest={unknownChestPairBlocked}/{unknownChestSoloTakeRefused}/{badFormPairRefused}, keepR4={keepSameSourceImmediate}");
+                check(standaloneAccepted && standaloneBlocked && pairStep1Blocked && repeatImmediateQueued && repeatPreservedHost && standaloneTakeOk
+                    && step1StoreStarted && step2BlockedBeforeWalk && step1RepeatStarted && multiStepRepeatImmediate
+                    && unknownChestPairBlocked && unknownChestSoloTakeRefused && badFormPairRefused && keep2Immediate && keep3Delayed30s,
+                    $"F1/F2 non-usable use execution: solo={standaloneAccepted}/{standaloneBlocked}, pair1={pairStep1Blocked}, repeatQ={repeatImmediateQueued}/{repeatPreservedHost}, takeSolo={standaloneTakeOk}, step2={step1StoreStarted}/{step2BlockedBeforeWalk}, multiRep={step1RepeatStarted}/{multiStepRepeatImmediate}, noChest={unknownChestPairBlocked}/{unknownChestSoloTakeRefused}/{badFormPairRefused}, keep={keep2Immediate}/{keep3Delayed30s}");
             }
             finally
             {

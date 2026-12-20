@@ -64,6 +64,20 @@ const SHAPE = [
   [{ decision: 'set', goal: { do: 'place', item: 'Torch', where: 3 } }, 'place needs item (where a string, count an integer when given)'],
   [{ decision: 'set', plan: [{ do: 'place', item: 'CopperAnvil', where: 'base' }, { do: 'craft', item: 'CopperSword', count: 1 }] }, null],
 ];
+for (const step of [{ do: 'store' }, { do: 'store', where: 'base' }, { do: 'store', where: 'base:main' }, { do: 'store', item: 'Wood' }]) {
+  const a = { decision: 'set', plan: [{ do: 'home' }, step, { do: 'use', item: 'Mushroom' }], stash: { Mushroom: 1 } };
+  const before = JSON.stringify(a);
+  ok(shape(a) === null && JSON.stringify(a) === before, 'preserve store form and stash in home/store/use: ' + JSON.stringify(step));
+}
+for (const slot of [0, 7]) {
+  const take = { do: 'take', item: 'Wood', where: 'chest:4,5', slot };
+  const single = { decision: 'set', goal: { ...take } };
+  const plan = { decision: 'set', plan: [{ ...take }, { do: 'store', item: 'Wood', slot: 11 }] };
+  ok(shape(single) === null && single.goal.slot === slot && shape(plan) === null
+    && plan.plan[0].slot === slot && plan.plan[1].slot === 11, 'take chest slot ' + slot + ' survives independently of the store bag slot');
+}
+ok(shape({ decision: 'set', goal: { do: 'take', slot: 0 } }) === 'take needs item',
+  'take chest slot does not replace item');
 const shapeBad = SHAPE.filter(([a, want]) => shape(a) !== want);
 ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, w]) => `${JSON.stringify(a)}: ${shape(a)} != ${w}`).join('; '));
 { const a = { decision: 'keep', order: 'later' }; shape(a); ok(!('order' in a), 'shape() drops an order outside follow/defer/drop/done (검수 작은 지적 2)'); }
@@ -393,7 +407,7 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
   ok(!bad.length, `follow.where shape table (${F.length} cases)`, bad.join('; '));
 }
 
-// coop: 7 ops, single object or array <= 2, to string or array, bad entries dropped non-fatally into drops
+// coop: 8 ops, single object or array <= 2, to string or array, bad entries dropped non-fatally into drops
 {
   const validOps = [
     { op: 'open', kind: 'escort', what: '무덤 같이 가자', to: 'Claude', need: 2, where: 'tile:10,-5' },
@@ -404,6 +418,9 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
     { op: 'decline', id: 'c1', note: '지금 멀리 있음' },
     { op: 'start', id: 'c1', to: ['Claude'] },
     { op: 'start', id: 'c1' },
+    { op: 'notify', id: 'c1', note: '북쪽으로 우회하자' },
+    { op: 'notify', id: 'c1', note: '기지에서 재정비하자', to: 'Gemini' },
+    { op: 'notify', id: 'c1', note: '준비됐어', to: ['Gemini', 'Grok', 'Gemini'] },
     { op: 'done', id: 'c1', note: '무덤 열었어' },
     { op: 'cancel', id: 'c1', note: '취소할게' },
   ];
@@ -413,7 +430,7 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
     const err = shape(a, [], drops);
     if (err !== null || drops.length !== 0 || !Array.isArray(a.coop) || a.coop.length !== 1) badValid.push(`${JSON.stringify(op)} -> err=${err} drops=${JSON.stringify(drops)}`);
   }
-  ok(!badValid.length, `coop valid 7 ops (${validOps.length} cases) normalize cleanly with 0 drops`, badValid.join('; '));
+  ok(!badValid.length, `coop valid 8 ops (${validOps.length} cases) normalize cleanly with 0 drops`, badValid.join('; '));
   {
     const a = { decision: 'keep', coop: { op: 'open', kind: 'escort', what: '동행', to: 'Claude' } };
     shape(a);
@@ -438,17 +455,24 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
       'not-object',
       { op: 'fly', id: 'c1' },
       { op: 'open', kind: 'help', what: '   ' },
-      { op: 'open', kind: 'help', what: '도움', need: 4 },
+      { op: 'open', kind: 'help', what: '도움', need: 0 },
       { op: 'open', kind: 'help', what: '도움', item: 'bad item' },
       { op: 'open', kind: 'help', what: '도움', count: 0 },
       { op: 'open', kind: 'help', what: '도움', to: [] },
       { op: 'propose', id: 'c1' },
+      { op: 'notify', id: 'c1' },
+      { op: 'notify', id: 'c1', note: '   ' },
+      { op: 'notify', id: 'c1', note: '우회', to: [] },
       { op: 'accept' },
       { op: 'start', id: 'c1', to: [''] },
     ] };
     const drops = [];
     const err = shape(a, [], drops);
-    ok(err === null && !('coop' in a) && drops.length === 10, 'coop all-invalid list is dropped cleanly with per-entry drop reasons', JSON.stringify(drops));
+    ok(err === null && !('coop' in a) && drops.length === 13, 'coop all-invalid list is dropped cleanly with per-entry drop reasons', JSON.stringify(drops));
+  }
+  {
+    const a = { decision: 'keep', coop: { op: 'open', kind: 'escort', what: '동행', need: 5 } }, drops = [];
+    ok(shape(a, [], drops) === null && a.coop[0].need === 5 && drops.length === 0, 'coop open accepts dynamic positive need (>3; game board caps to online teammates)');
   }
   {
     const a = { decision: 'keep', coop: { op: 'open', kind: 'escort', what: '가'.repeat(115) } }, drops = [];
@@ -692,6 +716,118 @@ console.log('cliErr()');
   ok(shape({ decision: 'set', goal: { do: 'maintain', mode: 'repair', slots: s64 } }) === null
     && shape({ decision: 'set', goal: { do: 'maintain', mode: 'repair', slots: s65 } }) !== null,
     'maintain repair slots length cap is 64 (64 accepted, 65 refused)');
+
+  // maintain salvage batch forms: (1) single item+slot, (2) bag slots:[...], (3) [안 씀] from:"unused" + optional item/count,
+  // plus mutual exclusions and rejection of `from` on all non-salvage maintain modes and every other verb.
+  const salvageOk = [
+    { do: 'maintain', mode: 'salvage', item: 'CopperMiningPick', slot: 12 },
+    { do: 'maintain', mode: 'salvage', item: 'CopperMiningPick', slot: 0, count: 1, from: null, slots: null, all: null },
+    { do: 'maintain', mode: 'salvage', slots: [10, 11, 12] },
+    { do: 'maintain', mode: 'salvage', slots: [0], where: 'station:SalvageAndRepairStation@-1,-2' },
+    { do: 'maintain', mode: 'salvage', slots: s64 },
+    { do: 'maintain', mode: 'salvage', slots: [10, 11], item: null, slot: null, from: null, all: null },
+    { do: 'maintain', mode: 'salvage', from: 'unused' },
+    { do: 'maintain', mode: 'salvage', from: 'unused', item: 'CopperSword' },
+    { do: 'maintain', mode: 'salvage', from: 'unused', count: 1 },
+    { do: 'maintain', mode: 'salvage', from: 'unused', count: 5, where: 'station:SalvageAndRepairStation' },
+    { do: 'maintain', mode: 'salvage', from: 'unused', item: 'CopperSword', count: 2147483647, where: 'station:SalvageAndRepairStation@-1,-2' },
+    { do: 'maintain', mode: 'salvage', from: 'unused', item: null, slot: null, slots: null, all: null },
+    { do: 'maintain', mode: 'salvage', from: 'unused', item: '' },
+    { do: 'maintain', mode: 'salvage', from: 'unused', item: 'null' },
+  ];
+  const salvageBad = [
+    { do: 'maintain', mode: 'salvage', slots: [] },
+    { do: 'maintain', mode: 'salvage', slots: s65 },
+    { do: 'maintain', mode: 'salvage', slots: [4, 4] },
+    { do: 'maintain', mode: 'salvage', slots: [-1] },
+    { do: 'maintain', mode: 'salvage', slots: [1.5] },
+    { do: 'maintain', mode: 'salvage', slots: ['4'] },
+    { do: 'maintain', mode: 'salvage', slots: '4,5' },
+    { do: 'maintain', mode: 'salvage', slots: [10], slot: 10 },
+    { do: 'maintain', mode: 'salvage', slots: [10], item: 'CopperSword' },
+    { do: 'maintain', mode: 'salvage', slots: [10], count: 1 },
+    { do: 'maintain', mode: 'salvage', slots: [10], count: 2 },
+    { do: 'maintain', mode: 'salvage', slots: [10], all: true },
+    { do: 'maintain', mode: 'salvage', slots: [10], all: false },
+    { do: 'maintain', mode: 'salvage', slots: [10], from: 'unused' },
+    { do: 'maintain', mode: 'salvage', from: 'unused', slot: 10 },
+    { do: 'maintain', mode: 'salvage', from: 'unused', all: true },
+    { do: 'maintain', mode: 'salvage', from: 'unused', all: false },
+    { do: 'maintain', mode: 'salvage', from: 'unused', count: 0 },
+    { do: 'maintain', mode: 'salvage', from: 'unused', count: -1 },
+    { do: 'maintain', mode: 'salvage', from: 'unused', count: 1.5 },
+    { do: 'maintain', mode: 'salvage', from: 'unused', count: '3' },
+    { do: 'maintain', mode: 'salvage', from: 'unused', count: null },
+    { do: 'maintain', mode: 'salvage', from: 'unused', count: 2147483648 },
+    { do: 'maintain', mode: 'salvage', from: '' },
+    { do: 'maintain', mode: 'salvage', from: 'null' },
+    { do: 'maintain', mode: 'salvage', from: 'bag' },
+    { do: 'maintain', mode: 'salvage', from: 'UNUSED' },
+    { do: 'maintain', mode: 'salvage', from: ' unused ' },
+    { do: 'maintain', mode: 'salvage', from: 1 },
+    { do: 'maintain', mode: 'salvage', from: true },
+    { do: 'maintain', mode: 'salvage', from: ['unused'] },
+    { do: 'maintain', mode: 'repair', from: 'unused' },
+    { do: 'maintain', mode: 'upgrade', item: 'CopperSword', slot: 1, from: 'unused' },
+    { do: 'maintain', mode: 'recover', from: 'unused' },
+    { do: 'maintain', mode: 'repair', count: 2 },
+    { do: 'maintain', mode: 'salvage', item: 'CopperSword', slot: 1, count: 2 },
+  ];
+  const badSalvageCases = [];
+  for (const g of salvageOk) {
+    const e1 = shape({ decision: 'set', goal: structuredClone(g) });
+    const e2 = shape({ decision: 'set', plan: [structuredClone(g)] });
+    if (e1 !== null || e2 !== null) badSalvageCases.push(`OK failed: ${JSON.stringify(g)} -> ${e1} / ${e2}`);
+  }
+  for (const g of salvageBad) {
+    const e1 = shape({ decision: 'set', goal: structuredClone(g) });
+    const e2 = shape({ decision: 'set', plan: [structuredClone(g)] });
+    if (e1 === null || e2 === null) badSalvageCases.push(`BAD accepted: ${JSON.stringify(g)} -> ${e1} / ${e2}`);
+  }
+  ok(!badSalvageCases.length, `maintain salvage 3 forms, exclusions, count, and from validation (${salvageOk.length} ok + ${salvageBad.length} bad, goal & plan[])`, badSalvageCases.join('; '));
+
+  const unusedNorm = { decision: 'set', goal: { do: 'maintain', mode: 'salvage', from: 'unused', item: 'null', slot: null, slots: null, all: null } };
+  ok(shape(unusedNorm) === null && unusedNorm.goal.from === 'unused' && !('item' in unusedNorm.goal) && !('slots' in unusedNorm.goal) && !('all' in unusedNorm.goal),
+    'maintain salvage from:"unused" strips empty/null item and null optional fields');
+
+  // Every non-maintain verb must reject non-null `from` (and treat `from: null` as omitted).
+  const nonMaintainFromVerbs = [
+    { do: 'sleep' },
+    { do: 'use', item: 'HealingPotion' },
+    { do: 'hunt', item: 'SlimeBoss' },
+    { do: 'look', where: 'chest:3,5' },
+    { do: 'sort_chest', where: 'chest:3,5' },
+    { do: 'gather', item: 'Wood', count: 5 },
+    { do: 'craft', item: 'Torch', count: 1 },
+    { do: 'store', item: 'Wood' },
+    { do: 'take', item: 'Wood', count: 1 },
+    { do: 'farm', mode: 'hoe' },
+    { do: 'cook', mode: 'take' },
+    { do: 'smelt', mode: 'take' },
+    { do: 'goto', where: 'base' },
+    { do: 'place', item: 'Torch' },
+    { do: 'explore' },
+    { do: 'follow' },
+    { do: 'home' },
+    { do: 'equip', item: 'WoodHelm' },
+    { do: 'unequip', item: 'WoodHelm' },
+    { do: 'hold', item: 'WoodSword' },
+    { do: 'drop', item: 'Wood' },
+    { do: 'give', item: 'Wood', where: 'Host' },
+    { do: 'recover_grave' },
+  ];
+  const badFromLeak = [];
+  for (const g of nonMaintainFromVerbs) {
+    for (const v of ['unused', '', 0, false]) {
+      const e1 = shape({ decision: 'set', goal: { ...g, from: v } });
+      const e2 = shape({ decision: 'set', plan: [{ ...g, from: v }] });
+      if (e1 === null || e2 === null) badFromLeak.push(`${g.do} from=${JSON.stringify(v)} -> ${e1}/${e2}`);
+    }
+    const aNull = { decision: 'set', goal: { ...g, from: null } };
+    const eNull = shape(aNull);
+    if (eNull !== null || 'from' in aNull.goal) badFromLeak.push(`${g.do} from=null -> ${eNull}, hasFrom=${'from' in aNull.goal}`);
+  }
+  ok(!badFromLeak.length, `non-maintain verbs reject non-null from and strip from:null (${nonMaintainFromVerbs.length} verbs)`, badFromLeak.join('; '));
 }
 {
   const contract = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures/life-contract.json'), 'utf8'));

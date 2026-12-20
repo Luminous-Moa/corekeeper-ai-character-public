@@ -30,7 +30,6 @@ public sealed class UnusedRoom
     readonly Dictionary<string, int> _used = new Dictionary<string, int>(StringComparer.Ordinal);
     readonly float _x, _y;
     readonly Func<int, int, int> _wayRank;
-    public bool HasRankSkipped { get; private set; }
     public UnusedRoom(IList<SortChest> rows, ChestRoleTable roles, float fromX, float fromY, Func<int, int, int> wayRank = null)
     {
         _x = fromX; _y = fromY; _wayRank = wayRank;
@@ -40,14 +39,16 @@ public sealed class UnusedRoom
     public int Left(SortChest c) => Math.Max(0, (c.Opened ? c.Free : 1) - (_used.TryGetValue(c.Key, out int u) ? u : 0));
     public SortChest Next()
     {
-        HasRankSkipped = false;
-        SortChest best = null; float bd = 0;
+        SortChest best = null; int br = int.MaxValue; float bd = 0;
         foreach (var c in _chests)
         {
             if (Left(c) <= 0) continue;
-            if (_wayRank != null && _wayRank(c.X, c.Y) > 0) { HasRankSkipped = true; continue; }
+            int rank = _wayRank != null ? _wayRank(c.X, c.Y) : 0;
             float d = (c.X - _x) * (c.X - _x) + (c.Y - _y) * (c.Y - _y);
-            if (best == null || d < bd || d == bd && string.CompareOrdinal(c.Key, best.Key) < 0) { best = c; bd = d; }
+            if (best == null || rank < br || rank == br && (d < bd || d == bd && string.CompareOrdinal(c.Key, best.Key) < 0))
+            {
+                best = c; br = rank; bd = d;
+            }
         }
         return best;
     }
@@ -109,7 +110,7 @@ public static class AIUnusedMove
     }
 
     public static List<GearMove> BagMovesStructured(GearJudged j, IList<GearPiece> pieces, string member, Func<SortChest> unusedTo, Func<GearPiece, string> shareTo,
-        ICollection<string> failed, List<GearMarkClearedNote> ev, out int waiting, List<GearMoveDeferredNote> deferred = null, Func<bool> unusedRankSkipped = null, Func<bool> shareRankSkipped = null)
+        ICollection<string> failed, List<GearMarkClearedNote> ev, out int waiting, List<GearMoveDeferredNote> deferred = null, Func<GearPiece, bool> unusedRankSkipped = null, Func<bool> shareRankSkipped = null)
     {
         waiting = 0; var res = new List<GearMove>();
         if (j == null || pieces == null) return res;
@@ -129,7 +130,7 @@ public static class AIUnusedMove
                 var c = unusedTo?.Invoke();
                 if (c == null)
                 {
-                    if (unusedRankSkipped == null || !unusedRankSkipped()) waiting++;
+                    if (unusedRankSkipped == null || !unusedRankSkipped(p)) waiting++;
                     continue;
                 }
                 mv.To = Where(c); mv.ToKey = c.Key;
@@ -200,14 +201,15 @@ public static class AIUnusedMove
         return false;
     }
 
-    // 3-3: the spare an 안씀 piece makes [안 씀] — seen, empty, no role, not kept; outside the stations' 10 tiles first, then more slots, then key
-    public static SortChest PickSpare(IList<SortChest> rows, ChestRoleTable roles)
+    // 3-3: the spare an 안씀 piece makes [안 씀] — seen, empty, no role, not kept, and not reserved in this tidy pass; outside the stations' 10 tiles first, then more slots, then key
+    public static SortChest PickSpare(IList<SortChest> rows, ChestRoleTable roles, ChestSlotReserve reserve = null)
     {
         SortChest best = null;
         if (rows == null || roles == null) return null;
         foreach (var c in rows)
         {
             if (c == null || !c.Opened || !c.Empty || roles.Keep(c.Key) || !roles.Spare(c.Key)) continue;
+            if (reserve != null && reserve.HasReservation(Where(c))) continue;
             if (best == null || Better(c, best)) best = c;
         }
         return best;
@@ -225,7 +227,17 @@ public static class AIUnusedMove
         foreach (var c in rows) if (c != null && roles.IsUnused(c.Key) && (!c.Opened || c.Free > 0)) return true;
         return false;
     }
+    public static bool HasAnyUnusedChest(IList<SortChest> rows, ChestRoleTable roles)
+    {
+        if (rows == null || roles == null) return false;
+        foreach (var c in rows) if (c != null && roles.IsUnused(c.Key)) return true;
+        return false;
+    }
     public static string WaitEvent(int n) => $"unused: 안 쓰는 장비 상자에 자리 없음(빈 상자 없음) — {n}개 옮기지 못함, 상자 1개 놓기 허용";
+    public static string WaitEvent(int n, bool hasUnusedChest)
+        => hasUnusedChest
+            ? WaitEvent(n) + " 또는 분해 가능한 장비가 있으면 maintain salvage from:\"unused\"로 일괄 분해 정리 가능"
+            : WaitEvent(n);
 
     // 2-7 · 4-4: the chest piece a 나눔 became — in the chest at (x, y), the same item and variation and durability, no record of its own first
     public static GearPiece SharedPiece(IList<GearPiece> pieces, int x, int y, string item, int variation, int dur, GearJudged j)

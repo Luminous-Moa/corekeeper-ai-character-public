@@ -530,6 +530,7 @@ namespace ApproachScene
         {
             public PendingStub Pending;
             public RepairGoalStub RepairGoal;
+            public GoalSalvageState SalvageGoal;
             public SalvageStub Salvage;
         }
 

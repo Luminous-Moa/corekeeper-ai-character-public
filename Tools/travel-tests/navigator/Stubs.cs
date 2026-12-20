@@ -9,22 +9,49 @@ namespace PugTilemap
     public enum TileType { none, ground, wall, bigRoot, water, pit }
     public struct TileCD { public int tileset; public TileType tileType; }
 }
-namespace Unity.Collections { }
+namespace Unity.Collections
+{
+    public enum Allocator { Temp }
+    public struct NativeList<T> : IDisposable where T : struct
+    {
+        public NativeList(Allocator a) { }
+        public int Length => 0;
+        public T this[int i] => default;
+        public void Dispose() { }
+    }
+}
 namespace Unity.Transforms { public struct LocalTransform { public Unity.Mathematics.float3 Position; } }
 namespace Unity.Entities
 {
     public class World { public bool IsCreated = true; public EntityManager EntityManager = new EntityManager(); }
-    public struct Entity { public int Index; public static Entity Null => default; public static bool operator ==(Entity a, Entity b) => a.Index == b.Index; public static bool operator !=(Entity a, Entity b) => a.Index != b.Index; public override bool Equals(object o) => o is Entity e && e.Index == Index; public override int GetHashCode() => Index; }
+    public struct ComponentType { public Type Type; public static ComponentType ReadOnly<T>() => new ComponentType { Type = typeof(T) }; }
+    public struct EntityQuery : IDisposable
+    {
+        public int CalculateEntityCount() => 0;
+        public T GetSingleton<T>() => default;
+        public void Dispose() { }
+    }
+    public struct Entity
+    {
+        public int Index, Version;
+        public static Entity Null => default;
+        public static bool operator ==(Entity a, Entity b) => a.Index == b.Index && a.Version == b.Version;
+        public static bool operator !=(Entity a, Entity b) => !(a == b);
+        public override bool Equals(object o) => o is Entity e && e == this;
+        public override int GetHashCode() => unchecked(Index * 397 ^ Version);
+    }
     public class EntityManager
     {
         public bool Exists(Entity e) => true;
         public bool HasComponent<T>(Entity e) => typeof(T) == typeof(Unity.Transforms.LocalTransform);
+        public bool IsComponentEnabled<T>(Entity e) => HasComponent<T>(e);
         public T GetComponentData<T>(Entity e) => default;
         public void SetComponentData<T>(Entity e, T v) { }
         public void AddComponentData<T>(Entity e, T v) { }
         public void AddComponent<T>(Entity e) { }
         public Entity CreateEntity() => default;
         public void DestroyEntity(Entity e) { }
+        public EntityQuery CreateEntityQuery(params ComponentType[] types) => default;
         public DynamicBuffer<T> AddBuffer<T>(Entity e) => new DynamicBuffer<T>();
         public DynamicBuffer<T> GetBuffer<T>(Entity e, bool readOnly) => new DynamicBuffer<T>();
     }
@@ -48,6 +75,11 @@ namespace UnityEngine
 }
 
 public enum ObjectID { None = 0 }
+public struct ObjectDataCD { public ObjectID objectID; public int variation; }
+public struct PlayerGhost { }
+public struct EnemyCD { }
+public struct PickUpItemCD { }
+public struct EntityDestroyedCD { }
 public struct HealthCD { public int health; }
 public sealed class StepResult { }
 public enum MoveHalt { None, Gone, NavFail, DarkEdge, SideNone, SideMany, ArrivedNothing, Lost, DarkWay, Fork, Loop, DeadEnd, Relost }
@@ -146,7 +178,7 @@ public class AITileReader
     public static readonly HashSet<Unity.Mathematics.int2> Open = new HashSet<Unity.Mathematics.int2>();
     public struct Cell
     {
-        public bool HasWall, HasRoot, Walkable, HasWater, HasBridge;
+        public bool HasWall, HasRoot, HasImmune, Walkable, HasWater, HasBridge;
         public PugTilemap.TileCD Wall, Root, Top;
     }
     public AITileReader(Unity.Entities.World w) { }
@@ -169,10 +201,13 @@ public static class AIObjects
 {
     public static readonly HashSet<Unity.Mathematics.int2> Blocked = new HashSet<Unity.Mathematics.int2>();
     public static HashSet<Unity.Mathematics.int2> BlockedInView(Unity.Entities.World w, Unity.Entities.Entity p, out string note) { note = ""; var result = new HashSet<Unity.Mathematics.int2>(); foreach (var t in Blocked) if (AIVision.CanSee(AIBody.Position, t)) result.Add(t); return result; }
+    public static HashSet<Unity.Mathematics.int2> BlockedStaticInView(Unity.Entities.World w, Unity.Entities.Entity p) => BlockedInView(w, p, out _);
+    public static bool BodyNear(Unity.Entities.World w, Unity.Entities.Entity p, Unity.Mathematics.int2 t) => false;
     public static bool CritterOnly(Unity.Entities.Entity p, Unity.Mathematics.int2 t) => false;
     public static string BlockWhat(Unity.Entities.Entity p, Unity.Mathematics.int2 t, HashSet<Unity.Mathematics.int2> inView) => "object";
     public static bool ObjectAt(Unity.Entities.Entity p, Unity.Mathematics.int2 t, out ObjectID id) { id = ObjectID.None; return Blocked.Contains(t); }
     public static BigObjectMemory BigSeen(Unity.Entities.Entity p) => null;
+    internal static List<AICritterWalk.Leaf> PlayerLeaves(Unity.Entities.EntityManager em, Unity.Entities.Entity p) => null;
 }
 public static class AIFrameProf
 {
@@ -183,7 +218,11 @@ public static class AIFrameProf
 }
 public sealed class AIRecordWriterStub
 {
-    public void Replace(string path, string text, Encoding enc, Action onDone = null, Action<string> onFail = null)
+    private long _seq;
+    public bool IsDone(long seq) => true;
+    public long Replace(string path, Func<string> build, Encoding enc, Action onDone = null, Action<string> onFail = null)
+        => Replace(path, build != null ? build() : "", enc, onDone, onFail);
+    public long Replace(string path, string text, Encoding enc, Action onDone = null, Action<string> onFail = null)
     {
         try
         {
@@ -193,6 +232,7 @@ public sealed class AIRecordWriterStub
             onDone?.Invoke();
         }
         catch { onFail?.Invoke(path); }
+        return ++_seq;
     }
 }
 public static class AIRecords
@@ -231,7 +271,7 @@ public static class AIWayLayer
 }
 public static class AITestControl { public static bool Held; }
 public static class AISceneLog { public static bool On = true; }
-public static class AIWState { public static int Notes; public static void Note(string field, object key, object value, bool isSet = false) { Notes++; } }
+public static class AIWState { public static int Notes; public static void Note(string field, object key, object value, bool isSet = false) { Notes++; } public static void RequestFull(object key, string field = null, string why = null) { Notes++; } }
 public static class AIMemory
 {
     public static string Root = Path.Combine(Path.GetTempPath(), "ck-test-tmp", "travel-tests-" + Guid.NewGuid().ToString("N"));

@@ -44,6 +44,7 @@ public static class ChestAccessSealUseTests
         TidyGateSortAndStoreRouteExclusions();
         PickByWayMaxRankAndSkipCallback();
         InvalidUsePullBackAndHpNoteBaseFoods();
+        RecoveryChestSupply();
         WiringChecks();
     }
 
@@ -362,26 +363,19 @@ public static class ChestAccessSealUseTests
         string whyGear = AIInventoryRules.InvalidUseReason("CopperHelm", "Helm");
         string whyPlace = AIInventoryRules.InvalidUseReason("Torch", "PlaceablePrefab");
         string whyTake = AIInventoryRules.TakeForInvalidUseReason("CookiesAndMilk", whyNonUsable);
-        Check(AIInventoryRules.IsInvalidUseDetail(whyNonUsable)
+        Check(whyNonUsable.Contains(AIInventoryRules.InvalidUseCorePhrase)
             && whyNonUsable.Contains("자동 식사로도 먹지 않음")
             && whyNonUsable.Contains("배고픔 안내에서 확인")
             && !whyNonUsable.Contains("NonUsable")
-            && AIInventoryRules.IsInvalidUseDetail(whyGear) && !whyGear.Contains("배고픔 안내에서 확인")
-            && AIInventoryRules.IsInvalidUseDetail(whyPlace) && !whyPlace.Contains("배고픔 안내에서 확인")
-            && AIInventoryRules.IsInvalidUseDetail(whyTake) && whyTake.Contains("꺼내지 않고 막힘"),
+            && whyGear.Contains(AIInventoryRules.InvalidUseCorePhrase) && !whyGear.Contains("배고픔 안내에서 확인")
+            && whyPlace.Contains(AIInventoryRules.InvalidUseCorePhrase) && !whyPlace.Contains("배고픔 안내에서 확인")
+            && whyTake.Contains(AIInventoryRules.InvalidUseCorePhrase) && whyTake.Contains("꺼내지 않고 막힘"),
             "CASU-7c: InvalidUseReason & TakeForInvalidUseReason state mod use + no auto-eat and point only non-gear/non-placeable items to hunger guidance");
 
-        // InvalidUseRepeatWait: 1st immediate, 2nd identical within 30s waits; item/hostSeq/bagFood/timeout changes reset.
-        bool w1 = AIPlanRules.InvalidUseRepeatWait(null, 0, 0, -1f, 0, "Wood", 1, 0, 10f, 30f, out int n1);
-        bool w2 = AIPlanRules.InvalidUseRepeatWait("Wood", 1, 0, 10f, n1, "Wood", 1, 0, 15f, 30f, out int n2);
-        bool wDiffItem = AIPlanRules.InvalidUseRepeatWait("Wood", 1, 0, 15f, n2, "CopperOre", 1, 0, 16f, 30f, out int nDiffItem);
-        bool wDiffHost = AIPlanRules.InvalidUseRepeatWait("Wood", 1, 0, 15f, n2, "Wood", 2, 0, 16f, 30f, out int nDiffHost);
-        bool wDiffBag = AIPlanRules.InvalidUseRepeatWait("Wood", 1, 0, 15f, n2, "Wood", 1, 1, 16f, 30f, out int nDiffBag);
-        bool wExpired = AIPlanRules.InvalidUseRepeatWait("Wood", 1, 0, 15f, n2, "Wood", 1, 0, 45f, 30f, out int nExpired);
-        Check(!w1 && n1 == 1 && w2 && n2 == 2
-            && !wDiffItem && nDiffItem == 1 && !wDiffHost && nDiffHost == 1
-            && !wDiffBag && nDiffBag == 1 && !wExpired && nExpired == 1,
-            "CASU-7d: InvalidUseRepeatWait waits on 2nd identical repeat within 30s and resets on item/host/bag/timeout change");
+        // Unified repeat hold policy: dedicated invalid-use 30s report delay removed; AIPlanHoldRules throttles keep from 3rd block.
+        Check(AIPlanHoldRules.ResumeAt(2, 10f, 12f) == 12f
+            && AIPlanHoldRules.ResumeAt(AIPlanHoldRules.RepeatWaitFrom, 10f, 12f) == 10f + AIPlanHoldRules.RepeatWaitSeconds,
+            "CASU-7d: invalid-use repeats follow unified AIPlanHoldRules (no 2nd-block report delay, 3rd-block keep waits 30s)");
 
         // HungerNoteText: 7 branches (full, safe bag, empty bag + safe base chest, unsafe-only bag + empty confirmed chest, unconfirmed/cooked chest omits '없음', negative hunger, legacy FoodFields unchanged).
         var hFull = new ReportWorldFacts { Food = new FoodFacts { Hunger = 75, HasSafeBagEdible = false, BaseChestEdibleChecked = true } };
@@ -523,15 +517,49 @@ public static class ChestAccessSealUseTests
                 && uExpNone.Next == ExpandNext.Blocked && uExpNone.UnusedFull,
                 $"CASU-8h: StoreAsk.ForceUnused routes avoided [안 씀] gear only to another [안 씀] chest or UnusedFull NoRoom, never to regular gear chest (next={uExp.Next}/{uExpNone.Next}, unusedFull={uExpNone.UnusedFull})");
 
-            // UnusedRoom skips way-ranked [안 씀] chests and reports HasRankSkipped to suppress false waiting/ShareNoRoom.
-            var ur = new UnusedRoom(uRows, uRoles, 0, 0, (cx, cy) => cx == 1 ? 1 : 0);
-            var urPick = ur.Next();
-            var urAllBlocked = new UnusedRoom(uRows, uRoles, 0, 0, (cx, cy) => 1);
-            var urNone = urAllBlocked.Next();
-            Check(urPick != null && urPick.Key == "u2" && urNone == null && urAllBlocked.HasRankSkipped,
-                $"CASU-8i: UnusedRoom skips failed [안 씀] chests and marks HasRankSkipped when all are way-blocked (pick={urPick?.Key}, skipFlag={urAllBlocked.HasRankSkipped})");
+            // UnusedRoom orders [안 씀] chests by way-rank, then distance, then key without pre-excluding ranked chests.
+            var urPref = new UnusedRoom(uRows, uRoles, 0, 0, (cx, cy) => cx == 1 ? 1 : 0);
+            var urFirst = urPref.Next();
+            var urOnlyRanked = new UnusedRoom(uRows, uRoles, 0, 0, (cx, cy) => cx == 1 ? 2 : 1);
+            var urFallback = urOnlyRanked.Next();
+            Check(urFirst != null && urFirst.Key == "u2"
+                && urFallback != null && urFallback.Key == "u2",
+                $"CASU-8j: UnusedRoom prefers rank 0 and falls back to lowest ranked [안 씀] chest (first={urFirst?.Key}, fallback={urFallback?.Key})");
+
+            string tidySrc = Src("AIShare.Tidy.cs");
+            string unusedMoveSrc = Src("AIPlanner.UnusedMove.cs");
+            string storeRouteSrc = Src("AIShare.StoreRoute.cs");
+            Check(tidySrc.Contains("maxRank: 2")
+                && unusedMoveSrc.Contains("maxRank: 2")
+                && storeRouteSrc.Contains("if (tidyOnly)")
+                && storeRouteSrc.Contains("b = AIShareBases.Main(SharedBases());")
+                && storeRouteSrc.Contains("if (wayBlocked && !tidyOnly) skipNoAlt = true;"),
+                "CASU-8k: explicit tidy uses maxRank=2, pins CodeStoreRepick to main base, and does not pre-skip ranked chests before trying");
         }
         finally { ChestRoleTable.UnusedOn = prevUnused; }
+    }
+
+    static void RecoveryChestSupply()
+    {
+        Check(AIBaseStockTake.ConfirmedTable(true, true, 100)
+            && !AIBaseStockTake.ConfirmedTable(false, true, 100)
+            && !AIBaseStockTake.ConfirmedTable(true, false, 100)
+            && !AIBaseStockTake.ConfirmedTable(true, true, 0),
+            "CASU-9a: only fresh, opened board counts qualify for recovery supply");
+
+        var entries = new List<BaseChestHealInput>();
+        for (int i = 0; i < 6; i++)
+            entries.Add(new BaseChestHealInput { ItemId = "Food" + i, InChest = 5, OpenedUnix = 100, Food = true });
+        entries.Add(new BaseChestHealInput { ItemId = "HealingPotion", InChest = 2, OpenedUnix = 200, Shared = true, BoardN = 2, SharedBudget = 1 });
+        entries.Add(new BaseChestHealInput { ItemId = "HealingPotion", InChest = 1, OpenedUnix = 150, Shared = true, BoardN = 1, SharedBudget = 1 });
+        entries.Add(new BaseChestHealInput { ItemId = "HeartBerry", InChest = 4, OpenedUnix = 130, Food = true, Shared = true, BoardN = 4 });
+        var supply = AIReportVitals.ChestSupply(entries);
+        var potion = supply.Find(x => x.ItemId == "HealingPotion");
+        var berry = supply.Find(x => x.ItemId == "HeartBerry");
+        Check(supply.Count == 8 && potion != null && potion.Total == 3 && potion.Available == 1
+            && potion.OpenedUnix == 150 && !potion.Food && berry != null && berry.Total == 4 && berry.Available == 0 && berry.Food
+            && !AIReportVitals.SumBaseChestHealingFoods(entries).Exists(x => x.ItemId == "HealingPotion"),
+            "CASU-9b: supply keeps the seventh heal and fully reserved food, applying the quota once at the earliest read");
     }
 
     static void WiringChecks()
@@ -549,7 +577,7 @@ public static class ChestAccessSealUseTests
         var baseTree = RoslynRules.Parse("AIBase.cs");
         string runBody = RoslynRules.Compact(RoslynRules.FindMethod(gatherTree, "Run", "AIReportGather"));
         string baseFoodsBody = RoslynRules.Compact(RoslynRules.FindMethod(baseTree, "CaptureConfirmedBaseChestFoods", "AIBase"));
-        string safeCondBody = RoslynRules.Compact(RoslynRules.FindMethod(baseTree, "IsSafeEdibleConditions", "AIBase"));
+        string safeCondBody = RoslynRules.Compact(RoslynRules.FindMethod(baseTree, "CheckEdibleEffects", "AIBase"));
         int confirmedIdx = baseFoodsBody.IndexOf("anyConfirmedChest=true;", StringComparison.Ordinal);
         int emptySkipIdx = baseFoodsBody.IndexOf("m.items.Count==0", StringComparison.Ordinal);
         int uncheckedIdx = baseFoodsBody.IndexOf("hasUncheckedEdible=true;", StringComparison.Ordinal);
@@ -573,5 +601,23 @@ public static class ChestAccessSealUseTests
             && safeCondBody.Contains(".isNegative") && baseFoodsBody.Contains("ConditionsTable.GetTable()")
             && shares.Contains("Registry.UnseenChestTakeReadOnly(") && !gather.Contains("AICombatArms"),
             "CASU-W4: AIReportGather.Run captures confirmed base foods via single read-only AIBase.CaptureConfirmedBaseChestFoods (anyConfirmedChest before empty skip, hasUncheckedEdible before baseChestEdibleChecked)");
+        string capture = RoslynRules.Compact(RoslynRules.FindMethod(gatherTree, "CaptureBaseChestFoods", "AIReportGather"));
+        string bagSupply = RoslynRules.Compact(RoslynRules.FindMethod(baseTree, "InspectBagSupply", "AIBase"));
+        var cookTree = RoslynRules.Parse("AICook.cs");
+        string dishVariant = RoslynRules.Compact(RoslynRules.FindMethod(cookTree, "MatchesDishVariant", "AICook"));
+        Check(capture.Contains("BaseId=f.StandingBaseId")
+            && baseFoodsBody.Contains("chest.Way.NoWay")
+            && baseFoodsBody.Contains("AIBaseStockTake.ConfirmedTable(")
+            && baseFoodsBody.Contains("AIReportVitals.ChestSupply(")
+            && baseFoodsBody.Contains("CheckEdibleEffects(")
+            && !baseFoodsBody.Contains("AIFood.HungerAdd("),
+            "CASU-W5: standing-base recovery chest capture excludes NoWay/unconfirmed stock and reads hunger without AIFood cache");
+        Check(bagSupply.Contains("AICook.IsCookedFood(")
+            && bagSupply.Contains("AICook.MatchesDishVariant(")
+            && dishVariant.Contains(".rareVersion") && dishVariant.Contains(".epicVersion")
+            && bagSupply.Contains("CheckEdibleEffects(")
+            && !bagSupply.Contains("AIFood.HungerAdd(")
+            && safeCondBody.Contains("AICook.Effects(") && safeCondBody.Contains("StepFeedRule.Effects("),
+            "CASU-W6: bag recovery supply supports Rare/Epic cooked variants and reads healing/hunger without AIFood cache");
     }
 }

@@ -64,7 +64,7 @@ public static partial class UnusedTests
         bool hidden = !asked6.Shows(gl.Sig, 200f); asked6.Dropped();
         bool back = asked6.Shows(gl.Sig, 200f) && asked6.Report == -1 && asked6.Shown.Count == 0;
         asked6.Asked(51, gl, 300f); asked6.Taken(); bool takenHides = !asked6.Shows(gl.Sig, 400f) && asked6.Shows(gl.Sig, 300f + AIBagTidy.SigSeconds);
-        var led = new AIBagStash(); led.Asked(50, null, null, 0, 100f, "plan_done"); led.AskDropped(); string k6 = led.TakeAsk("retry", false), k6b = led.TakeAsk("retry", false);
+        var led = new AIBagStash(); led.Asked(50, "plan_done"); led.AskDropped(); string k6 = led.TakeAsk("retry", false), k6b = led.TakeAsk("retry", false);
         Check(s0 && hidden && back && takenHides && k6 == "retry" && k6b == null, "X6-6 a dropped answer: the gear lines and their 30-minute signature back, the very next retry once (a gear-only report too); taken: hidden 30 min");
         // 8 tidy_ask emits value keys only (no "how"); gear rules live in brief.md
         string brief8 = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
@@ -74,13 +74,13 @@ public static partial class UnusedTests
         // ---- the wiring (sources)
         string bt = BagTidyTests.Src("AIPlanner.BagTidy.cs"), un = BagTidyTests.Src("AIPlanner.Unused.cs"), pr = BagTidyTests.Src("AIPlanReport.cs"), pl = BagTidyTests.Src("AIPlanner.cs");
         int rep = bt.IndexOf("internal static BagTidyDraft BagTidyGather(", StringComparison.Ordinal), cond = bt.IndexOf("if (inMain && !HostHoldOpen && kind != null)", rep, StringComparison.Ordinal);
-        int lines = bt.IndexOf("var gear = UnusedGearGather(server, player, reportId, trigger, retry, asker, now);", rep, StringComparison.Ordinal), putDueAt = bt.IndexOf("bool putDue =", rep, StringComparison.Ordinal);
-        Check(rep > 0 && bt.IndexOf("string kind = led.TakeAsk(", rep, StringComparison.Ordinal) < cond && cond < lines && lines < putDueAt && bt.Substring(rep, cond - rep).Contains("bool asker = UnusedAsker(inMain, inMain && !HostHoldOpen && kind != null);"),
-            "X6-7 · Q6: the gear lines on the same two triggers (and the retry) as the bag lines, in the main base, never while the host's stop is open; the asking member looked at on every report");
+        int lines = bt.IndexOf("var gear = UnusedGearGather(server, player, reportId, trigger, retry, asker, now);", rep, StringComparison.Ordinal), askedAt = bt.IndexOf("led.Asked(reportId, trigger);", rep, StringComparison.Ordinal);
+        Check(rep > 0 && bt.IndexOf("string kind = led.TakeAsk(", rep, StringComparison.Ordinal) < cond && cond < lines && lines < askedAt && bt.Substring(rep, cond - rep).Contains("bool asker = UnusedAsker(inMain, inMain && !HostHoldOpen && kind != null);"),
+            "X6-7 · Q6: the gear lines on the same two triggers (and the retry) in the main base, never while the host's stop is open; the asking member looked at on every report");
         string rg = BagTidyTests.Src("Core/AIReportGear.cs");
         Check(!bt.Contains("AIBagTidy.HowFor(") && !bt.Contains("OpenGraves")
-              && rg.Contains("\\\"gear\\\":[") && !rg.Contains("\\\"how\\\":") && bt.Contains("AIShare.TidyAskRows("),
-            "X6-8 the report: value-only tidy_ask with \"gear\":[…] when present, no \"how\" key; bag rows read for the ask");
+              && rg.Contains("\\\"gear\\\":[") && !rg.Contains("\\\"how\\\":") && !bt.Contains("AIShare.TidyAskRows("),
+            "X6-8 the report: value-only tidy_ask with \"gear\":[…] when present, no \"how\" key; no bag rows read");
         int stash = bt.IndexOf("private static void BagTidyStash(", StringComparison.Ordinal), end = bt.IndexOf("private static void BagTidyAnswerEnd(int report, bool taken)", StringComparison.Ordinal);
         int pending = bt.IndexOf("UnusedGearPending(an, talkOnly);", stash, StringComparison.Ordinal);
         Check(stash > 0 && pending > stash && pending < bt.IndexOf("if (talkOnly)", stash, StringComparison.Ordinal)

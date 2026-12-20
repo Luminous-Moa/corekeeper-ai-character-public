@@ -48,7 +48,7 @@ public static class Play3FixTests
             "A: idle work responds to a pending issue, quiet rest does not prepare");
         string loop = Src("AIBrain.Loop.cs"), cs = Src("AIBrain.CraftScript.cs");
         Program.Check(loop.Contains("if (IdleHold(running))")
-            && Src("AIBrain.StepScript.cs").Contains("InCharge = () => CraftScriptInCharge || IdleInCharge || TidyWaitInCharge,")
+            && Src("AIBrain.StepScript.cs").Contains("InCharge = () => CraftScriptInCharge || IdleInCharge,")
             && cs.Contains("internal static bool IdleInCharge => !Goal.IsReal && AIPlanner.Idle.Active && !AICombatChoices.On && !S._inCombat"),
             "A: idle work belongs to the craft area only outside combat");
         // 검수 반영 3: outside the base the idle work mines a visible ore; two keeps in a row to the periodic look, or 10 minutes, lower it to standing

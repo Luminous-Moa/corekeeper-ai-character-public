@@ -111,7 +111,7 @@ public static class BaseJudgeTests
         Program.Check(rules.Contains("public static int IndexAt(IList<ShareBase> bases, float x, float y, float r = R) => IndexAt(bases, x, y, r, Area);") && rules.Contains("if (!(area?.Invoke(b, x, y) ?? AIShareRules.InRadius(x, y, b.X, b.Y, r))) continue;") && rules.Contains("public static bool InMain(IList<ShareBase> bases, float x, float y, float r = R) => InBase(Main(bases), x, y, r);")
             && !claims.Contains("float baseX, float baseY, float radius") && claims.Contains("!inBase(c.X, c.Y)")
             && world.Contains("if (AIShareBases.InBase(new ShareBase(MainId, true, mb.x, mb.y), px, py, r)) return true;")
-            && Src("AIShare.Deposits.cs").Contains("AIShareClaims.DepositChest(spots, (x, y) => AIShareBases.InBase(b, x, y), fromX, fromY, StackOf(item))")
+            && Src("AIShare.Deposits.cs").Contains("AIShareClaims.DepositChest(spots, (x, y) => AIShareBases.InBase(b, x, y), fromX, fromY, StackOf(item), full)")
             && share.Contains("AIShareBases.InBase(AIShareBases.Main(SharedBases()), pos.x, pos.z, AIShareBases.WordsRadius)") && !share.Contains("d <= AIShareRules.BaseChestRadius ?")
             && stock.Contains("int i = area == null ? AIShareBases.IndexAt(bases, x, y, r)"),
             "BSTB-wiring. IndexAt · InMain · DepositChest (the base's judgement at DepositChestIn) · InAnyBase · the members row · AIBaseStock.BaseOf call InBase");

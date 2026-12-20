@@ -51,8 +51,8 @@ export default async function (member, brief, turn, sec) {
   const FOR = { report: rid, goal_rev: 1 };
   const j = (o) => ({ ok: true, text: JSON.stringify(o), ms: 20, detail: '', usage: { input: brief.length + turn.length, output: 7 } });
   if (rid === 50) return j({ decision: 'hold', for: FOR, why: (brief.includes('[[') ? 'markers ' : '') + (brief.includes('memory_index') ? 'index-brief' : 'plain-brief') + (turn.includes('memory_index') ? ' index-turn' : ' no-index-turn') });
-  if (rid === 60) return j({ decision: 'set', for: FOR, plan: [{ do: 'gather', item: 'Wood', count: 15 }, { do: 'craft', item: 'WoodHelm', count: 1 }], order: 'follow', problem: 'p', why: 'plan', avoid: [{ at: 'tile:54,5', r: 6, why: '브루트' }], base: [{ do: 'add_outpost' }] });   // 실게임2 N4; 검수 작은 것 10: avoid; 제작쪽 검수 1 S5: base
-  if (rid === 61) return j(turn.includes('이번 보고에 tidy_ask가 있으니') ? { decision: 'keep', for: FOR, stash: { Torch: false, Mushroom: 5 }, gear: { u1: 'unused' }, why: 'tidy-line' } : { decision: 'keep', for: FOR, why: 'no-tidy-line' });   // unusedfix-8: the tidy_ask line, stash / gear in plan.jsonl
+  if (rid === 60) return j({ decision: 'set', for: FOR, plan: [{ do: 'gather', item: 'Wood', count: 15 }, { do: 'craft', item: 'WoodHelm', count: 1 }], order: 'follow', problem: 'p', why: 'plan', avoid: [{ at: 'tile:54,5', r: 6, why: '브루트' }], base: [{ do: 'add_outpost' }], coop: [{ op: 'notify', id: 'c1', note: '북쪽으로 우회하자' }] });   // 실게임2 N4; 검수 작은 것 10: avoid; 제작쪽 검수 1 S5: base; coop plan.jsonl logging
+  if (rid === 61) return j(turn.includes('답에 "gear"(tidy_ask.gear') && !turn.includes('"stash"(tidy_ask.') ? { decision: 'keep', for: FOR, stash: { Torch: false, Mushroom: 5 }, gear: { u1: 'unused' }, why: 'tidy-line' } : { decision: 'keep', for: FOR, why: 'no-tidy-line' });   // unusedfix-8: the tidy_ask line, stash / gear in plan.jsonl
   if (rid === 70) return j({ decision: 'hold', for: FOR, why: (brief.includes('보고 줄이기(보고에') ? 'slim-brief' : 'plain-brief') + (brief.includes('보고 줄이기(보고에') && brief.indexOf('보고 줄이기(보고에') < brief.indexOf('작업량·계획 길이') ? ' before-tail' : '') });   // 보고 줄이기 B3
   if (rid === 9) { await sleep(3000); return j({ decision: 'hold', for: FOR }); }       // slow: the test closes the connection
   if (rid === 3 || rid === 4) return j({ decision: 'recall', for: FOR, recall: [{ q: 'about', target: 'o:3050' }] });   // always recall
@@ -132,7 +132,7 @@ ok(j5.ok && j5.index_chars === 0, 'a world id that is not 32 hex: no memory used
 // 4b. a plan answer (실게임2 N4): the log keeps the plan, order and problem
 const j60 = JSON.parse((await post(rep(60))).text);
 ok(j60.ok && j60.answer?.plan?.length === 2, `plan answer reaches the mod (${j60.error || ''})`);
-// 4c. unusedfix-8: a report with tidy_ask (bag + gear) — the turn asks for stash / gear, the answer carries them
+// 4c. unusedfix-8: a report with tidy_ask (bag + gear) — the turn asks only for gear, the answer can still include stash
 const j61 = JSON.parse((await post(rep(61, { state: { body: { tidy_ask: { how: 'h', bag: 'Torch 12, Mushroom 7', gear: ['u1 WoodMiningPick'] } } } }))).text);
 // 5. the mod closes the connection: the decision stops
 const t0 = Date.now();
@@ -150,6 +150,7 @@ const l60 = logs.filter((l) => l.report_id === 60).at(-1);
 ok(l60 && l60.answer?.plan?.length === 2 && l60.answer.plan[1].item === 'WoodHelm' && l60.answer.order === 'follow' && l60.answer.problem === 'p', 'plan.jsonl answer keeps the plan, order and problem (실게임2 N4)');
 ok(l60?.answer?.avoid?.length === 1 && l60.answer.avoid[0].at === 'tile:54,5' && l60.answer.avoid[0].r === 6 && j60.answer?.avoid?.[0]?.at === 'tile:54,5', 'plan.jsonl answer keeps avoid, and avoid reaches the mod (검수 작은 것 10)');
 ok(l60?.answer?.base?.[0]?.do === 'add_outpost' && j60.answer?.base?.[0]?.do === 'add_outpost', 'plan.jsonl answer keeps base (the world base actions), and base reaches the mod (제작쪽 검수 1 S5)');
+ok(l60?.answer?.coop?.length === 1 && l60.answer.coop[0].op === 'notify' && l60.answer.coop[0].id === 'c1' && l60.answer.coop[0].note === '북쪽으로 우회하자' && j60.answer?.coop?.[0]?.op === 'notify', 'plan.jsonl answer keeps coop, and coop reaches the mod');
 { const l61 = logs.filter((l) => l.report_id === 61).at(-1);   // unusedfix-8 (cause-8 1-4): plan.jsonl keeps stash and gear; a line whose answer has none gets no such keys
   ok(j61.answer?.why === 'tidy-line' && j61.answer?.stash?.Torch === false && j61.answer?.gear?.u1 === 'unused', `a report with tidy_ask: the turn has the tidy line, stash / gear reach the mod (${j61.answer?.why})`);
   ok(l61?.answer?.stash?.Torch === false && l61.answer.stash.Mushroom === 5 && l61.answer.gear?.u1 === 'unused', 'plan.jsonl answer keeps stash and gear', JSON.stringify(l61?.answer));

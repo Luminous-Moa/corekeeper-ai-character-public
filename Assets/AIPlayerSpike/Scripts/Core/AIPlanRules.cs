@@ -172,24 +172,6 @@ public static class AIPlanRules
             && string.Equals(cur.Item, next.Item, StringComparison.OrdinalIgnoreCase);
     }
 
-    // Delays immediate re-report when the exact same invalid-use item repeats under unchanged host order and safe bag food count.
-    public static bool InvalidUseRepeatWait(
-        string prevItem, int prevHostSeq, int prevBagFood, float prevAt, int prevCount,
-        string curItem, int curHostSeq, int curBagFood, float now, float waitSeconds,
-        out int nextCount)
-    {
-        bool same = !string.IsNullOrEmpty(curItem)
-            && string.Equals(prevItem, curItem, StringComparison.OrdinalIgnoreCase)
-            && prevHostSeq == curHostSeq
-            && prevBagFood == curBagFood
-            && prevCount > 0
-            && prevAt >= 0f
-            && now >= prevAt
-            && now - prevAt < waitSeconds;
-        nextCount = same ? prevCount + 1 : 1;
-        return same && nextCount >= 2;
-    }
-
     // No step could be taken (cut 0): ask again at once only when nothing runs (no goal, no plan, no step about to
     // start) and not asked again already since the last answer that was taken — once, so a model that keeps naming
     // the same impossible step does not loop. Otherwise the next report (the 2-minute look, a trigger) carries the why.
@@ -475,8 +457,10 @@ public sealed class PlanStep
     public int MaxCount; // gather only: explicit user ceiling; -1 is absent (Count remains a target)
     public int MaxOrder; // originating HostOrder id of the explicit ceiling; -1 asks for unambiguous resolution
     public int Keep, Slot; // inventory reserve and exact source slot; -1 when unspecified
-    public int[] Slots; // maintain repair: ordered explicit slots list; null when unspecified
+    public int[] Slots; // maintain repair/salvage: ordered explicit slots list; null when unspecified
     public bool All; // maintain repair: repair all items under auto-repair durability threshold
+    public string From; // maintain salvage: "unused" for main-base [안 씀] chest batch salvage; null when unspecified
+    public bool FromInvalid; // true when raw from input failed string type validation
     public bool SlotsInvalid; // true when raw slots input failed shape validation
     public bool AllInvalid; // true when raw all input failed boolean validation
     public bool AllGiven; // true when raw all key was explicitly given as a boolean
@@ -513,6 +497,8 @@ public sealed class PlanStep
         var c = new PlanStep(src.Do, src.Item, src.Count, src.Where, src.Keep, src.Slot, src.Mode, src.Second, src.MaxCount, src.MaxOrder);
         c.Slots = AIMaintenanceScript.CopySlots(src.Slots);
         c.All = src.All;
+        c.From = src.From;
+        c.FromInvalid = src.FromInvalid;
         c.SlotsInvalid = src.SlotsInvalid;
         c.AllInvalid = src.AllInvalid;
         c.AllGiven = src.AllGiven;
@@ -529,7 +515,7 @@ public sealed class PlanStep
         c.Of = CopyOf(src.Of);
         return c;
     }
-    public string Text => (string.IsNullOrEmpty(Item) || Item == "null" ? Do : Count > 0 ? $"{Do} {Item} {Count}" : $"{Do} {Item}") + (Where != null ? " " + Where : "") + (Keep >= 0 ? $" keep={Keep}" : "") + (Slot >= 0 ? $" slot={Slot}" : "") + (Slots != null && Slots.Length > 0 ? " slots=" + string.Join(",", Slots) : "") + (All ? " all=true" : "") + (Mode != null ? " mode=" + Mode : "") + (Second != null ? " second=" + Second : "") + ((Do == "farm" || Do == "cook") && Count > 0 && AILifeGoalForm.Text(Item) == null ? $" count={Count}" : "") + (MaxCount >= 0 ? $" max_count={MaxCount}(명시 상한)" : "") + (MaxOrder >= 1 ? $" max_order={MaxOrder}" : "") + (CountIs != null ? " count_is=" + CountIs : "") + (MaxSeconds >= 0 ? $" max_s={MaxSeconds}" : "") + (!string.IsNullOrEmpty(By) ? " by=" + By : "") + (FromAbove ? " 위에서정함" : "");
+    public string Text => (string.IsNullOrEmpty(Item) || Item == "null" ? Do : Count > 0 ? $"{Do} {Item} {Count}" : $"{Do} {Item}") + (Where != null ? " " + Where : "") + (Keep >= 0 ? $" keep={Keep}" : "") + (Slot >= 0 ? $" slot={Slot}" : "") + (Slots != null && Slots.Length > 0 ? " slots=" + string.Join(",", Slots) : "") + (All ? " all=true" : "") + (!string.IsNullOrEmpty(From) ? " from=" + From : "") + (Mode != null ? " mode=" + Mode : "") + (Second != null ? " second=" + Second : "") + ((Do == "farm" || Do == "cook" || (Do == "maintain" && Mode == "salvage" && From == "unused")) && Count > 0 && AILifeGoalForm.Text(Item) == null ? $" count={Count}" : "") + (MaxCount >= 0 ? $" max_count={MaxCount}(명시 상한)" : "") + (MaxOrder >= 1 ? $" max_order={MaxOrder}" : "") + (CountIs != null ? " count_is=" + CountIs : "") + (MaxSeconds >= 0 ? $" max_s={MaxSeconds}" : "") + (!string.IsNullOrEmpty(By) ? " by=" + By : "") + (FromAbove ? " 위에서정함" : "");
 }
 
 // A step named in an event: the plan step as it was then (a PlanStep.CopyOf copy) or the goal's values then (GoalRefFact). Text
@@ -745,6 +731,14 @@ public sealed partial class AIPlanQueue
     // 실행층 정비 ① P2 · C5 (설계 5-2, 커밋 5): the code's preparation steps before step index — marked by=code (ByCode). Put in at
     // the running step (index = Index) the first of them is the step now; before it, Index moves on with its step.
     public void InsertBefore(int index, IList<PlanStep> steps) => InsertBefore(index, steps, AIPlanCode.Prep);
+    public bool ReplaceTidy(PlanStep original, IList<PlanStep> rows)
+    {
+        if (!ReferenceEquals(Current, original) || !AIInventoryGoalForm.IsTidy(original) || KindOf(original) != null
+            || rows == null || rows.Count == 0) return false;
+        _steps.RemoveAt(Index);
+        InsertBefore(Index, rows, AIPlanCode.Tidy);
+        return true;
+    }
     // 공용생활 큐 커밋 (G2): kind prep | deposit | tidy (AIPlanCode); deposit / tidy fail softly (R1)
     public void InsertBefore(int index, IList<PlanStep> steps, string kind)
     {
@@ -816,17 +810,14 @@ public sealed partial class AIPlanQueue
     }
 }
 
-// 공용생활 큐 커밋 (share-design-craft-review G2 · N6): the kinds of the steps code puts in and their report mark — here beside the
-// queue (the harnesses that link this file need nothing more); the share rules on them are Core/AIPlanShare.cs. The words of
-// deposit / tidy are the 공용 side's (ShareTidyGate.DepositKind / TidyKind; core-tests SPQ checks they are the same).
+// Code-generated plan step kinds and their report labels.
 public static class AIPlanCode
 {
     public const string Prep = "prep", Deposit = "deposit", Tidy = "tidy";
     public const string Route = "route";   // 상자분류정리 K5 (4-3-2 2): a store step put into role chests (code, never soft: it ends as the step it came from)
     public const string Pickup = "pickup";   // 공용 용광로 순서 6-3: a chest take of my share another moved out of a station for me (code, soft: passed over when it cannot go)
-    public const string Refill = "refill";   // crossfill 검수 (HEAD 결정): the code's fill-block take before a leave / at T1 (blockkeep: soft, passed over when it cannot go; no tidy side effects)
-    public static bool Soft(string kind) => kind == Deposit || kind == Tidy || kind == Pickup || kind == Refill;
-    public static string Label(string kind) => kind == Deposit ? "맡기기" : kind == Tidy ? "정리" : kind == Pickup ? "상자에서 내 몫" : kind == Refill ? "건너기 블록 채우기" : "준비";
+    public static bool Soft(string kind) => kind == Deposit || kind == Tidy || kind == Pickup;
+    public static string Label(string kind) => kind == Deposit ? "맡기기" : kind == Tidy ? "정리" : kind == Pickup ? "상자에서 내 몫" : "준비";
     public static string ReportMark(string kind) => Soft(kind) ? $" (코드: {Label(kind)})" : kind == Route ? " (코드: 용도 상자로 나눔)" : "";
     // "station:Furnace@2,1" / "chest:-2,1" / "tile:3,4" / "3,4": the tile it names
     public static bool TileOf(string where, out int x, out int y)
