@@ -705,10 +705,10 @@ public static partial class AIBody
             int2 t;
             if (at.HasValue) t = at.Value;
             else { var p = Pos(server, player); t = craft ? new int2(AIShare.StandingBase(p.x, p.z).X, AIShare.StandingBase(p.x, p.z).Y) : TileOf(p); }
-            var d = AIShare.ChestPlaceCheckAt(server, player, t.x, t.y, craft, id, 1, "test");
+            var d = AIShare.ChestPlaceCheckAt(server, t.x, t.y, craft, id, "test");
             if (!d.Checked) return true;
             AIPlayerSpikeMod.Log($"TEST-ONLY {AIAgent.Cur.Name}: {(craft ? "craft" : "place")} {d.Log}");
-            AIShare.ChestTaken(d);   // the test command taken: allowed → the mark, skipped → a spare may take the group (review-k34 B1)
+            AIShare.ChestTaken(d);   // the test command taken: the base's placing mark (review-k34 B1)
             if (d.Allow) return true;
             AIPlayerSpikeMod.Reply($"[시험용] {d.Why}");
             return false;

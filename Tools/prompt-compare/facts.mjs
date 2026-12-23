@@ -206,7 +206,7 @@ export const LEGACY_PREFIXES_8C = [
 const LEGACY_PREFIX_STEMS_8C = LEGACY_PREFIXES_8C.map((p) => p.slice(0, -1)).join('|');
 const LEGACY_PREFIX_8C_RE = new RegExp(`^(${LEGACY_PREFIX_STEMS_8C}):`);
 const LEGACY_PREFIX_8C_STRIP_RE = new RegExp(`^(?:${LEGACY_PREFIX_STEMS_8C}): ?`);
-export const KEPT_PREFIX_8C_RE = /^(?:stash|gear|store|tidy|unused):/;
+export const KEPT_PREFIX_8C_RE = /^(?:stash|lock|gear|store|tidy|unused):/;
 export const LEGACY_PHRASES_8C = [
   { id: 'F1', from: '(새 어림은 사건 글로)', to: '(기다림이 늘면 다시 알림)' },
   { id: 'F2', from: '(why=boss-flee)', to: '' },
@@ -731,7 +731,7 @@ export const FACTS = [
     }
     return out;
   } },
-  { id: 'events.kept_prefix_8c', stage: 'none', what: '8c 유지 표지 5종(stash/gear/store/tidy/unused) 발생 수(참고 계측)', find({ report: r }) {
+  { id: 'events.kept_prefix_8c', stage: 'none', what: '8c 유지 표지 6종(stash/lock/gear/store/tidy/unused) 발생 수(참고 계측)', find({ report: r }) {
     const out = [];
     const evs = Array.isArray(r.events) ? r.events : [];
     let seq = 0;

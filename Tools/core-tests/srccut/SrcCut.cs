@@ -63,6 +63,14 @@ public class SrcCut : Task
         return null;
     }
 
+    // the brain's part of a guard fight's target: the frame's entry checks, the joined enemies, the body's assignment
+    static readonly string[] GuardBrainHeads =
+    {
+        "internal static void CombatScriptNoteGuardEval(", "internal static bool CombatScriptGuardEvalNow(", "private static bool CombatScriptGuardEntry(",
+        "private static void CombatScriptJoinGuard(", "private static void CombatScriptObserveGuardFoes(", "internal static void CombatScriptGuardAssign(",
+        "private static void CombatScriptGuardArm(", "internal static void CombatScriptGuardPromote(",
+    };
+
     readonly StringBuilder _out = new StringBuilder();
     void Class(string head, string from, (string text, string fallback)[] members)
     {
@@ -284,7 +292,9 @@ public class SrcCut : Task
                 _out.Append("namespace TradeScene {\n").Append(Read(file)).Append("\n}\n");
             // Real store-route, chest-report, deposit, and owed-store entry points on minimal game stand-ins (StoreRouteScene.cs).
             {
-                string sr = Read("AIShare.StoreRoute.cs"), cr = Read("AIShare.ChestReport.cs"), dp = Read("AIShare.Deposits.cs"), ow = Read("AIShare.OwedStore.cs");
+                string sr = Read("AIShare.StoreRoute.cs"), cr = Read("AIShare.ChestReport.cs"), dp = Read("AIShare.Deposits.cs"), ow = Read("AIShare.OwedStore.cs"), td = Read("AIShare.Tidy.cs"), pr = Read("AIPlanner.StoreRoute.cs"), ps = Read("AIPlanner.Share.cs"), ca = Read("AIChestAreas.cs");
+                int caOpen = ca.IndexOf("public static class AIChestAreas", StringComparison.Ordinal);
+                if (caOpen < 0) throw new InvalidOperationException("StoreRouteScene AIChestAreas");
                 var roledMin = System.Text.RegularExpressions.Regex.Match(sr, @"public const long RoledMinMs = \d+;");
                 var maxPlans = System.Text.RegularExpressions.Regex.Match(dp, @"public const int MaxPlans = \d+;");
                 if (!roledMin.Success || !maxPlans.Success) throw new InvalidOperationException("StoreRouteScene constants");
@@ -297,8 +307,11 @@ public class SrcCut : Task
                     "internal static bool StoreBase(",
                     "internal static string StoreItemName(",
                     "internal static ExpandResult StoreRouteExpand(",
+                    "private static ExpandResult ExpandIn(",
                     "internal static string CodeStoreRepick(",
                     "public static bool StoreRoledChests(",
+                    "public static bool StoreRoledChestsMain(",
+                    "public static bool StoreRoledChestsFor(",
                     "private static bool StoreRoledChestsOf(",
                     "internal static bool SortFullAt(",
                 };
@@ -316,9 +329,45 @@ public class SrcCut : Task
                 sb.Append(Member(dp, "internal static ShareChestSpot DepositChestInInternal(") ?? throw new InvalidOperationException("StoreRouteScene DepositChestInInternal")).Append("\n");
                 sb.Append(Member(dp, "internal static ShareChestSpot PickByWay(") ?? throw new InvalidOperationException("StoreRouteScene PickByWay")).Append("\n");
                 sb.Append(Member(ow, "internal static OwedStorePick OwedStoreTurn(") ?? throw new InvalidOperationException("StoreRouteScene OwedStoreTurn")).Append("\n");
-                sb.Append("}\n}\n");
+                sb.Append(Member(td, "private static void TidyItemSteps(") ?? throw new InvalidOperationException("StoreRouteScene TidyItemSteps")).Append("\n");
+                sb.Append(Member(td, "private static ShareChestSpot TidyChest(") ?? throw new InvalidOperationException("StoreRouteScene TidyChest")).Append("\n");
+                sb.Append("}\npublic static partial class AIPlanner\n{\n");
+                sb.Append(Member(pr, "private static bool CodeStoreRecheck(") ?? throw new InvalidOperationException("StoreRouteScene CodeStoreRecheck")).Append("\n");
+                sb.Append(Member(ps, "private static void SoftSide(") ?? throw new InvalidOperationException("StoreRouteScene SoftSide")).Append("\n");
+                sb.Append("}\n").Append(ca.Substring(caOpen)).Append("\n}\n");
                 _out.Append(sb);
             }
+            // The bag rows of a store, the deposits and the carried list under a lock, and the step's lock check (BagLockScene.cs).
+            {
+                var sb = new StringBuilder("namespace BagLockScene\n{\nusing System;\nusing System.Collections.Generic;\npublic static partial class AIShare\n{\n");
+                foreach (var (file, head) in new[]
+                {
+                    ("AIShare.BagTidy.cs", "private static Dictionary<ObjectID, int> TidyBag("),
+                    ("AIShare.Tidy.cs", "private static List<(int id, int n)> AvailWallBagOf("),
+                    ("AIShare.Tidy.cs", "private static List<TidyItem> ReadTidyItems("),
+                    ("AIShare.Tidy.cs", "private static TidyItem TidyRowOf("),
+                    ("AIShare.Deposits.cs", "public static int OwedCount("),
+                    ("AIShare.Deposits.cs", "internal static int LockCap("),
+                    ("AIShare.Deposits.cs", "public static List<PlanStep> DepositSteps("),
+                    ("AIShare.StoreRoute.cs", "internal static string StoreItemName("),
+                    ("AIShare.StoreRoute.cs", "internal static bool StoreSlotLacksItem("),
+                    ("AIShare.ChestSortDefer.cs", "internal static void DeferLock("),
+                    ("AIShare.ChestSortDefer.cs", "internal static List<PlanStep> DeferReturnSteps("),
+                    ("AIShare.ChestSortDefer.cs", "private static void DeferRecount("),
+                    ("AIShare.ChestSortDefer.cs", "internal static List<(string item, int n)> DeferDeposits("),
+                    ("AIShare.ChestSortDefer.cs", "internal static bool DeferAny("),
+                    ("AIShare.ChestSortDefer.cs", "internal static bool DeferCarriedOnly("),
+                })
+                    sb.Append(RequiredMember(file, head)).Append("\n");
+                sb.Append("}\npublic static partial class AIPlanner\n{\n").Append(RequiredMember("AIPlanner.StoreRoute.cs", "private static bool LockRecheck(")).Append("\n")
+                  .Append(RequiredMember("AIPlanner.StoreRoute.cs", "private static string StoreStepItem(")).Append("\n")
+                  .Append(RequiredMember("AIPlanner.StoreRoute.cs", "internal static HashSet<string> LlmStoreItems(")).Append("\n}\n}\n");
+                _out.Append(sb);
+            }
+            // The whole AIPlanner.UnusedCarry.cs and the [안 씀] room check on minimal game stand-ins (UnusedTripScene.cs).
+            _out.Append("namespace UnusedTripScene\n{\n")
+                .Append(Read("AIPlanner.UnusedCarry.cs").Replace("using Unity.Entities;\n", "").Replace("using Unity.Mathematics;", "using global::Unity.Mathematics;"))
+                .Append("\npublic static partial class AIShare\n{\n").Append(Member(Read("AIShare.Unused.cs"), "internal static void UnusedChestRoom(") ?? throw new InvalidOperationException("UnusedTripScene UnusedChestRoom")).Append("\n}\n}\n");
             // Real smelt confirmation, OrderBack, and GoalDone paths on minimal game stand-ins (SmeltScene.cs).
             {
                 string sm = Read("AISmelt.cs");
@@ -480,6 +529,25 @@ public class SrcCut : Task
                 string guardBroken = Member(sk, "private bool GuardCurrentWeaponBroken(") ?? throw new InvalidOperationException("CombatCloseoutScene GuardCurrentWeaponBroken");
                 string guardWeapons = Member(sk, "private string GuardCheckWeapons(") ?? throw new InvalidOperationException("CombatCloseoutScene GuardCheckWeapons");
                 string guardStep = Member(sk, "private bool GuardOnlyStep(") ?? throw new InvalidOperationException("CombatCloseoutScene GuardOnlyStep");
+                string guardRange = Member(sk, "private static bool InSelfDefenceRange(") ?? throw new InvalidOperationException("CombatCloseoutScene InSelfDefenceRange");
+                string guardFollow = Member(sk, "private void GuardFollowPromotion(") ?? throw new InvalidOperationException("CombatCloseoutScene GuardFollowPromotion");
+                string walksIn = Member(sk, "private bool WalksIn(") ?? throw new InvalidOperationException("CombatCloseoutScene WalksIn");
+                string oneHitOf = Member(mn, "private int OneHitOf(") ?? throw new InvalidOperationException("CombatCloseoutScene OneHitOf");
+                // the guard fight's target, its change, a help that failed and the quiet; the breach executor stays a stand-in here
+                string gaSrc = Read("AICombatScriptSkill.GuardApproach.cs");
+                var guardTarget = new StringBuilder();
+                foreach (var head in new[]
+                {
+                    "private List<AICombatSense.Foe> GuardHelpables(", "private AICombatSense.Foe GuardSettle(", "private void GuardLeaveHeld(", "private bool GuardSwitch(",
+                    "private bool GuardRecheck(", "private void ClearFoeBoundState(", "private void GuardDrop(", "private BodyInput GuardFail(",
+                    "private BodyInput GuardQuietInput(", "private void GuardQuietEnd(", "private BodyInput GuardHandInput(",
+                })
+                    guardTarget.Append(Member(gaSrc, head) ?? throw new InvalidOperationException("CombatCloseoutScene " + head)).Append("\n");
+                var guardBrain = new StringBuilder();
+                foreach (var head in GuardBrainHeads)
+                    guardBrain.Append(Member(cb, head) ?? throw new InvalidOperationException("CombatCloseoutScene " + head)).Append("\n");
+                string allKilled = Member(cb, "private static bool CombatScriptAllKilled(") ?? throw new InvalidOperationException("CombatCloseoutScene CombatScriptAllKilled");
+                string mateInView = Member(Read("AIEdge.Reach.cs"), "internal static bool MateThreatInView(") ?? throw new InvalidOperationException("CombatCloseoutScene MateThreatInView");
                 string noThreatFront = Between(sk, "        // NoThreatHurt runs ahead of both 1:1 Fight and ManyFight; only a real targeting threat or approved guard target cancels it.\n", "\n        if (HoldRetryGo(") ?? throw new InvalidOperationException("CombatCloseoutScene NoThreatFront");
                 string fightEscOrder = Between(sk, "        if (!_st.GuardOnly)\n        {\n            string noArm = _st.Ranged ? KeepRanged(server, player, sense, target, now) : KeepWeapon(server, player, target, now);\n            if (noArm != null) return Leave(server, player, sense, target, \"무기 — \" + noArm, now);\n        }\n", "\n        // 2b: the eat") ?? throw new InvalidOperationException("CombatCloseoutScene FightEscapeOrder");
                 string meleeFightBody = Between(sk, "        // the hand: the melee slot (2b: AICombatDecide.PickWeapon at the take, again when it breaks or the target changes)\n", "\n    }\n\n    // Shared 15s stuck handler") ?? throw new InvalidOperationException("CombatCloseoutScene MeleeFightBody");
@@ -505,6 +573,9 @@ public class SrcCut : Task
                   .Append(newThreats).Append("\n")
                   .Append(guardProm).Append("\n")
                   .Append(guardAssign).Append("\n")
+                  .Append(guardBrain)
+                  .Append(allKilled).Append("\n")
+                  .Append("    public static bool AllKilled(CombatScriptRun run) => CombatScriptAllKilled(run, run.St);\n")
                   .Append(applyTakeover).Append("\n")
                   .Append(flightEndAt).Append("\n")
                   .Append(rangedOpenAny1).Append("\n")
@@ -520,7 +591,7 @@ public class SrcCut : Task
                   .Append(gapEnd).Append("\n")
                   .Append("    public static void LogGapStart(CombatScriptRun run, int fightN, float now, string skillName) => CombatScriptLogGapStart(run, fightN, now, skillName);\n")
                   .Append("    public static void LogGapEnd(CombatScriptRun run, int fightN, float now) => CombatScriptLogGapEnd(run, fightN, now);\n")
-                  .Append("    internal static CombatObserved ObserveTail(World server, Entity player, float now, CombatScriptRun run, bool taking, List<(Entity e, ObjectID id, float3 pos, float dist)> guardFoes)\n    {\n        var em = server.EntityManager;\n")
+                  .Append("    internal static CombatObserved ObserveTail(World server, Entity player, float now, CombatScriptRun run, bool taking, List<(Entity e, ObjectID id, float3 pos, float dist)> guardFoes)\n    {\n        Time.frameCount++;\n        var em = server.EntityManager;\n")
                   .Append(obsTailHead).Append(obsTail).Append("\n    }\n")
                   .Append("    public static CombatObserved RunCombatScriptLeave(World server, Entity player, float now, CombatScriptRun run, bool taking, CombatSafety safety, bool retakeWaits)\n        => CombatScriptLeave(server, player, now, run, taking, safety, retakeWaits);\n")
                   .Append("    public static void RecordOutsideStopBurst(CombatScriptRun run, float now)\n    {\n        var st = run.St;\n        var cause = CombatEndCause.OutsideStop;\n        var fx = st.ApplyEnd(cause, CombatScriptParams.Default, now, \"외부 중단\");\n        if (cause == CombatEndCause.OutsideStop && !fx.HandBack)\n        {\n")
@@ -540,6 +611,11 @@ public class SrcCut : Task
                   .Append(guardBroken).Append("\n")
                   .Append(guardWeapons).Append("\n")
                   .Append(guardStep).Append("\n")
+                  .Append(guardRange).Append("\n")
+                  .Append(guardFollow).Append("\n")
+                  .Append(walksIn).Append("\n")
+                  .Append(oneHitOf).Append("\n")
+                  .Append(guardTarget)
                   .Append(keepRanged5).Append("\n")
                   .Append(keepRanged6).Append("\n")
                   .Append(tryKiteBreak).Append("\n")
@@ -560,7 +636,7 @@ public class SrcCut : Task
                   .Append("    public BodyInput RunFirstMeleeInput(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, EatOut eat, float now)\n    {\n        var P = CombatScriptParams.Default;\n        var em = server.EntityManager;\n        bool commit = false, hurt = false;\n        object cview = null; int chargeN = 0;\n")
                   .Append(meleeFightBody).Append("\n    }\n")
                   .Append("    public BodyInput RunFirstRangedInput(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, EatOut eat, float now)\n        => ShootFight(server, player, now, sense, target, eat, false, false);\n")
-                  .Append("}\n}\n");
+                  .Append("}\npublic static partial class AIEdge\n{\n").Append(mateInView).Append("\n}\n}\n");
                 _out.Append(sb);
             }
             string stepScript = Read("AIBrain.StepScript.cs");
@@ -600,6 +676,7 @@ public class SrcCut : Task
                 string nthDoneTail = Between(sk, nthDoneHead, "\n        return EndSelf(CombatSelfEnd.ModeEnded, \"무위협 피격 정리 뒤 비전투 복귀\");") ?? throw new InvalidOperationException("CombatGuardScene NoThreatDone");
                 string healing = RequiredMember("AIBrain.Candidates.Food.cs", "public void Healing(");
                 string hzBody = Between(hz, "public sealed class HazardStepSkill : AISkill\n{", "\n}\n") ?? throw new InvalidOperationException("HazardSkillScene HazardStepSkill");
+                string walkOnGround = Member(sk, "internal static float2 WalkOnGround(") ?? throw new InvalidOperationException("HazardSkillScene WalkOnGround");
                 var sb = new StringBuilder();
                 sb.Append("namespace CombatGuardScene\n{\nusing System;\nusing System.Collections.Generic;\nusing System.Text;\nusing global::Unity.Mathematics;\npublic static partial class AIBrain\n{\n")
                   .Append(blocked[0].Value).Append("\n")
@@ -632,11 +709,13 @@ public class SrcCut : Task
                   .Append(ncShooter).Append("\n")
                   .Append("}\n}\n")
                   .Append("namespace HazardSkillScene\n{\nusing System;\nusing System.Collections.Generic;\nusing global::Unity.Mathematics;\npublic sealed partial class HazardStepSkill : AISkill\n{")
-                  .Append(hzBody).Append("\n}\n}\n");
+                  .Append(hzBody).Append("\n}\npublic static partial class CombatScriptSkill\n{\n")
+                  .Append(walkOnGround.Replace("WalkOnGround(", "RealWalkOnGround(")).Append("\n}\n}\n");
                 _out.Append(sb);
             }
-            // Real GuardApproach executor (entire AICombatScriptSkill.GuardApproach.cs), EndGuardHelp, PendingBaseWallBook,
-            // and AIBrain.OnSkillEnded extracted verbatim on minimal game stand-ins (GuardApproachScene.cs).
+            // Real guard fight: the whole AICombatScriptSkill.GuardApproach.cs (target, change, failure, quiet, breach executor), GuardOnlyStep and its
+            // place in Fight, the shift to the many body, the observation's mate-guard part, EndGuardHelp, PendingBaseWallBook, and
+            // AIBrain.OnSkillEnded extracted verbatim on minimal game stand-ins (GuardApproachScene.cs).
             {
                 string ga = Read("AICombatScriptSkill.GuardApproach.cs");
                 int gaOpen = ga.IndexOf("public sealed partial class CombatScriptSkill", StringComparison.Ordinal);
@@ -651,6 +730,16 @@ public class SrcCut : Task
                 string guardBroken = Member(sk, "private bool GuardCurrentWeaponBroken(") ?? throw new InvalidOperationException("GuardApproachScene GuardCurrentWeaponBroken");
                 string guardWeapons = Member(sk, "private string GuardCheckWeapons(") ?? throw new InvalidOperationException("GuardApproachScene GuardCheckWeapons");
                 string resetFightOnGa = Member(sk, "private void ResetFightOnClocks(") ?? throw new InvalidOperationException("GuardApproachScene ResetFightOnClocks");
+                var guardSkill = new StringBuilder();
+                foreach (var head in new[]
+                {
+                    "private static bool InSelfDefenceRange(", "private void SuppressFailedGuardEnd(", "private BodyInput HandleGuardApproachFail(", "private void ClearLocalDetour(",
+                    "private AICombatSense.Foe TargetForFight(", "private void GuardFollowPromotion(", "private bool WalksIn(", "private float2 WalkToAttack(",
+                    "private void PauseQuietClockForDetour(",
+                })
+                    guardSkill.Append(Member(sk, head) ?? throw new InvalidOperationException("GuardApproachScene " + head)).Append("\n");
+                const string fightGuardHead = "        if (_st.GuardOnly && target != null && target.E != AIBrain.CombatScriptHeld) target = null;";
+                string fightGuard = Between(sk, fightGuardHead, "\n        // P1a (3.5.1-4): the flight tried again") ?? throw new InvalidOperationException("GuardApproachScene Fight guard part");
 
                 string bw = Read("AIBrain.BaseWalls.cs");
                 int pbStart = bw.IndexOf("internal static class PendingBaseWallBook", StringComparison.Ordinal);
@@ -663,6 +752,52 @@ public class SrcCut : Task
                 string manyThreatLoop = Between(mn, "        foreach (var f in sense.Foes)\n        {\n", "\n            t.LineOpen = ManyLineOpen(")
                     ?? throw new InvalidOperationException("GuardApproachScene ManyThreats loop");
 
+                string manyShift = Member(mn, "private bool ManyShiftSeen(") ?? throw new InvalidOperationException("GuardApproachScene ManyShiftSeen");
+                string oneMelee = Member(mn, "private bool OneMelee(") ?? throw new InvalidOperationException("GuardApproachScene OneMelee");
+                string manyStart = RequiredMember("AICombatScriptSkill.Many.cs", "private void ManyStart(");
+                // the many body's frame to the input it returns; the scene sees whom it fights (Fights)
+                const string manyTargetEnd = "        // the switches (3.6)\n";
+                string manyFrame = Between(mn, "        // ---- the frame\n", "\n    }\n\n    // the threats of this frame (design 3.1)") ?? throw new InvalidOperationException("GuardApproachScene many frame");
+                if (!manyFrame.Contains(manyTargetEnd)) throw new InvalidOperationException("GuardApproachScene many target");
+                manyFrame = manyFrame.Replace(manyTargetEnd, "        Fights = tf;\n" + manyTargetEnd);
+                string manyHits = RequiredMember("AICombatScriptSkill.Many.cs", "private int OneHitOf(") + "\n" + RequiredMember("AICombatScriptSkill.Many.cs", "private void TellsNow(");
+                // passing a boss: the one walk of the bodies, and the flight's frame of it
+                string passBy = RequiredMember("AICombatScriptSkill.cs", "private bool TryPassByBossDodge(") + "\n" + RequiredMember("AICombatScriptSkill.cs", "private float2 PassByWalk(");
+                string fleePass = Between(Read("AICombatScriptSkill.Flee.cs"), "        if (bossPassBy && now - _fStartAt < limit)\n        {\n", "\n        }\n        switch (AICombatFlee.EndStep(") ?? throw new InvalidOperationException("GuardApproachScene flight pass-by");
+                // the one reading of the attacks foretold near me, and the non-combat step on it beside the scene's stand-in of the same name
+                string readTells = RequiredMember("AIBrain.CombatScript.cs", "internal static void ReadTells(") + "\n"
+                    + RequiredMember("AIBrain.CombatScript.cs", "internal static bool TryReadNonCombatTellSidestep(").Replace("TryReadNonCombatTellSidestep(", "RealTellSidestep(");
+                string chargeOn = RequiredMember("AICombatScriptSkill.Commit.cs", "internal static bool ChargeOn(");
+                string kiteLineShut = Member(Read("AICombatScriptSkill.Shoot.cs"), "private void UpdateKiteLineShut(") ?? throw new InvalidOperationException("GuardApproachScene UpdateKiteLineShut");
+
+                // the shot's dodge and the rule of a step while a shot comes: the whole AICombatScriptSkill.Range.cs. The scene stands before the two
+                // it may answer itself (RangeDodge, RangeKeepsClear).
+                string rgSrc = Read("AICombatScriptSkill.Range.cs");
+                int rgOpen = rgSrc.IndexOf("public sealed partial class CombatScriptSkill", StringComparison.Ordinal);
+                int rgBrace = rgOpen >= 0 ? rgSrc.IndexOf('{', rgOpen) : -1, rgClose = rgSrc.LastIndexOf('}');
+                if (rgBrace < 0 || rgClose <= rgBrace) throw new InvalidOperationException("GuardApproachScene Range body");
+                string rangeBody = rgSrc.Substring(rgBrace + 1, rgClose - rgBrace - 1);
+                foreach (var name in new[] { "RangeDodge(World server", "RangeKeepsClear(AICombatSense.Reads sense" })
+                {
+                    if (!rangeBody.Contains("private bool " + name)) throw new InvalidOperationException("GuardApproachScene " + name);
+                    rangeBody = rangeBody.Replace("private bool " + name, "private bool Real" + name);
+                }
+                string manyShot = Between(mn, "        // the straight shot's dodge (the most urgent shooter, AICombatScriptSkill.Range.cs) — once a frame\n", "\n        int shotPer = _st.Ranged") ?? throw new InvalidOperationException("GuardApproachScene many shot's dodge");
+                // the one who shot it among the threats: its lane and the dodge as its hazard
+                string manyShooter = Between(mn, "                    // a straight shooter, and a guessed kind whose only attack is a straight shot: the shot's lane and its dodge\n", "\n                    // Mixed non-boss charger") ?? throw new InvalidOperationException("GuardApproachScene many shooter");
+
+                // the walk's door step and its clocks (the scene's walk with Real): what a dodge leaves out of them, the running door step, the walk that
+                // does not move
+                var walkReal = new StringBuilder();
+                foreach (var head in new[] { "public void Waited(", "private bool TryStartDoorStep(", "private bool RunDoorStep(", "private WalkStatus FinishFailed(", "private WalkStatus FailTimeout(" })
+                    walkReal.Append(RequiredMember("AIWalkStep.cs", head)).Append("\n");
+                string wkSrc = Read("AIWalkStep.cs");
+                const string wkMoveHead = "        if (math.distance(pos.xz, _lastWalkMovePos.xz) >= 0.4f)\n", wkStuckHead = "        float movedSinceProgress = ";
+                string wkMove = Between(wkSrc, wkMoveHead, "\n        // Within path tolerance while waiting on caller work reach") ?? throw new InvalidOperationException("GuardApproachScene walk clocks");
+                string wkStuck = Between(wkSrc, wkStuckHead, "\n            CaptureStuckAnchor(pos);") ?? throw new InvalidOperationException("GuardApproachScene walk stuck clock");
+                walkReal.Append("    private WalkStatus RealClocks(World server, Entity player, float3 pos, int2 cur, float now, out BodyInput input)\n    {\n        bool reachedAtEntry = false, bypassDoorWait = false; int holdSlot = -1;\n        input = new BodyInput { slot = holdSlot };\n")
+                    .Append(wkMoveHead).Append(wkMove).Append("\n").Append(wkStuckHead).Append(wkStuck).Append("\n        }\n        return WalkStatus.Moving;\n    }\n");
+
                 string br = Read("AIBrain.cs");
                 const string onEndHead = "        bool suppressGuardEnd = ConsumeSuppressGuardEndCall(s);\n";
                 string onEndTail = Between(br, onEndHead, "\n    public static void HandleGoalCommand(") ?? throw new InvalidOperationException("GuardApproachScene OnSkillEnded tail");
@@ -670,24 +805,59 @@ public class SrcCut : Task
                 string csSrc = Read("AIBrain.CombatScript.cs");
                 string supNext = Member(csSrc, "internal static void SuppressNextGuardEndCall(") ?? throw new InvalidOperationException("GuardApproachScene SuppressNextGuardEndCall");
                 string supConsume = Member(csSrc, "internal static bool ConsumeSuppressGuardEndCall(") ?? throw new InvalidOperationException("GuardApproachScene ConsumeSuppressGuardEndCall");
+                var guardObs = new StringBuilder();
+                foreach (var head in GuardBrainHeads)
+                    guardObs.Append(Member(csSrc, head) ?? throw new InvalidOperationException("GuardApproachScene " + head)).Append("\n");
+                foreach (var head in new[]
+                {
+                    "internal static bool CombatScriptIsGuarding(", "internal static void CombatScriptSetHeld(", "private static void CombatScriptObserveGuardPromote(",
+                    "private static void CombatScriptAssignGuardTake(", "private static Entity CombatScriptNearestMine(", "private static CombatFightCategory CombatScriptCategoryOf(",
+                })
+                    guardObs.Append(Member(csSrc, head) ?? throw new InvalidOperationException("GuardApproachScene " + head)).Append("\n");
+                string obsLoop = Between(csSrc, "            if (enemy.d > scanRange) continue;\n", "\n        _inCombat = AICombatChoices.Observe(server, run.Threats.Count > 0, now, \"script\");")
+                    ?? throw new InvalidOperationException("GuardApproachScene observation loop");
+                const string obsRestHead = "        // Promote from NoThreatOnly only when a real targeting threat or an approved mate-guard target is present.\n";
+                string obsRest = Between(csSrc, obsRestHead, "\n    }\n\n    private static void CombatScriptObserveGuardPromote(") ?? throw new InvalidOperationException("GuardApproachScene observation rest");
+                string reachSrc = Read("AIEdge.Reach.cs");
+                string mateInViewGa = Member(reachSrc, "internal static bool MateThreatInView(") ?? throw new InvalidOperationException("GuardApproachScene MateThreatInView");
+                string guardThreat = Member(reachSrc, "private static bool GuardThreat(") ?? throw new InvalidOperationException("GuardApproachScene GuardThreat");
+                string noteThreat = Member(Read("AIBrain.CombatChoices.cs"), "internal static void NoteThreat(") ?? throw new InvalidOperationException("GuardApproachScene NoteThreat");
 
                 var sb = new StringBuilder();
                 sb.Append("namespace GuardApproachScene\n{\nusing System;\nusing System.Collections.Generic;\nusing PugTilemap;\nusing Unity.Entities;\nusing global::Unity.Mathematics;\nusing UnityEngine;\n")
                   .Append("public sealed partial class CombatScriptSkill\n{\n")
                   .Append(gaBody).Append("\n")
+                  .Append(rangeBody).Append("\n")
                   .Append(endGuard).Append("\n")
                   .Append(guardBroken).Append("\n")
                   .Append(guardWeapons).Append("\n")
                   .Append(guardStep).Append("\n")
                   .Append(resetFightOnGa).Append("\n")
+                  .Append(guardSkill)
+                  .Append(manyShift).Append("\n")
+                  .Append(oneMelee).Append("\n")
+                  .Append(manyStart).Append("\n")
+                  .Append(kiteLineShut).Append("\n")
+                  .Append(manyHits).Append("\n")
+                  .Append(chargeOn).Append("\n")
+                  .Append(passBy).Append("\n")
+                  .Append("    public BodyInput RunFleePass(World server, Entity player, float now, AICombatSense.Reads sense)\n    {\n        if (!AICombatBossRead.TryReadNonTargetPassByDodge(server, player, sense, now, out _, out Entity passBoss, out string passName, includeNonAllowedTargets: true)) return BodyInput.Idle;\n")
+                  .Append(fleePass).Append("\n    }\n")
+                  .Append("    public void RunFailedGuardEnd() => SuppressFailedGuardEnd();\n")
+                  .Append("    public BodyInput RunGuardFrame(World server, Entity player, float now, AICombatSense.Reads sense)\n    {\n        Fights = null;\n        var em = server.EntityManager;\n        var target = TargetForFight(sense, em);\n        GuardApproachPreCheck(server, player, sense, target, now);\n")
+                  .Append(fightGuardHead).Append(fightGuard)
+                  .Append("\n        var eat = EatStep(server, player, sense, target, now);\n        if (GuardApproachTick(server, player, now, sense, target, eat, out var gaIn)) return gaIn;\n        if (TryPassByBossDodge(server, player, sense, eat, now, out var passOut)) return passOut;\n        _st.Dodging = BodyDodges;\n        Fights = target;\n        return BodyInput.Idle;\n    }\n")
+                  .Append("    private BodyInput RunManyFrame(World server, Entity player, float now, AICombatSense.Reads sense, AICombatSense.Foe target, EatOut eat)\n    {\n        var P = CombatScriptParams.Default;\n        var em = server.EntityManager;\n        bool hurt = false;\n")
+                  .Append(manyFrame).Append("\n    }\n")
                   .Append("    public void RunPreCheck(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, float now) => GuardApproachPreCheck(server, player, sense, target, now);\n")
                   .Append("    public bool RunApproachTick(World server, Entity player, float now, AICombatSense.Reads sense, AICombatSense.Foe target, EatOut eat, out BodyInput outIn) => GuardApproachTick(server, player, now, sense, target, eat, out outIn);\n")
                   .Append("    public bool RunGuardOnlyStep(World server, Entity player, AICombatSense.Reads sense, ref AICombatSense.Foe target, float now, out BodyInput endOut) => GuardOnlyStep(server, player, sense, ref target, now, out endOut);\n")
                   .Append("    public void RunAbort(World server, Entity player, float now, string why, bool restoreWeapon) => AbortGuardApproach(server, player, now, why, restoreWeapon);\n")
-                  .Append("    public void RunFail(World server, Entity player, AICombatSense.Foe target, float now, string why, out BodyInput endOut) => FailGuardApproach(server, player, target, now, why, out endOut);\n")
+                  .Append("    public void RunFail(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, float now, string why, out BodyInput failOut) => FailGuardApproach(server, player, sense, target, now, why, out failOut);\n    public BodyInput RunHelpFail(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, float now, string why) => HandleGuardApproachFail(server, player, sense, target, why, now, allowAltDetour: false);\n")
                   .Append("    public void RunCleanup(World server, float now) => GuardApproachCleanup(server, now);\n")
-                  .Append("    private void ManyThreats(World server, Entity player, float now, AICombatSense.Reads sense, bool hurt)\n    {\n        var P = CombatScriptParams.Default;\n        _mT.Clear(); _mF.Clear();\n        int shotPer = 0;\n        foreach (var f in sense.Foes)\n        {\n")
-                  .Append(manyThreatLoop).Append("\n            _mT.Add(t); _mF.Add(f);\n        }\n    }\n")
+                  .Append("    private void ManyThreats(World server, Entity player, float now, AICombatSense.Reads sense, bool hurt)\n    {\n        var P = CombatScriptParams.Default;\n        _mT.Clear(); _mF.Clear();\n")
+                  .Append(manyShot).Append("\n        int shotPer = 0;\n        foreach (var f in sense.Foes)\n        {\n")
+                  .Append(manyThreatLoop).Append("\n            if (ThreatFill != null) t = ThreatFill(f, t);\n").Append(manyShooter).Append("\n            _mT.Add(t); _mF.Add(f);\n        }\n    }\n")
                   .Append("    public BodyInput RunManyFightGuardApproach(World server, Entity player, float now, AICombatSense.Reads sense, AICombatSense.Foe target, out bool returnedEarly)\n    {\n        var P = CombatScriptParams.Default;\n        var em = server.EntityManager;\n        bool hurt = false;\n        returnedEarly = true;\n        ManyThreats(server, player, now, sense, hurt);\n")
                   .Append(manyGuardBody).Append("\n        returnedEarly = false;\n        return BodyInput.Idle;\n    }\n")
                   .Append("    public bool IsRestoringWeapon => _gRestoringWeapon;\n")
@@ -699,14 +869,30 @@ public class SrcCut : Task
                   .Append("    public AIWalkStep WalkDriver => _gWalk;\n")
                   .Append("    public SwungBaseWallRecord SwungWall => _gSwungBaseWall;\n")
                   .Append("}\n")
+                  .Append("public sealed partial class AIWalkStep\n{\n").Append(walkReal).Append("}\n")
                   .Append(pbBody).Append("\n")
+                  .Append("public static partial class AIEdge\n{\n").Append(mateInViewGa).Append("\n").Append(guardThreat).Append("\n}\n")
+                  .Append("public static partial class AICombatChoices\n{\n").Append(noteThreat).Append("\n}\n")
                   .Append("public static partial class AIBrain\n{\n")
+                  .Append(guardObs)
+                  .Append("    public static CombatObserved ObserveGuard(World server, Entity player, float now, bool taking, List<(Entity e, ObjectID id, float d)> enemies)\n    {\n        var run = Run;\n        var em = server.EntityManager;\n        run.Threats.Clear(); run.Mine.Clear(); run.Names.Clear(); run.Others = 0; run.MineFoes.Clear();\n        var guardFoes = new List<(Entity e, ObjectID id, float3 pos, float dist)>();\n        float range = 8f;\n        foreach (var enemy in enemies)\n        {\n            var epos = AICombatSense.Cur.By[enemy.e].Pos;\n")
+                  .Append(obsLoop)
+                  .Append("\n        _inCombat = AICombatChoices.Observe(server, run.Threats.Count > 0, now, \"script\");\n        CombatScriptObserveGuardPromote(server, player, AICombatSense.Cur, run, taking, now);\n")
+                  .Append(obsRestHead).Append(obsRest).Append("\n    }\n")
+                  .Append(readTells).Append("\n")
                   .Append(supNext).Append("\n")
                   .Append(supConsume).Append("\n")
                   .Append("    public static void OnSkillEnded(AISkill s, float now)\n    {\n        string st = s.Status == SkillStatus.Done ? \"완료\" : s.Status == SkillStatus.Failed ? \"실패\" : \"취소\";\n")
                   .Append(onEndHead).Append(onEndTail).Append("\n")
                   .Append("}\n}\n");
                 _out.Append(sb);
+            }
+            // Real AICombatBossRead.TryReadNonTargetPassByDodge on minimal stand-ins (PassByReadScene.cs).
+            {
+                var sb = new StringBuilder("namespace PassByReadScene\n{\nusing System;\nusing System.Collections.Generic;\nusing global::Unity.Mathematics;\npublic static partial class AICombatBossRead\n{\n");
+                foreach (var h in new[] { "private static PassByMemory PassByMem(", "private static float2 ReadPassByPrev(", "public static bool TryReadNonTargetPassByDodge(" })
+                    sb.Append(RequiredMember("AICombatBossRead.cs", h)).Append("\n");
+                _out.Append(sb).Append("}\n}\n");
             }
             // Real AICombatRules.EvaluateGuardHelp + PlanGuardBreach + TakenIn extracted verbatim on minimal stand-ins (GuardRulesScene in GuardApproachScene.cs).
             {
@@ -726,7 +912,7 @@ public class SrcCut : Task
                   .Append("}\n}\n");
                 _out.Append(sb);
             }
-            // Real AIDigFillDebtBook, AITunnelSkill.Owe, AIShare.Tidy wall-block hold, PendingBaseWallBook, and hosted=false leave block (DebtBookScene in GuardApproachScene.cs).
+            // Real AIDigFillDebtBook, AITunnelSkill.Owe, AIShare.Tidy debt keep, PendingBaseWallBook, and hosted=false leave block (DebtBookScene in GuardApproachScene.cs).
             {
                 string db = Read("AIDigFillDebtBook.cs");
                 int dbOpen = db.IndexOf("public static class AIDigFillDebtBook", StringComparison.Ordinal);
@@ -739,7 +925,7 @@ public class SrcCut : Task
                 string oweMethod = Member(tun, "private void Owe(") ?? throw new InvalidOperationException("DebtBookScene AITunnelSkill.Owe");
 
                 string tidy = Read("AIShare.Tidy.cs");
-                string tidyKeepBlock = Between(tidy, "        var availWallBag = AvailWallBagOf(rawBag, me, keepCarried);\n", "\n        int widenLeft = -1")
+                string tidyKeepBlock = Between(tidy, "        var availWallBag = AvailWallBagOf(plain, me, keepCarried);\n", "\n        int widenLeft = -1")
                     ?? throw new InvalidOperationException("DebtBookScene AIShare.Tidy debtKeep block");
 
                 string bw = Read("AIBrain.BaseWalls.cs");
@@ -887,7 +1073,8 @@ public class SrcCut : Task
                     "private static int ProbeAreaGoRoute(",
                     "internal static DestApproachProbe EvaluatePlaceApproach(",
                     "private static DestApproachProbe EvaluatePlaceApproachCore(",
-                    "private static bool SkipsBy(",
+                    "private static int ChestsDown(",
+                    "private static bool ChestsLeft(",
                     "private static bool WouldChestSkipReadOnly(",
                     "private static string ChestSkip(",
                     "internal static string ApproachBlockFact(",
@@ -909,7 +1096,7 @@ public class SrcCut : Task
                 sb.Append("}\n}\n");
                 _out.Append(sb);
             }
-            // Real AIShare.ChestSort.cs read-only vs mutating ChestPlaceCheck / Judge / Roles / RolesFor / TakePlacedG (ChestSortProbeScene.cs).
+            // Real AIShare.ChestSort.cs ChestPlaceCheck / Judge (ChestSortProbeScene.cs).
             {
                 string chestSortSrc = Read("AIShare.ChestSort.cs");
                 var sb = new StringBuilder();
@@ -918,9 +1105,6 @@ public class SrcCut : Task
                 foreach (var h in new[] {
                     "public static ChestSortScope ScopeOfBase(",
                     "public static ChestPlaceDecision ChestPlaceCheck(",
-                    "private static ChestRoleStore Roles(",
-                    "private static ChestRoleTable RolesFor(",
-                    "private static int TakePlacedG(",
                     "private static ChestPlaceDecision Judge(",
                 })
                     sb.Append(Member(chestSortSrc, h) ?? throw new InvalidOperationException("ChestSortProbeScene AIShare " + h)).Append("\n");

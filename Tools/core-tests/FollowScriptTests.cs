@@ -109,6 +109,7 @@ public static class FollowScriptTests
         GraveAndWiringAst();
         CoopFollowDangerAndHostStill();
         CoopMultiHumanHostStill();
+        LeaderBossHuntFollowStand();
     }
 
     static void RegistryAndFollowDigs()
@@ -846,5 +847,141 @@ public static class FollowScriptTests
             TeammateScene.UnityEngine.Time.realtimeSinceStartup = prevTime;
             TeammateScene.Manager.camera.gameCamera.orthographicSize = prevOrtho;
         }
+    }
+
+    static void LeaderBossHuntFollowStand()
+    {
+        // 1a) Leader hunting a boss I cannot assist while I stand 2 tiles beside leader (danger zone) -> steps to outer escape tile first
+        var stNoAssistEsc = new MoveRunState(901);
+        var escRow = new MoveRunRow { Kind = "dig", Key = "dig:212,0", ExKey = "dig:212,0", Progress = true, WalkOnly = true, X = 212f, Y = 0f, Dist = 10f };
+        var fNoAssistDanger = Facts(0f, 202f, 0f, hostVisible: true, hostNear: true, hx: 200f, hy: 0f, hostKey: "follow:10");
+        fNoAssistDanger.HostIsAi = true; fNoAssistDanger.HostHuntBoss = true; fNoAssistDanger.HostHuntMobile = true;
+        fNoAssistDanger.HostHuntAssistAllowed = false; fNoAssistDanger.HostHuntSafeStand = false; fNoAssistDanger.HostHuntStandKey = "dig:212,0";
+        var rNoAssistDanger = Rows(escRow, HostWaitRow("wait:host:10"), Ctl("wait"));
+        var pNoAssistStep = stNoAssistEsc.Decide(rNoAssistDanger, fNoAssistDanger, P);
+        var fNoAssistMoving = Facts(1f, 206f, 0f, hostVisible: true, hostNear: false, hx: 200f, hy: 0f, hostKey: "follow:10", runningKey: "dig:212,0");
+        fNoAssistMoving.HostIsAi = true; fNoAssistMoving.HostHuntBoss = true; fNoAssistMoving.HostHuntMobile = true;
+        fNoAssistMoving.HostHuntAssistAllowed = false; fNoAssistMoving.HostHuntSafeStand = false; fNoAssistMoving.HostHuntStandKey = "dig:212,0";
+        var pNoAssistCont = stNoAssistEsc.Decide(Rows(Ctl("continue", "dig:212,0"), Ctl("wait")), fNoAssistMoving, P);
+        // 1b) Once outside danger zone (HostHuntSafeStand=true) -> DangerWait holds cleanly
+        var fNoAssistSafe = Facts(3f, 212f, 0f, hostVisible: true, hostNear: false, hx: 200f, hy: 0f, hostKey: "follow:10");
+        fNoAssistSafe.HostIsAi = true; fNoAssistSafe.HostHuntBoss = true; fNoAssistSafe.HostHuntMobile = true;
+        fNoAssistSafe.HostHuntAssistAllowed = false; fNoAssistSafe.HostHuntSafeStand = true;
+        var pNoAssistWait = stNoAssistEsc.Decide(Rows(FollowRow("follow:10", host: true), Ctl("wait")), fNoAssistSafe, P);
+        bool noAssistOk = pNoAssistStep.Rule == "M-보스동행자리이동" && KeyOf(rNoAssistDanger, pNoAssistStep) == "dig:212,0"
+            && pNoAssistCont.Rule == "M-보스동행자리이동계속"
+            && pNoAssistWait.Rule == "M-따라가기위험대기" && !pNoAssistWait.Replan;
+
+        // 2) Leader hunting mobile boss (Ghorm) + too close -> moves to lateral stand candidate, continues it, then holds M-보스동행안전대기
+        var stMobile = new MoveRunState(902);
+        var standRow = new MoveRunRow { Kind = "dig", Key = "dig:207,0", ExKey = "dig:207,0", Progress = true, WalkOnly = true, X = 207f, Y = 0f, Dist = 6f };
+        var fTooClose = Facts(0f, 201f, 0f, hostVisible: true, hostNear: true, hx: 200f, hy: 0f, hostKey: "follow:10");
+        fTooClose.HostIsAi = true; fTooClose.HostHuntBoss = true; fTooClose.HostHuntMobile = true;
+        fTooClose.HostHuntWaiting = true; fTooClose.HostHuntAssistAllowed = true; fTooClose.HostHuntSafeStand = false;
+        fTooClose.HostHuntStandKey = "dig:207,0";
+        var rTooClose = Rows(standRow, HostWaitRow("wait:host:10"), Ctl("wait"));
+        var pStepAside = stMobile.Decide(rTooClose, fTooClose, P);
+
+        var fMoving = Facts(1f, 203f, 0f, hostVisible: true, hostNear: false, hx: 200f, hy: 0f, hostKey: "follow:10", runningKey: "dig:207,0");
+        fMoving.HostIsAi = true; fMoving.HostHuntBoss = true; fMoving.HostHuntMobile = true;
+        fMoving.HostHuntWaiting = true; fMoving.HostHuntAssistAllowed = true; fMoving.HostHuntSafeStand = false;
+        fMoving.HostHuntStandKey = "dig:207,0";
+        var pContStand = stMobile.Decide(Rows(Ctl("continue", "dig:207,0"), Ctl("wait")), fMoving, P);
+
+        // Arrived at safe stand (7 tiles away): holds M-보스동행안전대기 even across 200s ambush wait with zero replan
+        bool safeWaitLongOk = true;
+        foreach (float t in new[] { 5f, 60f, 150f, 205f })
+        {
+            var fSafe = Facts(t, 207f, 0f, hostVisible: true, hostNear: false, hx: 200f, hy: 0f, hostKey: "follow:10");
+            fSafe.HostIsAi = true; fSafe.HostHuntBoss = true; fSafe.HostHuntMobile = true;
+            fSafe.HostHuntWaiting = true; fSafe.HostHuntAssistAllowed = true; fSafe.HostHuntSafeStand = true;
+            var pSafe = stMobile.Decide(Rows(FollowRow("follow:10", host: true), Ctl("wait")), fSafe, P);
+            if (pSafe.Rule != "M-보스동행안전대기" || pSafe.Replan || stMobile.StallSteps != 0)
+            {
+                safeWaitLongOk = false;
+                break;
+            }
+        }
+
+        // 3) Running FollowSkill entering safe stand band while leader is waiting stops moving closer and switches to M-보스동행안전대기
+        var stStopApproach = new MoveRunState(903);
+        var fEnterSafe = Facts(10f, 208f, 0f, hostVisible: true, hostNear: false, hx: 200f, hy: 0f, hostKey: "follow:10", runningKey: "follow:10");
+        fEnterSafe.HostIsAi = true; fEnterSafe.HostHuntBoss = true; fEnterSafe.HostHuntMobile = true;
+        fEnterSafe.HostHuntWaiting = true; fEnterSafe.HostHuntAssistAllowed = true; fEnterSafe.HostHuntSafeStand = true;
+        var rEnterSafe = Rows(Ctl("continue", "follow:10"), Ctl("stop_action"), Ctl("wait"));
+        var pStopApproach = stStopApproach.Decide(rEnterSafe, fEnterSafe, P);
+        bool stopApproachOk = pStopApproach.Rule == "M-보스동행안전대기" && KeyOf(rEnterSafe, pStopApproach) == "stop_action";
+
+        // 4) Leader still traveling to mobile-boss spot (HostHuntWaiting=false) -> normal follow without safe-stand jitter
+        var stTravel = new MoveRunState(906);
+        var fTravel = Facts(0f, 160f, 0f, hostVisible: true, hostNear: false, hx: 170f, hy: 0f, hostKey: "follow:10");
+        fTravel.HostIsAi = true; fTravel.HostHuntBoss = true; fTravel.HostHuntMobile = true;
+        fTravel.HostHuntWaiting = false; fTravel.HostHuntAssistAllowed = true; fTravel.HostHuntSafeStand = false;
+        var pTravel = stTravel.Decide(Rows(FollowRow("follow:10", host: true), Ctl("wait")), fTravel, P);
+        bool travelFollowOk = pTravel.Rule == "M-호스트따라가기";
+
+        // 5) Stationary boss hunt (SlimeBoss) with assist allowed keeps normal follow approach; non-hunt follow keeps M-호스트곁대기
+        var stStat = new MoveRunState(904);
+        var fStat = Facts(0f, 0f, 0f, hostVisible: true, hostNear: false, hx: 12f, hy: 0f, hostKey: "follow:10");
+        fStat.HostIsAi = true; fStat.HostHuntBoss = true; fStat.HostHuntMobile = false; fStat.HostHuntAssistAllowed = true;
+        var pStat = stStat.Decide(Rows(FollowRow("follow:10", host: true), Ctl("wait")), fStat, P);
+        bool stationaryFollowOk = pStat.Rule == "M-호스트따라가기";
+
+        var stPlain = new MoveRunState(905);
+        var fPlain = Facts(0f, 0f, 0f, hostVisible: true, hostNear: true, hx: 2f, hy: 0f, hostKey: "follow:10");
+        fPlain.HostIsAi = true; fPlain.HostHuntBoss = false;
+        var pPlain = stPlain.Decide(Rows(HostWaitRow("wait:host:10"), Ctl("wait")), fPlain, P);
+        bool plainUnchanged = pPlain.Rule == "M-호스트곁대기";
+
+        Program.Check(noAssistOk
+            && pStepAside.Rule == "M-보스동행자리이동" && KeyOf(rTooClose, pStepAside) == "dig:207,0"
+            && pContStand.Rule == "M-보스동행자리이동계속"
+            && safeWaitLongOk && stopApproachOk && travelFollowOk && stationaryFollowOk && plainUnchanged,
+            $"FLW-10 leader boss hunt follow stand: noAssist={noAssistOk} aside={pStepAside.Rule} cont={pContStand.Rule} longSafe={safeWaitLongOk} stopApp={stopApproachOk} travel={travelFollowOk} stat={stationaryFollowOk} plain={plainUnchanged}");
+
+        // FLW-11: Inside active danger zone (followHot / CheckTargetDanger) + valid boss escape candidate -> escapes FIRST before DangerWait,
+        // and falls back to backup BossStand candidate when primary HostHuntStandKey is locally excluded.
+        var hotMem = new AIWayMemory();
+        hotMem.NoteDown(200f, 0f, 10f, FightSpotParams.Default);
+        var stHotEsc = new MoveRunState(907) { Way = hotMem };
+        var hotEscRow = new MoveRunRow { Kind = "dig", Key = "dig:212,0", ExKey = "dig:212,0", Progress = true, WalkOnly = true, BossStand = true, X = 212f, Y = 0f, Dist = 10f };
+        var fHotDanger = Facts(12f, 202f, 0f, hostVisible: true, hostNear: true, hx: 200f, hy: 0f, hostKey: "follow:10");
+        fHotDanger.Way = hotMem; fHotDanger.HostIsAi = true; fHotDanger.HostHuntBoss = true; fHotDanger.HostHuntMobile = true;
+        fHotDanger.HostHuntAssistAllowed = false; fHotDanger.HostHuntSafeStand = false; fHotDanger.HostHuntStandKey = "dig:212,0";
+        var rHotDanger = Rows(hotEscRow, FollowRow("follow:10", host: true), Ctl("wait"));
+        var pHotEsc = stHotEsc.Decide(rHotDanger, fHotDanger, P);
+
+        var fHotCont = Facts(13f, 205f, 0f, hostVisible: true, hostNear: false, hx: 200f, hy: 0f, hostKey: "follow:10", runningKey: "dig:212,0");
+        fHotCont.Way = hotMem; fHotCont.HostIsAi = true; fHotCont.HostHuntBoss = true; fHotCont.HostHuntMobile = true;
+        fHotCont.HostHuntAssistAllowed = false; fHotCont.HostHuntSafeStand = false; fHotCont.HostHuntStandKey = "dig:212,0";
+        var pHotCont = stHotEsc.Decide(Rows(Ctl("continue", "dig:212,0"), Ctl("stop_action"), Ctl("wait")), fHotCont, P);
+
+        var fHotArrived = Facts(15f, 212f, 0f, hostVisible: true, hostNear: false, hx: 200f, hy: 0f, hostKey: "follow:10");
+        fHotArrived.Way = hotMem; fHotArrived.HostIsAi = true; fHotArrived.HostHuntBoss = true; fHotArrived.HostHuntMobile = true;
+        fHotArrived.HostHuntAssistAllowed = false; fHotArrived.HostHuntSafeStand = true;
+        var pHotArrived = stHotEsc.Decide(Rows(FollowRow("follow:10", host: true), Ctl("wait")), fHotArrived, P);
+
+        // Primary stand deferred locally -> backup BossStand candidate picked instead of stalling in DangerWait
+        var stFallback = new MoveRunState(908);
+        var primaryStand = new MoveRunRow { Kind = "dig", Key = "dig:212,0", ExKey = "dig:212,0", Progress = true, WalkOnly = true, BossStand = true, X = 212f, Y = 0f, Dist = 10f };
+        var backupStand = new MoveRunRow { Kind = "dig", Key = "dig:188,0", ExKey = "dig:188,0", Progress = true, WalkOnly = true, BossStand = true, X = 188f, Y = 0f, Dist = 14f };
+        var fFb0 = Facts(20f, 202f, 0f, hostVisible: true, hostNear: true, hx: 200f, hy: 0f, hostKey: "follow:10");
+        fFb0.HostIsAi = true; fFb0.HostHuntBoss = true; fFb0.HostHuntMobile = true;
+        fFb0.HostHuntAssistAllowed = false; fFb0.HostHuntSafeStand = false; fFb0.HostHuntStandKey = "dig:212,0";
+        var rFb = Rows(primaryStand, backupStand, Ctl("wait"));
+        var pFb0 = stFallback.Decide(rFb, fFb0, P);
+        stFallback.NoteEnd(new WalkEnd { RunKey = "dig:212,0", Reason = "blocked", End = SkillEnd.Stuck }, status: 1, now: 21f, P: P);
+        var fFb1 = Facts(22f, 202f, 0f, hostVisible: true, hostNear: true, hx: 200f, hy: 0f, hostKey: "follow:10");
+        fFb1.HostIsAi = true; fFb1.HostHuntBoss = true; fFb1.HostHuntMobile = true;
+        fFb1.HostHuntAssistAllowed = false; fFb1.HostHuntSafeStand = false; fFb1.HostHuntStandKey = "dig:212,0";
+        var pFb1 = stFallback.Decide(rFb, fFb1, P);
+
+        Program.Check(
+            pHotEsc.Rule == "M-보스동행자리이동" && KeyOf(rHotDanger, pHotEsc) == "dig:212,0"
+            && pHotCont.Rule == "M-보스동행자리이동계속"
+            && pHotArrived.Rule == "M-따라가기위험대기"
+            && pFb0.Rule == "M-보스동행자리이동" && KeyOf(rFb, pFb0) == "dig:212,0"
+            && pFb1.Rule == "M-보스동행자리이동" && KeyOf(rFb, pFb1) == "dig:188,0",
+            $"FLW-11 hot-zone boss escape priority & backup BossStand fallback: esc={pHotEsc.Rule} cont={pHotCont.Rule} arrived={pHotArrived.Rule} fb0={KeyOf(rFb, pFb0)} fb1={KeyOf(rFb, pFb1)}");
     }
 }

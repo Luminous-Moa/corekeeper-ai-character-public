@@ -41,8 +41,8 @@ ok(split.ok && split.whole.split('\n').length === 164 && split.chunks.length ===
 
 // ---- 1. the decisions against the 4-zone golden hashes on assemble-drive.mjs
 const GOLDEN = {
-  'host_said/none': '2b7e8b97717b5794', 'goal_done/none': '7f065c41acb9d773', 'back_up/none': '8bdfa13e8fc2daa3', 'periodic/none': 'ab8513b1eb49dd56',
-  'host_said/all': 'ca6388adb43e1831', 'goal_done/all': '77b246c373c29bef', 'back_up/all': '9e7ebbacb71a237a', 'periodic/all': '8609ec9efcef1d42',
+  'host_said/none': '20b711b732893e65', 'goal_done/none': '565d31acb5c93847', 'back_up/none': 'de76c5b974f74191', 'periodic/none': 'db8a116a2f697e5c',
+  'host_said/all': '857d97e904371694', 'goal_done/all': 'b863263056949e46', 'back_up/all': 'f412fea0e637c274', 'periodic/all': '9f801135e3f50095',
 };
 const hash = (x) => crypto.createHash('sha256').update(`${x.brief}\n===== TURN =====\n${x.turn}`).digest('hex').slice(0, 16);
 const hashText = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
@@ -52,10 +52,14 @@ ok(D.length === 8 && briefHashes.size === 1, `plan.mjs 8 scenes share one fixed 
 ok(D[0].brief.includes('"n:구리 광석"') && D[0].brief.includes('보고·기억에 나온 이름 그대로, 띄어쓰기·괄호 포함')
   && !/CopperOre|ObjectID|한글 이름은 빠진다/.test(D[0].brief), 'the fixed brief uses the names shown in the report and memory');
 const rules = D[0].brief;
-ok(/호스트 대기 지시는 order follow\..*안전·약속.*다른 할 일.*다른 사건이 없으면 약 2분.*hold\+order defer\/drop/.test(rules)
+ok(/기다릴 이유가 있거나.*쉴 때.*호스트 대기 지시는 order follow\..*안전·약속.*다른 일.*다른 사건이 없으면 약 2분.*hold\+order defer\/drop/.test(rules)
+  && rules.includes('goal 없이 {"decision":"hold"}로 적으며, 손에 들기인 goal.do:"hold"(item 필요)와 별개다')
+  && rules.includes('대기는 goal이 아닌 decision:"hold"')
   && !rules.includes('cook의 mode=take')
-  && /수확이 목적이면 동료 작업과 겹치지 않는 대상 작물.*farm harvest.*60초 내 익을 작물 있으면 곁 대기/.test(rules),
-  'selected brief keeps neutral hold guidance and timed harvest without hardcoded action examples');
+  && /수확이 목적이면 동료 작업과 겹치지 않는 대상 작물.*farm harvest.*harvest는 다 자란 칸 0이면 즉시 종료\(60초 내 익을 작물 있으면 곁 대기\)\. 기지 밭 전체가 확인된 상태에서 ripe=0이고 60초 넘게 남았으면\(또는 익을 예정 없음\) 접수 단계에서 거절된다/.test(rules)
+  && rules.includes('keep=그대로 둠(가방 조각은 내가 가짐), share=장비 상자(타 멤버 사용), unused=[안 씀] 상자(공용)')
+  && rules.includes('여러 품목과 share·unused 표시된 가방 장비를 본 기지 상자에 정리할 때 {"do":"store"} 한 단계로 일괄 처리된다'),
+  'selected brief keeps neutral hold distinction, timed harvest facts, gear meanings, and batch store facts');
 ok(/만피여도 실제 회복 효과와 가방 보유량, 현재 기지 상자의 동료 몫 제외 가용량.*회복 음식과 치유 물약.*실제 가방에 들어온 수량 기준.*확인량은 동료 몫 포함·가용량은 제외.*가방 조리식은 재료별 회복 효과까지 반영/.test(rules)
   && !rules.includes('한 품목으로 필요한 만큼') && !rules.includes('별도 take 단계로'),
   'selected brief gives recovery supply facts and legend without prescriptive step procedures');
@@ -121,16 +125,17 @@ const sameOut = (a, b) => a.brief === b.brief && a.turn === b.turn && a.prefetch
 const SUBSETS = Array.from({ length: 2 ** BLOCK_ORDER.length }, (_, m) => Object.fromEntries(BLOCK_ORDER.filter((_, i) => m & (1 << i)).map((k) => [k, `${k} block\n두 줄`])));
 const CFGS = [['selection on', {}], ['brief whole', { selectBrief: false }], ['selection off', { selectCut: false, selectFacts: false, selectBrief: false }]];
 const bagRules = (text) => text.includes('{"do":"store"}') && text.includes('{"do":"store","where":"base"}') && text.includes('{"do":"store","where":"base:main"}')
-  && text.includes('{"do":"store","item":') && text.includes('stash만으로 물건을 옮기지 않는다')
+  && text.includes('{"do":"store","item":')
   && text.split('탐험할 때는 물을 메워 건널 벽 블록을 조금 들고 다니면 좋다.').length === 2
-  && text.includes('횃불·특수품(열쇠·펫·무덤 물건·고유 부품)은 기본 보관')
-  && text.includes('건너기용 벽 블록(벽 종류 합계 200개까지 보호, 다른 보호분 제외 초과분 보관)은 남긴다')
-  && text.includes('음식·회복약·시설은 기본 남기며')
+  && text.includes('store는 잠근 품목·남은 계획 사용분·이 계획 꺼냄분·장비를 뺀 나머지를 보관한다. state.body.lock은 지금 잠근 품목. 가방에 든 남의 몫과 진행 중인 작업(시설 옮기기·기지 넓히기·벽 되메우기·장비 수리)에 쓸 만큼도 남는다.')
+  && text.includes('chest:x,y를 지목하면 그 상자에, area:x,y,크기·base:area:x,y,크기를 지목하면 그 구역 안 상자에만 넣는다(자리가 없으면 막힘).')
+  && text.includes('답에 "lock":{"품목":남길 수|true(전부)|false(풀기)}를 함께 적어 잠글 수 있다. 잠금은 풀 때까지 유지되고 같은 답의 store에도 적용된다. 잠그지 않은 음식·회복약·벽 블록은 store 때 상자로 들어간다.')
   && text.includes('가방 장비의 share·unused 표시는 단독 이동 없이 본 기지 일괄 store 단계에서 옮겨지며')
   && text.includes('(코드: 맡기기)는 프로그램이 동료 몫을 공용 상자에 돌려놓는 단계다')
   && text.includes('(코드: 정리)는 네가 선택한 일괄 store를 품목별로 나눈 단계다')
   && text.includes('take의 slot은 꺼낼 상자의 출발 칸 번호(0부터)') && text.includes('가방 물건의 slot은 bag_slots 번호')
-  && !/me\.bag_tidy|tidy_put|stash_hint|빠른 쌓기|기본 자동 보관|초과분 자동 보관|밖에서는 귀환 후 실행/.test(text);
+  && text.includes('본 기지 경계 15칸 이내, 전초기지 제외') && text.includes('비장비 칸 우선 교환·사용 뒤 원래 칸 자동 복원')
+  && !/me\.bag_tidy|bag_sort|tidy_put|stash|지목 무시|200개|빠른 쌓기|기본 자동 보관|초과분 자동 보관|밖에서는 귀환 후 실행|본 기지에서만 실행|들던 장비 가방 이동·미복원/.test(text);
 let n = 0, bad = [];
 for (const [label, rid, trigger] of SCENES) {
   const report = structuredClone(LIVE[rid].report);
@@ -164,6 +169,9 @@ ok(!bad.length && n === SCENES.length * CFGS.length * SUBSETS.length * 4, `assem
   const o = ref({ selector: boom, body, briefOf: () => whole, pk: '', report, ctx: null, name: 'Claude', index: 'idx', noSearch: true, recvAt: NOW * 1000, blocks, searchNote: 'note', lastingBlock: 'L' });
   ok(a.sel === null && a.brief === stripSoloCoop(whole, report) && !a.brief.includes('coop') && a.turn === reportTurn(body, { index: 'idx', prefetched: 'pf\n\nrg\n\nlj', searchNote: 'note', lasting: 'L' }) && a.turnBody === body && a.facts === '',
     'a selection that throws: sel null, whole brief minus coop for solo, the report as it is in the turn');
+  const aMulti = assemble({ selector: null, body, brief: whole }, { report, multiMember: true });
+  ok(aMulti.brief === whole && aMulti.brief.includes('- state.world.team.coop'),
+    'assemble with selector null and multiMember: true keeps coop block on solo report');
   ok(/boom in select/.test(a.selErr) && a.selErr.length <= 300 && a.error?.message === 'boom in select' && a.selErr.split('\n')[0] === o.selErr.split('\n')[0] && sameOut({ ...a, selErr: '' }, { ...o, selErr: '' }), `selErr (the stack's head, ≤ 300) and the error; the rest as the old fallback (${a.selErr.split('\n')[0]})`);
   const s = createSelector({ game, briefRaw, cfg: {}, logsDir: null });
   const b2 = { report_id: 3, goal_rev: 1, report: 'not an object' };

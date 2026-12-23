@@ -193,6 +193,7 @@ $suppressNextGuard = Get-Member $combatScriptLines 'internal static void Suppres
 $consumeSuppressGuard = Get-Member $combatScriptLines 'internal static bool ConsumeSuppressGuardEndCall\(' 'ConsumeSuppressGuardEndCall'
 $combatSkillLines = (Get-Content -LiteralPath (Join-Path $repoRoot 'Assets/AIPlayerSpike/Scripts/AICombatScriptSkill.cs') -Raw -Encoding utf8) -split "`r?`n"
 $endGuardHelp = Get-Member $combatSkillLines 'private BodyInput EndGuardHelp\(' 'EndGuardHelp'
+$endGuardHelp += "`n" + (Get-Member $combatSkillLines 'private void SuppressFailedGuardEnd\(' 'SuppressFailedGuardEnd')
 $csEndStart = @(for ($i = 0; $i -lt $combatScriptLines.Count; $i++) { if ($combatScriptLines[$i].Contains('var cause = AICombatScript.EndCause(')) { $i } })
 $csEndStop = @(for ($i = 0; $i -lt $combatScriptLines.Count; $i++) { if ($combatScriptLines[$i].Contains('if (fx.HandBack || cause == CombatEndCause.Down) CombatScriptDropWalkObservations(s, st);')) { $i } })
 if ($csEndStart.Count -ne 1 -or $csEndStop.Count -ne 1 -or $csEndStop[0] -lt $csEndStart[0]) { throw 'Actual CombatScriptSkillEnded hand-back/Down markers changed' }
@@ -243,7 +244,7 @@ $planner += Get-Member $chestSortLines 'private static bool ChestFirstSkip\(' 'f
 $planner += Get-SourceMembers 'AIPlanner.Share' @(
     'private static void SoftSide\(', 'private static void ShareAfterDone\(')
 $planner += Get-SourceMembers 'AIPlanner.BagTidy' @(
-    'private static void BagTidyT1Held\(', 'private static void BagTidyPlanDone\(')
+    'private static void BagTidyT1Held\(', 'private static void BagTidyPlanDone\(', 'private static void BagTidyAskAnswer\(', 'private static void BagTidyAskTaken\(')
 $planner += Get-SourceMembers 'AIPlanner.UnusedMove' @(
     'internal static bool UnusedStepGate\(', 'internal static void UnusedStepDone\(', 'private static void UnusedMoved\(')
 $bagTidyLines = (Get-Content -LiteralPath (Join-Path $repoRoot 'Assets/AIPlayerSpike/Scripts/AIPlanner.BagTidy.cs') -Raw -Encoding utf8) -split "`r?`n"
@@ -259,7 +260,7 @@ foreach ($decl in @('private static StepResult LastEnd\b', 'private static Decis
 $lowHpLines = (Get-Content -LiteralPath (Join-Path $repoRoot 'Assets/AIPlayerSpike/Scripts/AIPlanner.LowHp.cs') -Raw -Encoding utf8) -split "`r?`n"
 $planner += Get-Member $lowHpLines 'static void PendingPut\(' 'low-hp PendingPut'
 $storeRouteLines = (Get-Content -LiteralPath (Join-Path $repoRoot 'Assets/AIPlayerSpike/Scripts/AIPlanner.StoreRoute.cs') -Raw -Encoding utf8) -split "`r?`n"
-foreach ($decl in @('private static bool IsPlannedTidy\(', 'private static bool TidyGate\(', 'private static string RouteTail\(', 'private static void RoutePass\(', 'private static bool RouteBlocked\('))
+foreach ($decl in @('private static bool IsPlannedTidy\(', 'private static bool TidyGate\(', 'private static bool LockRecheck\(', 'internal static string RouteAskedWhere\(', 'private static string RouteTail\(', 'private static void RoutePass\(', 'private static bool RouteBlocked\('))
 {
     $planner += Get-Member $storeRouteLines $decl 'store-route member'
 }
@@ -508,6 +509,7 @@ foreach ($decl in @(
     'private static void CancelPreparation\(',
     'private static void StepPreparation\(',
     'private const double SlowStepMs\b',
+    'internal static long WalkOnlyKey\(',
     'internal static long NoExplosiveKey\(',
     'private static void StepTimed\('))
 {

@@ -179,5 +179,28 @@ public static class FarmPlotOrderTests
                 && removed.Count == 1600 - legacy.Count && legacy.Count <= AIFarmPlotOrder.MaxKnownWater && repSeenPreserved && spaced,
                 $"FP8. Water memory dedupe + cap protects base-nearest {AIFarmPlotOrder.BaseProtectedWater}, returns exact evicted list, preserves representative seen timestamp, and compacts legacy 1600->{legacy.Count}");
         }
+
+        // FP9: immature default shared-field harvest rejected at acceptance (> 60s or no ripening crop when all plots are visible)
+        {
+            string late = AIFarmPlotOrder.HarvestAcceptRefusal("harvest", null, plots: 8, inView: 8, ripe: 0, nextRipeSeconds: 125f, growing: 8, dry: 0);
+            string lateFarm = AIFarmPlotOrder.HarvestAcceptRefusal("harvest", "farm", plots: 4, inView: 4, ripe: 0, nextRipeSeconds: 60.5f, growing: 4, dry: 0);
+            string dryUnknown = AIFarmPlotOrder.HarvestAcceptRefusal("harvest", null, plots: 6, inView: 6, ripe: 0, nextRipeSeconds: -1f, growing: 6, dry: 6);
+            string emptyField = AIFarmPlotOrder.HarvestAcceptRefusal("harvest", null, plots: 6, inView: 6, ripe: 0, nextRipeSeconds: -1f, growing: 0, dry: 0);
+            bool allowSoon = AIFarmPlotOrder.HarvestAcceptRefusal("harvest", null, plots: 8, inView: 8, ripe: 0, nextRipeSeconds: 60f, growing: 8, dry: 0) == null;
+            bool allowRipe = AIFarmPlotOrder.HarvestAcceptRefusal("harvest", null, plots: 8, inView: 8, ripe: 1, nextRipeSeconds: 200f, growing: 7, dry: 0) == null;
+            bool allowPartialView = AIFarmPlotOrder.HarvestAcceptRefusal("harvest", null, plots: 8, inView: 7, ripe: 0, nextRipeSeconds: 200f, growing: 7, dry: 0) == null;
+            bool allowNoPlots = AIFarmPlotOrder.HarvestAcceptRefusal("harvest", null, plots: 0, inView: 0, ripe: 0, nextRipeSeconds: -1f, growing: 0, dry: 0) == null;
+            bool allowExplicitWhere = AIFarmPlotOrder.HarvestAcceptRefusal("harvest", "rect:0,0,3,3", plots: 8, inView: 8, ripe: 0, nextRipeSeconds: 200f, growing: 8, dry: 0) == null;
+            bool allowOtherMode = AIFarmPlotOrder.HarvestAcceptRefusal("water", null, plots: 8, inView: 8, ripe: 0, nextRipeSeconds: 200f, growing: 8, dry: 8) == null;
+            string plannerSrc = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIPlanner.cs"));
+            string farmSrc = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.cs"));
+            bool wired = plannerSrc.Contains("AIFarm.CanHarvestNow(") && farmSrc.Contains("AIFarmPlotOrder.HarvestAcceptRefusal(");
+            Program.Check(late != null && late.Contains("125초") && late.Contains("60초 초과 대기 없음")
+                && lateFarm != null && lateFarm.Contains("61초")
+                && dryUnknown != null && dryUnknown.Contains("다 자란 작물 0칸") && dryUnknown.Contains("물 안 준 칸 6칸")
+                && emptyField != null && emptyField.Contains("다 자란 작물 0칸") && emptyField.Contains("자라는 작물 없음")
+                && allowSoon && allowRipe && allowPartialView && allowNoPlots && allowExplicitWhere && allowOtherMode && wired,
+                "FP9. HarvestAcceptRefusal blocks all-visible immature/unripening default shared-field harvest and allows <=60s, ripe, partial view, explicit rect/tile, and other modes");
+        }
     }
 }

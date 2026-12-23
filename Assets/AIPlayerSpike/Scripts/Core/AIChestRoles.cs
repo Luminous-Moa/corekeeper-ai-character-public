@@ -6,7 +6,6 @@
 //                    (Assign), then a new row (OnAdded, with the placing member's g when it was placed through the check) and a gone row
 //                    (OnRemoved); a change of contents alone changes no role (2-3 '바뀌지 않는 때')
 //   SetKeep / HostSet / Again   the host's /ai 상자 용도 뺌 · 정함 · 다시 (U2)
-//   ChangeMark       5-4: a row's ChangedMs — the read time its contents were first seen different (no basestock field)
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -116,12 +115,6 @@ public static class AIChestRoles
         foreach (var c in added)
         {
             int g = placedG?.Invoke(c.X, c.Y) ?? -1;
-            if (g == AIUnusedMove.PlacedMark)   // 안 쓰는 물건 정리 X7a (결정 Q5 (a)): placed for the 안씀 pieces waiting — it becomes [안 씀]
-            {
-                t = SetUnused(t, rows, c.Key, true, unix, "놓기"); t.Seen.Add(c.Key); res.Changed = true;
-                res.Log.Add($"added {c.Key} → {t.Label(c.Key)} (placed for [안 씀])");
-                continue;
-            }
             t = AIChestSort.OnAdded(t, rows, c.Key, g, groupOf, stackOf, unix) ?? t;
             t.Seen.Add(c.Key); res.Changed = true;
             res.Log.Add($"added {c.Key} → {t.Label(c.Key)}{(g >= 1 ? " (placed for " + ChestGroup.Short(g) + ")" : "")}");
@@ -148,7 +141,7 @@ public static class AIChestRoles
         return t;
     }
     // 안 쓰는 물건 정리 X3 (design 3-2 · 3-3): /ai 상자 용도 안씀 x,y [풀기] — a [안 씀] chest (a keep chest marked Unused: its roles go as 뺌's;
-    // a [뺌] chest becomes [안 씀]); 풀기: back as a spare (K7 then moves its gear to the gear chests). By "호스트" (X7a's code pick: by "code")
+    // a [뺌] chest becomes [안 씀]); 풀기: back as a spare. By "호스트" (X7a's code pick: by "code")
     public static ChestRoleTable SetUnused(ChestRoleTable t, IList<SortChest> rows, string key, bool on, long unix, string by = "호스트")
     {
         if (t == null || key == null) return t;
@@ -220,32 +213,4 @@ public static class AIChestRoles
         for (int g = 1; g <= ChestGroup.Count; g++) if (w == ChestGroup.Name(g) || w == ChestGroup.Short(g)) return g;
         return int.TryParse(w, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) && n >= 1 && n <= ChestGroup.Count ? n : 0;
     }
-}
-
-// 5-4: a row's ChangedMs without a basestock field — the contents' signature per key; when a read shows other contents than the last one
-// seen here, ChangedMs = that read's time (the table reads every 2 s, so it is the change time within one read even when this is asked
-// rarely; many changes between two asks: the newest read time — later, never earlier, than the change)
-public sealed class ChestChangeMark
-{
-    readonly Dictionary<string, (string sig, long changedMs)> _m = new Dictionary<string, (string, long)>(StringComparer.Ordinal);
-    public static string Sig(SortChest c)
-    {
-        if (c == null) return "";
-        var keys = new List<string>(c.Items.Keys); keys.Sort(StringComparer.Ordinal);
-        var sb = new StringBuilder(c.Opened ? "o" : "u").Append(c.Free.ToString(CultureInfo.InvariantCulture));
-        foreach (var k in keys) if (c.Items[k] > 0) sb.Append('|').Append(k).Append('=').Append(c.Items[k].ToString(CultureInfo.InvariantCulture));
-        return sb.ToString();
-    }
-    // the row as read at readMs: its ChangedMs (0 = not seen to change since it was first seen here)
-    public long Note(SortChest c, long readMs)
-    {
-        if (c == null) return 0;
-        string s = Sig(c);
-        if (!_m.TryGetValue(c.Key, out var e)) { _m[c.Key] = (s, 0); return 0; }
-        if (e.sig == s) return e.changedMs;
-        _m[c.Key] = (s, readMs); return readMs;
-    }
-    public void Forget(string key) => _m.Remove(key ?? "");
-    public void Clear() => _m.Clear();
-    public int Count => _m.Count;
 }

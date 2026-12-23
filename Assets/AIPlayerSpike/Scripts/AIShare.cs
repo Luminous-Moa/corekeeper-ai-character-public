@@ -47,7 +47,7 @@ public static partial class AIShare
         long ms = NowMs;
         AIBaseStockReader.Watch(server);
         AIBaseStockReader.ReadDue(server, "tick");
-        SortTick(server, player);   // 상자분류정리 K7: chestsort turned off → the sort carries' marks go; SORT-AUDIT every 5 min (off from the start: nothing)
+        ChestAuditTick(server);
         DeferTick(server, player);   // 상자분류정리 D-S1: the carried list — the world's file read once, cut to the bag (off: nothing)
         foreach (var gone in Registry.Expire(ms)) { Board.RemoveMember(gone); AIPlayerSpikeMod.Log($"SHARE {gone}: dropped (no publish for {(int)AIShareRules.TtlSeconds} s, not held)"); }
         string stSource = st.Source ?? "";
@@ -114,9 +114,10 @@ public static partial class AIShare
     {
         if (string.IsNullOrEmpty(member)) return;
         Registry.Withdraw(member, SmeltOrderOn); Board.RemoveMember(member); _mine.Remove(member); AIBase.ForgetKnown(member);   // G-6a-1; 공용 용광로 순서 4-7: on — what others carry for it is surplus
+        _defer.MemberLeft(member);   // what it carries goes by its locks
         Order.Withdraw(member);   // 공용 용광로 순서 8장: its lines are public (Gone), their places kept; its pickup links go
-        SortWithdrawn(member);   // 상자분류정리 K7 review-k7 L1: its kept sort carries come back when it comes in again (nothing while off)
         AIPlanner.StationBoard.Remove(member);   // 시설 계획 겹침: its row of base stations taken goes with it
+        ChestPlacingEnd(member);   // its '놓는 중' at a base
         AIPlayerSpikeMod.Log($"SHARE {member}: withdrawn (left the world)");
     }
     // the world was left (DisposeAll): everything goes

@@ -30,11 +30,88 @@ public enum RangePhase { Ready, Windup, Shot, After }
 
 public struct LiveProjectile
 {
+    public long Id;         // the projectile itself (index and version; 0 not given)
     public int OwnerId;
     public float X, Y;
     public float DirX, DirY;
     public float Speed;
+    public bool SpeedRead;  // Speed is the projectile's own (else a stand-in for the dodge)
     public float Radius;
+}
+
+// Where the enemies' projectiles in view were seen flying, and the shot that hit me as it was then — for the log only. The samples are of
+// the frames before the hit: the game puts a shot that hit at the place of the hit, and such a shot is no longer collected.
+public sealed class ShotTrail
+{
+    public const float ForgetSeconds = 1f;
+    sealed class Shot
+    {
+        public int Owner, Moves;
+        public float FromX, FromY, FromDirX, FromDirY;   // where it was first seen and the way it flew then
+        public float StartX, StartY; public long StartTick, MovedTick;   // its first and its last move seen, at the server's ticks: the server moves it, not the frame
+        public float X, Y, DirX, DirY, Speed, SeenAt, TickRate; public bool SpeedRead;
+    }
+    readonly Dictionary<long, Shot> _shots = new Dictionary<long, Shot>();
+    readonly List<long> _gone = new List<long>();
+    readonly Dictionary<(int foe, long tick), string> _hits = new Dictionary<(int, long), string>();
+    public int Count => _shots.Count;
+
+    // tick, tickRate: the server's when the projectiles were read (0: not read — no speed as flown)
+    public void Frame(float now, long tick, float tickRate, IReadOnlyList<LiveProjectile> live)
+    {
+        for (int i = 0; i < live.Count; i++)
+        {
+            var p = live[i];
+            if (p.Id == 0) continue;
+            if (!_shots.TryGetValue(p.Id, out var s))
+                _shots[p.Id] = s = new Shot { FromX = p.X, FromY = p.Y, FromDirX = p.DirX, FromDirY = p.DirY, X = p.X, Y = p.Y };
+            float dx = p.X - s.X, dy = p.Y - s.Y;
+            if (dx * dx + dy * dy > 1e-6f)
+            {
+                s.X = p.X; s.Y = p.Y; s.MovedTick = tick;
+                if (s.Moves++ == 0) { s.StartX = p.X; s.StartY = p.Y; s.StartTick = tick; }
+            }
+            s.Owner = p.OwnerId; s.DirX = p.DirX; s.DirY = p.DirY; s.Speed = p.Speed; s.SpeedRead = p.SpeedRead; s.SeenAt = now; s.TickRate = tickRate;
+        }
+        _gone.Clear();
+        foreach (var kv in _shots) if (now - kv.Value.SeenAt > ForgetSeconds) _gone.Add(kv.Key);
+        foreach (long id in _gone) _shots.Remove(id);
+    }
+
+    // The fields of a hit at (meX, meY) by `shot` (the damage record's projectile; 0 not known), else by the nearest one of the same owner.
+    // projSpeed: as read / as flown; lineDev: how far off the line of its first sight it is; gapNow: my distance to its line; projAge: how
+    // long before now it was last seen flying. '-': not read.
+    public string At(float now, float meX, float meY, int owner, long shot)
+    {
+        Shot s = null; string by = "rec";
+        if (shot == 0 || !_shots.TryGetValue(shot, out s))
+        {
+            by = "near"; float best = float.MaxValue;
+            foreach (var c in _shots.Values)
+            {
+                float d = (c.X - meX) * (c.X - meX) + (c.Y - meY) * (c.Y - meY);
+                if (c.Owner == owner && now - c.SeenAt <= ForgetSeconds && d < best) { best = d; s = c; }
+            }
+        }
+        string me = "me=" + P2(meX, meY);
+        if (s == null) return me + NoShot;
+        float flown = s.StartTick > 0 && s.MovedTick > s.StartTick && s.TickRate > 0f ? Len(s.X - s.StartX, s.Y - s.StartY) * s.TickRate / (s.MovedTick - s.StartTick) : -1f;
+        float dev = Math.Abs((s.X - s.FromX) * s.FromDirY - (s.Y - s.FromY) * s.FromDirX);
+        float gap = Math.Abs((meX - s.X) * s.DirY - (meY - s.Y) * s.DirX);
+        return $"{me} proj={P2(s.X, s.Y)} projBy={by} projDir={P2(s.DirX, s.DirY)} projSpeed={(s.SpeedRead ? AIFmt.F(s.Speed, 1) : "-")}/{(flown >= 0f ? AIFmt.F(flown, 1) : "-")} lineDev={AIFmt.F(dev, 2)} gapNow={AIFmt.F(gap, 2)} projAge={AIFmt.F(now - s.SeenAt, 2)}";
+    }
+    const string NoShot = " proj=- projBy=- projDir=- projSpeed=-/- lineDev=- gapNow=- projAge=-";
+    public const string None = "me=-" + NoShot;
+    static string P2(float x, float y) => "(" + AIFmt.F(x, 2) + "," + AIFmt.F(y, 2) + ")";
+    static float Len(float x, float y) => (float)Math.Sqrt(x * x + y * y);
+
+    // the fields of a recorded hit are kept from the frame it was seen; the line that tells it comes later
+    public void Keep(int foe, long tick, string text)
+    {
+        if (_hits.Count >= 64) _hits.Clear();
+        if (!_hits.ContainsKey((foe, tick))) _hits[(foe, tick)] = text;
+    }
+    public string Kept(int foe, long tick) => _hits.TryGetValue((foe, tick), out string t) ? t : None;
 }
 
 public struct RangeLiveOut
@@ -49,6 +126,8 @@ public struct RangeLiveOut
     public int Count;
     public bool Forced;
     public string Pick;
+    public V2 From, Dir;   // the line of the most urgent of them
+    public int At;         // and its place in the list
 }
 
 public sealed class RangeProfile
@@ -305,19 +384,37 @@ public static class AICombatRange
         {
             float across = V2.Dot(dirs[k], left) * sides[k];                 // the share of a step that goes across the line (1 · 0.87)
             float clearNow = sides[k] * gap;                                  // + : on that side already
-            float walkNeed = Math.Max(0f, need - clearNow) / Math.Max(0.1f, across);
-            float run = g != null && g.Built ? g.FreeRun(me.x, me.y, dirs[k].x, dirs[k].y, walkNeed + 0.5f) : walkNeed + 0.5f;
-            float t = startDelay + walkNeed / Math.Max(0.1f, walk);
-            bool inTime = seconds < 0f || t <= seconds + 1e-4f;
+            bool clears = Clears(me, dirs[k], Math.Max(0.1f, across), clearNow, need, g, walk, seconds, startDelay, out float run);
             float reachable = Math.Min(run, seconds < 0f ? run : Math.Max(0f, seconds - startDelay) * walk);
             float gain = clearNow + reachable * across;
             if (gain > farGain + 1e-4f) { farGain = gain; far = k; }
-            if (best < 0 && run + 1e-4f >= walkNeed && inTime) best = k;
+            if (best < 0 && clears) best = k;
         }
         forced = best < 0;
         int pickK = forced ? far : best;
         pick = names[pickK]; usedSide = sides[pickK];
         return dirs[pickK];
+    }
+
+    // Whether the unit way w gets me `need` clear of a line on the side it goes to: the tiles that takes are open and walked within `seconds`
+    // (below 0: any time). across: a step's share across the line, above 0; clearNow: how clear I am on that side; run: the way's free tiles.
+    static bool Clears(V2 me, V2 w, float across, float clearNow, float need, CombatGround g, float walk, float seconds, float startDelay, out float run)
+    {
+        float walkNeed = Math.Max(0f, need - clearNow) / across;
+        run = g != null && g.Built ? g.FreeRun(me.x, me.y, w.x, w.y, walkNeed + 0.5f) : walkNeed + 0.5f;
+        return run + 1e-4f >= walkNeed && (seconds < 0f || startDelay + walkNeed / Math.Max(0.1f, walk) <= seconds + 1e-4f);
+    }
+
+    // Any walk judged as PickSide judges its own: along `move` I am `need` clear of the line before its shot is here. A walk along the line gets
+    // no clearer than I am.
+    public static bool WalksOut(V2 me, V2 move, V2 from, V2 dir, float need, CombatGround g, float walk, float seconds)
+    {
+        if (Len(move) < 1e-4f) return false;
+        V2 w = Norm(move, move);
+        float across = V2.Dot(w, Norm(dir, new V2(1f, 0f)).Left);
+        int side = across >= 0f ? 1 : -1;
+        float gap = LineGap(from, dir, me, out _);
+        return across * side < 1e-3f ? Math.Abs(gap) >= need : Clears(me, w, across * side, side * gap, need, g, walk, seconds, 0f, out _);
     }
 
     // The approach while no shot is on (3.3 R): toward the shooter, turned ObliqueDeg off the line on `side`; the step blocked → the
@@ -475,7 +572,8 @@ public static class AICombatRange
     // Evaluates all live in-flight enemy projectiles together and computes a multi-shot-safe lateral dodge or hold.
     public static bool EvaluateLiveProjectiles(
         V2 me, float body, float walk, float swingLeft, CombatGround g,
-        IReadOnlyList<LiveProjectile> projs, ref int lastSide, out RangeLiveOut o)
+        IReadOnlyList<LiveProjectile> projs, ref int lastSide, out RangeLiveOut o,
+        V2 committedDir = default, int committedSide = 0)
     {
         o = new RangeLiveOut { ImpactIn = -1f, Pick = "" };
         if (projs == null || projs.Count == 0) return false;
@@ -544,6 +642,9 @@ public static class AICombatRange
         o.Need = primaryNeed;
         o.Gap = Math.Abs(primaryGap);
         o.ImpactIn = primaryImpact;
+        o.From = primaryFrom;
+        o.Dir = primaryDir;
+        o.At = primaryIdx;
 
         if (!primaryNeedsMove)
         {
@@ -552,7 +653,15 @@ public static class AICombatRange
             return true;
         }
 
-        int prefer = Math.Abs(primaryGap) > 0.05f ? (primaryGap >= 0f ? 1 : -1) : (lastSide != 0 ? lastSide : 1);
+        bool hasCommit = committedSide != 0
+            && (committedDir.x * committedDir.x + committedDir.y * committedDir.y > 1e-6f)
+            && V2.Dot(Norm(committedDir, new V2(0f, 0f)), primaryDir) > 0.5f;
+        bool commitApplied = hasCommit && Math.Abs(primaryGap) <= 0.45f;
+        int prefer;
+        if (commitApplied) prefer = committedSide >= 0 ? 1 : -1;
+        else if (Math.Abs(primaryGap) > 0.05f) prefer = primaryGap >= 0f ? 1 : -1;
+        else prefer = lastSide != 0 ? lastSide : 1;
+        bool stickySide = commitApplied || (lastSide != 0 && prefer == lastSide);
         var perpP = new V2(-primaryDir.y, primaryDir.x);
         var perpM = new V2(primaryDir.y, -primaryDir.x);
         var diagP = Norm(new V2(perpP.x + primaryDir.x * 0.6f, perpP.y + primaryDir.y * 0.6f), perpP);
@@ -561,64 +670,19 @@ public static class AICombatRange
         var sides = posFirst ? LivePickSidesPos : LivePickSidesNeg;
         var names = posFirst ? LivePickNamesPos : LivePickNamesNeg;
 
-        float targetClear = primaryNeed + LiveHoldPad;
         int bestIdx = -1;
         V2 bestDir = posFirst ? perpP : perpM;
         float bestScore = float.NegativeInfinity;
         bool bestClear = false;
-        float stepTime = Math.Max(0.18f, Math.Min(0.45f, primaryImpact > 0.05f ? primaryImpact : 0.30f));
-        float moveEffWalk = Math.Max(0.5f, walk);
 
         for (int k = 0; k < 4; k++)
         {
             V2 d = posFirst
                 ? (k == 0 ? perpP : k == 1 ? diagP : k == 2 ? perpM : diagM)
                 : (k == 0 ? perpM : k == 1 ? diagM : k == 2 ? perpP : diagP);
-            float wantDist = Math.Max(targetClear, Math.Min(3.0f, Math.Max(1.0f, moveEffWalk * stepTime)));
-            float run = (g != null && g.Built) ? g.FreeRun(me.x, me.y, d.x, d.y, wantDist) : wantDist;
-            float moveDist = Math.Min(run, Math.Max(0.5f, moveEffWalk * Math.Max(0.15f, Math.Min(0.35f, stepTime))));
-            float moveDur = moveDist / moveEffWalk;
-            var end = new V2(me.x + d.x * moveDist, me.y + d.y * moveDist);
-
-            // Evaluate clearance against ALL active approaching projectiles at both endpoint and intermediate transit samples.
-            float minMargin = float.MaxValue;
-            float primaryEndGap = Math.Abs(LineGap(primaryFrom, primaryDir, end, out _));
-            bool clearsAll = primaryEndGap >= targetClear - 0.05f && run >= 0.45f;
-            for (int j = 0; j < projs.Count; j++)
-            {
-                var pj = projs[j];
-                var dj = Norm(new V2(pj.DirX, pj.DirY), new V2(0f, 0f));
-                if (dj.x == 0f && dj.y == 0f) continue;
-                float rj = pj.Radius > 0.05f ? pj.Radius : 0.5f;
-                float spdj = pj.Speed > 0.05f ? pj.Speed : 10f;
-                float nj = rj + LiveClearPad;
-                var pjFrom = new V2(pj.X, pj.Y);
-                float gjEnd = Math.Abs(LineGap(pjFrom, dj, end, out float ajEnd));
-                if (ajEnd >= -(body + rj + LivePassPad) && ajEnd <= 18f)
-                {
-                    float marginEnd = gjEnd - nj;
-                    if (marginEnd < minMargin) minMargin = marginEnd;
-                    if (gjEnd < nj) clearsAll = false;
-                }
-                // Check intermediate transit samples so moving away from primary does not walk across a secondary projectile mid-step.
-                if (j != primaryIdx)
-                {
-                    for (int si = 0; si < LiveSampleFracs.Length; si++)
-                    {
-                        float frac = LiveSampleFracs[si];
-                        float tAt = moveDur * frac;
-                        var meAt = new V2(me.x + d.x * (moveDist * frac), me.y + d.y * (moveDist * frac));
-                        var pjAt = new V2(pj.X + dj.x * (spdj * tAt), pj.Y + dj.y * (spdj * tAt));
-                        float dx = meAt.x - pjAt.x, dy = meAt.y - pjAt.y;
-                        float sep = (float)Math.Sqrt(dx * dx + dy * dy);
-                        float transitMargin = sep - (body + rj + 0.35f);
-                        if (transitMargin < minMargin) minMargin = transitMargin;
-                        if (transitMargin < 0f) clearsAll = false;
-                    }
-                }
-            }
-            if (minMargin == float.MaxValue) minMargin = primaryEndGap - primaryNeed;
-            float score = (clearsAll ? 100f : 0f) + minMargin * 10f + Math.Min(run, 2.5f) - k * 0.2f;
+            bool clearsAll = LiveWayClears(me, d, body, walk, g, projs, o, out float run, out float minMargin);
+            float keepSideBonus = (stickySide && k < 2 && clearsAll) ? 25f : 0f;
+            float score = (clearsAll ? 100f : 0f) + keepSideBonus + minMargin * 10f + Math.Min(run, 2.5f) - k * 0.2f;
             if (score > bestScore)
             {
                 bestScore = score;
@@ -637,14 +701,96 @@ public static class AICombatRange
         return true;
     }
 
-    // Returns false if stepping along move for look seconds would re-enter any approaching live projectile corridor.
-    public static bool LiveKeepsClear(V2 me, V2 move, float walk, float body, IReadOnlyList<LiveProjectile> projs, float look = HoldLook)
+    // One way (d: unit; (0, 0): stand) of a walk out of the shots in the air, `o` the most urgent of them. true: its step ends clear of that one's
+    // line (need + LiveHoldPad) and of every other's, meets none of them on the way, and is open. minMargin: the least room left to any of them.
+    // met: the owner of each shot it is not so for is added.
+    static bool LiveWayClears(V2 me, V2 d, float body, float walk, CombatGround g, IReadOnlyList<LiveProjectile> projs, in RangeLiveOut o, out float run, out float minMargin, List<int> met = null)
     {
+        float targetClear = o.Need + LiveHoldPad;
+        float stepTime = Math.Max(0.18f, Math.Min(0.45f, o.ImpactIn > 0.05f ? o.ImpactIn : 0.30f));
+        float moveEffWalk = Math.Max(0.5f, walk);
+        float wantDist = Math.Max(targetClear, Math.Min(3.0f, Math.Max(1.0f, moveEffWalk * stepTime)));
+        run = d.x == 0f && d.y == 0f ? 0f : (g != null && g.Built) ? g.FreeRun(me.x, me.y, d.x, d.y, wantDist) : wantDist;
+        float moveDist = Math.Min(run, Math.Max(0.5f, moveEffWalk * Math.Max(0.15f, Math.Min(0.35f, stepTime))));
+        float moveDur = moveDist / moveEffWalk;
+        var end = new V2(me.x + d.x * moveDist, me.y + d.y * moveDist);
+
+        // Evaluate clearance against ALL active approaching projectiles at both endpoint and intermediate transit samples.
+        minMargin = float.MaxValue;
+        float primaryEndGap = Math.Abs(LineGap(o.From, o.Dir, end, out _));
+        bool clearsAll = primaryEndGap >= targetClear - 0.05f && run >= 0.45f;
+        if (!clearsAll && met != null) met.Add(projs[o.At].OwnerId);
+        for (int j = 0; j < projs.Count; j++)
+        {
+            var pj = projs[j];
+            var dj = Norm(new V2(pj.DirX, pj.DirY), new V2(0f, 0f));
+            if (dj.x == 0f && dj.y == 0f) continue;
+            float rj = pj.Radius > 0.05f ? pj.Radius : 0.5f;
+            float spdj = pj.Speed > 0.05f ? pj.Speed : 10f;
+            float nj = rj + LiveClearPad;
+            var pjFrom = new V2(pj.X, pj.Y);
+            if (FliesOff(pjFrom, dj, spdj, me, moveEffWalk, body + rj)) continue;
+            bool clears = true;
+            float gjEnd = Math.Abs(LineGap(pjFrom, dj, end, out float ajEnd));
+            if (ajEnd >= -(body + rj + LivePassPad) && ajEnd <= 18f)
+            {
+                float marginEnd = gjEnd - nj;
+                if (marginEnd < minMargin) minMargin = marginEnd;
+                if (gjEnd < nj) clears = false;
+            }
+            // Check intermediate transit samples for every approaching projectile (including primary) so stepping across an imminent shot is rejected.
+            float gjStartSigned = LineGap(pjFrom, dj, me, out _);
+            float gjEndSigned = LineGap(pjFrom, dj, end, out _);
+            for (int si = 0; si < LiveSampleFracs.Length; si++)
+            {
+                float frac = LiveSampleFracs[si];
+                float tAt = moveDur * frac;
+                var meAt = new V2(me.x + d.x * (moveDist * frac), me.y + d.y * (moveDist * frac));
+                var pjAt = new V2(pj.X + dj.x * (spdj * tAt), pj.Y + dj.y * (spdj * tAt));
+                float dx = meAt.x - pjAt.x, dy = meAt.y - pjAt.y;
+                float sep = (float)Math.Sqrt(dx * dx + dy * dy);
+                float transitMargin = sep - (body + rj + 0.35f);
+                if (transitMargin < minMargin) minMargin = transitMargin;
+                if (transitMargin < 0f) clears = false;
+            }
+            if (gjStartSigned * gjEndSigned < -1e-4f)
+            {
+                float crossFrac = Math.Abs(gjStartSigned) / (Math.Abs(gjStartSigned) + Math.Abs(gjEndSigned));
+                float tCross = moveDur * crossFrac;
+                var meCross = new V2(me.x + d.x * (moveDist * crossFrac), me.y + d.y * (moveDist * crossFrac));
+                var pjCross = new V2(pj.X + dj.x * (spdj * tCross), pj.Y + dj.y * (spdj * tCross));
+                float cdx = meCross.x - pjCross.x, cdy = meCross.y - pjCross.y;
+                float cSep = (float)Math.Sqrt(cdx * cdx + cdy * cdy);
+                float crossMargin = cSep - (body + rj + 0.35f);
+                if (crossMargin < minMargin) minMargin = crossMargin;
+                if (crossMargin < 0f) clears = false;
+            }
+            if (clears) continue;
+            clearsAll = false;
+            if (met != null) met.Add(pj.OwnerId);
+        }
+        if (minMargin == float.MaxValue) minMargin = primaryEndGap - o.Need;
+        return clearsAll;
+    }
+
+    // Any walk (one that cannot be walked: a stand) judged as the live dodge judges its own ways: whether it gets me out of the shots `o`
+    // (EvaluateLiveProjectiles) walks out of. met: the owners of those it does not get me out of.
+    public static bool LiveWalksOut(V2 me, V2 move, float body, float walk, CombatGround g, IReadOnlyList<LiveProjectile> projs, in RangeLiveOut o, List<int> met = null)
+        => LiveWayClears(me, Len(move) >= 1e-4f && walk > 0f ? Norm(move, move) : new V2(0f, 0f), body, walk, g, projs, o, out _, out _, met);
+
+    // a shot that is past me and flies faster than I walk: no step of mine meets it again
+    static bool FliesOff(V2 from, V2 dir, float speed, V2 me, float walk, float reach) { LineGap(from, dir, me, out float along); return along < -(reach + LivePassPad) && speed > walk; }
+
+    // Returns false if stepping along move for look seconds would re-enter or cross any approaching live projectile corridor. met: the owner of
+    // each such projectile is added.
+    public static bool LiveKeepsClear(V2 me, V2 move, float walk, float body, IReadOnlyList<LiveProjectile> projs, float look = HoldLook, List<int> met = null)
+    {
+        bool clear = true;
         if (projs == null || projs.Count == 0) return true;
         float ml = Len(move);
         if (ml < 1e-5f) return true;
         float step = Math.Max(0.25f, walk * look);
-        var next = new V2(me.x + move.x / ml * step, me.y + move.y / ml * step);
+        var delta = new V2(move.x / ml * step, move.y / ml * step);
         for (int i = 0; i < projs.Count; i++)
         {
             var p = projs[i];
@@ -652,14 +798,40 @@ public static class AICombatRange
             if (dir.x == 0f && dir.y == 0f) continue;
             float rad = p.Radius > 0.05f ? p.Radius : 0.5f;
             float need = rad + LiveClearPad;
+            float aPass = -(body + rad + LivePassPad);
             var from = new V2(p.X, p.Y);
-            float gNow = Math.Abs(LineGap(from, dir, me, out float aNow));
-            if (aNow < -(body + rad + LivePassPad) || aNow > 18f) continue;
-            float gNext = Math.Abs(LineGap(from, dir, next, out float aNext));
-            if (aNext < -(body + rad + LivePassPad)) continue;
-            if (gNext < need && gNext < gNow + 0.05f) return false;
+            if (FliesOff(from, dir, p.Speed > 0.05f ? p.Speed : 10f, me, walk, body + rad)) continue;
+            float s0 = LineGap(from, dir, me, out float a0);
+            float da = V2.Dot(delta, dir);
+            float ds = V2.Cross(dir, delta);
+            // Clip t in [0, 1] to the longitudinal approaching/overlapping window a(t) >= aPass.
+            float t0 = 0f, t1 = 1f;
+            if (Math.Abs(da) < 1e-6f)
+            {
+                if (a0 < aPass) continue;
+            }
+            else if (da > 0f)
+            {
+                float tMin = (aPass - a0) / da;
+                if (tMin > t0) t0 = tMin;
+            }
+            else
+            {
+                float tMax = (aPass - a0) / da;
+                if (tMax < t1) t1 = tMax;
+            }
+            if (t0 > t1) continue;
+            float aStart = a0 + da * t0, aEnd = a0 + da * t1;
+            if (aStart > 18f && aEnd > 18f) continue;
+            float sStart = s0 + ds * t0, sEnd = s0 + ds * t1;
+            bool crosses = sStart * sEnd < 0f && (Math.Abs(sStart) > 0.05f || Math.Abs(sEnd) > 0.05f);
+            float gStart = Math.Abs(sStart), gEnd = Math.Abs(sEnd);
+            if (!crosses && !(gEnd < need && gEnd <= gStart + 1e-4f)) continue;
+            clear = false;
+            if (met == null) return false;
+            met.Add(p.OwnerId);
         }
-        return true;
+        return clear;
     }
 
     public static string F2(float f) => f.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);

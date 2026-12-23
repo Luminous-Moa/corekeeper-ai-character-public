@@ -27,13 +27,15 @@ public static class AIFrameProf
         public readonly double[] max = new double[MaxSections];
         public readonly int[] n = new int[MaxSections];
         public readonly long[] bytes = new long[MaxSections];   // 모드성능2 R0 G0: bytes allocated inside (AllocSource; inclusive like ms)
+        public readonly long[] self = new long[MaxSections];   // the part of bytes outside the sections nested in it
+        public readonly int[] an = new int[MaxSections];   // the calls whose bytes were asked for (Add gives time only)
         public readonly List<string> notes = new List<string>(MaxNotes);
         public readonly string[] agent = new string[MaxAgents];
         public readonly bool[] prep = new bool[MaxAgents], plan = new bool[MaxAgents];
         public int agents, logLines, logChars;
         public void Clear()
         {
-            Array.Clear(ms, 0, _count); Array.Clear(max, 0, _count); Array.Clear(n, 0, _count); Array.Clear(bytes, 0, _count);
+            Array.Clear(ms, 0, _count); Array.Clear(max, 0, _count); Array.Clear(n, 0, _count); Array.Clear(bytes, 0, _count); Array.Clear(self, 0, _count); Array.Clear(an, 0, _count);
             notes.Clear(); agents = 0; logLines = 0; logChars = 0;
         }
     }
@@ -84,11 +86,12 @@ public static class AIFrameProf
 
     public struct Scope : IDisposable
     {
-        readonly int _i; readonly long _t0, _a0; readonly int _g0;
+        readonly int _i; readonly long _t0, _a0, _outerNested; readonly int _g0;
         public Scope(int i)
         {
             _i = i;
-            var a = _scopeAlloc; _a0 = a != null ? a() : 0; _g0 = a != null ? GC.CollectionCount(0) : 0;
+            var a = _scopeAlloc;
+            _outerNested = a != null ? _nestedBytes : 0; if (a != null) _nestedBytes = 0; _a0 = a != null ? a() : 0; _g0 = a != null ? GC.CollectionCount(0) : 0;
             _t0 = Stopwatch.GetTimestamp();
         }
         public void Dispose()
@@ -96,10 +99,12 @@ public static class AIFrameProf
             double ms = (Stopwatch.GetTimestamp() - _t0) * 1000.0 / Stopwatch.Frequency;
             var f = _cur; f.ms[_i] += ms; f.n[_i]++; if (ms > f.max[_i]) f.max[_i] = ms;
             var a = _scopeAlloc;
-            if (a != null) { long d = AIAllocMeter.Delta(_a0, a(), _g0, GC.CollectionCount(0)); if (d > 0) f.bytes[_i] += d; }
+            if (a != null) { long d = AIAllocMeter.Delta(_a0, a(), _g0, GC.CollectionCount(0)); if (d > 0) { f.bytes[_i] += d; f.self[_i] += Math.Max(0, d - _nestedBytes); _nestedBytes = d; } f.an[_i]++; _nestedBytes += _outerNested; }
         }
     }
 
+    // bytes of the sections already closed inside the open one (main thread, like the table)
+    static long _nestedBytes;
     // Separate counters for per-scope sampling (_scopeAlloc) and frame-end GCSTAT fallback (_frameFallbackAlloc).
     static Func<long> _scopeAlloc;
     static Func<long> _frameFallbackAlloc;
@@ -134,10 +139,11 @@ public static class AIFrameProf
         long ns = -1;
         try { var sw = Stopwatch.StartNew(); long x = 0; for (int i = 0; i < 200; i++) x += GC.GetTotalMemory(false) & 1; ns = (long)(sw.Elapsed.TotalMilliseconds * 1e6 / 200); GC.KeepAlive(x); } catch (Exception) { ns = -1; }
         string picked = AIAllocMeter.Pick(thread == null ? -1 : moved, ns, probe);
-        bool scopeHeap = picked == "heap" && ScopeHeapEnabled();
+        bool detail = ScopeHeapEnabled(), scopeHeap = picked == "heap" && detail;
         AIAllocMeter.ResolveSources(picked, scopeHeap, out string scopeSrc, out string frameSrc, out string noteLabel);
         AllocSource = frameSrc;
         ScopeAllocSource = scopeSrc;
+        AllocDetail = scopeSrc != null && detail;
         _scopeAlloc = scopeSrc == "thread" ? thread : scopeSrc == "heap" ? HeapUsed : null;
         _frameFallbackAlloc = frameSrc == "thread" ? thread : frameSrc == "heap" ? HeapUsed : null;
         AllocNote = $"alloc={noteLabel} (thread counter {(thread == null ? "none" : $"moved {moved} of {probe}")}, heap read {ns} ns)";
@@ -158,6 +164,10 @@ public static class AIFrameProf
     // 모드성능2 R0 P7: the preparation steps by size band (AIBrain.StepTimed), the tail of the BUDGET line
     public static readonly AIStepBands Steps = new AIStepBands();
     public static string SectionsLineAndReset(float secs) => Sections.LineAndReset(secs, _count, _names, _top, ScopeAllocSource);
+    // the switch file asked for the sections' bytes at the start, and there is a counter for them
+    public static bool AllocDetail { get; private set; }
+    // the ALLOC line of the window, before SectionsLineAndReset clears it; null without the switch
+    public static string AllocLine(float secs) => !AllocDetail ? null : Sections.AllocLine(secs, _count, _names, ScopeAllocSource);
     public static string GcLineAndReset(float secs)
     {
         long used = -1; try { used = GC.GetTotalMemory(false); } catch (Exception) { }
@@ -269,7 +279,7 @@ public static class AIFrameProf
             else _hitchesSinceLine++;
         }
         // 모드성능2 R0: the 30 s windows of the sections (SECTIONS) and of the collections and the allocation (GCSTAT)
-        Sections.AddFrame(_count, f.ms, f.n, f.bytes);
+        Sections.AddFrame(_count, f.ms, f.n, f.bytes, f.self, f.an);
         if (_gcInit && dtMs > 0)
         {
             long fa = -1;

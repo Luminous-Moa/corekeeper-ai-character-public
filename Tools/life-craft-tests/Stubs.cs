@@ -54,6 +54,7 @@ public struct UIActionsCD {public Unity.NetCode.NetworkTick lastActionTick;}
 public struct HealthCD {public int health;}
 public struct WorldInfoCD {public bool guestMode;}
 public struct BossStatueCD {public ObjectID acceptsCrystalID;public bool doneLoadingUp;public bool hasCrystal;}
+public struct CattleCD {}
 public struct PlayerGhost {public int adminPrivileges;}
 public enum CraftingType {Manual,ProcessResources,Cattle,BossStatue,BiomeBossStatue,BiomeBossHydraStatue} public struct CraftingCD {public int outputSlotIndex;public CraftingType craftingType;public static bool IsProcessAutoCrafter(CraftingType t)=>t==CraftingType.ProcessResources;}
 public struct ObjectCategoryTagsCD {public ulong tagsBitMask;}
@@ -124,6 +125,7 @@ public static partial class AIBase {public static bool TestBlockedBaseStand;publ
  public static string ChestShape(ChestMem m)=>"known own chest";
  public static string ContentsWhen(ChestMem c)=>"기억 시점";
  public static bool StorableKind(Unity.Entities.World w,ObjectID id,int variation)=>id==ObjectID.Wood;
+ public static bool BareStoreTakes(Unity.Entities.World w,ObjectID id,int variation)=>StorableKind(w,id,variation);
  public static List<ChestView> ChestsInView(Unity.Entities.World w,Unity.Entities.Entity p) {var result=new List<ChestView>();using var q=w.EntityManager.CreateEntityQuery(Unity.Entities.ComponentType.ReadOnly<InventoryAutoTransferEnabledCD>(),Unity.Entities.ComponentType.ReadOnly<Unity.Transforms.LocalTransform>());using var es=q.ToEntityArray(Unity.Collections.Allocator.Temp);foreach(var e in es){var pos=w.EntityManager.GetComponentData<Unity.Transforms.LocalTransform>(e).Position;result.Add(new(){entity=e,pos=pos,id=w.EntityManager.GetComponentData<ObjectDataCD>(e).objectID,dist=Unity.Mathematics.math.distance(AIBody.Pos(w,p).xz,pos.xz)});}return result;}
  public static ChestMem NoteOpened(Unity.Entities.World w,Unity.Entities.Entity chest)=>Own(new(){entity=chest,pos=w.EntityManager.GetComponentData<Unity.Transforms.LocalTransform>(chest).Position,id=w.EntityManager.GetComponentData<ObjectDataCD>(chest).objectID});
 }

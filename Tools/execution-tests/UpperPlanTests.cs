@@ -2,6 +2,7 @@
 // extracts (AIPlanner.ApplyHold, OnGoalEnded, the order application) and the linked AIGoals / AIHostOrders / AIPlanRules.
 using System;
 using System.Collections.Generic;
+using System.IO;
 using UnityEngine;
 
 public static class UpperPlanTests
@@ -79,6 +80,117 @@ public static class UpperPlanTests
         RunHeldProgress(check);
         RunKeepAskFollow(check);
         FinalTidy(check);
+        RunLocks(check);
+    }
+
+    // The answer's lock through the whole answer path (report, HTTP answer, Apply), the world's file and the next step of a store of the bag.
+    private static void RunLocks(Action<bool, string> check)
+    {
+        var w = Harness.World; var p = Harness.Player;
+        const string None = "잠근 품목 없음", Two = "HeartBerry 전부 남김 · WallDirtBlock 100개 남김", TwoField = "\"lock\":{\"HeartBerry\":true,\"WallDirtBlock\":100}";
+        const string Plan = "\"goal\":{\"do\":\"gather\",\"item\":\"CopperOre\",\"count\":5},";
+        string dir = Path.Combine(Path.GetTempPath(), "ck-exec-lock-" + Guid.NewGuid().ToString("N"));
+        string FileOf(string world) => Path.Combine(dir, world, BagLockStore.FileName);
+        void Fresh() { if (Directory.Exists(dir)) Directory.Delete(dir, true); Harness.Reset(); }
+        void Answer(string decision, string fields)
+        {
+            float now = Time.realtimeSinceStartup;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson(decision, AIPlanner.Cur._reportId + 1, AIBrain.GoalRevision, "", "ok", null, fields));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIPlanner.FinishAnswerForTest(w, p, now + 1f);
+        }
+        List<string> Refusals() => AIPlanner.EventsSnapshotForTest().FindAll(e => e.StartsWith("lock:", StringComparison.Ordinal));
+        AIPlanner.LockPath = () => FileOf(AIPlayerSpikeMod.WorldId);
+        try
+        {
+            // a plan not taken: its lock is
+            Fresh();
+            AIPlanner.TestCheckGoalHook = (d, it, cnt) => "실행 불가";
+            bool noneFirst = AIPlanner.BagLockText() == None && !File.Exists(FileOf("test"));
+            Answer("set", Plan + "\"lock\":{\"HeartBerry\":true,\"WallDirtBlock\":100,\"CopperBreastArmor\":1,\"NoSuchItem\":2,\"Wood\":\"x\"}");
+            var told = Refusals();
+            check(noneFirst && !AIPlanner.Cur.Plan.Active && AIPlanner.BagLockText() == Two && AIPlanner.LockKeep("HeartBerry") == AIBagLock.All && AIPlanner.LockKeep("Wood") == 0
+                && File.Exists(FileOf("test")) && told.Count == 1
+                && told[0] == "lock: Wood 적용 안 됨(값은 남길 수·true·false), CopperBreastArmor 적용 안 됨(장비는 gear로 정함), NoSuchItem 적용 안 됨(모르는 품목)"
+                && Harness.Trace.Contains("defer-lock HeartBerry") && Harness.Trace.Contains("defer-lock WallDirtBlock"),
+                "LOCK-1: nothing locked at first; a refused plan's lock is applied and saved, the entries it cannot take are told once: " + string.Join(" | ", told));
+
+            // the planner's reset keeps it (nothing read again), the same answer writes nothing, the next report shows it
+            AITestSwitches.ChestSortActive = true;
+            AIPlanner.Reset("test");
+            AITestSwitches.ChestSortActive = false;
+            File.Delete(FileOf("test"));
+            bool kept = AIPlanner.BagLockText() == Two;
+            Harness.Trace.Clear();
+            Answer("keep", TwoField);
+            bool sameQuiet = AIPlanner.BagLockText() == Two && !File.Exists(FileOf("test")) && !Harness.Trace.Exists(t => t.StartsWith("defer-lock")) && AIPlanner.LastRequestBody.Contains(Two);
+            Answer("keep", "\"lock\":{\"HeartBerry\":false,\"WallDirtBlock\":20}");
+            check(kept && sameQuiet && AIPlanner.BagLockText() == "WallDirtBlock 20개 남김" && File.Exists(FileOf("test")) && !Harness.Trace.Contains("defer-lock HeartBerry") && Harness.Trace.Contains("defer-lock WallDirtBlock"),
+                "LOCK-2: a reset keeps the locks; the same answer again changes and writes nothing; a changed value is saved, an unlock cuts no carried list");
+
+            // another world has its own; a torn file reads as none and is written anew by the next lock
+            AIPlayerSpikeMod.WorldId = "other";
+            bool memoryOnly = AIPlanner.BagLockText() == "WallDirtBlock 20개 남김";
+            AIPlanner.LockSync();   // as the planner's tick
+            bool otherNone = AIPlanner.BagLockText() == None;
+            Answer("keep", "\"lock\":{\"Wood\":5}");
+            bool otherOwn = AIPlanner.BagLockText() == "Wood 5개 남김";
+            AIPlayerSpikeMod.WorldId = "test"; AIPlanner.LockSync();
+            bool back = AIPlanner.BagLockText() == "WallDirtBlock 20개 남김";
+            AIPlayerSpikeMod.WorldId = "other"; AIPlanner.LockSync();
+            File.WriteAllText(FileOf("test"), "{\"version\":1,\"lock\":{");
+            AIPlayerSpikeMod.WorldId = "test"; Harness.Trace.Clear(); AIPlanner.LockSync(); AIPlanner.LockSync();
+            bool torn = AIPlanner.BagLockText() == None && Harness.Trace.FindAll(t => t.Contains("bag-lock file unreadable")).Count == 1;
+            Answer("keep", TwoField);
+            check(memoryOnly && otherNone && otherOwn && back && torn && BagLockStore.TryRead(File.ReadAllText(FileOf("test")), out var saved) && saved.Count == 2,
+                "LOCK-3: each world's locks are read by the tick's LockSync when the world changes, never by the report's text; a torn file is no lock, one log line, and the next lock writes it anew");
+
+            // an answer stale twice: its lock is applied, its goal is not
+            Fresh();
+            Time.realtimeSinceStartup = 10f;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("set", 1, AIBrain.GoalRevision, "첫 시도", "try1", "follow", "\"goal\":{\"do\":\"gather\",\"item\":\"CopperOre\",\"count\":5}"));
+            ReportSendGuardTests.HostSpeaks("철 캐줘", 10f);
+            AIGoals.SetGoal(w, p, GoalKind.Gather, ObjectID.Wood, "나무", 3, "other");
+            AIPlanner.FinishAnswerForTest(w, p, 11f);
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("set", 2, AIBrain.GoalRevision, "일단 미룰게요", "stale twice", "defer", Plan + TwoField));
+            AIPlanner.TickPending(w, p, 11f);
+            AIGoals.SetGoal(w, p, GoalKind.Explore, ObjectID.None, "", 1, "other");
+            var goalBefore = AIGoals.Goal;
+            AIPlanner.FinishAnswerForTest(w, p, 12f);
+            check(ReferenceEquals(AIGoals.Goal, goalBefore) && AIPlanner.Cur.LastDecision?.Report == 2 && AIPlanner.BagLockText() == Two, "LOCK-4: a stale answer's lock is applied though its goal is not");
+
+            // a store of the bag made into its item steps: an answer while the first errand runs, then the next step starts
+            (AIGoal next, bool firstKept) Store(int built, string lockField)
+            {
+                Fresh();
+                AIBody.Bag[ObjectID.Wood] = 5; AIBody.Bag[ObjectID.HeartBerry] = 7;
+                var plan = AIPlanner.Cur.Plan; var request = new PlanStep("store", null, -1);
+                plan.Set("llm:gemini#90", new[] { request, new PlanStep("home", null, -1) });
+                plan.ReplaceTidy(request, new[] { new PlanStep("store", "Wood", 0, "chest:1,1", keep: 0), new PlanStep("store", "HeartBerry", 0, "chest:1,1", keep: built) { KeepLock = built } });
+                AIGoals.SetGoal(w, p, GoalKind.Store, ObjectID.Wood, "Wood", 0, plan.Source, "chest:1,1", 0, -1);
+                var running = AIGoals.Goal;
+                Answer("keep", lockField);
+                bool same = ReferenceEquals(AIGoals.Goal, running) && running.IsReal && running.keep == 0;
+                AIGoals.ClearGoal(new GoalEnd("test", "cancelled") { By = EndBy.Upper, ByAnswer = true });
+                AIPlanner.Cur._planNext = true;
+                AIPlanner.TickNextStep(w, p, 3f);
+                if (!AIGoals.Goal.IsReal) AIPlanner.TickNextStep(w, p, 3.1f);
+                return (AIGoals.Goal, same);
+            }
+            var all = Store(0, "\"lock\":{\"HeartBerry\":true,\"Wood\":true}");
+            var some = Store(0, "\"lock\":{\"HeartBerry\":3}");
+            var freed = Store(3, "\"lock\":{\"HeartBerry\":false}");
+            check(all.firstKept && some.firstKept && freed.firstKept && all.next.kind == GoalKind.Home
+                && some.next.kind == GoalKind.Store && some.next.item == ObjectID.HeartBerry && some.next.keep == 3
+                && freed.next.kind == GoalKind.Store && freed.next.item == ObjectID.HeartBerry && freed.next.keep == 0,
+                $"LOCK-5: a lock answered after the store was made into steps: the running errand goes on, a step with nothing left is passed ({all.next.kind}), one keeps more ({some.next.keep}) or less ({freed.next.keep})");
+        }
+        finally
+        {
+            AIPlanner.LockPath = () => null;
+            Harness.Reset();
+            try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+        }
     }
 
     private enum TidyEnd { Confirmed, Blocked, Stopped, NoWay, NoRoom }
@@ -139,20 +251,20 @@ public static class UpperPlanTests
             }
             state._inAnswer = false;
             var result = AIPlanner.LastEndForTest;
-            var stash = state.BagStash;
+            var tidy = state.BagTidy;
             bool record = AIPlanner.PendingEventRecordsForTest().Exists(e => e.Kind == EventKind.StorageEvent && e.SubKind == (int)StorageEventKind.GearMoved);
             var path = end == TidyEnd.Blocked ? StepPath.SoftFail : end == TidyEnd.Stopped ? StepPath.UpperStop : StepPath.Finished;
             check(!state.Plan.Active && AIPlanner.PendingTriggerForTest == "plan_done"
                 && result?.Path == path && result.Done == (moved ? 1 : 0)
                 && (moved ? ledger.Get(piece.Key) == null : ledger.Get(piece.Key)?.Value == mark)
                 && Harness.Trace.Contains("tidy-failed " + piece.Item) == (end == TidyEnd.Blocked)
-                && record == moved && stash.Puts.ContainsKey(piece.Item) == moved,
+                && record == moved && tidy.Puts.ContainsKey(piece.Item) == moved,
                 $"BAG-F1/BAG-C3 final {mark} {end}: only confirmed movement records a put, removes the mark and emits GearMoved");
-            bool endAsk = stash.EndAsk;
+            bool endAsk = tidy.EndAsk;
             AIPlanner.BagTidyTestHasGear = hasGear;
             bool asked = AIPlanner.BagTidyGatherForTest("plan_done", 91);
-            check(endAsk == !host && asked == (!host && hasGear) && !stash.EndAsk
-                && stash.AskReport == (asked ? 91 : -1) && !AIPlanner.BagTidyGatherForTest("plan_done", 92),
+            check(endAsk == !host && asked == (!host && hasGear) && !tidy.EndAsk
+                && tidy.AskReport == (asked ? 91 : -1) && !AIPlanner.BagTidyGatherForTest("plan_done", 92),
                 $"BAG-C2 final tidy {end}, host={host}, candidates={hasGear}: one end question with its report number");
         }
         try

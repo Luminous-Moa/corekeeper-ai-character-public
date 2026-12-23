@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 public static class BriefRuleTests
 {
@@ -57,45 +58,45 @@ public static class BriefRuleTests
             return "";
         }
 
-        // BR-3: team.base chest sorting rules (including [안 씀], empty-chest build judgement, host change say) & held member board
+        // BR-3: team.base chest sorting rules (including [안 씀], how full the base's chests are, host change say) & held member board
         string teamLine = Line("- state.world.team:");
         Check(teamLine.Contains("chest 앞 [ ]는 용도")
               && teamLine.Contains("상자 줄 괄호는 읽은 때·남은 칸, 뒤 합은 기지 상자 합")
               && teamLine.Contains("진행 중엔 1줄 접기, 평소엔 용도별 요약·접힌 [안 씀]·[블록]·[설치물]·[장비] 상세는 recall find/about/near 조회")
               && teamLine.Contains("[안 씀]=안 쓰는 장비 모음, 누구나 꺼내 씀")
-              && teamLine.Contains("본 기지 넣기·정리는 코드가 용도 상자로 보낸다(지목 무시)")
-              && teamLine.Contains("정리·정비는 물건 옮기기이며 상자 더 놓기가 아니다")
-              && teamLine.Contains("team.base 머리의 '본 기지 상자: 빈 상자 N' 수를 보고 판단한다")
+              && teamLine.Contains("본 기지에서 상자·구역을 지목하지 않은 store는 코드가 용도 상자를 고르고, 용도 상자가 가득 차면 [안 씀]을 뺀 다른 상자의 빈칸에 넣는다.")
+              && teamLine.Contains("chest:x,y를 지목하면 그 상자에, area:x,y,크기·base:area:x,y,크기를 지목하면 그 구역 안 상자에만 넣는다(자리가 없으면 막힘). 품목 없이 상자·구역만 지목한 store는 잠그지 않은 재료·블록류만 넣고, 남은 계획 사용분은 따로 남기지 않는다.")
+              && teamLine.Contains("섞인 상자는 take·store로 용도에 맞게 옮겨 두면 나중에 찾기 쉽다.")
+              && teamLine.Contains("정리·정비는 흩어진 물건을 용도 상자로 모으는 일이다. team.base 머리의 '본 기지 상자' 줄은 기지 상자 전체가 찬 정도이고, 상자 하나는 18칸이다.")
+              && !teamLine.Contains("빈 상자 N") && !teamLine.Contains("상자 더 놓기")
               && teamLine.Contains("호스트 요청 변경 있음") && teamLine.Contains("say로 까닭을 말한다")
               && teamLine.Contains("붙잡힘(n/m단계)"),
-            "BR-3 brief.md team line carries 1-line chest folding/recall, chest sorting rules ([안 씀], empty-chest build rule, host say), and held member board format");
+            "BR-3 brief.md team line carries 1-line chest folding/recall, chest sorting rules ([안 씀], how full the chests are, host say), and held member board format");
         string chestSort = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AIChestSort.cs");
         string chestReport = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AIChestReport.cs");
         string storeRoute = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AIStoreRoute.cs");
         Check(!chestSort.Contains("RuleBase") && !chestSort.Contains("RuleUnused") && !chestSort.Contains("RuleHost") && !chestSort.Contains("RuleLine(")
               && !chestReport.Contains("상자 규칙:") && !storeRoute.Contains("team.base 규칙 줄의 빈 상자 수를 봄"),
-            "BR-3 report code emits no chest sorting rule prose (Head outputs counts and host change signal only)");
+            "BR-3 report code emits no chest sorting rule prose (Head outputs how full the chests are and the host change signal only)");
 
-        // BR-4: bag_storable / tidy_ask / stash_kept / stash / gear rules in brief.md; no rule prose or OpenGraves in report code
+        // BR-4: bag_storable / tidy_ask / lock / gear rules in brief.md; no rule prose or OpenGraves in report code
         string bagLine = Line("- state.world.bag_storable:");
-        Check(bagLine.Contains("횃불·특수품(열쇠·펫·무덤 물건·고유 부품)은 기본 보관")
-              && bagLine.Contains("stash만으로 물건을 옮기지 않는다")
-              && bagLine.Contains("tidy_ask.gear") && !bagLine.Contains("tidy_put") && bagLine.Contains("stash_kept")
-              && bagLine.Contains("\"stash\":{\"이름\":true(넣음)|false(넣지 않음)|남길 수}는 계획이 끝나도 60분 지킨다")
+        Check(bagLine.Contains("store는 잠근 품목·남은 계획 사용분·이 계획 꺼냄분·장비를 뺀 나머지를 보관한다. state.body.lock은 지금 잠근 품목.")
+              && bagLine.Contains("가방에 든 남의 몫과 진행 중인 작업(시설 옮기기·기지 넓히기·벽 되메우기·장비 수리)에 쓸 만큼도 남는다.")
+              && bagLine.Contains("tidy_ask.gear") && !bagLine.Contains("tidy_put") && !brief.Contains("stash")
               && bagLine.Contains("\"gear\":{\"u1\":\"keep\"|\"share\"|\"unused\"}")
               && bagLine.Contains("keep=그대로 둠(가방 조각은 내가 가짐)")
               && bagLine.Contains("상자 조각: keep=그대로 둠(누구나 꺼내 씀), unused=[안 씀]으로 옮김(share는 keep과 같음)")
               && bagLine.Contains("분해 및 수리 작업대에서 폐품 조각으로 수리하면 효과·세트 효과가 돌아옴")
               && !bagLine.Contains("이 칸이 bag_storable 설명보다 앞섬"),
-            "BR-4 brief.md bag_storable line carries unified stash/gear/tidy_ask/stash_kept rules without conflicting override note");
+            "BR-4 brief.md bag_storable line carries what a store leaves in the bag, the lock field and the gear rules without conflicting override note");
         string bagTidy = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AIBagTidy.cs");
         string bagTidyGame = Read("Assets", "AIPlayerSpike", "Scripts", "AIPlanner.BagTidy.cs");
         string reportGear = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AIReportGear.cs");
         Check(!bagTidy.Contains("HowBag") && !bagTidy.Contains("HowGear") && !bagTidy.Contains("StashHint") && !bagTidy.Contains("OpenGraves")
               && !bagTidy.Contains("MoveHint")
               && !bagTidyGame.Contains("stash_hint") && !bagTidyGame.Contains("OpenGraves")
-              && !reportGear.Contains("\\\"how\\\":")
-              && bagLine.Contains("stash만으로 물건을 옮기지 않는다"),
+              && !reportGear.Contains("\\\"how\\\":"),
             "BR-4 bag tidy report code drops stash_hint/tidy_ask.how/OpenGraves/MoveHint");
 
         // BR-5: farm game rule moved from farm.note to brief.md; AIFarm.Rule and PromptLine kept intact
@@ -192,7 +193,7 @@ public static class BriefRuleTests
               && !maintObsLine.Contains("run 번호") && maintObsLine.Contains("요청 대기 여부")
               && firstRepairLine.Contains("first_repair_station이 실리면 다른 일보다 먼저")
               && !firstRepairLine.Contains("호스트 지시가 없으면")
-              && meLine.Contains("me.bag_sort·me.bag_defer·me.stored_special") && !meLine.Contains("me.bag_tidy")
+              && meLine.Contains("me.bag_defer·me.stored_special은 미룬 보관·보관한 귀중품 요약") && !brief.Contains("bag_sort") && !meLine.Contains("me.bag_tidy")
               && hostLine.Contains("in_world, 월드에 있으면 distance(칸)")
               && decisionLine.Contains("'버림(…) —'인 계획은 keep으로 다시 시작되지 않는다.")
               && modeLine.Contains("결과는 timeline step_end의 outcome·handling·what·where·basis에 실림")
@@ -249,9 +250,9 @@ public static class BriefRuleTests
         string matesRuleLine = Line("- 동료 AI의 말은");
         string sayLine = Line("- 게임 채팅에 뜨는 너의 말은");
         string directionLine = Line("- direction:");
-        Check(roleLine.Contains("누가 부탁하지 않아도 평소에는 스스로 할 일을 정해 자유롭게 이어 간다.")
+        Check(roleLine.Contains("부탁이 없을 때도 스스로 할 일을 찾아 생활하고 탐험할 수 있다.")
               && decisionLine.Contains("set / keep / hold / ask / recall 5개 값만 쓴다")
-              && decisionLine.Contains("기다릴 이유가 있을 때만 사용")
+              && decisionLine.Contains("할 일을 마쳤고 지금 더 하고 싶은 일이 없어 쉴 때 쓴다.")
               && hostOrderLine.Contains("earlier:true")
               && orderLine.Contains("earlier:true가 없을 때")
               && ordersLine.Contains("earlier:true가 붙은 열린 지시")
@@ -290,26 +291,24 @@ public static class BriefRuleTests
               && farmLine.Contains("호스트 요청이나 기지·전초기지 농사 범위 안의 별도 구역 심기 등으로 다시 답하면 허용"),
             "BR-18 brief.md farm plan documents root-spreading seed 1-time confirmation and host-request/base-outpost opt-in allowance");
 
-        // BR-19: explicit main-base tidy store rules, defaults (KeepInBagOn, AIBlockCarry.Keep), gear move timing, and code labels match brief.md / brief-select.md
+        // BR-19: explicit main-base tidy store rules, the lock, gear move timing, and code labels match brief.md / brief-select.md
         string storeLine = Line("  - store/take:");
         string shareRuleLine = Line("- 공용 기지 규칙:");
         string invRuleLine = Line("- 가방·장비 목표는");
-        Check(AIShareRules.KeepInBagOn[ShareKind.Food] == -1
-              && AIShareRules.KeepInBagOn[ShareKind.Healing] == -1
-              && AIShareRules.KeepInBagOn[ShareKind.Station] == -1
-              && AIBlockCarry.Keep == 200
-              && bagLine.Contains("음식·회복약·시설은 기본 남기며")
-              && bagLine.Contains($"건너기용 벽 블록(벽 종류 합계 {AIBlockCarry.Keep}개까지 보호, 다른 보호분 제외 초과분 보관)은 남긴다")
+        int Put(ShareKind k, int keep = 0) => AIShareRules.SurplusOf(new TidyItem { Item = "X", Kind = k, Bag = 5, Lock = keep });
+        Check(new[] { ShareKind.Food, ShareKind.Healing, ShareKind.Block }.All(k => Put(k) == 5 && Put(k, 2) == 3 && Put(k, AIBagLock.All) == 0) && Put(ShareKind.Tool) == 0
+              && AIPlanProtocol.LockValueOf(true, out int all) && all == AIBagLock.All && AIPlanProtocol.LockValueOf(false, out int off) && off == 0 && AIPlanProtocol.LockValueOf(3d, out int three) && three == 3
+              && storeLine.Contains("가방에 계속 두고 싶은 품목이 있으면 답에 \"lock\":{\"품목\":남길 수|true(전부)|false(풀기)}를 함께 적어 잠글 수 있다.")
+              && storeLine.Contains("잠금은 풀 때까지 유지되고 같은 답의 store에도 적용된다. 잠그지 않은 음식·회복약·벽 블록은 store 때 상자로 들어간다.")
               && bagLine.Contains("가방 장비의 share·unused 표시는 단독 이동 없이 본 기지 일괄 store 단계에서 옮겨지며, 상자 조각의 unused는 대기 중 옮겨짐")
               && AIInventoryGoalForm.IsTidy(new PlanStep("store", null, -1, null))
               && AIInventoryGoalForm.IsTidy(new PlanStep("store", null, -1, AIWorldBaseSet.MainId))
               && AIInventoryGoalForm.IsTidy(new PlanStep("store", null, -1, AIBasePick.Main))
-              && storeLine.Contains("{\"do\":\"store\"} 또는 {\"do\":\"store\",\"where\":\"base\"}·{\"do\":\"store\",\"where\":\"base:main\"}만 쓰면 본 기지 일괄 정리(본 기지에서만 실행 — 밖에서는 막히므로 먼저 귀환한 뒤 실행, 대상이 없으면 완료)")
-              && storeLine.Contains($"건너기용 벽 블록({AIBlockCarry.Keep}개 상한)")
+              && storeLine.Contains("{\"do\":\"store\"} 또는 {\"do\":\"store\",\"where\":\"base\"}·{\"do\":\"store\",\"where\":\"base:main\"}만 쓰면 본 기지 일괄 정리(본 기지(또는 본 기지 경계 15칸 이내, 전초기지 제외)에서 실행 — 그보다 먼 밖·전초기지에서는 막히므로 먼저 귀환한 뒤 실행, 대상이 없으면 완료)")
               && invRuleLine.Contains("where에 base·base:main만 주면 본 기지 일괄 정리")
               && briefSelect.Contains("where에 base·base:main만 지정")
               && shareRuleLine.Contains($"(코드: {AIPlanCode.Label(AIPlanCode.Deposit)})")
               && shareRuleLine.Contains($"(코드: {AIPlanCode.Label(AIPlanCode.Tidy)})"),
-            "BR-19 brief.md and brief-select.md match KeepInBagOn defaults, AIBlockCarry.Keep (200), IsTidy (base/base:main), bag gear move timing, and AIPlanCode.Label");
+            "BR-19 brief.md and brief-select.md match the store and lock rules, IsTidy (base/base:main), bag gear move timing, and AIPlanCode.Label");
     }
 }

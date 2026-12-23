@@ -556,7 +556,7 @@ public static class SideFactsDumpTool
         };
         var team = new TeamFacts(
             keptBaseRows: new[] { baseChestRow },
-            headLines: new[] { new TeamChestHeadFact { Counted = true, Empty = 0, Unseen = 0 } },
+            headLines: new[] { new TeamChestHeadFact { Fill = new ChestFill { Chests = 1, Slots = 18, Free = 10 } } },
             shownIds: new[] { "chest:InventoryChest@2,1" });
         return new ReportStockFacts
         {

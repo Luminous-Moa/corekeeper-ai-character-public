@@ -1496,79 +1496,51 @@ public static class WalkStage5aTests
 
         // Case A: fresh ChestPlaceCheck denies placement -> probe ineligible, CandidatesNow 0 rows, zero state mutations.
         bool caseDenied = CheckShapeChestSkipCase(
-            (_, __, ___) => new ChestPlaceDecision { Checked = true, Allow = false, Count = 0, Why = "이미 빈 상자 있음" },
+            (_, __, ___) => new ChestPlaceDecision { Checked = true, Allow = false, Why = "다른 멤버가 놓는 중" },
             preHeld: null, placedOne: false, canRenew: true, nowTime: 100f, expectedActionable: false);
 
-        // Case B: allowed held decision, 1 chest already placed in shape -> probe ineligible, CandidatesNow 0 rows.
+        // Case B: allowed held decision, 1 chest already placed in the shape -> its other tiles are placed too, whoever holds the mark now.
         bool caseOnePlaced = CheckShapeChestSkipCase(
-            (_, __, ___) => new ChestPlaceDecision { Checked = true, Allow = true, Count = 1, BaseId = "base:main" },
-            preHeld: new ChestPlaceDecision { Checked = true, Allow = true, Count = 1, BaseId = "base:main" },
-            placedOne: true, canRenew: true, nowTime: 100f, expectedActionable: false);
+            (_, __, ___) => new ChestPlaceDecision { Checked = true, Allow = true, BaseId = "base:main" },
+            preHeld: new ChestPlaceDecision { Checked = true, Allow = true, BaseId = "base:main" },
+            placedOne: true, canRenew: false, nowTime: 100f, expectedActionable: true);
 
         // Case C: allowed held decision, renew window elapsed (>= 2s), another member took placing mark -> probe ineligible, CandidatesNow 0 rows.
         bool casePlacingLost = CheckShapeChestSkipCase(
-            (_, __, ___) => new ChestPlaceDecision { Checked = true, Allow = true, Count = 1, BaseId = "base:main" },
-            preHeld: new ChestPlaceDecision { Checked = true, Allow = true, Count = 1, BaseId = "base:main" },
+            (_, __, ___) => new ChestPlaceDecision { Checked = true, Allow = true, BaseId = "base:main" },
+            preHeld: new ChestPlaceDecision { Checked = true, Allow = true, BaseId = "base:main" },
             placedOne: false, canRenew: false, nowTime: 100f, expectedActionable: false);
 
         // Case D (control): allowed decision, none placed yet, renew allowed -> probe Eligible & CanActNow, CandidatesNow 1 row.
         bool caseAllowed = CheckShapeChestSkipCase(
-            (_, __, ___) => new ChestPlaceDecision { Checked = true, Allow = true, Count = 1, BaseId = "base:main" },
+            (_, __, ___) => new ChestPlaceDecision { Checked = true, Allow = true, BaseId = "base:main" },
             preHeld: null, placedOne: false, canRenew: true, nowTime: 100f, expectedActionable: true);
 
         Check(caseDenied && caseOnePlaced && casePlacingLost && caseAllowed,
             $"S6_1-2. PlacePlanScene shape ChestSkip read-only probe parity & snapshot invariance (denied={caseDenied} onePlaced={caseOnePlaced} lost={casePlacingLost} allowed={caseAllowed})");
 
-        // 4) Real AIShare.ChestSort.cs read-only probe invariance: 2 read-only calls leave role table, _placedG,
-        //    SaveRoles, and CHEST-ROLES logs untouched; 1 subsequent mutating call syncs, consumes _placedG, saves, and logs.
+        // 4) Real AIShare.ChestSort.cs ChestPlaceCheck: only another member's placing at that base holds a chest back; a read-only ask leaves no
+        //    trace (the skip repeats).
         {
-            ChestSortProbeScene.AIShare.Reset("w-probe");
-            var store = new ChestRoleStore();
-            var tbl = new ChestRoleTable { Assigned = true };
-            const string existingKey = "chest:InventoryChest@1,0";
-            const string newKey = "chest:InventoryChest@5,0";
-            tbl.Of(existingKey).R[ChestGroup.Mineral] = 1;
-            tbl.Seen.Add(existingKey);
-            store.Bases["base"] = tbl;
-            ChestSortProbeScene.AIShare.SeedRoles("w-probe", store, dirty: true);
-            ChestSortProbeScene.AIShare.SeedPlacedG("base", 5, 0, ChestGroup.Material);
-
-            var existingRow = new SortChest { Key = existingKey, X = 1, Y = 0, Opened = true, Slots = 18, Free = 10 };
-            existingRow.Items["CopperOre"] = 50;
-            var newRow = new SortChest { Key = newKey, X = 5, Y = 0, Opened = true, Slots = 18, Free = 18 };
-            ChestSortProbeScene.AIChestSortBase.RowList = new List<SortChest> { existingRow, newRow };
-            ChestSortProbeScene.AIChestSortBase.Live = true;
-
+            ChestSortProbeScene.AIShare.Reset();
             var cw = new ChestSortProbeScene.World();
-            var cp = new ChestSortProbeScene.Entity { Index = 1 };
-            var cg = new ChestSortProbeScene.AIGoal { item = ChestSortProbeScene.ObjectID.InventoryChest, count = 1, source = "llm:Alice#1" };
-
-            var ro1 = ChestSortProbeScene.AIShare.ChestPlaceCheck(cw, cp, cg, 0, 0, readOnly: true);
-            var ro2 = ChestSortProbeScene.AIShare.ChestPlaceCheck(cw, cp, cg, 0, 0, readOnly: true);
-
-            bool roUnchanged = ro1.Checked && ro2.Checked
-                && ReferenceEquals(store.Get("base"), tbl)
-                && !tbl.Seen.Contains(newKey)
-                && tbl.Rank(newKey, ChestGroup.Material) == 0
-                && ChestSortProbeScene.AIShare.PlacedGCount == 1
-                && ChestSortProbeScene.AIShare.HasPlacedG("base", 5, 0)
-                && ChestSortProbeScene.AIShare.SaveRolesCalls == 0
-                && ChestSortProbeScene.AIShare.CurrentRolesDirty
-                && !ChestSortProbeScene.AIPlayerSpikeMod.Logs.Any(l => l.Contains("CHEST-ROLES"));
-
-            var rw = ChestSortProbeScene.AIShare.ChestPlaceCheck(cw, cp, cg, 0, 0, readOnly: false);
-            var afterTbl = store.Get("base");
-            bool rwApplied = rw.Checked
-                && afterTbl != null
-                && afterTbl.Seen.Contains(newKey)
-                && afterTbl.Rank(newKey, ChestGroup.Material) > 0
-                && ChestSortProbeScene.AIShare.PlacedGCount == 0
-                && !ChestSortProbeScene.AIShare.HasPlacedG("base", 5, 0)
-                && ChestSortProbeScene.AIShare.SaveRolesCalls >= 1
-                && ChestSortProbeScene.AIPlayerSpikeMod.Logs.Any(l => l.Contains("CHEST-ROLES"));
-
-            Check(roUnchanged && rwApplied,
-                $"S6_4-1. Real AIShare.ChestSort readOnly x2 leaves roles/_placedG/SaveRoles/logs unchanged ({roUnchanged}), then mutating x1 syncs & consumes ({rwApplied})");
+            var cg = new ChestSortProbeScene.AIGoal { item = ChestSortProbeScene.ObjectID.InventoryChest, source = "llm:Alice#1" };
+            var free = ChestSortProbeScene.AIShare.ChestPlaceCheck(cw, cg, 0, 0);
+            ChestPlacingBoard.Shared.Begin("base", "Alice", -1, ChestSortProbeScene.AIShare.NowMsValue);
+            var mine = ChestSortProbeScene.AIShare.ChestPlaceCheck(cw, cg, 0, 0);
+            ChestPlacingBoard.Shared.Clear(); ChestPlacingBoard.Shared.Begin("base", "Bob", -1, ChestSortProbeScene.AIShare.NowMsValue);
+            ChestSortProbeScene.AIShare.ChestPlaceCheck(cw, cg, 0, 0, readOnly: true);
+            ChestSortProbeScene.AIShare.ChestPlaceCheck(cw, cg, 0, 0, readOnly: true);
+            var first = ChestSortProbeScene.AIShare.ChestPlaceCheck(cw, cg, 0, 0);
+            var second = ChestSortProbeScene.AIShare.ChestPlaceCheck(cw, cg, 0, 0);
+            ChestSortProbeScene.AIChestSortBase.HasBase = false;
+            var outside = ChestSortProbeScene.AIShare.ChestPlaceCheck(cw, cg, 0, 0);
+            ChestSortProbeScene.AIChestSortBase.HasBase = true; ChestSortProbeScene.AITestSwitches.ChestSortActive = false;
+            var off = ChestSortProbeScene.AIShare.ChestPlaceCheck(cw, cg, 0, 0);
+            ChestSortProbeScene.AIShare.Reset();
+            Check(free.Checked && free.Allow && mine.Allow && !first.Allow && first.Fact.RepeatCount == 0 && second.Fact.RepeatCount == 2 && second.Why.Contains("30분 안 2번째")
+                  && outside.Allow && !outside.Checked && off.Allow && !off.Checked,
+                $"S6_4-1. Real AIShare.ChestSort: nobody / my own placing → goes, another member's → skipped; read-only asks are not counted ('{second.Why}'); outside every base / off: not judged");
         }
     }
 

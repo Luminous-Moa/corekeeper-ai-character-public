@@ -566,7 +566,7 @@ public static class WorldBookTests
                     "WB-K12 (3): hosted=false flushes debts to disk and leaves 0 remaining PendingBaseWallBook reservations");
             }
 
-            // (5) Unloaded states (Pending / Future / Unreadable): Owe deferred (0 live rows) & Tidy holds ALL wall blocks;
+            // (5) Unloaded states (Pending / Future / Unreadable): Owe deferred (0 live rows) & Tidy reserves no wall block;
             //     positive control (loaded & writable): Owe records debt & Tidy reserves only KeepCounts for owed blocks.
             {
                 var wallBag = new List<(int id, int n)> { (301, 12), (300, 8) };
@@ -582,7 +582,7 @@ public static class WorldBookTests
                 DebtBookScene.AIPlayerSpikeMod.WorldIdNow = "";
                 pPend.RunOwe(new DigFillCell { X = 1, Y = 2, Obj = 301, Placed = true }, DigFillWhyKind.Other, "pending");
                 var keepPend = DebtBookScene.TidyDebtKeepProbe.Compute(wallBag);
-                bool pendOk = DigFillDebt.Of("ai").Count == 0 && keepPend.TryGetValue(301, out int kp301) && kp301 == 12 && keepPend.TryGetValue(300, out int kp300) && kp300 == 8;
+                bool pendOk = DigFillDebt.Of("ai").Count == 0 && keepPend.Count == 0;
 
                 // (b) Future (v99 file on disk)
                 string futPath = Path.Combine(tmpRoot, DigFillDebtBookData.RelPath("wFut"));
@@ -596,7 +596,7 @@ public static class WorldBookTests
                 var keepFut = DebtBookScene.TidyDebtKeepProbe.Compute(wallBag);
                 bool futOk = DebtBookScene.AIDigFillDebtBook.StoreForTest.LastLoad == AIBasePlanStore.Load.Future
                     && DigFillDebt.Of("ai").Count == 0 && File.ReadAllText(futPath).Contains("\"v\":99")
-                    && keepFut.TryGetValue(301, out int kf301) && kf301 == 12 && keepFut.TryGetValue(300, out int kf300) && kf300 == 8;
+                    && keepFut.Count == 0;
 
                 // (c) Unreadable (IOException on read) -> Owe deferred (0 live, OwedN==0, DeferredCount==1) -> after 5s read succeeds, deferred debt auto-applies with OwedN==1!
                 string unrPath = Path.Combine(tmpRoot, DigFillDebtBookData.RelPath("wUnr"));
@@ -620,7 +620,7 @@ public static class WorldBookTests
                 var keepUnr = DebtBookScene.TidyDebtKeepProbe.Compute(wallBag);
                 bool unrWhileBlocked = DebtBookScene.AIDigFillDebtBook.StoreForTest.LastLoad == AIBasePlanStore.Load.Unreadable
                     && DigFillDebt.Of("ai").Count == 0 && pUnr.OwedN == 0 && DigFillDebt.DeferredCount == 1
-                    && keepUnr.TryGetValue(301, out int ku301) && ku301 == 12 && keepUnr.TryGetValue(300, out int ku300) && ku300 == 8;
+                    && keepUnr.Count == 0;
                 // Now read recovers at +5s -> EnsureWorld loads wUnr and automatically records deferred (1,2) & increments OwedN to 1!
                 unrFailRead = false;
                 DebtBookScene.AIDigFillDebtBook.EnsureWorld("wUnr", 10.5f);

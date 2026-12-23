@@ -120,21 +120,21 @@ public static class ShareBasesTests
             && new List<string>(tf.ShownByKind["Furnace"]).Contains("station:Furnace@-60,1") && tf.ShownByKind["Furnace"].Count == 16,
             $"BASES3. BaseBudget removed ({tfM.BaseChars} chars): main base and all outposts stay in team.base, ShownIds and ShownByKind without drops: " + string.Join(",", tf.Dropped));
         // 9b-A19 N3: HeadLines and mine_owed are copied values; HeadLines length is included in metrics.BaseChars
-        var n3Head = new List<TeamChestHeadFact> { new TeamChestHeadFact { Counted = true, Empty = 8, Unseen = 1, HostEvent = true } };
+        var n3Head = new List<TeamChestHeadFact> { new TeamChestHeadFact { Fill = new ChestFill { Chests = 10, Slots = 162, Free = 150, Empty = 8, Unseen = 1 }, HostEvent = true } };
         var n3Owed = new List<TeamOwedFact> { new TeamOwedFact { Item = "CopperBar", Count = 3, ForMember = "Gemini" } };
         string n3HeadText = AIChestReport.HeadText(n3Head[0]);
         var n3 = AIShareBoard.FitTeamFacts(null, rows, null, n3Owed, out var n3M, 900, 600, n3Head);
         var n3Base = AIShareBoard.RenderBaseLines(n3);
         var n3Hist = new ShareReportHistory(); n3Hist.Note(7, n3.CopyShownByKind()); n3Hist.Bind("llm:Claude#7");
         var n3Shown = n3Hist.ShownFor("llm:Claude#7", "Furnace");
-        n3Head[0].Empty = 99; n3Owed[0].Count = 99;
+        n3Head[0].HostEvent = false; n3Head[0].Fill = null; n3Owed[0].Count = 99;
         string n3Json = AIShareBoard.RenderTeamJson(n3, s => s);
-        Program.Check(n3HeadText == "본 기지 상자: 빈 상자 8 / 못 본 상자 1 · 호스트 요청 변경 있음" && n3Base[0] == n3HeadText
+        Program.Check(n3HeadText == "본 기지 상자 10개: 162칸 중 12칸 참(7%) · 빈칸 150 · 통째로 빈 상자 8개 · 못 본 상자 1개 · 호스트 요청 변경 있음" && n3Base[0] == n3HeadText
             && n3.Dropped.Count == 0 && string.Join("|", n3Base.GetRange(1, n3Base.Count - 1)) == string.Join("|", AIShareBoard.RenderBaseLines(tf))
             && n3M.BaseChars == AIShareBoard.MeasureTeam(n3).BaseChars && n3M.BaseChars == tfM.BaseChars + n3HeadText.Length + 3
             && n3.ShownIds.Count == tf.ShownIds.Count && n3.HasShownId("station:Furnace@-60,1") && new List<string>(n3.ShownByKind["Furnace"]).Contains("station:Furnace@-60,1")
             && n3Shown != null && new List<string>(n3Shown).Contains("station:Furnace@-60,1") && n3Shown.Count == n3.ShownByKind["Furnace"].Count
-            && n3Json.Contains("\"base\":[\"본 기지 상자: 빈 상자 8 / 못 본 상자 1 · 호스트 요청 변경 있음\",") && n3Json.EndsWith(",\"mine_owed\":\"가방에 남의 몫 CopperBar 3(Gemini) — 기지 공용 상자에 맡길 것\"}"),
+            && n3Json.Contains("\"base\":[\"본 기지 상자 10개: 162칸 중 12칸 참(7%) · 빈칸 150 · 통째로 빈 상자 8개 · 못 본 상자 1개 · 호스트 요청 변경 있음\",") && n3Json.EndsWith(",\"mine_owed\":\"가방에 남의 몫 CopperBar 3(Gemini) — 기지 공용 상자에 맡길 것\"}"),
             "9b-A19 N3. head row and mine_owed as values: HeadLines prepends base[0] and adds its rendered length to metrics.BaseChars; ShownByKind and ShownIds stay consistent; copies are isolated: " + n3Json);
         var crowd = new ShareBoard();
         for (int i = 0; i < 36; i++) crowd.PutStation(Fur(-83 + i % 6, 27 + i / 6, 1));

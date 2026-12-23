@@ -37,6 +37,8 @@ internal static partial class TestGroups
         ("COHF", CombatOneHitFleeTests.Run), // 전투 한방컷·도주정책 개선(D1~D4) 단위·배선 시험
         ("CBH", CombatBehaviorTests.Run),    // 전투 행동판단 8묶음 + 0ad1b 통합 단위·배선 시험
         ("GB", GuardBreachTests.Run),       // 전투 길 뚫고 돕기 Pure + 배선 시험 (C2~C4)
+        ("GF", GuardFightTests.Run),        // 동료 돕기 한 전투의 표적·교체·실패·조용함·승격·끝을 여러 프레임으로 (실제 코드)
+        ("TD", TellDodgeTests.Run),         // 예고된 공격(근접·착지·돌진)을 읽는 한 곳과 그것으로 고르는 비킴 (실제 코드)
         ("HSN", HazardStepNonCombatTests.Run),   // 비전투 피해 바닥 비킴+회복 회귀·장면 시험
         ("TR2", TelemetryRound2Tests.Run),       // 텔레메트리 단위·배선 회귀 시험 (이탈 보존·K1 대기 종결·DoT/원거리 피격·round 집계)
         ("CCH", CraftCombatHoldTests.Run),   // 전투 사건 등록 2026-11-14: the ① rules' Away by the combat script's Taken / Released (Core/AICraftScript.cs CraftCombatHold)

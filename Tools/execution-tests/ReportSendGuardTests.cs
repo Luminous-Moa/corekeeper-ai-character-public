@@ -56,7 +56,7 @@ public static class ReportSendGuardTests
         return line.Seq;
     }
 
-    private static int HostSpeaks(string text, float now = 1f)
+    internal static int HostSpeaks(string text, float now = 1f)
     {
         Time.realtimeSinceStartup = now;
         int seq = AddHostChat(text, now);
@@ -1284,7 +1284,7 @@ public static class ReportSendGuardTests
                 && AIPlanner.Cur._chatSeen > 0
                 && AIPlanner.Cur.GearAlert.Pending.Count == 1
                 && AIVitals.GraveHelpAnsweredLog.Count == 1 && !AIVitals.GraveHelpAnsweredLog[0]
-                && AIPlanner.Cur.BagStash.RetryOnce
+                && AIPlanner.Cur.BagTidy.RetryOnce
                 && !HasPendingReport(ledger, rid) && !ledger.Reviewed("TinOre@7,7")
                 && AIPlanner.PendingTriggerForTest == "retry" && Math.Abs(AIPlanner.RetryAtForTest - 11f) < 0.01f;
 
@@ -1656,7 +1656,7 @@ public static class ReportSendGuardTests
             Harness.Reset();
             AITestSwitches.ChestSortActive = true;
             AIPlanner.BagTidyTestHasGear = true;
-            AIPlanner.Cur.BagStash.EndAsk = true;
+            AIPlanner.Cur.BagTidy.EndAsk = true;
             QueueMarkerEvent("ev-p13b");
             AIPlanner.NoteChestHostEvent();
             AddHostChat("말 p13b", 1f);
@@ -1673,7 +1673,7 @@ public static class ReportSendGuardTests
                 && failedReq13b != null && failedReq13b.Disposed
                 && AIPlanner.Calls == 0 && UnityWebRequest.SendCalls == 0 && AIPlanner.DisposedRequests == 1
                 && AIPlanner.PendingTriggerForTest == "goal_done"
-                && AIPlanner.Cur.BagStash.AskReport == -1 && AIPlanner.Cur.BagStash.RetryOnce && AIPlanner.Cur.BagStash.RetryTrigger == "goal_done"
+                && AIPlanner.Cur.BagTidy.AskReport == -1 && AIPlanner.Cur.BagTidy.RetryOnce && AIPlanner.Cur.BagTidy.RetryTrigger == "goal_done"
                 && AIPlanner.EventsSnapshotForTest().Count == 1 && AIPlanner.EventsSnapshotForTest()[0] == MarkerText("ev-p13b")
                 && AIPlanner.Cur.ChestHostEvent && AIPlanner.Cur._chatSeen == 0 && AIPlanner.Cur.DownGoal == "gather Wood 5"
                 && AIPlanner.Cur.GearAlert.Pending.Count == 1
@@ -1813,7 +1813,7 @@ public static class ReportSendGuardTests
                 AIPlanner.Auto = true;
                 AITestSwitches.ChestSortActive = true;
                 AIPlanner.BagTidyTestHasGear = true;
-                AIPlanner.Cur.BagStash.EndAsk = true;
+                AIPlanner.Cur.BagTidy.EndAsk = true;
                 QueueMarkerEvent("ev-p16");
                 UnityWebRequest.OnSend = () => throw new InvalidOperationException("held socket fail");
 
@@ -1826,7 +1826,7 @@ public static class ReportSendGuardTests
                     && !Harness.Trace.Exists(x => x.StartsWith("PLANNER: report #"))
                     && AIPlanner.TriesForTest == 1 && AIPlanner.Cur._down == null
                     && AIPlanner.PendingTriggerForTest == "goal_done" && Math.Abs(AIPlanner.RetryAtForTest - 15f) < 0.01f
-                    && AIPlanner.Cur.BagStash.AskReport == -1 && AIPlanner.Cur.BagStash.RetryOnce && AIPlanner.Cur.BagStash.RetryTrigger == "goal_done"
+                    && AIPlanner.Cur.BagTidy.AskReport == -1 && AIPlanner.Cur.BagTidy.RetryOnce && AIPlanner.Cur.BagTidy.RetryTrigger == "goal_done"
                     && AIPlanner.EventsSnapshotForTest().Count == 1;
 
                 Time.realtimeSinceStartup = 15f;
@@ -1836,7 +1836,7 @@ public static class ReportSendGuardTests
                 bool h2 = req2 != null && req2.Disposed && !ReferenceEquals(req2, req1)
                     && AIPlanner.Calls == 0 && AIPlanner.TriesForTest == 2 && AIPlanner.Cur._down == null
                     && Math.Abs(AIPlanner.RetryAtForTest - 20f) < 0.01f
-                    && AIPlanner.Cur.BagStash.AskReport == -1 && AIPlanner.Cur.BagStash.RetryOnce && AIPlanner.Cur.BagStash.RetryTrigger == "goal_done";
+                    && AIPlanner.Cur.BagTidy.AskReport == -1 && AIPlanner.Cur.BagTidy.RetryOnce && AIPlanner.Cur.BagTidy.RetryTrigger == "goal_done";
 
                 Time.realtimeSinceStartup = 20f;
                 AIPlanner.TickPending(w, p, 20f);
@@ -1847,7 +1847,7 @@ public static class ReportSendGuardTests
                     && AIPlanner.TriesForTest == 0 && AIPlanner.Cur._down == "보류 송신 3회 실패"
                     && Math.Abs(AIPlanner.RetryAtForTest - 320f) < 0.01f
                     && AIPlanner.PendingTriggerForTest == "goal_done"
-                    && AIPlanner.Cur.BagStash.AskReport == -1 && AIPlanner.Cur.BagStash.RetryOnce && AIPlanner.Cur.BagStash.RetryTrigger == "goal_done"
+                    && AIPlanner.Cur.BagTidy.AskReport == -1 && AIPlanner.Cur.BagTidy.RetryOnce && AIPlanner.Cur.BagTidy.RetryTrigger == "goal_done"
                     && AIPlanner.EventsSnapshotForTest().Count == 1;
 
                 // Next successful report after recovery carries tidy_ask (proving BagTidy rollback held across all 3 held failures)
@@ -2586,7 +2586,7 @@ public static class ReportSendGuardTests
             Harness.Reset();
             AITestSwitches.ChestSortActive = true;
             AIPlanner.BagTidyTestHasGear = true;
-            AIPlanner.Cur.BagStash.EndAsk = true;
+            AIPlanner.Cur.BagTidy.EndAsk = true;
             QueueError(UnityWebRequest.Result.ProtocolError, 409, "Conflict", "{\"error\":\"busy\"}");
             AIPlanner.ReportForTest(w, p, "goal_done");
             bool tidyBody1 = RequestHasTidyAsk(AIPlanner.LastRequestBody);
@@ -2603,7 +2603,7 @@ public static class ReportSendGuardTests
             Harness.Reset();
             AITestSwitches.ChestSortActive = true;
             AIPlanner.BagTidyTestHasGear = true;
-            AIPlanner.Cur.BagStash.EndAsk = true;
+            AIPlanner.Cur.BagTidy.EndAsk = true;
             QueueError(UnityWebRequest.Result.ProtocolError, 409, "Conflict", "{\"error\":\"busy\"}");
             AIPlanner.ReportForTest(w, p, "goal_done");
             bool tidyB1 = RequestHasTidyAsk(AIPlanner.LastRequestBody);
@@ -2617,7 +2617,7 @@ public static class ReportSendGuardTests
             Harness.Reset();
             AITestSwitches.ChestSortActive = true;
             AIPlanner.BagTidyTestHasGear = true;
-            AIPlanner.Cur.BagStash.EndAsk = true;
+            AIPlanner.Cur.BagTidy.EndAsk = true;
             QueueJson("{\"error\":\"parse\",\"detail\":\"bad\"}", 200);
             AIPlanner.ReportForTest(w, p, "goal_done");
             AIPlanner.FinishAnswerForTest(w, p, 10f);
@@ -2979,7 +2979,7 @@ public static class ReportSendGuardTests
             {
                 Harness.Reset();
                 AITestSwitches.ChestSortActive = true;
-                originStep = new PlanStep("store", "CopperOre", 10, "base") { StoreRoute = true };
+                originStep = new PlanStep("store", "CopperOre", 10, "area:0,-4,8") { StoreRoute = true };
                 AIPlanner.Cur.Plan.Set("llm:a#1", new List<PlanStep> { originStep });
                 var routeStep = new PlanStep("store", "CopperOre", 10, "chest:2,-2");
                 var origin = new StoreRouteOrigin { Step = originStep, Ask = new StoreAsk { Item = "CopperOre", Count = 10 } };
@@ -2997,8 +2997,8 @@ public static class ReportSendGuardTests
             var rRetried = MakeBlockedResult(7);
             bool hRetried = AIPlanner.CodeHandlesForTest(w, p, rRetried, "goal_stalled", 10f);
             string whyRetried = AIStepResult.WhyEnded(rRetried, 1000);
-            check(hRetried && rRetried.Handling == StepHandling.RetriedOtherChest && whyRetried.Contains("다른 상자로 다시"),
-                "4a: real CodeHandles -> RouteBlocked retries with another chest and sets Handling=RetriedOtherChest");
+            check(hRetried && rRetried.Handling == StepHandling.RetriedOtherChest && whyRetried.Contains("다른 상자로 다시") && AIShare.LastRouteAsked == "area:0,-4,8" && AIPlanner.RouteAskedWhere() == "area:0,-4,8",
+                "4a: real CodeHandles -> RouteBlocked retries with another chest of the area the store named and sets Handling=RetriedOtherChest");
 
             // (b) Executed route step finishes with nothing left to put: real RouteBlocked -> RoutePass preserves origGoalRev
             SetupRoutedPlan(out _);
@@ -3399,7 +3399,7 @@ public static class ReportSendGuardTests
 
             EventRecord[] samples =
             {
-                EventRecord.StorageStashPlanRefused(1),
+                EventRecord.StorageLockRefused(1, new[] { new LockRefusal("Wood", LockRefuseKind.BadForm) }),
                 EventRecord.CraftSmeltAllCredited(1, "llm:a#1"),
                 EventRecord.BaseWorldDigFillNoBlock(1, 2, DigFillWhyKind.Other, "막힘"),
                 EventRecord.CombatBossFled("Glurch"),
@@ -3455,7 +3455,7 @@ public static class ReportSendGuardTests
                 AICombatChoices.On = true;
                 AIBrain.SetCombatForTest(true);
                 AIBrain.SetCombatHeldForTest(failedFoe);
-                skill.RunEndGuardHelpForTest(state, "동료 돕기 중단", suppressDeciderCall: true, failedFoe: failedFoe);
+                skill.RunFailedGuardEndForTest(state, "동료 돕기 중단", failedFoe);
                 AIBrain.CombatScriptSkillEndForTest(skill, state, 25f);
                 return skill;
             }

@@ -82,6 +82,9 @@ try {
   verifyModDir(mod, meta);
   check(fs.existsSync(path.join(mod, 'LICENSE')));
   check(fs.existsSync(path.join(mod, 'Scripts/Core/Fake.cs')));
+  check(fs.existsSync(path.join(mod, 'Tools/ai-bridge/bridge.mjs')));
+  check(fs.existsSync(path.join(mod, 'Tools/ai-bridge-setup/setup.cmd')));
+  check(fs.existsSync(path.join(mod, 'Tools/ai-bridge-setup/start-bridge.cmd')));
   check(fs.readFileSync(path.join(mod, 'Scripts/Generated/Gen.g.cs'), 'utf8').includes('#line 1 "Temp/GeneratedCode/Gen.cs"'));
   const mark = put(mod, 'install-mark.json', '{}');
   rejects(() => verifyModDir(mod, meta), /Forbidden path/);

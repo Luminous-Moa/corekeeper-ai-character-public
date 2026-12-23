@@ -17,7 +17,7 @@ import { withTimeHelp } from '../memquery.mjs';
 import { reportTurn } from '../recall-loop.mjs';
 import { createSelector, FACTS_HEAD } from '../select.mjs';
 import { cutReport, cutMark, BIG_CHARS, situationTokens } from '../select-report.mjs';
-import { splitBrief, composeBrief, dropRules, isSlim, stripSoloCoop } from '../select-brief.mjs';
+import { splitBrief, composeBrief, dropRules, isSlim, hasCoopTeam, stripSoloCoop } from '../select-brief.mjs';
 import { PLAN_PREF_TEXT_MAX } from '../protocol.mjs';
 import { retrieve, viewForCall, loadTable, findMentions, linkOrderRecords } from '../select-retrieve.mjs';
 import { vitalsFrom, worldFrom, goalFrom, eventsFrom, gearFacts, makePlanBody, makeSideBundle } from './report-fixture.mjs';
@@ -164,9 +164,9 @@ console.log('report: what is carried');
   const o3 = cutReport(r, { forced: new Map([['exp.recent', new Set([50])]]) }).report;
   ok(o3.recent.experience.recent.includes(recent[50]), 'a line the search asks for stays');
   // tidy_ask & tidy_ask.gear go through uncut
-  const r4 = baseReport(); r4.state.body.tidy_ask = { how: '켬: 이 칸이 bag_storable 설명보다 앞섬.', bag: 'BombPepperSeed 14→[재료] -3,2 (씨앗) · '.repeat(20), soon: 'Torch 10→[설치물] -1,4 (횃불)' }; r4.state.body.stash_kept = '켬';
+  const r4 = baseReport(); r4.state.body.tidy_ask = { how: '켬: 이 칸이 bag_storable 설명보다 앞섬.', bag: 'BombPepperSeed 14→[재료] -3,2 (씨앗) · '.repeat(20), soon: 'Torch 10→[설치물] -1,4 (횃불)' }; r4.state.body.lock = 'CookedSoup 전부 남김 · WallDirtBlock 100개 남김';
   const o4 = cutReport(r4, {}).report;
-  ok(JSON.stringify(o4.state.body.tidy_ask) === JSON.stringify(r4.state.body.tidy_ask) && o4.state.body.stash_kept === r4.state.body.stash_kept && JSON.stringify(r4.state.body.tidy_ask).length > BIG_CHARS / 4, 'state.body.tidy_ask and stash_kept go through the cut as written');
+  ok(JSON.stringify(o4.state.body.tidy_ask) === JSON.stringify(r4.state.body.tidy_ask) && o4.state.body.lock === r4.state.body.lock && JSON.stringify(r4.state.body.tidy_ask).length > BIG_CHARS / 4, 'state.body.tidy_ask and lock go through the cut as written');
   const r5 = baseReport(); r5.state.body.tidy_ask = { how: '장비 "gear":{"u1":"keep"|"share"|"unused"}', gear: ['MiningPick(캐기 값 큰 순): u1 CopperMiningPick 캐기 +40 내구 12% [내 가방 칸 7] · '.repeat(8), 'Ring(효과 순): u4 LuckRing {Luck+3} [내 가방 칸 11]'] };
   const o5 = cutReport(r5, {}).report;
   ok(JSON.stringify(o5.state.body.tidy_ask) === JSON.stringify(r5.state.body.tidy_ask), 'state.body.tidy_ask.gear goes through the cut as written');
@@ -244,7 +244,13 @@ const S = splitBrief(briefRaw);
     const rt2 = baseReport(); rt2.wake.trigger = 'periodic'; rt2.state.world.team = { members: [{ name: 'Claude', goal: '광석 캐기' }] };
     const t1 = composeBrief(S, { report: rt, name: 'Gemini', vitalsFacts: vitalsFrom(rt), worldFacts: worldFrom(rt) });
     const t2 = composeBrief(S, { report: rt2, name: 'Gemini', vitalsFacts: vitalsFrom(rt2), worldFacts: worldFrom(rt2) });
-    ok(t1.brief === t2.brief && t1.brief.includes('- state.world.team.coop · timeline(coop_event) · wake.trigger=coop_update:') && !t1.varying.includes('- state.world.team.coop'), 'multi-AI (teammates present): b.f.coop stays in the fixed cached brief and is never duplicated in varying'); }
+    ok(t1.brief === t2.brief && t1.brief.includes('- state.world.team.coop · timeline(coop_event) · wake.trigger=coop_update:') && !t1.varying.includes('- state.world.team.coop'), 'multi-AI (teammates present): b.f.coop stays in the fixed cached brief and is never duplicated in varying');
+    const soloFirst = composeBrief(S, { report: aRep, name: 'Gemini', vitalsFacts: vitalsFrom(aRep), worldFacts: worldFrom(aRep), multiMember: true });
+    const teamLater = composeBrief(S, { report: rt, name: 'Gemini', vitalsFacts: vitalsFrom(rt), worldFacts: worldFrom(rt), multiMember: true });
+    ok(hasCoopTeam(aRep) === false && hasCoopTeam(aRep, { multiMember: true }) === true
+      && stripSoloCoop(fullBrief('Gemini'), aRep, { multiMember: true }).includes('- state.world.team.coop')
+      && soloFirst.brief === teamLater.brief && soloFirst.brief === t1.brief,
+      'multiMember: true pins b.f.coop from rid=1 before teammates join so sys_hash stays identical'); }
   ok(a.brief.startsWith('너는 Gemini다.') && !a.brief.includes('{{name}}') && !a.brief.includes('[['), 'the head starts as brief.md does; no marks left');
   ok(a.brief.slice(0, a.headChars).includes('goal.do 전체 목록') && a.brief.slice(0, a.headChars).includes('- 농사(farm):') && a.brief.slice(0, a.headChars).includes('위 설명에 없는 조건부 규칙은 해당 조건이 있을 때 보고 차례 맨 앞 "이번 보고에 맞춰 붙인 부분"에 붙는다.') && a.brief.includes('보고 차례 맨 앞의 "이번 보고에 맞춰 붙인 부분"'), 'the one-line list of every goal.do is in the fixed head, and the head says where the varying part is');
   const doStart = a.brief.indexOf('goal.do 전체 목록'), doEnd = a.brief.indexOf('위 설명에 없는 조건부 규칙은');
@@ -638,6 +644,79 @@ console.log('plan(): off, on, exception');
   const badSplit = createSelector({ game, briefRaw: briefRaw.replace('- valuable(선택)', '- VALUABLE(선택)'), cfg: {} });
   await mk(badSplit)(body());
   ok(!badSplit.brief.ok && seen.at(-1).brief.includes('- VALUABLE(선택)') && seen.at(-1).brief.includes('  - farm: mode(') && seen.at(-1).brief.includes('goal.do 전체 목록') && !seen.at(-1).brief.includes('이번 보고에 맞춰 붙인 부분') && seen.at(-1).turn.includes('개만 실음') && /valuable/.test(logs.at(-1).select.brief_note), 'brief.md does not match the split: the whole brief is sent (then the new text), the report is still selected');
+  // Multi-member resolution: body.multi_member > explicit multiMember > settings.json > report-based (solo preserved on omitted options)
+  {
+    const MULTI_MEMBERS = { gemini: { cli: 'codex', name: 'Gemini' }, claude: { cli: 'claude', name: 'Claude' } };
+    const mSeen = [], mLogs = [];
+    const mSel = createSelector({ game, briefRaw, cfg: {}, logsDir: T });
+    const mkPlan = (extra = {}) => createPlan({
+      MEMBERS: MULTI_MEMBERS,
+      cfg: { prefetchTtlMin: 30, aiPlayers: T, memoryIndex: true, recall: true, recallBudget: {} },
+      call: async (member, brief, turn) => { mSeen.push({ brief, turn }); return { ok: true, text: JSON.stringify({ decision: 'hold', why: 'w' }), ms: 10, detail: '', usage: { input: 5, output: 1 } }; },
+      game: null,
+      briefFor: (m) => fullBrief(MULTI_MEMBERS[m].name),
+      busy: new Set(),
+      preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) },
+      log: (o) => mLogs.push(o),
+      recallLog: () => {},
+      lat: { gemini: [], claude: [] },
+      p90Sec: () => 10,
+      DEADLINE_SEC: 120,
+      selector: mSel,
+      ...extra,
+    });
+    const rSolo = baseReport();
+    const rJoined = baseReport(); rJoined.state.world.team = { members: [{ name: 'Claude', goal: '나무 모으기' }] };
+    // 1) body.multi_member: true pins sys_hash from rid=1 (before teammates join) to rid=2 (after teammates join)
+    const mPlan = mkPlan();
+    await mPlan(body(rSolo, { report_id: 1, multi_member: true }));
+    await mPlan(body(rJoined, { report_id: 2, multi_member: true }));
+    ok(mSeen.length === 2 && mSeen[0].brief === mSeen[1].brief && mLogs[0].sys_hash === mLogs[1].sys_hash && mSeen[0].brief.includes('- state.world.team.coop'),
+      'body.multi_member: true keeps sys_hash identical from rid=1 (no teammates yet) to rid=2 (teammate joined)');
+    // 2) body.multi_member: false preserves 1-AI solo brief stripping even when MEMBERS has multiple registered characters
+    await mPlan(body(rSolo, { report_id: 3, multi_member: false }));
+    ok(!mSeen[2].brief.includes('- state.world.team.coop'),
+      'body.multi_member: false keeps solo coop stripping even when MEMBERS has 2+ characters');
+    // 3) omitted multiMember & omitted body.multi_member without settings.json keeps solo report-based behavior
+    await mPlan(body(rSolo, { report_id: 4 }));
+    ok(!mSeen[3].brief.includes('- state.world.team.coop'),
+      'omitted multiMember without body.multi_member or settings.json keeps report-based solo stripping');
+    // 4) settings.json fallback: 1 member -> solo, 2 unique members -> multi
+    const wSolo = '1'.repeat(32), wMulti = '2'.repeat(32);
+    fs.mkdirSync(path.join(T, wSolo), { recursive: true });
+    fs.mkdirSync(path.join(T, wMulti), { recursive: true });
+    fs.writeFileSync(path.join(T, wSolo, 'settings.json'), JSON.stringify({ aiEnabled: true, members: ['gemini', 'gemini'] }));
+    fs.writeFileSync(path.join(T, wMulti, 'settings.json'), JSON.stringify({ aiEnabled: true, members: ['gemini', 'claude'] }));
+    await mPlan(body(rSolo, { world: wSolo, report_id: 5 }));
+    await mPlan(body(rSolo, { world: wMulti, report_id: 6 }));
+    ok(!mSeen[4].brief.includes('- state.world.team.coop') && mSeen[5].brief.includes('- state.world.team.coop'),
+      'settings.json fallback deduplicates members: 1 unique member stays solo, 2 unique members pin coop');
+    // 5) selector off preserves coop block on multi_member: true
+    const mPlanNoSel = mkPlan({ selector: null, log: () => {} });
+    await mPlanNoSel(body(rSolo, { report_id: 7, multi_member: true }));
+    ok(mSeen[6].brief === fullBrief('Gemini') && mSeen[6].brief.includes('- state.world.team.coop'),
+      'multi-member createPlan with selector off preserves coop block on rid=1');
+    // 6) R-2: selector.note runs AFTER shape(), so normalized bare {"decision":"set","goal":{"do":"hold"}} is NOT noted as equip
+    const noteSel = createSelector({ game, briefRaw, cfg: {}, logsDir: T });
+    const noteLogs = [];
+    const notePlan = mkPlan({
+      selector: noteSel,
+      log: (o) => noteLogs.push(o),
+      call: async () => ({ ok: true, text: JSON.stringify({ decision: 'set', goal: { do: 'hold' }, why: '잠깐 대기' }), ms: 10, detail: '', usage: { input: 5, output: 1 } }),
+    });
+    const rHold = await notePlan(body(rSolo, { report_id: 8 }));
+    await notePlan(body(rSolo, { report_id: 9 }));
+    ok(rHold.out.ok && rHold.out.answer.decision === 'hold' && rHold.out.answer.goal === undefined
+      && !(noteLogs[1]?.select?.last_kinds || []).includes('equip') && !(noteLogs[1]?.select?.last_kinds || []).includes('hold'),
+      'R-2: selector.note runs after shape() so normalized bare hold does not record equip/hold in last_kinds',
+      JSON.stringify(noteLogs[1]?.select?.last_kinds));
+    // 7) R-1: select-replay forwards multiMember from select_in / body.multi_member
+    const { replaySelectInput } = await import('../select-replay.mjs');
+    ok(replaySelectInput({ select_in: { multiMember: true }, report: rSolo }).multiMember === true
+      && replaySelectInput({ body: { multi_member: false, report: rSolo } }).multiMember === false
+      && replaySelectInput({ report: rSolo }).multiMember === undefined,
+      'R-1: replaySelectInput forwards multiMember from select_in and body.multi_member');
+  }
   fs.rmSync(T, { recursive: true, force: true });
 }
 

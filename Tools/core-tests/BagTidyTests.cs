@@ -10,7 +10,7 @@ public static partial class BagTidyTests
     public static void RunX0()
     {
         var fields = AIWFields.Parse().Values.Where(line => line.Kind == AIWFields.S || line.Kind == AIWFields.M).ToList();
-        var conditional = new[] { "AIPlanner.State.BagStash", "AIPlanner.State.HostHeld", "AIPlanner.State.UnusedAsked" };
+        var conditional = new[] { "AIPlanner.State.BagTidy", "AIPlanner.State.HostHeld", "AIPlanner.State.UnusedAsked" };
         var omitted = fields.Where(line => !AIWFields.Captured(line, false)).Select(line => line.Key).OrderBy(key => key, StringComparer.Ordinal);
         Check(omitted.SequenceEqual(conditional) && fields.All(line => AIWFields.Captured(line, true)),
             "X0 W: chest sorting captures the three planner fields together, and every other scene field is available either way");

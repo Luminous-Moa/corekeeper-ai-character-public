@@ -315,7 +315,7 @@ public static class NoneScriptTests
 
     static void F1IdleYieldAndRecovery()
     {
-        // Behavioral (R7): invoke actual NoneReflexFlow end handlers for deposit/sort/reflex
+        // Behavioral (R7): invoke actual NoneReflexFlow end handlers for deposit/unused/reflex
         var idle = new IdleWorkState();
         idle.Start("blocked", 10f);
         idle.DepositRunning = true;
@@ -326,21 +326,17 @@ public static class NoneScriptTests
         NoneReflexFlow.HandleIdleDepositEnd(reflexYield: false, idle, () => depYields++, () => { depNormals++; idle.DepositEnded(false, 12f, IdleWorkParams.Default); });
         bool depNormalOk = idle.DepositRestUntil > 12f && depNormals == 1;
 
-        var sortRun = new SortIdleRun();
-        var take = new SortTake { Item = "Wood", N = 5, To = "c2" };
-        sortRun.TripBegin(new SortMove { From = "c1", Takes = new List<SortTake> { take } }, "b1", 10f);
-        sortRun.TakeStarted(take, "chest:1,1", "inv:take:1");
-        int sortYields = 0, sortNormals = 0;
-        NoneReflexFlow.HandleIdleSortEnd(reflexYield: true, sortRun, () => sortYields++, () => { sortNormals++; sortRun.TakeEnded(false, 11f); });
-        bool sortYieldOk = sortRun.Taking == null && sortRun.TakingFrom == "" && sortRun.TakingKey == ""
-            && sortRun.Fails == 0 && sortRun.FailRestUntil < 0f && sortRun.Next == 0 && sortRun.TripOn
-            && ReferenceEquals(sortRun.NextTake(), take) && sortYields == 1 && sortNormals == 0;
+        int unusedYields = 0, unusedNormals = 0;
+        NoneReflexFlow.HandleIdleUnusedEnd(reflexYield: true, () => unusedYields++, () => unusedNormals++);
+        bool unusedYieldOk = unusedYields == 1 && unusedNormals == 0;
+        NoneReflexFlow.HandleIdleUnusedEnd(reflexYield: false, () => unusedYields++, () => unusedNormals++);
+        unusedYieldOk = unusedYieldOk && unusedYields == 1 && unusedNormals == 1;
 
         bool needCallAfterReflex = false, needCallDuringNested = false;
         NoneReflexFlow.HandleIdleReflexEnded(reflexStart: false, inCharge: true, () => needCallAfterReflex = true);
         NoneReflexFlow.HandleIdleReflexEnded(reflexStart: true, inCharge: true, () => needCallDuringNested = true);
 
-        Program.Check(depYieldOk && depNormalOk && sortYieldOk && needCallAfterReflex && !needCallDuringNested,
+        Program.Check(depYieldOk && depNormalOk && unusedYieldOk && needCallAfterReflex && !needCallDuringNested,
             "NONE F1 behavioral: actual NoneReflexFlow end handlers preserve zero failures/backoff on yield and restore _needCall on reflex end");
 
         // AST checks on CraftScriptEnded, ApplyIdleReflex, TryApplyHeld, and the 4 Yield helpers
@@ -354,12 +350,12 @@ public static class NoneScriptTests
         Program.Check(RoslynRules.HasMemberAccess(ended, "S._reflexStart")
             && RoslynRules.HasCall(ended, "NoneReflexFlow.HandleIdleReflexEnded")
             && RoslynRules.HasCall(ended, "NoneReflexFlow.TryYieldIdleDeposit")
-            && RoslynRules.HasCall(ended, "NoneReflexFlow.HandleIdleSortEnd")
+            && RoslynRules.HasCall(ended, "NoneReflexFlow.HandleIdleUnusedEnd")
             && RoslynRules.HasCall(ended, "AIShare.DeferIdleYield")
-            && RoslynRules.HasCall(ended, "AIShare.SortYield")
+            && RoslynRules.HasCall(ended, "AIPlanner.UnusedTakeYield")
             && RoslynRules.HasMemberAccess(ended, "rrun.IdleReflexRun")
             && RoslynRules.HasCall(ended, "NoteEnd"),
-            "NONE F1 wiring: CraftScriptEnded routes through NoneReflexFlow end handlers to DeferIdleYield/SortYield and restores idle work");
+            "NONE F1 wiring: CraftScriptEnded routes through NoneReflexFlow end handlers to DeferIdleYield/UnusedTakeYield and restores idle work");
 
         Program.Check(RoslynRules.HasAssignmentTo(applyReflex, "S._reflexStart")
             && RoslynRules.HasAssignmentTo(applyReflex, "S._heldReflexPreempt")
@@ -377,10 +373,9 @@ public static class NoneScriptTests
             "NONE F1/Q1/Q4 wiring: S._reflexStart scoped in ApplyIdleReflex/TryApplyHeld, start refusal leaves 5s, held re-checks ownership");
 
         var deferYield = RoslynRules.FindMethod(RoslynRules.Parse("AIShare.ChestSortDefer.cs"), "DeferIdleYield");
-        var sortYield = RoslynRules.FindMethod(RoslynRules.Parse("AIShare.ChestSortIdle.cs"), "SortYield");
+        var unusedYield = RoslynRules.FindMethod(RoslynRules.Parse("AIPlanner.UnusedCarry.cs"), "UnusedTakeYield");
         Program.Check(!RoslynRules.HasCall(deferYield, "DeferDepositFailed") && !RoslynRules.HasCall(deferYield, "AddEventRecord")
-            && !RoslynRules.HasCall(sortYield, "TakeEnded") && !RoslynRules.HasCall(sortYield, "UnusedTakeFailed")
-            && !RoslynRules.HasCall(sortYield, "AddEventRecord"),
+            && !RoslynRules.HasCall(unusedYield, "UnusedTakeFailed") && !RoslynRules.HasCall(unusedYield, "AddEventRecord"),
             "NONE F1 yield helpers record zero failures/events");
     }
 

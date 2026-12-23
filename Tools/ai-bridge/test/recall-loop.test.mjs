@@ -1,6 +1,6 @@
 // Offline tests of recall-loop.mjs (design 7.1-5): a fake chat and a fake clock drive the loop through every case.
 // Run: node test/recall-loop.test.mjs
-import { recallLoop, composeTurn, recallSummary, PrefetchStore, CAP_WORDS } from '../recall-loop.mjs';
+import { recallLoop, composeTurn, recallSummary, PrefetchStore, CAP_WORDS, firstJson } from '../recall-loop.mjs';
 
 let fails = 0, checks = 0;
 const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`  [FAIL] ${what}${extra ? `\n         ${extra}` : ''}`); } else console.log(`  [OK] ${what}`); };
@@ -114,9 +114,9 @@ console.log('usage per call, the real reason in the parse detail, the first turn
   const last2 = (t) => t.split('\n').slice(-2);
   const how = 'h';
   const tb = T({ how, bag: 'Torch 12', soon: 'PlayerGrave 1', gear: ['u1 WoodMiningPick'] });
-  ok(last2(tb)[0] === FORL && last2(tb)[1] === GEARL && !tb.includes('"stash"'), 'legacy mixed report requests gear only');
+  ok(last2(tb)[0] === FORL && last2(tb)[1] === GEARL && !tb.includes('"lock"'), 'legacy mixed report requests gear only');
   for (const input of [{ bag: 'Torch 12' }, { soon: 'PlayerGrave 1' }, { bag: 'Torch 12', gear: [] }, { gear: 'u1' }])
-    ok(T(input).endsWith(FORL) && !T(input).includes('"stash"'), 'no gear array entries: no reminder');
+    ok(T(input).endsWith(FORL) && !T(input).includes('"lock"'), 'no gear array entries: no reminder');
   ok(last2(T({ how, gear: ['u1 WoodMiningPick', 'u2 CopperSword'] }))[1] === GEARL, 'tidy_ask gear only: the gear half only');
   ok(last2(T({ how, bag: 'Torch 12', gear: ['u1'] }, { numberLast: true, searchNote: 'n', lead: 'L' })).join('\n') === FORL + '\n' + GEARL, 'with numberLast / lead too: still the last line, after the "for" line');
   // absent: the very bytes of the turn before this change (90018423 reportTurn, written out here)
@@ -188,6 +188,101 @@ console.log('round sent flag and failRefs');
   });
   ok(oUnsent.error === 'aborted' && oUnsent.rounds.length === 1 && oUnsent.rounds[0].sent === false && oUnsent.rounds[0].failRefs[0]?.id === 88,
     'aborted before next chat call keeps round.sent=false so unsent failRefs are excluded'); }
+
+console.log('firstJson: multi-JSON self-correction and edge cases');
+{
+  const single = firstJson('```json\n{"decision":"set","for":{"report":1,"goal_rev":1},"goal":{"do":"explore"}}\n```');
+  ok(single?.decision === 'set' && single.goal?.do === 'explore', 'single decision JSON returns normally');
+
+  const claude57 = [
+    '```json',
+    '{"decision":"set","for":{"report":57,"goal_rev":4},"plan":[{"do":"store"},{"do":"explore"}],"why":"first"}',
+    '```',
+    'Wait — the store step requires being at the base, so I should return home first.',
+    '```json',
+    '{"decision":"set","for":{"report":57,"goal_rev":4},"plan":[{"do":"home"},{"do":"store"},{"do":"explore"}],"why":"fixed"}',
+    '```',
+  ].join('\n');
+  const fixed = firstJson(claude57);
+  ok(fixed?.decision === 'set' && fixed.why === 'fixed' && fixed.plan?.length === 3 && fixed.plan[0].do === 'home' && fixed.plan[1].do === 'store',
+    'earlier set + self-correction prose + later set picks the later revised decision (Claude #57 pattern)');
+  const r57 = rig([{ a: claude57 }]);
+  const o57 = await go(r57);
+  ok(o57.answer?.decision === 'set' && o57.answer.plan?.[0]?.do === 'home' && o57.calls.length === 1 && o57.searches === 0,
+    'recallLoop picks the later self-corrected plan directly');
+
+  const recallThenSet = '{"decision":"recall","for":{"report":7,"goal_rev":3},"recall":[{"q":"about","target":"o:300"}],"why":"check"}\nActually I already have enough info:\n{"decision":"set","for":{"report":7,"goal_rev":3},"goal":{"do":"home"},"why":"direct"}';
+  const rts = firstJson(recallThenSet);
+  ok(rts?.decision === 'set' && rts.goal?.do === 'home', 'earlier recall + later set picks the later set');
+  const rRts = rig([{ a: recallThenSet }]);
+  const oRts = await go(rRts);
+  ok(oRts.answer?.decision === 'set' && oRts.searches === 0 && rRts.runs.length === 0,
+    'recallLoop skips recall queries when the same reply self-corrects to set');
+
+  const trailingTrunc = '{"decision":"set","for":{"report":7,"goal_rev":3},"goal":{"do":"home"},"why":"ok"}\nWait:\n{"decision":"set","for":{"report":7,"goal_rev":3},"goal":{"do":"store';
+  const tt = firstJson(trailingTrunc);
+  ok(tt?.decision === 'set' && tt.goal?.do === 'home', 'valid decision followed by truncated JSON keeps the valid earlier decision');
+
+  const trailingBroken = '{"decision":"set","for":{"report":7,"goal_rev":3},"goal":{"do":"home"}}\n{"decision":"set", broken}';
+  const tb = firstJson(trailingBroken);
+  ok(tb?.decision === 'set' && tb.goal?.do === 'home', 'valid decision followed by malformed brace block keeps the valid earlier decision');
+
+  const onlyTrunc = '{"decision":"set","for":{"report":7,"goal_rev":3},"goal":{"do":"explore';
+  ok(firstJson(onlyTrunc) === null, 'single truncated decision JSON still returns null (does not extract nested for object)');
+
+  const leadingBroken = 'Note {not valid json} then {"decision":"keep","for":{"report":7,"goal_rev":3},"why":"ok"}';
+  const lb = firstJson(leadingBroken);
+  ok(lb?.decision === 'keep' && lb.why === 'ok', 'leading malformed {broken} block is skipped to parse following valid JSON');
+
+  const decisionThenExample = '{"decision":"set","for":{"report":7,"goal_rev":3},"goal":{"do":"home"}}\nExample note: {"do":"store","item":"Wood"}';
+  const dte = firstJson(decisionThenExample);
+  ok(dte?.decision === 'set' && dte.goal?.do === 'home', 'decision JSON followed by non-decision example keeps the decision JSON');
+
+  const verdict = firstJson('{"verdict":"가능","can":"","why":"ok"}\n{"verdict":"불가능","why":"second"}');
+  ok(verdict?.verdict === '가능' && verdict.why === 'ok', 'non-decision JSON (role-check verdict) keeps the first valid JSON');
+  const items = firstJson('prefix {"items":[{"verdict":"일부","can":"농사","why":"a"}]} {"extra":true}');
+  ok(Array.isArray(items?.items) && items.items[0]?.verdict === '일부', 'non-decision JSON (role-check items) keeps the first valid JSON');
+
+  const withBraces = '{"decision":"set","for":{"report":7,"goal_rev":3},"say":"{안녕} \\"} 안쪽 {중괄호}","goal":{"do":"explore"}}';
+  const wb = firstJson(withBraces);
+  ok(wb?.decision === 'set' && wb.say === '{안녕} "} 안쪽 {중괄호}' && wb.goal?.do === 'explore',
+    'JSON with { } and escaped quotes inside string literals parses cleanly');
+
+  // BF-C8 regression tests: top-level array skipping, preserving backticks in string values, unmatched prose quotes
+  const trailingArr = '{"decision":"set","for":{"report":7,"goal_rev":3},"goal":{"do":"home"}}\n[{"decision":"recall","recall":{"about":["x"]}}]';
+  const ta = firstJson(trailingArr);
+  ok(ta?.decision === 'set' && ta.goal?.do === 'home',
+    'valid decision followed by top-level array keeps earlier decision and ignores recall inside array');
+
+  const trailingTruncArr = '{"decision":"set","for":{"report":7,"goal_rev":3},"goal":{"do":"home"}}\n[{"decision":"recall"';
+  const tta = firstJson(trailingTruncArr);
+  ok(tta?.decision === 'set' && tta.goal?.do === 'home',
+    'valid decision followed by truncated top-level array keeps earlier decision');
+
+  const trailingTruncArrClosedObj = '{"decision":"set","for":{"report":7,"goal_rev":3},"goal":{"do":"home"}}\n[{"decision":"recall","recall":{"about":["x"]}}';
+  const ttac = firstJson(trailingTruncArrClosedObj);
+  ok(ttac?.decision === 'set' && ttac.goal?.do === 'home',
+    'valid decision followed by unclosed array containing a closed object keeps earlier decision');
+
+  const onlyArr = '[{"decision":"set","goal":{"do":"home"}}]';
+  ok(firstJson(onlyArr) === null,
+    'standalone top-level array returns null');
+
+  const innerBackticks = '```json\n{"decision":"set","for":{"report":7,"goal_rev":3},"goal":{"do":"home"},"say":"예시: ```json\\n{\\"k\\":1}\\n```","why":"코드펜스 ``` 보존"}\n```';
+  const ib = firstJson(innerBackticks);
+  ok(ib?.decision === 'set' && ib.say === '예시: ```json\n{"k":1}\n```' && ib.why === '코드펜스 ``` 보존',
+    'code fences inside JSON string values (say/why) are preserved intact');
+
+  const unmatchedProseQuote = 'Wait — "home is better, I\'m heading back.\n{"decision":"set","for":{"report":7,"goal_rev":3},"goal":{"do":"home"},"why":"ok"}';
+  const upq = firstJson(unmatchedProseQuote);
+  ok(upq?.decision === 'set' && upq.goal?.do === 'home',
+    'unmatched double quote in leading prose does not block extracting following decision JSON');
+
+  const unmatchedMidQuote = '{"decision":"recall","for":{"report":7,"goal_rev":3},"recall":[]}\nWait — "actually I already know\n{"decision":"set","for":{"report":7,"goal_rev":3},"goal":{"do":"home"}}';
+  const umq = firstJson(unmatchedMidQuote);
+  ok(umq?.decision === 'set' && umq.goal?.do === 'home',
+    'unmatched double quote between two JSON objects still extracts the later decision JSON');
+}
 
 console.log(fails ? `${fails}/${checks} FAILED` : `ALL ${checks} CHECKS OK`);
 process.exit(fails ? 1 : 0);

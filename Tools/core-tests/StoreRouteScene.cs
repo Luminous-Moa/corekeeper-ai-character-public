@@ -1,5 +1,6 @@
-// Minimal game-API stand-ins for running the real AIShare.ChestSortTeamPrep, StoreRouteExpand, DepositChestIn,
-// OwedStoreTurn, StoreRoledChests, and SortFullAt production entry points extracted into namespace StoreRouteScene.
+// Minimal game-API stand-ins for running the real AIShare.ChestSortTeamPrep, StoreRouteExpand (ExpandIn), DepositChestIn,
+// OwedStoreTurn, StoreRoledChests, StoreRoledChestsFor, SortFullAt, TidyItemSteps and AIPlanner.CodeStoreRecheck · SoftSide production entry points
+// and the whole AIChestAreas extracted into namespace StoreRouteScene.
 using System;
 using System.Collections.Generic;
 using Unity.Mathematics;
@@ -26,10 +27,45 @@ namespace StoreRouteScene
     {
         public static readonly List<string> Errors = new List<string>();
         public static void LogError(string msg, Exception e) => Errors.Add(msg + ": " + e?.Message);
+        public static void Log(string msg) { }
     }
 
-    public static class AIPlanner
+    public static partial class AIPlanner
     {
+        internal sealed class State { public readonly AIPlanQueue Plan = new AIPlanQueue(); public bool _shareWalkDirty; }
+        internal static State S = new State();
+        private static class UMove { public static readonly HashSet<PlanStep> Steps = new HashSet<PlanStep>(); }
+        internal static readonly List<string> Skips = new List<string>();
+        private static void SoftSkip(World server, Entity player, PlanStep st, string kind, string why, StepWhy stepWhy = StepWhy.None) => Skips.Add(stepWhy.ToString());
+        // a plan whose running step is st, put in by code as kind; the step's start check, then the plan's steps
+        internal static List<string> Recheck(PlanStep st, string kind)
+        {
+            S = new State(); Skips.Clear();
+            S.Plan.Set("llm:a#1", new List<PlanStep> { new PlanStep("goto", null, 0, "base") });
+            S.Plan.InsertBefore(0, new List<PlanStep> { st }, kind);
+            CodeStoreRecheck(new World(), default, st, 0f);
+            var l = new List<string>();
+            foreach (var x in S.Plan.Steps()) if (S.Plan.KindOf(x) == kind) l.Add(x.Text);
+            return l;
+        }
+        // every code step starts (its start check) and ends passed over (the real SoftSide), max times at most: the steps in the order they ran,
+        // then the step the plan came to
+        internal static List<string> FailAll(string kind, int max, params PlanStep[] steps)
+        {
+            S = new State(); Skips.Clear();
+            S.Plan.Set("llm:a#1", new List<PlanStep> { new PlanStep("goto", null, 0, "base") });
+            S.Plan.InsertBefore(0, steps, kind);
+            var ran = new List<string>();
+            while (ran.Count < max && S.Plan.KindOf(S.Plan.Current) == kind)
+            {
+                CodeStoreRecheck(new World(), default, S.Plan.Current, 0f);
+                ran.Add(S.Plan.Current.Text);
+                SoftSide(new StepResult());
+                S.Plan.Advance();
+            }
+            ran.Add(S.Plan.Current?.Text ?? "");
+            return ran;
+        }
         public static readonly List<string> Events = new List<string>();
         public static long AddEventRecord(EventRecord draft, bool force = true, bool preserveGoalRev = false)
         {
@@ -79,10 +115,17 @@ namespace StoreRouteScene
         }
     }
 
-    public static class AIChestAreas
+    public static class AIInventoryMenu
     {
-        public static bool IsArea(string where) => false;
-        public static bool Parse(string where, out int2 min, out int size) { min = default; size = 0; return false; }
+        // the bag's slots of stackable items in order; an item with none here is one plain slot of AIInventory.Bag's count
+        public static readonly List<(ObjectID id, int variation, int n)> Slots = new List<(ObjectID, int, int)>();
+        internal static List<StackPart> StoreParts(World w, Entity p, ObjectID item, int slot = -1)
+        {
+            var l = new List<StackPart>();
+            foreach (var s in Slots) if (s.id == item) l.Add(new StackPart { Key = new StackKey((int)s.id, s.variation), N = s.n });
+            if (l.Count == 0 && AIInventory.Available(w, p, item) > 0) l.Add(new StackPart { Key = new StackKey((int)item), N = AIInventory.Available(w, p, item) });
+            return l;
+        }
     }
 
     public static class AIWayLayer
@@ -105,6 +148,7 @@ namespace StoreRouteScene
             public bool fromTable = true;
             public bool NoWay;
             public readonly Dictionary<ObjectID, int> items = new Dictionary<ObjectID, int>();
+            public IReadOnlyDictionary<StackKey, int> stacks;
         }
 
         public static readonly List<ChestMem> Known = new List<ChestMem>();
@@ -140,7 +184,7 @@ namespace StoreRouteScene
             var copy = new List<SortChest>(LiveRows.Count);
             foreach (var c in LiveRows)
             {
-                var cp = new SortChest { Key = c.Key, X = c.X, Y = c.Y, Opened = c.Opened, Live = c.Live, Slots = c.Slots, Free = c.Free };
+                var cp = new SortChest { Key = c.Key, X = c.X, Y = c.Y, Opened = c.Opened, Live = c.Live, Slots = c.Slots, Free = c.Free, Stacks = c.Stacks };
                 foreach (var kv in c.Items) cp.Items[kv.Key] = kv.Value;
                 copy.Add(cp);
             }
@@ -176,6 +220,15 @@ namespace StoreRouteScene
         private static int StackOf(ObjectID id) => ChestSortTests.StackOf(id.ToString());
         public static int DepositRoom(ShareChestSpot spot, ObjectID item) => AIShareClaims.Room(spot, StackOf(item));
         private static void LogChest(string key, string line) { }
+        private sealed class Member { public float X = 0f, Y = 0f; }
+        private static readonly Member M = new Member();
+        internal static List<PlanStep> TidyItem(TidyPut t, List<EventRecord> missed, List<ChestBlock> blocks)
+        {
+            var res = new List<PlanStep>();
+            TidyItemSteps(new World(), default, AIChestSortBase.Bases[0], t, null, new ChestSlotReserve(), res, missed, blocks);
+            return res;
+        }
+        public static void TidyFailed(string planSource, string item, ErrandFailKind errandFail) { }
         private static List<StoreItem> StoreItemsNow(World server, Entity player, StoreAsk ask) => new List<StoreItem>(BagStoreItems);
 
         public static void Reset(long nowMs, int ver, List<SortChest> rows, Func<World, ShareBase, List<SortChest>, bool, ChestRoleTable> rolesFor)
@@ -186,6 +239,7 @@ namespace StoreRouteScene
             Registry = new ShareRegistry();
             AIPlayerSpikeMod.Errors.Clear();
             AIPlanner.Events.Clear();
+            AIInventoryMenu.Slots.Clear();
             AIWayLayer.Memory.ChestRankFn = null;
             AITestSwitches.ChestSortActive = true;
             AIBody.PosValue = float3.zero;
@@ -211,7 +265,7 @@ namespace StoreRouteScene
             AIBase.Known.Clear();
             foreach (var c in rows)
             {
-                var m = new AIBase.ChestMem { tile = new int2(c.X, c.Y), openedUnix = c.Opened ? 100 : 0, free = c.Free, slots = c.Slots };
+                var m = new AIBase.ChestMem { tile = new int2(c.X, c.Y), openedUnix = c.Opened ? 100 : 0, free = c.Free, slots = c.Slots, stacks = c.Stacks };
                 foreach (var kv in c.Items)
                     if (Enum.TryParse(kv.Key, out ObjectID id)) m.items[id] = kv.Value;
                 AIBase.Known.Add(m);

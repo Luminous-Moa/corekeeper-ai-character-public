@@ -130,6 +130,13 @@ public static partial class PerfCut2Tests
             w.AddFrame(4, new[] { 30.0, 25.0, 20.0, 0 }, new[] { 1, 3, 1, 0 }, new long[] { -1, 1048576, 10485760, 0 });   // (a not-countable -1 adds nothing)
             string line = w.LineAndReset(30, 4, names, top, "heap");
             string off = w.LineAndReset(30, 4, names, top, null);
+            w.AddFrame(4, new[] { 9.0, 8.0, 1.0, 0 }, new[] { 1, 2, 3, 0 }, new long[] { 3145728, 2097152, 1048576, 0 }, new long[] { 1048576, 1048576, 1048576, 0 }, new[] { 1, 2, 2, 0 });
+            w.AddFrame(4, new[] { 0, 0, 0, 1.0 }, new[] { 0, 0, 0, 7 }, new long[4], new long[4], new[] { 0, 0, 0, 2 });   // asked for, nothing seen: its calls still show
+            string alloc = w.AllocLine(30, 4, names, "heap");
+            w.LineAndReset(30, 4, names, top, "heap");
+            string allocAgain = w.AllocLine(30, 4, names, "heap");
+            Program.Check(alloc == "ALLOC 30s: mod=3.00MB | self/all: brain 1.00/3.00(n 1), cand.mem.veins 1.00/1.00(n 2), prep 1.00/2.00(n 2), idle 0.00/0.00(n 2) (heap)" && allocAgain == "ALLOC 30s: mod=0.00MB | self/all: - (heap)",
+                $"R0b2. ALLOC line: mod = the own bytes' sum, each section's own bytes / with its nested sections, cleared with SECTIONS: {alloc} / {allocAgain}");
             Program.Check(line == "SECTIONS 30s: mod=40.0ms | ms: brain 40.0(n 2, frame max 30.0), prep 33.0(n 4, frame max 25.0), cand.mem.veins 25.0(n 3, frame max 20.0) | alloc: cand.mem.veins 11.43MB, prep 2.91MB, brain 2.86MB (heap)"
                 && off == "SECTIONS 30s: mod=0.0ms | ms: - | alloc: off",
                 $"R0b. SECTIONS line: ms and calls summed over the frames, the largest frame, mod = the top sections, bytes in MB by section with the counter's name; empty and off: {line}");
@@ -174,7 +181,7 @@ public static partial class PerfCut2Tests
             Program.Check(prep.Contains("job.PhaseMs.TryGetValue(phase, out double sum); job.PhaseMs[phase] = sum + ms;\n        string tag = gcHit ? phase + \"(gc)\" : phase;\n        AIFrameProf.Steps.Add(tag, ms);")
                 && agents.Contains("AIFrameProf.Budget.LineAndReset(secs) + AIFrameProf.Budget.PacingTailAndReset() + AIFrameProf.Steps.TailAndReset()") && agents.Contains("AIFrameProf.GcLineAndReset(secs)") && agents.Contains("AIFrameProf.SectionsLineAndReset(secs)")
                 && agents.Contains("\"GC Allocated In Frame\"") && agents.Contains("GCSTAT start: incremental=")
-                && prof.Contains("if (a != null) { long d = AIAllocMeter.Delta(_a0, a(), _g0, GC.CollectionCount(0)); if (d > 0) f.bytes[_i] += d; }") && prof.Contains("Sections.AddFrame(_count, f.ms, f.n, f.bytes);"),
+                && prof.Contains("if (a != null) { long d = AIAllocMeter.Delta(_a0, a(), _g0, GC.CollectionCount(0)); if (d > 0) { f.bytes[_i] += d; f.self[_i] += Math.Max(0, d - _nestedBytes); _nestedBytes = d; } f.an[_i]++; _nestedBytes += _outerNested; }") && prof.Contains("Sections.AddFrame(_count, f.ms, f.n, f.bytes, f.self, f.an);") && Src("AIPlayerSpikeMod.cs").Contains("using (new AIFrameProf.Scope(pid))\n                try\n                {\n                    Tick(hosted, server);") && agents.Contains("AIFrameProf.AllocLine(secs)") && agents.IndexOf("AIFrameProf.AllocLine(secs)") < agents.IndexOf("AIFrameProf.SectionsLineAndReset(secs)"),
                 "R0e. wiring: StepTimed feeds the bands, AIPerf writes BUDGET + bands, GCSTAT (start line once, the frame allocation recorder when valid) and SECTIONS; a section's bytes are counted at its end");
         }
         // R0f: the sub-sections (design-2.md R0): the breakables scan, the remembered ores' list and veins, the assembly, compose / filter /

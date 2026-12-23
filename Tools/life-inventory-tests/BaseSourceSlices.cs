@@ -7,7 +7,14 @@ using ChestView = AIBase.ChestView;
 using Unity.Mathematics;
 using Unity.Transforms;
 public static class ReviewBase {
+public static bool BareStoreTakes(World server, ObjectID id, int variation)
+        => StorableKind(server, id, variation) && AIPlanner.LockKeep(id.ToString()) == 0;
 public static List<(int slot, ObjectID id, int amount)> Storable(World server, Entity player, ObjectID filter)
+        => SlotsOf(server, player, (id, variation) => filter != ObjectID.None ? id == filter : BareStoreTakes(server, id, variation));
+    // The same slots of every storable kind, locked or not.
+    public static List<(int slot, ObjectID id, int amount)> StorableKinds(World server, Entity player)
+        => SlotsOf(server, player, (id, variation) => StorableKind(server, id, variation));
+    private static List<(int slot, ObjectID id, int amount)> SlotsOf(World server, Entity player, System.Func<ObjectID, int, bool> takes)
     {
         var res = new List<(int, ObjectID, int)>();
         var em = server.EntityManager;
@@ -17,9 +24,7 @@ public static List<(int slot, ObjectID id, int amount)> Storable(World server, E
         for (int i = 0; i < end; i++)
         {
             var id = buf[i].objectID;
-            if (id == ObjectID.None || (filter != ObjectID.None && id != filter)) continue;
-            // food stays in the bag unless the store goal names it (보관 Mushroom: put that food away)
-            if (filter == ObjectID.None && !StorableKind(server, id, buf[i].variation)) continue;
+            if (id == ObjectID.None || !takes(id, buf[i].variation)) continue;
             var info = PugDatabase.GetObjectInfo(id, buf[i].variation);
             if (info == null) continue;
             res.Add((i, id, info.isStackable ? buf[i].amount : 1));
@@ -134,8 +139,11 @@ public class StoreSkill : AISkill
     private readonly ObjectID _filter;
     private readonly AIWalkStep _walk = new AIWalkStep();
     private bool _opened;
-    private float _lastSend = -1f, _doneSendingAt = -1f;
-    private int _sent;
+    private float _doneSendingAt = -1f;
+    private int _sent, _sentSlot = -1;   // _sent: the requests that moved something (the one not looked at yet too); _sentSlot: its bag slot (-1: none)
+    private ContainedObjectsBuffer _sentItem;
+    private Unity.NetCode.NetworkTick _sentTick;
+    private readonly HashSet<int> _stuck = new HashSet<int>();   // slots a processed request took nothing from
     private string _stopWhy = "", _stopWhyShape = "";
     private Dictionary<ObjectID, int> _before;
     private int2 _tile;
@@ -153,21 +161,6 @@ public class StoreSkill : AISkill
         if (math.distance(AIBody.Pos(server, player).xz, cp.xz) > AIBase.ChestReach)
             _walk.Start(server, player, AIBody.TileOf(cp), AIBase.ChestReach - 0.4f, now);
         return true;
-    }
-
-    private static bool HasRoom(World server, Entity chest, ObjectID id, int variation)
-    {
-        var em = server.EntityManager;
-        var inv = em.GetBuffer<InventoryBuffer>(chest, true);
-        var buf = em.GetBuffer<ContainedObjectsBuffer>(chest, true);
-        if (inv.Length == 0) return false;
-        ObjectInfo info = PugDatabase.GetObjectInfo(id, variation);
-        for (int i = inv[0].startIndex; i < inv[0].startIndex + inv[0].size && i < buf.Length; i++)
-        {
-            if (buf[i].objectID == ObjectID.None) return true;
-            if (info != null && info.isStackable && buf[i].objectID == id && buf[i].variation == variation) return true;
-        }
-        return false;
     }
 
     public override BodyInput Tick(World server, Entity player, float now)
@@ -191,26 +184,37 @@ public class StoreSkill : AISkill
         }
         if (_doneSendingAt < 0f)
         {
-            if (now - _lastSend < 0.1f) return new BodyInput { face = AIBody.DirTo(AIBody.Pos(server, player), cp.xz), slot = -1 };
+            if (_sentSlot >= 0)
+            {
+                if (!AICraft.UIActionSettled(server, player, _sentTick)) return new BodyInput { face = AIBody.DirTo(AIBody.Pos(server, player), cp.xz), slot = -1 };
+                if (AIInventory.Read(server, player, _sentSlot, out var left) && AIInventory.Identity(left, _sentItem) && AIInventory.Quantity(left) == AIInventory.Quantity(_sentItem)) { _stuck.Add(_sentSlot); _sent--; }
+                _sentSlot = -1;
+            }
             var bag = AIBase.Storable(server, player, _filter);
             var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
-            int pick = -1;
-            foreach (var x in bag) if (HasRoom(server, _chest, x.id, buf[x.slot].variation)) { pick = x.slot; break; }
+            int pick = -1, to = -1, n = 0;
+            foreach (var x in bag)
+            {
+                if (_stuck.Contains(x.slot)) continue;
+                to = AIInventory.Destination(server, _chest, buf[x.slot], false, out int room);
+                if (to >= 0) { pick = x.slot; n = math.min(x.amount, room); break; }
+            }
             if (pick < 0)
             {
-                _stopWhy = bag.Count == 0 ? "넣을 것을 모두 넣음" : $"상자에 자리가 없음(남은 것 {AIBase.StorableText(bag)})";
-                _stopWhyShape = bag.Count == 0 ? "넣을 것을 모두 넣음" : $"상자에 자리가 없음(남은 것 {AIBase.StorableShape(bag)})";
+                string why = _stuck.Count > 0 ? "더 옮겨지지 않음" : "상자에 자리가 없음";
+                _stopWhy = bag.Count == 0 ? "넣을 것을 모두 넣음" : $"{why}(남은 것 {AIBase.StorableText(bag)})";
+                _stopWhyShape = bag.Count == 0 ? "넣을 것을 모두 넣음" : $"{why}(남은 것 {AIBase.StorableShape(bag)})";
                 _doneSendingAt = now;
             }
             else
             {
                 var inv = em.GetBuffer<InventoryBuffer>(_chest, true);
                 int end = inv[0].startIndex + inv[0].size;
-                float3 me = AIBody.Pos(server, player);
-                if (!AICraft.QueueInventoryChange(server, player, Create.MoveOrDropItem(player, pick, _chest, -1, end, me)))
-                    return Finish(SkillStatus.Failed, "옮기기 요청을 넣지 못함(UIActionBuffer 없음)");
-                AIPlayerSpikeMod.Log($"SKILL 상자에 넣기: move slot {pick} {buf[pick].objectID} x{buf[pick].amount} into the chest (client MoveOrDropItem, like a shift-click)");
-                _sent++; _lastSend = now;
+                _sentItem = buf[pick];
+                if (!AICraft.QueueInventoryChange(server, player, Create.MoveAmount(player, pick, _chest, to, end, n, false), out _sentTick, out string why))
+                    return Finish(SkillStatus.Failed, $"옮기기 요청을 넣지 못함({why})");
+                AIPlayerSpikeMod.Log($"SKILL 상자에 넣기: move slot {pick} {_sentItem.objectID} x{n} into the chest slot {to} (MoveAmount)");
+                _sent++; _sentSlot = pick;
                 if (_sent > 60) ObserveOnce("store-count", "60칸 넘게 옮김. 넣을 것을 다 넣거나 상자에 자리가 없을 때까지 이어 감");
             }
             return new BodyInput { face = AIBody.DirTo(AIBody.Pos(server, player), cp.xz), slot = -1 };
@@ -242,10 +246,13 @@ public class TakeSkill : AISkill
     private bool _pendingNoted;
     private float _sentAt;
     private string _postedRun = "";
-    private int _before, _expect, _bagBeforeSend, _chestBeforeSend;
+    private int _expect, _bagBeforeSend, _chestBeforeSend;   // _expect: the number the posted requests move
+    private Unity.NetCode.NetworkTick _tick = Unity.NetCode.NetworkTick.Invalid;   // the last posted request
     private Dictionary<ObjectID, int> _invBefore;
     private int2 _tile;
     internal int PreRecordedWayId = -1;
+    internal int Asked => _amount;
+    internal int Received { get; private set; }
     public TakeSkill(Entity chest, ObjectID item, int amount) { Name = "상자에서 꺼내기"; _chest = chest; _item = item; _amount = math.max(1, amount); string rawKey = $"take:{chest.Index}:{item}"; SetWorkKey(rawKey, FailureWorkKeyFact.Named(rawKey, $"take:#:{item}")); }
 
     public override bool Start(World server, Entity player, float now)
@@ -253,10 +260,10 @@ public class TakeSkill : AISkill
         var em = server.EntityManager;
         if (!em.Exists(_chest) || !em.HasBuffer<ContainedObjectsBuffer>(_chest)) { Status = SkillStatus.Failed; Reason = "상자가 없음"; return false; }
         _invBefore = AIBody.InventoryCounts(server, player);
-        _invBefore.TryGetValue(_item, out _before);
+        _invBefore.TryGetValue(_item, out int before);
         float3 cp = em.GetComponentData<LocalTransform>(_chest).Position;
         _tile = AIBody.TileOf(cp);
-        Facts.Add($"take {_item} x{_amount} from chest at ({cp.x:F1},{cp.z:F1}); bag had {_before}");
+        Facts.Add($"take {_item} x{_amount} from chest at ({cp.x:F1},{cp.z:F1}); bag had {before}");
         if (math.distance(AIBody.Pos(server, player).xz, cp.xz) > AIBase.ChestReach)
         {
             ObjectID chestId = em.HasComponent<ObjectDataCD>(_chest) ? em.GetComponentData<ObjectDataCD>(_chest).objectID : ObjectID.None;
@@ -300,16 +307,15 @@ public class TakeSkill : AISkill
             int out_ = em.HasComponent<CraftingCD>(player) ? em.GetComponentData<CraftingCD>(player).outputSlotIndex : 50;
             var inv = em.GetBuffer<InventoryBuffer>(_chest, true);
             var buf = em.GetBuffer<ContainedObjectsBuffer>(_chest, true);
-            float3 me = AIBody.Pos(server, player);
             int left = _amount;
             for (int i = inv[0].startIndex; i < inv[0].startIndex + inv[0].size && i < buf.Length && left > 0; i++)
             {
                 if (buf[i].objectID != _item) continue;
                 ObjectInfo info = PugDatabase.GetObjectInfo(_item, buf[i].variation);
                 int n = info != null && !info.isStackable ? 1 : math.min(left, buf[i].amount);
-                if (!AICraft.QueueInventoryChange(server, player, Create.MoveOrDropAmount(_chest, i, player, -1, out_, n, me)))
-                    return Finish(SkillStatus.Failed, "옮기기 요청을 넣지 못함(UIActionBuffer 없음)");
-                AIPlayerSpikeMod.Log($"SKILL 상자에서 꺼내기: take {_item} x{n} from chest slot {i} (client MoveOrDropAmount)");
+                if (!AICraft.QueueInventoryChange(server, player, Create.MoveAmount(_chest, i, player, -1, out_, n, false), out _tick, out string why))
+                    return Finish(SkillStatus.Failed, $"옮기기 요청을 넣지 못함: {why}");
+                AIPlayerSpikeMod.Log($"SKILL 상자에서 꺼내기: take {_item} x{n} from chest slot {i} (MoveAmount)");
                 left -= n;
             }
             _expect = _amount - left;
@@ -321,22 +327,28 @@ public class TakeSkill : AISkill
         }
         var invNow = AIBody.InventoryCounts(server, player);
         invNow.TryGetValue(_item, out int c);
-        if (c - _before >= _expect)
+        int got = c - _bagBeforeSend;
+        if (got < _expect && !AICraft.UIActionSettled(server, player, _tick))
         {
-            var opened = AIBase.NoteOpened(server, _chest);
-            int chestNow = 0;
-            if (opened != null && opened.items != null) opened.items.TryGetValue(_item, out chestNow);
-            if (_expect > 0 && opened != null && _chestBeforeSend - chestNow > 0 && c - _bagBeforeSend > 0)
-                AIExperience.ChestOk(_postedRun, "take", _item == ObjectID.None ? "" : _item.ToString(), opened?.tile ?? _tile);
-            AIBase.TakeDone(Key, _item, c - _before);
-            return Finish(SkillStatus.Done, $"상자에서 {_item} {c - _before}개 꺼냄 · 가방 {AIBody.InventoryDiff(_invBefore, invNow)}");
+            if (now - _sentAt > 2f)
+            {
+                if (!_pendingNoted) { _pendingNoted = true; AIBase.NoteOpened(server, _chest); }
+                ObserveOnce("take-pending", $"상자 이동 요청 결과 확인 중: {_item} {got}/{_expect}개. 중복 요청 없이 계속 관측");
+            }
+            return BodyInput.Idle;
         }
-        if (now - _sentAt > 2f)
-        {
-            if (!_pendingNoted) { _pendingNoted = true; AIBase.NoteOpened(server, _chest); }
-            ObserveOnce("take-pending", $"상자 이동 요청 결과 확인 중: {_item} {c - _before}/{_expect}개. 중복 요청 없이 계속 관측");
-        }
-        return BodyInput.Idle;
+        var opened = AIBase.NoteOpened(server, _chest);
+        int chestLeft = -1;   // -1: not read
+        if (opened?.items != null) opened.items.TryGetValue(_item, out chestLeft);
+        string leftText = chestLeft < 0 ? "남은 수 미확인" : $"남은 수 {chestLeft}";
+        Received = math.max(0, got);
+        if (got <= 0)
+            return Finish(SkillStatus.Failed, FailureReasonFact.Fixed($"꺼내기 요청은 처리됐지만 받은 {_item} 0개(상자에 {leftText} · 가방 빈 칸 {AIBody.BagEmptySlots(server, player)})",
+                $"꺼내기 요청은 처리됐지만 받은 {_item} #개(상자에 {(chestLeft < 0 ? leftText : "남은 수 #")} · 가방 빈 칸 #)"));
+        if (chestLeft >= 0 && _chestBeforeSend > chestLeft)
+            AIExperience.ChestOk(_postedRun, "take", _item == ObjectID.None ? "" : _item.ToString(), opened.tile);
+        string shortText = got < _amount ? $"(요청 {_amount}개, 상자에 {leftText})" : "";
+        return Finish(SkillStatus.Done, $"상자에서 {_item} {got}개 꺼냄{shortText} · 가방 {AIBody.InventoryDiff(_invBefore, invNow)}");
     }
 
     public override string Progress(World server, Entity player) => _walk.Active ? "상자로 가는 중" : "꺼내는 중";

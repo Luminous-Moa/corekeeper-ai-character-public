@@ -32,6 +32,7 @@ public static partial class CombatManyTests
         PestFix();
         Orbit();
         Golden();
+        Strike();
         Wiring();
     }
 

@@ -16,7 +16,7 @@ public static class MemB11Tests
     private static string Join(IEnumerable<string[]> rows) => string.Join(" | ", rows.Select(r => string.Join(",", r.Select(x => x ?? "∅"))));
     private static string FindsNow(string db, string m) => Join(Rows(db, MemProducerTests.FindsNowSql, m));
 
-    public static void Run() { Finds(); NoDamageAndCells(); Exits(); TravelCellsAndStop(); PreChecks(); LiveZone(); Talk(); }
+    public static void Run() { Finds(); NoDamageAndCells(); Exits(); TravelCellsAndStop(); CellsSyncChunked(); ExpBackfillRecovery(); PreChecks(); LiveZone(); Talk(); }
 
     // MDB-P18 (B11 review 중요-1, HEAD 2026-11-24): the attach snapshot's talk part — the chat file's lines the database lacks go
     // in with line_json and this member's audience by its time line; a line written live keeps its audience; another member's
@@ -222,14 +222,257 @@ FROM event_entities ee JOIN events e ON e.event_id = ee.event_id JOIN entities z
             $"MDB-P17 AIMemSql Flush & StopWriter both flush cells and close open batches ({flushCount}); Hooks uses AITravel.SeenCellsNow without legacy visited/CellSize");
     }
 
+    // MDB-P19: chunked attach cells sync skips committed rows, chunks large missing sets, interleaves live exp, and resumes after Stop
+    private static void CellsSyncChunked()
+    {
+        string db = MemProducerTests.NewDb();
+        var w = new AIMemWriter(db, "w-cells", sync: false) { RetryDelaysMs = new[] { 20 }, CellsChunkSize = 50 };
+        var f = new AIMemFeed(w, "claude");
+        var cells = new int[130 * 2];
+        for (int i = 0; i < 130; i++) { cells[i * 2] = i % 20; cells[i * 2 + 1] = i / 20; }
+        int chunks = 0;
+        f.CellsSnapshot(cells, 1000, 1);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        bool expPosted = false;
+        while (sw.ElapsedMilliseconds < 15000)
+        {
+            bool more = false;
+            w.Flush(5000);
+            w.Pump(null, a =>
+            {
+                if (a.Kind == "cells_sync")
+                {
+                    chunks++;
+                    if (!expPosted) { expPosted = true; f.ExpEvent(1, "s1", 1001, 1, "session_start", null, null, "game", "{\"play\":1}"); }
+                    if (a.More) { if (f.CellsAgain(a)) more = true; }
+                    else f.CellsDone(a);
+                }
+            });
+            if (!more && w.Queued == 0) break;
+        }
+        w.Flush(5000);
+        long c1 = N(db, "SELECT COUNT(*) FROM spatial_cells WHERE member_id = 'claude' AND state = 'seen'");
+        long ev1 = N(db, "SELECT COUNT(*) FROM events WHERE member_id = 'claude' AND kind = 'state_snapshot' AND json_extract(payload_json, '$.part') = 'travel_cells'");
+        var chunkSeqs = Rows(db, "SELECT committed_sequence FROM events WHERE member_id = 'claude' AND kind = 'state_snapshot' AND json_extract(payload_json, '$.part') = 'travel_cells' ORDER BY event_id").Select(r => long.Parse(r[0])).ToList();
+        long expSeq = N(db, "SELECT COALESCE((SELECT committed_sequence FROM events WHERE member_id = 'claude' AND source = 'exp' AND source_event_id = 1), -1)");
+        // Re-attach with the exact same 130 cells: 0 inserts, 0 travel_cells snapshot events, 1 batch total
+        int reChunks = 0;
+        f.CellsSnapshot(cells, 2000, 1);
+        w.Flush(5000);
+        w.Pump(null, a => { if (a.Kind == "cells_sync") { reChunks++; if (a.More) f.CellsAgain(a); else f.CellsDone(a); } });
+        long ev2 = N(db, "SELECT COUNT(*) FROM events WHERE member_id = 'claude' AND kind = 'state_snapshot' AND json_extract(payload_json, '$.part') = 'travel_cells'");
+        // Partial missing (130 existing + 5 new): only 5 inserted; travel snapshot HeldSeenCells records held.seen even without inline Seen list
+        var trSnap = new AIMemSnapshot { Part = "travel", Utc = 2500, CellSize = 1, HeldSeenCells = 135 };
+        f.Snapshot(trSnap);
+        var cells2 = new int[135 * 2];
+        Array.Copy(cells, cells2, cells.Length);
+        for (int i = 130; i < 135; i++) { cells2[i * 2] = 100 + i; cells2[i * 2 + 1] = 200; }
+        f.CellsSnapshot(cells2, 3000, 1);
+        w.Flush(5000);
+        w.Pump(null, a => { if (a.Kind == "cells_sync") { if (a.More) f.CellsAgain(a); else f.CellsDone(a); } });
+        long c2 = N(db, "SELECT COUNT(*) FROM spatial_cells WHERE member_id = 'claude' AND state = 'seen'");
+        long wLast = N(db, "SELECT json_extract(payload_json, '$.written.cells') FROM events WHERE member_id = 'claude' AND kind = 'state_snapshot' AND json_extract(payload_json, '$.part') = 'travel_cells' ORDER BY event_id DESC LIMIT 1");
+        long heldSeen = N(db, "SELECT json_extract(payload_json, '$.held.seen') FROM events WHERE member_id = 'claude' AND kind = 'state_snapshot' AND json_extract(payload_json, '$.part') = 'travel' ORDER BY event_id DESC LIMIT 1");
+        w.Stop(2000);
+        C(c1 == 130 && chunks == 3 && ev1 == 3 && chunkSeqs.Count == 3 && expSeq > chunkSeqs[0] && expSeq < chunkSeqs[1]
+          && reChunks == 1 && ev2 == 3 && c2 == 135 && wLast == 5 && heldSeen == 135 && w.Rejected == 0,
+            $"MDB-P19 CellsSync: first 130 cells in 3 chunks ({chunks}/{ev1}), interleaved exp seq {expSeq} between ({chunkSeqs[0]}, {chunkSeqs[1]}), re-attach wrote 0 ({reChunks}/{ev2}), partial +5 ({c2}/{wLast}), held.seen={heldSeen}");
+
+        // Mid-sync Stop leaves travel_cells done=0; re-attach with 0 missing closes done=1, and re-attach with remaining cells resumes cleanly
+        string db2 = MemProducerTests.NewDb();
+        var w2 = new AIMemWriter(db2, "w-cells2", sync: true) { CellsChunkSize = 50 };
+        var f2 = new AIMemFeed(w2, "claude");
+        bool sawMore = false;
+        w2.OnAck = a => { if (a.Kind == "cells_sync" && a.More) sawMore = true; };   // stop after first chunk (do not call CellsAgain)
+        f2.CellsSnapshot(cells, 1000, 1);
+        w2.Stop(2000);
+        long midCount = N(db2, "SELECT COUNT(*) FROM spatial_cells WHERE member_id = 'claude'");
+        long midDone = N(db2, "SELECT json_extract(payload_json, '$.done') FROM events WHERE member_id = 'claude' AND kind = 'state_snapshot' AND json_extract(payload_json, '$.part') = 'travel_cells' ORDER BY event_id DESC LIMIT 1");
+        // Re-attach with only the already-committed 50 cells: 0 new inserts, but closes pending done=0 -> done=1
+        var first50 = new int[50 * 2]; Array.Copy(cells, first50, first50.Length);
+        var w2b = new AIMemWriter(db2, "w-cells2", sync: true) { CellsChunkSize = 50 };
+        var f2b = new AIMemFeed(w2b, "claude");
+        f2b.CellsSnapshot(first50, 1500, 1);
+        w2b.Stop(2000);
+        long closedDone = N(db2, "SELECT json_extract(payload_json, '$.done') FROM events WHERE member_id = 'claude' AND kind = 'state_snapshot' AND json_extract(payload_json, '$.part') = 'travel_cells' ORDER BY event_id DESC LIMIT 1");
+        var w3 = new AIMemWriter(db2, "w-cells2", sync: false) { RetryDelaysMs = new[] { 20 }, CellsChunkSize = 50 };
+        var f3 = new AIMemFeed(w3, "claude");
+        f3.CellsSnapshot(cells, 2000, 1);
+        sw.Restart();
+        while (sw.ElapsedMilliseconds < 15000)
+        {
+            bool more = false;
+            w3.Flush(5000);
+            w3.Pump(null, a => { if (a.Kind == "cells_sync") { if (a.More) { if (f3.CellsAgain(a)) more = true; } else f3.CellsDone(a); } });
+            if (!more && w3.Queued == 0) break;
+        }
+        w3.Stop(2000);
+        long endCount = N(db2, "SELECT COUNT(*) FROM spatial_cells WHERE member_id = 'claude'");
+        long endDone = N(db2, "SELECT json_extract(payload_json, '$.done') FROM events WHERE member_id = 'claude' AND kind = 'state_snapshot' AND json_extract(payload_json, '$.part') = 'travel_cells' ORDER BY event_id DESC LIMIT 1");
+        C(sawMore && midCount == 50 && midDone == 0 && closedDone == 1 && endCount == 130 && endDone == 1 && w3.Rejected == 0,
+            $"MDB-P19 mid-sync Stop + zero-missing close + resume: {midCount}(done={midDone}) -> closed(done={closedDone}) -> {endCount}(done={endDone})");
+    }
+
+    // MDB-P20: attach-time ExpBackfill repairs interior missing exp IDs from events*.jsonl (preserving pre-DB window and newer avoid zones)
+    private static void ExpBackfillRecovery()
+    {
+        // JSON field extractor & goal_kind normalization edge cases (MS-C2, MS-C3)
+        C(AIMemApply.TryExtractEventId("{\"t\":1,\"id\":42,\"d\":{\"id\":999}}", out long qid) && qid == 42
+          && !AIMemApply.TryExtractEventId("{\"id\":2.,\"sess\":\"s1\"}", out _)
+          && !AIMemApply.TryExtractEventId("{\"id\":2.5,\"sess\":\"s1\"}", out _)
+          && !AIMemApply.TryExtractEventId("{\"id\":1e2,\"sess\":\"s1\"}", out _)
+          && !AIMemApply.TryExtractEventId("{\"id\":\"42\",\"sess\":\"s1\"}", out _)
+          && !AIMemApply.TryExtractEventId("{\"id\":42 garbage}", out _)
+          && AIMemApply.ExtractRawField("{\"id\":42,\"d\":{\"say\":\"a\\\"b}\",\"nested\":{\"x\":1}},\"src\":\"game\"}", "d") == "{\"say\":\"a\\\"b}\",\"nested\":{\"x\":1}}",
+            "MDB-P20 TryExtractEventId rejects malformed/non-integer ids and ExtractRawField handles nested braces and escaped quotes");
+        bool allKindsMatch = true;
+        foreach (var info in AIGoalKinds.All)
+            if (info.WireName != null && AIMemApply.NormalizeGoalKind(info.WireName) != info.Kind.ToString().ToLowerInvariant()) allKindsMatch = false;
+        C(allKindsMatch, "MDB-P20 NormalizeGoalKind matches every AIGoalKinds.All WireName -> GoalKind lowercase name");
+
+        string root = MemDbTests.TempRoot(), md = System.IO.Path.Combine(root, "claude");
+        System.IO.Directory.CreateDirectory(md);
+        // File has ids 1..10: 1..2 pre-DB, 3 in DB (minId), corrupt lines for id 4 skipped, 4..7 missing (4 chat, 5 avoid_clear, 6 goal_start sort_chest, 7 goal_end), 8..10 in DB (9 newer avoid_set)
+        var lines = new[]
+        {
+            "{\"id\":1,\"sess\":\"s0\",\"t\":50,\"play\":0,\"kind\":\"session_start\",\"run\":null,\"ents\":[],\"src\":\"game\",\"d\":{\"play\":0}}",
+            "{\"id\":2,\"sess\":\"s0\",\"t\":60,\"play\":10,\"kind\":\"chat\",\"run\":null,\"ents\":[],\"src\":\"host\",\"d\":{\"text\":\"pre-db\"}}",
+            "{\"id\":3,\"sess\":\"s1\",\"t\":100,\"play\":20,\"kind\":\"session_start\",\"run\":null,\"ents\":[],\"src\":\"game\",\"d\":{\"play\":20}}",
+            "{\"id\":4.,\"sess\":\"s1\",\"t\":109,\"play\":29,\"kind\":\"chat\",\"run\":null,\"ents\":[],\"src\":\"host\",\"d\":{\"text\":\"corrupt-dot\"}}",
+            "{\"id\":4,\"sess\":\"\",\"t\":109,\"play\":29,\"kind\":\"chat\",\"run\":null,\"ents\":[],\"src\":\"host\",\"d\":{\"text\":\"empty-sess\"}}",
+            "{\"id\":4,\"sess\":\"s1\",\"t\":110,\"play\":30,\"kind\":\"chat\",\"run\":null,\"ents\":[\"player:Host\"],\"src\":\"host\",\"d\":{\"text\":\"hello gap\",\"say\":\"hi\"}}",
+            "{\"id\":5,\"sess\":\"s1\",\"t\":120,\"play\":40,\"kind\":\"avoid_clear\",\"run\":null,\"ents\":[\"cell:2,-2\"],\"src\":\"llm\",\"d\":{\"at\":\"tile:40,-20\"}}",
+            "{\"id\":6,\"sess\":\"s1\",\"t\":130,\"play\":50,\"kind\":\"goal_start\",\"run\":\"s1.6\",\"ents\":[\"item:Wood\"],\"src\":\"llm\",\"d\":{\"key\":\"sort_chest\",\"count\":10,\"start\":0,\"source\":\"llm\",\"c\":{}}}",
+            "{\"id\":7,\"sess\":\"s1\",\"t\":140,\"play\":60,\"kind\":\"goal_end\",\"run\":\"s1.6\",\"ents\":[\"item:Wood\"],\"src\":\"game\",\"d\":{\"run\":\"s1.6\",\"sess\":\"s1\",\"key\":\"sort_chest\",\"kind\":\"sortchest\",\"item\":\"Wood\",\"count\":10,\"outcome\":\"done\",\"cls\":\"\",\"cause\":\"\",\"got\":10,\"took\":-1,\"moved\":-1,\"source\":\"llm\",\"source_raw\":\"llm\"}}",
+            "{\"id\":8,\"sess\":\"s2\",\"t\":200,\"play\":60,\"kind\":\"session_start\",\"run\":null,\"ents\":[],\"src\":\"game\",\"d\":{\"play\":60}}",
+            "{\"id\":9,\"sess\":\"s2\",\"t\":210,\"play\":70,\"kind\":\"avoid_set\",\"run\":null,\"ents\":[\"cell:2,-2\"],\"src\":\"llm\",\"d\":{\"at\":\"tile:40,-20\",\"tile\":[40,-20],\"r\":6,\"why\":\"boss\",\"set\":210}}",
+            "{\"id\":10,\"sess\":\"s2\",\"t\":220,\"play\":80,\"kind\":\"session_end\",\"run\":null,\"ents\":[],\"src\":\"game\",\"d\":{\"reason\":\"leave\"}}",
+        };
+        System.IO.File.WriteAllText(System.IO.Path.Combine(md, "events.jsonl"), string.Join("\n", lines) + "\n");
+
+        string db = MemProducerTests.NewDb();
+        var w = new AIMemWriter(db, "w-bf", sync: false) { RetryDelaysMs = new[] { 20 }, BackfillChunkLines = 2 };
+        var f = new AIMemFeed(w, "claude");
+        // Seed DB with ids 3, 8, 9, 10 (leaving pre-DB 1..2 out and interior gap 4..7)
+        f.ExpEvent(3, "s1", 100, 20, "session_start", null, null, "game", "{\"play\":20}");
+        f.ExpEvent(8, "s2", 200, 60, "session_start", null, null, "game", "{\"play\":60}");
+        f.ExpEvent(9, "s2", 210, 70, "avoid_set", null, new[] { "cell:2,-2" }, "llm", "{\"at\":\"tile:40,-20\",\"tile\":[40,-20],\"r\":6,\"why\":\"boss\",\"set\":210}");
+        f.ExpEvent(10, "s2", 220, 80, "session_end", null, null, "game", "{\"reason\":\"leave\"}");
+        w.Flush(5000);
+
+        int bfChunks = 0;
+        f.ExpBackfill(md, 300);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < 15000)
+        {
+            bool more = false;
+            w.Flush(5000);
+            w.Pump(null, a => { if (a.Kind == "exp_backfill") { bfChunks++; if (f.BackfillAgain(a)) more = true; } });
+            if (!more && w.Queued == 0) break;
+        }
+        // Running ExpBackfill again when no gaps remain writes 0 new markers
+        f.ExpBackfill(md, 400);
+        w.Flush(5000);
+        w.Pump(null, a => { if (a.Kind == "exp_backfill") f.BackfillAgain(a); });
+
+        // SnapZone with same avoid zone (r=6, why='boss') must recognize id=9 (t=210) as newest over backfilled id=5 avoid_clear (t=120)
+        var az = new AIMemSnapshot { Part = "avoid", Utc = 450 };
+        az.Zones.Add(new AIMemSnapshot.Zone { At = "tile:40,-20", X = 40, Y = -20, HasTile = true, R = 6, Why = "boss", Set = 210 });
+        f.Snapshot(az);
+        w.Flush(5000);
+        w.Stop(2000);
+
+        string gotIds = Join(Rows(db, "SELECT source_event_id FROM events WHERE member_id = 'claude' AND source = 'exp' ORDER BY source_event_id"));
+        long markers = N(db, "SELECT COUNT(*) FROM events WHERE member_id = 'claude' AND kind = 'state_snapshot' AND json_extract(payload_json, '$.part') = 'exp_backfill'");
+        string runRow = Join(Rows(db, "SELECT run_id, goal_key, goal_kind, outcome, got FROM goal_runs WHERE member_id = 'claude' AND run_id = 's1.6'"));
+        long avoidSnapWritten = N(db, "SELECT json_extract(payload_json, '$.written.zones') FROM events WHERE member_id = 'claude' AND kind = 'state_snapshot' AND json_extract(payload_json, '$.part') = 'avoid' ORDER BY event_id DESC LIMIT 1");
+        C(gotIds == "3 | 4 | 5 | 6 | 7 | 8 | 9 | 10" && bfChunks == 2 && markers == 2 && runRow == "s1.6,sort_chest,sortchest,done,10" && avoidSnapWritten == 0 && w.Rejected == 0,
+            $"MDB-P20 ExpBackfill: ids [{gotIds}] (corrupt lines skipped, pre-DB 1..2 untouched), 2 chunks ({bfChunks}/{markers}), goal_runs [{runRow}], newer avoid_set preserved (snap written {avoidSnapWritten})");
+
+        // MS-C1: closed-run goal_continue backfill (ReplayLoadClose ran before ExpBackfill) & out-of-order earlier continue must not clobber newer continue
+        string md2 = System.IO.Path.Combine(root, "gpt");
+        System.IO.Directory.CreateDirectory(md2);
+        var gcLines = new[]
+        {
+            "{\"id\":1,\"sess\":\"s1\",\"t\":100,\"play\":10,\"kind\":\"session_start\",\"run\":null,\"ents\":[],\"src\":\"game\",\"d\":{\"play\":10}}",
+            "{\"id\":2,\"sess\":\"s1\",\"t\":110,\"play\":15,\"kind\":\"goal_start\",\"run\":\"s1.2\",\"ents\":[\"item:Wood\"],\"src\":\"llm\",\"d\":{\"key\":\"gather:Wood\",\"count\":10,\"start\":0,\"source\":\"llm\",\"c\":{}}}",
+            "{\"id\":3,\"sess\":\"s1\",\"t\":120,\"play\":20,\"kind\":\"goal_continue\",\"run\":\"s1.2\",\"ents\":[\"item:Wood\"],\"src\":\"host\",\"d\":{\"key\":\"gather:Wood\",\"count\":25,\"source\":\"host:cmd\"}}",
+            "{\"id\":4,\"sess\":\"s2\",\"t\":200,\"play\":20,\"kind\":\"goal_end\",\"run\":\"s1.2\",\"ents\":[\"item:Wood\"],\"src\":\"game\",\"d\":{\"run\":\"s1.2\",\"sess\":\"s2\",\"key\":\"gather:Wood\",\"kind\":\"gather\",\"item\":\"Wood\",\"count\":25,\"outcome\":\"unknown\",\"cls\":\"\",\"cause\":\"load\",\"got\":-1,\"took\":-1,\"moved\":-1,\"source\":\"host\",\"source_raw\":\"host:cmd\"}}",
+            "{\"id\":5,\"sess\":\"s2\",\"t\":200,\"play\":20,\"kind\":\"session_start\",\"run\":null,\"ents\":[],\"src\":\"game\",\"d\":{\"play\":20}}",
+            "{\"id\":6,\"sess\":\"s2\",\"t\":210,\"play\":30,\"kind\":\"goal_start\",\"run\":\"s2.6\",\"ents\":[\"item:Wood\"],\"src\":\"llm\",\"d\":{\"key\":\"gather:Wood\",\"count\":5,\"start\":0,\"source\":\"llm\",\"c\":{}}}",
+            "{\"id\":7,\"sess\":\"s2\",\"t\":220,\"play\":35,\"kind\":\"goal_continue\",\"run\":\"s2.6\",\"ents\":[\"item:Wood\"],\"src\":\"llm\",\"d\":{\"key\":\"gather:Wood\",\"count\":15,\"source\":\"llm:early\"}}",
+            "{\"id\":8,\"sess\":\"s2\",\"t\":230,\"play\":40,\"kind\":\"goal_continue\",\"run\":\"s2.6\",\"ents\":[\"item:Wood\"],\"src\":\"host\",\"d\":{\"key\":\"gather:Wood\",\"count\":30,\"source\":\"host:late\"}}",
+        };
+        System.IO.File.WriteAllText(System.IO.Path.Combine(md2, "events.jsonl"), string.Join("\n", gcLines) + "\n");
+        string dbGc = MemProducerTests.NewDb();
+        var wGc = new AIMemWriter(dbGc, "w-bf-gc", sync: true);
+        var fGc = new AIMemFeed(wGc, "gpt");
+        // Closed run s1.2: start(2) + LoadClose end(4) committed, continue(3) missing; open run s2.6: start(6) + later continue(8) committed, earlier continue(7) missing
+        fGc.ExpEvent(1, "s1", 100, 10, "session_start", null, null, "game", "{\"play\":10}");
+        fGc.Begin("goal");
+        fGc.ExpEvent(2, "s1", 110, 15, "goal_start", "s1.2", new[] { "item:Wood" }, "llm", "{\"key\":\"gather:Wood\",\"count\":10,\"start\":0,\"source\":\"llm\",\"c\":{}}");
+        fGc.GoalRun("start", "s1.2", "gather:Wood", "gather", "Wood", "", "llm", "llm", 10);
+        fGc.End();
+        fGc.Begin("goal");
+        fGc.ExpEvent(4, "s2", 200, 20, "goal_end", "s1.2", new[] { "item:Wood" }, "game", "{\"run\":\"s1.2\",\"sess\":\"s2\",\"key\":\"gather:Wood\",\"kind\":\"gather\",\"item\":\"Wood\",\"count\":10,\"outcome\":\"unknown\",\"cls\":\"\",\"cause\":\"load\",\"got\":-1,\"took\":-1,\"moved\":-1,\"source\":\"llm\",\"source_raw\":\"llm\"}");
+        fGc.GoalRun("end", "s1.2", "gather:Wood", "gather", "Wood", "", "llm", "llm", 10, "unknown", "", "load");
+        fGc.End();
+        fGc.ExpEvent(5, "s2", 200, 20, "session_start", null, null, "game", "{\"play\":20}");
+        fGc.Begin("goal");
+        fGc.ExpEvent(6, "s2", 210, 30, "goal_start", "s2.6", new[] { "item:Wood" }, "llm", "{\"key\":\"gather:Wood\",\"count\":5,\"start\":0,\"source\":\"llm\",\"c\":{}}");
+        fGc.GoalRun("start", "s2.6", "gather:Wood", "gather", "Wood", "", "llm", "llm", 5);
+        fGc.End();
+        fGc.Begin("goal");
+        fGc.ExpEvent(8, "s2", 230, 40, "goal_continue", "s2.6", new[] { "item:Wood" }, "host", "{\"key\":\"gather:Wood\",\"count\":30,\"source\":\"host:late\"}");
+        fGc.GoalRun("continue", "s2.6", "gather:Wood", "gather", "Wood", "", "host", "host:late", 30);
+        fGc.End();
+        fGc.ExpBackfill(md2, 300);
+        // MS-C4: same-second mem snapshot avoid_set(t=400) followed by exp avoid_clear(t=400) must treat zone as cleared (re-snap writes 1)
+        var snSame = new AIMemSnapshot { Part = "avoid", Utc = 400 };
+        snSame.Zones.Add(new AIMemSnapshot.Zone { At = "tile:10,10", X = 10, Y = 10, HasTile = true, R = 4, Why = "expiring", Set = 100 });
+        fGc.Snapshot(snSame);
+        fGc.ExpEvent(9, "s2", 400, 50, "avoid_clear", null, new[] { "cell:0,0" }, "llm", "{\"at\":\"tile:10,10\"}");
+        var snAgain = new AIMemSnapshot { Part = "avoid", Utc = 401 };
+        snAgain.Zones.Add(new AIMemSnapshot.Zone { At = "tile:10,10", X = 10, Y = 10, HasTile = true, R = 4, Why = "expiring", Set = 100 });
+        fGc.Snapshot(snAgain);
+        wGc.Stop(2000);
+        string closedRun = Join(Rows(dbGc, "SELECT continues, count, source, source_raw, outcome FROM goal_runs WHERE member_id = 'gpt' AND run_id = 's1.2'"));
+        string openRun = Join(Rows(dbGc, "SELECT continues, count, source, source_raw FROM goal_runs WHERE member_id = 'gpt' AND run_id = 's2.6'"));
+        long sameSecResnap = N(dbGc, "SELECT json_extract(payload_json, '$.written.zones') FROM events WHERE member_id = 'gpt' AND kind = 'state_snapshot' AND json_extract(payload_json, '$.part') = 'avoid' ORDER BY event_id DESC LIMIT 1");
+        C(closedRun == "1,25,host,host:cmd,unknown" && openRun == "2,30,host,host:late" && sameSecResnap == 1 && wGc.Rejected == 0,
+            $"MDB-P20 MS-C1/C4: closed run continue [{closedRun}], out-of-order open run [{openRun}], same-sec snapshot->exp clear resnap={sameSecResnap}");
+
+        // MS-C7 source guard: memsql.off stops lingering writer and AttachSnapshot requires live MemSink
+        string sqlSrc = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIMemSql.cs"));
+        string expSrc = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIExperience.cs"));
+        C(sqlSrc.Contains("StopWriter(\"memsql.off\")") && expSrc.Contains("if (AIMemSql.On) { if (r.MemSink != null) AIMemSql.AttachSnapshot(); }"),
+            "MDB-P20 MS-C7: memsql.off stops lingering writer on world switch and AttachSnapshot requires r.MemSink != null");
+
+        // Unrecoverable gap (id missing from event files too): 0 markers written, gap remains visible
+        string dbMiss = MemProducerTests.NewDb();
+        var wm = new AIMemWriter(dbMiss, "w-bf-miss", sync: true);
+        var fm = new AIMemFeed(wm, "claude");
+        fm.ExpEvent(100, "s9", 500, 10, "session_start", null, null, "game", "{\"play\":10}");
+        fm.ExpEvent(102, "s9", 510, 20, "session_end", null, null, "game", "{\"reason\":\"leave\"}");
+        fm.ExpBackfill(md, 600);
+        wm.Stop(2000);
+        long missMarkers = N(dbMiss, "SELECT COUNT(*) FROM events WHERE kind = 'state_snapshot' AND json_extract(payload_json, '$.part') = 'exp_backfill'");
+        C(missMarkers == 0 && N(dbMiss, "SELECT COUNT(*) FROM events WHERE source = 'exp'") == 2,
+            $"MDB-P20 unrecoverable gap (id 101 absent from files): 0 markers written ({missMarkers})");
+    }
+
     private static void PreChecks()
     {
         string db = MemProducerTests.NewDb(); var w = MemProducerTests.W(db, sync: true); var f = new AIMemFeed(w, "claude");
         var a = new AIMemSnapshot { Part = "memory", Utc = 1 }; a.Finds.Add(F("", 0, 1, 1, 1, 1, 1, 1));
         var b = new AIMemSnapshot { Part = "travel", Utc = 1 }; b.Exits.Add(new AIMemSnapshot.ExitSnap { Key = "" });
-        f.Snapshot(a); f.Snapshot(b);
+        var csBad = new AIMemBatch("claude", "cells_sync"); csBad.Add(new AIMemCellsSync { Member = "claude", State = "bad", CellSize = 1 });
+        var bfBad = new AIMemBatch("claude", "exp_backfill"); bfBad.Add(new AIMemExpBackfill { Member = "claude", MemberDir = "" });
+        f.Snapshot(a); f.Snapshot(b); w.Post(csBad); w.Post(bfBad);
         w.Stop(2000);
         var why = Rows(db, "SELECT reason FROM write_batches WHERE status = 'rejected' ORDER BY committed_sequence").Select(r => r[0]).ToList();
-        C(why.Count == 2 && why[0].Contains("find without its kind") && why[1].Contains("exit without its key"), $"MDB-P16 pre-checks: a find without kind, an exit without key rejected [{string.Join(" | ", why)}]");
+        C(why.Count == 4 && why[0].Contains("find without its kind") && why[1].Contains("exit without its key")
+          && why[2].Contains("cells sync state") && why[3].Contains("exp backfill without"),
+            $"MDB-P16 pre-checks: find/exit/cells_sync/exp_backfill invalid batches rejected [{string.Join(" | ", why)}]");
     }
 }

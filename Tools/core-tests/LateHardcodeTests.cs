@@ -233,9 +233,8 @@ public static class LateHardcodeTests
             "LH5c. Korean item lookup is isolated to host /ai goal parsing; Core/AIHandCapabilities and TryItemPublic stay pure");
 
         Program.Check(Regex.IsMatch(body, @"HandSlot\(server,\s*player,\s*true,\s*out\s+what,\s*out\s+string\s+pickSwap,\s*wall:\s*false,\s*keep:\s*keep\)")
-            && body.Contains("HotbarRoom(EntityManager em, Entity player, DynamicBuffer<ContainedObjectsBuffer> buf, int keep = -1)")
-            && arms.Contains("if (AIShare.SortCarried(buf, it.objectID)) continue;"),
-            "LH5d. ObjectHitSlot propagates keep to HandSlot/HotbarRoom and AICombatArms.PeekPick skips SortCarried");
+            && body.Contains("HotbarRoom(EntityManager em, Entity player, DynamicBuffer<ContainedObjectsBuffer> buf, int keep = -1)"),
+            "LH5d. ObjectHitSlot propagates keep to HandSlot/HotbarRoom");
 
         Program.Check(mod.Contains("RegisterMiningWeaponCheck(AIMiningData.TryCheckMiningWeapon)")
             && mod.Contains("ExtraDataMiningBonus = AIMiningData.DataMiningBonus")

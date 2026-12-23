@@ -207,5 +207,5 @@ public static class AIPlanShare
     public static bool DrawsShared(PlanStep st) => st != null && (st.Do == "smelt" || st.Do == "take" || st.Do == "craft");
 
     public static PlanStep Copy(PlanStep st, int count)
-        => new PlanStep(st.Do, st.Item, count, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder) { CountIs = st.CountIs, Covered = st.Covered, WhereByCode = st.WhereByCode, Of = st.Origin };
+        => new PlanStep(st.Do, st.Item, count, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder) { CountIs = st.CountIs, Covered = st.Covered, WhereByCode = st.WhereByCode, KeepLock = st.KeepLock, Of = st.Origin };
 }

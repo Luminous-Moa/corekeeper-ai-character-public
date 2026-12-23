@@ -17,7 +17,7 @@ public static class MemSnapshotTests
     private static List<string[]> Rows(string path, string sql, params object[] a) { using (var c = Ro(path)) return c.Rows(sql, a); }
     private static string Join(IEnumerable<string[]> rows) => string.Join(" | ", rows.Select(r => string.Join(",", r.Select(x => x ?? "∅"))));
 
-    public static void Run() { FirstAndAgain(); Differences(); LaterLook(); PreChecks(); Cost(); Replay(); HeardTable(); ImmuneOresClearedOnSnapshot(); }
+    public static void Run() { FirstAndAgain(); Differences(); LaterLook(); PreChecks(); Cost(); Replay(); HeardTable(); ImmuneOresClearedOnSnapshot(); SnapThingAndFindFastPath(); }
 
     private static AIMemSnapshot.Tile T(string mark, int x, int y, long seen, string what = null, int whatId = 0, int ts = -1) => new AIMemSnapshot.Tile { Mark = mark, X = x, Y = y, Seen = seen, What = what, WhatId = whatId, Tileset = ts };
     private static AIMemSnapshot Memory(long utc)
@@ -243,5 +243,66 @@ JOIN event_entities ee ON ee.event_id = e.event_id AND ee.role = 'zone' JOIN ent
         w.Stop(2000);
         C(afterClear == "10,20,gone | 11,20,present" && afterRestore == "10,20,present | 11,20,present",
             $"MDB-SN8 ImmuneOresGone clears legacy SQLite present ore rows without inserting non-ore rows, and re-observation restores present [clear={afterClear} restore={afterRestore}]");
+    }
+
+    // MDB-SN9: SnapThing direct v_*_obs lookup matches v_*_current semantics (cross-type isolation on the same tile,
+    // absence + newer/older snapshot restore, many accumulated instances without N*M view scan) and SnapFind uses indexed lookup.
+    private static void SnapThingAndFindFastPath()
+    {
+        string db = MemProducerTests.NewDb(); var w = MemProducerTests.W(db, sync: true); var f = new AIMemFeed(w, "claude");
+        // Tile (10,10): station present at 1000, then chest present at 1050 and chest gone at 1100 (non-null entity_id e.1:2:1)
+        f.Station("e.1:1:1", "Workbench", 1001, 10, 10, "presence", "in_view", 1000);
+        f.Chest("e.1:2:1", "InventoryChest", 1100, 10, 10, "presence", "in_view", true, 1050);
+        f.Chest(null, "InventoryChest", 1100, 10, 10, "absence", "in_view", true, 1100);
+        // Tile (11,10): station present then gone at 1100; newer snapshot (1200) must restore as after_absence
+        f.Station("e.1:3:1", "Furnace", 1003, 11, 10, "presence", "in_view", 1000);
+        f.Station(null, "Furnace", 1003, 11, 10, "absence", "in_view", 1100);
+        // Tile (12,10): find present then gone at 1100
+        f.Find("AncientGemstone", 2001, 12, 10, 1, 1, "presence", 1000);
+        f.Find("AncientGemstone", 2001, 12, 10, 0, 0, "absence", 1100);
+        // Tile (13,10): chest absence with entity_id IS NULL (never seen before)
+        f.Chest(null, "InventoryChest", 1100, 13, 10, "absence", "in_view", true, 1100);
+        // Accumulate 60 distinct RolyPoly instances (10 observations each = 600 obs) to guard against N*M view scan regressions
+        for (int inst = 0; inst < 60; inst++)
+        {
+            int x = 100 + inst, y = 200;
+            f.Begin("observe");
+            for (int k = 0; k < 10; k++)
+                f.Station($"e.rp:{inst}:1", "RolyPoly", 1303, x, y, "presence", "in_view", 500 + k);
+            f.End();
+        }
+        var snap = new AIMemSnapshot { Part = "memory", Utc = 1300 };
+        snap.Things.Add(new AIMemSnapshot.Thing { Object = "station", KindName = "Workbench", KindId = 1001, X = 10, Y = 10, Seen = 1200 });     // still current -> skip
+        snap.Things.Add(new AIMemSnapshot.Thing { Object = "chest", KindName = "InventoryChest", KindId = 1100, X = 10, Y = 10, Seen = 1080 });    // older than chest absence 1100 -> skip
+        snap.Things.Add(new AIMemSnapshot.Thing { Object = "chest", KindName = "InventoryChest", KindId = 1100, X = 10, Y = 10, Seen = 1250 });    // newer than absence 1100 -> restore
+        snap.Things.Add(new AIMemSnapshot.Thing { Object = "station", KindName = "Furnace", KindId = 1003, X = 11, Y = 10, Seen = 1200 });         // newer than station absence 1100 -> restore
+        snap.Things.Add(new AIMemSnapshot.Thing { Object = "chest", KindName = "InventoryChest", KindId = 1100, X = 13, Y = 10, Seen = 1050 });    // older than null-entity absence 1100 -> skip
+        snap.Things.Add(new AIMemSnapshot.Thing { Object = "chest", KindName = "InventoryChest", KindId = 1100, X = 13, Y = 10, Seen = 1200 });    // newer than null-entity absence 1100 -> restore
+        for (int inst = 0; inst < 50; inst++)
+            snap.Things.Add(new AIMemSnapshot.Thing { Object = "station", KindName = "RolyPoly", KindId = 1303, X = 100 + inst, Y = 200, Seen = 1200 }); // all current -> skip
+        snap.Finds.Add(new AIMemSnapshot.FindSnap { KindName = "AncientGemstone", KindId = 2001, X = 12, Y = 10, W = 1, H = 1, First = 900, Seen = 1050 }); // older than absence 1100 -> skip
+        snap.Finds.Add(new AIMemSnapshot.FindSnap { KindName = "AncientGemstone", KindId = 2001, X = 12, Y = 10, W = 1, H = 1, First = 1150, Seen = 1200 }); // newer -> restore
+        var sw = Stopwatch.StartNew();
+        f.Snapshot(snap);
+        sw.Stop();
+        w.Stop(2000);
+        string snapPayload = Payload(db, "memory", 0);
+        C(snapPayload.EndsWith("\"written\":{\"tiles\":0,\"objects\":3,\"zones\":0,\"finds\":1,\"nodamage\":0}}"),
+            $"MDB-SN9 SnapThing & SnapFind restore only missing/newer items across cross-type tiles and absences [{snapPayload}]");
+        C(N(db, "SELECT COUNT(*) FROM observations WHERE occupancy_key = 'tile:10,10' AND aspect = 'absence' AND entity_id IS NOT NULL") == 1
+          && N(db, "SELECT COUNT(*) FROM observations WHERE occupancy_key = 'tile:13,10' AND aspect = 'absence' AND entity_id IS NULL") == 1,
+            "MDB-SN9 tile:10,10 has non-null chest absence and tile:13,10 has NULL-entity chest absence");
+        string restored = Join(Rows(db, "SELECT occupancy_key, observed_utc, identity FROM observations WHERE via = 'attach_snapshot' ORDER BY occupancy_key, observation_id"));
+        C(restored == "find:2001:12,10,1150,after_absence | find:2001:12,10,1200,stable | tile:10,10,1250,after_absence | tile:11,10,1200,after_absence | tile:13,10,1200,after_absence",
+            $"MDB-SN9 only newer post-absence snapshots are restored with exact timestamps and identities (older ones skipped) [{restored}]");
+        C(N(db, "SELECT COUNT(*) FROM v_station_current WHERE occupancy_key = 'tile:10,10'") == 1
+          && N(db, "SELECT COUNT(*) FROM v_chest_current WHERE occupancy_key = 'tile:10,10'") == 1
+          && N(db, "SELECT COUNT(*) FROM v_station_current WHERE occupancy_key = 'tile:11,10'") == 1
+          && N(db, "SELECT COUNT(*) FROM v_chest_current WHERE occupancy_key = 'tile:13,10'") == 1
+          && N(db, "SELECT COUNT(*) FROM observations o JOIN entities e ON e.entity_id = o.entity_id WHERE e.source_id = 'snap:Workbench@10,10'") == 0
+          && N(db, "SELECT COUNT(*) FROM observations o JOIN entities e ON e.entity_id = o.entity_id WHERE e.source_id = 'snap:RolyPoly@100,200'") == 0
+          && N(db, "SELECT COUNT(*) FROM entity_links l JOIN entities e ON e.entity_id = l.from_entity WHERE l.relation = 'instance_of' AND e.source_id IN ('e.1:1:1','e.1:3:1')") == 2,
+            "MDB-SN9 station/chest on the same tile stay isolated, current tiles are not duplicated, and distinct entity keys do not collide");
+        C(sw.ElapsedMilliseconds < 1000, $"MDB-SN9 SnapThing with 60 accumulated instances / 600 obs completes fast ({sw.ElapsedMilliseconds} ms < 1000 ms)");
     }
 }

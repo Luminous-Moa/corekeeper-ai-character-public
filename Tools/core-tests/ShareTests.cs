@@ -431,6 +431,10 @@ public static class ShareTests
         int let36 = p1.Count == 1 ? r36.DropSurplus("Grok", p1[0]) : -1;
         Program.Check(p0.Count == 0 && p1.Count == 1 && p1[0] == "CopperBar" && let36 == 5 && r36.OwedCount("Grok", "CopperBar") == 2 && r36.OwedForOthers("Grok", "CopperBar") == 2 && wa36.Count == 0,
             "S36 (B-1). the deposit at the plan's front passed with nothing stored: surplus 5 let go, Claude's 2 stay owed; the watch is empty");
+        var r36b = new ShareRegistry(); r36b.AddOwed("Grok", "CopperBar", 3, "", "", "", 0, from: "station:Furnace@101,1"); r36b.AddOwed("Grok", "CopperBar", 3, "", "", "", 0, from: "station:Furnace@1,1");
+        int cut36 = r36b.DropSurplus("Grok", "CopperBar", 5, r36b.Owed("Grok").FindAll(o => o.From.EndsWith("@1,1")));
+        Program.Check(cut36 == 3 && r36b.Owed("Grok").Count == 1 && r36b.Owed("Grok")[0].From == "station:Furnace@101,1" && r36b.OwedCount("Grok", "CopperBar") == 3,
+            "S36. only the entries given are let go, the other base's stay");
         // a deposit that stored → nothing let go; a plan replaced before it ran → nothing; a list never put in a plan → forgotten after 60 s
         var dB = St("store", "CopperBar", 2, "chest:-2,1"); var planB = new List<PlanStep> { dB, x36 };
         wa36.Offered(dB, "CopperBar", 0); wa36.Resolve(o => planB.IndexOf((PlanStep)o), 0, 1); wa36.Stored("CopperBar", 2);
@@ -530,24 +534,24 @@ public static class ShareTests
         };
         var p = AIShareRules.TidyPlan(bag, null);
         string Txt(List<TidyPut> l) => string.Join(",", l.ConvertAll(x => $"{x.Item}:{x.Put}/keep{x.Keep}"));
-        Program.Check(Txt(p) == "Carrot:3/keep5,CopperBar:7/keep3,Wood:26/keep4", "T1. the table: material over the plan's need, food over 5; torch ≤ 10, tools, an unknown-cost item stay; owed is not tidied (deposited apart): " + Txt(p));
-        AIShareRules.KeepInBag[ShareKind.Food] = -1;
+        Program.Check(Txt(p) == "Carrot:8/keep0,CopperBar:7/keep3,Torch:6/keep0,Wood:26/keep4", "T1. all over the plan's need and what is owed goes in; tools and an unknown-cost item stay: " + Txt(p));
+        bag.Find(t => t.Item == "Carrot").Lock = AIBagLock.All;
         var p2 = AIShareRules.TidyPlan(bag, null);
-        AIShareRules.KeepInBag[ShareKind.Food] = 5;
-        Program.Check(Txt(p2) == "CopperBar:7/keep3,Wood:26/keep4", "T2. one cell of the table changed (Food -1 = all in the bag): the result changes: " + Txt(p2));
+        Program.Check(Txt(p2) == "CopperBar:7/keep3,Torch:6/keep0,Wood:26/keep4", "T2. a locked item stays: " + Txt(p2));
         var rest = new List<PlanStep> { St("craft", "WoodenWorkBench", 1), St("gather", "Wood", 40), St("craft", "Torch", 10, countIs: "more") };
         Program.Check(AIShareRules.PlanNeed("Wood", 4, rest) == 40 && AIShareRules.PlanNeed("Wood", 50, rest) == 50 && AIShareRules.PlanNeed("Torch", 0, rest) == 0,
             "T3. planNeed = max(later bag use, a later total gather/craft target); a more step adds no target");
-        Program.Check(AIShareRules.Surplus(ShareKind.Material, 10, 2, 3, false) == 5 && AIShareRules.Surplus(ShareKind.Material, 10, 2, 3, true) == 0 && AIShareRules.Surplus(ShareKind.Tool, 3, 0, 0, false) == 0,
-            "T4. surplus = bag − owed − planNeed − keep; unknown need → 0; a kind kept (-1) → 0");
+        int Surplus(ShareKind k, bool unknown = false) => AIShareRules.SurplusOf(new TidyItem { Item = "X", Kind = k, Bag = 10, PlanNeed = 2, Owed = 3, NeedUnknown = unknown });
+        Program.Check(Surplus(ShareKind.Material) == 5 && Surplus(ShareKind.Material, true) == 0 && Surplus(ShareKind.Tool) == 0,
+            "T4. surplus = bag − owed − planNeed − lock; unknown need → 0; gear → 0");
         var g = new ShareTidyGate();
         g.Failed("llm:a#1", "Wood");
         var p3 = AIShareRules.TidyPlan(bag, g.FailedFor("llm:a#1"));
-        Program.Check(Txt(p3) == "Carrot:3/keep5,CopperBar:7/keep3" && g.FailedFor("llm:a#2").Count == 0, "T7. an item whose store failed is out of this plan's tidy (M5); a new plan starts clean");
+        Program.Check(Txt(p3) == "CopperBar:7/keep3,Torch:6/keep0" && g.FailedFor("llm:a#2").Count == 0, "T7. an item whose store failed is out of this plan's tidy (M5); a new plan starts clean");
         string sh9 = Src("AIShare.Tidy.cs"), route = Src("AIPlanner.StoreRoute.cs");
         Program.Check(sh9.Contains("t.KeepFrom(AIInventory.Available(w, p, id))") && sh9.Contains("AIShareRules.TidyPlan(items, failed)")
             && route.Contains("int from = S.Plan.Index + 1;") && route.Contains("PlanFrom(server, player, from, ref world, plans)")
-            && route.Contains("AIPlanMaterials.Walk(rest, world, from).ShareWalk") && route.Contains("TidyBagNeeds.ProtectLater("),
+            && route.Contains("AIPlanMaterials.Walk(rest, world, from).ShareWalk") && route.Contains("TidyBagNeeds.ProtectLater(") && route.Contains("}, () => AICook.BagIngredients(server, player));"),
             "T8. Explicit tidy uses a fresh walk from the following step and keeps reserves from the full inventory count");
         string brief = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
         Program.Check(brief.Contains("네가 계획한 store 단계에서만 실행") && brief.Contains("화로 초과 꺼냄은 공용 상자 자동 보관")

@@ -233,5 +233,279 @@ public static class WindowTripTests
             Program.Check(window && texts && worker,
                 "WT5. wiring: the shared trees, the merged expansions and the single searches are bounded to the batch's window (no unbounded bounds left) and a far target gets WindowLeg; the dig options say FarNote; an open first leg is no open way; PREP window= far=; no window.off file (WindowOff only for the test tool); the path worker runs combat, walk, background in that order; the dig walk plans on it (TryPlan), takes legs through AITrip, measures ahead; the flight's last way is bounded by the combat share");
         }
+        // ---------------------------------------------------------------- WT19 AllDrifted diagnosis, full-route drift guard, confirmed detour, and active-trip drift watch
+        {
+            // AllDrifted: candidates exist closer to target, but every candidate's path drifts past DriftTiles
+            var open = new HashSet<(int, int)>();
+            for (int x = -18; x <= 0; x++) open.Add((x, 0));
+            for (int y = 0; y <= 18; y++) open.Add((-18, y));
+            for (int x = -18; x <= 20; x++) open.Add((x, 18));
+            for (int y = 0; y <= 18; y++) open.Add((20, y));
+            var loD = AIWindowLeg.Lo((0, 0), AIWindowLeg.Radius);
+            var hiD = AIWindowLeg.Hi((0, 0), AIWindowLeg.Radius);
+            var find = new AITunnelSearch.FindJob((0, 0), (100, 0), loD, hiD, (x, y) => open.Contains((x, y)) ? 1 : -1);
+            while (!find.Step(int.MaxValue)) { }
+            var fj = new AIWindowLeg.FrontJob((0, 0), loD, hiD, (100, 0), find.TryDistance, find.ParentOf, null, (x, y) => AIWindowLeg.Block.Water);
+            while (!fj.Step(int.MaxValue)) { }
+            string words = AIWindowLeg.BlockWords(fj.Facts, 0, "", -1, fj.Result.AllDrifted);
+            string seg = AIWindowLeg.SegWords(false, 100.0, 20.0, 120, fj.Result, fj.Facts);
+            bool allDriftedOk = !fj.Result.Found && fj.Result.Candidates > 0 && fj.Result.AllDrifted
+                && words.Contains("헤맴 상한(+16칸)") && !words.Contains("아직 못 본 땅") && seg.Contains("allDrifted=1");
+
+            // JudgeFullRoute: within DriftTiles -> Accept; > DriftTiles with fog -> RejectFog; > DriftTiles with zero fog -> ConfirmedDetour; no active hint -> Accept
+            var hint = new AILegHint { Best = 30.0 };
+            var shortRoute = new List<(int x, int y)> { (1, 0), (2, 0), (30, 0) };
+            var uTurnRoute = new List<(int x, int y)> { (-20, 0), (-20, 5), (30, 0) };   // distance from (-20,0) to (30,0) is 50 -> drift +20 > 16
+            var vShort = AIWindowLeg.JudgeFullRoute(shortRoute, (30, 0), hint, (0, 0), 5, out double dShort);
+            var vFog = AIWindowLeg.JudgeFullRoute(uTurnRoute, (30, 0), hint, (0, 0), 3, out double dFog);
+            var vDetour = AIWindowLeg.JudgeFullRoute(uTurnRoute, (30, 0), hint, (0, 0), 0, out double dDetour);
+            var vNoHint = AIWindowLeg.JudgeFullRoute(uTurnRoute, (30, 0), null, (0, 0), 5, out _);
+            var vNanHint = AIWindowLeg.JudgeFullRoute(uTurnRoute, (30, 0), new AILegHint(), (0, 0), 5, out _);
+            bool fullJudgeOk = vShort == AIWindowLeg.FullRouteVerdict.Accept && dShort <= AIWindowLeg.DriftTiles
+                && vFog == AIWindowLeg.FullRouteVerdict.RejectFog && dFog > AIWindowLeg.DriftTiles
+                && vDetour == AIWindowLeg.FullRouteVerdict.ConfirmedDetour && dDetour > AIWindowLeg.DriftTiles
+                && vNoHint == AIWindowLeg.FullRouteVerdict.Accept && vNanHint == AIWindowLeg.FullRouteVerdict.Accept;
+
+            // Active trip drift watch stays on when partial=false, including on an approved confirmed detour (bounded by ApprovedDrift)
+            bool watchOk = AITrip.ShouldWatchDrift(true, true, true, false)
+                && AITrip.ShouldWatchDrift(true, false, true, false)
+                && AITrip.ShouldWatchDrift(true, false, true, true)
+                && !AITrip.ShouldWatchDrift(true, false, false, false)
+                && !AITrip.ShouldWatchDrift(false, false, true, false);
+
+            // Trip stop reason matching
+            var trp = new AITrip((100, 0));
+            string noCloserMsg = trp.NoCloser((0, 0), "목표 쪽은 아직 못 본 땅(경계 4칸)");
+            bool reasonOk = AITrip.IsTripStopReason(noCloserMsg) && !AITrip.IsTripStopReason("도구 부족") && !AITrip.IsTripStopReason("");
+
+            // Wiring checks
+            string S(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
+            string job = S("AITunnel.Job.cs"), tsk = S("AITunnelSkill.cs");
+            bool wired = job.Contains("if (found != null && batch.WindowRadius > 0 && CheckFullRouteDrift()) { phase = 11; break; }")
+                && job.Contains("AIWindowLeg.JudgeFullRoute(")
+                && job.Contains("plan.front.ConfirmedDetour = true;")
+                && job.Contains("fj.Result.AllDrifted")
+                && tsk.Contains("AITrip.ShouldWatchDrift(")
+                && tsk.Contains("bool confirmed = _plan != null && !_plan.partial && _plan.front.ConfirmedDetour;")
+                && tsk.Contains("if (_plan.front.ConfirmedDetour) return;");
+            Program.Check(allDriftedOk && fullJudgeOk && watchOk && reasonOk && wired,
+                $"WT19. AllDrifted diagnosis ({allDriftedOk}), JudgeFullRoute fog vs confirmed U-turn ({fullJudgeOk}), active-trip drift watch ({watchOk}), trip-stop reason ({reasonOk}), wiring ({wired})");
+        }
+        // ---------------------------------------------------------------- WT20 succeeded FindJob / FindAvoidingEdgeJob -> FrontJob (3 full-route drift branches)
+        {
+            var start20 = (0, 0);
+            var target20 = (20, 0);
+            var lo20 = AIWindowLeg.Lo(start20, AIWindowLeg.Radius);
+            var hi20 = AIWindowLeg.Hi(start20, AIWindowLeg.Radius);
+            var hint = new AILegHint { Best = 20.0 };
+
+            // Helper: U-turn path from (0,0) -> (-20,0) -> (-20,10) -> (20,10) -> (20,0) (length 80, drift +20 > 16)
+            HashSet<(int, int)> MakeUTurn()
+            {
+                var u = new HashSet<(int, int)>();
+                for (int x = -20; x <= 0; x++) u.Add((x, 0));
+                for (int y = 0; y <= 10; y++) u.Add((-20, y));
+                for (int x = -20; x <= 20; x++) u.Add((x, 10));
+                for (int y = 0; y <= 10; y++) u.Add((20, y));
+                return u;
+            }
+
+            // (1) Fog ahead + eligible unseen gate, even when an internal non-unseen tile has a strictly lower score
+            var open1 = MakeUTurn();
+            for (int x = 0; x <= 12; x++) open1.Add((x, 0));
+            open1.Add((11, 1)); open1.Add((11, -1));            // makes (11,0) an internal tier-0 tile (score 38, Unseen=false)
+            for (int y = -5; y <= 0; y++) open1.Add((0, y));
+            for (int x = 0; x <= 6; x++) open1.Add((x, -5));    // side branch ending at (6,-5) (score 68, next to fog (7,-5))
+            var expensiveUnsettled = (12, 1);                   // pushed with cost > 80 so never popped before target
+            var find1 = new AITunnelSearch.FindJob(start20, target20, lo20, hi20,
+                (x, y) => (x, y) == expensiveUnsettled ? 200 : open1.Contains((x, y)) ? 1 : -1);
+            while (!find1.Step(int.MaxValue)) { }
+            bool settledApiOk = find1.Result != null
+                && !find1.TryDistance(11, 0, out _)
+                && find1.TrySettledDistance(11, 0, out long g11) && g11 == 11
+                && find1.TrySettledDistance(6, -5, out long g6) && g6 == 11
+                && !find1.TrySettledDistance(expensiveUnsettled.Item1, expensiveUnsettled.Item2, out _);
+            var fj1 = new AIWindowLeg.FrontJob(start20, lo20, hi20, target20, find1.TrySettledDistance, find1.ParentOf, hint,
+                (x, y) => (x, y) == (7, -5) ? AIWindowLeg.Block.Unknown : AIWindowLeg.Block.Water, wantUnseen: true);
+            while (!fj1.Step(int.MaxValue)) { }
+            var v1 = AIWindowLeg.JudgeFullRoute(find1.Result, target20, hint, start20, fj1.Facts.Unknown, out double d1);
+            bool branch1Ok = settledApiOk
+                && v1 == AIWindowLeg.FullRouteVerdict.RejectFog && d1 > AIWindowLeg.DriftTiles
+                && fj1.Result.Settled > 0 && fj1.Facts.Unknown == 1
+                && fj1.Result.Found && fj1.Result.Tile == (11, 0) && !fj1.Result.Unseen
+                && fj1.Result.UnseenFound && fj1.Result.UnseenTile == (6, -5)
+                && fj1.UnseenRoute != null && fj1.UnseenRoute.Count == 11 && fj1.UnseenRoute[fj1.UnseenRoute.Count - 1] == (6, -5)
+                && fj1.Result.UnseenPlanDrift <= AIWindowLeg.DriftTiles;
+
+            // (2) Fog ahead + NO eligible unseen gate -> RejectFog with UnseenFound=false (noCloser stop)
+            var open2 = MakeUTurn();
+            for (int x = 0; x <= 3; x++) open2.Add((x, 0));     // (3,0) is only 3 tiles closer (< ProgressMin=4), next to fog (4,0)
+            var find2 = new AITunnelSearch.FindJob(start20, target20, lo20, hi20, (x, y) => open2.Contains((x, y)) ? 1 : -1);
+            while (!find2.Step(int.MaxValue)) { }
+            var fj2 = new AIWindowLeg.FrontJob(start20, lo20, hi20, target20, find2.TrySettledDistance, find2.ParentOf, hint,
+                (x, y) => (x, y) == (4, 0) ? AIWindowLeg.Block.Unknown : AIWindowLeg.Block.Water, wantUnseen: true);
+            while (!fj2.Step(int.MaxValue)) { }
+            var v2 = AIWindowLeg.JudgeFullRoute(find2.Result, target20, hint, start20, fj2.Facts.Unknown, out _);
+            bool branch2Ok = find2.Result != null && v2 == AIWindowLeg.FullRouteVerdict.RejectFog
+                && fj2.Facts.Unknown == 1 && !fj2.Result.UnseenFound && fj2.UnseenRoute == null;
+
+            // (3) 1-pass zero-fog -> ConfirmedDetour (also verifies unasked target neighbor (21,0) does not register as fog)
+            var open3 = MakeUTurn();
+            open3.Add((21, 0));
+            var askedPass1 = new HashSet<(int, int)>();
+            var find3 = new AITunnelSearch.FindJob(start20, target20, lo20, hi20,
+                (x, y) => { askedPass1.Add((x, y)); return open3.Contains((x, y)) ? 1 : -1; });
+            while (!find3.Step(int.MaxValue)) { }
+            var fj3p1 = new AIWindowLeg.FrontJob(start20, lo20, hi20, target20,
+                find3.TrySettledDistance, find3.ParentOf, hint,
+                (x, y) => !askedPass1.Contains((x, y)) ? AIWindowLeg.Block.Unknown : AIWindowLeg.Block.Water, wantUnseen: true);
+            while (!fj3p1.Step(int.MaxValue)) { }
+            var v3p1 = AIWindowLeg.JudgeFullRoute(find3.Result, target20, hint, start20, fj3p1.Facts.Unknown, out double d3p1);
+            bool p1Branch3Ok = find3.Result != null && fj3p1.Result.Settled > 0 && fj3p1.Facts.Unknown == 0
+                && v3p1 == AIWindowLeg.FullRouteVerdict.ConfirmedDetour && d3p1 > AIWindowLeg.DriftTiles;
+
+            // (4) 2-pass FindAvoidingEdgeJob: fog + unseen gate
+            var edge1 = new AITunnelSearch.FindAvoidingEdgeJob(start20, target20, lo20, hi20,
+                (x, y) => open1.Contains((x, y)) ? 1 : -1,
+                (x, y) => (x, y) == (-1, 0));
+            while (!edge1.Step(int.MaxValue)) { }
+            var fj2p1 = new AIWindowLeg.FrontJob(start20, lo20, hi20, target20,
+                edge1.SecondSearch.TrySettledDistance, edge1.SecondSearch.ParentOf, hint,
+                (x, y) => (x, y) == (7, -5) ? AIWindowLeg.Block.Unknown : AIWindowLeg.Block.Water, wantUnseen: true);
+            while (!fj2p1.Step(int.MaxValue)) { }
+            var v2p1 = AIWindowLeg.JudgeFullRoute(edge1.Result, target20, hint, start20, fj2p1.Facts.Unknown, out double d2p1);
+            bool p2Branch1Ok = edge1.UsedEdge && edge1.Passes == 2 && edge1.Result != null
+                && v2p1 == AIWindowLeg.FullRouteVerdict.RejectFog && d2p1 > AIWindowLeg.DriftTiles
+                && fj2p1.Facts.Unknown == 1 && fj2p1.Result.UnseenFound && fj2p1.Result.UnseenTile == (6, -5);
+
+            // (5) 2-pass FindAvoidingEdgeJob: fog + no eligible unseen gate
+            var edge2 = new AITunnelSearch.FindAvoidingEdgeJob(start20, target20, lo20, hi20,
+                (x, y) => open2.Contains((x, y)) ? 1 : -1,
+                (x, y) => (x, y) == (-1, 0));
+            while (!edge2.Step(int.MaxValue)) { }
+            var fj2p2 = new AIWindowLeg.FrontJob(start20, lo20, hi20, target20,
+                edge2.SecondSearch.TrySettledDistance, edge2.SecondSearch.ParentOf, hint,
+                (x, y) => (x, y) == (4, 0) ? AIWindowLeg.Block.Unknown : AIWindowLeg.Block.Water, wantUnseen: true);
+            while (!fj2p2.Step(int.MaxValue)) { }
+            var v2p2 = AIWindowLeg.JudgeFullRoute(edge2.Result, target20, hint, start20, fj2p2.Facts.Unknown, out _);
+            bool p2Branch2Ok = edge2.UsedEdge && edge2.Passes == 2 && edge2.Result != null
+                && v2p2 == AIWindowLeg.FullRouteVerdict.RejectFog && fj2p2.Facts.Unknown == 1
+                && !fj2p2.Result.UnseenFound && fj2p2.UnseenRoute == null;
+
+            // (6) 2-pass FindAvoidingEdgeJob: zero fog ahead -> ConfirmedDetour
+            var askedPass2 = new HashSet<(int, int)>();
+            var edgeJob = new AITunnelSearch.FindAvoidingEdgeJob(start20, target20, lo20, hi20,
+                (x, y) => { askedPass2.Add((x, y)); return open3.Contains((x, y)) ? 1 : -1; },
+                (x, y) => (x, y) == (-1, 0));
+            while (!edgeJob.Step(int.MaxValue)) { }
+            var fj3 = new AIWindowLeg.FrontJob(start20, lo20, hi20, target20,
+                edgeJob.SecondSearch.TrySettledDistance, edgeJob.SecondSearch.ParentOf, hint,
+                (x, y) => !askedPass2.Contains((x, y)) ? AIWindowLeg.Block.Unknown : AIWindowLeg.Block.Water, wantUnseen: true);
+            while (!fj3.Step(int.MaxValue)) { }
+            var v3 = AIWindowLeg.JudgeFullRoute(edgeJob.Result, target20, hint, start20, fj3.Facts.Unknown, out double d3);
+            bool branch3Ok = edgeJob.UsedEdge && edgeJob.Passes == 2 && edgeJob.Result != null
+                && fj3.Result.Settled > 0 && fj3.Facts.Unknown == 0
+                && v3 == AIWindowLeg.FullRouteVerdict.ConfirmedDetour && d3 > AIWindowLeg.DriftTiles;
+
+            string jobSrc = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AITunnel.Job.cs")).Replace("\r\n", "\n");
+            bool jobWired = jobSrc.Contains("TrySettledDistance")
+                && jobSrc.Contains("wantUnseen: true")
+                && jobSrc.Contains("fj.Result.UnseenFound && fj.UnseenRoute != null && fj.UnseenRoute.Count > 0")
+                && jobSrc.Contains("(legHint == null || double.IsNaN(legHint.Best))");
+
+            Program.Check(branch1Ok && branch2Ok && p1Branch3Ok && p2Branch1Ok && p2Branch2Ok && branch3Ok && jobWired,
+                $"WT20. succeeded search -> FrontJob 1p/2p 3-branch: p1({branch1Ok}/{branch2Ok}/{p1Branch3Ok}), p2({p2Branch1Ok}/{p2Branch2Ok}/{branch3Ok}), Job wiring ({jobWired})");
+        }
+        // ---------------------------------------------------------------- WT21 ConfirmedDetour drift/no-gain bounds, PlanWay legHint, ContinueLeg FillKind
+        {
+            // (1) ConfirmedDetour drift stops when exceeding ApprovedDrift (planDrift + margin), while allowing within it
+            var td = new AITrip((30, 0));
+            td.Leg((0, 0), (40, 0), false);
+            td.ApproveDetour(20.0);   // ApprovedDrift = 24.0
+            string withinCap = td.Moved((-23, 0), true, onConfirmedDetour: true);   // dist 53, drift 23 <= 24
+            string overCap = td.Moved((-25, 0), true, onConfirmedDetour: true);     // dist 55, drift 25 > 24
+            bool detourDriftOk = td.ApprovedDrift == 24.0 && withinCap == null
+                && overCap != null && td.StopWhy == AITrip.StopKind.Drift && overCap.Contains("헤맴 상한 +24칸");
+
+            // (1b) Approach-first U-turn route: RouteDrift uses running best so following the approved route completes without false Drift stop
+            var utRoute = new List<(int x, int y)>();
+            for (int x = 1; x <= 10; x++) utRoute.Add((x, 0));
+            for (int x = 9; x >= -20; x--) utRoute.Add((x, 0));
+            for (int y = 1; y <= 4; y++) utRoute.Add((-20, y));
+            for (int x = -19; x <= 30; x++) utRoute.Add((x, 4));
+            for (int y = 3; y >= 0; y--) utRoute.Add((30, y));
+            var utHint = new AILegHint { Best = 30.0 };
+            var utVerdict = AIWindowLeg.JudgeFullRoute(utRoute, (30, 0), utHint, (0, 0), 0, out double utDrift);
+            var tUt = new AITrip((30, 0));
+            tUt.Leg((0, 0), (40, 0), false);
+            tUt.ApproveDetour(utDrift);
+            string utStop = null;
+            foreach (var stepTile in utRoute)
+            {
+                utStop = tUt.Moved(stepTile, true, onConfirmedDetour: true);
+                if (utStop != null) break;
+            }
+            bool approachFirstUTurnOk = utVerdict == AIWindowLeg.FullRouteVerdict.ConfirmedDetour
+                && utDrift > 30.0   // dist((-20,4),(30,0)) - best(20) = 50.16 - 20 = 30.16 (old fixed-best was only 20.16)
+                && utStop == null;
+
+            // (2) ConfirmedDetour 4-leg no-gain stop without Leg() calls
+            var tng = new AITrip((100, 0));
+            tng.Leg((0, 0), (40, 0), false);
+            tng.ApproveDetour(20.0);
+            string noGainStop = null;
+            int py = 0, dir = 1;
+            for (int step = 0; step < AITrip.LegTiles * (AITrip.NoGainLegs + 2) && noGainStop == null; step++)
+            {
+                py += dir;
+                if (py == 10 || py == 0) dir = -dir;
+                noGainStop = tng.Moved((0, py), true, onConfirmedDetour: true);
+            }
+            bool detourNoGainOk = noGainStop != null && tng.StopWhy == AITrip.StopKind.NoGain && tng.LegsNoGain == AITrip.NoGainLegs;
+
+            // (3) In-window full route (non-detour) also stops after 4 no-gain legs via trackNoGain
+            var tFull = new AITrip((100, 0));
+            tFull.Leg((0, 0), (40, 0), false);
+            string fullNoGainStop = null;
+            py = 0; dir = 1;
+            for (int step = 0; step < AITrip.LegTiles * (AITrip.NoGainLegs + 2) && fullNoGainStop == null; step++)
+            {
+                py += dir;
+                if (py == 10 || py == 0) dir = -dir;
+                fullNoGainStop = tFull.Moved((0, py), true, onConfirmedDetour: false, trackNoGain: true);
+            }
+            bool fullNoGainOk = fullNoGainStop != null && tFull.StopWhy == AITrip.StopKind.NoGain;
+
+            // (4) FillKind discrimination + AITunnelSkill wiring (PlanWay legHint both calls, ContinueLeg FillThere, Tick trackNoGain)
+            bool fillKindOk = AIFillCross.KindOf(true, 0, false) == FillKind.Water
+                && AIFillCross.KindOf(true, AIFillCross.LavaTileset, false) == FillKind.Lava
+                && AIFillCross.KindOf(false, 0, true) == FillKind.Pit
+                && AIFillCross.KindOf(false, 0, false) == FillKind.None
+                && AIMapWhy.FillKindFromWhy(AIMapWhy.Water) == FillKind.Water
+                && AIMapWhy.FillKindFromWhy(AIMapWhy.Pit) == FillKind.Pit
+                && AIMapWhy.FillKindFromWhy(AIMapWhy.Lava) == FillKind.Lava
+                && AIMapWhy.FillKindFromWhy(AIMapWhy.Wall) == FillKind.None;
+
+            string tskSrc = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AITunnelSkill.cs")).Replace("\r\n", "\n");
+            int pwStart = tskSrc.IndexOf("private TunnelPlan PlanWay(", StringComparison.Ordinal);
+            int pwEnd = tskSrc.IndexOf("private AIBodyPlans.Ticket _pending", StringComparison.Ordinal);
+            string pwBody = pwStart > 0 && pwEnd > pwStart ? tskSrc.Substring(pwStart, pwEnd - pwStart) : "";
+            int pwLegHints = pwBody.Split(new[] { "legHint: _trip?.Hint ?? _walkHint" }, StringSplitOptions.None).Length - 1;
+            int clStart = tskSrc.IndexOf("private bool ContinueLeg(", StringComparison.Ordinal);
+            int clEnd = tskSrc.IndexOf("private bool TripLeg(", StringComparison.Ordinal);
+            string clBody = clStart > 0 && clEnd > clStart ? tskSrc.Substring(clStart, clEnd - clStart) : "";
+            bool tskWired = pwLegHints == 2
+                && clBody.Contains("FillThere(tr, pos, p.path[i], fk, fillOccupied)")
+                && clBody.Contains("AIObjects.OccupiedInView(server, player)")
+                && clBody.Contains("if (occupiedInView != null && occupiedInView.Contains(tile)) return false;")
+                && clBody.Contains("!cell.Walkable && !cell.HasWall && !cell.HasRoot")
+                && clBody.Contains("AIMapWhy.FillKindFromWhy(AITravel.MapWhy(tile)) == expected")
+                && tskSrc.Contains("_lastFacts = plan.frontRun ? plan.frontFacts : default;")
+                && tskSrc.Contains("_trip.ApproveDetour(plan.planDrift)")
+                && tskSrc.Contains("_trip.Moved((st.x, st.y), watchDrift, confirmed, trackNoGain)");
+
+            Program.Check(detourDriftOk && approachFirstUTurnOk && detourNoGainOk && fullNoGainOk && fillKindOk && tskWired,
+                $"WT21. ConfirmedDetour drift bound ({detourDriftOk}), approach-first U-turn ({approachFirstUTurnOk}), detour 4-leg no-gain ({detourNoGainOk}), full-route 4-leg no-gain ({fullNoGainOk}), FillKind ({fillKindOk}), PlanWay/ContinueLeg/TripLeg wiring ({tskWired})");
+        }
     }
 }

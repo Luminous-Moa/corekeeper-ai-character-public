@@ -66,13 +66,12 @@ internal static partial class TestGroups
 
     static readonly (string, Action)[] ChestSorting =
     {
-        ("SORT", ChestSortTests.Run),   // 상자분류정리 K1 2026-11-15 (Core/AIChestSort.cs, design.md 8-1): groups (+ the kgdump split when a dump is here), roles, scope, one more chest, ranks, Expand · RouteText, Plan, lease, audit, rule line
+        ("SORT", ChestSortTests.Run),   // 상자분류정리 K1 2026-11-15 (Core/AIChestSort.cs, design.md 8-1): groups (+ the kgdump split when a dump is here), roles, scope, a chest placed, ranks, Expand · RouteText, Plan, lease, audit, head line
         ("SORT-K2", ChestSortTests.RunWiring),   // 상자분류정리 K2: the facts reader (AIChestSortFacts) only behind the test command /ai sort, kgdump tags
         ("SORT-K3", ChestSortK3Tests.Run),   // 상자분류정리 K3: the plan side of the chest place / craft check (Core/AIChestSortPlan.cs) and every hook behind chestsort.on
-        ("SORT-K4", ChestSortK4Tests.Run),   // 상자분류정리 K4: the roles kept (Core/AIChestRoles.cs: chest-roles.json, sync from the table, 뺌 · 정함 · 다시, ChangedMs) and the check on them
+        ("SORT-K4", ChestSortK4Tests.Run),   // 상자분류정리 K4: the roles kept (Core/AIChestRoles.cs: chest-roles.json, sync from the table, 뺌 · 정함 · 다시) and the check on them
         ("SORT-K5", ChestSortK5Tests.Run),   // 상자분류정리 K5: every deposit and store follows the roles (Core/AIStoreRoute.cs: the deposit chest, the marks, the route steps, the host's store) and its wiring
         ("SORT-K6", ChestSortK6Tests.Run),   // 상자분류정리 K6: what the LLM sees (Core/AIChestReport.cs: the rule line, the roles line, the chest tags in team.base) and off = the bytes before
-        ("SORT-K7", ChestSortK7Tests.Run),   // 상자분류정리 K7: the sort (다시 정리) — Plan's slot count, the ledger's sort carry, the idle work's order, the stops, what is left alone, the lease, ping-pong, and its wiring
         ("SORT-DS1", ChestSortDS1Tests.Run),   // 상자분류정리 D-S1 (사용자 결정 C): a store with no where outside every base is carried until the main base (Core/AIChestSortDefer.cs) — the turn, merging, the bag count, the deposit, the bag full, the file, both switches off
         ("SORT-LF", ChestSortLiveFixTests.Run),   // 상자분류정리 TPC 실기 결함 후보: C4 content group first (Assign k < 6), C3 roles again when none is left, C2 the head counts without keep chests
         ("SORT-BS", ChestSortBsMergeTests.Run),   // 상자분류 × basestock N3 merge: the order D-S1 → N3 → K5, the overlap (max once), the three switch sets, N3 Blocked held, the split mark

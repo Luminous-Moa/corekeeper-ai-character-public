@@ -10,51 +10,73 @@ public static class BagFix1220Tests
     public static void Run()
     {
         SlotReserveRules();
+        TidySplits();
         CodeStoreRepickAndSoftSkip();
+        CodeStoreSplits();
         WiringChecks();
     }
 
     static void SlotReserveRules()
     {
         // Pure ChestSlotReserve invariants
+        var none = new Dictionary<StackKey, int>();
+        ShareChestSpot Spot(int item, int free, Dictionary<StackKey, int> stacks, bool opened = true)
+            => new ShareChestSpot { Key = "chest:4,-7", Opened = opened, Free = free, Slots = 18, Stacks = stacks, Tail = new StackKey(item) };
+        const int Sword = 1, Helm = 2, Wood = 3, Ore = 4;
         var res = new ChestSlotReserve();
-        var s1 = new ShareChestSpot { Key = "chest:4,-7", Opened = true, Free = 1, Slots = 18 };
-        res.Apply(s1, "TinSword");
-        res.Reserve(s1, "TinSword", 1, 1);
-        var s2 = new ShareChestSpot { Key = "chest:4,-7", Opened = true, Free = 1, Slots = 18 };
-        res.Apply(s2, "CopperHelm");
+        var s1 = Spot(Sword, 1, none);
+        res.Apply(s1);
+        res.Reserve(s1, 1, 1);
+        var s2 = Spot(Helm, 1, none);
+        res.Apply(s2);
         Check(s2.Free == 0 && AIShareClaims.Room(s2, 1) == 0,
             "1a: non-stackable reservation consumes 1 free slot on an opened chest");
 
         var resMerge = new ChestSlotReserve();
-        var m1 = new ShareChestSpot { Key = "chest:4,-7", Opened = true, Free = 1, Slots = 18, HasItem = 20 };
-        resMerge.Apply(m1, "Wood");
-        resMerge.Reserve(m1, "Wood", 10, 9999);
-        var m2 = new ShareChestSpot { Key = "chest:4,-7", Opened = true, Free = 1, Slots = 18 };
-        resMerge.Apply(m2, "TinSword");
-        Check(m2.Free == 1 && AIShareClaims.Room(m2, 1) == 1,
-            "1b: stackable merging into an existing stack consumes 0 new slots");
+        var woodOn = new Dictionary<StackKey, int> { [new StackKey(Wood)] = 20 };
+        var m1 = Spot(Wood, 1, woodOn);
+        resMerge.Apply(m1);
+        resMerge.Reserve(m1, 10, 9999);
+        var m2 = Spot(Sword, 1, woodOn);
+        resMerge.Apply(m2);
+        Check(m2.Free == 1 && m2.Stacks[new StackKey(Wood)] == 10 && woodOn[new StackKey(Wood)] == 20,
+            "1b: stackable merging into an existing stack consumes 0 new slots, only its room; the chest's own row is not changed");
 
         var resNewStack = new ChestSlotReserve();
-        var n1 = new ShareChestSpot { Key = "chest:4,-7", Opened = true, Free = 1, Slots = 18, HasItem = 0 };
-        resNewStack.Apply(n1, "Wood");
-        resNewStack.Reserve(n1, "Wood", 10, 9999);
-        var nSame = new ShareChestSpot { Key = "chest:4,-7", Opened = true, Free = 1, Slots = 18, HasItem = 0 };
-        resNewStack.Apply(nSame, "Wood");
-        var nOther = new ShareChestSpot { Key = "chest:4,-7", Opened = true, Free = 1, Slots = 18, HasItem = 0 };
-        resNewStack.Apply(nOther, "CopperOre");
-        Check(nSame.Free == 0 && nSame.HasItem == 10 && AIShareClaims.Room(nSame, 9999) > 0
-            && nOther.Free == 0 && nOther.HasItem == 0 && AIShareClaims.Room(nOther, 9999) == 0,
-            "1c: new stackable consumes 1 slot while allowing subsequent merges of the same item");
+        var n1 = Spot(Wood, 1, none);
+        resNewStack.Apply(n1);
+        resNewStack.Reserve(n1, 10, 9999);
+        var nSame = Spot(Wood, 1, none);
+        resNewStack.Apply(nSame);
+        nSame.Parts = new List<StackPart> { new StackPart { Key = new StackKey(Wood), N = 20000 } };
+        var nVariant = Spot(Wood, 1, none);
+        resNewStack.Apply(nVariant);
+        nVariant.Parts = new List<StackPart> { new StackPart { Key = new StackKey(Wood, 5), N = 5 } };
+        var nOther = Spot(Ore, 1, none);
+        resNewStack.Apply(nOther);
+        nOther.Parts = new List<StackPart>();
+        Check(nSame.Free == 0 && AIShareClaims.Room(nSame, 9999) == 9989 && AIShareClaims.Room(nVariant, 9999) == 0
+            && nOther.Free == 0 && AIShareClaims.Room(nOther, 9999) == 0,
+            "1c: new stackable consumes 1 slot; the same stack still merges into it, another variation or item does not");
 
         var resUnopened = new ChestSlotReserve();
-        var u1 = new ShareChestSpot { Key = "chest:4,-7", Opened = false, Free = 0, Slots = 18 };
-        resUnopened.Apply(u1, "TinSword");
-        resUnopened.Reserve(u1, "TinSword", 1, 1);
-        var u2 = new ShareChestSpot { Key = "chest:4,-7", Opened = false, Free = 0, Slots = 18 };
-        resUnopened.Apply(u2, "CopperHelm");
+        var u1 = Spot(Sword, 0, null, opened: false);
+        resUnopened.Apply(u1);
+        resUnopened.Reserve(u1, 1, 1);
+        var u2 = Spot(Helm, 0, null, opened: false);
+        resUnopened.Apply(u2);
         Check(!u2.Opened && AIShareClaims.Room(u2, 1) == AIShareClaims.RoomUnknown,
             "1d: unopened chest keeps unknown-room semantics across reservations");
+
+        // the stacks not known: only the slots used are counted
+        var resUnread = new ChestSlotReserve();
+        var r1 = Spot(Wood, 2, null); r1.HasItem = 9990;
+        resUnread.Apply(r1);
+        resUnread.Reserve(r1, 20, 9999);
+        var r2 = Spot(Ore, 2, null);
+        resUnread.Apply(r2);
+        Check(r2.Free == 1 && r2.Stacks == null && resUnread.HasReservation("chest:4,-7") && !resUnread.HasReservation("chest:6,-7"),
+            "1j: a chest whose stacks are not known counts the slots a reservation used");
 
         // Real StoreRouteScene.AIShare.DepositChestInInternal with ChestSlotReserve
         var server = new StoreRouteScene.World();
@@ -70,7 +92,7 @@ public static class BagFix1220Tests
         var rSingle = new ChestSlotReserve();
         var bFirst = new ChestBlocks();
         var pick1 = StoreRouteScene.AIShare.DepositChestInInternal(server, default, StoreRouteScene.ObjectID.CopperHelm, 0, 0, main, blocks: bFirst, reserve: rSingle);
-        if (pick1 != null) rSingle.Reserve(pick1, "CopperHelm", 1, 1);
+        if (pick1 != null) rSingle.Reserve(pick1, 1, 1);
         var bSecond = new ChestBlocks();
         var pick2 = StoreRouteScene.AIShare.DepositChestInInternal(server, default, StoreRouteScene.ObjectID.TinSword, 0, 0, main, blocks: bSecond, reserve: rSingle);
         var sum2 = bSecond.Summary(true, "TinSword 정리", 100);
@@ -89,7 +111,7 @@ public static class BagFix1220Tests
         StoreRouteScene.AIShare.Reset(1000, 2, rows2, (_, __, ___, ____) => roles2);
         var rTwo = new ChestSlotReserve();
         var sp1 = StoreRouteScene.AIShare.DepositChestInInternal(server, default, StoreRouteScene.ObjectID.CopperHelm, 0, 0, main, reserve: rTwo);
-        if (sp1 != null) rTwo.Reserve(sp1, "CopperHelm", 1, 1);
+        if (sp1 != null) rTwo.Reserve(sp1, 1, 1);
         var sp2 = StoreRouteScene.AIShare.DepositChestInInternal(server, default, StoreRouteScene.ObjectID.TinSword, 0, 0, main, reserve: rTwo);
         Check(sp1 != null && sp1.Key == "chest:4,-7" && sp2 != null && sp2.Key == "chest:6,-7",
             $"1f: second non-stackable spills to second chest once first chest's free slot is reserved ({sp1?.Key} -> {sp2?.Key})");
@@ -100,7 +122,7 @@ public static class BagFix1220Tests
         StoreRouteScene.AIShare.Reset(1000, 3, new List<SortChest> { cMerge }, (_, __, ___, ____) => roles1);
         var rStack = new ChestSlotReserve();
         var stWood = StoreRouteScene.AIShare.DepositChestInInternal(server, default, StoreRouteScene.ObjectID.Wood, 0, 0, main, reserve: rStack);
-        if (stWood != null) rStack.Reserve(stWood, "Wood", 15, AIShareClaims.RoomUnknown);
+        if (stWood != null) rStack.Reserve(stWood, 15, AIShareClaims.RoomUnknown);
         var stGear = StoreRouteScene.AIShare.DepositChestInInternal(server, default, StoreRouteScene.ObjectID.TinSword, 0, 0, main, reserve: rStack);
         Check(stWood != null && stWood.Key == "chest:4,-7" && stGear != null && stGear.Key == "chest:4,-7",
             "1g: stackable merge on existing stack keeps remaining free slot available for subsequent gear");
@@ -110,7 +132,7 @@ public static class BagFix1220Tests
         StoreRouteScene.AIShare.Reset(1000, 4, new List<SortChest> { cUnopen }, (_, __, ___, ____) => roles1);
         var rUnopen = new ChestSlotReserve();
         var uPick1 = StoreRouteScene.AIShare.DepositChestInInternal(server, default, StoreRouteScene.ObjectID.CopperHelm, 0, 0, main, reserve: rUnopen);
-        if (uPick1 != null) rUnopen.Reserve(uPick1, "CopperHelm", 1, 1);
+        if (uPick1 != null) rUnopen.Reserve(uPick1, 1, 1);
         var uPick2 = StoreRouteScene.AIShare.DepositChestInInternal(server, default, StoreRouteScene.ObjectID.TinSword, 0, 0, main, reserve: rUnopen);
         Check(uPick1 != null && uPick1.Key == "chest:4,-7" && uPick2 != null && uPick2.Key == "chest:4,-7",
             "1h: unopened chest preserves unknown-room assignment for multiple items");
@@ -127,7 +149,7 @@ public static class BagFix1220Tests
         StoreRouteScene.AIShare.Reset(1000, 5, spareRows, (_, __, ___, ____) => spareRoles);
         var rSpare = new ChestSlotReserve();
         var spTaken = StoreRouteScene.AIShare.DepositChestInInternal(server, default, StoreRouteScene.ObjectID.CopperHelm, 0, 0, main, reserve: rSpare);
-        if (spTaken != null) rSpare.Reserve(spTaken, "CopperHelm", 1, 1);
+        if (spTaken != null) rSpare.Reserve(spTaken, 1, 1);
         var sparePick1 = AIUnusedMove.PickSpare(spareRows, spareRoles, rSpare);
         var onlyReservedRows = new List<SortChest> { spareRows[0], spareRows[1] };
         var sparePickNone = AIUnusedMove.PickSpare(onlyReservedRows, spareRoles, rSpare);
@@ -136,6 +158,89 @@ public static class BagFix1220Tests
             && sparePick1 != null && sparePick1.Key == "sp2"
             && sparePickNone == null,
             $"1i: PickSpare excludes spare chest reserved by tidy/share in the same pass (taken={spTaken?.Key}, alt={sparePick1?.Key}, none={sparePickNone?.Key})");
+    }
+
+    // [블록] chests in rank order at (4,-7), (5,-7) …; every one opened, its free slots and what its stacks take of a Wood variation
+    static void BlockChests(int ver, params (int free, int variation, int room)[] chests)
+    {
+        var roles = new ChestRoleTable { Assigned = true };
+        var rows = new List<SortChest>();
+        for (int i = 0; i < chests.Length; i++)
+        {
+            var c = new SortChest { Key = "c" + i, X = 4 + i, Y = -7, Opened = true, Live = true, Slots = 18, Free = chests[i].free };
+            var stacks = new Dictionary<StackKey, int>();
+            if (chests[i].room > 0) { stacks[new StackKey((int)StoreRouteScene.ObjectID.Wood, chests[i].variation)] = chests[i].room; c.Items["Wood"] = 9999 - chests[i].room; }
+            c.Stacks = stacks;
+            roles.Of(c.Key).R[ChestGroup.Block] = i + 1;
+            rows.Add(c);
+        }
+        StoreRouteScene.AIShare.Reset(1000, ver, rows, (_, __, ___, ____) => roles);
+    }
+    static void WoodBag(params (int variation, int n)[] slots)
+    {
+        StoreRouteScene.AIInventory.Bag.Clear();
+        int sum = 0;
+        foreach (var (variation, n) in slots) { StoreRouteScene.AIInventoryMenu.Slots.Add((StoreRouteScene.ObjectID.Wood, variation, n)); sum += n; }
+        StoreRouteScene.AIInventory.Bag[StoreRouteScene.ObjectID.Wood] = sum;
+    }
+
+    // the real TidyItemSteps: one item over the chests that have room for it
+    static void TidySplits()
+    {
+        var missed = new List<EventRecord>(); var blocks = new List<ChestBlock>();
+        string Run(TidyPut t)
+        {
+            missed.Clear(); blocks.Clear();
+            return string.Join(" | ", StoreRouteScene.AIShare.TidyItem(t, missed, blocks).ConvertAll(x => x.Text));
+        }
+        BlockChests(20, (0, 5, 2), (18, 0, 0)); WoodBag((5, 7));
+        string two = Run(new TidyPut { Item = "Wood", Put = 7 });
+        Check(two == "store Wood 2 chest:4,-7 keep=0 | store Wood chest:5,-7 keep=0" && missed.Count == 0 && blocks.Count == 0,
+            "3a: 7 of a variation, the first chest takes 2 → 2 there and the rest in the next chest: " + two);
+
+        BlockChests(21, (0, 0, 100), (18, 0, 0)); WoodBag((0, 3), (5, 4));
+        string variants = Run(new TidyPut { Item = "Wood", Put = 6, Keep = 1 });
+        Check(variants == "store Wood 3 chest:4,-7 keep=1 | store Wood chest:5,-7 keep=1",
+            "3b: only the first bag slot stacks in the first chest → the second slot's variation goes into the next: " + variants);
+
+        BlockChests(22, (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)); WoodBag((0, 7));
+        string three = Run(new TidyPut { Item = "Wood", Put = 7 });
+        Check(three == "store Wood 1 chest:4,-7 keep=0 | store Wood 1 chest:5,-7 keep=0 | store Wood 1 chest:6,-7 keep=0"
+              && missed.Count == 1 && AIReportEvents.RenderEvent(missed[0], 0, 0) == "tidy: Wood 4개는 상자 3곳에 나눠 넣고 남음 — 가방에 둠" && blocks.Count == 0,
+            "3c: three chests at most, what is left is said: " + three);
+
+        BlockChests(23, (0, 0, 100)); WoodBag((5, 7));
+        string none = Run(new TidyPut { Item = "Wood", Put = 7 });
+        Check(none == "" && missed.Count == 1 && blocks.Count == 1 && blocks[0].Kind == StepWhy.NoChestRoom,
+            "3d: a chest holding only another variation with no free slot takes nothing — the item is blocked for room");
+        StoreRouteScene.AIInventoryMenu.Slots.Clear(); StoreRouteScene.AIInventory.Bag.Clear();
+    }
+
+    // the real CodeStoreRecheck: a code store step about to start
+    static void CodeStoreSplits()
+    {
+        string Run(PlanStep st) => string.Join(" | ", StoreRouteScene.AIPlanner.Recheck(st, AIPlanShare.Tidy));
+        BlockChests(30, (0, 5, 2), (18, 0, 0)); WoodBag((5, 8));
+        string keep = Run(new PlanStep("store", "Wood", 0, "chest:4,-7", keep: 1));
+        string count = Run(new PlanStep("store", "Wood", 7, "chest:4,-7", keep: 1));
+        Check(keep == "store Wood 2 chest:4,-7 keep=1 | store Wood chest:4,-7 keep=1" && count == "store Wood 2 chest:4,-7 keep=1 | store Wood 5 chest:4,-7 keep=1"
+              && StoreRouteScene.AIPlanner.S._shareWalkDirty,
+            $"2g: the chest takes 2 of 7 now → this step 2, the rest right after it with the same keep ({keep} / {count})");
+        string fits = Run(new PlanStep("store", "Wood", 2, "chest:4,-7", keep: 1));
+        Check(fits == "store Wood 2 chest:4,-7 keep=1", "2h: a step its chest takes whole stays as planned: " + fits);
+
+        BlockChests(31, (0, 0, 100), (0, 5, 3), (18, 0, 0)); WoodBag((5, 7));
+        string moved = Run(new PlanStep("store", "Wood", 0, "chest:4,-7", keep: 0));
+        Check(moved == "store Wood 3 chest:5,-7 keep=0 | store Wood chest:5,-7 keep=0",
+            "2i: no room for the bag's variation → the next chest, as much as it takes, the rest into the same chest: " + moved);
+
+        // a step that fails with its chest as it was: the rest goes with it, a step into another chest stays, and the plan comes to its next step
+        BlockChests(32, (0, 5, 2), (18, 0, 0)); WoodBag((5, 8));
+        string ran = string.Join(" | ", StoreRouteScene.AIPlanner.FailAll(AIPlanShare.Tidy, 20,
+            new PlanStep("store", "Wood", 0, "chest:4,-7", keep: 1), new PlanStep("store", "Wood", 0, "chest:5,-7", keep: 1)));
+        Check(ran == "store Wood 2 chest:4,-7 keep=1 | store Wood chest:5,-7 keep=1 | goto base",
+            "2j: a failed part is not split again in the same chest; the step into another chest still runs: " + ran);
+        StoreRouteScene.AIInventoryMenu.Slots.Clear(); StoreRouteScene.AIInventory.Bag.Clear();
     }
 
     static void CodeStoreRepickAndSoftSkip()

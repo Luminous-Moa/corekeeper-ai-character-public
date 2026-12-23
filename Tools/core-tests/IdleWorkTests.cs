@@ -34,6 +34,12 @@ public static class IdleWorkTests
         f.Ores.Add((5, "CopperOre", false));
         Program.Check(AIIdleWork.Decide(st, f, P).Action == "wait", "inside: no gathering inside the base (4-2)");
         Program.Check(!Src("Core/AIIdleWork.cs").Contains("class IdleGive") && !Src("AIPlanner.cs").Contains("IdleGive"), "the idle work has no give path (nothing puts a give in it)");
+        // inside: the deposits (each its bag slot, -1 by name), then the marked chest gear; neither while a deposit runs
+        f.Ores.Clear(); f.Deposits.Add(("CopperSword", 1, "chest:5,3", 15)); f.UnusedTake = () => new IdleUnusedPick { Item = "TinSword", From = "chest:1,1", Slot = 2 };
+        d = AIIdleWork.Decide(st, f, P); f.Deposits.Clear(); var take = AIIdleWork.Decide(st, f, P);
+        st.DepositRunning = true; var busy = AIIdleWork.Decide(st, f, P);
+        Program.Check(d.Action == "deposit" && d.DepositSlot == 15 && take.Action == "unused" && take.Unused.Slot == 2 && take.Line == "IDLE inbase=y by=base action=unused TinSword" && busy.Action == "wait",
+            "inside: deposit → the marked chest gear → stand: " + take.Line);
         // 4-3 outside: a short raw material's ore first, else another visible ore, never a remembered one, else stand
         st = Started(); st.ShortRaw.Add("TinOre");
         f = new IdleFacts { InBase = false, WaitRow = 0 };

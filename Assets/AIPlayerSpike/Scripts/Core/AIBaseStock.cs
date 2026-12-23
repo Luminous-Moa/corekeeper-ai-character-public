@@ -161,7 +161,7 @@ public static class AIBaseStock
     // the row a read makes: opened, read now, by no member (design.md 1-1: SeenBy "", SeenMs = OpenedMs = ReadMs)
     public static BoardChest RowOf(BoardChest read, long nowMs)
     {
-        var r = new BoardChest { Key = read.Key ?? "", X = read.X, Y = read.Y, Opened = true, Free = read.Free, Slots = read.Slots, SeenBy = "", SeenMs = nowMs, OpenedMs = nowMs };
+        var r = new BoardChest { Key = read.Key ?? "", X = read.X, Y = read.Y, Opened = true, Free = read.Free, Slots = read.Slots, Stacks = read.Stacks, SeenBy = "", SeenMs = nowMs, OpenedMs = nowMs };
         if (read.Items != null) foreach (var kv in read.Items) if (kv.Value > 0) r.Items[kv.Key] = kv.Value;
         return r;
     }
@@ -341,7 +341,7 @@ public static class AIBaseStock
             if (m == null || string.IsNullOrEmpty(m.Key) || baseOf(m.X, m.Y) != s.Id) continue;
             if (st.IsLive(m.Key)) continue;
             if (!before.ContainsKey(m.Key)) { b.Chests.TryGetValue(m.Key, out var old); before[m.Key] = old; }
-            var copy = new BoardChest { Key = m.Key, X = m.X, Y = m.Y, Opened = m.Opened, Free = m.Free, Slots = m.Slots, SeenBy = m.SeenBy ?? "", SeenMs = m.SeenMs, OpenedMs = m.OpenedMs };
+            var copy = new BoardChest { Key = m.Key, X = m.X, Y = m.Y, Opened = m.Opened, Free = m.Free, Slots = m.Slots, Stacks = m.Stacks, SeenBy = m.SeenBy ?? "", SeenMs = m.SeenMs, OpenedMs = m.OpenedMs };
             foreach (var kv in m.Items) copy.Items[kv.Key] = kv.Value;
             b.PutChest(copy);
             if (!b.Chests.TryGetValue(m.Key, out var now) || now != copy) continue;   // the board's row stayed (newer opening, or gone)
@@ -458,7 +458,7 @@ public static class AIBaseStock
         {
             var c = b.Chests[k]; string id = baseOf(c.X, c.Y);
             if (id == null) continue;
-            var copy = new BoardChest { Key = c.Key, X = c.X, Y = c.Y, Opened = c.Opened, Free = c.Free, Slots = c.Slots, SeenBy = c.SeenBy, SeenMs = c.SeenMs, OpenedMs = c.OpenedMs };
+            var copy = new BoardChest { Key = c.Key, X = c.X, Y = c.Y, Opened = c.Opened, Free = c.Free, Slots = c.Slots, Stacks = c.Stacks, SeenBy = c.SeenBy, SeenMs = c.SeenMs, OpenedMs = c.OpenedMs };
             foreach (var kv in c.Items) copy.Items[kv.Key] = kv.Value;
             var m = st?.Row(k); var s = st?.Get(id);
             bool fresh = m != null && m.Live && m.Missed == 0 && s != null && s.Read && !s.Stale && m.ReadMs >= s.ReadMs;

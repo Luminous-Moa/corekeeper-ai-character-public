@@ -184,9 +184,9 @@ public static class PerfStage3ATests
             && mod.Contains("AITunnel.PlanBatch.FrameClock = null;")
             && dep.Contains("using (var mp = new AITunnel.MaterialPlans())")
             && tidy.Contains("using (var mp = new AITunnel.MaterialPlans())")
-            && tidy.Contains("TidyChest(w, p, main, t, out var id, out var miss, mp, reserve)")
+            && tidy.Contains("TidyItemSteps(w, p, main, t, mp, reserve, res, missed, missedBlocks)")
             && tidy.Contains("AIPlanner.UnusedSteps(w, p, \"store\", failed, missedBlocks, missed, out emitWaiting, mp, reserve)")
-            && tidy.Contains("DepositChestInInternal(w, p, id, m.X, m.Y, main, materialPlans: materialPlans, maxRank: 2, blocks: blocks, reserve: reserve)")
+            && tidy.Contains("DepositChestInInternal(w, p, id, m.X, m.Y, main, materialPlans: materialPlans, maxRank: 2, blocks: blocks, reserve: reserve, mainOwnedOnly: true, skip: skip)")
             && unused.Contains("AITunnel.MaterialPlans materialPlans")
             && unused.Contains("UnusedBagMoves(server, player, label, failed, ReportMiss, materialPlans, out int waiting, reserve)")
             && unused.Contains("AIShare.DepositChestInInternal(server, player, id, at.x, at.z, main, materialPlans: materialPlans"),

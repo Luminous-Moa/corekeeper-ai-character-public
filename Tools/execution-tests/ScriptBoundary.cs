@@ -206,14 +206,11 @@ public static partial class AIChestStock
 public static partial class AIShare
 {
     internal static bool InMainBase(float x, float y) => true;
-    internal static void SortIdleFacts(World server, Entity player, AIObservation o, IdleWorkState st, float now, IdleFacts f) { }
-    internal static AICandidate SortRow(World server, Entity player, AIObservation o, IdleDecision d, string currentKey, float now) => null;
-    internal static void SortApplied(IdleSortPick p, string key) { }
     internal static void DeferIdleTry(string item) { }
     internal static void DeferDepositFailed(string item) { }
     internal static bool OwedHostIs(string item, string where) => false;
     internal static List<(int x, int y)> OwedStoreOrder(World server, Entity player, ObjectID item) => new List<(int, int)>();
-    internal static bool StoreRoledChests(World server, Entity player, List<ObjectID> items, out List<(AIBase.ChestMem m, ObjectID it)> picks, ChestBlocks blocks = null)
+    internal static bool StoreRoledChestsFor(World server, Entity player, string where, List<ObjectID> items, out List<(AIBase.ChestMem m, ObjectID it)> picks, ChestBlocks blocks = null)
     { picks = null; return false; }
 }
 public static partial class AIInventory
@@ -234,5 +231,9 @@ public static partial class AIPlanner
 {
     internal static readonly List<PlanStep> TestIdleDeposits = new List<PlanStep>();
     internal static List<PlanStep> IdleDeposits(World server, Entity player) => TestIdleDeposits;
-    internal static int UnusedCarrySlot(World server, Entity player, string item) => -1;
+    internal static void UnusedIdleFacts(World server, Entity player, AIObservation o, IdleFacts f) { }
+    internal static AICandidate UnusedTakeRow(World server, Entity player, AIObservation o, IdleUnusedPick p, string currentKey) => null;
+    internal static void UnusedTakeApplied(IdleUnusedPick p, string key) { }
+    internal static void UnusedTakeYield() { }
+    internal static void UnusedTakeEnded(bool ok, string reason) { }
 }

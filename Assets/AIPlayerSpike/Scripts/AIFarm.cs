@@ -483,7 +483,6 @@ public static partial class AIFarm
             if (buf[i].objectID == ObjectID.None) continue;
             ObjectInfo info = PugDatabase.GetObjectInfo(buf[i].objectID, buf[i].variation);
             if (info == null || info.objectType != ObjectType.Hoe) continue;
-            if (AIShare.SortCarried(buf, buf[i].objectID)) continue;   // 상자분류정리 K7 review-k7b N2: a sort carry is no tool of mine (off: never)
             if (!PlayerController.ItemIsBroken(buf[i].objectData)) return buf[i].objectID;
         }
         return ObjectID.None;
@@ -502,7 +501,6 @@ public static partial class AIFarm
             if (buf[i].objectID == ObjectID.None) continue;
             ObjectInfo info = PugDatabase.GetObjectInfo(buf[i].objectID, buf[i].variation);
             if (info == null || info.objectType != ObjectType.WaterCan) continue;
-            if (AIShare.SortCarried(buf, buf[i].objectID)) continue;   // 상자분류정리 K7 review-k7b N2: a sort carry is no tool of mine (off: never)
             if (PlayerController.ItemIsBroken(buf[i].objectData)) continue;
             id = buf[i].objectID; water = buf[i].amount; slot = i;
             max = CanCapacity(server, id);
@@ -1009,6 +1007,8 @@ public static partial class AIFarm
         var tiles = new List<int2>(); var held = new List<int2>();
         var wet = new AITileReader(w);
         string upperWhere = bound ? GoalWhere(request) : null;
+        if (request.Mode == "fill" && request.Goal is AIGoal fg && fg.mode != "fill")
+            upperWhere = null;
         bool designated = IsDesignatedFarm(request, upperWhere);
         switch (request.Mode)
         {
@@ -1160,7 +1160,6 @@ public static partial class AIFarm
         {
             if (!AIInventory.Read(w, p, i, out var x) || x.objectID == ObjectID.None) continue;
             var info = PugDatabase.GetObjectInfo(x.objectID, x.variation);
-            if (AIShare.SortCarried(w, p, x.objectID)) continue;   // 상자분류정리 K7 review-k7b N2: a sort carry is no tool of mine (off: never)
             if (info != null && info.objectType == ObjectType.Seeder && !PlayerController.ItemIsBroken(x.objectData)) result.Add(new SeedSlot { slot = i, item = x });
         }
         return result;
@@ -1861,11 +1860,13 @@ public static partial class AIFarm
         => WildSeedOptions(w, p, me, curKey, res);
 
     // Materializes in-view plant candidates: always supplies hand plant, and also supplies Seeder when conditions hold so Pick can fall back in the same build.
-    internal static void MakePlantCandidatesForScript(World w, Entity p, AIObservation o, LifeSelection baseReq, Snap snap, string seedName, bool seederBlocked, out AICandidate seederCand, out AICandidate handCand, out bool peerClaimedAll)
+    internal static void MakePlantCandidatesForScript(World w, Entity p, AIObservation o, LifeSelection baseReq, Snap snap, string seedName, bool seederBlocked, out AICandidate seederCand, out AICandidate handCand, out bool peerClaimedAll, out bool transientBlockedAll, out string transientBlockedWhy)
     {
         seederCand = null;
         handCand = null;
         peerClaimedAll = false;
+        transientBlockedAll = false;
+        transientBlockedWhy = "";
         var q = baseReq.Copy();
         q.Mode = "plant";
         q.Item = seedName ?? "";
@@ -1875,34 +1876,52 @@ public static partial class AIFarm
         targets = ExcludePeerClaimedForMe("plant", targets, allowAllExcluded: !designated && string.IsNullOrEmpty(AIBrain.Goal?.mode));
         if (targets.Count == 0) { peerClaimedAll = true; return; }
 
-        if (!seederBlocked)
+        var seederTargets = AITileBlocker.FilterTransientBlocked(w, p, targets, "plant", useSeeder: true, out var seederBlockedTiles, out var seederWhy);
+        var handTargets = AITileBlocker.FilterTransientBlocked(w, p, targets, "plant", useSeeder: false, out var handBlockedTiles, out var handWhy);
+
+        if (!seederBlocked && seederTargets.Count > 0)
         {
             var seeders = SeederSlots(w, p);
             if (seeders.Count > 0 && FirstSeederSeedPublic(w, p, out ObjectID fid, out int fvar, out int fcnt)
                 && ItemFilter(q.Item, fid, fvar))
             {
                 int batchCap = q.RequestedCount > 0 ? math.min(6, q.RequestedCount) : 6;
-                if (math.min(math.min(targets.Count, fcnt), batchCap) >= 2)
+                if (math.min(math.min(seederTargets.Count, fcnt), batchCap) >= 2)
                 {
                     var sq = q.Copy();
                     sq.Second = "seeder:" + ItemKey(seeders[0].item);
-                    seederCand = SeederCandidate(w, p, o, sq, snap, targets);
+                    seederCand = SeederCandidate(w, p, o, sq, snap, seederTargets);
                 }
             }
         }
-        handCand = MaterializeInViewFarmCandidate(w, p, o, q, snap, targets);
+        if (handTargets.Count > 0)
+            handCand = MaterializeInViewFarmCandidate(w, p, o, q, snap, handTargets);
+        if (seederCand == null && handCand == null && (handBlockedTiles.Count > 0 || seederBlockedTiles.Count > 0))
+        {
+            transientBlockedAll = true;
+            transientBlockedWhy = !string.IsNullOrEmpty(handWhy) ? handWhy : seederWhy;
+        }
     }
 
     // Materializes an in-view hoe/water/fill/harvest candidate without walk/wait fallbacks.
-    internal static AICandidate MakeActCandidateForScript(World w, Entity p, AIObservation o, LifeSelection request, Snap snap, out int eligibleCount, out List<int2> held, out bool peerClaimedAll)
+    internal static AICandidate MakeActCandidateForScript(World w, Entity p, AIObservation o, LifeSelection request, Snap snap, out int eligibleCount, out List<int2> held, out bool peerClaimedAll, out bool transientBlockedAll, out string transientBlockedWhy)
     {
         peerClaimedAll = false;
+        transientBlockedAll = false;
+        transientBlockedWhy = "";
         var targets = Eligible(w, p, o.pos, request, snap, out held);
         eligibleCount = targets.Count;
         if (targets.Count == 0) return null;
         bool designated = IsDesignatedFarm(request, GoalWhere(request));
         targets = ExcludePeerClaimedForMe(request?.Mode, targets, allowAllExcluded: !designated && string.IsNullOrEmpty(AIBrain.Goal?.mode));
         if (targets.Count == 0) { peerClaimedAll = true; return null; }
+        targets = AITileBlocker.FilterTransientBlocked(w, p, targets, request?.Mode, useSeeder: false, out var transientBlocked, out var transientWhy);
+        if (targets.Count == 0 && transientBlocked.Count > 0)
+        {
+            transientBlockedAll = true;
+            transientBlockedWhy = transientWhy;
+            return null;
+        }
         return MaterializeInViewFarmCandidate(w, p, o, request, snap, targets);
     }
 
@@ -2048,6 +2067,23 @@ public static partial class AIFarm
     {
         if (AIBrain.Goal.kind != GoalKind.Farm) return "";
         return $"밭: {SnapText(Take(server, player, o.pos))}. 기지 {AIBase.BaseText}. 규칙: {Rule}.";
+    }
+
+    // Whether a default shared-field harvest step has anything ripe or ripening within WaitMaxSeconds when the whole field is visible.
+    public static string CanHarvestNow(World server, Entity player, string mode, string where)
+    {
+        if (mode != "harvest") return null;
+        string w = AILifeGoalForm.Text(where);
+        if (w != null && w != "farm") return null;
+        var s = Take(server, player, AIBody.Pos(server, player));
+        int ripe = s.ripe.Count + (s.held.TryGetValue("harvest", out var hh) ? hh.Count : 0);
+        int totalPlots = s.field.Count;
+        int fieldInView = 0;
+        for (int i = 0; i < totalPlots; i++)
+            if (AIVision.CanSee(s.me, s.field[i])) fieldInView++;
+        int plots = totalPlots > 0 ? totalPlots : s.plots;
+        int inView = totalPlots > 0 ? fieldInView : s.inView;
+        return AIFarmPlotOrder.HarvestAcceptRefusal(mode, where, plots, inView, ripe, s.nextRipe, s.growing.Count, s.dry.Count);
     }
 
     // Whether a farm goal with no selector makes sense now (the upper LLM's answer check, the report's can_do). The where rule of an

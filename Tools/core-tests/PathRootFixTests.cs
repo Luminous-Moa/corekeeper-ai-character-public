@@ -130,7 +130,7 @@ public static class PathRootFixTests
     }
 
     // 3. Default stuck cap: even with StallPolicy.Default, consecutive non-body obstacle stucks fail
-    // with SkillEnd.Stuck at DefaultMaxStucks (5), while ResetStucksOnProgress clears both counters on real progress.
+    // with SkillEnd.Stuck at DefaultMaxStucks (5), while ResetStucksOnRealProgress clears both counters on real progress.
     private static void DefaultStuckCapRule()
     {
         var defaultPolicy = StallPolicy.Default;
@@ -146,10 +146,10 @@ public static class PathRootFixTests
             failedEarly |= AIWalkStepRules.ShouldFailStuck(ref stucks, out code);
         bool countAt4 = !failedEarly && stucks == 4 && code == SkillEnd.None;
 
-        // Movement below StuckProgressDistance keeps counters; >= 0.4f resets both obstacle and body stucks.
-        bool smallMove = AIWalkStepRules.ResetStucksOnProgress(0.39f, ref stucks, ref bodyStucks);
+        // Small jitter below escape/gain thresholds keeps counters; real anchor escape resets both obstacle and body stucks.
+        bool smallMove = AIWalkStepRules.ResetStucksOnRealProgress(0.39f, 0.10f, ref stucks, ref bodyStucks);
         bool keptOk = !smallMove && stucks == 4 && bodyStucks == 2;
-        bool realMove = AIWalkStepRules.ResetStucksOnProgress(0.45f, ref stucks, ref bodyStucks);
+        bool realMove = AIWalkStepRules.ResetStucksOnRealProgress(AIWalkStepRules.StuckAnchorEscapeDistance, 0f, ref stucks, ref bodyStucks);
         bool resetOk = realMove && stucks == 0 && bodyStucks == 0;
 
         // Five consecutive obstacle stucks trigger SkillEnd.Stuck.

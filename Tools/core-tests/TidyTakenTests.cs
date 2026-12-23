@@ -11,6 +11,7 @@ public static class TidyTakenTests
     {
         ExplicitRequest();
         ExplicitNeeds();
+        LaterCookPlaceSlot();
         ExplicitStart();
         // the plan of the R scene: one take, ended well (the last step) at the main base → T1 runs
         var ended = new List<PlanStep> { new PlanStep("take", "CopperBar", 2, "chest:-92,32") };
@@ -97,19 +98,51 @@ public static class TidyTakenTests
         world.Craft = (item, where) => new PlanCraftCost { Costs = new List<(string, int)> { ("Mushroom", 3) } };
         var walk = AIPlanMaterials.Walk(rest, world).ShareWalk;
         int before = walk.LaterBagUse["Mushroom"];
-        TidyBagNeeds.ProtectLater(rest, walk, s => s.Item == "mushroom" ? "Mushroom" : s.Item);
+        TidyBagNeeds.ProtectLater(rest, walk, s => s.Item == "mushroom" ? "Mushroom" : s.Item, () => new string[0]);
         var needs = new TidyBagNeeds(rest, walk, new Dictionary<string, int> { ["Mushroom"] = 2 });
         var food = needs.Row("Mushroom", ShareKind.Food, 16, 1, out _);
-        food.On = true; food.Stash = 1;
+        food.Lock = 1;
         var puts = AIShareRules.TidyPlan(new[] { food, needs.Row("Wood", ShareKind.Material, 7, 0, out _),
             needs.Row("Potion", ShareKind.Material, 4, 0, out _) }, null);
         Program.Check(before == 3 && walk.LaterBagUse["Mushroom"] == 5 && puts.Count == 1 && puts[0].Put == 7
             && puts[0].Keep == 9 && puts[0].KeepFrom(20) == 13 && puts[0].KeepFrom(12) == 9,
-            "TIDYT needs: two valid uses plus craft, take, stash, owed and carried amounts. Preserve slotted use and later store in full");
-        var wall = new TidyItem { Item = "Dirt", Kind = ShareKind.Block, On = true, Bag = 250, FillKeep = 200 };
+            "TIDYT needs: two valid uses plus craft, take, lock, owed and carried amounts. Preserve slotted use and later store in full");
+        var wall = new TidyItem { Item = "Dirt", Kind = ShareKind.Block, Bag = 250 };
         int tidy = AIShareRules.TidyPlan(new[] { wall }, null)[0].Put;
-        wall.Stash = 0;
-        Program.Check(tidy == 50 && AIShareRules.TidyPlan(new[] { wall }, null)[0].Put == 250, "TIDYT walls: ordinary reserve and explicit all-store");
+        wall.Lock = 200;
+        Program.Check(tidy == 250 && AIShareRules.TidyPlan(new[] { wall }, null)[0].Put == 50, "TIDYT walls: all of them unless locked");
+    }
+
+    // a bare store in front of the step: what each bag item puts in
+    static void LaterCookPlaceSlot()
+    {
+        var bag = new SortedDictionary<string, int>(System.StringComparer.Ordinal) { ["GlowingTulipFlower"] = 4, ["HeartBerry"] = 6, ["Mushroom"] = 3, ["WallDirtBlock"] = 50, ["Wood"] = 9 };
+        var cookable = new[] { "GlowingTulipFlower", "HeartBerry", "Mushroom" };
+        string Puts(out PlanWalkResult walk, params PlanStep[] later)
+        {
+            var world = new PlanWorld();
+            foreach (var kv in bag) world.BagMaterial[kv.Key] = world.BagTotal[kv.Key] = kv.Value;
+            walk = AIPlanMaterials.Walk(later, world);
+            TidyBagNeeds.ProtectLater(later, walk.ShareWalk, s => AIInventoryGoalForm.NoItem(s.Item) ? s.Slot == 4 ? "Wood" : null : s.Item, () => cookable);
+            var needs = new TidyBagNeeds(later, walk.ShareWalk, null); var rows = new List<TidyItem>();
+            foreach (var kv in bag) rows.Add(needs.Row(kv.Key, kv.Key == "WallDirtBlock" ? ShareKind.Block : ShareKind.Food, kv.Value, 0, out _));
+            return string.Join(",", AIShareRules.TidyPlan(rows, null).ConvertAll(x => x.Item + ":" + x.Put));
+        }
+        PlanStep Cook(string mode, string item, string second = null) => new PlanStep("cook", item, -1, mode: mode, second: second);
+        const string All = "GlowingTulipFlower:4,HeartBerry:6,Mushroom:3,WallDirtBlock:50,Wood:9", NoCookable = "WallDirtBlock:50,Wood:9";
+        // store base → cook put item=HeartBerry second=GlowingTulipFlower
+        string pair = Puts(out _, Cook("put", "HeartBerry", "GlowingTulipFlower"));
+        Program.Check(pair == "Mushroom:3,WallDirtBlock:50,Wood:9", "TIDYT cook: both named ingredients of a later cook stay in the bag: " + pair);
+        string one = Puts(out _, Cook("put", "HeartBerry")), none = Puts(out _, Cook("put", null)), any = Puts(out _, Cook(null, null)), fill = Puts(out _, Cook("fill", null));
+        string fillNamed = Puts(out _, Cook("fill", "HeartBerry")), take = Puts(out _, Cook("take", null), Cook("wait", null));
+        Program.Check(one == NoCookable && none == NoCookable && any == NoCookable && fill == NoCookable && fillNamed == "GlowingTulipFlower:4,Mushroom:3,WallDirtBlock:50,Wood:9" && take == All,
+            $"TIDYT cook: an ingredient the step picks itself keeps every ingredient; a named fill keeps its own, take and wait none ({one} | {fillNamed} | {take})");
+        string line = Puts(out var lineWalk, new PlanStep("place", "WallDirtBlock", -1, "line:0,0,11,0")), rect = Puts(out _, new PlanStep("place", "WallDirtBlock", -1, "rect:3,3,1,1"));
+        string wide = Puts(out var wideWalk, new PlanStep("place", "WallDirtBlock", -1, "rect:0,0,9,9")), tile = Puts(out _, new PlanStep("place", "WallDirtBlock", -1, "tile:1,1"));
+        Program.Check(line.Contains("WallDirtBlock:38") && rect.Contains("WallDirtBlock:41") && !wide.Contains("WallDirtBlock") && tile.Contains("WallDirtBlock:49") && !lineWalk.Short && !wideWalk.Short,
+            $"TIDYT place: a line / rect keeps one a tile (12, 9, all 50 for 100 tiles), a tile one; no shortage is told for it ({line} | {rect} | {wide} | {tile})");
+        string slot = Puts(out _, new PlanStep("store", null, -1, "chest:5,0", slot: 4)), empty = Puts(out _, new PlanStep("store", null, -1, "chest:5,0", slot: 7));
+        Program.Check(slot == "GlowingTulipFlower:4,HeartBerry:6,Mushroom:3,WallDirtBlock:50" && empty == All, $"TIDYT slot: a later store of a slot keeps the item in it ({slot}); an empty slot keeps nothing");
     }
 
     static void ExplicitStart()
@@ -137,7 +170,7 @@ public static class TidyTakenTests
             && combined != null && combined.Kind == StepWhy.ChestNoWay && combined.MoveBlocked
             && combined.Words.Contains("CopperBar 10개 정리") && combined.Words.Contains("Wood 20개 정리")
             && combined.Words.Contains("CopperSword 가방 칸 7")
-            && tidySrc.Contains("missed.Add(EventRecord.StorageTidyNoChest(t.Item, t.Put, AIShareBases.WordOf(SharedBases(), main), reason: miss.Words));")
+            && tidySrc.Contains("missed.Add(EventRecord.StorageTidyNoChest(t.Item, left, AIShareBases.WordOf(SharedBases(), main), reason: why));")
             && tidySrc.Contains("block = ChestBlock.Combine(missedBlocks);")
             && tidySrc.Contains("if (res.Count > 0)") && tidySrc.Contains("emitWaiting?.Invoke();")
             && unusedSrc.Contains("missedEvents.Add(EventRecord.StorageTidyNoChest(p?.Item, p == null ? 0 : 1, null, reason: reason.Words));")

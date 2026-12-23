@@ -325,9 +325,9 @@ public static class TelemetryRound2Tests
         if (a2Hit) stTwo.RangeHits++;
         stTwo.FlushPendingRangeRecHits();
 
-        Program.Check(!aClaimed && !aHeuristic && stOne.RangeHits == 1 && stOne.RangeShots == 1
+        Program.Check(!aClaimed && !aHeuristic && stOne.RangeHits == 1 && stOne.RangeShots == 2
             && a2Claimed && a2Hit && stTwo.RangeHits == 2 && stTwo.RangeShots == 2,
-            $"TR2-3f multi-shooter tally: single hit by untracked shooter B yields rangeHits={stOne.RangeHits} (no double-count); distinct hits by A+B yield rangeHits={stTwo.RangeHits}");
+            $"TR2-3f multi-shooter tally: single hit by untracked shooter B yields rangeHits={stOne.RangeHits} rangeShots={stOne.RangeShots} (no double-count); distinct hits by A+B yield rangeHits={stTwo.RangeHits}");
     }
 
     static void Test4_RoundCountersAndWiring()

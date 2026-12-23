@@ -21,6 +21,15 @@ const old = R.runLine(ctx, { ...u, doneN: undefined, doneM: undefined, cls: 'can
 ok(old.includes('→ 막힘(만들 방법 없음) 2/5,'), 'BR-2 a run without n/m: got/count as before', old);
 const rc = R.runLine(ctx, { ...u, cls: 'root_covered', doneN: 3, doneM: 4 });
 ok(rc.startsWith('[r:s3.7] farm:HeartBerrySeed → 막힘(큰 뿌리가 덮여 있음) 3/4, 1분'), 'BR-2 root_covered class word in CLS_KO', rc);
+for (const [cls, ko] of [
+  ['boss_firepower', '보스전 화력 부족'],
+  ['boss_defeat', '보스전 패배'],
+  ['boss_missing', '보스 못 찾음'],
+  ['boss_unsupported', '미지원 보스'],
+]) {
+  const bl = R.runLine(ctx, { ...u, key: 'hunt:BossLarva', doneN: undefined, doneM: undefined, cls });
+  ok(R.CLS_KO[cls] === ko && bl.includes(`→ 막힘(${ko}),`), `BR-2b ${cls} class word in CLS_KO`, bl);
+}
 
 // BR-3: cancelled by its cause; the other outcomes as the table
 ok(R.outWord('cancelled', '/ai goal gather Wood 3') === '호스트가 취소' && R.outWord('cancelled', '/ai stop') === '호스트가 취소', 'BR-3 cancelled by the host');

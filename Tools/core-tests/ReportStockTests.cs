@@ -418,16 +418,13 @@ public static class ReportStockTests
 
     static void TidyAskJsonValidity()
     {
-        var kept = new List<AIBagTidy.KeptRow> { new AIBagTidy.KeptRow { Item = "Wood", Keep = 0, LeftMinutes = 50 } };
-        foreach (var draft in new[] { null, new BagTidyDraft(), new BagTidyDraft { KeptRows = kept } })
+        foreach (var draft in new[] { null, new BagTidyDraft(), new BagTidyDraft { UnusedGear = new UnusedGearDraft() } })
         {
             string frag = AIReportGear.BagTidyJson(draft, new ReportGearFacts(), Esc);
             string wrapped = "{" + frag.TrimEnd(',') + "}";
             var parsed = ExpJson.Parse(wrapped) as Dictionary<string, object>;
             using var doc = JsonDocument.Parse(wrapped);
-            bool show = draft?.KeptRows.Count > 0;
-            Check(parsed != null && parsed.Count == (show ? 1 : 0)
-                  && doc.RootElement.TryGetProperty("stash_kept", out _) == show,
+            Check(parsed != null && parsed.Count == 0 && !doc.RootElement.EnumerateObject().Any(),
                 $"RG4-25 no gear means no question or storage preview: {frag}");
         }
     }
@@ -545,7 +542,7 @@ public static class ReportStockTests
             new TeamBaseRow { Kind = "chest", Chest = true, Table = true, Base = "본 기지", BaseId = "base", ChestHead = "공용 상자 4개(2초 전 읽음)", ChestCount = 4, OpenedCount = 3, TotalFree = 30, SumText = "본 기지 상자 합(상자 3개) CopperOre 10", UnseenTail = " · 안을 모르는 상자 1개((2,0))", Items = { new TeamBaseItem { Key = "chest:InventoryChest@0,0", X = 0, Y = 0, Mine = true } } },
             new TeamBaseRow { Kind = "chest", Chest = true, Table = true, Outpost = true, Base = "전초기지 tile:100,0", BaseId = "tile:100,0", ChestHead = "공용 상자 1개(5초 전 읽음)", ChestCount = 1, OpenedCount = 1, TotalFree = 18, SumText = "전초기지 tile:100,0 상자 합(상자 1개) 비어 있음", Items = { new TeamBaseItem { Key = "chest:InventoryChest@100,1", X = 100, Y = 1, Mine = true } } },
         };
-        var headFacts = new[] { new TeamChestHeadFact { Counted = true, Empty = 1, Unseen = 1, HostEvent = false } };
+        var headFacts = new[] { new TeamChestHeadFact { Fill = new ChestFill { Chests = 2, Slots = 18, Free = 18, Empty = 1, Unseen = 1 } } };
         var team = AIShareBoard.FitTeamFacts(null, teamRows, null, null, out _, 900, 600, headFacts);
         var renderedBase = AIShareBoard.RenderBaseLines(team);
 
@@ -630,9 +627,9 @@ public static class ReportStockTests
               && !nwDoc.TryGetProperty("targeted_takes", out _),
             "BridgeJson area-summary mode keeps opened GoalTargeted outside items, omits unopened items, preserves PromptVisible contract, and omits empty targeted_takes");
 
-        // 4) TeamChestHeadFact: non-counted HostEvent still renders independently; CountOf excludes keep and unused
-        string hostOnly = AIChestReport.HeadText(new TeamChestHeadFact { Counted = false, HostEvent = true });
+        // 4) TeamChestHeadFact: HostEvent still renders when the chests were not counted
+        string hostOnly = AIChestReport.HeadText(new TeamChestHeadFact { HostEvent = true });
         Check(hostOnly == "본 기지 상자: 호스트 요청 변경 있음",
-            $"C1 TeamChestHeadFact renders HostEvent even when Counted=false: '{hostOnly}'");
+            $"C1 TeamChestHeadFact renders HostEvent even when the chests were not counted: '{hostOnly}'");
     }
 }

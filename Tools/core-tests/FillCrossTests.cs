@@ -262,24 +262,14 @@ public static class FillCrossTests
             "FC15b. crossing rules remain available without a repeated tip or move_hint");
     }
 
-    // Crossing blocks share the protection across kinds. Explicit stash settings override that default.
+    // Crossing blocks go in with a store of the bag like any other block; a lock on the kind keeps them.
     static void X6()
     {
-        TidyItem Row(int bag, int fill, int need = 0, bool on = true, int stash = AIBagStash.NoStash) => new TidyItem { Item = "DirtBlock", Kind = ShareKind.Block, Bag = bag, PlanNeed = need, On = on, Stash = stash, FillKeep = fill };
-        int over = AIShareRules.SurplusOf(Row(250, 200));
-        int putAll = AIShareRules.SurplusOf(Row(250, 200, stash: 0));
-        int putSome = AIShareRules.SurplusOf(Row(250, 200, stash: 30));
-        int keepAll = AIShareRules.SurplusOf(Row(250, 200, stash: AIBagStash.AllStay));
-        var oldPut = AIShareRules.TidyPlan(new List<TidyItem> { Row(250, 200, on: false) }, null);
-        Program.Check(over == 50 && putAll == 250 && putSome == 220 && keepAll == 0
-            && AIShareRules.SurplusOf(Row(300, 200, 60)) == 40 && AIShareRules.SurplusOf(Row(250, 0)) == 250
-            && oldPut.Count == 1 && oldPut[0].Keep == 200 && oldPut[0].Put == 50,
-            "FC16. explicit storage protects 200 crossing blocks, adds later needs and respects stash settings");
-        int left = -1; int a = AIBlockCarry.KeepShare(150, ref left), b = AIBlockCarry.KeepShare(100, ref left), c = AIBlockCarry.KeepShare(80, ref left);
-        Program.Check(a == 150 && b == 50 && c == 0, $"FC16b. 200 together over the kinds (150 + {b} + {c}) — Q1 '종류 상관없이 합쳐'");
-        string tidy = S("AIShare.Tidy.cs");
-        Program.Check(tidy.Contains("if (AIFillCrossGame.IsFillBlock(kv.Key)) row.FillKeep = AIBlockCarry.KeepShare(available, ref fillLeft);") && !tidy.Contains("keepFill"),
-            "FC16c. ReadTidyItems sets the crossing block share");
+        TidyItem Row(int bag, int need = 0, int keep = 0) => new TidyItem { Item = "WallDirtBlock", Kind = ShareKind.Block, Bag = bag, PlanNeed = need, Lock = keep };
+        Program.Check(AIShareRules.SurplusOf(Row(250)) == 250 && AIShareRules.SurplusOf(Row(250, keep: 200)) == 50 && AIShareRules.SurplusOf(Row(300, 60, 200)) == 40
+            && AIShareRules.SurplusOf(Row(250, keep: AIBagLock.All)) == 0,
+            "FC16. crossing blocks: all of them go in; a lock keeps its number on top of later needs");
+        Program.Check(!S("AIShare.Tidy.cs").Contains("AIFillCrossGame"), "FC16b. the tidy rows read no crossing block share");
     }
 
     static void X7()
@@ -333,7 +323,7 @@ public static class FillCrossTests
         Program.Check(ts.Contains("bool kindOff = cellFault && _kindFails.Fail(k);") && ts.Contains("if (cellFault) try { AIWayLayer.Memory.NoteFill(_who, at, k, why, kindOff); } catch { }")
             && ts.Contains("\"가방에 이 칸을 메울 블록 없음\", false); return false; }") && ts.Contains("bool cellFault = c is PlaceSkill fps && (fps.TileFault || fps.FillCellFault) || _crossCutPresses;")
             && place.Contains("FillCellFault = true; return Finish(") && S("Core/AIFillCross.cs").Contains("caps.Banned?.Invoke(x, y) == true") && t.Contains("batch.FillCaps.Banned?.Invoke(vt.x, vt.y) == true") && ts.Contains("_banWhy = twice ? $\"{cellWords} — 같은 칸 두 번째라 걸음을 멈춤\"")
-            && !sh.Contains("S.BagStash.T1Plan =") && sh.Contains("BagTidyT1Held();"),
+            && !sh.Contains("S.BagTidy.T1Plan =") && sh.Contains("BagTidyT1Held();"),
             "FR4b. cell faults and bans are preserved. A skipped final tidy preserves the gear review marker");
         Live1();
     }

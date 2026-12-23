@@ -162,7 +162,7 @@ public sealed class InventorySkill : StubWorkSkill
 }
 public sealed class CraftSkill : StubWorkSkill { }
 public sealed class SmeltSkill : StubWorkSkill { }
-public sealed class PlaceSkill : StubWorkSkill { public bool TileFault; }
+public sealed class PlaceSkill : StubWorkSkill { public bool TileFault; public bool PressRefused; public bool BodyBlocked; }
 public sealed class PlaceTilesSkill : StubWorkSkill { }
 public sealed class CookSkill : StubWorkSkill { public bool IsClearout; }
 public static class AICombatChoices { public static int N; public static bool On; public static float AllKilledAt = -999f; public static void End(string why) { On = false; } }
@@ -171,16 +171,15 @@ public static partial class AIShare
     internal static List<ObjectID> AvailWallBag(World w, Entity p) => new List<ObjectID>();
     internal static void DeferIdleYield() { }
     internal static void DeferIdleEnded(bool ok) { }
-    internal static void SortYield() { }
-    internal static void SortEnded(bool done, string reason, float now) { }
     internal static void OwedStoreEnded(PlanStep cur, bool done) { }
     internal static ShareWalk MyWalk => null;
     public static Func<PlanStep, int, string, ExpandResult> TestStoreRouteExpandHook;
+    public static string LastRouteAsked;
     public static Func<PlanStep, bool> TestOwedStoreIsRoutedHook;
     public static string TestOwedStoreHeldText = "다른 멤버 몫 보유 중";
-    internal static ExpandResult StoreRouteExpand(World server, Entity player, PlanStep st, int moved, out StoreAsk ask, string skipWhere = null, ICollection<string> avoidedChests = null, bool clearNamedKey = false, bool forceUnused = false)
+    internal static ExpandResult StoreRouteExpand(World server, Entity player, PlanStep st, int moved, out StoreAsk ask, string skipWhere = null, ICollection<string> avoidedChests = null, string asked = null)
     {
-        ask = null;
+        ask = null; LastRouteAsked = asked;
         return TestStoreRouteExpandHook != null ? TestStoreRouteExpandHook(st, moved, skipWhere) : null;
     }
     internal static bool OwedStoreIsRouted(PlanStep st) => TestOwedStoreIsRoutedHook != null && TestOwedStoreIsRoutedHook(st);
@@ -208,7 +207,8 @@ public static partial class AIShare   // chest sorting, store routes, shares, ti
     public static void HostStoreBound(AIGoal g) { }
     public static bool IsChestItem(World server, ObjectID id) => false;
     public static ShareBase StandingBase(float x, float y) => default;
-    public static ChestPlaceDecision ChestPlaceCheckAt(World server, Entity player, int x, int y, bool craft, ObjectID item = ObjectID.None, int count = 1, string source = null) => new ChestPlaceDecision();
+    internal static bool StoreBase(World server, Entity player, string where, out ShareBase b) { b = default; return false; }
+    public static ChestPlaceDecision ChestPlaceCheckAt(World server, int x, int y, bool craft, ObjectID item = ObjectID.None, string source = null) => new ChestPlaceDecision();
     public static void ChestTaken(ChestPlaceDecision d) { }
     internal static void BindShown(string source) { }
 }

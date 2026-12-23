@@ -30,5 +30,6 @@ internal static partial class TestGroups
         ("FARMBEDS", FarmBedsTests.Run),   // the farm_plan answer's beds (Core/AIFarmBeds.cs): the shape, the bed tiles, the crop's tiles, the 40 fix cap, the block simulation, no beds, off, not known, widening
         ("FRC", FarmRootConfirmTests.Run), // pre-execution 1-time confirmation gate for root-spreading seed planting outside farm_plan.Crops
         ("FS", FarmScriptTests.Run),       // farm step script rules (Core/AIFarmScript.cs): auto priority, seed selection, hoe+GroundFix, end contract, stall & interrupts
+        ("TB", TileBlockerRulesTests.Run), // generic tile-blocker classification, transient deferral, and failure detail formatting
     };
 }

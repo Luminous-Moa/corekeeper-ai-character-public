@@ -35,6 +35,7 @@ public static class GatherScriptTests
         HaveDrop();   // 채집 얻음 셈 (have-fix, 2026-11-13)
         Stage2BlindAndPreferDig();
         ToolShortBlock();   // R5t
+        TripStopZoneRestAndFogHint();
     }
 
     // R5t: the step ends blocked when no goal target is left to take and the main goal's targets left are ones the tool cannot break
@@ -1037,5 +1038,121 @@ namespace GatherBlindCostNS
         Program.Check(gs.Contains("Blind = t.digBlind") && gs.Contains("TryBlindCachedPlan") && gs.Contains("s.End")
             && blindIsolatedAst && blindCostZero,
             $"GS stage2 wiring & blind cost isolation: ast={blindIsolatedAst}, blindNullLeavesZeroCost={blindCostZero}");
+    }
+
+    static void TripStopZoneRestAndFogHint()
+    {
+        GatherFacts FObs(float now, int seenBucket, int observedCells, AIWayMemory way = null, float x = 0f, float y = 0f)
+        {
+            var f = F(now, seen: seenBucket, x: x, y: y);
+            f.ObservedCells = observedCells;
+            f.Way = way;
+            return f;
+        }
+
+        var mem = new AIWayMemory();
+        var st = new GatherScriptState(1) { Way = mem };
+        var ore1 = Remembered(30, 0, 30f);            // far (> 14), within Q1NearCost (40)
+        var ore2 = Remembered(33, 2, 33f);            // same vein / within Chebyshev 8, far (> 14)
+        var oreFarOther = Remembered(50, 0, 50f);     // outside Chebyshev 8
+        var oreNear = Remembered(10, 2, 10f);         // within 14 tiles (not far)
+        var exitEast = Exit(4, 0, true, path: 12); exitEast.HasFrontier = true; exitEast.FX = 25f; exitEast.FY = 0f;
+        var exitWest = Exit(-4, 0, true, path: 10); exitWest.HasFrontier = true; exitWest.FX = -25f; exitWest.FY = 0f;
+        var wait = Row("wait", "wait");
+
+        // 1. Pick ore1 with AIWayMemory connected beforehand, then TripStop with fog ahead and real-time observedCells=160 (prior Decide had 150)
+        var rows1 = new List<GatherRow> { ore1, ore2, exitEast, exitWest, wait };
+        var p1 = st.Decide(rows1, FObs(10f, 10, 150, mem), P);
+        bool pickedOre1 = K(rows1, p1) == "dig:30,0";
+        st.NoteEnd("dig:30,0", 1, "먼 목표 (30,0) 쪽으로 아는 땅에서 더 가까워질 길이 없어 멈춤(지금 직선 30칸·가장 가까웠던 30칸; 목표 쪽은 아직 못 본 땅(경계 6칸))", 12f, P, failedUnseen: true, observedCells: 160);
+        var hint0 = st.FogHint(12.5f, 0f, 0f, 160);
+        bool hintSet = hint0.HasValue && hint0.Value == (30, 0) && mem.Live.Count == 0;
+
+        // 2. Adjacent far ore2 deferred in StepDefer (not AIWayMemory); exploration picked toward (30,0) even with NO remembered ores at all
+        var rows2 = new List<GatherRow> { ore2, exitEast, exitWest, wait };
+        var p2 = st.Decide(rows2, FObs(13f, 10, 160, mem), P);
+        bool ore2Deferred = st.Excluded("dig:33,2", 13f) && mem.Live.Count == 0;
+        bool exploresTowardHint = K(rows2, p2) == exitEast.Key && p2.Rule == "R6c-걸어서새곳";
+
+        var stSoloHint = new GatherScriptState(10) { Way = mem };
+        stSoloHint.Decide(new List<GatherRow> { ore1, wait }, FObs(0f, 10, 160, mem), P);
+        stSoloHint.NoteEnd("dig:30,0", 1, "먼 목표 (30,0) 쪽으로 아는 땅에서 더 가까워질 길이 없어 멈춤(지금 직선 30칸·가장 가까웠던 30칸; 목표 쪽은 아직 못 본 땅(경계 6칸))", 1f, P, failedUnseen: true, observedCells: 160);
+        var rowsNoRem = new List<GatherRow> { exitEast, exitWest, wait };
+        var pSolo = stSoloHint.Decide(rowsNoRem, FObs(2f, 10, 160, mem), P);
+        bool soloHintToward = K(rowsNoRem, pSolo) == exitEast.Key && pSolo.Rule == "R6c-걸어서새곳";
+
+        // 3. 1-tile ObservedCells boundaries (SeenCells bucket stays constant at 10 throughout):
+        //    - < 6s (t=17.9s, elapsed 5.9s) with +8 tiles (168) -> still held
+        //    - >= 6s (t=18.1s, elapsed 6.1s) with +7 tiles (167) -> still held (also verifies NoteEnd used 160, not stale 150)
+        //    - >= 6s (t=18.2s) with +8 tiles (168) -> released and ore2 selected
+        var pBeforeMin = st.Decide(rows2, FObs(17.9f, 10, 168, mem), P);
+        bool heldBefore6s = st.Excluded("dig:33,2", 17.9f) && K(rows2, pBeforeMin) != "dig:33,2";
+        var pPlus7 = st.Decide(rows2, FObs(18.1f, 10, 167, mem), P);
+        bool heldAtPlus7 = st.Excluded("dig:33,2", 18.1f) && K(rows2, pPlus7) != "dig:33,2";
+        var pPlus8 = st.Decide(rows2, FObs(18.2f, 10, 168, mem), P);
+        bool releasedAtPlus8 = !st.Excluded("dig:33,2", 18.2f) && K(rows2, pPlus8) == "dig:33,2" && mem.Live.Count == 0;
+
+        // 4. Radius/distance boundaries and unified FogHint immediate invalidation (arrival and +24 observed tiles)
+        var st2 = new GatherScriptState(2);
+        st2.Decide(new List<GatherRow> { ore1, wait }, FObs(0f, 3, 50), P);
+        st2.NoteEnd("dig:30,0", 1, "먼 목표 (30,0) 쪽으로 아는 땅에서 더 가까워질 길이 없어 멈춤(지금 직선 30칸·가장 가까웠던 30칸; 목표 쪽은 아직 못 본 땅(경계 4칸))", 1f, P, failedUnseen: true, observedCells: 50);
+        st2.Decide(new List<GatherRow> { ore2, oreFarOther, oreNear, wait }, FObs(2f, 3, 50), P);
+        bool scopeOk = st2.Excluded("dig:33,2", 2f) && !st2.Excluded("dig:50,0", 2f) && !st2.Excluded("dig:10,2", 2f);
+        bool hintKeptAtPlus23 = st2.FogHint(10f, 0f, 0f, 50 + GatherScriptState.FogHintSeenGain - 1).HasValue;
+        bool hintClearedByPlus24 = !st2.FogHint(10f, 0f, 0f, 50 + GatherScriptState.FogHintSeenGain).HasValue;
+
+        var stArrive = new GatherScriptState(3);
+        stArrive.Decide(new List<GatherRow> { ore1, wait }, FObs(0f, 3, 50), P);
+        stArrive.NoteEnd("dig:30,0", 1, "먼 목표 (30,0) 쪽으로 아는 땅에서 더 가까워질 길이 없어 멈춤(지금 직선 30칸·가장 가까웠던 30칸; 목표 쪽은 아직 못 본 땅(경계 4칸))", 1f, P, failedUnseen: true, observedCells: 50);
+        bool hintClearedOnArriveDirect = !stArrive.FogHint(2f, 25f, 0f, 50).HasValue;   // dist 5 <= 8 clears immediately before Decide
+
+        // 5. Proximity release: far ore (33,2) deferred via TripZoneRest at (0,0) releases immediately when player approaches (25,2) (dist 8 <= 14),
+        //    while HardFail on the same ore stays deferred on proximity
+        var stProx = new GatherScriptState(4);
+        stProx.Decide(new List<GatherRow> { ore1, wait }, FObs(0f, 5, 100), P);
+        stProx.NoteEnd("dig:30,0", 1, "먼 목표 (30,0) 쪽으로 아는 땅에서 더 가까워질 길이 없어 멈춤(지금 직선 30칸·가장 가까웠던 30칸; 목표 쪽은 아직 못 본 땅(경계 4칸))", 1f, P, failedUnseen: true, observedCells: 100);
+        stProx.Decide(new List<GatherRow> { ore2, exitEast, wait }, FObs(2f, 5, 100), P);
+        bool farDeferred = stProx.Excluded("dig:33,2", 2f) && stProx.IsRememberedResting("dig:33,2", 33, 2, 33f, 2f);
+        bool notRestingNear = !stProx.IsRememberedResting("dig:33,2", 33, 2, 8f, 3f);
+        var ore2Near = Remembered(33, 2, 8f);
+        var rowsNear = new List<GatherRow> { ore2Near, exitEast, wait };
+        var pNear = stProx.Decide(rowsNear, FObs(3f, 5, 100, x: 25f, y: 2f), P);
+        bool releasedOnApproach = !stProx.Excluded("dig:33,2", 3f) && K(rowsNear, pNear) == "dig:33,2";
+
+        var stHard = new GatherScriptState(5);
+        stHard.Decide(new List<GatherRow> { ore2, wait }, FObs(0f, 5, 100), P);
+        stHard.NoteEnd("dig:33,2", 1, "도구 부족", 1f, P, observedCells: 100);
+        stHard.Decide(new List<GatherRow> { ore2Near, wait }, FObs(3f, 5, 100, x: 25f, y: 2f), P);
+        bool hardKeptNear = stHard.Excluded("dig:33,2", 3f) && stHard.IsRememberedResting("dig:33,2", 33, 2, 8f, 3f);
+
+        // 6. Zone center update prunes previously deferred keys now outside the shifted radius
+        var stShift = new GatherScriptState(6);
+        var oreLeft = Remembered(23, 0, 23f);   // within 8 of (30,0), outside 8 of (36,0)
+        var oreRight = Remembered(36, 0, 36f);  // within 8 of (30,0) -> updates zone center to (36,0)
+        stShift.Decide(new List<GatherRow> { ore1, wait }, FObs(0f, 5, 100), P);
+        stShift.NoteEnd("dig:30,0", 1, "먼 목표 (30,0) 쪽으로 아는 땅에서 더 가까워질 길이 없어 멈춤(지금 직선 30칸·가장 가까웠던 30칸; 목표 쪽은 아직 못 본 땅(경계 4칸))", 1f, P, failedUnseen: true, observedCells: 100);
+        stShift.Decide(new List<GatherRow> { oreLeft, wait }, FObs(2f, 5, 100), P);
+        bool leftDeferredBeforeShift = stShift.Excluded("dig:23,0", 2f);
+        stShift.Decide(new List<GatherRow> { oreRight, wait }, FObs(3f, 5, 100), P);
+        stShift.CommitKey = "dig:36,0"; stShift.CommitRunKey = "dig:36,0"; stShift.CommitCat = GatherScriptState.CatTarget;
+        stShift.NoteEnd("dig:36,0", 1, "먼 목표 (36,0) 쪽으로 아는 땅에서 더 가까워질 길이 없어 멈춤(지금 직선 36칸·가장 가까웠던 36칸; 목표 쪽은 아직 못 본 땅(경계 4칸))", 4f, P, failedUnseen: true, observedCells: 100);
+        bool leftReleasedAfterShift = !stShift.Excluded("dig:23,0", 4f);
+
+        // 7. Wiring check in AIBrain.GatherScript.cs and AIBrain.Candidates.Explore.cs
+        string gs = Src("AIBrain.GatherScript.cs"), ex = Src("AIBrain.Candidates.Explore.cs");
+        bool wired = gs.Contains("s.FailedUnseen") && gs.Contains("AITravel.ObservedCount")
+            && gs.Contains("f.ObservedCells = AITravel.ObservedCount;")
+            && gs.Contains("IsRememberedResting(c.key, c.tile.x, c.tile.y, dist, now)")
+            && gs.Contains("st.FogHint(now, mePos.x, mePos.y, obsNow)")
+            && gs.Contains("GatherRememberedAllResting") && gs.Contains("GatherExploreToward")
+            && ex.Contains("AIBrain.GatherExploreToward(lRemember, o.pos.xz, Time.realtimeSinceStartup)")
+            && ex.Contains("AIBrain.GatherRememberedAllResting(lRemember, o.pos.xz, Time.realtimeSinceStartup)");
+
+        Program.Check(pickedOre1 && hintSet && ore2Deferred && exploresTowardHint && soloHintToward
+            && heldBefore6s && heldAtPlus7 && releasedAtPlus8
+            && scopeOk && hintKeptAtPlus23 && hintClearedByPlus24 && hintClearedOnArriveDirect
+            && farDeferred && notRestingNear && releasedOnApproach && hardKeptNear
+            && leftDeferredBeforeShift && leftReleasedAfterShift && wired,
+            $"GS trip-stop zone rest & fog hint: picked={pickedOre1} hint={hintSet} deferNoWayMem={ore2Deferred} exploreToward={exploresTowardHint} soloHint={soloHintToward} 6s={heldBefore6s} +7={heldAtPlus7} +8={releasedAtPlus8} scope={scopeOk} hint23={hintKeptAtPlus23} hint24={hintClearedByPlus24} arriveClear={hintClearedOnArriveDirect} prox=({farDeferred},{notRestingNear},{releasedOnApproach}) hard={hardKeptNear} shift=({leftDeferredBeforeShift},{leftReleasedAfterShift}) wired={wired}");
     }
 }

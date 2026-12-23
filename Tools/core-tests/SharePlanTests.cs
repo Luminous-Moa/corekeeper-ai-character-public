@@ -163,20 +163,20 @@ public static class SharePlanTests
         var f = new IdleFacts { InBase = true, InBag = i => 1, WaitRow = 0 };
         st.Note(AIIdleWork.Decide(st, f, P));
         string inWait = st.NowText();
-        f.SortTake = () => new IdleSortPick { Item = "Wood", Count = 2, From = "chest:1,1", To = "chest:2,2" };
+        f.UnusedTake = () => new IdleUnusedPick { Item = "TinSword", From = "chest:1,1", Slot = 2 };
         st.Note(AIIdleWork.Decide(st, f, P));
-        string sorted = st.NowText();
+        string unused = st.NowText();
         st.Note(new IdleDecision { Action = "keep", InBase = true }); string kept = st.NowText();
         var st2 = new IdleWorkState(); st2.Start("멈춤", 0f);
         var fo = new IdleFacts { InBase = false, InBag = i => 0, WaitRow = 0 }; fo.Ores.Add((3, "CopperOre", false));
         st2.Note(AIIdleWork.Decide(st2, fo, P)); string ore = st2.NowText();
         fo.Ores.Clear(); st2.Note(AIIdleWork.Decide(st2, fo, P)); string outWait = st2.NowText();
         var st3 = new IdleWorkState(); st3.Start("멈춤", 0f);
-        var fd = new IdleFacts { InBase = true, InBag = i => 6 }; fd.Deposits.Add(("CopperBar", 4, "chest:-2,1"));
+        var fd = new IdleFacts { InBase = true, InBag = i => 6 }; fd.Deposits.Add(("CopperBar", 4, "chest:-2,1", -1));
         st3.Note(AIIdleWork.Decide(st3, fd, P)); string dep = st3.NowText();
-        Program.Check(inWait == "기지 안 기다림" && sorted == "정리" && kept == sorted && ore == "기지 밖 CopperOre 캐는 중" && outWait == "기지 밖 기다림" && dep == "맡기기 CopperBar→공용 상자",
-            $"SPI: the words — '{inWait}' / '{sorted}' (kept while it goes on: '{kept}') / '{ore}' / '{outWait}' / '{dep}'");
-        Program.Check(AIShareBoard.NowText(-1, 0, "", sorted) == "대기 작업: 정리" && AIShareBoard.NowText(0, 2, "craft CopperHelm 1", sorted) == "1/2 craft CopperHelm 1",
+        Program.Check(inWait == "기지 안 기다림" && unused == "안 쓰는 장비 모으기" && kept == unused && ore == "기지 밖 CopperOre 캐는 중" && outWait == "기지 밖 기다림" && dep == "맡기기 CopperBar→공용 상자",
+            $"SPI: the words — '{inWait}' / '{unused}' (kept while it goes on: '{kept}') / '{ore}' / '{outWait}' / '{dep}'");
+        Program.Check(AIShareBoard.NowText(-1, 0, "", unused) == "대기 작업: 안 쓰는 장비 모으기" && AIShareBoard.NowText(0, 2, "craft CopperHelm 1", unused) == "1/2 craft CopperHelm 1",
             "SPI: team.members.now — '대기 작업: …' only with no plan step");
         st.Stop("답: set");
         Program.Check(st.NowText() == "", "SPI: the idle work ended (a set answer) — no words");
@@ -507,7 +507,7 @@ public static class SharePlanTests
         var P = IdleWorkParams.Default;
         var st = new IdleWorkState(); st.Start("멈춤", 0f);
         var f = new IdleFacts { InBase = true, InBag = i => i == "CopperBar" ? 6 : 1, WaitRow = 1 };
-        f.Deposits.Add(("CopperBar", 4, "chest:-2,1"));
+        f.Deposits.Add(("CopperBar", 4, "chest:-2,1", -1));
         var d = AIIdleWork.Decide(st, f, P);
         Program.Check(d.Action == "deposit" && d.Item == "CopperBar" && d.DepositCount == 4 && d.DepositWhere == "chest:-2,1" && d.Line == "IDLE inbase=y by=base action=deposit CopperBar",
             "SPQ R3 2b: at the base the owed deposit goes first: " + d.Line);

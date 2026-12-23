@@ -320,7 +320,7 @@ for (const [what, o] of [['stdin/stdout not a terminal', { isTTY: false }], ['a 
   const full = userSteps.flatMap((s) => [...s.matchAll(/setup\.cmd" (\w+)/g)].map((m) => m[1]));
   const said = userSteps.map((s) => (s.split('- 전할 말')[1] || '').split('- 확인')[0]);
   ok(userSteps.length >= 6 && said.every((t) => t && !t.includes('SETUP')) && full.length >= 4 && full.every((k) => COMMANDS[k]), `INSTALL.md: steps handed to the user give the full command, never SETUP (${[...new Set(full)].join(', ')})`);
-  ok(/PowerShell: `& "\$env:LOCALAPPDATA/.test(doc) && /cmd[^\n]*: `"%LOCALAPPDATA%/.test(doc) && !/npm config/.test(doc) && /값은 묻지 않는다/.test(doc), 'INSTALL.md: SETUP in PowerShell and cmd form, no npm settings to change, key values never asked');
+  ok(/PowerShell: `& "/.test(doc) && /cmd[^\n]*: `"/.test(doc) && !/npm config/.test(doc) && /값은 묻지 않는다/.test(doc), 'INSTALL.md: SETUP in PowerShell and cmd form, no npm settings to change, key values never asked');
 }
 
 fs.rmSync(T, { recursive: true, force: true });

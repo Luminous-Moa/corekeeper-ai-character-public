@@ -563,9 +563,10 @@ test('stage 8c rule: all 11 legacy patterns detected, clean new phrases pass wit
     assert.equal(mNew['events.structured_8c'].length, 1, `${tag} new line must count positively in events.structured_8c`);
   }
 
-  // 2) Kept 5 prefixes vs changed 11 new lines: kept separated from changed; combined passes with events.legacy_prefix === 0 and changed_clean > 0
+  // 2) Kept 6 prefixes vs changed 11 new lines: kept separated from changed; combined passes with events.legacy_prefix === 0 and changed_clean > 0
   const keptLines = [
     'stash: 계획이 거절되어 지정도 받지 않음',
+    'lock: CopperPickaxe 적용 안 됨(장비는 gear로 정함)',
     'gear: CopperSword 가방 칸 2 → [안 씀] chest:1,2 넣음',
     'store: 아직 안 넣음 — 넣을 상자 없음',
     'tidy: Wood 3 → [재료] chest:1,2',
@@ -629,7 +630,7 @@ test('stage 8c rule: all 11 legacy patterns detected, clean new phrases pass wit
   });
   assert.equal(msKeptOnly.events_8c.kept_prefix, keptLines.length);
   assert.equal(msKeptOnly.events_8c.changed_clean, 0);
-  assert.match(msKeptOnly.rule.events_8c.occurred, /^fail \(unobserved: 0 changed 8c events, kept_prefix=5\)/);
+  assert.match(msKeptOnly.rule.events_8c.occurred, /^fail \(unobserved: 0 changed 8c events, kept_prefix=6\)/);
   assert.equal(msKeptOnly.ok, false);
 
   const runKeptOnly = mkTemp('pc-stage8c-kept-only-');
@@ -637,7 +638,7 @@ test('stage 8c rule: all 11 legacy patterns detected, clean new phrases pass wit
   fs.writeFileSync(path.join(runKeptOnly, 'prompts', 's1', 'old.txt'), prompt(keptOnly));
   fs.writeFileSync(path.join(runKeptOnly, 'prompts', 's1', 'new.txt'), prompt(keptOnly));
   const mKeptOnly = metrics({ run: runKeptOnly, stage: '8c', allowUnmeasured: true });
-  assert.match(mKeptOnly.rule.events_8c.occurred, /^fail \(unobserved: 0 changed 8c events, kept_prefix=5\)/);
+  assert.match(mKeptOnly.rule.events_8c.occurred, /^fail \(unobserved: 0 changed 8c events, kept_prefix=6\)/);
   assert.equal(mKeptOnly.ok, false);
 
   // 2c) Zero positive 8c events (neither kept nor changed) MUST fail events_8c.occurred and ok === false

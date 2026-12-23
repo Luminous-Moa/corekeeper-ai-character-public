@@ -42,7 +42,7 @@ function makeBaseScenario({ trigger = 'periodic', slim = true, standing = '', no
   const tail = unseen.length ? ` · 안을 모르는 상자 ${unseen.length}개((${unseen[0].at.join(',')}))` : '';
   const itemsStr = Object.keys(scopeItems).sort().map((k) => `${k} ${scopeItems[k]}`).join('·') || '없음';
   const sumLine = `${head}: 본 기지 상자 합(상자 ${chests.filter((c) => c.opened && !c.noway).length}개) ${itemsStr}${tail}`;
-  const baseArr = ['본 기지 상자: 빈 상자 1'];
+  const baseArr = ['본 기지 상자 1개: 18칸 중 0칸 참(0%) · 빈칸 18 · 통째로 빈 상자 1개'];
   while (baseArr.length < baseLineIndex) baseArr.push('CopperAnvil 1개: station:CopperAnvil@1,1 바로 씀');
   baseArr.push(sumLine);
   if (noway.length) baseArr.push(`가는 길 없는 상자 1개: chest:InventoryChest@${noway[0].at.join(',')}`);
@@ -227,7 +227,7 @@ console.log('SBC2. formatBaseChests LOD 0, LOD 1 role folding, single attributio
       state: {
         work: { goal_now: { text: '없음', by: 'none' } },
         body: { me: { hp: '100/100', hunger: 80, tile: '0,0', bag: {} } },
-        world: { team: { base: ['본 기지 상자: 빈 상자 0', lMain, '가는 길 없는 상자 1개: chest:InventoryChest@3,0', lOut1, lOut2] }, chests: [], places: [], can_do: {} },
+        world: { team: { base: ['본 기지 상자 3개: 54칸 중 30칸 참(56%) · 빈칸 24', lMain, '가는 길 없는 상자 1개: chest:InventoryChest@3,0', lOut1, lOut2] }, chests: [], places: [], can_do: {} },
       },
       recent: {},
     };

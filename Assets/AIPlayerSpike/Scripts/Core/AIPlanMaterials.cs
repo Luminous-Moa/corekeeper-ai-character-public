@@ -526,10 +526,14 @@ public static class AIPlanMaterials
                     if (item == null) break;
                     int want = Math.Max(1, s.Count), have = Get(bag, item), use = Math.Min(want, have);
                     if (use < want) Short(i, s, item, want, have, $"가방 {have}");
-                    Add(bag, item, -use); BagUse(item, use);
+                    Add(bag, item, -use);
+                    // a rect / line places one on each of its tiles
+                    if (s.Do == "place" && AIPlaces.Parse(s.Where, out var at, out _) && at.IsShape) use = (int)Math.Min(AIPlaces.ShapeCount(at), have);
+                    BagUse(item, use);
                     break;
                 }
                 case "cook": case "maintain":
+                    if (!AIInventoryGoalForm.NoItem(s.Second)) sw.UnknownNeed.Add(s.Second);
                     if (item != null) sw.UnknownNeed.Add(item);   // 공용생활 I5: a step of unknown cost may use it — kept out of the tidy
                     break;
                 case "farm":

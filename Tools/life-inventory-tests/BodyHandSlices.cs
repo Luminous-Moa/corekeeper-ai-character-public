@@ -9,7 +9,6 @@ private static bool TryReadMiningCandidate(World server, DynamicBuffer<Contained
         if (slot < 0 || slot >= buf.Length) return false;
         var item = buf[slot];
         if (item.objectID == ObjectID.None || PlayerController.ItemIsBroken(item.objectData)) return false;
-        if (AIShare.SortCarried(buf, item.objectID)) return false;
         ObjectInfo info = PugDatabase.GetObjectInfo(item.objectID, item.variation);
         if (info == null || !AIHandCapabilities.MinesTarget(info.objectType.ToString(), item.objectID.ToString(), wall)) return false;
         int bonus = 0;
@@ -39,7 +38,7 @@ internal static int ChooseSlot(World server, Entity player, bool forMining, out 
         if (!em.HasBuffer<ContainedObjectsBuffer>(player)) return -1;
         var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
         int held = HeldHotbarSlot(em, player);
-        if (!forMining && held >= 0 && held < 10 && held < buf.Length && buf[held].objectID != ObjectID.None && !PlayerController.ItemIsBroken(buf[held].objectData) && !AIShare.SortCarried(buf, buf[held].objectID))
+        if (!forMining && held >= 0 && held < 10 && held < buf.Length && buf[held].objectID != ObjectID.None && !PlayerController.ItemIsBroken(buf[held].objectData))
         {
             ObjectInfo hi = PugDatabase.GetObjectInfo(buf[held].objectID, buf[held].variation);
             if (hi != null && AIHandCapabilities.IsWeapon(hi.objectType.ToString())) { what = buf[held].objectID.ToString(); return held; }
@@ -53,7 +52,6 @@ internal static int ChooseSlot(World server, Entity player, bool forMining, out 
             if (id == ObjectID.None) { if (empty < 0) empty = i; continue; }
             ObjectInfo info = PugDatabase.GetObjectInfo(id, buf[i].variation);
             if (info == null) continue;
-            if (AIShare.SortCarried(buf, id)) continue;
             if (forMining)
             {
                 bool mines = AIHandCapabilities.MinesTarget(info.objectType.ToString(), id.ToString(), wall);
@@ -136,7 +134,6 @@ private static int BagTool(DynamicBuffer<ContainedObjectsBuffer> buf, int end, O
         for (int i = 10; i < end; i++)
         {
             if (buf[i].objectID == ObjectID.None) continue;
-            if (AIShare.SortCarried(buf, buf[i].objectID)) continue;   // 상자분류정리 K7 review-k7 F2: a sort carry is no tool / weapon to fetch (off: never)
             ObjectInfo info = PugDatabase.GetObjectInfo(buf[i].objectID, buf[i].variation);
             if (info != null && (type == ObjectType.MeleeWeapon ? AIHandCapabilities.IsWeapon(info.objectType.ToString()) : type == ObjectType.MiningPick ? AIHandCapabilities.MinesTarget(info.objectType.ToString(), buf[i].objectID.ToString(), wall) : info.objectType == type) && !PlayerController.ItemIsBroken(buf[i].objectData)) return i;
         }
@@ -296,7 +293,6 @@ internal static int WeaponSlotForAttack(World server, Entity player, out string 
             if (buf[i].objectID == ObjectID.None) continue;
             ObjectInfo info = PugDatabase.GetObjectInfo(buf[i].objectID, buf[i].variation);
             if (info == null || !AIHandCapabilities.IsWeapon(info.objectType.ToString())) continue;
-            if (AIShare.SortCarried(buf, buf[i].objectID)) continue;   // 상자분류정리 K7 (검수 B10): a sort carry is not mine to fight with (off: never)
             bool br = PlayerController.ItemIsBroken(buf[i].objectData);
             if (!br) { bag = i; break; }
             if (bag < 0 && !hotWeapon) bag = i;   // a broken one only when the hotbar has no weapon at all
@@ -325,7 +321,7 @@ private static bool TryMeleeObjectSlot(World server, Entity player, bool execute
         for (int i = 0; i < hotEnd; i++)
         {
             var id = buf[i].objectID;
-            if (id == ObjectID.None || AIShare.SortCarried(buf, id) || PlayerController.ItemIsBroken(buf[i].objectData)) continue;
+            if (id == ObjectID.None || PlayerController.ItemIsBroken(buf[i].objectData)) continue;
             ObjectInfo info = PugDatabase.GetObjectInfo(id, buf[i].variation);
             if (info != null && info.objectType == ObjectType.MeleeWeapon)
             {
@@ -337,7 +333,7 @@ private static bool TryMeleeObjectSlot(World server, Entity player, bool execute
         for (int i = 10; i < end; i++)
         {
             var id = buf[i].objectID;
-            if (id == ObjectID.None || AIShare.SortCarried(buf, id) || PlayerController.ItemIsBroken(buf[i].objectData)) continue;
+            if (id == ObjectID.None || PlayerController.ItemIsBroken(buf[i].objectData)) continue;
             ObjectInfo info = PugDatabase.GetObjectInfo(id, buf[i].variation);
             if (info != null && info.objectType == ObjectType.MeleeWeapon) { bag = i; break; }
         }
@@ -389,7 +385,6 @@ private static bool TryAttackNonMelee(World server, Entity player, out string no
             if (buf[i].objectID == ObjectID.None) continue;
             ObjectInfo info = PugDatabase.GetObjectInfo(buf[i].objectID, buf[i].variation);
             if (info == null || !AIHandCapabilities.IsWeapon(info.objectType.ToString())) continue;
-            if (AIShare.SortCarried(buf, buf[i].objectID)) continue;
             bool br = PlayerController.ItemIsBroken(buf[i].objectData);
             if (!br) { bag = i; break; }
             if (bag < 0 && !hotWeapon) bag = i;

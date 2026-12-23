@@ -84,17 +84,16 @@ public static class ShareLive1Tests
         var g3b = r3b.Count("Gemini", "CopperBar", st3b, 2000);
         Program.Check(g3b.UsableNow == 2 && g3b.OthersBacked == 2, $"SL1-D3b. the furnace holds Claude's 2: backed 2 kept (pool 8 − 2 − 4 = 2) ({g3b.UsableNow},{g3b.OthersBacked})");
 
-        // ---- D5 (seg-k-sp-l1-try2 t=1795.7): the T1 tidy stored PlayerGrave 1 into the shared chest — the grave item is a placeable the
-        // base's own tidy stores (AIBase.StorableKind), so the surplus table read it as Block (keep 0). Grave and unique pieces stay.
+        // ---- D5: the grave item and a unique crafting piece go in with the rest; the one the LLM locked stays
         var bag5 = new List<TidyItem>
         {
-            new TidyItem { Item = "PlayerGrave", Kind = AIShareRules.KeepAlways("PlayerGrave", "PlaceablePrefab") ? ShareKind.Other : ShareKind.Block, Bag = 1 },
-            new TidyItem { Item = "CrystalSkullShard", Kind = AIShareRules.KeepAlways("CrystalSkullShard", "UniqueCraftingComponent") ? ShareKind.Other : ShareKind.Material, Bag = 1 },
-            new TidyItem { Item = "CopperOre", Kind = AIShareRules.KeepAlways("CopperOre", "NonUsable") ? ShareKind.Other : ShareKind.Material, Bag = 7 },
+            new TidyItem { Item = "PlayerGrave", Kind = ShareKind.Special, Bag = 1 },
+            new TidyItem { Item = "CrystalSkullShard", Kind = ShareKind.Special, Bag = 1, Lock = AIBagLock.All },
+            new TidyItem { Item = "CopperOre", Kind = ShareKind.Material, Bag = 7 },
         };
         var put5 = AIShareRules.TidyPlan(bag5, null);
-        Program.Check(put5.Count == 1 && put5[0].Item == "CopperOre" && put5[0].Put == 7 && AIShareRules.KeepAlways(AIGraveRules.GraveItem, null) && !AIShareRules.KeepAlways("Wood", "NonUsable"),
-            $"SL1-D5. the tidy stores CopperOre 7 only: PlayerGrave (the grave item) and a unique crafting piece stay in the bag ({put5.Count})");
+        Program.Check(put5.Count == 2 && put5[0].Item == "CopperOre" && put5[0].Put == 7 && put5[1].Item == "PlayerGrave" && put5[1].Put == 1,
+            $"SL1-D5. the tidy stores CopperOre 7 and PlayerGrave 1; the locked unique crafting piece stays in the bag ({put5.Count})");
 
         // ---- D6 (seg-k-sp-l2c t=796.9 → 802.9 / 803.5): Gemini's take of 2 at the furnace got 1; the last ore left the input and the
         // bar was not in the output yet — 'nothing more comes for me' (Done, 1 short) 0.6 s before the bar came out.

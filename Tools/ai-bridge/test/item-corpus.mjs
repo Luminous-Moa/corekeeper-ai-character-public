@@ -127,7 +127,7 @@ function checkAnswers(names) {
       for (const k of ['item', 'second']) if (step[k]) step[k] = names.displayOf(step[k]);
       if (step.where) step.where = names.translateText(step.where);
     }
-    for (const k of ['stash', 'valuable']) if (shown[k]) {
+    for (const k of ['lock', 'valuable']) if (shown[k]) {
       shown[k] = Object.fromEntries(Object.entries(shown[k]).map(([id, v]) => [names.displayOf(id), v]));
     }
     for (const k of ['avoid', 'base']) for (const row of [shown[k]].flat()) {

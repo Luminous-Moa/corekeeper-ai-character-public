@@ -43,15 +43,6 @@ public static partial class UnusedTests
             && !AIUnusedMove.Repick(mv) && AIUnusedMove.Repick(share) && AIUnusedMove.StepCheck(share, sh, false) == AIUnusedMove.StepWhy.Go
             && AIUnusedMove.StepWord(AIUnusedMove.StepWhy.UnusedFull) == "[안 씀] 상자에 자리 없음",
             "FIX2 중-2: an 안씀 step whose [안 씀] filled meanwhile → not put ('[안 씀] 상자에 자리 없음'), never re-picked into a gear chest; a 나눔 step may be re-picked");
-        // ---- 하-2 Q5 only when PlaceBase skips (!d.Allow): a base that already allows keeps normal role (-1), while a blocked base (non-empty <70% spare) with waiting pieces allows [안 씀]
-        var (r2, t2) = Base(); r2.RemoveAll(c => c.Empty); foreach (var c in r2) c.Free = 0;
-        var dBaseAllows = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, Count = 1, Chests = r2, Roles = t2, TableLive = true, BaseId = "main", UnusedWaiting = 2 });
-        var r2Blocked = new List<SortChest>(r2); var sp = ChestSortTests.C(K(8, 7), 8, 7, ("Wood", 1)); sp.Free = 17; r2Blocked.Add(sp);
-        var dUnusedFallback = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, Count = 1, Chests = r2Blocked, Roles = t2, TableLive = true, BaseId = "main", UnusedWaiting = 2 });
-        var dBlockedNoWait = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, Count = 1, Chests = r2Blocked, Roles = t2, TableLive = true, BaseId = "main", UnusedWaiting = 0 });
-        Check(dBaseAllows.Allow && dBaseAllows.Group == -1 && !dBaseAllows.Why.Contains("[안 씀]")
-              && dUnusedFallback.Allow && dUnusedFallback.Group == AIUnusedMove.PlacedMark && !dBlockedNoWait.Allow,
-            $"FIX2 하-2 HEAD: allowed general chest keeps normal role (not hijacked by [안 씀]: '{dBaseAllows.Why}'); blocked by non-empty <70% spare with waiting pieces → [안 씀]");
         // ---- 하-1 a bag / chest not read: the marks are left (looked at again next time)
         j = new GearJudged(); j.Answer(Bag("CopperMiningPick", 7, 12), Judge.Unused, 60, "Grok", t0);
         var cm = P("CopperPickaxe", "MiningPick", 40, GearAt.Chest, "", 2, 12, 100, K(-5, -1), -5, -1); j.Answer(cm, Judge.Unused, 40, "Grok", t0);
@@ -62,15 +53,13 @@ public static partial class UnusedTests
 
     static void Fix2Wiring()
     {
-        string gate = BagTidyTests.Src("AIPlanner.StoreRoute.cs"), mv = BagTidyTests.Src("AIPlanner.UnusedMove.cs"), carry = BagTidyTests.Src("AIPlanner.UnusedCarry.cs"), sort = BagTidyTests.Src("AIShare.ChestSortIdle.cs"), facts = BagTidyTests.Src("AIUnusedGearFacts.cs"), un = BagTidyTests.Src("AIPlanner.Unused.cs");
+        string gate = BagTidyTests.Src("AIPlanner.StoreRoute.cs"), mv = BagTidyTests.Src("AIPlanner.UnusedMove.cs"), facts = BagTidyTests.Src("AIUnusedGearFacts.cs"), un = BagTidyTests.Src("AIPlanner.Unused.cs");
         Check(gate.Contains("if (AIPlanShare.Soft(kind)) { if (UnusedStepGate(server, player, st, out bool keepWhere)) return true; if (!keepWhere && CodeStoreRecheck(server, player, st, now)) return true; return false; }")
             && mv.Contains("keepWhere = !AIUnusedMove.Repick(mv);") && mv.Contains("var why = read ? AIUnusedMove.StepCheck(mv, now, room) : AIUnusedMove.StepWhy.Gone;")
             && mv.Contains("if (mv.Value == Judge.Share && !string.IsNullOrEmpty(st.Where)) mv.To = st.Where;"),
             "FIX2 wiring 중-1 · 중-2: a tidy step's start asks UnusedStepGate (StepCheck) before CodeStoreRecheck; an 안씀 step is never re-picked; a 나눔 step done says where it went");
         Check(un.Contains("j.LookNotes(f.Pieces, f.Me, true, unusedChests, unix, f.NotRead);") && mv.Contains("j.LookNotes(f.Pieces, f.Me, false, null, unix, f.NotRead);") && facts.Contains("unread.Add(AIPlaces.ObjectId(\"chest\"")
-            && carry.Contains("if (j == null || j.Get(key) == null) {") && carry.Contains("_unusedTakeFail.TryGetValue(k.Key, out long at) && ms - at < AIChestSort.PingPongMs")
-            && sort.Contains("AIPlanner.UnusedTakeFailed(d.Sort.GearKey);") && sort.Contains("else AIPlanner.UnusedTakeFailed(t.GearKey);")
-            && mv.Contains("if (!UnusedHasMarks(j, me)) { if (j != null) UnusedWaitBoard.Shared.Set("),
-            "FIX2 wiring 하-1 (what was not read is left) · 하-4 (a take whose mark is gone is no marked carry) · 하-3 (a failed marked take rests 10 min) · 하-2 (no mark → no wait count)");
+            && mv.Contains("if (!UnusedHasMarks(j, me)) return none;"),
+            "FIX2 wiring 하-1 (what was not read is left) · 하-2 (no mark → nothing to move)");
     }
 }

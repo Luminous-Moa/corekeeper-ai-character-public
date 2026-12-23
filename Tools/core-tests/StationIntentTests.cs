@@ -400,7 +400,7 @@ public static class StationIntentTests
     {
         string pl = Src("AIPlanner.cs"), si = Src("AIPlanner.StationIntent.cs");
         int clear = pl.IndexOf("        AIStepShort.Clear();\n        if (StationIntentFilter(server, player, steps, staleWhy != null, out cutWhy)) { cut = 0; return null; }", StringComparison.Ordinal);
-        Check(clear > 0 && clear < pl.IndexOf("var errs = new List<string> { AIChestSortPlan.FirstPassed(steps", StringComparison.Ordinal) && clear > pl.IndexOf("if (steps == null || steps.Count == 0) return \"set에 goal이나 plan이 없음\";", StringComparison.Ordinal),
+        Check(clear > 0 && clear < pl.IndexOf("var errs = new List<string> { CheckGoal(server, player, steps[0]", StringComparison.Ordinal) && clear > pl.IndexOf("if (steps == null || steps.Count == 0) return \"set에 goal이나 plan이 없음\";", StringComparison.Ordinal),
             "SI wiring: the filter after the answer's form, after the short mark is cleared, before step 1 is checked (CheckGoal)");
         int refused = pl.IndexOf("StationIntentTaken(server, player, now, SiAt.Refused, ref cutNote);", StringComparison.Ordinal);
         Check(refused > pl.IndexOf("        if (refusedAll)\n", StringComparison.Ordinal) && refused < pl.IndexOf("AIPlanRules.RefusedAskAgain(cut,", StringComparison.Ordinal)

@@ -79,12 +79,11 @@ static partial class Program
         Check(BodyHands.WeaponSlotForAttack(w, p, out _, out _) == 2 && b[2].objectID == ObjectID.LaserDrillTool,
             "s4: the only mining tool stays in the hotbar");
 
-        // Dynamic wall efficiency, 1-time bag swap, DPS tie / 0 DPS no-swap, farm keep protection, and SortCarried exclusion
+        // Dynamic wall efficiency, 1-time bag swap, DPS tie / 0 DPS no-swap, and farm keep protection
         try
         {
             AIMiningData.TestData.Clear();
             AITunnel.ToolBonus.Clear();
-            AIShare.TestSortCarried.Clear();
             AIMiningData.TestData[(ObjectID.MiningPick, 0)] = (42, 0.4f, false);
             AIMiningData.TestData[(ObjectID.MiningPick, 5)] = (417, 0.4f, false);
             AIMiningData.TestData[(ObjectID.Drill, 0)] = (327, 0.2f, false);
@@ -116,16 +115,6 @@ static partial class Program
             int keepHit = BodyHands.ObjectHitSlot(w, p, out string keepW, out string keepSw, out _, keep: 3);
             Check(keepHit == 2 && keepW == "MiningPick" && b[3].objectID == ObjectID.Hoe && b[20].objectID == ObjectID.Drill && !keepSw.Contains("swapped"),
                 $"LH-body-3: ObjectHitSlot keep=3 protects farm Hoe slot from stronger bag drill swap (slot={keepHit} w={keepW} slot3={b[3].objectID} sw='{keepSw}')");
-
-            // SortCarried bag drill is ignored by CanHold and HandSlot.
-            AIShare.TestSortCarried.Add(ObjectID.Drill);
-            (w, p, b) = RealLayout(); Goal(w, p, new() { kind = GoalKind.Explore });
-            b[0] = Item(ObjectID.MiningPick, 0); b[15] = Item(ObjectID.Drill, 0); Held(w, p, 0, b[0]);
-            bool scCan = BodyHands.CanHold(w, p, true, out string scCanW, out _, wall: true, wallReduction: 100);
-            int scSlot = BodyHands.HandSlot(w, p, true, out string scW, out string scSw, wall: true, wallReduction: 100);
-            Check(scCan && scCanW == "MiningPick" && scSlot == 0 && scW == "MiningPick" && scSw == "" && b[15].objectID == ObjectID.Drill,
-                $"LH-body-4: SortCarried bag mining tool is ignored (can={scCanW} slot={scSlot} w={scW} sw='{scSw}')");
-            AIShare.TestSortCarried.Clear();
 
             // The slot of the planned mining tool (CanHoldAt, what AITunnel.PlannedDamage prices): of two picks of one id, the one the
             // choice takes — a weaker variation held and a stronger one in the bag: the bag's slot; the stronger one held: its slot
@@ -166,7 +155,6 @@ static partial class Program
         {
             AIMiningData.TestData.Clear();
             AITunnel.ToolBonus.Clear();
-            AIShare.TestSortCarried.Clear();
         }
     }
 }

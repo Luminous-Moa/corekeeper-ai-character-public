@@ -244,10 +244,136 @@ const runOf = (f, report = R) => f.run({ member: 'gemini', name: 'Gemini', world
   ok(peak === F.QUERY_GEN.MAX_ALL, `Query calls at once: at most ${F.QUERY_GEN.MAX_ALL}`, `peak ${peak}`);
 }
 {
-  // Skip query generation if waiting leaves less than MIN_LEFT_MS.
-  const f = mk(G(0.9, 0), async () => { await new Promise((r) => setTimeout(r, F.QUERY_GEN.TIMEOUT_MS - F.QUERY_GEN.MIN_LEFT_MS + 500)); return answer({ recall: [] }); }, { MEM_FRONT: '1', MEM_FRONT_REUSE_SEC: '0', MEM_FRONT_FALLBACK: '0' });
+  // Skip query generation if waiting leaves less than MIN_LEFT_MS (with cache warming off to saturate all 3 slots directly).
+  const f = mk(G(0.9, 0), async () => { await new Promise((r) => setTimeout(r, F.QUERY_GEN.TIMEOUT_MS - F.QUERY_GEN.MIN_LEFT_MS + 500)); return answer({ recall: [] }); }, { MEM_FRONT: '1', MEM_FRONT_REUSE_SEC: '0', MEM_FRONT_FALLBACK: '0', MEM_FRONT_CACHE_WARM_SEC: '0' });
   const rs = await Promise.all([1, 2, 3, 4].map(() => runOf(f)));
   ok(rs.filter((r) => r.log.query_gen_err === 'busy').length === 1, 'fourth call waits, then gives up (busy) instead of starting with too little time');
+  // Cold cache serial warming: first call warms alone, subsequent concurrent calls wait then run in parallel.
+  {
+    let clock = 1_000_000, live = 0, callIndex = 0;
+    const timeline = [];
+    const fc = F.createFront({
+      logsDir: LOGS,
+      env: { MEM_FRONT: '1', MEM_FRONT_REUSE_SEC: '0', MEM_FRONT_FALLBACK: '0' },
+      gate: async () => G(0.9, 0),
+      now: () => clock,
+      call: async () => {
+        const idx = ++callIndex;
+        live++;
+        timeline.push({ idx, ev: 'start', live });
+        await new Promise((r) => setTimeout(r, 60));
+        timeline.push({ idx, ev: 'end', live });
+        live--;
+        return answer({ recall: [{ q: 'when', ago_min: [10, 0] }] });
+      },
+    });
+    ok(fc.status().cache_warm_s === F.QUERY_GEN.CACHE_WARM_MS / 1000 && F.QUERY_GEN.CACHE_WARM_MS === 270000,
+      'default cache_warm_s is 270s (4m30s)');
+    // 1) Cold batch of 3: call #1 runs alone (live=1) and ends before #2/#3 start in parallel (live=2)
+    const coldRes = await Promise.all([1, 2, 3].map(() => runOf(fc)));
+    const end1 = timeline.findIndex((e) => e.idx === 1 && e.ev === 'end');
+    const start2 = timeline.findIndex((e) => e.idx === 2 && e.ev === 'start');
+    const start3 = timeline.findIndex((e) => e.idx === 3 && e.ev === 'start');
+    const warmPeakAfter = Math.max(...timeline.slice(end1 + 1).map((e) => e.live));
+    ok(coldRes.every((r) => !r.log.query_gen_err) && end1 >= 0 && start2 > end1 && start3 > end1 && warmPeakAfter === 2,
+      'cold cache serializes first warming call then runs waiting calls in parallel', JSON.stringify(timeline));
+    // 2) Warm batch of 3 within 270s window: all 3 start immediately in parallel (live=3)
+    timeline.length = 0; callIndex = 0;
+    clock += 60_000;
+    const warmRes = await Promise.all([1, 2, 3].map(() => runOf(fc)));
+    const warmPeak = Math.max(...timeline.map((e) => e.live));
+    ok(warmRes.every((r) => !r.log.query_gen_err) && warmPeak === 3,
+      'warm cache runs concurrent calls immediately in parallel without waiting', JSON.stringify(timeline));
+    // 3) Expired cache window (>270s): re-warms serially again
+    timeline.length = 0; callIndex = 0;
+    clock += F.QUERY_GEN.CACHE_WARM_MS + 1;
+    const expRes = await Promise.all([1, 2, 3].map(() => runOf(fc)));
+    const expEnd1 = timeline.findIndex((e) => e.idx === 1 && e.ev === 'end');
+    const expStart2 = timeline.findIndex((e) => e.idx === 2 && e.ev === 'start');
+    ok(expRes.every((r) => !r.log.query_gen_err) && expEnd1 >= 0 && expStart2 > expEnd1,
+      'expired cache window serializes first warming call again', JSON.stringify(timeline));
+  }
+  // Failed / throwing warming call cleans up via finally (no deadlock, no leaked slot) and AbortSignal cancels waiter cleanly.
+  {
+    let n = 0;
+    const ff = F.createFront({
+      logsDir: LOGS,
+      env: { MEM_FRONT: '1', MEM_FRONT_REUSE_SEC: '0', MEM_FRONT_FALLBACK: '0' },
+      gate: async () => G(0.9, 0),
+      call: async () => {
+        n++;
+        await new Promise((r) => setTimeout(r, 40));
+        if (n === 1) throw new Error('warm boom');
+        return answer({ recall: [{ q: 'when', ago_min: [10, 0] }] });
+      },
+    });
+    const [rFail, rNext] = await Promise.all([runOf(ff), runOf(ff)]);
+    ok(/warm boom/.test(rFail.log.error || '') && !rNext.log.query_gen_err && rNext.block && ff.slots.used === 0,
+      'throwing warming call cleans up in finally so waiting call succeeds and no slot leaks', JSON.stringify({ f: rFail.log.error, n: rNext.log.query_gen_err, used: ff.slots.used }));
+
+    // Failed warming call with 2+ concurrent waiters must re-serialize (maxConcurrent === 1) until one succeeds;
+    // parse errors must NOT mark the cache warm.
+    let serLive = 0, serPeakBeforeWarm = 0, serIdx = 0;
+    const fSer = F.createFront({
+      logsDir: LOGS,
+      env: { MEM_FRONT: '1', MEM_FRONT_REUSE_SEC: '0', MEM_FRONT_FALLBACK: '0' },
+      gate: async () => G(0.9, 0),
+      call: async () => {
+        const my = ++serIdx;
+        serLive++;
+        if (my <= 3) serPeakBeforeWarm = Math.max(serPeakBeforeWarm, serLive);
+        await new Promise((r) => setTimeout(r, 35));
+        serLive--;
+        if (my === 1) return { ok: false, text: '', ms: 35, err: 'timeout' };
+        if (my === 2) return { ok: true, text: 'not valid json', ms: 35, err: '' };
+        return answer({ recall: [] });
+      },
+    });
+    const serRes = await Promise.all([1, 2, 3, 4].map(() => runOf(fSer)));
+    ok(serPeakBeforeWarm === 1
+      && serRes.filter((r) => r.log.query_gen_err === 'timeout').length === 1
+      && serRes.filter((r) => r.log.query_gen_err === 'parse').length === 1
+      && serRes.filter((r) => !r.log.query_gen_err && r.log.self_filtered === true).length === 2,
+      'failed / parse-error warming calls keep concurrent waiters serialized (peak 1) until a valid response warms the cache',
+      JSON.stringify({ serPeakBeforeWarm, errs: serRes.map((r) => r.log.query_gen_err || 'ok') }));
+
+    let releaseWarm;
+    const warmGate = new Promise((res) => { releaseWarm = res; });
+    const fa = F.createFront({
+      logsDir: LOGS,
+      env: { MEM_FRONT: '1', MEM_FRONT_REUSE_SEC: '0', MEM_FRONT_FALLBACK: '0' },
+      gate: async () => G(0.9, 0),
+      call: async () => { await warmGate; return answer({ recall: [] }); },
+    });
+    const rAll = hostRep([{ who: 'Luminous', host: true, to_me: true, text: '@모두 전에 쓰러진 데 어디야?' }]);
+    const ac = new AbortController();
+    const p1 = fa.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 1, ctx, report: rAll, ...side(rAll) });
+    await new Promise((r) => setTimeout(r, 20));
+    const p2 = fa.run({ member: 'claude', name: 'Claude', world: W, reportId: 2, ctx, report: rAll, ...side(rAll), signal: ac.signal });
+    setTimeout(() => ac.abort(), 30);
+    const rAborted = await p2;
+    releaseWarm();
+    const rWarmer = await p1;
+    ok(rAborted.log.query_gen_err === 'aborted' && !rWarmer.log.query_gen_err && fa.slots.used === 0,
+      'AbortSignal cancels cold-warming waiter promptly without affecting warmer', JSON.stringify({ ab: rAborted.log.query_gen_err, w: rWarmer.log.query_gen_err, used: fa.slots.used }));
+
+    let releaseSlow;
+    const slowGate = new Promise((res) => { releaseSlow = res; });
+    const ft = F.createFront({
+      logsDir: LOGS,
+      env: { MEM_FRONT: '1', MEM_FRONT_REUSE_SEC: '0', MEM_FRONT_FALLBACK: '0', MEM_FRONT_QUERY_SEC: '3' },
+      gate: async () => G(0.9, 0),
+      call: async () => { await slowGate; return answer({ recall: [] }); },
+    });
+    const ps1 = ft.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 3, ctx, report: rAll, ...side(rAll) });
+    await new Promise((r) => setTimeout(r, 20));
+    const ps2 = ft.run({ member: 'claude', name: 'Claude', world: W, reportId: 4, ctx, report: rAll, ...side(rAll) });
+    const rTimed = await ps2;
+    releaseSlow();
+    await ps1;
+    ok(rTimed.log.query_gen_err === 'busy' && ft.slots.used === 0,
+      'cold-warming waiter gives up as busy when warmer exceeds lim - MIN_LEFT_MS', JSON.stringify({ err: rTimed.log.query_gen_err, wait: rTimed.log.wait_ms, used: ft.slots.used }));
+  }
   const u = mk(G(0.9, 0), async () => ({ ...answer({ recall: [{ q: 'when', ago_min: [10, 0] }] }), usage: { in: 10, out: 5, cost_usd: 0.01 } }));
   const ru = await runOf(u); ok(ru.log.query_gen_usage?.cost_usd === 0.01, 'Query model usage in the log');
   const nr = await mk(G(0.9, 0), async () => answer({ recall: [{ q: 'when', ago_min: [10, 0] }] })).run({ member: 'gemini', name: 'Gemini', world: W, reportId: 9, ctx, report: R, ...side(R), recallOk: false });

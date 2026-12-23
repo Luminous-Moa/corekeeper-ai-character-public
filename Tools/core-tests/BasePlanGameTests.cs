@@ -257,7 +257,7 @@ public static class BasePlanGameTests
             "BASEPLANGAME tidy skill: PickupSkill uses AIWalkStep with HoldsDoor protection (o.swing, Collect, and o.place) and FinishWalkFail, wrapping AIBaseGuard.PickupStep");
         string gather = NoComments(Src("AIBrain.Candidates.Gather.cs")), share = NoComments(Src("AIShare.Tidy.cs")), place = NoComments(Src("AIBasePlanPlace.cs"));
         Program.Check(gather.Contains("if (AIBasePlan.MoveDropAt(t, it.id)) continue;") && NoComments(Src("AIShare.Deposits.cs")).Contains("n = Math.Min(n, Math.Max(0, bag - AIBasePlan.Carried(me, kv.Key)));")
-                      && share.Contains("kv.Value - (keepCarried ? AIBasePlan.Carried(me, it) : 0)") && share.Contains("keepCarried: true")
+                      && share.Contains("count - (keepCarried ? AIBasePlan.Carried(me, it) : 0)") && share.Contains("keepCarried: true")
                       && place.Contains("int carried = AIBasePlan.Carried(member, item.ToString());"),
             "BASEPLANGAME filters (4.6, 리팩토링 2B 경계): the lists that make steps leave the moved object out — another member's pickup of its drop, the deposit, the tidy, another placing; no bag rule changed");
         string actions = NoComments(Src("AIActions.cs"));

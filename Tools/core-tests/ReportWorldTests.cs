@@ -967,7 +967,8 @@ public static class MemoryOreScene
         var mine = new PotRecord { Member = "Me", InA = 1, InB = 2, AtMs = 10 };
         var other = new PotRecord { Member = "Grok", InA = 1, InB = 2, AtMs = 20 };
         var puttingOther = new PotRecord { Member = "Claude", InA = 3, InB = 4, AtMs = 30, Putting = true };
-        string cookingBy = AIPotUse.Decide(st, "Me", new[] { mine, other }, 40).Why;
+        string cookingBy = AIPotUse.Decide(st, "Me", new[] { other }, 40).Why;
+        string coCookBy = AIPotUse.Decide(st, "Me", new[] { mine, other }, 40).Why;
         string cookingNobody = AIPotUse.Decide(st, "Me", new PotRecord[0], 40).Why;
         string puttingEmpty = AIPotUse.Decide(new PotState(), "Me", new[] { puttingOther }, 40).Why;
         string puttingFull = AIPotUse.Decide(new PotState { InA = 3, NA = 1 }, "Me", new[] { puttingOther }, 40).Why;
@@ -975,10 +976,10 @@ public static class MemoryOreScene
         string stalledNobody = AIPotUse.Decide(new PotState { InA = 9, NA = 1 }, "Me", new PotRecord[0], 40).Why;
         string use = AIPotUse.Decide(new PotState(), "Me", new PotRecord[0], 40).Why;
         string own = AIPotUse.Decide(st, "Me", new[] { mine }, 40).Why;
-        Program.Check(cookingBy == "Grok가 요리 중" && cookingNobody == "누가 넣었는지 모르는 요리 중" && puttingEmpty == "Claude가 넣는 중" && puttingFull == "Claude가 넣는 중"
+        Program.Check(cookingBy == "Grok가 요리 중" && coCookBy == "" && cookingNobody == "누가 넣었는지 모르는 요리 중" && puttingEmpty == "Claude가 넣는 중" && puttingFull == "Claude가 넣는 중"
             && stalledBy == "한쪽 입력만 남아 멈춤(Grok가 넣음)" && stalledNobody == "한쪽 입력만 남아 멈춤" && use == "" && own == ""
             && PotUse.AvoidCopy(AIPotUse.Decide(new PotState(), "Me", new PotRecord[0], 40)) == null && PotUse.AvoidCopy(null) == null,
-            $"9b-A18 1 pot avoid words come from the judgement's kind and member: {cookingBy}|{puttingFull}|{stalledBy}");
+            $"9b-A18 1 pot avoid words come from the judgement's kind and member: {cookingBy}|{coCookBy}|{puttingFull}|{stalledBy}");
 
         var look = new PotLook { Id = "CookingPot", X = 3, Y = -4, Dist = 2.26f, InA = "HeartBerry", NA = 2, InB = "Mushroom", NB = 1, OutId = "CookedSoup", OutN = 3, TimeLeft = 4.6f };
         var lookHidden = new PotLook { Id = "CookingPot", X = 3, Y = -4, Dist = 2.26f, InA = "HeartBerry", NA = 2, InB = "Mushroom", NB = 1 };

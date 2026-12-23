@@ -33,17 +33,20 @@ public static class UpperPlanFixTests
 
         // ---- N7: a smelt step's taken results that no later step uses (t1283.8: take CopperBar 16 → follow)
         Func<string, IList<string>> mats = i => i == "CopperMiningPick" ? new[] { "CopperBar", "Wood" } : null;
-        var follow = new List<(string, string, string, string)> { ("follow", null, null, "follow") };
+        var follow = new List<(string, string, string, string, int)> { ("follow", null, null, "follow", -1) };
         Program.Check(AISmeltRules.UnusedTaken(new List<(string, int)> { ("CopperBar", 16) }, follow, mats) == "CopperBar 16개",
             "N7 t1283.8: take CopperBar 16 → follow: the bars are not used by the rest");
         Program.Check(AISmeltRules.UnusedTaken(new List<(string, int)> { ("CopperBar", 2), ("TinBar", 3), ("CopperBar", 7) }, follow, mats) == "CopperBar 9개, TinBar 3개",
             "N7: summed per item in order (the result and what was taken out first)");
-        var pick = new List<(string, string, string, string)> { ("follow", null, null, "follow"), ("craft", "CopperMiningPick", null, "craft CopperMiningPick 1") };
+        var pick = new List<(string, string, string, string, int)> { ("follow", null, null, "follow", -1), ("craft", "CopperMiningPick", null, "craft CopperMiningPick 1", -1) };
         Program.Check(AISmeltRules.UnusedTaken(new List<(string, int)> { ("CopperBar", 5), ("TinBar", 3) }, pick, mats) == "TinBar 3개"
             && AISmeltRules.UnusedTaken(new List<(string, int)> { ("CopperBar", 5) }, pick, mats) == null
-            && AISmeltRules.UnusedTaken(new List<(string, int)> { ("CopperBar", 5) }, new[] { ("store", "CopperBar", (string)null, "store CopperBar") }, mats) == null
+            && AISmeltRules.UnusedTaken(new List<(string, int)> { ("CopperBar", 5) }, new[] { ("store", "CopperBar", (string)null, "store CopperBar", -1) }, mats) == null
+            && AISmeltRules.UnusedTaken(new List<(string, int)> { ("CopperBar", 5), ("TinBar", 3) }, new[] { ("store", (string)null, (string)null, "store", -1) }, mats) == null
+            && AISmeltRules.UnusedTaken(new List<(string, int)> { ("CopperBar", 5) }, new[] { ("store", (string)null, (string)null, "store base:main", -1) }, mats) == null
+            && AISmeltRules.UnusedTaken(new List<(string, int)> { ("CopperBar", 5) }, new[] { ("store", (string)null, (string)null, "store slot 7", 7) }, mats) == "CopperBar 5개"
             && AISmeltRules.UnusedTaken(new List<(string, int)> { ("CopperBar", 0) }, follow, mats) == null,
-            "N7: a later craft or store of it uses it; nothing taken: none (the same UsedBy judgement)");
+            "N7: a later craft, named store, or generic itemless batch store (slot < 0) uses it; slot-targeted store does not");
         string pn = AISmeltRules.PauseNote("CopperBar 16개", new[] { "follow" });
         Program.Check(pn.Contains("CopperBar 16개") && pn.Contains("남은 계획 단계(follow)에 쓰이지 않음") && pn.Contains("keep"), "N7: the plan's paused words: item, count, not used by the rest, what keep does: " + pn);
         string store = AISmeltRules.AfterTakeNote("CopperBar", null, false);

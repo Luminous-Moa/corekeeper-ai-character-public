@@ -1534,7 +1534,8 @@ public static class CombatCommitTests
                 $"CMT 22.1 CommitProfile.FromFacts(3180 MushroomBrute): {p3180.Text()} safe={p3180.SafeStart:F2} step={p3180.SideStep:F2}");
             Program.Check(
                 Near(p3140.ChargeSpeed, 12.0f) && Near(p3140.MaxRun, 0f) && Near(p3140.HitReach, 2.3f) && !p3140.NeedsCapOff
-                && Near(pNull.ChargeSpeed, AIChargeMath.Speed) && pNull.NeedsCapOff,
+                && Near(pNull.ChargeSpeed, AIChargeMath.Speed) && pNull.NeedsCapOff && !pNull.SpeedRead && p3009.SpeedRead && p3152.SpeedRead && p3180.SpeedRead && p3140.SpeedRead
+                && Near(AIChargeMath.RunLeft(new ChargeView { phase = ChargePhase.Anticipation }, p3009.ChargeSpeed, p3009.MaxRun), 11.4f),
                 $"CMT 22.1 CommitProfile.FromFacts(3140 active=0 & null): 3140={p3140.Text()}, null={pNull.Text()}");
             // AIChargeMath.PredictWith uses per-kind speed, maxRun (0 preserved vs negative fallback), and hitReach
             var vFast = new ChargeView { phase = ChargePhase.Charging, phaseElapsed = 0.02f, pos = new V2(0f, 4f), dir = new V2(0f, -1f), aimAtMe = true };

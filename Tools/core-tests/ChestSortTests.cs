@@ -65,7 +65,7 @@ public static class ChestSortTests
         Place();
         Ranks();
         ExpandAndText();
-        SortPlan();
+        Lease();
         RuleAndAudit();
     }
 
@@ -311,129 +311,54 @@ public static class ChestSortTests
         Check(AIChestSort.ScopeOf(false, true, false) == ChestSortScope.None && AIChestSort.ScopeOf(false, false, true) == ChestSortScope.None, "9 scope: not active → None everywhere");
     }
 
-    // ---- 8-1 10..19 one more chest
-    static ChestPlaceFacts PF(List<SortChest> chests, ChestRoleTable t, params ChestWant[] want) =>
-        new ChestPlaceFacts { IsChest = true, InBase = true, TableLive = true, BaseId = "main", Count = 2, Chests = chests, Roles = t, Want = new List<ChestWant>(want) };
-    internal static ChestWant W(string item, int n) => new ChestWant { Item = item, N = n, Group = GroupOf(item), Stack = StackOf(item) };
-    // every chest seen full: no free slot and its stacks filled up
+    // ---- 8-1 10..19 a chest placed / crafted
+    static ChestPlaceFacts PF(int placing = 0) => new ChestPlaceFacts { IsChest = true, InBase = true, BaseId = "main", Placing = placing };
+    // the rows as the shared board has them
+    internal static List<BoardChest> OnBoard(IList<SortChest> rows)
+    {
+        var l = new List<BoardChest>();
+        foreach (var c in rows) { var b = new BoardChest { Key = c.Key, X = c.X, Y = c.Y, Opened = c.Opened, Free = c.Free, Slots = c.Slots }; foreach (var kv in c.Items) b.Items[kv.Key] = kv.Value; l.Add(b); }
+        return l;
+    }
+    // the stacks filled up
     static void FillStacks(SortChest c) { foreach (var k in new List<string>(c.Items.Keys)) { int s = StackOf(k); c.Items[k] = AIChestSort.Slots(c.Items[k], s) * s; } }
-    internal static List<SortChest> Full(List<SortChest> l) { foreach (var c in l) { if (c.Empty) c.Items["Trophy"] = 1; c.Free = 0; FillStacks(c); } return l; }
     static void Place()
     {
-        // 17a (design 3-1 HEAD 결정): the table not Live → pass, the count as asked, the CHEST-PASS words
-        var seedRows = new List<SortChest> { C("s", 0, 0) }; seedRows[0].Live = false;
-        var p1 = AIChestSort.PlaceAllowed(PF(seedRows, null, W("CopperOre", 3)));
-        var fs = PF(Base18(), null, W("CopperOre", 3)); fs.TableLive = false; var p2 = AIChestSort.PlaceAllowed(fs);
-        var fn = PF(null, null, W("CopperOre", 3)); var p3 = AIChestSort.PlaceAllowed(fn);
-        var fc0 = PF(seedRows, null, W("CopperOre", 3)); fc0.Craft = true; var p4 = AIChestSort.PlaceAllowed(fc0);
-        Check(p1.Allow && p1.Pass && !p1.Checked && p1.Count == 2 && p2.Allow && p2.Pass && p2.Count == 2 && p3.Allow && p3.Pass && p4.Allow && p4.Pass && AIChestSort.LaterPlaces(p1, 2) == null
-              && p1.Log == "CHEST-PASS main: 상자 표를 아직 못 읽음 — 검사 없이 지나감",
-            $"17a review-k12 A2: a Seed row only / the table stale / no rows (place and craft) → allowed unchecked, count 2 kept: '{p1.Log}'");
-        // 검수 review-k12 A3: a want with no stack size given — a full chest holding the sword is no room (stack 1), so one chest may go
-        var sw = new List<SortChest> { C("a", 0, 0, ("TinSword", 1)) }; sw[0].Free = 0;
-        var pa = AIChestSort.PlaceAllowed(PF(sw, null, new ChestWant { Item = "TinSword", N = 1, Group = ChestGroup.Gear }));
-        var pb = AIChestSort.PlaceAllowed(PF(sw, null, new ChestWant { Item = "TinSword", N = 1, Group = ChestGroup.Gear, Stack = 1 }));
-        Check(pa.Allow && pa.Count == 1 && pb.Allow, $"review-k12 A3: Stack not given = 1 — a full chest with TinSword 1 is no room → one chest (not 'room 9998'): '{pa.Why}'");
         var wood0 = new List<SortChest> { C("w", 0, 0, ("Wood", 5)) }; wood0[0].Free = 0;
         var tw = new ChestRoleTable { Assigned = true }; tw.Of("w").R[ChestGroup.Block] = 1;
-        var ew = AIChestSort.Expand(new StoreAsk { Item = "Wood", Named = "base" }, new List<StoreItem> { new StoreItem { Item = "Wood", N = 30, Group = 2 } }, wood0, tw, true, 0, 0);
+        var ew = AIChestSort.Expand(new StoreAsk { Item = "Wood" }, new List<StoreItem> { new StoreItem { Item = "Wood", N = 30, Group = 2 } }, wood0, tw, true, 0, 0);
         Check(ew.Status == ExpandStatus.NoRoom && ew.Steps.Count == 0, "review-k12 A3: Expand with no stack size given never counts room on a stack (Wood into a full chest holding Wood → NoRoom)");
-        // 10 passing
-        var notChest = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = false, InBase = true, Count = 3 });
-        var outside = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = false, Count = 3 });
-        Check(notChest.Allow && notChest.Count == 3 && !notChest.Checked && outside.Allow && outside.Count == 3 && !outside.Checked && AIChestSort.LaterPlaces(outside, 2) == null,
-            "10 not a chest / outside every base: allowed, the count as asked, nothing judged");
+        // 10 not judged
+        var notChest = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = false, InBase = true, Placing = 1 });
+        var outside = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = false, Placing = 1 });
+        Check(notChest.Allow && !notChest.Checked && outside.Allow && !outside.Checked && outside.BaseId == "", "10 not a chest / outside every base: allowed, nothing judged");
 
-        // 11 unclassified empty spares block; roled empty chests never block
-        var b = Base18(); var t = AIChestSort.Assign(b, true, null, GroupOf, StackOf);
-        var d = AIChestSort.PlaceAllowed(PF(b, t, W("CopperOre", 10)));
-        Check(!d.Allow && d.Count == 0 && d.Empty == 8 && d.Assign == null && d.Group == -1 && d.Fact.SkipKind == ChestSkipKind.UnclassifiedRoom && d.Fact.FillPercent == 0
-              && d.Why.StartsWith("place InventoryChest 건너뜀 — 여분(분류 없는) 상자 ", StringComparison.Ordinal),
-            $"11 empty spares 8 → skipped (UnclassifiedRoom 0%): '{d.Why}'");
-        var tAll = AIChestSort.Assign(b, true, null, GroupOf, StackOf); foreach (var c in b) if (tAll.Spare(c.Key)) AIChestSort.TakeSpare(tAll, c.Key, ChestGroup.Placeable);
-        var d2 = AIChestSort.PlaceAllowed(PF(b, tAll, W("CopperOre", 10)));
-        Check(d2.Allow && d2.Count == 1 && d2.Empty == 0, $"11 every chest has a role (even empty ones) → allowed (roled chests never block): '{d2.Why}'");
-        var bk = new List<SortChest> { C("a", 0, 0, ("CopperOre", 9999)), C("e", 1, 0) }; foreach (var c in bk) c.Free = c.Empty ? 18 : 0;
-        bk[0].Free = 0; var tkp = new ChestRoleTable { Assigned = true }; tkp.Of("a").R[1] = 1; tkp.Of("e").Keep = true;
-        var dk = AIChestSort.PlaceAllowed(PF(bk, tkp, W("CopperOre", 10)));
-        Check(dk.Allow && dk.Empty == 0, $"11 검수 B6: a kept empty chest is not an empty chest ({dk.Why})");
-
-        // 12 a chest not seen
-        var bu = Full(Base18()); var tu = AIChestSort.Assign(Base18(), true, null, GroupOf, StackOf); At(bu, 3, -1).Opened = false; At(bu, 3, -1).Items.Clear();
-        var du = AIChestSort.PlaceAllowed(PF(bu, tu, W("CopperOre", 10)));
-        Check(!du.Allow && du.Unknown == 1 && du.Why.Contains("못 본 상자 1개"), $"12 a chest not seen → skipped: '{du.Why}'");
-
-        // 13 roled base 70% unclassified threshold: spares >= 70% (13/18) allow, < 70% (12/18) block; roled chests with room never block; kept ignored
-        var bf = Full(Base18()); var tf = AIChestSort.Assign(Base18(), true, null, GroupOf, StackOf);
-        var df = AIChestSort.PlaceAllowed(PF(bf, tf, W("CopperOre", 10)));
-        Check(df.Allow && df.Count == 1 && df.Group == -1 && df.Why == "InventoryChest 1개 놓음 — 여유 있는 여분(분류 없는) 상자 없음(기준 70%)",
-            $"13 all spares full → allowed, count 2 → {df.Count}, group -1: '{df.Why}'");
-        At(bf, 5, 0).Free = 10;   // [블록2] is roled → never blocks
-        var dr = AIChestSort.PlaceAllowed(PF(bf, tf, W("CopperOre", 10)));
-        Check(dr.Allow && dr.Count == 1, $"13 roled chest ([블록2]) with room still allows: '{dr.Why}'");
-        At(bf, -1, -3).Free = 6;  // 여분 12/18 = 66% < 70% → blocks
-        var dBelow = AIChestSort.PlaceAllowed(PF(bf, tf));
-        At(bf, -1, -3).Free = 5;  // 여분 13/18 = 72% >= 70% → allows
-        var dAbove = AIChestSort.PlaceAllowed(PF(bf, tf));
-        Check(!dBelow.Allow && dBelow.Fact.SkipKind == ChestSkipKind.UnclassifiedRoom && dBelow.Fact.FillPercent == 66
-              && dAbove.Allow && dAbove.Count == 1,
-            $"13 spare fill threshold 70%: 12/18 (66%) blocks, 13/18 (72%) allows ('{dBelow.Why}')");
-        At(bf, -1, -3).Free = 10; tf.Of(K(-1, -3)).Keep = true;
-        var dkr = AIChestSort.PlaceAllowed(PF(bf, tf));
-        Check(dkr.Allow, "13 검수 B6: a kept spare's room is ignored");
-        tf.Of(K(-1, -3)).Keep = false; At(bf, -1, -3).Free = 0;
-
-        // 14 bag independence: WantOf utility stays intact; PlaceAllowed allows even with empty want
-        var later = new List<ChestWant> { W("TinSword", 1) }; var bag = new List<ChestWant> { W("CopperOre", 5), W("CopperSword", 1) };
-        var w1 = AIChestSort.WantOf(later, bag); var w2 = AIChestSort.WantOf(null, bag); var w3 = AIChestSort.WantOf(null, new List<ChestWant> { W("CopperSword", 1) });
-        Check(w1.Count == 1 && w1[0].Item == "TinSword" && w2.Count == 1 && w2[0].Item == "CopperOre" && w3.Count == 0,
-            "14 want: the later store steps first (gear too); else the bag without gear (검수 B7)");
-        var dn = AIChestSort.PlaceAllowed(PF(Full(Base18()), tf, w3.ToArray()));
-        Check(dn.Allow && dn.Count == 1, $"14 bag-independent: empty want with no spare < 70% still allows 1 chest: '{dn.Why}'");
-
-        // 15 host and test command the same
-        var fh = PF(Base18(), t, W("CopperOre", 10)); fh.Host = true; var dh = AIChestSort.PlaceAllowed(fh);
-        var ft = PF(Base18(), t, W("CopperOre", 10)); ft.Test = true; var dt = AIChestSort.PlaceAllowed(ft);
-        Check(!dh.Allow && dh.Why.StartsWith("호스트 요청 — place") && !dt.Allow && dt.Log.Contains("(test)"), $"15 host / test command: skipped the same; '{dh.Why}'");
-
-        // 16 a base with no roles (outpost / k=1): 70% threshold across all non-keep chests, independent of bag/stack
-        var nr = new List<SortChest> { C("a", 0, 0, ("CopperOre", 3)), C("b", 1, 0, ("Wood", 3)) };
-        var dn1 = AIChestSort.PlaceAllowed(PF(nr, null, W("CopperOre", 3)));
-        Check(!dn1.Allow && dn1.Why.Contains("이 기지 상자"), $"16 no roles, chests < 70% → skipped: '{dn1.Why}'");
-        nr[0].Free = 6; nr[1].Free = 0;   // 12/18 = 66% < 70% → skipped
-        var dn2 = AIChestSort.PlaceAllowed(PF(nr, null));
-        nr[0].Free = 5;                   // 13/18 = 72% >= 70% → allowed (even with stack room and empty want)
-        var dn3 = AIChestSort.PlaceAllowed(PF(nr, null));
-        Check(!dn2.Allow && dn2.Fact.FillPercent == 66 && dn3.Allow && dn3.Count == 1 && dn3.Group == -1,
-            $"16 no roles 70% threshold: 12/18 blocks, 13/18 allows independent of bag/stack ('{dn3.Why}')");
-        var ne = new List<SortChest> { C("a", 0, 0, ("CopperOre", 3)), C("b", 1, 0) };
-        Check(!AIChestSort.PlaceAllowed(PF(ne, null, W("CopperOre", 3))).Allow, "16 no roles, an empty chest → skipped");
+        // 11 nobody else placing: it goes, with no words
+        var d = AIChestSort.PlaceAllowed(PF());
+        Check(d.Checked && d.Allow && d.Fact == null && d.Why == "" && d.BaseId == "main" && d.Log == "CHEST-GO InventoryChest (llm): base main", $"11 a chest in a base goes, with no words ('{d.Log}')");
 
         // 17 another member placing
         var board = new ChestPlacingBoard();
-        Check(board.Begin("main", "Claude", 1, 0) && !board.Begin("main", "Gemini", 2, 1000), "17 one placing per base: the second member cannot begin");
-        var fp = PF(Full(Base18()), tf, W("CopperOre", 10)); fp.Placing = board.Others("main", "Gemini", 1000);
-        var dp = AIChestSort.PlaceAllowed(fp);
-        Check(!dp.Allow && dp.Empty == 1 && dp.Fact.SkipKind == ChestSkipKind.OtherPlacing && dp.Why.Contains("다른 멤버가 이 기지에 상자 1개를 놓는 중"),
-            $"17 검수 B8: the other's placing blocks placing in the same base → skipped: '{dp.Why}'");
+        Check(board.Begin("main", "Claude", 1, 0) && !board.Begin("main", "Gemini", 2, 1000), "17 one member's placing per base: the second member cannot begin");
+        Check(board.Others("main", "Claude", 1000) == 0 && AIChestSort.PlaceAllowed(PF(board.Others("main", "Claude", 1000))).Allow, "17 a member's own placing does not hold it back");
+        var dp = AIChestSort.PlaceAllowed(PF(board.Others("main", "Gemini", 1000)));
+        Check(!dp.Allow && dp.Checked && dp.Fact.Kind == ChestPlaceEventKind.Skipped && dp.Why == "place InventoryChest 건너뜀 — 다른 멤버가 이 기지에 상자를 놓는 중. 가방의 InventoryChest는 그대로 둠",
+            $"17 검수 B8: the other's placing holds a place in the same base back → skipped: '{dp.Why}'");
         Check(board.Others("main", "Gemini", AIChestSort.PlacingMs + 1) == 0 && board.Begin("main", "Gemini", 2, AIChestSort.PlacingMs + 1), "17 after 60 s it is free");
         Check(board.Placed("main", "Gemini", AIChestSort.PlacingMs + 2) == 2 && board.Placed("main", "Gemini", AIChestSort.PlacingMs + 3) == -1, "17 the placed chest gets the placing g once");
 
-        // 18 the craft ask
-        var fc = PF(Full(Base18()), tf, W("CopperOre", 10)); fc.Craft = true; var dc = AIChestSort.PlaceAllowed(fc);
-        Check(dc.Allow == df.Allow && dc.Count == df.Count && dc.Group == df.Group && dc.Log.StartsWith("CHEST-CRAFT-GO"), "18 craft: the same facts give the same answer");
-        var fc2 = PF(Base18(), t, W("CopperOre", 10)); fc2.Craft = true; var dc2 = AIChestSort.PlaceAllowed(fc2);
-        var lp = AIChestSort.LaterPlaces(dc2, 2); var lp2 = AIChestSort.LaterPlaces(dc, 2);
-        Check(!dc2.Allow && dc2.Why.StartsWith("craft InventoryChest 건너뜀") && dc2.Why.EndsWith("뒤의 place InventoryChest도 건너뜀") && lp[0] == 0 && lp[1] == 0,
-            $"18 craft skipped: share_craft, every later chest place passed over ({lp[0]},{lp[1]}); '{dc2.Why}'");
-        Check(lp2[0] == 1 && lp2[1] == 0, "18 · 21 검수 B2: allowed → the first later place 1, the second passed over");
+        // 15 · 18 the host, the test commands and a craft: the same rule
+        var fh = PF(1); fh.Host = true; var dh = AIChestSort.PlaceAllowed(fh);
+        var ft = PF(1); ft.Test = true; var dt = AIChestSort.PlaceAllowed(ft);
+        var fc = PF(1); fc.Step = ChestStepKind.Craft; var dc = AIChestSort.PlaceAllowed(fc); var fc0 = PF(); fc0.Step = ChestStepKind.Craft; var dc0 = AIChestSort.PlaceAllowed(fc0);
+        Check(!dh.Allow && dh.Why.StartsWith("호스트 요청 — place InventoryChest 건너뜀") && !dt.Allow && dt.Why.StartsWith("시험 명령 — ") && dt.Log.Contains("(test)"), $"15 host / test command: the same; '{dh.Why}'");
+        Check(dc0.Allow && dc0.Log.StartsWith("CHEST-CRAFT-GO") && !dc.Allow && dc.Why == "craft InventoryChest 건너뜀 — 다른 멤버가 이 기지에 상자를 놓는 중. 재료는 그대로 둠", $"18 craft: the same; '{dc.Why}'");
 
         // 19 the decision held
         var hold = new ChestPlaceHold(); object goal = new object(); int asked = 0;
-        var h1 = hold.Ask(goal, () => { asked++; return df; });
-        var h2 = hold.Ask(goal, () => { asked++; return dr; });
-        Check(asked == 1 && ReferenceEquals(h1, h2) && hold.CountBack(goal, 2) == 1 && hold.CountBack(new object(), 2) == 2,
-            "19 검수 B3: the same goal keeps its decision; the count put back is 1 (not the first 2); another goal gets its own");
+        var h1 = hold.Ask(goal, () => { asked++; return d; });
+        var h2 = hold.Ask(goal, () => { asked++; return dp; });
+        Check(asked == 1 && ReferenceEquals(h1, h2) && hold.Held(new object()) == null, "19 검수 B3: the same goal keeps its decision; another goal gets its own");
     }
 
     // ---- 8-1 24 ranks
@@ -477,23 +402,17 @@ public static class ChestSortTests
     {
         var b = Base18(); var t = AIChestSort.Assign(b, true, null, GroupOf, StackOf);
         var bag = new Dictionary<string, int> { ["CopperOre"] = 12, ["Wood"] = 30, ["Fiber"] = 5 };
-        // named item, a chest named that is not its role chest
-        var e1 = E(new StoreAsk { Item = "CopperOre", Count = 12, Named = "chest:-4,1", NamedKey = K(-4, 1) }, bag, b, t);
-        Check(e1.Status == ExpandStatus.Ok && e1.Steps.Count == 1 && e1.Steps[0].Chest == K(2, -2) && e1.Steps[0].Count == 12 && !e1.Unchanged, "26 named item → its role chest");
-        string tx = AIChestSort.RouteText(new List<ExpandResult> { e1 }, false);
-        Check(tx == "store: 지목 chest:-4,1([블록]) 대신 용도 상자에 넣음 — CopperOre 12→[광물] 2,-2", $"30 RouteText: '{tx}'");
-        string th = AIChestSort.RouteText(new List<ExpandResult> { e1 }, true);
-        Check(th.StartsWith("store: 호스트 요청 — 지목 chest:-4,1"), $"30 host request marked: '{th}'");
-        // the chest named is the role chest: not expanded, no event
-        var e2 = E(new StoreAsk { Item = "CopperOre", Count = 12, Named = "chest:2,-2", NamedKey = K(2, -2) }, bag, b, t);
-        Check(e2.Unchanged && AIChestSort.RouteText(new List<ExpandResult> { e2 }, false) == "", "26 one chest, one share, the chest named → not expanded, no event");
+        // an item: its role chest, no event
+        var e1 = E(new StoreAsk { Item = "CopperOre", Count = 12 }, bag, b, t);
+        Check(e1.Status == ExpandStatus.Ok && e1.Next == ExpandNext.Run && e1.Steps.Count == 1 && e1.Steps[0].Chest == K(2, -2) && e1.Steps[0].Count == 12
+              && AIChestSort.RouteText(new List<ExpandResult> { e1 }, false) == "", "26 an item → its role chest, no event");
         // no item: every storable, each to its role chest; base and all into role chests → no event
-        var e3 = E(new StoreAsk { Named = "base" }, bag, b, t);
+        var e3 = E(new StoreAsk(), bag, b, t);
         Check(e3.Steps.Count == 3 && e3.Steps[0].Chest == K(2, -2) && e3.Steps[1].Chest == K(-4, 1) && e3.Steps[2].Chest == K(4, 1),
             $"26 no item: one step per storable ({string.Join(", ", e3.Steps.ConvertAll(s => s.Item + "→" + s.Label))})");
         Check(e3.Steps.TrueForAll(s => s.Rank <= 2) && AIChestSort.RouteText(new List<ExpandResult> { e3 }, false) == "", "30 base, every item into a role chest → no event");
         // a slot named: that slot's item only, the slot on the step (검수 review2 B'2)
-        var es = E(new StoreAsk { Slot = 1, Named = "base" }, bag, b, t);
+        var es = E(new StoreAsk { Slot = 1 }, bag, b, t);
         Check(es.Steps.Count == 1 && es.Steps[0].Item == "Wood" && es.Steps[0].Slot == 1, "26 slot named → that slot's item, the slot carried");
         // count split over two chests, keep on the last share
         var bs = Base18(); var tsp = AIChestSort.Assign(bs, true, null, GroupOf, StackOf);
@@ -511,7 +430,7 @@ public static class ChestSortTests
         At(b1, 5, 1).Items.Clear(); At(b1, 5, 1).Free = 18;
         foreach (var c in b1) if (c.Key != K(5, 1)) foreach (var it in new[] { "CopperBar", "Wood" }) c.Items.Remove(it);
         At(b1, 2, -2).Items["CopperOre"] = 9999 * 4; At(b1, -4, 1).Items["WallDirt"] = 9999 * 4;
-        var r1 = E(new StoreAsk { Named = "base" }, new Dictionary<string, int> { ["CopperBar"] = 12, ["Wood"] = 30 }, b1, t1);
+        var r1 = E(new StoreAsk(), new Dictionary<string, int> { ["CopperBar"] = 12, ["Wood"] = 30 }, b1, t1);
         var bar = r1.Steps.Find(s => s.Item == "CopperBar"); var wood = r1.Steps.Find(s => s.Item == "Wood");
         Check(bar != null && bar.Chest == K(5, 1) && bar.Rank == 3 && r1.RoleChanges.Count == 1 && r1.RoleChanges[0].key == K(5, 1) && r1.RoleChanges[0].g == ChestGroup.Mineral
               && wood != null && wood.Chest == K(5, 1) && wood.Rank == 4 && AIChestSort.RouteText(new List<ExpandResult> { r1 }, false).Contains("Wood 30→[광물3] 5,1(넘침)") && t1.Spare(K(5, 1)),
@@ -520,7 +439,7 @@ public static class ChestSortTests
         var b2 = Base18(); var t2 = AIChestSort.Assign(b2, true, null, GroupOf, StackOf);
         foreach (var c in b2) { if (c.Empty) c.Items["Trophy"] = 1; c.Free = 0; }
         At(b2, -4, 1).Free = 1;
-        var r2 = E(new StoreAsk { Named = "base" }, new Dictionary<string, int> { ["Plank"] = 5, ["WoodFence"] = 5 }, b2, t2);
+        var r2 = E(new StoreAsk(), new Dictionary<string, int> { ["Plank"] = 5, ["WoodFence"] = 5 }, b2, t2);
         int into = r2.Steps.FindAll(s => s.Chest == K(-4, 1)).Count;
         Check(into == 1 && r2.Left.Count == 1, $"26 검수 review2 새1: one free slot in [블록] -4,1, two block items → one step into it ({into}), the other left in the bag ({string.Join(",", r2.Left.Keys)})");
         // ② count and keep both: bag 50, count 10, keep 5, [블록] room 6 then more → shares 6 + 4, the last with keep 5
@@ -537,99 +456,54 @@ public static class ChestSortTests
         foreach (var c in b4) if (c.Key != K(-2, 0)) { if (c.Empty) c.Items["Trophy"] = 1; c.Free = 0; }
         foreach (var c in b4) c.Items.Remove("CopperOre");
         At(b4, -2, 0).Free = 12;   // only the kept chest has room
-        var r4 = E(new StoreAsk { Item = "CopperOre", Count = 12, Named = "chest:2,-2", NamedKey = K(2, -2) }, new Dictionary<string, int> { ["CopperOre"] = 12 }, b4, t4);
+        var r4 = E(new StoreAsk { Item = "CopperOre", Count = 12 }, new Dictionary<string, int> { ["CopperOre"] = 12 }, b4, t4);
         Check(r4.Next == ExpandNext.Blocked && r4.Status == ExpandStatus.NoRoom && r4.Steps.Count == 0 && r4.Why.StartsWith("넣을 상자 없음"), $"26 검수 review2 새3: all full but the kept chest → blocked '{r4.Why}', no step");
-        var r5 = AIChestSort.Expand(new StoreAsk { Named = "base" }, Bag(bag), b, t, false, 0, 0);
-        var r5b = AIChestSort.Expand(new StoreAsk { Named = "base" }, Bag(bag), b, null, true, 0, 0);
+        var r5 = AIChestSort.Expand(new StoreAsk(), Bag(bag), b, t, false, 0, 0);
+        var r5b = AIChestSort.Expand(new StoreAsk(), Bag(bag), b, null, true, 0, 0);
         Check(r5.Next == ExpandNext.OldPath && r5.Status == ExpandStatus.NoTable && r5.Steps.Count == 0 && r5b.Status == ExpandStatus.NoTable && r5b.Next == ExpandNext.OldPath,
             $"26 review-k12 B2: the table stale / missing → the old path (not blocked) '{r5.Why}', no step");
         // review-k12 B1: a table whose roles are not made yet, a base with one chest (k=1, no roles) → no role made by Expand, the old path
         var one = new List<SortChest> { C("a", 0, 0) }; var t1c = AIChestSort.Assign(one, true, null, GroupOf, StackOf);
-        var r7 = AIChestSort.Expand(new StoreAsk { Item = "CopperOre", Named = "base" }, Bag(bag), one, t1c, true, 0, 0);
-        var two = new List<SortChest> { C("a", 0, 0), C("b", 1, 0) }; var r8 = AIChestSort.Expand(new StoreAsk { Named = "base" }, Bag(bag), two, new ChestRoleTable(), true, 0, 0);
+        var r7 = AIChestSort.Expand(new StoreAsk { Item = "CopperOre" }, Bag(bag), one, t1c, true, 0, 0);
+        var two = new List<SortChest> { C("a", 0, 0), C("b", 1, 0) }; var r8 = AIChestSort.Expand(new StoreAsk(), Bag(bag), two, new ChestRoleTable(), true, 0, 0);
         Check(r7.Status == ExpandStatus.NoRoles && r7.Next == ExpandNext.OldPath && r7.RoleChanges.Count == 0 && r8.Status == ExpandStatus.NoRoles && r8.RoleChanges.Count == 0 && r8.Steps.Count == 0,
             "26 review-k12 B1: one chest (k=1) / roles not made yet → NoRoles, the old path, no RoleChanges (the first roles are Assign's, once)");
-        Check(e1.Next == ExpandNext.Run && e2.Next == ExpandNext.OldPath, "26 review-k12 B2: steps → run; one share into the chest named → the step as it was");
-        var r6 = E(new StoreAsk { Item = "TinBar", Named = "base" }, bag, b, t);
-        var r6b = E(new StoreAsk { Item = "Wood", Keep = 30, Named = "base" }, bag, b, t);
+        var r6 = E(new StoreAsk { Item = "TinBar" }, bag, b, t);
+        var r6b = E(new StoreAsk { Item = "Wood", Keep = 30 }, bag, b, t);
         Check(r6.Next == ExpandNext.Done && r6.Status == ExpandStatus.NothingToStore && r6b.Next == ExpandNext.Done, "26 검수 review2 새3: none of it in the bag / keep ≥ bag → done '넣을 것 없음'");
 
         // the 8-step cap
         var many = new Dictionary<string, int>();
         foreach (var n in new[] { "CopperOre", "TinOre", "IronOre", "Wood", "Plank", "Fiber", "Slime", "Mushroom", "Torch", "Bomb" }) many[n] = 3;
-        var e6 = E(new StoreAsk { Named = "base" }, many, Base18(), t);
+        var e6 = E(new StoreAsk(), many, Base18(), t);
         Check(e6.Steps.Count == 8 && e6.Over.Count == 2, $"26 8 steps at most; {e6.Over.Count} items over");
         string t6 = AIChestSort.RouteText(new List<ExpandResult> { e6 }, false);
         Check(t6.Contains("외 2종은 이번에 넣지 않음") && t6.Length <= AIChestSort.RouteTextMax, $"30 over the cap in the line, ≤ 100: '{t6}'");
         // more than three told items → 외 n종; several stores of one plan → one line
-        var ea = E(new StoreAsk { Item = "CopperOre", Count = 3, Named = "chest:-4,1", NamedKey = K(-4, 1) }, many, Base18(), t);
-        var eb = E(new StoreAsk { Item = "Fiber", Count = 3, Named = "chest:-4,1", NamedKey = K(-4, 1) }, many, Base18(), t);
-        var ec = E(new StoreAsk { Item = "Mushroom", Count = 3, Named = "chest:-4,1", NamedKey = K(-4, 1) }, many, Base18(), t);
-        var ed = E(new StoreAsk { Item = "Torch", Count = 3, Named = "chest:-4,1", NamedKey = K(-4, 1) }, many, Base18(), t);
-        string tm = AIChestSort.RouteText(new List<ExpandResult> { ea, eb, ec, ed }, false);
-        Check(tm.Contains(" 외 ") && tm.Contains("CopperOre 3→[광물] 2,-2") && tm.Length <= AIChestSort.RouteTextMax && tm.Split(new[] { "store:" }, StringSplitOptions.None).Length == 2, $"30 four stores of one plan → one line, the items that fit and 외 n종: '{tm}'");
+        var told = new List<ExpandResult>();
+        foreach (var n in new[] { "Xxa", "Xxb", "Xxc", "Xxd" }) told.Add(E(new StoreAsk { Item = n, Count = 3 }, new Dictionary<string, int> { [n] = 3 }, Base18(), t));
+        string tm = AIChestSort.RouteText(told, false);
+        Check(tm.Contains(" 외 ") && tm.Contains("Xxa 3→[설치물]") && tm.Length <= AIChestSort.RouteTextMax && tm.Split(new[] { "store:" }, StringSplitOptions.None).Length == 2, $"30 four stores of one plan → one line, the items that fit and 외 n종: '{tm}'");
         // no group
-        var eu = E(new StoreAsk { Item = "Xxx", Count = 3, Named = "base" }, new Dictionary<string, int> { ["Xxx"] = 3 }, Base18(), t);
+        var eu = E(new StoreAsk { Item = "Xxx", Count = 3 }, new Dictionary<string, int> { ["Xxx"] = 3 }, Base18(), t);
         string tu = AIChestSort.RouteText(new List<ExpandResult> { eu }, false);
-        Check(eu.Steps.Count == 1 && eu.Steps[0].Rank == 5 && t.Rank(eu.Steps[0].Chest, ChestGroup.Placeable) == 1 && tu.StartsWith("store: 분류 못 한 물건 — Xxx 3→[설치물]"), $"26 · 30 an item of no group → the 설치물 chest: '{tu}'");
+        Check(eu.Steps.Count == 1 && eu.Steps[0].Rank == 5 && t.Rank(eu.Steps[0].Chest, ChestGroup.Placeable) == 1 && tu.StartsWith("store: 분류 못 한 물건 — Xxx 3→[설치물]")
+              && AIChestSort.RouteText(new List<ExpandResult> { eu }, true).StartsWith("store: 호스트 요청 — 분류 못 한 물건 — Xxx 3→"), $"26 · 30 an item of no group → the 설치물 chest: '{tu}'");
         // a part fits, the rest stays
         var part = Base18(); foreach (var c in part) { if (c.Empty) c.Items["Trophy"] = 1; c.Free = 0; }
         foreach (var c in part) c.Items.Remove("Wood"); At(part, -4, 1).Items["Wood"] = 9999 - 10;
-        var en = E(new StoreAsk { Item = "Wood", Count = 30, Named = "base" }, bag, part, t);
+        var en = E(new StoreAsk { Item = "Wood", Count = 30 }, bag, part, t);
         string tl = AIChestSort.RouteText(new List<ExpandResult> { en }, false);
         Check(en.Status == ExpandStatus.Ok && en.Steps.Count == 1 && en.Steps[0].Count == 10 && en.Left["Wood"] == 20 && tl.Contains("넣을 곳 없어 가방에 둠 Wood 20"), $"26 · 30 a part fits → the rest stays in the bag: '{tl}'");
     }
 
-    // ---- 8-1 31..35
-    static void SortPlan()
+    // ---- 8-1 35
+    static void Lease()
     {
-        var b = Base18(); var t = AIChestSort.Assign(b, true, null, GroupOf, StackOf);
-        SortPlanFacts PF2(int bagFree) => new SortPlanFacts { Chests = b, Roles = t, GroupOf = GroupOf, StackOf = StackOf, BagFree = bagFree, Memo = new SortMemo() };
-        var m = AIChestSort.Plan(PF2(20));
-        Check(m.From == K(-2, 0) && m.Takes.Count == 6, $"31 the chest with the most misplaced slots first (-2,0, a spare: all 6 misplaced) → {m.From}, {m.Takes.Count} stacks");
-        var to = new Dictionary<string, string>(); foreach (var x in m.Takes) to[x.Item] = x.To;
-        Check(to["CopperOre"] == K(2, -2) && to["Mushroom"] == K(-3, 0) && to["Fiber"] == K(4, 1) && to["Wood"] == K(-4, 1), $"31 each to its role chest (CopperOre→{to["CopperOre"]})");
-        var m2 = AIChestSort.Plan(PF2(6));
-        Check(m2.Takes.Count == 4, $"31 bag free 6 − 2 → 4 stacks ({m2.Takes.Count})");
-        Check(AIChestSort.Plan(PF2(2)).Takes.Count == 0 && AIChestSort.Plan(PF2(30)).Takes.Count <= AIChestSort.TripSlots, "31 bag free < 3 → nothing; 6 stacks at most");
-        // the target has no room → not moved
-        var bf = Base18(); var tf = AIChestSort.Assign(bf, true, null, GroupOf, StackOf);
-        foreach (var c in bf) if (tf.Rank(c.Key, ChestGroup.Food) > 0) c.Free = 0;
-        var mf = AIChestSort.Plan(new SortPlanFacts { Chests = bf, Roles = tf, GroupOf = GroupOf, StackOf = StackOf, BagFree = 20 });
-        Check(!mf.Takes.Exists(x => x.Item == "CookedMushroom"), "31 no room in the food chests → CookedMushroom (no stack there) not taken");
-        // 32 left out
-        var f32 = PF2(20); f32.SkipChests.Add(K(-2, 0));
-        var m32 = AIChestSort.Plan(f32);
-        Check(m32.From != K(-2, 0) && m32.From != "", $"32 a chest another plan uses / with a take in flight / a host change → passed over (next {m32.From})");
-        var f32b = PF2(20); f32b.SkipPairs.Add(K(-2, 0) + "|CopperOre");
-        Check(!AIChestSort.Plan(f32b).Takes.Exists(x => x.Item == "CopperOre"), "32 an item with a deposit-for / backed share in that chest stays");
-        var bk = Base18(); var tk = AIChestSort.Assign(bk, true, null, GroupOf, StackOf); tk.Of(K(-2, 0)).Keep = true;
-        var mk = AIChestSort.Plan(new SortPlanFacts { Chests = bk, Roles = tk, GroupOf = GroupOf, StackOf = StackOf, BagFree = 20 });
-        Check(mk.From != K(-2, 0) && !mk.Takes.Exists(x => x.To == K(-2, 0)), "32 a kept chest: nothing out of it, nothing into it");
-        // 33 ping-pong
-        var memo = new SortMemo(); memo.Note("CopperOre", K(-2, 0), 1000);
-        var f33 = PF2(20); f33.Memo = memo; f33.NowMs = 1000 + 60_000;
-        Check(!AIChestSort.Plan(f33).Takes.Exists(x => x.Item == "CopperOre"), "33 the same (item, chest) not taken again within 10 min");
-        f33.NowMs = 1000 + AIChestSort.PingPongMs; Check(AIChestSort.Plan(f33).Takes.Exists(x => x.Item == "CopperOre"), "33 after 10 min it may be");
-        // 34 the sorting of the LLM / host is not undone: no item of a chest's own group is ever picked
-        bool undo = false; var bb = Base18(); var tb = AIChestSort.Assign(bb, true, null, GroupOf, StackOf);
-        for (int i = 0; i < 10; i++)
-        {
-            var mv = AIChestSort.Plan(new SortPlanFacts { Chests = bb, Roles = tb, GroupOf = GroupOf, StackOf = StackOf, BagFree = 20 });
-            if (mv.Takes.Count == 0) break;
-            var src = bb.Find(c => c.Key == mv.From);
-            foreach (var x in mv.Takes)
-            {
-                if (tb.Rank(mv.From, x.Group) > 0) undo = true;
-                src.Items.Remove(x.Item); var dst = bb.Find(c => c.Key == x.To); dst.Items[x.Item] = dst.Has(x.Item) + x.N;
-            }
-        }
-        var audit = AIChestSort.Audit(bb, tb, GroupOf, StackOf);
-        Check(!undo && audit.Misplaced == 0, $"34 the 18 chests: sorting never takes a chest's own group; after the trips misplaced {audit.Misplaced}");
-        // 35 the lease
         var lease = new SortLease();
-        Check(lease.Try("main", "Claude", 0) && !lease.Try("main", "Gemini", 1000) && lease.Try("main", "Claude", 2000) && lease.Holder("main", 3000) == "Claude", "35 one sorter per base; the holder renews");
+        Check(lease.Try("main", "Claude", 0) && !lease.Try("main", "Gemini", 1000) && lease.Try("main", "Claude", 2000) && lease.Holder("main", 3000) == "Claude", "35 one member per base; the holder renews");
         Check(lease.Try("main", "Gemini", 2000 + AIChestSort.LeaseMs) && lease.Holder("main", 2000 + AIChestSort.LeaseMs) == "Gemini", "35 after 60 s another may take it");
+        lease.Clear(); Check(lease.Holder("main", 0) == null, "35 the world left → no lease");
     }
 
     // ---- 8-1 38 · 39
@@ -644,10 +518,20 @@ public static class ChestSortTests
             $"38 audit: slots by group {string.Join(",", a.ByRole)} (by hand 0,7,8,7,5,6,4)");
         string line = AIChestSort.AuditLine("main", a);
         Check(line == "SORT-AUDIT base=main chests=18 empty=8 unknown=0 misplaced=10 by_role=광물:7,블록:8,재료:7,음식:5,장비:6,설치:4", $"38 the line: {line}");
-        var vHead = new ChestTeamView { Counted = true, Empty = 8, HostEvent = false };
-        var vHost = new ChestTeamView { Counted = true, Empty = 8, HostEvent = true };
-        Check(AIChestReport.Head(null) == "" && AIChestReport.Head(vHead) == "본 기지 상자: 빈 상자 8" && AIChestReport.Head(vHost) == "본 기지 상자: 빈 상자 8 · 호스트 요청 변경 있음",
-            $"39 team.base head emits counts and host change signal only: '{AIChestReport.Head(vHost)}'");
+        // a bundle split gives [블록] to the new chest: the Wood left in the old [광물·재료] chest is misplaced until it is moved
+        SortChest R(int x, params (string item, int n)[] items) => C(K(x, 0), x, 0, items);
+        var old = R(1, ("CopperOre", 5), ("TinOre", 5), ("Wood", 8), ("Fiber", 3), ("Slime", 3));
+        var rows3 = new List<SortChest> { old, R(2, ("Mushroom", 5)), R(3, ("Torch", 5), ("TinSword", 1)) };
+        var t3 = AIChestSort.Assign(rows3, true, null, GroupOf, StackOf);
+        var added = R(4); rows3.Add(added);
+        t3 = AIChestSort.OnAdded(t3, rows3, added.Key, -1, GroupOf, StackOf);
+        int split = AIChestSort.Audit(rows3, t3, GroupOf, StackOf).Misplaced;
+        old.Items.Remove("Wood"); added.Items["Wood"] = 8;
+        Check(split == 1 && AIChestSort.Audit(rows3, t3, GroupOf, StackOf).Misplaced == 0, $"38 a bundle split: misplaced {split}, 0 once the Wood is in the new chest");
+        var fill = new ChestFill { Chests = 2, Slots = 36, Free = 9 };
+        var vHead = new TeamChestHeadFact { Fill = fill }; var vHost = new TeamChestHeadFact { Fill = fill, HostEvent = true };
+        Check(AIChestReport.HeadText(null) == "" && AIChestReport.HeadText(vHead) == "본 기지 상자 2개: 36칸 중 27칸 참(75%) · 빈칸 9" && AIChestReport.HeadText(vHost) == AIChestReport.HeadText(vHead) + " · 호스트 요청 변경 있음",
+            $"39 team.base head says how full the chests are and the host change signal only: '{AIChestReport.HeadText(vHost)}'");
     }
 
     // ---- K2: the facts reader read from the sources (nothing the game runs calls it; kgdump writes tags)

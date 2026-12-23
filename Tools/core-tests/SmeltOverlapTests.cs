@@ -12,18 +12,20 @@ public static class SmeltOverlapTests
 {
     static string Src(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
     static string Between(string s, string a, string b) { int i = s.IndexOf(a, StringComparison.Ordinal); if (i < 0) return ""; int j = s.IndexOf(b, i + a.Length, StringComparison.Ordinal); return j < 0 ? s.Substring(i) : s.Substring(i, j - i); }
-    static PlanStep St(string d, string item, int n = 0, string where = null, string mode = null) => new PlanStep(d, item, n, where, mode: mode);
+    static PlanStep St(string d, string item, int n = 0, string where = null, string mode = null, int slot = -1) => new PlanStep(d, item, n, where, slot: slot, mode: mode);
     const string F = "station:Furnace@-3,0";
     static IList<string> Mats(string item) => item == "CopperWorkbench" ? new List<string> { "CopperBar", "Wood" } : item == "WoodenChest" ? new List<string> { "Wood" } : null;
-    static List<(string Do, string Item, string Mode, string Text)> Rest(params PlanStep[] s) { var l = new List<(string, string, string, string)>(); foreach (var x in s) l.Add((x.Do, x.Item, x.Mode, x.Text)); return l; }
+    static List<(string Do, string Item, string Mode, string Text, int Slot)> Rest(params PlanStep[] s) { var l = new List<(string, string, string, string, int)>(); foreach (var x in s) l.Add((x.Do, x.Item, x.Mode, x.Text, x.Slot)); return l; }
 
     // ---------------------------------------------------------------- SD
     public static void RunDefer()
     {
         // the later steps (4-3 조건 3, M1: PlanRest — what a step done first used is not counted)
         Program.Check(DeferRule.OnlyStores("CopperBar", Rest(St("store", "CopperBar")), Mats, out string u1) && u1 == "store CopperBar"
+            && DeferRule.OnlyStores("CopperBar", Rest(St("store", null, where: "base")), Mats, out string u1b) && u1b == "store base"
+            && DeferRule.OnlyStores("CopperBar", Rest(St("store", null, slot: 7)), Mats, out string u1c) && u1c == ""
             && DeferRule.OnlyStores("CopperBar", Rest(), Mats, out string u2) && u2 == "",
-            "SD1 a later store of the result only, or the take is the last step → no later step uses it");
+            "SD1 a later store (named or generic batch) of the result only, a slot-targeted store, or last step → no later step uses it");
         Program.Check(!DeferRule.OnlyStores("CopperBar", Rest(St("craft", "CopperWorkbench", 1)), Mats, out string u3) && u3 == "craft CopperWorkbench 1"
             && DeferRule.OnlyStores("CopperBar", Rest(St("craft", "WoodenChest", 1), St("store", "Wood")), Mats, out _)
             && !DeferRule.OnlyStores("CopperBar", Rest(St("store", "CopperBar"), St("give", "CopperBar", 3, "host")), Mats, out _),

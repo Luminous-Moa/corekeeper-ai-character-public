@@ -73,12 +73,19 @@ public static class SmeltRulesTests
             "SM35. other results do not keep a CopperBar take open; the record ends when none of its ore or bars is left");
 
         // after a take: keep or store
-        var rest = new List<(string, string, string, string)> { ("gather", "Wood", null, "gather Wood 20"), ("craft", "CopperMiningPick", null, "craft CopperMiningPick 1") };
+        var rest = new List<(string, string, string, string, int)> { ("gather", "Wood", null, "gather Wood 20", -1), ("craft", "CopperMiningPick", null, "craft CopperMiningPick 1", -1) };
         Func<string, IList<string>> mats = i => i == "CopperMiningPick" ? new[] { "CopperBar", "Wood" } : i == "CopperArmor" ? new[] { "CopperPlate" } : i == "CopperPlate" ? new[] { "CopperBar" } : null;
-        Program.Check(AISmeltRules.UsedBy("CopperBar", rest, mats) == "craft CopperMiningPick 1" && AISmeltRules.UsedBy("CopperBar", new[] { ("craft", "CopperArmor", (string)null, "craft CopperArmor 1") }, mats) == "craft CopperArmor 1",
+        Program.Check(AISmeltRules.UsedBy("CopperBar", rest, mats) == "craft CopperMiningPick 1" && AISmeltRules.UsedBy("CopperBar", new[] { ("craft", "CopperArmor", (string)null, "craft CopperArmor 1", -1) }, mats) == "craft CopperArmor 1",
             "SM36. a later craft that needs the bars (directly or two deep) keeps them in the bag");
-        Program.Check(AISmeltRules.UsedBy("CopperBar", new[] { ("gather", "Wood", (string)null, "gather Wood 20") }, mats) == null && AISmeltRules.UsedBy("CopperBar", new[] { ("maintain", (string)null, "upgrade", "maintain mode=upgrade") }, mats) != null
-            && AISmeltRules.UsedBy("CopperBar", new[] { ("give", "CopperBar", (string)null, "give CopperBar 5") }, mats) == "give CopperBar 5", "SM37. no later use: none; maintain and give of it count as uses");
+        Program.Check(AISmeltRules.UsedBy("CopperBar", new[] { ("gather", "Wood", (string)null, "gather Wood 20", -1) }, mats) == null && AISmeltRules.UsedBy("CopperBar", new[] { ("maintain", (string)null, "upgrade", "maintain mode=upgrade", -1) }, mats) != null
+            && AISmeltRules.UsedBy("CopperBar", new[] { ("give", "CopperBar", (string)null, "give CopperBar 5", -1) }, mats) == "give CopperBar 5", "SM37. no later use: none; maintain and give of it count as uses");
+        Program.Check(AISmeltRules.UsedBy("CopperBar", new[] { ("store", (string)null, (string)null, "store", -1) }, mats) == "store"
+            && AISmeltRules.UsedBy("CopperBar", new[] { ("store", (string)null, (string)null, "store base", -1) }, mats) == "store base"
+            && AISmeltRules.UsedBy("CopperBar", new[] { ("store", "null", (string)null, "store base:main", -1) }, mats) == "store base:main"
+            && AISmeltRules.UsedBy("CopperBar", new[] { ("store", (string)null, (string)null, "store slot 7", 7) }, mats) == null
+            && AISmeltRules.UsedBy("CopperBar", new[] { ("store", "Wood", (string)null, "store Wood", -1) }, mats) == null
+            && AISmeltRules.AfterTakeNote("CopperBar", "store base", true).Contains("보관함"),
+            "SM37b. generic itemless batch store (slot < 0) counts as storing smelted outputs while slot-targeted or other-item store does not");
         string keep = AISmeltRules.AfterTakeNote("CopperBar", "craft CopperMiningPick 1", false), store = AISmeltRules.AfterTakeNote("CopperBar", null, false, 16);
         // S6 (독립 검수 2026-11-09): no later use — the item and count, in the bag, no later step uses it; no store form after it
         Program.Check(keep.Contains("가방에 둠") && store == "꺼낸 CopperBar 16개는 가방에 있음 — 남은 계획에 CopperBar을(를) 쓰는 단계가 없음"

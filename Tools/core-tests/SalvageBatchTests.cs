@@ -341,18 +341,16 @@ public static class SalvageBatchTests
             && AIReportGear.MaintainOptionsLines(gearHidden).Count == 0,
             "SB-8: MaintainOptionsLines appends [안 씀] salvage candidate summary line only when ShowFull && UnusedSalvageCount > 0");
 
-        string waitOld = AIUnusedMove.WaitEvent(2);
         string waitNoChest = AIUnusedMove.WaitEvent(2, false);
         string waitHasChest = AIUnusedMove.WaitEvent(2, true);
         var evNoChest = EventRecord.StorageUnusedNoRoom(2, hasUnusedChest: false);
         var evHasChest = EventRecord.StorageUnusedNoRoom(2, hasUnusedChest: true);
-        C(waitOld == waitNoChest
-            && !waitNoChest.Contains("from:\"unused\"")
-            && waitHasChest.StartsWith(waitOld, StringComparison.Ordinal)
-            && waitHasChest.Contains("분해 가능한 장비가 있으면 maintain salvage from:\"unused\"로 일괄 분해 정리 가능")
-            && AIReportEvents.RenderEvent(evNoChest, 0, 0) == waitOld
+        C(!waitNoChest.Contains("from:\"unused\"")
+            && waitHasChest.StartsWith(waitNoChest, StringComparison.Ordinal)
+            && waitHasChest.Contains("분해 가능한 장비는 maintain salvage from:\"unused\"로 일괄 분해 정리 가능")
+            && AIReportEvents.RenderEvent(evNoChest, 0, 0) == waitNoChest
             && AIReportEvents.RenderEvent(evHasChest, 0, 0) == waitHasChest,
-            "SB-9: AIUnusedMove.WaitEvent preserves 1-arg form and appends conditional salvage hint only when hasUnusedChest == true");
+            "SB-9: AIUnusedMove.WaitEvent appends the salvage hint only when hasUnusedChest == true");
     }
 
     static void TestUnusedGearPlanUseAndWiring()

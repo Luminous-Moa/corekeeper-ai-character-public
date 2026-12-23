@@ -60,7 +60,7 @@ public static class Bagfix2Tests
             "BF2 8d. the PERF watch line has the base stock sections, then the later sections: " + bs);
         // the chest errand sections, the frame's work outside the members' ticks and the planner tick's parts are watched, after the earlier ones
         string[] later = { "inv.errandpick", "inv.menumoves", "inv.menugoal", "chest.inview", "chest.pairscan", "scenes.pump", "records.pump", "basearea.frame", "replies.flush",
-            "pl.join", "pl.sharewalk", "pl.pause", "pl.next", "pl.deposit", "pl.bagtidy", "pl.salvwatch", "pl.orphan", "pl.gear", "pl.smelt", "pl.finds", "pl.craftscript", "pl.held", "pl.end.owed", "pl.end.alerts", "pl.end.settle", "baseplan.movewatch" };
+            "pl.join", "pl.sharewalk", "pl.pause", "pl.next", "pl.deposit", "pl.salvwatch", "pl.orphan", "pl.gear", "pl.smelt", "pl.finds", "pl.craftscript", "pl.held", "pl.end.owed", "pl.end.alerts", "pl.end.settle", "baseplan.movewatch" };
         int bw = Array.IndexOf(AIPerfWatch.Watched, "basestock.watch");
         bool inOrder = AIPerfWatch.Watched.Length == bw + 1 + later.Length;
         for (int i = 0; inOrder && i < later.Length; i++) inOrder = AIPerfWatch.Watched[bw + 1 + i] == later[i];

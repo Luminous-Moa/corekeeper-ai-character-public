@@ -6,7 +6,7 @@ using System.IO;
 public static class PotUseTests
 {
     const int Mush = 1, Berry = 2, Root = 3, Soup = 10, Stew = 11;
-    static PotRecord Rec(string who, int a, int b, int dish, long at, bool putting = false) => new PotRecord { Member = who, InA = a, InB = b, Dish = dish, AtMs = at, Putting = putting };
+    static PotRecord Rec(string who, int a, int b, int dish, long at, bool putting = false, long batchStart = 0) => new PotRecord { Member = who, InA = a, InB = b, Dish = dish, AtMs = at, Putting = putting, BatchStartMs = batchStart };
     static PotState St(int a, int na, int b, int nb, int outId = 0, int outN = 0) => new PotState { InA = a, NA = na, InB = b, NB = nb, OutId = outId, OutN = outN };
     static List<PotRecord> L(params PotRecord[] r) => new List<PotRecord>(r);
 
@@ -28,14 +28,39 @@ public static class PotUseTests
         // PU4 (the host: no record)
         u = AIPotUse.Decide(St(Mush, 2, Berry, 2), "B", L(), now);
         Program.Check(u.Kind == PotUseKind.Avoid && u.Cooking && u.By == "" && u.Why.Contains("누가 넣었는지 모르는"), "PU4: no record, both inputs full (the host) → Avoid·Cooking, by nobody known");
-        // PU5 (B1: an old record of A, a later one of B with B's ingredients)
-        var recs = L(Rec("A", Mush, Berry, Soup, 1000), Rec("B", Root, Berry, Stew, 5000));
+        // PU5 (co-cooking: records in the same active batch share Mine; a newer fresh batch supersedes stale prior-batch records)
+        var recs = L(Rec("A", Mush, Berry, Soup, 1000, batchStart: 1000), Rec("B", Root, Berry, Stew, 5000, batchStart: 5000));
         var st5 = St(Root, 3, Berry, 3);
         Program.Check(AIPotUse.Decide(st5, "A", recs, now).Kind == PotUseKind.Avoid && AIPotUse.Decide(st5, "A", recs, now).By == "B", "PU5: A's old record no longer matches; the pot is B's → A avoids");
         Program.Check(AIPotUse.Decide(st5, "B", recs, now).Kind == PotUseKind.Mine, "PU5: B's later record matches → B: Mine");
-        var same = L(Rec("A", Mush, Berry, Soup, 1000), Rec("B", Mush, Berry, Soup, 5000));
-        Program.Check(AIPotUse.Decide(St(Mush, 1, Berry, 1), "B", same, now).Kind == PotUseKind.Mine && AIPotUse.Decide(St(Mush, 1, Berry, 1), "A", same, now).Kind == PotUseKind.Avoid,
-            "PU5: two records match the same inputs → the later one wins");
+        var coCook = L(Rec("A", Mush, Berry, Soup, 1000, batchStart: 1000), Rec("B", Mush, Berry, Soup, 5000, batchStart: 1000));
+        Program.Check(AIPotUse.Decide(St(Mush, 1, Berry, 1), "B", coCook, now).Kind == PotUseKind.Mine && AIPotUse.Decide(St(Mush, 1, Berry, 1), "A", coCook, now).Kind == PotUseKind.Mine,
+            "PU5: co-cooking in the same active batch → both A and B are Mine");
+        var freshNew = L(Rec("A", Mush, Berry, Soup, 1000, batchStart: 1000), Rec("B", Mush, Berry, Soup, 5000, batchStart: 5000));
+        Program.Check(AIPotUse.Decide(St(Mush, 1, Berry, 1), "B", freshNew, now).Kind == PotUseKind.Mine && AIPotUse.Decide(St(Mush, 1, Berry, 1), "A", freshNew, now).Kind == PotUseKind.Avoid,
+            "PU5: B started a fresh batch from an empty pot → A's stale record does not revive");
+        var topUpBatch = L(Rec("A", Mush, Berry, Soup, 1000, batchStart: 1000), Rec("B", Mush, Berry, Soup, 6000, batchStart: 5000), Rec("C", Mush, Berry, Soup, 5500, batchStart: 5000));
+        Program.Check(AIPotUse.Decide(St(Mush, 2, Berry, 2), "B", topUpBatch, now).Kind == PotUseKind.Mine
+            && AIPotUse.Decide(St(Mush, 2, Berry, 2), "C", topUpBatch, now).Kind == PotUseKind.Mine
+            && AIPotUse.Decide(St(Mush, 2, Berry, 2), "A", topUpBatch, now).Kind == PotUseKind.Avoid,
+            "PU5: B fresh (5000) -> C co-cook (5500) -> B top-up (6000) preserves BatchStartMs=5000 (B & C Mine, A Avoid)");
+        // PU5b: MatchesCookingPair & AllowsPut (own / other / host / reversed / different / Putting / Stalled)
+        var cookSt = St(Mush, 3, Berry, 3);
+        Program.Check(AIPotUse.MatchesCookingPair(cookSt, Mush, 0, Berry, 0, out bool sw1) && !sw1, "PU5b: direct cooking pair match");
+        Program.Check(AIPotUse.MatchesCookingPair(cookSt, Berry, 0, Mush, 0, out bool sw2) && sw2, "PU5b: reversed cooking pair match sets swapped");
+        Program.Check(!AIPotUse.MatchesCookingPair(cookSt, Root, 0, Berry, 0, out _), "PU5b: different pair rejected");
+        Program.Check(AIPotUse.AllowsPut(AIPotUse.Decide(cookSt, "B", L(Rec("A", Mush, Berry, Soup, 1000, batchStart: 1000)), now), cookSt, Berry, 0, Mush, 0, out bool sw3) && sw3,
+            "PU5b: AllowsPut allows co-cooking on another member's matching cooking pot (even reversed)");
+        Program.Check(AIPotUse.AllowsPut(AIPotUse.Decide(cookSt, "B", L(), now), cookSt, Mush, 0, Berry, 0, out bool sw4) && !sw4,
+            "PU5b: AllowsPut allows co-cooking on host's matching cooking pot");
+        Program.Check(!AIPotUse.AllowsPut(AIPotUse.Decide(cookSt, "B", L(Rec("A", Mush, Berry, Soup, 1000)), now), cookSt, Root, 0, Berry, 0, out _),
+            "PU5b: AllowsPut rejects different recipe on cooking pot");
+        var coPutting = AIPotUse.Decide(cookSt, "A", L(Rec("A", Mush, Berry, Soup, 1000, batchStart: 1000), Rec("B", Mush, Berry, Soup, now - 500, putting: true, batchStart: 1000)), now);
+        Program.Check(coPutting.Kind == PotUseKind.Avoid && coPutting.Putting && coPutting.HasMine && !AIPotUse.AllowsPut(coPutting, cookSt, Mush, 0, Berry, 0, out _),
+            "PU5b: other Putting over co-owner sets Avoid(Putting, HasMine=true) and blocks AllowsPut");
+        var stalledSt = St(Mush, 2, 0, 0);
+        Program.Check(!AIPotUse.AllowsPut(AIPotUse.Decide(stalledSt, "B", L(Rec("A", Mush, Berry, Soup, 1000)), now), stalledSt, Mush, 0, Berry, 0, out _),
+            "PU5b: AllowsPut rejects stalled one-input pot");
         // PU6 (B3)
         u = AIPotUse.Decide(St(0, 0, 0, 0), "B", L(Rec("A", Mush, Berry, Soup, now - 500, true)), now);
         Program.Check(u.Kind == PotUseKind.Avoid && u.Putting && u.Why.Contains("A가 넣는 중") && !AIPotUse.Allows(u, "put"), "PU6: another member sending into an empty pot → Avoid (넣는 중)");
@@ -57,10 +82,22 @@ public static class PotUseTests
         Program.Check(AIPotUse.MineGone(a, St(0, 0, 0, 0)), "PU8: inputs and output empty → gone");
         Program.Check(!AIPotUse.MineGone(a, St(Mush, 1, Berry, 1)), "PU8: my ingredients still in → not gone");
         Program.Check(!AIPotUse.MineGone(Rec("A", Mush, Berry, Soup, now, true), St(0, 0, 0, 0)), "PU8: a record still sending is not gone");
-        // PU8b (N4)
+        // PU8b (N4 + co-cooking active batch)
         Program.Check(!AIPotUse.Matches(a, St(0, 0, 0, 0, Stew, 2), now) && !AIPotUse.Matches(a, St(0, 0, 0, 0), now), "PU8b: inputs empty, the output empty or another dish → my record does not match (dropped)");
         Program.Check(AIPotUse.Matches(a, St(0, 0, 0, 0, Soup, 2), now) && AIPotUse.OutputMine("A", St(0, 0, 0, 0, Soup, 2), L(a), now), "PU8b: inputs empty, my dish in the output → matches, OutputMine");
-        Program.Check(!AIPotUse.OutputMine("A", St(0, 0, 0, 0, Soup, 2), L(a, Rec("B", Mush, Berry, Soup, 5000)), now), "PU8b: another's later record of the same dish matches → not OutputMine");
+        var aFresh = Rec("A", Mush, Berry, Soup, 1000, batchStart: 1000);
+        var bCo = Rec("B", Mush, Berry, Soup, 5000, batchStart: 1000);
+        var bFresh = Rec("B", Mush, Berry, Soup, 5000, batchStart: 5000);
+        Program.Check(AIPotUse.OutputMine("A", St(0, 0, 0, 0, Soup, 2), L(aFresh, bCo), now)
+            && AIPotUse.OutputMine("B", St(0, 0, 0, 0, Soup, 2), L(aFresh, bCo), now),
+            "PU8b: co-cooked dish in same active batch → OutputMine for both A and B");
+        Program.Check(!AIPotUse.OutputMine("A", St(0, 0, 0, 0, Soup, 2), L(aFresh, bFresh), now)
+            && AIPotUse.MineGone(aFresh, St(Mush, 1, Berry, 1), L(aFresh, bFresh), now),
+            "PU8b: newer fresh batch supersedes A's stale record (OutputMine false, MineGone true)");
+        Program.Check(AIPotUse.HasOtherOutputOwner("B", St(0, 0, 0, 0, Soup, 2), L(aFresh, bCo), now)
+            && !AIPotUse.HasOtherOutputOwner("B", St(0, 0, 0, 0, Soup, 2), L(aFresh, bFresh), now)
+            && !AIPotUse.HasOtherOutputOwner("B", St(0, 0, 0, 0, Soup, 2), L(bFresh, Rec("C", Mush, Berry, Soup, now - 500, putting: true, batchStart: 5000)), now),
+            "PU8b: HasOtherOutputOwner matches active confirmed co-owners only (excludes prior batch and live Putting)");
         Program.Check(!AIPotUse.OutputMine("B", St(0, 0, 0, 0, Soup, 2), L(a), now), "PU8b: no record of mine → not OutputMine");
         // PU9 (H1): a gone mark keeps an older sighting off the board
         var board = new ShareBoard();

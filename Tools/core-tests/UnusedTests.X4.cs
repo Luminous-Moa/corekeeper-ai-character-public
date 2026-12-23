@@ -143,5 +143,64 @@ public static partial class UnusedTests
         var into = P("CopperMiningPick", "MiningPick", 40, GearAt.Chest, "", 5, 100, 100, Box, -5, -1);
         j.SharedInto(sh.Key, into, 60, t0 + 9);
         Check(j.Get(sh.Key) == null && j.Get(into.Key).Value == Judge.UseShared && !j.Due(into, 60, t0 + 10) && j.Due(into, 61, t0 + 10), "X4-4 나눔 → the gear chest: the bag record goes, 씀(나눔) in the chest — not asked until the best rises");
+
+        // ---- 5 comparison-only chest piece deduplication (asked, bag/worn, plan-used, broken/usable, variation, repair, and distinct stats stay separate)
+        var fc5 = new GearFacts { Me = "Grok", Members = { "Grok", "Gemini" } };
+        var myBag1 = P("CopperMiningPick", "MiningPick", 40, GearAt.Bag, "Grok", 7, 90, 100);
+        var myBag2 = P("CopperMiningPick", "MiningPick", 40, GearAt.Bag, "Grok", 8, 50, 100);
+        var mateBag1 = P("CopperMiningPick", "MiningPick", 40, GearAt.Bag, "Gemini", 1, 80, 100);
+        var mateBag2 = P("CopperMiningPick", "MiningPick", 40, GearAt.Bag, "Gemini", 2, 60, 100);
+        var chAsked = P("WoodMiningPick", "MiningPick", 20, GearAt.Chest, "", 0, 75, 100, Box, -7, -4);
+        var chPlan = P("WoodMiningPick", "MiningPick", 20, GearAt.Chest, "", 9, 45, 100, Box, -7, -4);
+        chPlan.PlanUse = GearPlanUse.Step("take", "WoodMiningPick");
+        var chComp1 = P("WoodMiningPick", "MiningPick", 20, GearAt.Chest, "", 1, 95, 100, Box, -7, -4);
+        var chComp2 = P("WoodMiningPick", "MiningPick", 20, GearAt.Chest, "", 2, 40, 100, Box, -7, -4);
+        var chCompBroken = P("WoodMiningPick", "MiningPick", 20, GearAt.Chest, "", 3, 0, 100, Box, -7, -4);
+        chCompBroken.Repair = "수리: Wood 1";
+        var chDiffVar = P("WoodMiningPick", "MiningPick", 20, GearAt.Chest, "", 10, 80, 100, Box, -7, -4);
+        chDiffVar.Variation = 2;
+        var chDiffLv = P("WoodMiningPick", "MiningPick", 20, GearAt.Chest, "", 4, 88, 100, Box, -7, -4, level: 2);
+        var chBrokenA = P("TinMiningPick", "MiningPick", 60, GearAt.Chest, "", 5, 0, 100, Box, -7, -4);
+        var chBrokenB = P("TinMiningPick", "MiningPick", 60, GearAt.Chest, "", 6, 0, 100, Box, -7, -4);
+        var chBrokenDiffRep = P("TinMiningPick", "MiningPick", 60, GearAt.Chest, "", 11, 0, 100, Box, -7, -4);
+        var brokenCosts = new Dictionary<string, int>(StringComparer.Ordinal) { [chBrokenDiffRep.Key] = 9 };
+        fc5.Pieces.AddRange(new[] { myBag1, myBag2, mateBag1, mateBag2, chAsked, chPlan, chComp1, chComp2, chCompBroken, chDiffVar, chDiffLv, chBrokenA, chBrokenB, chBrokenDiffRep });
+        var g5 = RenderUnusedLines(fc5, p => ReferenceEquals(p, myBag1) || ReferenceEquals(p, myBag2) || ReferenceEquals(p, chAsked), brokenRepairCosts: brokenCosts);
+        string l5 = g5.Lines.Count == 1 ? g5.Lines[0] : "";
+        int mateCount = l5.Split(new[] { "[Gemini 가방]" }, StringSplitOptions.None).Length - 1;
+        // Changing a non-representative chest piece from usable to broken still changes Sig (all pieces counted in Sig)
+        var fc5b = new GearFacts { Me = "Grok", Members = { "Grok", "Gemini" } };
+        foreach (var p in fc5.Pieces)
+        {
+            var cp = P(p.Item, p.Kind, p.Value, p.At, p.Owner, p.Slot, ReferenceEquals(p, chComp2) ? 0 : p.Amount, p.Max, p.Chest, p.X, p.Y, p.Level, p.Effects.ToArray());
+            cp.Variation = p.Variation;
+            cp.Repair = p.Repair;
+            fc5b.Pieces.Add(cp);
+        }
+        fc5b.Pieces[5].PlanUse = GearPlanUse.Step("take", "WoodMiningPick");
+        var g5b = RenderUnusedLines(fc5b, p => p.Slot == 7 || p.Slot == 8 || (p.At == GearAt.Chest && p.Slot == 0), brokenRepairCosts: brokenCosts);
+        // Usable 0%-rounded (1/200) and broken (0/200) stay separate (Usable differs)
+        var fTiny = new GearFacts { Me = "Grok", Members = { "Grok" } };
+        var tinyAsked = P("IronPick", "MiningPick", 50, GearAt.Bag, "Grok", 1, 100, 100);
+        var tinyBroken = P("WoodMiningPick", "MiningPick", 20, GearAt.Chest, "", 0, 0, 200, Box, -7, -4);
+        var tinyUsable = P("WoodMiningPick", "MiningPick", 20, GearAt.Chest, "", 1, 1, 200, Box, -7, -4);
+        fTiny.Pieces.AddRange(new[] { tinyAsked, tinyBroken, tinyUsable });
+        string lTiny = RenderUnusedLines(fTiny, p => ReferenceEquals(p, tinyAsked)).Lines.FirstOrDefault() ?? "";
+        Check(g5.Asked.Count == 3
+            && l5.Contains("[내 가방 칸 7]") && l5.Contains("[내 가방 칸 8]") && mateCount == 2
+            && l5.Contains("u3 WoodMiningPick") && l5.Contains("[상자 -7,-4 칸 0]")
+            && l5.Contains("[상자 -7,-4 칸 9] (남은 단계가 씀)")
+            && l5.Contains("WoodMiningPick 캐기 +20 내구 95% [상자 -7,-4 칸 1 등 ×2]")
+            && !l5.Contains("[상자 -7,-4 칸 2]")
+            && l5.Contains("WoodMiningPick 캐기 +20 부서짐(") && l5.Contains("[상자 -7,-4 칸 3]")
+            && l5.Contains("WoodMiningPick 캐기 +20 내구 80% [상자 -7,-4 칸 10]")
+            && l5.Contains("WoodMiningPick Lv2 캐기 +20 내구 88% [상자 -7,-4 칸 4]")
+            && l5.Contains("TinMiningPick 캐기 +60 부서짐(수리: 폐품 조각 2(가방 0·상자 몫 0)) [상자 -7,-4 칸 5 등 ×2]") && !l5.Contains("[상자 -7,-4 칸 6]")
+            && l5.Contains("TinMiningPick 캐기 +60 부서짐(수리: 폐품 조각 9(가방 0·상자 몫 0)) [상자 -7,-4 칸 11]")
+            && l5.Contains(". 쓸 수 있는 MiningPick 10개 / AI 멤버 2명.")
+            && g5.Sig != g5b.Sig
+            && lTiny.Contains("WoodMiningPick 캐기 +20 내구 0% [상자 -7,-4 칸 1]")
+            && lTiny.Contains("WoodMiningPick 캐기 +20 부서짐(") && lTiny.Contains("[상자 -7,-4 칸 0]"),
+            $"X4-5 comparison-only chest dedup groups identical stats to highest usable rep with ×N, keeps broken/usable, variation, repair, asked, bag/mate, plan, and distinct stats separate: {l5}");
     }
 }

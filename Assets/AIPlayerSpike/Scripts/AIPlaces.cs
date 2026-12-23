@@ -56,7 +56,7 @@ public static partial class AIPlaceGoal
         public string NoWalkAsk = ""; public PlaceNoChoiceFact NoWalkWhy = PlaceNoChoiceFact.Empty; public bool NoWalkNoWay; public float NoWalkAt; public int2 NoWalkFrom;
         // 공용생활 3 (커밋 8): the place check of this goal — the goal it was made for, when, and the skip words (null: go)
         public AIGoal ShareGoal; public float ShareAt = -100f; public string ShareSkip; public int ShareCount0;
-        // 상자분류정리 K3 (3-2 · 검수 B3): the chest decision of this place goal, held with ShareSkip / ShareCount0 (chestsort.on only)
+        // 상자분류정리 K3 (3-2 · 검수 B3): the chest decision of this place goal, held with ShareSkip (chestsort.on only)
         public readonly ChestPlaceHold ChestHold = new ChestPlaceHold(); public float ChestAskAt = -100f;   // review-k34 A1 · A2: asked / renewed at most every 2 s
         // 제작쪽 실기결함 2: the base a place goal in base was set in (the base the member stood in then), for that goal's ref
         public PlaceRef BaseRef; public (string id, bool main, int x, int y) BasePin;
@@ -1128,9 +1128,8 @@ public static partial class AIPlaceGoal
             if (AITestSwitches.ChestSortActive)
             {
                 // 상자분류정리 K3 검수 B3 (review-k34): a chest shape — asked here too (the batch may be built before the goal's first check);
-                // skipped / one already down: no batch (GoalDone ends the goal with the words); allowed: one tile
+                // skipped: no batch (GoalDone ends the goal with the words)
                 if (ChestSkip(server, player, g, t) != null) return res;
-                if (AIChestSortPlan.ShapeOne(s.ChestHold.Held(g)) && order.Count > 1) order = order.GetRange(0, 1);
             }
             string k = $"placetiles:{g.item}@{first.x},{first.y}";
             if (curKey.StartsWith("placetiles:")) return res;   // the running batch goes on ("continue")
@@ -1508,11 +1507,10 @@ public static partial class AIPlaceGoal
     // the shared base now and not busy, it is not placed (one fewer per such station, none when it covers the count): the step ends
     // with the skip words and the plan goes on; the bag's station stays. No snapshot, a host goal, outside the base, a chest or a
     // pot: placed as before (AIShareBoard.PlaceCheck). Checked before the first one of this goal goes down, at most every 2 s.
-    // 상자분류정리 K3 (3-2 · 3-5, chestsort.on only): one more chest or not, before the station check — B9's spot is t (Target), a skip
-    // wins. A judged decision is held for the goal (ChestPlaceHold): the cut to 1 stays, the skip stays. 검수 review-k34 A1: a Pass (the
-    // table not Live yet) is not held — asked again every 2 s. A2: a held Allow renews its base's '놓는 중' every 2 s until a chest of this
-    // goal is down; another member holding it now turns it into a skip. B3: a shape of chests allowed puts down one. Returns the skip /
-    // end words (the goal ends with them; the event once), else null (a cut count stays on the goal; the station check's count follows)
+    // 상자분류정리 K3 (3-2 · 3-5, chestsort.on only): a chest waits for another member's placing at its base, before the station check — B9's
+    // spot is t (Target), a skip wins. A judged decision is held for the goal (ChestPlaceHold): the skip stays. 검수 review-k34 A2: a held
+    // go renews its base's '놓는 중' every 2 s while the goal has chests to place (ChestsLeft); another member holding it now turns it into a
+    // skip. Returns the skip words (the goal ends with them; the event once), else null (the station check follows)
     // review-k34b N1: the place goal's chest skill starts (PlaceSkill.Start) — the held go renews its mark once more; lost to another member:
     // false and why (the held decision becomes that skip, so the goal's next check ends with it). Nothing held / not a go: true (as before)
     internal static bool ChestSkillStart(out string why)
@@ -1524,7 +1522,7 @@ public static partial class AIPlaceGoal
             var held = s.ChestHold.Held(g);
             if (held == null || !held.Checked || !held.Allow || AIShare.ChestPlacingRenew(held)) return true;
             bool host = !(g.source ?? "").StartsWith("llm:", StringComparison.Ordinal);
-            var lost = AIChestSortPlan.PlacingLost(held, g.item.ToString(), host);
+            var lost = AIChestSortPlan.PlacingLost(held, g.item.ToString(), host, ChestsDown(g), g.count);
             s.ChestHold.Put(g, lost);
             AIPlayerSpikeMod.Log($"PLACEGOAL {AIAgent.Cur.Name}: {lost.Log} at the skill start ({g.source})");
             AIPlanner.AddEventRecord(EventRecord.StorageChestPlace(lost.Fact, host ? "host" : ""), force: true);
@@ -1535,29 +1533,44 @@ public static partial class AIPlaceGoal
         catch (Exception e) { AIPlayerSpikeMod.LogError("place: chest skill start check failed (placed as before)", e); return true; }
     }
 
-    private static bool SkipsBy(ChestPlaceDecision d, PlaceTarget t, bool placedAny)
-        => d != null && d.Checked && (!d.Allow || (t.Shape != null && placedAny));
+    // the goal's chests already down
+    private static int ChestsDown(AIGoal g)
+    {
+        var s = S; int down = 0;
+        foreach (var p in s.Placed) if (p.item == g.item && p.t >= s.Start) down++;
+        return down;
+    }
+    // a chest just put down (not noted as placed yet) leaves the running place goal with more of them to place
+    internal static bool ChestsLeftAfterOne(World server, Entity player, ObjectID item)
+    {
+        var g = AIBrain.Goal;
+        return g.kind == GoalKind.Place && g.item == item && ChestsDown(g) + 1 < g.count && AIBody.InventoryCounts(server, player).TryGetValue(item, out int have) && have > 0;
+    }
+    // the base the place goal's chest check let it place in: "" when it is passed over or outside every base, null while it is not asked yet
+    internal static string ChestPlaceBase(AIGoal g)
+    {
+        var d = S.ChestHold.Held(g);
+        return d == null ? null : d.Checked && d.Allow ? d.BaseId : "";
+    }
+
+    // the goal still has chests to place: none is down yet, or fewer than its count with one left in the bag (a shape: its batch places them)
+    private static bool ChestsLeft(World server, Entity player, AIGoal g, PlaceTarget t)
+    {
+        int down = ChestsDown(g);
+        return down == 0 || t.Shape == null && down < Math.Max(1, g.count) && AIBody.InventoryCounts(server, player).TryGetValue(g.item, out int have) && have > 0;
+    }
 
     // Non-mutating counterpart of ChestSkip for approach probes: mirrors skip conditions without writing
-    // ChestHold, ChestAskAt, StorageChestPlace events, ChestTaken/placing marks, or g.count.
+    // ChestHold, ChestAskAt, StorageChestPlace events or ChestTaken/placing marks.
     private static bool WouldChestSkipReadOnly(World server, Entity player, AIGoal g, PlaceTarget t)
     {
         var s = S;
         try
         {
-            var held = s.ChestHold.Held(g);
-            bool placedAny = false;
-            foreach (var p in s.Placed) if (p.item == g.item && p.t >= s.Start) { placedAny = true; break; }
-            ChestPlaceDecision d = held;
-            if (held == null || !held.Checked)
-            {
-                d = AIShare.ChestPlaceCheck(server, player, g, t.Center.x, t.Center.y, readOnly: true);
-            }
-            else if (Time.realtimeSinceStartup - s.ChestAskAt >= 2f && held.Allow && !placedAny && !AIShare.CanRenewChestPlacingReadOnly(held))
-            {
-                return true;
-            }
-            return SkipsBy(d, t, placedAny);
+            var d = s.ChestHold.Held(g);
+            if (d == null || !d.Checked) d = AIShare.ChestPlaceCheck(server, g, t.Center.x, t.Center.y, readOnly: true);
+            else if (Time.realtimeSinceStartup - s.ChestAskAt >= 2f && d.Allow && ChestsLeft(server, player, g, t) && !AIShare.CanRenewChestPlacingReadOnly(d)) return true;
+            return d != null && d.Checked && !d.Allow;
         }
         catch { return false; }
     }
@@ -1569,37 +1582,30 @@ public static partial class AIPlaceGoal
         {
             float now = Time.realtimeSinceStartup;
             var held = s.ChestHold.Held(g);
-            bool placedAny = false; foreach (var p in s.Placed) if (p.item == g.item && p.t >= s.Start) { placedAny = true; break; }
-            bool host = !(g.source ?? "").StartsWith("llm:", StringComparison.Ordinal);
             if (held == null || now - s.ChestAskAt >= 2f)
             {
                 s.ChestAskAt = now;
-                var cd = s.ChestHold.Ask(g, () => AIShare.ChestPlaceCheck(server, player, g, t.Center.x, t.Center.y));
+                bool host = !(g.source ?? "").StartsWith("llm:", StringComparison.Ordinal);
+                var cd = s.ChestHold.Ask(g, () => AIShare.ChestPlaceCheck(server, g, t.Center.x, t.Center.y));
                 bool fresh = !ReferenceEquals(cd, held);
                 if (cd != null && cd.Checked)
                 {
-                    if (fresh) AIPlayerSpikeMod.Log($"PLACEGOAL {AIAgent.Cur.Name}: {cd.Log} ({g.source})");
-                    if (!cd.Allow) { if (fresh) { AIPlanner.AddEventRecord(EventRecord.StorageChestPlace(cd.Fact, host ? "host" : g.source), force: true); if (host) AIPlanner.NoteChestHostEvent(); AIShare.ChestTaken(cd); } }
-                    // the 'one placed' words once: a plan's chest steps said them when the plan came (AIPlanner.ChestMarkPlan) unless cut here
-                    else if (fresh) { if (g.count > cd.Count || host) { AIPlanner.AddEventRecord(EventRecord.StorageChestPlace(cd.Fact, host ? "host" : g.source), force: true); if (host) AIPlanner.NoteChestHostEvent(); } AIShare.ChestTaken(cd); }
-                    else if (!placedAny && !AIShare.ChestPlacingRenew(cd))
+                    if (fresh) { AIPlayerSpikeMod.Log($"PLACEGOAL {AIAgent.Cur.Name}: {cd.Log} ({g.source})"); AIShare.ChestTaken(cd); }
+                    else if (cd.Allow && ChestsLeft(server, player, g, t) && !AIShare.ChestPlacingRenew(cd))
                     {
-                        var lost = AIChestSortPlan.PlacingLost(cd, g.item.ToString(), host);
-                        s.ChestHold.Put(g, lost);
-                        AIPlayerSpikeMod.Log($"PLACEGOAL {AIAgent.Cur.Name}: {lost.Log} ({g.source})");
-                        AIPlanner.AddEventRecord(EventRecord.StorageChestPlace(lost.Fact, host ? "host" : g.source), force: true);
+                        cd = AIChestSortPlan.PlacingLost(cd, g.item.ToString(), host, ChestsDown(g), g.count);
+                        s.ChestHold.Put(g, cd); fresh = true;
+                        AIPlayerSpikeMod.Log($"PLACEGOAL {AIAgent.Cur.Name}: {cd.Log} ({g.source})");
+                    }
+                    if (fresh && !cd.Allow)
+                    {
+                        AIPlanner.AddEventRecord(EventRecord.StorageChestPlace(cd.Fact, host ? "host" : g.source), force: true);
                         if (host) AIPlanner.NoteChestHostEvent();
                     }
                 }
             }
             var d = s.ChestHold.Held(g);
-            if (!SkipsBy(d, t, placedAny))
-            {
-                if (d != null && d.Checked && t.Shape == null && g.count > d.Count) g.count = Math.Max(1, d.Count);
-                return null;
-            }
-            if (!d.Allow) return d.Why;
-            return placedAny ? AIChestSortPlan.OneOfShape(g.item.ToString()) : null;
+            return d != null && d.Checked && !d.Allow ? d.Why : null;
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("place: chest check failed (placed as before)", e); }
         return null;
@@ -1639,7 +1645,6 @@ public static partial class AIPlaceGoal
                 g.count = d.Count;
             }
             else if (s.ShareCount0 > 0 && d.Go && d.Count > g.count) g.count = d.Count;   // the idle station got busy again: back to the count as decided
-            if (chestSort && t != null) { int cb = s.ChestHold.CountBack(g, s.ShareCount0); if (cb >= 1 && g.count > cb) g.count = cb; }   // 상자분류정리 K3 (검수 B3): a chest cut to 1 is not put back to the count as decided
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("place: share check failed (placed as before)", e); }
         return null;
@@ -1821,7 +1826,7 @@ public class PlaceTilesSkill : AISkill
             if (!_cur.Start(server, player, now))
             {
                 var cur = _cur; _cur = null;
-                string why = cur.Reason; bool tileFault = cur.TileFault;
+                string why = cur.Reason; bool tileFault = cur.TileFault || cur.BodyBlocked;
                 // 재검수 N2: a cause that is not the tile (the bag, the hand slot) ends the batch instead of skipping every tile
                 if (AIPlaces.OnTileStartFail(tileFault) == AIPlaces.TileStartFail.Stop)
                 {

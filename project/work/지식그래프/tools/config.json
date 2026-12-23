@@ -738,6 +738,10 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIPlanner.BagLock.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIPlanner.BagTidy.cs"
     },
     {
@@ -910,10 +914,6 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIShare.ChestSortIdle.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIShare.Deposits.cs"
     },
     {
@@ -983,6 +983,10 @@
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AITestWorldEdit.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AITileBlocker.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -1102,7 +1106,7 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/Core/AIBagStash.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIBagLock.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -1350,15 +1354,15 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIChestRoom.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AIChestSort.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AIChestSortDefer.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/Core/AIChestSortIdle.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -2230,6 +2234,10 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AITileBlockerRules.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AITimelineSeq.cs"
     },
     {
@@ -2460,5 +2468,5 @@
   "decompRoot": "C:/Dev/_ref/corekeeper-decomp",
   "out": "graph/graph.json",
   "summary": "graph/요약.md",
-  "codeRevision": "2b17d8cc21b7e7c758df635180260efcea88861f"
+  "codeRevision": "6fdae7dcbb3f589e87544e90a5a4f227b9baf3f3"
 }

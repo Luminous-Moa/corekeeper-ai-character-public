@@ -461,9 +461,9 @@ public static class CombatCloseoutTests
                 "CCO C2 Pursued/CannotFlee: blocks every health leave (including recovery-wait, low-hits, new-foe one-hit) while weapon-broken still leaves");
 
             var stG = new CombatScriptState(106); stG.BeginFight(1, 0f);
-            stG.GuardOnly = true; stG.GuardTarget = new CombatEntityKey(7, 3);
+            stG.BeginGuard(new CombatEntityKey(7, 3)); stG.GuardFoes.Add(new CombatEntityKey(8, 1)); stG.GuardMany = true; stG.GuardFailFoe = new CombatEntityKey(8, 1);
             stG.BeginFight(2, 1f);
-            Program.Check(!stG.GuardOnly && stG.GuardTarget.IsNull, "CCO C2 GuardTarget: cleared on BeginFight");
+            Program.Check(!stG.GuardOnly && stG.GuardFoes.Count == 0 && stG.GuardFirst.IsNull && !stG.GuardMany && stG.GuardFailFoe.IsNull, "CCO C2 guard fight's joined enemies: cleared on BeginFight");
         }
 
         // ---- 5. Production-path scenes via CombatCloseoutScene (SrcCut real brain & skill methods)
@@ -573,7 +573,7 @@ public static class CombatCloseoutTests
                 CombatCloseoutScene.AIBrain.ResetBrain(runM);
                 CombatCloseoutScene.AICombatArms.Reset(rangedSlot: 4, meleeSlot: 3);
                 CombatCloseoutScene.AIBrain.AssignGuardTake(w, pl, runM, foeA, ThreatFromFacts(3050, 0, "Caveling"), new CombatCloseoutScene.CombatGuardEval { UseRanged = false, ArmSlot = 3 });
-                bool meleeAssignedNoClear = runM.St.GuardOnly && runM.St.MeleeSlot == 3 && !runM.St.Ranged && runM.RecoveryWait && runM.St.GuardTarget == new CombatEntityKey(10, 1);
+                bool meleeAssignedNoClear = runM.St.GuardOnly && runM.St.MeleeSlot == 3 && !runM.St.Ranged && runM.RecoveryWait && runM.St.GuardFoes.Contains(new CombatEntityKey(10, 1)) && runM.St.GuardFirst == new CombatEntityKey(10, 1);
                 CombatCloseoutScene.AIBrain.ApplyTakeoverState(runM, 1f);
                 var skillM = new CombatCloseoutScene.CombatScriptSkill(runM.St);
                 var foeM = new CombatCloseoutScene.AICombatSense.Foe { E = foeA, Name = "Caveling", Pos = new Unity.Mathematics.float3(1.1f, 0f, 0f), Dist = 1.1f, TargetsMe = true, Zone = 2f, CooldownLeft = 2f };
@@ -614,7 +614,7 @@ public static class CombatCloseoutTests
                 senseProm.Foes.Add(fPromB); senseProm.By[foeB] = fPromB;
                 senseProm.Foes.Add(fPromFar); senseProm.By[foeFar] = fPromFar;
                 CombatCloseoutScene.AIBrain.ObserveGuardPromote(w, pl, senseProm, runM, taking: false, now: 4f);
-                Program.Check(!runM.St.GuardOnly && runM.St.GuardTarget.IsNull && runM.Held == foeB
+                Program.Check(!runM.St.GuardOnly && runM.St.GuardFoes.Count == 0 && runM.Held == foeB
                     && Math.Abs(runM.St.EngageStartedAt - 1f) < 1e-4f
                     && runM.St.TakeFoes.Contains(new CombatEntityKey(10, 1))
                     && runM.St.TakeFoes.Contains(new CombatEntityKey(20, 1))
@@ -645,7 +645,7 @@ public static class CombatCloseoutTests
                 Program.Check(contAt3sOk && stopAt10sOk,
                     "CCO production guard scene: continues at 3s (2 hits), stops at 10s with RecoveryWait=true, mode ended, and 0 flee");
 
-                // V4 maintenance: target at 9~13 tiles in view continues (still re-reads TargetsMate), out of view closes mode cleanly without fleeing
+                // V4 maintenance: target at 9~13 tiles in view continues (still re-reads TargetsMate), out of view → the quiet: no flight, the common 3 s rule closes the mode
                 var runFar = new CombatCloseoutScene.CombatScriptRun();
                 runFar.St.BeginFight(6, 0f);
                 CombatCloseoutScene.AIBrain.ResetBrain(runFar);
@@ -663,9 +663,12 @@ public static class CombatCloseoutTests
                 bool keptAt13 = !skillFar.RunGuardOnlyStep(w, pl, senseFar, ref tgtInView13, 2.5f, out _) && runFar.St.GuardOnly && mateReads == 2;
                 var tgtOutView = new CombatCloseoutScene.AICombatSense.Foe { E = foeA, Name = "Caveling", Pos = new Unity.Mathematics.float3(15f, 0f, 0f), Dist = 15f, TargetsMe = false };
                 senseFar.Foes.Clear(); senseFar.Foes.Add(tgtOutView);
-                bool outEnded = skillFar.RunGuardOnlyStep(w, pl, senseFar, ref tgtOutView, 3f, out _);
-                Program.Check(keptAt9 && keptAt13 && outEnded && !runFar.St.GuardOnly && !runFar.St.FleeOrder && !runFar.RecoveryWait && skillFar.LeaveCalls == 0 && CombatCloseoutScene.AICombatChoices.EndCalls == 1,
-                    "CCO production guard V4 view exit: target at 9 & 13 tiles in view continues (re-reading TargetsMate); out of view closes mode cleanly without fleeing");
+                bool outQuiet = skillFar.RunGuardOnlyStep(w, pl, senseFar, ref tgtOutView, 3f, out var biQuiet) && tgtOutView == null && runFar.St.GuardOnly
+                    && runFar.Held == CombatCloseoutScene.Entity.Null && !biQuiet.primary && CombatCloseoutScene.AICombatChoices.EndCalls == 0;
+                CombatCloseoutScene.AICombatChoices.UseModeRule = true;
+                bool onAt54 = CombatCloseoutScene.AICombatChoices.Observe(w, false, 5.4f, "script"), offAt55 = !CombatCloseoutScene.AICombatChoices.Observe(w, false, 5.5f, "script");
+                Program.Check(keptAt9 && keptAt13 && outQuiet && onAt54 && offAt55 && !runFar.St.FleeOrder && !runFar.RecoveryWait && skillFar.LeaveCalls == 0,
+                    "CCO production guard V4 view exit: target at 9 & 13 tiles in view continues (re-reading TargetsMate); out of view strikes nobody, does not flee, and the common rule closes the mode 3 s after the last frame it was helped against");
 
                 // Priority check: weapon broken (no melee/ranged spare) overlapping with out-of-view exit -> step 3 flees BEFORE step 4
                 var runBrk = new CombatCloseoutScene.CombatScriptRun();
@@ -681,7 +684,7 @@ public static class CombatCloseoutTests
                 Program.Check(brkFled && runBrk.St.FleeOrder && skillBrk.LeaveCalls == 1 && CombatCloseoutScene.AICombatChoices.EndCalls == 0,
                     "CCO production guard priority: all weapons broken with no spare flees even when overlapping with out-of-view exit");
 
-                // Healthy ranged weapon + ranged no-progress via real KeepRanged -> non-combat exit (EndGuardHelp), 0 flee
+                // Healthy ranged weapon + ranged no-progress via real KeepRanged -> this foe alone is held off 15 s, 0 flee, the mode's own rule ends the fight
                 var runNoProg = new CombatCloseoutScene.CombatScriptRun();
                 runNoProg.St.BeginFight(8, 0f);
                 CombatCloseoutScene.AIBrain.ResetBrain(runNoProg);
@@ -694,11 +697,13 @@ public static class CombatCloseoutTests
                 skillNoProg.SetRangedStretch(shots: 3, stretchAt: 0f);
                 var tgtNP = new CombatCloseoutScene.AICombatSense.Foe { E = foeA, Name = "Caveling", Dist = 5f, TargetsMe = false };
                 var senseNP = new CombatCloseoutScene.AICombatSense.Reads(); senseNP.Foes.Add(tgtNP);
-                bool npEnded = skillNoProg.RunGuardOnlyStep(w, pl, senseNP, ref tgtNP, 9f, out _);
-                Program.Check(npEnded && !runNoProg.St.FleeOrder && skillNoProg.LeaveCalls == 0 && CombatCloseoutScene.AICombatChoices.EndCalls == 1,
-                    "CCO production guard ranged no-progress: real KeepRanged with healthy bow ends guard help without fleeing");
+                bool npFailed = skillNoProg.RunGuardOnlyStep(w, pl, senseNP, ref tgtNP, 9f, out _);
+                Program.Check(npFailed && !runNoProg.St.FleeOrder && skillNoProg.LeaveCalls == 0 && CombatCloseoutScene.AICombatChoices.EndCalls == 0
+                    && runNoProg.St.GuardOnly && runNoProg.St.GuardFoes.Count == 0 && runNoProg.St.GuardFailFoe == new CombatEntityKey(10, 1)
+                    && runNoProg.GuardBreachCooldowns.IsApproachHeld(new CombatEntityKey(10, 1), 23.9f) && !runNoProg.GuardBreachCooldowns.IsApproachHeld(new CombatEntityKey(10, 1), 24.1f),
+                    "CCO production guard ranged no-progress: real KeepRanged with healthy bow holds that foe off for 15 s without fleeing or closing the mode");
 
-                // Healthy bow in bag (slot 12) when hotbar is full (ToHotbar=-1) -> weaponLost=false -> clean guard exit, 0 flee; broken bag bow -> flee
+                // Healthy bow in bag (slot 12) when hotbar is full (ToHotbar=-1) -> weaponLost=false -> the help against this foe fails, 0 flee; broken bag bow -> flee
                 var runBagBow = new CombatCloseoutScene.CombatScriptRun();
                 runBagBow.St.BeginFight(81, 0f);
                 CombatCloseoutScene.AIBrain.ResetBrain(runBagBow);
@@ -709,8 +714,9 @@ public static class CombatCloseoutTests
                 var skillBagBow = new CombatCloseoutScene.CombatScriptSkill(runBagBow.St);
                 var tgtBag = new CombatCloseoutScene.AICombatSense.Foe { E = foeA, Name = "Caveling", Dist = 5f, TargetsMe = false };
                 var senseBag = new CombatCloseoutScene.AICombatSense.Reads(); senseBag.Foes.Add(tgtBag);
-                bool bagBowEnded = skillBagBow.RunGuardOnlyStep(w, pl, senseBag, ref tgtBag, 2f, out _);
-                bool healthyBagNoFlee = bagBowEnded && !runBagBow.St.FleeOrder && !runBagBow.RecoveryWait && skillBagBow.LeaveCalls == 0 && CombatCloseoutScene.AICombatChoices.EndCalls == 1;
+                bool bagBowFailed = skillBagBow.RunGuardOnlyStep(w, pl, senseBag, ref tgtBag, 2f, out _);
+                bool healthyBagNoFlee = bagBowFailed && !runBagBow.St.FleeOrder && !runBagBow.RecoveryWait && skillBagBow.LeaveCalls == 0 && CombatCloseoutScene.AICombatChoices.EndCalls == 0
+                    && runBagBow.St.GuardOnly && runBagBow.St.GuardFoes.Count == 0;
 
                 var runBagBroken = new CombatCloseoutScene.CombatScriptRun();
                 runBagBroken.St.BeginFight(82, 0f);
@@ -723,7 +729,7 @@ public static class CombatCloseoutTests
                 bool bagBrokenFled = skillBagBroken.RunGuardOnlyStep(w, pl, senseBag, ref tgtBag, 2f, out _);
                 bool brokenBagFlees = bagBrokenFled && runBagBroken.St.FleeOrder && skillBagBroken.LeaveCalls == 1;
                 Program.Check(healthyBagNoFlee && brokenBagFlees,
-                    "CCO production bag bow with full hotbar: healthy bag bow exits cleanly with 0 flee (weaponLost=false), broken bag bow flees");
+                    "CCO production bag bow with full hotbar: healthy bag bow fails the help against this foe with 0 flee (weaponLost=false), broken bag bow flees");
 
                 // Boss join overrides weapon-broken in the same frame (step 1 before step 3)
                 var runBoss = new CombatCloseoutScene.CombatScriptRun();
@@ -813,7 +819,7 @@ public static class CombatCloseoutTests
             string coreHandoff = Code(Src("Core/AICombatHandoff.cs"));
             Program.Check(!coreScript.Contains("Unity.Entities")
                 && coreScript.Contains("public readonly struct CombatEntityKey")
-                && coreScript.Contains("public CombatEntityKey GuardTarget = CombatEntityKey.Null;")
+                && coreScript.Contains("public readonly HashSet<CombatEntityKey> GuardFoes = new HashSet<CombatEntityKey>();") && !coreScript.Contains("GuardTarget")
                 && !coreScript.Contains("HealthFleeRestSeconds") && !coreScript.Contains("RestNoHealthLeave") && !coreScript.Contains("FleeAgains")
                 && !coreFlee.Contains("FleeRest(")
                 && !coreHandoff.Contains("FleeRestAnswer") && !coreHandoff.Contains("FleeRest"),
@@ -876,7 +882,7 @@ public static class CombatCloseoutTests
                 && many.Contains("if (_st.GuardOnly && GuardOnlyStep(")
                 && many.Contains("return HandleGuardApproachFail(")
                 && many.Contains("EnsureEngageClock(now);")
-                && many.Contains("bool guardT = _st.GuardOnly && AIBrain.EntityKey(f.E) == _st.GuardTarget;")
+                && many.Contains("bool guardT = _st.GuardOnly && GuardHelpables(server, player, sense, now).Contains(f);") && many.Contains("NoTarget = _st.GuardOnly && f.E != AIBrain.CombatScriptHeld")
                 && jump.Contains("if (_st.GuardOnly)") && jump.Contains("return HandleGuardApproachFail(")
                 && shoot.Contains("if (_st.GuardOnly) return EndGuardHelp(")
                 && !many.Contains("RestNoHealthLeave") && !many.Contains("CombatScriptFleeRestNow"),

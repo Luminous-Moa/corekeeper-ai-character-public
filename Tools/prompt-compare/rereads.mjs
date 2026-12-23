@@ -116,7 +116,7 @@ export const STAGE9B_W4_FORBIDDEN = [
   { id: 'W4', name: 'turn0ForPresent', re: /\bturn0ForPresent\b/ },
   { id: 'W4', name: 'report JSON reverse-parse in fail-recheck', re: /JSON\.parse\s*\(\s*line\s*\)|includes\s*\(\s*['"]"why['"]\s*\)/ },
 ];
-export const ACTIVE_FLOOR = { bridge: 14, csharp: 3, effects: 58, calls: 55 };
+export const ACTIVE_FLOOR = { bridge: 14, csharp: 3, effects: 55, calls: 52 };
 
 // Audits a tree/reader: every active anchor in rereads.json must exist, every id of absentIds must be a row of the list marked
 // absent with its anchors (a row taken out or made active again fails), no removed parser anchor in absentIds may be revived, the W1 chat "(나)" anchor must stay removed, memrender.mjs outWord must prioritize goal_end.by

@@ -53,9 +53,11 @@ public static class Program
   Check(CookedFoodCD.PredictReads==1,"the exact put evaluates only its own ingredient pair's prediction ("+CookedFoodCD.PredictReads+")");
   var pair=AICook.Predict(s.W,ObjectID.Root,ObjectID.Mushroom);Check(pair!=null&&!pair.better,"valid pair below raw hunger is valid");
   var swapped=s.Candidate(s.Select(item:"Mushroom#v2",second:"Root#v7"));Check(swapped.key!=c.key,"ingredient order and variation included in identity");
-  Check(s.Candidate(s.Select(n:12)).itemCount==5,"twelve requested offers a five-pair execution batch");
+  Check(s.Candidate(s.Select(n:12)).itemCount==10,"twelve requested with ten available offers all ten in one batch");
+  Check(s.Candidate(s.Select(n:0)).itemCount==5,"omitted count defaults to five-pair batch");
   var a=s.Candidate(s.Select(item:"Mushroom#v2",second:"Mushroom#v2",n:9));Check(a.itemCount==5,"same ingredient consumes twice per pair");
-  var bag=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Player);bag[0]=Item(ObjectID.Mushroom,6,2);a=s.Candidate(s.Select(item:"Mushroom#v2",second:"Mushroom#v2",n:9));Check(a.itemCount==3,"same ingredient available amount divided by two");
+  var bag=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Player);bag[0]=Item(ObjectID.Mushroom,20,2);a=s.Candidate(s.Select(item:"Mushroom#v2",second:"Mushroom#v2",n:9));Check(a.itemCount==9,"same ingredient explicit count nine with twenty in bag offers nine");
+  bag[0]=Item(ObjectID.Mushroom,6,2);a=s.Candidate(s.Select(item:"Mushroom#v2",second:"Mushroom#v2",n:9));Check(a.itemCount==3,"same ingredient available amount divided by two");
   bag[0]=Item(ObjectID.Mushroom,10,2);c=s.Candidate(s.Select());bag[1]=Item(ObjectID.Root,9,7);Check(AICook.Stale(s.W,s.Player,c)!=null,"changed source amount rejects stale execution");
   s=new Scene();c=s.Candidate(s.Select());s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2)[0]=Item(ObjectID.Berry,1);Check(AICook.Stale(s.W,s.Player,c)!=null,"changed pot slot rejects stale execution");
   s=new Scene();c=s.Candidate(s.Select());s.W.EntityManager.Set(s.Pot2,new LocalTransform{Position=new float3(1,0,0)});Check(AICook.Stale(s.W,s.Player,c)!=null,"same pot entity moved to another owned tile is stale");
@@ -93,6 +95,7 @@ public static class Program
   int rootBefore=AICook.MainCount(s.W,s.Player,ObjectID.Root,7);skill=s.Skill(c);skill.Tick(s.W,s.Player,0);moved=s.Consume();Check(moved.From==s.Pot2&&moved.FromSlot==1&&moved.To==s.Player,"clear uses the normal pot-to-bag move from input1");
   skill.Tick(s.W,s.Player,.1f);Check(skill.ConfirmedReceived==3&&AICook.MainCount(s.W,s.Player,ObjectID.Root,7)==rootBefore+3&&pot[1].objectID==ObjectID.None,"clear confirms the bag gain and the emptied input");
   s=new Scene();pot=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);pot[0]=Item(ObjectID.Root,2,7);pot[1]=Item(ObjectID.Mushroom,2,2);s.Mine(s.Pot2);
+  c=s.Candidate(s.Select("fill",8,"Root#v7",""));Check(c!=null&&c.cook.TargetSlot==0&&c.itemCount==8,"explicit fill count above five is not capped at five");
   c=s.Candidate(s.Select("fill",3,"Root#v7",""));Check(c!=null&&c.cook.TargetSlot==0&&c.itemCount==3,"cooking pot offers a top-up of the input already holding that ingredient");
   Check(s.Candidate(s.Select("fill",3,"Berry",""))==null,"top-up refuses an ingredient that is in neither input");
   skill=s.Skill(c);skill.Tick(s.W,s.Player,0);s.Consume();pot[0]=Item(ObjectID.Root,4,7);pot[1]=Item(ObjectID.Mushroom,1,2);pot[2]=Item(c.cook.Output,1,c.cook.OutputVariation);skill.Tick(s.W,s.Player,.1f);Check(skill.ConfirmedWork==3,"top-up counts the added amount through concurrent automatic production");
@@ -111,6 +114,7 @@ public static class Program
   ChoiceHeadProductionChecks();
   WalkStage5aCookChecks();
   CookingSkillRewardChecks();
+  PutUncappedAndCoCookChecks();
   Console.WriteLine($"Life cooking production adapter: {passed} passed, 0 failed");
  }
  // 솥 공용 (2026-11-28, 설계 8절 L1~L5): two members and one pot — what is taken out, by whom, where it goes, and who avoids what.
@@ -385,8 +389,10 @@ public static class Program
 
   AILife.GoalSel = Goal("put", 2, item: "Root#v7", second: "Mushroom#v2");
   AILife.GoalMode = "put";
-  var put = AICook.ScriptRows(scene.W, scene.Player, scene.O, "").Single();
-  Check(put.entity == scene.Pot2 && put.actionMode == "put" && put.itemCount == 2, "put: the other member's cooking pot is left alone: " + put.key);
+  var putRows = AICook.ScriptRows(scene.W, scene.Player, scene.O, "");
+  Check(putRows.Count == 2 && putRows[0].entity == scene.Pot2 && putRows[1].entity == scene.Pot1 && putRows.All(r => r.actionMode == "put" && r.itemCount == 2),
+        "put: empty pot comes first, matching co-cook pot second: " + string.Join(" | ", putRows.Select(r => r.key)));
+  var put = putRows[0];
   var putSkill = scene.Skill(put);
   putSkill.Tick(scene.W, scene.Player, 0);
   var first = scene.Consume();
@@ -602,7 +608,7 @@ public static class Program
     &&shortWhy.Contains("Root#v7")&&shortWhy.Contains("Mushroom#v2")
     &&decShort.Blocked&&decShort.BlockedKind==StepWhy.MaterialShort&&!decShort.MoveBlocked
     &&decShort.BlockedWhy.Contains("Root#v7")&&decShort.BlockedWhy.Contains("Mushroom#v2")
-    &&!decShort.BlockedWhy.Contains("빈 솥·맞는 재료 짝·출력 종류"),
+    &&!decShort.BlockedWhy.Contains("빈 솥 또는 같은 재료 요리 중 솥·맞는 재료 짝·출력 종류"),
     $"W5a-C6 cook: requested pair missing with other ingredients in bag emits 0 walk and specific why_ended (rows={rowsReqShort.Count} why='{decShort.BlockedWhy}')");
 
    // 4) Delta-1 C12 (cook): ScriptFacts scopes route failure to exhausted targetKey & eligible base/mode pots only —
@@ -912,5 +918,385 @@ public static class Program
   awards = SkillAwards(s);
   Check(skill.Status == SkillStatus.Done && skill.ConfirmedReceived == 2 && awards.Count == 1 && Math.Abs(awards[0].amount - 2f) < 1e-6f,
    "cook-skill C2: concurrent pot production (removed==0, received==2) preserves Cooking XP award");
+ }
+
+ static void PutUncappedAndCoCookChecks()
+ {
+  long clock = 100000;
+  var prevClock = AICook.Clock;
+  AICook.Clock = () => clock;
+  try
+  {
+   AIVision.Visible = true; AIVision.VisibleAt = null;
+   AIWalkStep.Result = WalkStatus.Arrived;
+   AIApproach.BlockedStands.Clear(); AIApproach.WalkOnlyBlockedStands.Clear();
+   AILife.ConfirmedWorkValue = 0;
+
+   // T1: explicit count=6 single-batch put + countless put stops at cumulative 5
+   var s = new Scene();
+   var g6 = new AIGoal { kind = GoalKind.Cook, mode = "put", count = 6 };
+   AIBrain.Goal = g6;
+   var sel6 = Goal("put", 6, item: "Root#v7", second: "Mushroom#v2"); sel6.Goal = g6; sel6.MatchesGoal = true;
+   AILife.GoalSel = sel6; AILife.GoalMode = "put";
+   var r6 = AICook.ScriptRows(s.W, s.Player, s.O, "")[0];
+   Check(r6.itemCount == 6, "T1: explicit put count=6 offers all 6 in one batch: " + r6.itemCount);
+   var sk = s.Skill(r6); sk.Tick(s.W, s.Player, 0); s.Consume(); sk.Tick(s.W, s.Player, .1f); s.Consume(); sk.Tick(s.W, s.Player, .2f);
+   Check(sk.Status == SkillStatus.Done && sk.ConfirmedWork == 6, "T1: explicit put count=6 confirms 6 in one run");
+
+   // T1b: count-omitted put respects cumulative ConfirmedWork <= 5 across clearout & offscreen memory paths
+   s = new Scene();
+   var potOff = s.Pot(10, 0); // offscreen pot
+   Done(s, s.Pot1, 3, 102);   // finished different dish in Pot1 -> ClearoutRow candidate if not stopped
+   AIVision.VisibleAt = tile => tile.x < 5;
+   var g0 = new AIGoal { kind = GoalKind.Cook, mode = "put", count = 0 };
+   AIBrain.Goal = g0;
+   var sel0 = Goal("put", 0, item: "Root#v7", second: "Mushroom#v2"); sel0.Goal = g0; sel0.MatchesGoal = true; sel0.Where = "pot:CookingPot@2,0";
+   AILife.GoalSel = sel0; AILife.GoalMode = "put";
+   AILife.ConfirmedWorkValue = 0;
+   var r0 = AICook.ScriptRows(s.W, s.Player, s.O, "").Single();
+   Check(r0.itemCount == 5, "T1b: countless put starts at default 5");
+   sk = s.Skill(r0); sk.Tick(s.W, s.Player, 0); s.Consume(); sk.Tick(s.W, s.Player, .1f); s.Consume(); sk.Tick(s.W, s.Player, .2f);
+   Check(sk.ConfirmedWork == 5, "T1b: first countless put confirms 5");
+   AILife.ConfirmedWorkValue = 3;
+   var rPart = AICook.ScriptRows(s.W, s.Player, s.O, "").Single();
+   Check(rPart.itemCount == 2, "T1b: countless put with 3 confirmed offers only remaining 2 (5-3)");
+   AILife.ConfirmedWorkValue = 5;
+   var sel0Any = Goal("put", 0, item: "Root#v7", second: "Mushroom#v2"); sel0Any.Goal = g0; sel0Any.MatchesGoal = true;
+   AILife.GoalSel = sel0Any;
+   var rDone = AICook.ScriptRows(s.W, s.Player, s.O, "");
+   var sel0Off = Goal("put", 0, item: "Root#v7", second: "Mushroom#v2", where: "pot:CookingPot@10,0"); sel0Off.Goal = g0; sel0Off.MatchesGoal = true;
+   var exOffDone = AICook.ExactCandidate(s.W, s.Player, s.O, "", sel0Off);
+   var apDone = AICook.EvaluateCookApproach(s.W, s.Player, s.O, g0, "", false, null, null);
+   var cs = new CraftScriptState(1);
+   var decDone = cs.Decide(Array.Empty<CraftRow>(), new CraftFacts { Now = 10f, Step = GoalKind.Cook, Mode = "put", StepKey = "t1b", Hp = 100, MaxHp = 100, Countless = true, Done = 5 }, CraftScriptParams.Default);
+   Check(rDone.Count == 0 && exOffDone == null && !apDone.Eligible && decDone.Completed && !decDone.Blocked,
+    "T1b: countless put at 5 confirmed suppresses clearout/offscreen walk/approach and completes cleanly");
+   AIVision.VisibleAt = null;
+   AILife.ConfirmedWorkValue = 0;
+
+   // T2: split bag 2-step top-up with concurrent production + output-decrease consumption confirmation & drop rejection
+   s = new Scene();
+   var bag = s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Player);
+   bag[0] = Item(ObjectID.Mushroom, 4, 2); bag[3] = Item(ObjectID.Mushroom, 4, 2); bag[2] = Item(ObjectID.Berry, 10);
+   var gSplit = new AIGoal { kind = GoalKind.Cook, mode = "put", count = 6 }; AIBrain.Goal = gSplit;
+   var selSplit = Goal("put", 6, item: "Mushroom#v2", second: "Berry"); selSplit.Goal = gSplit; selSplit.MatchesGoal = true; selSplit.Where = "pot:CookingPot@2,0";
+   AILife.GoalSel = selSplit; AILife.GoalMode = "put";
+   var c1 = AICook.ScriptRows(s.W, s.Player, s.O, "").Single();
+   Check(c1.itemCount == 4, "T2: split bag first batch offers 4");
+   sk = s.Skill(c1); sk.Tick(s.W, s.Player, 0); s.Consume(); sk.Tick(s.W, s.Player, .1f); s.Consume(); sk.Tick(s.W, s.Player, .2f);
+   Check(sk.ConfirmedWork == 4, "T2: split bag first batch confirms 4");
+   selSplit.RequestedCount = 2; AILife.GoalSel = selSplit;
+   var c2 = AICook.ScriptRows(s.W, s.Player, s.O, "").Single();
+   Check(c2.itemCount == 2 && c2.actionMode == "put", "T2: second batch tops up own cooking pot for remaining 2");
+   sk = s.Skill(c2); sk.Tick(s.W, s.Player, 0); s.Consume(); sk.Tick(s.W, s.Player, .1f); s.Consume();
+   var pot2 = s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);
+   pot2[0] = Item(ObjectID.Mushroom, 5, 2); pot2[1] = Item(ObjectID.Berry, 5); pot2[2] = Item(c2.cook.Output, 1, c2.cook.OutputVariation);
+   sk.Tick(s.W, s.Player, .2f);
+   Check(sk.Status == SkillStatus.Done && sk.ConfirmedWork == 2, "T2: top-up put confirms 2 through concurrent dish production");
+
+   // T2b: output decreased (host took 2 while 1 cooked -> produced=0) still confirms via input consumption
+   s = new Scene();
+   pot2 = s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);
+   pot2[0] = Item(ObjectID.Root, 3, 7); pot2[1] = Item(ObjectID.Mushroom, 3, 2); pot2[2] = Item(ObjectID.CookedSoup, 5, 301);
+   s.Mine(s.Pot2, ObjectID.Root, 7, ObjectID.Mushroom, 2, 301);
+   var cOutDec = s.Candidate(s.Select("put", 1, "Root#v7", "Mushroom#v2"));
+   Check(cOutDec != null && cOutDec.itemCount == 1, "T2b: cooking pot with output allows top-up");
+   sk = s.Skill(cOutDec); sk.Tick(s.W, s.Player, 0); s.Consume();
+   // 1 dish cooks ([4,3]->[3,2], out 5->6) and host takes 2 (out 6->4, so produced==0!)
+   pot2[0] = Item(ObjectID.Root, 3, 7); pot2[1] = Item(ObjectID.Mushroom, 2, 2); pot2[2] = Item(ObjectID.CookedSoup, 4, 301);
+   sk.Tick(s.W, s.Player, .1f);
+   Check(AICraft.Requests.Count == 1 && AICraft.Requests.Peek().ToSlot == 1, "T2b: slot 0 confirmed via slot 1 consumption even when output decreased (produced=0)");
+   s.Consume(); sk.Tick(s.W, s.Player, .2f);
+   Check(sk.Status == SkillStatus.Done && sk.ConfirmedWork == 1, "T2b: slot 1 confirmed via slot 0 consumption even when output decreased");
+
+   // T2c: MoveOrDrop dropped on ground while 1 dish cooked + output decreased -> not confirmed, fails cleanly after UIActionSettled with no false ownership
+   var (sDrop, aDrop, bDrop) = Two(); AICook.Clock = () => clock;
+   pot2 = sDrop.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(sDrop.Pot2);
+   pot2[0] = Item(ObjectID.Root, 3, 7); pot2[1] = Item(ObjectID.Mushroom, 3, 2); pot2[2] = Item(ObjectID.CookedSoup, 5, 301);
+   sDrop.Mine(sDrop.Pot2, ObjectID.Root, 7, ObjectID.Mushroom, 2, 301);
+   AIAgent.Cur = bDrop;
+   var cDrop = sDrop.Candidate(sDrop.Select("put", 1, "Root#v7", "Mushroom#v2"));
+   sk = sDrop.Skill(cDrop); sk.Tick(sDrop.W, sDrop.Player, 0);
+   AICraft.Requests.Dequeue(); // simulate drop: bag -1, pot did NOT receive input0, meanwhile 1 dish cooked ([2,2], out 4)
+   bag = sDrop.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(sDrop.Player); bag[1] = Item(ObjectID.Root, 9, 7);
+   pot2[0] = Item(ObjectID.Root, 2, 7); pot2[1] = Item(ObjectID.Mushroom, 2, 2); pot2[2] = Item(ObjectID.CookedSoup, 4, 301);
+   sk.Tick(sDrop.W, sDrop.Player, .1f);
+   Check(AICraft.Requests.Count == 0 && sk.Status == SkillStatus.Running, "T2c: ground drop during cook+output-decrease is not confirmed before UIActionSettled");
+   sDrop.SettleQueued();
+   sk.Tick(sDrop.W, sDrop.Player, .2f);
+   Check(sk.Status == SkillStatus.Failed && sk.ConfirmedWork == 0 && Mem(sDrop.Pot2, sDrop).rec == null,
+    "T2c: once UIActionSettled completes with no pot addition, skill fails cleanly and clears false ownership");
+
+   // T3: reversed co-cook on A's pot (var 301), A wait/take stays alive across repeated checks during B Putting, joint Mine after
+   var (s3, a3, b3) = Two(); AICook.Clock = () => clock;
+   pot2 = s3.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s3.Pot2);
+   pot2[0] = Item(ObjectID.Root, 3, 7); pot2[1] = Item(ObjectID.Mushroom, 3, 2); pot2[2] = Item(ObjectID.CookedSoup, 1, 301);
+   s3.W.EntityManager.Buffer(s3.Pot2, new CraftingTimerSlotBuffer { timeLeftToCraft = 6f });
+   s3.Mine(s3.Pot2, ObjectID.Root, 7, ObjectID.Mushroom, 2, 301);
+   Mem(s3.Pot2, s3).rec.AtMs = clock; Mem(s3.Pot2, s3).rec.BatchStartMs = clock;
+   clock += 1000;
+   AIAgent.Cur = b3;
+   AILife.GoalSel = Goal("put", 4, item: "Mushroom#v2", second: "Root#v7"); AILife.GoalMode = "put";
+   var cCo = AICook.ScriptRows(s3.W, s3.Player, s3.O, "").Single();
+   Check(cCo.actionMode == "put" && cCo.itemCount == 4 && cCo.itemId == ObjectID.Mushroom && cCo.cook.A == ObjectID.Root && cCo.cook.B == ObjectID.Mushroom,
+    "T3: reversed co-cook aligns physical slots (Root->0, Mushroom->1) while preserving goal itemId (Mushroom)");
+   var skCo = s3.Skill(cCo); skCo.Tick(s3.W, s3.Player, 0); // B is now Putting == true!
+   // While B is Putting, A evaluates wait & take 4 consecutive times on the same CraftScriptState -> all defer via CookPuttingWaitRule!
+   AIAgent.Cur = a3;
+   AILife.GoalSel = Goal("wait", 0); AILife.GoalMode = "wait"; AIBrain.Goal = new AIGoal { kind = GoalKind.Cook, mode = "wait" };
+   AICook.ScriptFacts(s3.W, s3.Player, out _, out float leftWait, out string noteWait, out _, out _, out bool putWaitW);
+   var csA = new CraftScriptState(1); csA.ByRule[CraftScriptState.CookWaitRule] = 1;
+   bool wait4Ok = putWaitW;
+   for (int k = 0; k < 4; k++)
+   {
+    var dW = csA.Decide(Array.Empty<CraftRow>(), new CraftFacts { Now = 10f + 2f * k, Step = GoalKind.Cook, Mode = "wait", StepKey = "a-wait", Hp = 100, MaxHp = 100, Countless = true, SmeltLeft = leftWait, CookNote = noteWait, CookPuttingWait = putWaitW }, CraftScriptParams.Default);
+    if (dW.Rule != CraftScriptState.CookPuttingWaitRule || dW.Completed || dW.Blocked || csA.CookLookAgain != 0) wait4Ok = false;
+   }
+   AILife.GoalSel = Goal("take", 3); AILife.GoalMode = "take"; AIBrain.Goal = new AIGoal { kind = GoalKind.Cook, mode = "take", count = 3 };
+   AICook.ScriptFacts(s3.W, s3.Player, out _, out float leftTake, out string noteTake, out _, out _, out bool putWaitT);
+   var csAt = new CraftScriptState(1);
+   bool take4Ok = putWaitT;
+   for (int k = 0; k < 4; k++)
+   {
+    var dT = csAt.Decide(Array.Empty<CraftRow>(), new CraftFacts { Now = 10f + 2f * k, Step = GoalKind.Cook, Mode = "take", StepKey = "a-take", Hp = 100, MaxHp = 100, SmeltLeft = leftTake, CookNote = noteTake, CookPuttingWait = putWaitT }, CraftScriptParams.Default);
+    if (dT.Rule != CraftScriptState.CookPuttingWaitRule || dT.Blocked || csAt.CookLookAgain != 0) take4Ok = false;
+   }
+   Check(wait4Ok && take4Ok, "T3: while B is Putting, A's wait and take defer via CookPuttingWaitRule across 4 consecutive checks without Stalled or early done");
+   // Complete B's co-cook put
+   AIAgent.Cur = b3; s3.Consume(); skCo.Tick(s3.W, s3.Player, .1f); s3.Consume(); skCo.Tick(s3.W, s3.Player, .2f);
+   Check(skCo.Status == SkillStatus.Done && skCo.ConfirmedWork == 4 && pot2[0].amount == 7 && pot2[1].amount == 7,
+    "T3: B co-cook confirms 4 and pot reaches [7,7]");
+   // Both A and B are now joint Mine
+   AIAgent.Cur = a3;
+   AILife.GoalSel = Goal("wait", 0); AILife.GoalMode = "wait";
+   var aWaitRows = AICook.ScriptRows(s3.W, s3.Player, s3.O, "");
+   Check(aWaitRows.Count == 1 && aWaitRows[0].kind == "cookwait", "T3: A resumes cookwait as joint Mine after B co-cooked");
+
+   // T3b: multi-variation cooking pot [Mushroom#v2, Mushroom#v3] matched by plain name "Mushroom"+"Mushroom"
+   s = new Scene();
+   bag = s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Player);
+   bag[0] = Item(ObjectID.Mushroom, 10, 2); bag[3] = Item(ObjectID.Mushroom, 4, 3);
+   pot2 = s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);
+   pot2[0] = Item(ObjectID.Mushroom, 2, 2); pot2[1] = Item(ObjectID.Mushroom, 2, 3);
+   s.Mine(s.Pot2, ObjectID.Mushroom, 2, ObjectID.Mushroom, 3, 101);
+   var cVar = s.Candidate(s.Select("put", 3, "Mushroom", "Mushroom"));
+   Check(cVar != null && cVar.itemCount == 3 && cVar.cook.VarA == 2 && cVar.cook.VarB == 3 && cVar.cook.SlotA == 0 && cVar.cook.SlotB == 3,
+    "T3b: multi-variation cooking pot selects exact (v2, v3) bag sources by pot slots");
+
+   // T4: host (no record) cooking pot co-cook
+   s = new Scene();
+   pot2 = s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);
+   pot2[0] = Item(ObjectID.Root, 2, 7); pot2[1] = Item(ObjectID.Mushroom, 2, 2);
+   var cHost = s.Candidate(s.Select("put", 3, "Root#v7", "Mushroom#v2"));
+   Check(cHost != null && cHost.itemCount == 3, "T4: host cooking pot allows matching co-cook put");
+   sk = s.Skill(cHost); sk.Tick(s.W, s.Player, 0); s.Consume(); sk.Tick(s.W, s.Player, .1f); s.Consume(); sk.Tick(s.W, s.Player, .2f);
+   Check(sk.Status == SkillStatus.Done && sk.ConfirmedWork == 3 && pot2[0].amount == 5 && pot2[1].amount == 5, "T4: host pot co-cook confirms 3");
+
+   // T5: different recipe rejected + joint Mine full take (with A observing BEFORE B confirm) records Taken + BatchStartMs across B fresh -> C co-cook -> B top-up
+   var (s5, a5, b5) = Two(); AICook.Clock = () => clock;
+   pot2 = s5.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s5.Pot2);
+   pot2[0] = Item(ObjectID.Root, 2, 7); pot2[1] = Item(ObjectID.Mushroom, 2, 2);
+   s5.Mine(s5.Pot2, ObjectID.Root, 7, ObjectID.Mushroom, 2, 301);
+   Mem(s5.Pot2, s5).rec.AtMs = clock; Mem(s5.Pot2, s5).rec.BatchStartMs = clock;
+   AIAgent.Cur = b5;
+   AILife.GoalSel = Goal("put", 2, item: "Mushroom#v2", second: "Berry"); AILife.GoalMode = "put";
+   Check(AICook.ScriptRows(s5.W, s5.Player, s5.O, "").Count == 0, "T5: different recipe on cooking pot emits neither put nor clearout");
+   // Joint Mine B takes all 6 finished dishes: B Consume() -> A Observe BEFORE B confirm -> B confirm -> A LostNote still names B
+   clock += 1000;
+   AILife.GoalSel = Goal("put", 3, item: "Root#v7", second: "Mushroom#v2"); AILife.GoalMode = "put";
+   var cB5 = AICook.ScriptRows(s5.W, s5.Player, s5.O, "").Single();
+   var skB5 = s5.Skill(cB5); skB5.Tick(s5.W, s5.Player, 0); s5.Consume(); skB5.Tick(s5.W, s5.Player, .1f); s5.Consume(); skB5.Tick(s5.W, s5.Player, .2f);
+   Done(s5, s5.Pot2, 6, 301);
+   AILife.GoalSel = Goal("take", 6); AILife.GoalMode = "take";
+   var cTakeB5 = AICook.ScriptRows(s5.W, s5.Player, s5.O, "").Single();
+   Check(!cTakeB5.cook.FromOther && cTakeB5.cook.HasOtherOwner, "T5: joint Mine B has FromOther=false and HasOtherOwner=true");
+   var skTB5 = s5.Skill(cTakeB5); skTB5.Tick(s5.W, s5.Player, 0); s5.Consume();
+   // A observes BEFORE B's confirmation tick clears A's rec first!
+   AIAgent.Cur = a5; AICook.Observe(s5.W, s5.Player, s5.O.pos, clock / 1000);
+   Check(Mem(s5.Pot2, s5).rec == null, "T5: A's prior Observe cleared A's rec before B confirmed");
+   // Now B confirms receipt -> NoteReceived uses x.HasOtherOwner to record Taken
+   AIAgent.Cur = b5; skTB5.Tick(s5.W, s5.Player, .1f);
+   AIAgent.Cur = a5; AILife.GoalSel = Goal("take", 3); AILife.GoalMode = "take";
+   AICook.ScriptFacts(s5.W, s5.Player, out _, out _, out _, out string lostJoint, out bool toBagJoint);
+   Check(lostJoint.StartsWith("B가 꺼내 가방에 가져감") && toBagJoint, "T5: joint Mine B full take (even when A observed first) records Taken so A gets B bag: " + lostJoint);
+   // BatchStartMs: A old record -> pot empty -> B fresh (t0) -> C co-cook (t0+500) -> B top-up (t0+1000) -> B & C stay Mine, A dropped on Observe
+   var (s5f, a5f, b5f) = Two(); AICook.Clock = () => clock;
+   var c5f = new AIAgent { Name = "C" }; AIAgent.All.Add(c5f);
+   AIAgent.Cur = c5f; AICook.Observe(s5f.W, s5f.Player, s5f.O.pos, clock / 1000);
+   AIAgent.Cur = a5f;
+   s5f.Mine(s5f.Pot2, ObjectID.Root, 7, ObjectID.Mushroom, 2, 301);
+   Mem(s5f.Pot2, s5f).rec.AtMs = clock; Mem(s5f.Pot2, s5f).rec.BatchStartMs = clock;
+   clock += 5000; long freshAt = clock;
+   AIAgent.Cur = b5f; // Pot2 is empty right now -> B starts fresh batch at freshAt
+   AILife.GoalSel = Goal("put", 2, item: "Root#v7", second: "Mushroom#v2"); AILife.GoalMode = "put";
+   var cFresh = AICook.ScriptRows(s5f.W, s5f.Player, s5f.O, "").Single();
+   var skFresh = s5f.Skill(cFresh); skFresh.Tick(s5f.W, s5f.Player, 0); s5f.Consume(); skFresh.Tick(s5f.W, s5f.Player, .1f); s5f.Consume(); skFresh.Tick(s5f.W, s5f.Player, .2f);
+   Check(Mem(s5f.Pot2, s5f).rec.BatchStartMs == freshAt, "T5: B fresh batch records BatchStartMs=freshAt");
+   clock += 500;
+   AIAgent.Cur = c5f; // C co-cooks at freshAt+500 -> inherits BatchStartMs=freshAt
+   AILife.GoalSel = Goal("put", 2, item: "Root#v7", second: "Mushroom#v2"); AILife.GoalMode = "put";
+   var cC5 = AICook.ScriptRows(s5f.W, s5f.Player, s5f.O, "").Single();
+   var skC5 = s5f.Skill(cC5); skC5.Tick(s5f.W, s5f.Player, 0); s5f.Consume(); skC5.Tick(s5f.W, s5f.Player, .1f); s5f.Consume(); skC5.Tick(s5f.W, s5f.Player, .2f);
+   clock += 500;
+   AIAgent.Cur = b5f; // B tops up at freshAt+1000 -> MUST preserve BatchStartMs=freshAt (NOT advance to freshAt+1000 and NOT reset to 0!)
+   AILife.GoalSel = Goal("put", 1, item: "Root#v7", second: "Mushroom#v2"); AILife.GoalMode = "put";
+   var cTopB = AICook.ScriptRows(s5f.W, s5f.Player, s5f.O, "").Single();
+   var skTopB = s5f.Skill(cTopB); skTopB.Tick(s5f.W, s5f.Player, 0); s5f.Consume(); skTopB.Tick(s5f.W, s5f.Player, .1f); s5f.Consume(); skTopB.Tick(s5f.W, s5f.Player, .2f);
+   Check(Mem(s5f.Pot2, s5f).rec.BatchStartMs == freshAt, "T5: B top-up preserves BatchStartMs=freshAt");
+   // Verify Export/Import roundtrip preserves BatchStartMs
+   var bExp = new AIMemory.Data(); AICook.Export(bExp);
+   Check(bExp.potPutBatch.Length == 1 && bExp.potPutBatch[0] == freshAt, "T5: Export saves potPutBatch=freshAt");
+   AIAgent.Cur = c5f;
+   AILife.GoalSel = Goal("wait", 0); AILife.GoalMode = "wait";
+   Check(AICook.ScriptRows(s5f.W, s5f.Player, s5f.O, "").Any(r => r.kind == "cookwait"), "T5: C remains joint Mine after B's top-up");
+   AIAgent.Cur = a5f;
+   AICook.Observe(s5f.W, s5f.Player, s5f.O.pos, clock / 1000);
+   Check(Mem(s5f.Pot2, s5f).rec == null, "T5: A's stale prior-batch record is dropped on Observe even after B's top-up");
+
+   // T6: settle on UI refuse, Export during Putting, 10s SeeRecord expiry, and Consume-before-confirm Cleanup with output decrease
+   var (s6, a6, b6) = Two(); AICook.Clock = () => clock;
+   pot2 = s6.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s6.Pot2);
+   pot2[0] = Item(ObjectID.Root, 2, 7); pot2[1] = Item(ObjectID.Mushroom, 2, 2);
+   s6.Mine(s6.Pot2, ObjectID.Root, 7, ObjectID.Mushroom, 2, 301);
+   Mem(s6.Pot2, s6).rec.AtMs = clock; Mem(s6.Pot2, s6).rec.BatchStartMs = clock;
+   // (a) B co-cook UI refused -> rec restored to null
+   AIAgent.Cur = b6; AILife.GoalSel = Goal("put", 2, item: "Root#v7", second: "Mushroom#v2"); AILife.GoalMode = "put";
+   var cRef = AICook.ScriptRows(s6.W, s6.Player, s6.O, "").Single();
+   var skRef = s6.Skill(cRef); AICraft.Refuse = true; skRef.Tick(s6.W, s6.Player, 0); AICraft.Refuse = false;
+   Check(skRef.Status == SkillStatus.Failed && Mem(s6.Pot2, s6).rec == null, "T6a: co-cook UI refuse restores B rec to null");
+   // (b) Export during Putting: A preserves prevRec (AtMs & BatchStartMs), B exports 0
+   AIAgent.Cur = a6; AILife.GoalSel = Goal("put", 2, item: "Root#v7", second: "Mushroom#v2"); AILife.GoalMode = "put";
+   var cExpA = AICook.ScriptRows(s6.W, s6.Player, s6.O, "").Single();
+   var skExpA = s6.Skill(cExpA); skExpA.Tick(s6.W, s6.Player, 0);
+   var expA = new AIMemory.Data(); AICook.Export(expA);
+   Check(expA.potPutUnix.Length == 1 && expA.potPutUnix[0] == clock && expA.potPutBatch[0] == clock, "T6b: Export during A top-up Putting preserves A's prior confirmed record and BatchStartMs");
+   skExpA.Cleanup(s6.W); AICraft.Requests.Clear();
+   Check(Mem(s6.Pot2, s6).rec != null && !Mem(s6.Pot2, s6).rec.Putting && Mem(s6.Pot2, s6).rec.AtMs == clock && Mem(s6.Pot2, s6).rec.BatchStartMs == clock, "T6b: A cancel without send restores A's prior plain record");
+   // (c) B Putting 10s expiry in SeeRecord with nothing added -> B rec becomes null (no false ownership)
+   AIAgent.Cur = b6; AILife.GoalSel = Goal("put", 2, item: "Root#v7", second: "Mushroom#v2"); AILife.GoalMode = "put";
+   var cExpB = AICook.ScriptRows(s6.W, s6.Player, s6.O, "").Single();
+   var skExpB = s6.Skill(cExpB); skExpB.Tick(s6.W, s6.Player, 0);
+   var expB = new AIMemory.Data(); AICook.Export(expB);
+   Check(expB.potPutUnix.Length == 1 && expB.potPutUnix[0] == 0, "T6c: Export during new co-cooker B Putting writes 0");
+   AIBody.Current = null; AICraft.Requests.Clear();
+   clock += 11000;
+   AICook.Observe(s6.W, s6.Player, s6.O.pos, clock / 1000);
+   Check(Mem(s6.Pot2, s6).rec == null, "T6c: 10s expiry in SeeRecord settles unmoved co-cook Putting back to null");
+   // (d) B sends slot 0 (1 item), 1 dish cooks + host takes 2 (out 5->4, produced==0), then Cleanup() BEFORE confirm tick -> Settle detects growth via opposite slot drop!
+   pot2[0] = Item(ObjectID.Root, 3, 7); pot2[1] = Item(ObjectID.Mushroom, 3, 2); pot2[2] = Item(ObjectID.CookedSoup, 5, 301);
+   AILife.GoalSel = Goal("put", 1, item: "Root#v7", second: "Mushroom#v2"); AILife.GoalMode = "put";
+   var cPre = AICook.ScriptRows(s6.W, s6.Player, s6.O, "").Single();
+   var skPre = s6.Skill(cPre); skPre.Tick(s6.W, s6.Player, 0);
+   s6.Consume(); // [4,3], out=5
+   pot2[0] = Item(ObjectID.Root, 3, 7); pot2[1] = Item(ObjectID.Mushroom, 2, 2); pot2[2] = Item(ObjectID.CookedSoup, 4, 301); // 1 cooked + host took 2 (produced==0)
+   skPre.Cleanup(s6.W);
+   Check(Mem(s6.Pot2, s6).rec != null && !Mem(s6.Pot2, s6).rec.Putting, "T6d: Consume + cook + output decrease before confirm tick + Cleanup keeps plain record via opposite-slot consumption");
+
+   // T7: distance > 2 cooking pot progresses [5,5] -> [4,4], out=1 during approach walk -> refreshes baseline & succeeds
+   s = new Scene();
+   var farPot = s.Pot(5, 0);
+   var farBuf = s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(farPot);
+   farBuf[0] = Item(ObjectID.Root, 5, 7); farBuf[1] = Item(ObjectID.Mushroom, 5, 2);
+   AICook.Observe(s.W, s.Player, s.O.pos, clock / 1000);
+   s.Mine(farPot, ObjectID.Root, 7, ObjectID.Mushroom, 2, 301);
+   var selFar = s.Select("put", 2, "Root#v7", "Mushroom#v2"); selFar.Where = "pot:CookingPot@5,0";
+   var cFar = s.Candidate(selFar);
+   AIWalkStep.Result = WalkStatus.Moving;
+   var skFar = s.Skill(cFar);
+   skFar.Tick(s.W, s.Player, 0f);
+   // While walking, 1 dish finishes: [5,5] -> [4,4], out=1
+   farBuf[0] = Item(ObjectID.Root, 4, 7); farBuf[1] = Item(ObjectID.Mushroom, 4, 2); farBuf[2] = Item(ObjectID.CookedSoup, 1, 301);
+   AIWalkStep.Result = WalkStatus.Arrived;
+   s.W.EntityManager.Set(s.Player, new LocalTransform { Position = new float3(4, 0, 0) });
+   skFar.Tick(s.W, s.Player, 1.0f); s.Consume(); skFar.Tick(s.W, s.Player, 1.1f); s.Consume(); skFar.Tick(s.W, s.Player, 1.2f);
+   Check(skFar.Status == SkillStatus.Done && skFar.ConfirmedWork == 2 && farBuf[0].amount == 6 && farBuf[1].amount == 6,
+    "T7: cooking progress during approach walk refreshes baseline and confirms 2 without false stale");
+
+   // T8: offscreen 4 paths (ExactCandidate, ScriptRows, EvaluateCookApproach, ScriptFacts), live OtherPutting expiry (including wait/take recovery), and multi-variation rejection
+   var (s8, a8, b8) = Two(); AICook.Clock = () => clock;
+   var p1 = s8.Pot(1, 0); // Root#v7+Mushroom#v2
+   var p3 = s8.Pot(3, 0); // empty
+   var p4 = s8.Pot(4, 0); // Berry+Mushroom#v2 (different)
+   var p5 = s8.Pot(5, 0); // Mushroom#v2+Mushroom#v3 (multi-variation)
+   var b1 = s8.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(p1); b1[0] = Item(ObjectID.Root, 2, 7); b1[1] = Item(ObjectID.Mushroom, 2, 2);
+   var b4 = s8.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(p4); b4[0] = Item(ObjectID.Berry, 2); b4[1] = Item(ObjectID.Mushroom, 2, 2);
+   var buf5 = s8.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(p5); buf5[0] = Item(ObjectID.Mushroom, 2, 2); buf5[1] = Item(ObjectID.Mushroom, 2, 3);
+   AIAgent.Cur = a8; AICook.Observe(s8.W, s8.Player, s8.O.pos, clock / 1000); s8.Mine(p1, ObjectID.Root, 7, ObjectID.Mushroom, 2, 301);
+   AIAgent.Cur = b8; AICook.Observe(s8.W, s8.Player, s8.O.pos, clock / 1000);
+   AIVision.Visible = false;
+   // Named matching pot p1 -> allowed by ExactCandidate, ScriptRows, EvaluateCookApproach
+   var gMatch = new AIGoal { kind = GoalKind.Cook, mode = "put", count = 2 }; AIBrain.Goal = gMatch;
+   AILife.GoalSel = Goal("put", 2, item: "Root#v7", second: "Mushroom#v2", where: "pot:CookingPot@1,0"); AILife.GoalMode = "put";
+   var exMatch = AICook.ExactCandidate(s8.W, s8.Player, s8.O, "", AILife.GoalSel);
+   var srMatch = AICook.ScriptRows(s8.W, s8.Player, s8.O, "");
+   var apMatch = AICook.EvaluateCookApproach(s8.W, s8.Player, s8.O, gMatch, "", false, null, null);
+   // Named different pot p4 -> rejected by all 3!
+   AILife.GoalSel = Goal("put", 2, item: "Root#v7", second: "Mushroom#v2", where: "pot:CookingPot@4,0");
+   var exDiff = AICook.ExactCandidate(s8.W, s8.Player, s8.O, "", AILife.GoalSel);
+   var srDiff = AICook.ScriptRows(s8.W, s8.Player, s8.O, "");
+   var apDiff = AICook.EvaluateCookApproach(s8.W, s8.Player, s8.O, gMatch, "", false, null, null);
+   Check(exMatch != null && srMatch.Count == 1 && apMatch.Eligible
+    && exDiff == null && srDiff.Count == 0 && !apDiff.Eligible,
+    "T8: offscreen ExactCandidate/ScriptRows/EvaluateCookApproach agree on matching vs different cooking pot");
+   // ScriptFacts(targetKey) with blocked stands: matching @1,0 reports no-way; different @4,0 and unspecified put @1,0 do not
+   AIApproach.BlockedStands.Add(new int2(1, 0)); AIApproach.BlockedStands.Add(new int2(4, 0));
+   AILife.GoalSel = Goal("put", 2, item: "Root#v7", second: "Mushroom#v2", where: "pot:CookingPot@1,0");
+   AICook.ScriptFacts(s8.W, s8.Player, out _, out _, out string sfMatch, out _, out _, targetKey: "pot:CookingPot@1,0");
+   AILife.GoalSel = Goal("put", 2, item: "Root#v7", second: "Mushroom#v2", where: "pot:CookingPot@4,0");
+   AICook.ScriptFacts(s8.W, s8.Player, out _, out _, out string sfDiff, out _, out _, targetKey: "pot:CookingPot@4,0");
+   AILife.GoalSel = Goal("put", 2, item: "", second: "", where: "pot:CookingPot@1,0");
+   AICook.ScriptFacts(s8.W, s8.Player, out _, out _, out string sfOpen, out _, out _, targetKey: "pot:CookingPot@1,0");
+   Check(sfMatch.Contains("솥 (1,0)로 갈 길 없음") && !sfDiff.Contains("솥 (4,0)로 갈 길 없음") && !sfOpen.Contains("솥 (1,0)로 갈 길 없음"),
+    "T8: ScriptFacts(targetKey) reports no-way for matching cooking pot only (not different or unspecified-item cooking pot)");
+   AIApproach.BlockedStands.Clear();
+   // Multi-variation offscreen pot p5 [Mushroom#v2, Mushroom#v3] when bag only holds Mushroom#v2 x10 -> rejected by all 3 paths
+   AILife.GoalSel = Goal("put", 2, item: "Mushroom", second: "Mushroom", where: "pot:CookingPot@5,0");
+   Check(AICook.ExactCandidate(s8.W, s8.Player, s8.O, "", AILife.GoalSel) == null
+    && AICook.ScriptRows(s8.W, s8.Player, s8.O, "").Count == 0
+    && !AICook.EvaluateCookApproach(s8.W, s8.Player, s8.O, gMatch, "", false, null, null).Eligible,
+    "T8: offscreen multi-variation cooking pot [v2,v3] rejected when bag lacks v3");
+   // Unnamed put: empty pots (2,3) precede matching cooking pot (1), excluding different (4) and multi-var (5)
+   AILife.GoalSel = Goal("put", 2, item: "Root#v7", second: "Mushroom#v2");
+   var srOrder = AICook.ScriptRows(s8.W, s8.Player, s8.O, "");
+   Check(srOrder.Count == 3 && srOrder[0].tile.x == 2 && srOrder[1].tile.x == 3 && srOrder[2].tile.x == 1,
+    "T8: offscreen put orders empty pots (2,3) before matching cooking pot (1), excluding different/unmatched pots: " + string.Join(",", srOrder.Select(r => r.tile.x)));
+   // Live OtherPutting blocks p1 offscreen for put, then unlocks after 11s without re-observe
+   AIAgent.Cur = a8; Mem(p1, s8).rec.Putting = true; Mem(p1, s8).rec.AtMs = clock;
+   AIAgent.Cur = b8; AILife.GoalSel = Goal("put", 2, item: "Root#v7", second: "Mushroom#v2", where: "pot:CookingPot@1,0");
+   bool blockedPutting = AICook.ExactCandidate(s8.W, s8.Player, s8.O, "", AILife.GoalSel) == null
+    && !AICook.EvaluateCookApproach(s8.W, s8.Player, s8.O, gMatch, "", false, null, null).Eligible;
+   clock += 11000;
+   bool allowedAfterExpire = AICook.ExactCandidate(s8.W, s8.Player, s8.O, "", AILife.GoalSel) != null
+    && AICook.EvaluateCookApproach(s8.W, s8.Player, s8.O, gMatch, "", false, null, null).Eligible;
+   Check(blockedPutting && allowedAfterExpire, "T8: offscreen live OtherPutting blocks put and unlocks immediately after 10s expiry without re-observe");
+   // Offscreen wait/take recovery after observing p1 while B was Putting: stale avoidUse.Putting must clear once B Putting expires!
+   AIVision.Visible = true;
+   AIAgent.Cur = a8; Mem(p1, s8).rec.Putting = false; Mem(p1, s8).rec.AtMs = clock; Mem(p1, s8).rec.BatchStartMs = clock;
+   AIAgent.Cur = b8; AICook.Observe(s8.W, s8.Player, s8.O.pos, clock / 1000);
+   AILife.GoalSel = Goal("put", 1, item: "Root#v7", second: "Mushroom#v2", where: "pot:CookingPot@1,0"); AILife.GoalMode = "put";
+   var skB8 = s8.Skill(AICook.ScriptRows(s8.W, s8.Player, s8.O, "").Single()); skB8.Tick(s8.W, s8.Player, 0); // B is now Putting on p1
+   AIAgent.Cur = a8; AICook.Observe(s8.W, s8.Player, s8.O.pos, clock / 1000); // A snapshots m.avoidUse.Putting == true!
+   AIVision.Visible = false;
+   var gWait8 = new AIGoal { kind = GoalKind.Cook, mode = "wait" }; AIBrain.Goal = gWait8;
+   AILife.GoalSel = Goal("wait", 0, where: "pot:CookingPot@1,0"); AILife.GoalMode = "wait";
+   AICook.ScriptFacts(s8.W, s8.Player, out _, out _, out _, out _, out _, out bool offPutWaitLive);
+   bool offWaitBlockedLive = AICook.ScriptRows(s8.W, s8.Player, s8.O, "").Count == 0
+    && !AICook.EvaluateCookApproach(s8.W, s8.Player, s8.O, gWait8, "", false, null, null).Eligible;
+   clock += 11000; // B's Putting expires without A re-observing p1!
+   AICook.ScriptFacts(s8.W, s8.Player, out _, out _, out _, out _, out _, out bool offPutWaitExpired);
+   bool offWaitRecovered = AICook.ScriptRows(s8.W, s8.Player, s8.O, "").Count == 1
+    && AICook.EvaluateCookApproach(s8.W, s8.Player, s8.O, gWait8, "", false, null, null).Eligible;
+   Check(offPutWaitLive && offWaitBlockedLive && !offPutWaitExpired && offWaitRecovered,
+    "T8: offscreen wait/take defers while B Putting is live, then recovers walk/approach immediately after B Putting expires without re-observe");
+  }
+  finally
+  {
+   AICook.Clock = prevClock;
+   AIVision.Visible = true; AIVision.VisibleAt = null;
+   AIWalkStep.Result = WalkStatus.Arrived;
+   AIApproach.BlockedStands.Clear(); AIApproach.WalkOnlyBlockedStands.Clear();
+   AILife.ConfirmedWorkValue = 0; AILife.GoalSel = null; AILife.GoalMode = "";
+   AIBrain.Goal = new AIGoal();
+  }
  }
 }

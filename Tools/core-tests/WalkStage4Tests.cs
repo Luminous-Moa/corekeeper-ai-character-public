@@ -694,14 +694,14 @@ public static class WalkStage4Tests
         var wEmpty = RunCraftWords("", null);
         bool bytesEmpty = wEmpty.exText == "파기 칸 (3,4): 실패:  — 45초 뒤 다시 고름"
             && wEmpty.walkBlock == "꺼낼 것도 기다릴 가공도 없음: 시설 곁 자리 (3,4)로 가기를 잠시 뺌(실패:  — 45초 뒤 다시 고름)"
-            && wEmpty.cookBlock == "넣기 후보 없음(빈 솥·맞는 재료 짝·출력 종류를 지금 관측에서 충족하지 못함)";
+            && wEmpty.cookBlock == "넣기 후보 없음(빈 솥 또는 같은 재료 요리 중 솥·맞는 재료 짝·출력 종류를 지금 관측에서 충족하지 못함)";
 
         // 5b: Empty head ("") + non-empty reason ("상세 사유") vs null head + non-empty reason
         var wEmptyHead = RunCraftWords("상세 사유", "");
         var wNullHead = RunCraftWords("상세 사유", null);
         bool bytesEmptyHead = wEmptyHead.exText == "파기 칸 (3,4): 실패:  — 45초 뒤 다시 고름"
             && wEmptyHead.walkBlock == "꺼낼 것도 기다릴 가공도 없음: 시설 곁 자리 (3,4)로 가기를 잠시 뺌(실패:  — 45초 뒤 다시 고름)"
-            && wEmptyHead.cookBlock == "넣기 후보 없음(빈 솥·맞는 재료 짝·출력 종류를 지금 관측에서 충족하지 못함)"
+            && wEmptyHead.cookBlock == "넣기 후보 없음(빈 솥 또는 같은 재료 요리 중 솥·맞는 재료 짝·출력 종류를 지금 관측에서 충족하지 못함)"
             && wNullHead.exText == "파기 칸 (3,4): 실패: 상세 사유 — 45초 뒤 다시 고름"
             && wNullHead.cookBlock == "요리 실행 실패 — 상세 사유";
 

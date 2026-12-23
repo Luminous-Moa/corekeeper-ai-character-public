@@ -110,18 +110,20 @@ export function verifyModDir(dir, release = meta) {
     checkPath(p);
     expected.add(p);
   }
+  for (const bf of collectBridgeFiles(dir)) expected.add(bf);
   checkFiles(files, [...expected].sort());
 }
 
 const licenseFile = path.join(import.meta.dirname, 'LICENSE');
 
-function stageFile(kind, source, file, dest) {
+function stageFile(kind, source, file, dest, bridgeRoot = null) {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   if (file === 'LICENSE') {
     fs.copyFileSync(licenseFile, dest);
     return;
   }
-  const srcPath = path.join(source, file);
+  const base = kind === 'mod' && file.startsWith('Tools/') && bridgeRoot ? bridgeRoot : source;
+  const srcPath = path.join(base, file);
   if (kind === 'mod' && file.startsWith('Scripts/Generated/') && file.endsWith('.g.cs')) {
     const text = fs.readFileSync(srcPath, 'utf8').replace(/(#line\s+\d+\s+")[A-Za-z]:[\\/][^"]*[\\/](Temp[\\/][^"]+")/g, '$1$2');
     fs.writeFileSync(dest, text, 'utf8');
@@ -130,12 +132,12 @@ function stageFile(kind, source, file, dest) {
   fs.copyFileSync(srcPath, dest);
 }
 
-function pack(temp, kind, source, files, verify) {
+function pack(temp, kind, source, files, verify, bridgeRoot = null) {
   const stage = path.join(temp, kind);
   const unpacked = stage + '-unpacked';
   for (const file of files) {
     checkPath(file);
-    stageFile(kind, source, file, path.join(stage, file));
+    stageFile(kind, source, file, path.join(stage, file), bridgeRoot);
   }
   verify(stage);
   const name = [meta.packagePrefix, kind, meta.version, ...(kind === 'bridge' ? ['win-x64'] : [])].join('-') + '.zip';
@@ -145,10 +147,10 @@ function pack(temp, kind, source, files, verify) {
   execFileSync(TAR_BIN, ['-x', '-f', zip, '-C', unpacked]);
   verify(unpacked);
   checkFiles(walk(unpacked), files);
-  if (kind === 'bridge') {
+  if (kind === 'bridge' || kind === 'mod') {
     const help = execFileSync(process.execPath, [path.join(unpacked, setup, 'setup.mjs'), 'help'], { cwd: unpacked, encoding: 'utf8' });
     if (!help.includes('setup.cmd port') || !help.includes('setup.cmd kg-build')) throw Error('Incomplete setup help');
-    console.log('setup.mjs help OK');
+    console.log(kind, 'setup.mjs help OK');
   }
   console.log(name, fs.statSync(zip).size, 'bytes,', files.length, 'files verified');
   return name;
@@ -164,8 +166,12 @@ function main() {
   const mod = values['mod-dir'] ?? path.join(game, 'CoreKeeper_Data/StreamingAssets/Mods', meta.modId);
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-release-'));
   try {
-    const names = [pack(temp, 'bridge', root, collectBridgeFiles(root), verifyBridgeDir)];
-    if (!values['bridge-only']) names.push(pack(temp, 'mod', mod, collectModFiles(mod), verifyModDir));
+    const bridgeFiles = collectBridgeFiles(root);
+    const names = [pack(temp, 'bridge', root, bridgeFiles, verifyBridgeDir)];
+    if (!values['bridge-only']) {
+      const modFiles = [...new Set([...collectModFiles(mod), ...bridgeFiles])].sort();
+      names.push(pack(temp, 'mod', mod, modFiles, verifyModDir, root));
+    }
     if (values['check-only']) return;
     fs.mkdirSync(out, { recursive: true });
     const sums = names.map(name => {

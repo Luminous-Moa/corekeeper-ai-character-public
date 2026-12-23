@@ -258,7 +258,7 @@ public static class ChestAccessSealUseTests
         tSame.Of(cFailedRole.Key).R[ChestGroup.Mineral] = 1;
         tSame.Of(cHealthyRole.Key).R[ChestGroup.Mineral] = 1;
         var bag = new List<StoreItem> { new StoreItem { Item = "CopperOre", N = 10, Stack = 999, Group = ChestGroup.Mineral, Slot = 0 } };
-        var ask = new StoreAsk { Item = "CopperOre", Named = "base" };
+        var ask = new StoreAsk { Item = "CopperOre" };
         Func<int, int, int> rankFn = (x, y) => x == 1 && y == 0 ? 1 : 0;
 
         var expSame = AIChestSort.Expand(ask, bag, rowsSame, tSame, true, 0f, 0f, wayRank: rankFn);
@@ -273,14 +273,12 @@ public static class ChestAccessSealUseTests
         Check(expCross.Next == ExpandNext.Run && expCross.Steps.Count == 1 && expCross.Steps[0].Chest == "chest:1,0",
             "CASU-5c: Expand never demotes a failed role chest below a healthy spare chest");
 
-        // AIStoreRoute cumulative AvoidedChests filtering and IsNamedChestWhere.
+        // AIStoreRoute cumulative AvoidedChests filtering.
         var avoided = new HashSet<string>(StringComparer.Ordinal);
         if (AIStoreRoute.TryTileKey("chest:1,0", out string k1)) avoided.Add(k1);
         if (AIStoreRoute.TryTileKey("chest:5,0", out string k2)) avoided.Add(k2);
         var filtered = AIStoreRoute.FilterAvoided(rowsSame, null, avoided);
-        Check(filtered.Count == 1 && filtered[0].Key == "chest:2,0"
-            && AIStoreRoute.IsNamedChestWhere("chest:1,0") && !AIStoreRoute.IsNamedChestWhere("base") && !AIStoreRoute.IsNamedChestWhere(""),
-            "CASU-5d: FilterAvoided cumulatively filters failed chests and IsNamedChestWhere distinguishes named chests");
+        Check(filtered.Count == 1 && filtered[0].Key == "chest:2,0", "CASU-5d: FilterAvoided cumulatively filters failed chests");
     }
 
     static void PickByWayMaxRankAndSkipCallback()
@@ -493,7 +491,7 @@ public static class ChestAccessSealUseTests
             && ownKept.ToolSeal && ownKept.NeedDamage == 125 && ownKept.TestedDamage == 120,
             "CASU-8g: MergeChestWay invalidates stale own ChestToolSeal when tool damage exceeds NeedDamage or chest enters base");
 
-        // StoreAsk.ForceUnused preserves [안 씀]-only routing even after avoided chest strips NamedKey.
+        // a gear store goes to the gear chest; with that one avoided it is blocked, never put into an [안 씀] chest.
         bool prevUnused = ChestRoleTable.UnusedOn;
         ChestRoleTable.UnusedOn = true;
         try
@@ -508,14 +506,12 @@ public static class ChestAccessSealUseTests
                 new SortChest { Key = "u2", X = 2, Y = 0, Opened = true, Live = true, Slots = 10, Free = 5 },
                 new SortChest { Key = "g1", X = 0, Y = 0, Opened = true, Live = true, Slots = 10, Free = 5 },
             };
-            var uFiltered = AIStoreRoute.FilterAvoided(uRows, "chest:1,0", new[] { "1,0" });
             var uItems = new List<StoreItem> { new StoreItem { Item = "CopperSword", N = 1, Stack = 1, Group = ChestGroup.Gear, Slot = 3 } };
-            var uExp = AIChestSort.Expand(new StoreAsk { Item = "CopperSword", Slot = 3, Count = 1, NamedKey = null, ForceUnused = true }, uItems, uFiltered, uRoles, true, 0, 0);
-            var uFilteredAll = AIStoreRoute.FilterAvoided(uRows, "chest:2,0", new[] { "1,0", "2,0" });
-            var uExpNone = AIChestSort.Expand(new StoreAsk { Item = "CopperSword", Slot = 3, Count = 1, NamedKey = null, ForceUnused = true }, uItems, uFilteredAll, uRoles, true, 0, 0);
-            Check(uExp.Next == ExpandNext.Run && uExp.Steps.Count == 1 && uExp.Steps[0].Chest == "u2"
-                && uExpNone.Next == ExpandNext.Blocked && uExpNone.UnusedFull,
-                $"CASU-8h: StoreAsk.ForceUnused routes avoided [안 씀] gear only to another [안 씀] chest or UnusedFull NoRoom, never to regular gear chest (next={uExp.Next}/{uExpNone.Next}, unusedFull={uExpNone.UnusedFull})");
+            var uAsk = new StoreAsk { Item = "CopperSword", Slot = 3, Count = 1 };
+            var uExp = AIChestSort.Expand(uAsk, uItems, uRows, uRoles, true, 0, 0);
+            var uExpNone = AIChestSort.Expand(uAsk, uItems, AIStoreRoute.FilterAvoided(uRows, "chest:0,0", new[] { "0,0" }), uRoles, true, 0, 0);
+            Check(uExp.Next == ExpandNext.Run && uExp.Steps.Count == 1 && uExp.Steps[0].Chest == "g1" && uExpNone.Next == ExpandNext.Blocked,
+                $"CASU-8h: a gear store goes to the gear chest and is blocked without it, never into [안 씀] (next={uExp.Next}/{uExpNone.Next})");
 
             // UnusedRoom orders [안 씀] chests by way-rank, then distance, then key without pre-excluding ranked chests.
             var urPref = new UnusedRoom(uRows, uRoles, 0, 0, (cx, cy) => cx == 1 ? 1 : 0);
@@ -533,7 +529,7 @@ public static class ChestAccessSealUseTests
                 && unusedMoveSrc.Contains("maxRank: 2")
                 && storeRouteSrc.Contains("if (tidyOnly)")
                 && storeRouteSrc.Contains("b = AIShareBases.Main(SharedBases());")
-                && storeRouteSrc.Contains("if (wayBlocked && !tidyOnly) skipNoAlt = true;"),
+                && storeRouteSrc.Contains("else if (wayBlocked && !tidyOnly) { skipNoAlt = true; skipWhy = StepWhy.ChestNoWay; }"),
                 "CASU-8k: explicit tidy uses maxRank=2, pins CodeStoreRepick to main base, and does not pre-skip ranked chests before trying");
         }
         finally { ChestRoleTable.UnusedOn = prevUnused; }

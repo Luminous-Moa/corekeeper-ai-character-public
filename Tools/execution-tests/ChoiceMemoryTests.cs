@@ -19,70 +19,7 @@ public static class ChoiceMemoryTests
         DirectErrand(check);
         DesignatedChoiceMemory(check);
         StoredChestPrep(check);
-        StoredChestPlaced(check);
         SlotStoreFullAndIdleDeposit(check);
-    }
-
-    // ● the chest the preparation took out is placed: two full base chests, the chest stored in (42,2). Its take frees one slot there and
-    // the store's errand puts the goal's new item into it. One new item and nothing else to put: the goal ends there, the chest stays in
-    // the bag. At the next store goal the place check finds room for the rest of its want (food on a stack) and skips — the marked chest is
-    // placed all the same (AIChestSort.PrepPlaceGo), the ① rules' store step places it, not '넣을 상자 없음'. Two new items: the check still
-    // goes (the second has no room) — as it did. Placed (Clear) or put back (Seen with none in the bag), another chest of the item that
-    // comes later is not marked; nor a take of another key, one offered under another goal, another world; an empty chest in the base:
-    // as the check says
-    static void StoredChestPlaced(Action<bool, string> check)
-    {
-        const string takeKey = "take:86582:InventoryChest", chest = "InventoryChest", world = "w1";
-        SortChest Chest(string key, int free, params (string item, int n)[] items)
-        {
-            var c = new SortChest { Key = key, Slots = 18, Free = free };
-            foreach (var (item, n) in items) c.Items[item] = n;
-            return c;
-        }
-        ChestWant W(string item, int g, int n, int stack) => new ChestWant { Item = item, Group = g, N = n, Stack = stack };
-        ChestPlaceDecision Judge(List<SortChest> rows, params ChestWant[] want) => AIChestSort.PlaceAllowed(new ChestPlaceFacts
-            { IsChest = true, InBase = true, TableLive = true, BaseId = "base", Count = 1, Chests = rows, Want = new List<ChestWant>(want) });
-        var food = W("Mushroom", ChestGroup.Food, 1, 999);
-        SortChest Home() => Chest("chest:InventoryChest@2,-12", 0, ("Mushroom", 3), ("Wood", 999));
-        // before the take: the stored chest's chest full, the new item has no room — the take line is offered (the check goes)
-        var before = Judge(new List<SortChest> { Home(), Chest("chest:InventoryChest@42,2", 0, ("InventoryChest", 1), ("CopperOre", 999)) }, W("WallStoneBricksBlock", ChestGroup.Block, 5, 999), food);
-        object goal = new object(), nextGoal = new object();
-        PrepChestMark Taken()
-        {
-            var m = new PrepChestMark();
-            m.Offered(goal, takeKey);
-            m.Took(goal, takeKey, chest, 1, world);
-            return m;
-        }
-        var mark = Taken();
-        // non-empty <70% chest (Empty == 0): PlaceAllowed skips, yet the marked prep chest is still placed via PrepPlaceGo
-        var partial = new List<SortChest> { Home(), Chest("chest:InventoryChest@42,2", 9, ("WallStoneBricksBlock", 5), ("CopperOre", 999)) };
-        var one = Judge(partial, food);
-        bool oneGo = AIChestSort.PrepPlaceGo(one, mark.For(chest, 1, world));
-        // all full (>=70%): PlaceAllowed allows directly
-        var full = new List<SortChest> { Home(), Chest("chest:InventoryChest@42,2", 0, ("WallStoneBricksBlock", 5), ("CopperOre", 999)) };
-        var two = Judge(full, W("ScarletOre", ChestGroup.Mineral, 5, 999), food);
-        bool twoGo = AIChestSort.PrepPlaceGo(two, mark.For(chest, 1, world)), twoUnmarked = AIChestSort.PrepPlaceGo(two, false);
-        // placed: the mark goes, another chest of the item later is not marked; put back (none in the bag seen), then one more: not marked
-        var placedMark = Taken(); placedMark.Clear();
-        var putBack = Taken(); putBack.Seen(chest, 0);
-        var putBack2 = Taken(); bool gone = !putBack2.For(chest, 0, world) && !putBack2.For(chest, 1, world);
-        var otherGoal = new PrepChestMark(); otherGoal.Offered(nextGoal, takeKey); otherGoal.Took(goal, takeKey, chest, 1, world);
-        var otherKey = new PrepChestMark(); otherKey.Offered(goal, takeKey); otherKey.Took(goal, "take:9:InventoryChest", chest, 1, world);
-        bool notMarked = !placedMark.For(chest, 1, world) && !putBack.For(chest, 1, world) && gone && !mark.For("WoodenWorkBench", 1, world) && !mark.For(chest, 1, "w2")
-                         && !otherGoal.For(chest, 1, world) && !otherKey.For(chest, 1, world) && !placedMark.Set && !otherKey.Set;
-        // an empty chest in the base: no chest placed (the items go there)
-        var withEmpty = Judge(new List<SortChest> { Home(), Chest("chest:InventoryChest@5,-11", 18) }, food);
-        bool emptyGo = AIChestSort.PrepPlaceGo(withEmpty, true);
-        // the ① rules' store step (the next goal) with the place row the line gives (and without it)
-        CraftRow Row(string kind, string key) => new CraftRow { Kind = kind, Key = key, ExKey = key, Role = CraftScriptState.StorePrepRow(kind, true) ? CraftRole.ChestPrep : "" };
-        CraftFacts Store() => new CraftFacts { Step = GoalKind.Store, Now = 1f, StepKey = "s2", Hp = 100, MaxHp = 100, Hunger = 80 };
-        var placeRows = new List<CraftRow> { Row("place", "place:InventoryChest@36,4") };
-        var placed = new CraftScriptState(1).Decide(oneGo ? placeRows : new List<CraftRow>(), Store(), CraftScriptParams.Default);
-        check(before.Checked && before.Allow && one.Checked && !one.Allow && one.Empty == 0 && one.Log.StartsWith("CHEST-SKIP") && oneGo
-              && !placed.Blocked && placed.Rule == "C6-상자준비" && placed.Index == 0
-              && two.Checked && two.Allow && twoGo && twoUnmarked && notMarked && withEmpty.Checked && !withEmpty.Allow && withEmpty.Empty == 1 && !emptyGo,
-            $"● the chest the preparation took out: one new item, the goal ended with it in the bag — at the next store the check '{one.Log}' skips, the marked chest is placed ({oneGo}; {placed.Rule}, blocked {placed.Blocked} '{placed.BlockedWhy}'); two — '{two.Log}' as before ({twoGo}/{twoUnmarked}); placed / put back / not that take / another world: not marked ({notMarked}); an empty chest in the base: not placed ({emptyGo})");
     }
 
     // ● a store with no chest to put into, a chest stored in a base chest in view: the build's take of it (AIBase, labelled

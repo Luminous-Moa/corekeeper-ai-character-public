@@ -240,9 +240,10 @@ public static class MemSessionTests
         int sd = SrcCode.At(mod, "public void Shutdown()");
         int stopCalls = SrcCode.Count(sql, "StopWriter(") - SrcCode.Count(sql, "static void StopWriter(");
         C(sd > 0 && SrcCode.At(mod, "DisposeAll(\"mod shutdown\");", sd) < SrcCode.At(mod, "AIRecords.Stop(\"mod shutdown\");", sd)
-          && SrcCode.Count(mod, "AIRecords.Stop(") == 1 && SrcCode.Count(rec, "AIMemSql.Stop(") == 1 && stopCalls == 3
+          && SrcCode.Count(mod, "AIRecords.Stop(") == 1 && SrcCode.Count(rec, "AIMemSql.Stop(") == 1 && stopCalls == 4
+          && SrcCode.Has(sql, "if (_writer != null) StopWriter(\"memsql.off\");")
           && SrcCode.Has(sql, "if (_writer != null && _world != world) StopWriter(\"world change\");") && SrcCode.Has(sql, "StopWriter(\"quit\", QuitFlushMs, QuitJoinMs);") && SrcCode.Has(sql, "{ StopWriter(why); _life?.Unhook(); }")
           && !SrcCode.Has(mod, "AIMemSql.Stop(") && !SrcCode.Has(exp, "AIMemSql.Stop("),
-            $"MDB-S6 the writer stops only at the next world's attach, the exit and the mod's shutdown (after DisposeAll); a leave only flushes it ({stopCalls} calls)");
+            $"MDB-S6 the writer stops only at the next world's attach, memsql.off attach, the exit and the mod's shutdown (after DisposeAll); a leave only flushes it ({stopCalls} calls)");
     }
 }

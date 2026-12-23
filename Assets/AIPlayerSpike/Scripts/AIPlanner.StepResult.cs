@@ -68,6 +68,20 @@ public static partial class AIPlanner
         {
             handled = CodeHandles(server, player, r, trigger, now);
         }
+        if (inPlan && !handled && r.Outcome == "blocked" && r.Cls == "no_place" && r.GoalDo == "store" && r.ChestRoomShort && S.Plan.HasNext)
+        {
+            var cur = S.Plan.Current;
+            string curWhere = cur?.Where ?? r.Ended?.Where;
+            var rest = S.Plan.Rest();
+            var restStore = new List<(string Do, string Where)>(rest.Count);
+            for (int i = 0; i < rest.Count; i++)
+                if (rest[i] != null) restStore.Add((rest[i].Do, rest[i].Where));
+            AIStepResult.NoteRemainingStoreBlocked(
+                r,
+                restStore,
+                w => AIShare.StoreBase(server, player, w, out var b) ? b.Id : null,
+                curWhere);
+        }
         RunSteps(server, player, r, AIStepResult.SettleSteps(r, inPlan, inPlan && !S.Plan.HasNext, handled), new SettleRun { Trigger = trigger, Done = done, Ended = ended, Queue = queue, InPlan = inPlan });
     }
 
@@ -113,7 +127,7 @@ public static partial class AIPlanner
                     if (HasWaitingRequest && S.Delivery.PlanSource != null && S.Delivery.PlanSource == S.Plan.Source) { S._planEndedSource = S.Plan.Source; S._owedPlanTrigger = trigger; }
                     AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: plan of {S.Plan.Count} steps done{(S._owedPlanTrigger != null ? $" (report #{S.Delivery.ReportId} about it on the way: {trigger} owed, not sent)" : "")}");
                     if (S.Plan.Count > 1) AddEventRecord(EventRecord.PlanAllDone(S.Plan.Count, S.Plan.Source, r.Unix, r.GoalRev, causeSeq: r.TimelineSeq), force: true, preserveGoalRev: true);
-                    BagTidyPlanDone(S.Plan.Source);   // 안 쓰는 물건 정리 X2: the end report's tidy_ask mark (가), the plan's stash names end
+                    BagTidyPlanDone(S.Plan.Source);   // 안 쓰는 물건 정리 X2: the end report's tidy_ask mark (가)
                     S.Plan.Clear();
                     S._startCurrent = false; S._shareFrontPending = false;
                     break;

@@ -482,6 +482,117 @@ const gp4 = await decide();
 ok(gp4.line.mem_src === 'file:gap', 'gap: another member, generation or range does not accept it');
 fs.rmSync(path.join(logs, 'memsql-gap-accept'));
 
+// ---- exp_backfill auto-recovery: warm cache rebuilds in source_event_id order, cold read aligns, older backfilled avoid_clear does not clobber newer avoid_set
+{
+  const { readDb } = await import('../memstore-db.mjs');
+  resetDb((w) => {
+    const row27 = w.prepare("SELECT * FROM events WHERE member_id = 'claude' AND source = 'exp' AND source_event_id = 27").get();
+    if (!row27) throw new Error('missing test event 27');
+    w.exec(`DELETE FROM event_entities WHERE event_id = ${row27.event_id}; DELETE FROM event_places WHERE event_id = ${row27.event_id}; DELETE FROM events WHERE event_id = ${row27.event_id}`);
+  });
+  const bfGap = await decide();
+  const rebBefore = readLog().at(-1).n.rebuilds;
+  ok(bfGap.line.mem_src === 'file:gap' && readLog().at(-1).fallback === 'gap@27', `exp_backfill: gap@27 triggers file:gap before backfill (${bfGap.line.mem_src})`);
+  // Copy event 27 (with its event_entities / event_places) back from pristine at a newer committed_sequence + add exp_backfill marker
+  const pDb = new DatabaseSync(pristine, { readOnly: true });
+  const wDb = new DatabaseSync(dbFile);
+  try {
+    wDb.exec('PRAGMA foreign_keys = OFF');
+    const r27 = pDb.prepare("SELECT * FROM events WHERE member_id = 'claude' AND source = 'exp' AND source_event_id = 27").get();
+    const ee27 = pDb.prepare('SELECT ord, entity_id, role FROM event_entities WHERE event_id = ?').all(r27.event_id);
+    const ep27 = pDb.prepare('SELECT member_id, coord_sys, x, y, tile_how, cx, cy, cell_how FROM event_places WHERE event_id = ?').get(r27.event_id);
+    const nextSeq = wDb.prepare('SELECT committed_sequence AS s FROM database_meta WHERE id = 1').get().s + 1;
+    const newEvId = Number(wDb.prepare(`INSERT INTO events(scope, member_id, session_id, source, source_event_id, kind, actor, run_id, src, occurred_utc, known_utc, play, committed_sequence, payload_schema, payload_json)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(r27.scope, r27.member_id, r27.session_id, r27.source, r27.source_event_id, r27.kind, r27.actor, r27.run_id, r27.src, r27.occurred_utc, r27.known_utc, r27.play, nextSeq, r27.payload_schema, r27.payload_json).lastInsertRowid);
+    for (const x of ee27) wDb.prepare('INSERT INTO event_entities(event_id, ord, entity_id, role) VALUES(?,?,?,?)').run(newEvId, x.ord, x.entity_id, x.role);
+    if (ep27) wDb.prepare('INSERT INTO event_places(event_id, member_id, coord_sys, x, y, tile_how, cx, cy, cell_how, committed_sequence) VALUES(?,?,?,?,?,?,?,?,?,?)').run(newEvId, ep27.member_id, ep27.coord_sys, ep27.x, ep27.y, ep27.tile_how, ep27.cx, ep27.cy, ep27.cell_how, nextSeq);
+    wDb.prepare(`INSERT INTO events(scope, member_id, session_id, source, source_event_id, kind, actor, run_id, src, occurred_utc, known_utc, play, committed_sequence, payload_schema, payload_json)
+      VALUES('member','claude',NULL,'mem',NULL,'state_snapshot',NULL,NULL,'game',?,?,NULL,?,'mem.snapshot/1','{"part":"exp_backfill","filled":1,"min_id":27,"max_id":27,"done":true}')`).run(r27.occurred_utc + 100, r27.occurred_utc + 100, nextSeq);
+    wDb.prepare(`INSERT INTO write_batches(batch_uuid, producer_epoch, source_seq, input_hash, committed_sequence, member_id, kind, records, status, committed_utc)
+      VALUES('bf-test-27', 'bf', 1, 'h', ?, 'claude', 'exp_backfill', 1, 'applied', ?)`).run(nextSeq, r27.occurred_utc + 100);
+    wDb.prepare('UPDATE database_meta SET committed_sequence = ? WHERE id = 1').run(nextSeq);
+  } finally { pDb.close(); wDb.close(); }
+  // Warm cache: detects exp_backfill, rebuilds in source_event_id order, returns to db with 0 g1 mismatch
+  compare = true;
+  const bfWarm = await decide();
+  const Lwarm = readLog().at(-1);
+  ok(bfWarm.line.mem_src === 'db' && !Lwarm.fallback && Lwarm.n.rebuilds === rebBefore + 1 && Lwarm.cmp?.g1?.mismatch === 0 && Lwarm.cmp?.g1?.common === Lwarm.n.files_ev,
+    `exp_backfill warm cache: auto-rebuilt in source_event_id order, back to db with g1 mismatch 0 (${bfWarm.line.mem_src}, rebuilds ${rebBefore}->${Lwarm.n.rebuilds}, g1=${JSON.stringify(Lwarm.cmp?.g1)})`);
+  // Cold cache: reads in source_event_id order with 0 g1 mismatch
+  _dropCaches();
+  const bfCold = await decide();
+  const Lcold = readLog().at(-1);
+  ok(bfCold.line.mem_src === 'db' && !Lcold.fallback && Lcold.cmp?.g1?.mismatch === 0,
+    `exp_backfill cold cache: reads in source_event_id order, src=db, g1 mismatch 0 (${bfCold.line.mem_src})`);
+  compare = false;
+  // Backfilled older avoid_clear (higher event_id, lower occurred_utc, valid source_event_id) must NOT override newer avoid_set in readSpatial (MS-C5)
+  // AND same-second exp avoid_clear after mem snapshot:true avoid_set MUST clear that zone (MS-C4)
+  const zDb = new DatabaseSync(dbFile);
+  try {
+    zDb.exec('PRAGMA foreign_keys = OFF');
+    const zEnt = zDb.prepare("SELECT entity_id FROM entities WHERE kind = 'avoid_zone' AND scope = 'member:claude' AND source_id = 'tile:20,20'").get();
+    ok(!!zEnt, 'exp_backfill avoid order: target avoid_zone tile:20,20 exists');
+    _dropCaches();
+    const rBefore = readDb({ file: dbFile, world, member: 'claude', game, joinEnd: true });
+    ok(rBefore.ok && rBefore.spatial.avoid.some((a) => a.x === 20 && a.y === 20),
+      `exp_backfill avoid order: tile:20,20 present before test (${JSON.stringify(rBefore.spatial?.avoid)})`);
+    const latest = zDb.prepare("SELECT e.occurred_utc, e.payload_json FROM event_entities ee JOIN events e ON e.event_id = ee.event_id WHERE ee.entity_id = ? AND ee.role = 'zone' AND e.member_id = 'claude' ORDER BY e.event_id DESC LIMIT 1").get(zEnt.entity_id);
+    const nextSeq = zDb.prepare('SELECT committed_sequence AS s FROM database_meta WHERE id = 1').get().s + 1;
+    const oldClrId = Number(zDb.prepare(`INSERT INTO events(scope, member_id, session_id, source, source_event_id, kind, src, occurred_utc, known_utc, committed_sequence, payload_schema, payload_json)
+      VALUES('member','claude','s0','exp',1,'avoid_clear','llm',?,?,?,'exp.d/1',?)`).run((latest?.occurred_utc || 1000) - 500, (latest?.occurred_utc || 1000) - 500, nextSeq, latest?.payload_json || '{}').lastInsertRowid);
+    zDb.prepare("INSERT INTO event_entities(event_id, ord, entity_id, role) VALUES(?, 0, ?, 'zone')").run(oldClrId, zEnt.entity_id);
+    zDb.prepare('UPDATE database_meta SET committed_sequence = ? WHERE id = 1').run(nextSeq);
+    _dropCaches();
+    const rz = readDb({ file: dbFile, world, member: 'claude', game, joinEnd: true });
+    ok(rz.ok && rz.spatial.avoid.some((a) => a.x === 20 && a.y === 20),
+      `exp_backfill avoid order: older backfilled avoid_clear does not clear newer tile:20,20 avoid_set (${JSON.stringify(rz.spatial?.avoid)})`);
+    // MS-C4: same-second mem snapshot avoid_set followed by exp avoid_clear clears the zone
+    const sameUtc = (latest?.occurred_utc || 1000) + 100;
+    const seq2 = nextSeq + 1;
+    const snapSetId = Number(zDb.prepare(`INSERT INTO events(scope, member_id, session_id, source, source_event_id, kind, src, occurred_utc, known_utc, committed_sequence, payload_schema, payload_json)
+      VALUES('member','claude',NULL,'mem',NULL,'avoid_set','game',?,?,?,'exp.d/1','{"at":"tile:20,20","tile":[20,20],"r":6,"why":"expired","set":100,"snapshot":true}')`).run(sameUtc, sameUtc, seq2).lastInsertRowid);
+    zDb.prepare("INSERT INTO event_entities(event_id, ord, entity_id, role) VALUES(?, 0, ?, 'zone')").run(snapSetId, zEnt.entity_id);
+    const sameClrId = Number(zDb.prepare(`INSERT INTO events(scope, member_id, session_id, source, source_event_id, kind, src, occurred_utc, known_utc, committed_sequence, payload_schema, payload_json)
+      VALUES('member','claude','s2','exp',999,'avoid_clear','llm',?,?,?,'exp.d/1','{"at":"tile:20,20"}')`).run(sameUtc, sameUtc, seq2).lastInsertRowid);
+    zDb.prepare("INSERT INTO event_entities(event_id, ord, entity_id, role) VALUES(?, 0, ?, 'zone')").run(sameClrId, zEnt.entity_id);
+    zDb.prepare('UPDATE database_meta SET committed_sequence = ? WHERE id = 1').run(seq2);
+    _dropCaches();
+    const rzClr = readDb({ file: dbFile, world, member: 'claude', game, joinEnd: true });
+    ok(rzClr.ok && !rzClr.spatial.avoid.some((a) => a.x === 20 && a.y === 20),
+      `MS-C4 same-second snapshot avoid_set + exp avoid_clear clears tile:20,20 (${JSON.stringify(rzClr.spatial?.avoid)})`);
+  } finally { zDb.close(); }
+
+  // MS-C6: chunked CellsSync in progress (travel_cells done=false) falls back to file:cells_pending when LINKS.spatial is on, until done=true
+  resetDb((w) => {
+    const seq = w.prepare('SELECT committed_sequence AS s FROM database_meta WHERE id = 1').get().s + 1;
+    w.prepare(`INSERT INTO events(scope, member_id, session_id, source, source_event_id, kind, src, occurred_utc, known_utc, committed_sequence, payload_schema, payload_json)
+      VALUES('member','claude',NULL,'mem',NULL,'state_snapshot','game',9999,9999,?,'mem.snapshot/1','{"part":"travel_cells","offset":0,"next":50,"total":130,"done":false,"written":{"cells":50}}')`).run(seq);
+    w.prepare('UPDATE database_meta SET committed_sequence = ? WHERE id = 1').run(seq);
+  });
+  frontOn = true;
+  const cpMid = await decide();
+  const LcpMid = readLog().at(-1);
+  ok(cpMid.line.mem_src === 'file:cells_pending' && LcpMid.fallback === 'cells_pending' && LcpMid.detail === '50/130 cells' && String(cpMid.out.memdb_note || '').includes('탐색한 지도'),
+    `MS-C6 cells_pending (LINKS.spatial on): travel_cells done=false triggers file:cells_pending (${cpMid.line.mem_src}, note=${cpMid.out.memdb_note})`);
+  // LINKS.spatial off: cells_pending does not block non-spatial DB reads
+  frontOn = false;
+  const cpOff = await decide();
+  ok(cpOff.line.mem_src === 'db', `MS-C6 cells_pending (LINKS.spatial off): db (${cpOff.line.mem_src})`);
+  frontOn = true;
+  await decide();
+  const cpDb = new DatabaseSync(dbFile);
+  try {
+    cpDb.exec(`INSERT INTO events(scope, member_id, session_id, source, source_event_id, kind, src, occurred_utc, known_utc, committed_sequence, payload_schema, payload_json)
+      VALUES('member','claude',NULL,'mem',NULL,'state_snapshot','game',10000,10000,(SELECT committed_sequence + 1 FROM database_meta),'mem.snapshot/1','{"part":"travel_cells","offset":50,"next":130,"total":130,"done":true,"written":{"cells":80}}');
+      UPDATE database_meta SET committed_sequence = committed_sequence + 1`);
+  } finally { cpDb.close(); }
+  const cpDone = await decide();
+  ok(cpDone.line.mem_src === 'db' && cpDone.out.memdb_note === '[기억] Claude: 기억 DB 읽기 돌아옴',
+    `MS-C6 cells_pending resolved: travel_cells done=true returns to db (${cpDone.line.mem_src}, note=${cpDone.out.memdb_note})`);
+  frontOn = false;
+  LINKS.spatial = LINKS.text = LINKS.heard = false;
+}
+
 // ---- the +2 exception (B1 review S4): the Load's unknown end (id 24, a goal_end of session s2 before its session_start) — excused
 resetDb((w) => db1(w, `DELETE FROM event_entities WHERE event_id = ${evRow(24)}; DELETE FROM event_places WHERE event_id = ${evRow(24)}; DELETE FROM events WHERE event_id = ${evRow(24)}`));
 const lc = await decide();

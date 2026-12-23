@@ -252,13 +252,17 @@ public static class ReadAheadTests
             int prepare = mod.IndexOf("if (!AICharacterStore.Prepare(AiName, AiCharacterGuid, worldId))", StringComparison.Ordinal);
             int ahead = mod.IndexOf("AITravel.ReadAhead();", StringComparison.Ordinal);
             int withdraw = mod.IndexOf("AIShare.Withdraw(AIAgent.Cur.Name);", StringComparison.Ordinal);
-            int drop = mod.IndexOf("AITravel.DropReadAhead();", StringComparison.Ordinal);
+            int drop = mod.IndexOf("DropJoinReads();", Math.Max(0, withdraw), StringComparison.Ordinal);
             bool ok = prepare > 0 && ahead > prepare && ahead < mod.IndexOf("private static World CreateNamedThinClientWorld", StringComparison.Ordinal)
                 && drop > withdraw && drop < mod.IndexOf("ThinIf = default;", StringComparison.Ordinal)
                 && tr.Contains("if (s.Path != null) using (AIFrameProf.S(\"travel.load\")) Load(s, ahead);")
                 && tr.Contains("ahead.Key != s.World || !string.Equals(ahead.Path, s.Path, StringComparison.Ordinal)")
                 && tr.Contains("ahead.TryTake(AIRecords.Writer, TakeWaitMs, out waited, out why)")
-                && tr.Contains("Fill(s, ahead.Value)") && tr.Contains("Fill(s, d);")
+                && mod.Contains("if (s == Stage.Stopped) DropJoinReads();")
+                && mod.Contains("private static void DropJoinReads() { AITravel.DropReadAhead(); AIExperience.DropReadAhead(); }")
+                && mod.IndexOf("AIExperience.ReadAhead();", StringComparison.Ordinal) > ahead
+                && tr.Contains("TakeFilled(s, ahead.Value)") && tr.Contains("Fill(s, d);")
+                && tr.Contains("private static State ParseFilled(string text) { var f = new State(); Fill(f, Parse(text)); return f; }")
                 && tr.Contains("AIRecords.WaitPath(s.Path, \"travel-memory.json load\");") && tr.Contains("var d = JsonUtility.FromJson<MemoryData>(text);")
                 && tr.Contains("private static MemoryData Parse(string text) => JsonUtility.FromJson<MemoryData>(text);")
                 && tr.Contains("(AIAgent.Cur.Slots[AISlot.Travel] as State)?.World == world")
@@ -267,7 +271,7 @@ public static class ReadAheadTests
             // the fill: the old Ensure's lines, one place
             bool oneFill = tr.Split(new[] { "s.Map[c] = walk; s.Grid.Set(c, walk && !og); s.MapRev++;" }, StringSplitOptions.None).Length == 2
                 && tr.Split(new[] { "File.ReadAllText(" }, StringSplitOptions.None).Length == 2;
-            Program.Check(ok && oneFill, "RA7. wiring: the join starts the read ahead after the character file (Step1), the leaving drops it; Ensure takes it only for its world and path (travel.load, travel.load.wait, the TRAVEL loaded line), else the old way (WaitPath, File.ReadAllText, the same JsonUtility parse); one fill for both");
+            Program.Check(ok && oneFill, "RA7. wiring: the join starts the read ahead after the character file (Step1), the leaving and a join that stopped drop it; Ensure takes it only for its world and path (travel.load, travel.load.wait, the TRAVEL loaded line), else the old way (WaitPath, File.ReadAllText, the same JsonUtility parse); one fill for both");
         }
 
         // ---------------------------------------------------------------- RA8 hitchport 검수 L1: no timeout, no main-thread reread
@@ -296,6 +300,82 @@ public static class ReadAheadTests
             Program.Check(takeWait == -1 && took && why == null && waited >= 1100 && a.Value != null && a.Value.Text == text && noCapLine,
                 $"RA8. 검수 L1: AITravel.TakeWaitMs = {(m.Success ? takeWait.ToString() : "not found")} (-1, as FightTakeWaitMs): the first Ensure waits for a read ahead held 1.2 s until it ends ({waited:F0} ms) and takes it (took {took}, why '{why}') — no timeout, no second read on the main thread");
             w.Stop(2000);
+        }
+
+        // ---------------------------------------------------------------- RA9 one work over several files
+        {
+            string d = NewDir("several");
+            string e = Path.Combine(d, "events.jsonl"), g = Path.Combine(d, "goals.jsonl");
+            var w = new AIRecordWriter(false);
+            var gate = new ManualResetEventSlim(false);
+            w.BeforeWrite = (q, t) => gate.Wait(20000);
+            w.Append(e, "e1\n"); w.Append(g, "g1\n");
+            var a = AIReadAhead<string>.StartWork(w, "world", e, () => File.ReadAllText(g), more: new[] { e, g });
+            Thread.Sleep(100);
+            bool early = a.Done;
+            gate.Set();
+            bool took = a.TryTake(w, 10000, out _, out string why);
+            var b = AIReadAhead<string>.StartWork(w, "world", e, () => File.ReadAllText(g), more: new[] { e, g });
+            b.WaitDone(10000);
+            w.Append(g, "g2\n");
+            bool stale = b.TryTake(w, 10000, out _, out string whyB);
+            Program.Check(!early && took && why == null && a.Value == "g1\n" && !stale && whyB == "written since the read ahead",
+                "RA9. a work over several files starts after the queued writes of each, and a post for any of them refuses it");
+            w.Stop(2000);
+        }
+
+        // ---------------------------------------------------------------- RA10 the experience files read on a pool thread
+        {
+            const long T = 1_800_000_000;
+            string Run(string run, string key, long ev0, long ev1) => new ExpRun { run = run, sess = "old", key = key, kind = key.Split(':')[0], item = key.Split(':')[1], outcome = "completed", ev0 = ev0, ev1 = ev1, t0 = T, t1 = T }.ToJson();
+            string Ev(long id, string kind, string run, string data) => $"{{\"id\":{id},\"sess\":\"old\",\"t\":{T},\"play\":{id},\"world\":\"w1\",\"char\":\"claude\",\"kind\":\"{kind}\",\"run\":\"{run}\",\"ents\":[],\"src\":\"game\",\"d\":{data}}}";
+            string first = Run("r1", "gather:Wood", 1, 2), second = Run("r2", "gather:Stone", 3, 4);
+            string State(string open) => $"{{\"v\":1,\"next\":6,\"play\":5,\"open\":{open},\"items\":[\"Wood\"],\"bosses\":[\"SlimeBoss\"],\"areas\":[\"Slime\"]}}";
+            ExpRecorder Load(string name, string goals, string state, string bak, bool cut, bool ahead, out string dir, out List<string> writes)
+            {
+                dir = NewDir(name);
+                File.WriteAllText(Path.Combine(dir, "events.jsonl"), Ev(2, "goal_end", "r1", first) + "\n" + Ev(4, "goal_end", "r2", second) + (cut ? "\n{\"id\":5,\"se" : "\n"), utf8);
+                File.WriteAllText(Path.Combine(dir, "goals.jsonl"), goals, utf8);
+                if (state != null) File.WriteAllText(Path.Combine(dir, "exp_state.json"), state, utf8);
+                if (bak != null) File.WriteAllText(Path.Combine(dir, "exp_state.json.bak"), bak, utf8);
+                var seen = new List<string>(); writes = seen;
+                var w = new AIRecordWriter(true) { BeforeWrite = (q, t) => seen.Add(Path.GetFileName(q)) };
+                var r = new ExpRecorder(dir, "w1", "claude") { Clock = () => T, Writer = w };
+                if (!ahead) { r.Load(); return r; }
+                var files = new ExpRecorder(dir, "w1", "claude");
+                var a = AIReadAhead<ExpLoadRead>.StartWork(w, "w1", files.EventsPath, files.ReadFiles, more: files.ReadPaths);
+                bool took = a.TryTake(w, 10000, out _, out string why);
+                if (!took) throw new Exception("not taken: " + why);
+                if (a.ThreadId == main || seen.Count != 0 || files.Loaded) throw new Exception("ReadFiles ran on the main thread, wrote or loaded");
+                r.Load(a.Value, null);
+                return r;
+            }
+            string All(string dir, ExpRecorder r) => string.Join("|", new[] { "events.jsonl", "goals.jsonl", "exp_state.json" }.Select(f => File.ReadAllText(Path.Combine(dir, f)))).Replace(r.Sess, "SESS")
+                + "|" + string.Join(",", r.Book.ByKey.Keys) + "|" + string.Join(",", r.Book.Rows.Select(x => x.run)) + "|" + r.NextId + "|" + r.Play + "|" + r.LoadNote + "|" + string.Join(",", r.Items) + "/" + string.Join(",", r.Bosses) + "/" + string.Join(",", r.Areas) + "|" + r.LoadClosed?.Run;
+            string left = State(Run("r3", "gather:Clay", 5, 0));
+            var cases = new (string name, string goals, string state, string bak, bool cut)[] {
+                ("whole", first + "\n" + second + "\n", State("null"), null, false),
+                ("badline", first.Substring(0, 20) + "\n" + second + "\n", State("null"), null, false),
+                ("missing-run", second + "\n", State("null"), null, false),
+                ("open", first + "\n" + second + "\n", left, null, false),
+                ("bak", first + "\n" + second + "\n", "{\"v\":1,\"ne", left, false),
+                ("nostate-cut", first + "\n" + second + "\n", null, null, true) };
+            var bad = new List<string>(); var keys = new Dictionary<string, string>(); var goalsWritten = new Dictionary<string, bool>(); var closed = new Dictionary<string, string>();
+            foreach (var c in cases)
+            {
+                var r1 = Load(c.name + "-main", c.goals, c.state, c.bak, c.cut, false, out string d1, out var w1);
+                var r2 = Load(c.name + "-ahead", c.goals, c.state, c.bak, c.cut, true, out string d2, out var w2);
+                if (All(d1, r1) != All(d2, r2) || !w1.SequenceEqual(w2)) bad.Add(c.name);
+                keys[c.name] = string.Join(",", r2.Book.ByKey.Keys); goalsWritten[c.name] = w2.Contains("goals.jsonl");
+                closed[c.name] = File.ReadAllLines(Path.Combine(d2, "events.jsonl")).Count(l => l.Contains("\"kind\":\"goal_end\"") && l.Contains("\"run\":\"r3\"") && l.Contains("\"outcome\":\"unknown\"")) + "/" + r2.Book.Has("r3") + "/" + (r2.Open == null);
+            }
+            Program.Check(bad.Count == 0, $"RA10a. the experience files read on a pool thread and taken = read by Load: the same values, files and order of writes ({(bad.Count == 0 ? "6 cases" : string.Join(", ", bad))})");
+            Program.Check(keys["badline"] == "gather:Wood,gather:Stone" && keys["missing-run"] == "gather:Wood,gather:Stone", $"RA10b. a repaired run's key stands in end order ({keys["badline"]} / {keys["missing-run"]})");
+            Program.Check(!goalsWritten["whole"] && goalsWritten["badline"] && goalsWritten["missing-run"] && !goalsWritten["nostate-cut"], "RA10c. goals.jsonl is written again only when a run was repaired (not for a rebuilt state)");
+            Program.Check(closed["open"] == "1/True/True" && closed["bak"] == "1/True/True" && closed["whole"] == "0/False/True", $"RA10e. a run a session left open is closed once as unknown, from exp_state.json or its .bak ({closed["open"]} / {closed["bak"]})");
+            string exp = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIExperience.cs"));
+            Program.Check(exp.Contains("ahead.TryTake(AIRecords.Writer, -1, out waited, out why)") && exp.Contains("r.Load(ahead.Value, stale);") && exp.Contains("else { r.Load(stale);") && exp.Contains("if (s.rec != null && s.world == w) return;   // held"),
+                "RA10d. wiring: Rec takes the read ahead of its world, else Load reads the files; none is started while the record is held");
         }
     }
 }

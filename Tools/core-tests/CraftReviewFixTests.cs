@@ -57,7 +57,7 @@ public static class CraftReviewFixTests
 
         // ---- 3: the idle work keeps what it started
         var idle = new IdleWorkState(); idle.Start("막힘", 0f);
-        var f = new IdleFacts { InBase = true, InBag = i => 1, WaitRow = 0, ContRow = 1 }; f.Deposits.Add(("CopperBar", 1, "chest:1,1"));
+        var f = new IdleFacts { InBase = true, InBag = i => 1, WaitRow = 0, ContRow = 1 }; f.Deposits.Add(("CopperBar", 1, "chest:1,1", -1));
         var d = AIIdleWork.Decide(idle, f, IdleWorkParams.Default); idle.DepositRunning = true;
         var seen = new List<string> { d.Action };
         for (int t = 5; t <= 30; t += 5) { f.Now = t; f.RunningOwn = true; seen.Add(AIIdleWork.Decide(idle, f, IdleWorkParams.Default).Action); }

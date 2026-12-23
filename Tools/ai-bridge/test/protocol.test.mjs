@@ -65,9 +65,9 @@ const SHAPE = [
   [{ decision: 'set', plan: [{ do: 'place', item: 'CopperAnvil', where: 'base' }, { do: 'craft', item: 'CopperSword', count: 1 }] }, null],
 ];
 for (const step of [{ do: 'store' }, { do: 'store', where: 'base' }, { do: 'store', where: 'base:main' }, { do: 'store', item: 'Wood' }]) {
-  const a = { decision: 'set', plan: [{ do: 'home' }, step, { do: 'use', item: 'Mushroom' }], stash: { Mushroom: 1 } };
+  const a = { decision: 'set', plan: [{ do: 'home' }, step, { do: 'use', item: 'Mushroom' }], lock: { Mushroom: 1 } };
   const before = JSON.stringify(a);
-  ok(shape(a) === null && JSON.stringify(a) === before, 'preserve store form and stash in home/store/use: ' + JSON.stringify(step));
+  ok(shape(a) === null && JSON.stringify(a) === before, 'preserve store form and lock in home/store/use: ' + JSON.stringify(step));
 }
 for (const slot of [0, 7]) {
   const take = { do: 'take', item: 'Wood', where: 'chest:4,5', slot };
@@ -78,17 +78,41 @@ for (const slot of [0, 7]) {
 }
 ok(shape({ decision: 'set', goal: { do: 'take', slot: 0 } }) === 'take needs item',
   'take chest slot does not replace item');
+{
+  const bare = { decision: 'set', goal: { do: 'hold' }, say: '잠깐 기다릴게', order: 'follow' };
+  const dropsBare = [];
+  ok(shape(bare, [], dropsBare) === null && bare.decision === 'hold' && !('goal' in bare) && bare.say === '잠깐 기다릴게' && bare.order === 'follow'
+    && dropsBare.length === 1 && dropsBare[0].includes('decision "hold"') && dropsBare[0].includes('item 필수'),
+    'bare set goal.do:"hold" normalizes to decision:"hold" with drop notice', JSON.stringify({ bare, dropsBare }));
+
+  const bareNulls = { decision: 'set', goal: { do: 'hold', item: null, slot: null, where: null } };
+  const dropsNulls = [];
+  ok(shape(bareNulls, [], dropsNulls) === null && bareNulls.decision === 'hold' && !('goal' in bareNulls) && dropsNulls.length === 1,
+    'set goal.do:"hold" with only null extra fields normalizes to decision:"hold"', JSON.stringify({ bareNulls, dropsNulls }));
+
+  ok(shape({ decision: 'set', goal: { do: 'hold', slot: 11 } }) === 'hold needs item'
+    && shape({ decision: 'set', goal: { do: 'hold', where: 'hand' } }) === 'hold needs item'
+    && shape({ decision: 'set', goal: { do: 'hold', count: 1 } }) === 'hold needs item'
+    && shape({ decision: 'set', plan: [{ do: 'hold' }] }) === 'plan[0]: hold needs item',
+    'goal.do:"hold" with other non-null args or inside plan stays rejected as hold needs item');
+
+  const validHold = { decision: 'set', goal: { do: 'hold', item: 'CopperMiningPick', slot: 11 } };
+  const dropsValid = [];
+  ok(shape(validHold, [], dropsValid) === null && validHold.decision === 'set' && validHold.goal?.item === 'CopperMiningPick' && validHold.goal?.slot === 11 && dropsValid.length === 0,
+    'valid goal.do:"hold" with item stays set without normalization', JSON.stringify({ validHold, dropsValid }));
+}
 const shapeBad = SHAPE.filter(([a, want]) => shape(a) !== want);
 ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, w]) => `${JSON.stringify(a)}: ${shape(a)} != ${w}`).join('; '));
 { const a = { decision: 'keep', order: 'later' }; shape(a); ok(!('order' in a), 'shape() drops an order outside follow/defer/drop/done (검수 작은 지적 2)'); }
 { const a = { decision: 'keep', say: '체력 80이야', order: 'answered' }; ok(shape(a) === null && a.order === 'answered', 'shape() keeps order answered (실게임3 M2)'); }
 { const a = { decision: 'keep', valuable: { CopperOre: false, TinOre: true, Bad: 'yes', 'x y': true } }; ok(shape(a) === null && a.valuable.CopperOre === false && a.valuable.TinOre === true && !('Bad' in a.valuable) && !('x y' in a.valuable), 'shape() keeps boolean valuable-kind changes and drops bad entries (2026-11-08)'); }
 { const a = { decision: 'keep', valuable: ['CopperOre'] }; ok(shape(a) === null && !('valuable' in a), 'shape() drops a non-object valuable field'); }
-// 안 쓰는 물건 정리 X2b (2026-11-19, design.md 4-3): stash — booleans and whole 0 … 9999 kept, bad names / values dropped, a non-object or an empty one dropped; an answer without it as before
-{ const a = { decision: 'set', goal: { do: 'explore' }, stash: { BombPepperSeed: true, Torch: false, StoneskinPotion: 1, Mushroom: 0, Bad: 'yes', Neg: -1, Half: 1.5, Big: 10000, 'x y': true, '3Bomb': 1 } };
-  ok(shape(a) === null && JSON.stringify(a.stash) === '{"BombPepperSeed":true,"Torch":false,"StoneskinPotion":1,"Mushroom":0}', 'shape() keeps stash true / false / 0 … 9999 and drops bad names and values (X2b)', JSON.stringify(a.stash)); }
-{ const a = { decision: 'keep', stash: ['Torch'] }; const b = { decision: 'hold', stash: { Bad: 'x' } }; const c = { decision: 'keep', say: '네' }; const c0 = JSON.stringify(c);
-  ok(shape(a) === null && !('stash' in a) && shape(b) === null && !('stash' in b) && shape(c) === null && JSON.stringify(c) === c0, 'shape() drops a non-object or all-bad stash; an answer without stash is as before (X2b)'); }
+// lock — booleans and whole 0 … 9999 kept, bad names / values dropped, a non-object or an empty one dropped; an answer without it as before
+{ const a = { decision: 'set', goal: { do: 'explore' }, lock: { BombPepperSeed: true, Torch: false, StoneskinPotion: 1, Mushroom: 0, Bad: 'yes', Neg: -1, Half: 1.5, Big: 10000, 'x y': true, '3Bomb': 1 } };
+  ok(shape(a) === null && JSON.stringify(a.lock) === '{"BombPepperSeed":true,"Torch":false,"StoneskinPotion":1,"Mushroom":0}', 'shape() keeps lock true / false / 0 … 9999 and drops bad names and values', JSON.stringify(a.lock)); }
+{ const a = { decision: 'keep', lock: ['Torch'] }; const b = { decision: 'hold', lock: { Bad: 'x' } }; const c = { decision: 'keep', say: '네' }; const c0 = JSON.stringify(c);
+  ok(shape(a) === null && !('lock' in a) && shape(b) === null && !('lock' in b) && shape(c) === null && JSON.stringify(c) === c0, 'shape() drops a non-object or all-bad lock; an answer without lock is as before'); }
+{ const a = { decision: 'keep', stash: { Torch: true } }; ok(shape(a) === null && !('lock' in a), 'shape() never reads stash as lock'); }
 // 안 쓰는 물건 정리 X6 (2026-11-19, design.md 4-3): gear — u keys with keep / share / unused (case and spaces off), bad keys / values dropped, a non-object or an empty one dropped; an answer without it as before
 { const a = { decision: 'keep', gear: { u1: 'unused', u2: ' Keep ', u3: 'SHARE', u4: 'drop', u5: true, x1: 'keep', u1234: 'keep', u: 'keep' } };
   ok(shape(a) === null && JSON.stringify(a.gear) === '{"u1":"unused","u2":"keep","u3":"share"}', 'shape() keeps gear keep / share / unused (lower case) and drops bad keys and values (X6)', JSON.stringify(a.gear)); }
@@ -210,14 +234,14 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
     && many.length === 501 && tMany.split(' / ').length === 9 && tMany.endsWith(' / 외 493개') && tMany.length < 400,
     'L20 사소 2: shape_dropped keeps at most 8 drop lines, then says how many more', `${many.length} lines → ${tMany.length} chars`);
 }
-// order / orders / valuable / stash / gear / base: every part shape() takes out is one line in drops too (→ shape_dropped); good
+// order / orders / valuable / lock / gear / base: every part shape() takes out is one line in drops too (→ shape_dropped); good
 // values stay as they were and give no line; the answer is shaped the same with or without drops
 {
   const OW = '값은 follow·defer·drop·done·answered 가운데 하나', NW = '영문자로 시작하고 영문·숫자·_만 쓰는 ObjectID 이름';
   const D = [
     // [answer, the drop lines expected, the fields after shape() (only those named)]
-    [{ decision: 'keep', order: 'done', orders: { 3: 'defer' }, valuable: { CopperOre: false }, stash: { Torch: 2 }, gear: { u1: ' Keep ' }, base: [{ do: 'add_outpost', at: 'here' }] }, [],
-      { order: 'done', orders: { 3: 'defer' }, valuable: { CopperOre: false }, stash: { Torch: 2 }, gear: { u1: 'keep' }, base: [{ do: 'add_outpost', at: 'here' }] }],
+    [{ decision: 'keep', order: 'done', orders: { 3: 'defer' }, valuable: { CopperOre: false }, lock: { Torch: 2 }, gear: { u1: ' Keep ' }, base: [{ do: 'add_outpost', at: 'here' }] }, [],
+      { order: 'done', orders: { 3: 'defer' }, valuable: { CopperOre: false }, lock: { Torch: 2 }, gear: { u1: 'keep' }, base: [{ do: 'add_outpost', at: 'here' }] }],
     [{ decision: 'keep', order: null, orders: null, base: null }, [], { order: undefined, orders: undefined, base: undefined }],   // null: no field, no line
     [{ decision: 'keep', order: 'later' }, [`order "later" 뺌(${OW}: order 없는 답으로 처리됨)`], { order: undefined }],
     [{ decision: 'keep', order: 'Follow', say: '응' }, [`order "Follow" 뺌(${OW}: order 없는 답으로 처리됨)`], { order: undefined, say: '응' }],
@@ -229,9 +253,9 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
       ['orders의 "0": "done" 뺌(id는 state.work.host_orders의 지시 번호)', `orders의 "2": "later" 뺌(${OW}: 그 id 없는 답으로 처리됨)`, 'orders의 "x": "drop" 뺌(id는 state.work.host_orders의 지시 번호)'], { orders: { 1: 'follow' } }],
     [{ decision: 'keep', valuable: ['CopperOre'] }, ['valuable ["CopperOre"] 뺌(객체가 아님: {"<ObjectID>": true|false} 꼴)'], { valuable: undefined }],
     [{ decision: 'keep', valuable: { TinOre: true, 'x y': true, Bad: 'yes' } }, [`valuable의 "x y": true 뺌(${NW})`, 'valuable의 "Bad": "yes" 뺌(값은 true나 false)'], { valuable: { TinOre: true } }],
-    [{ decision: 'keep', stash: 'Torch' }, ['stash "Torch" 뺌(객체가 아님: {"<ObjectID>": true|false|0~9999} 꼴)'], { stash: undefined }],
-    [{ decision: 'keep', stash: { Torch: false, Neg: -1, Big: 10000, '3Bomb': 1 } },
-      ['stash의 "Neg": -1 뺌(값은 true·false나 0~9999 정수)', 'stash의 "Big": 10000 뺌(값은 true·false나 0~9999 정수)', `stash의 "3Bomb": 1 뺌(${NW})`], { stash: { Torch: false } }],
+    [{ decision: 'keep', lock: 'Torch' }, ['lock "Torch" 뺌(객체가 아님: {"<품목>": 남길 수|true|false} 꼴)'], { lock: undefined }],
+    [{ decision: 'keep', lock: { Torch: false, Neg: -1, Big: 10000, '3Bomb': 1 } },
+      ['lock의 "Neg": -1 뺌(값은 남길 수(0~9999 정수)·true·false)', 'lock의 "Big": 10000 뺌(값은 남길 수(0~9999 정수)·true·false)', `lock의 "3Bomb": 1 뺌(${NW})`], { lock: { Torch: false } }],
     [{ decision: 'keep', gear: ['u1'] }, ['gear ["u1"] 뺌(객체가 아님: {"u1": "keep"|"share"|"unused"} 꼴)'], { gear: undefined }],
     [{ decision: 'keep', gear: { u1: 'yes', x1: 'keep' } }, ['gear의 "u1": "yes" 뺌(값은 keep·share·unused)', 'gear의 "x1": "keep" 뺌(번호는 tidy_ask.gear의 u1 꼴)'], { gear: undefined }],
     [{ decision: 'keep', order: 'done', base: 'add_outpost' }, ['base "add_outpost" 뺌(목록이 아님: [{"do", "at"}] 꼴)'], { order: 'done', base: undefined }],
@@ -265,7 +289,7 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
     const fieldsOk = Object.entries(wantFields).every(([k, v]) => same(a[k], v));
     if (err !== null || !same(drops, wantDrops) || !same(a, twin) || !fieldsOk) bad.push(`${JSON.stringify(a)}: ${JSON.stringify(drops)}`);
   }
-  ok(!bad.length, `shape() names every order / orders / valuable / stash / gear / base drop (${D.length} cases); good values kept, no line`, bad.join('; '));
+  ok(!bad.length, `shape() names every order / orders / valuable / lock / gear / base drop (${D.length} cases); good values kept, no line`, bad.join('; '));
 }
 // 제작쪽 실기결함 2 (2026-11-13): base — the world's base actions the host asked for; bad entries go, nothing left = no field
 {

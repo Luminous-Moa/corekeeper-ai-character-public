@@ -137,7 +137,6 @@ public static partial class AIMaintenance
         string place = AIMaintenanceRules.SalvagePlace(AIInventory.IsCarried(world, player, slot), AIInventory.IsGear(world, player, slot), slot == AIInventory.HeldSlot(world, player), chosen);
         if (place != null) return place;
         if (!AIInventory.Read(world, player, slot, out item)) return "분해할 가방 칸을 읽을 수 없음";
-        if (AIShare.SortCarried(world, player, item.objectID)) return "정리 운반 중인 기지 공용 물건이라 분해하지 않음(곧 용도 상자에 넣음)";   // 상자분류정리 K7 review-k7 F2 (버리기 없음; off: never)
         string target = AIMaintenanceRules.SalvageTarget(goalItem, goalSlot, item.objectID.ToString(), slot, out string targetShape); if (target != null) { LastFailShape = targetShape; return target; }
         string last = LastTool(world, player, slot, item); if (last != null) return last;
         return SalvageKind(world, item);

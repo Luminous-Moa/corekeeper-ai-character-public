@@ -27,9 +27,9 @@ static void FinalCases(){
  w.EntityManager.Put(p,new EquippedObjectCD{equippedSlotIndex=5,containedObject=b[5]});skill.Tick(w,p,10);
  Check(skill.Status==SkillStatus.Done&&AIInventory.TryChosenHand(w,p,false,out int selected,out _,out _)&&selected==5,"independent late hand: actual held observation later establishes exact selection");
  (w,p,b)=Setup();b[0]=Item(ObjectID.Wood,0,20);var(chest,box)=Chest(w);AIInventory.Opened(chest);Goal(w,p,new(){kind=GoalKind.Store,item=ObjectID.Wood,count=5,keep=10});
- move=AIInventory.Candidates(w,p,Observe(w,p),"")[0].inventory;skill=Start(w,p,move);skill.Tick(w,p,4);skill.Tick(w,p,30);
+ move=AIInventory.Candidates(w,p,Observe(w,p),"")[0].inventory;skill=Start(w,p,move);skill.Tick(w,p,4);skill.Tick(w,p,7);
  Check(skill.Status==SkillStatus.Running&&AICraft.Requests.Count==1,"independent late transfer: unchanged source and destination remain pending without duplicate move");
- b[0]=Item(ObjectID.Wood,0,15);box[0]=Item(ObjectID.Wood,0,5);skill.Tick(w,p,31);
+ b[0]=Item(ObjectID.Wood,0,15);box[0]=Item(ObjectID.Wood,0,5);skill.Tick(w,p,8);
  Check(skill.Status==SkillStatus.Done&&AIInventory.GoalDone(w,p,out _),"independent late transfer: delayed matching two-side quantity completes");
 }
 }

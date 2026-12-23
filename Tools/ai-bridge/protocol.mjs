@@ -325,6 +325,12 @@ export function shape(a, warn, drops) {
     if (a.plan != null) {
       if (!Array.isArray(a.plan) || a.plan.length === 0) return `plan must be a nonempty list of goals`;
       for (let i = 0; i < a.plan.length; i++) { const e = goalShape(a.plan[i], warn, `plan[${i}]`); if (e) return `plan[${i}]: ${e}`; }
+    } else if (a.goal && typeof a.goal === 'object' && !Array.isArray(a.goal) && a.goal.do === 'hold'
+      && Object.entries(a.goal).every(([k, v]) => k === 'do' || v === null || v === undefined)) {
+      // Bare {"do":"hold"} with no arguments is normalized to a wait decision.
+      a.decision = 'hold';
+      delete a.goal;
+      drop('goal.do "hold"(인자 없음)을 대기(decision "hold")로 정규화함 — 손에 들기는 item 필수');
     } else {
       const e = goalShape(a.goal, warn, 'goal');
       if (e) return e;
@@ -347,18 +353,17 @@ export function shape(a, warn, drops) {
       if (Object.keys(a.valuable).length === 0) delete a.valuable;
     }
   }
-  // 안 쓰는 물건 정리 X2b (2026-11-19, design.md 4-3): "stash": {"<ObjectID>": true | false | 0 … 9999} — what of each named item stays in
-  // the bag at this plan's tidies (true: all in, false: none put — kept past the plan's end up to 60 min, 가방 남김 D5; n: n kept). Like valuable: an entry of a bad name or value
-  // is dropped (the rest stays), a non-object or an empty one too. The mod reads it the same way (AIPlanProtocol.StashNameOk · StashValueOf)
-  // and refuses gear names and the 31st on by name in its next report
-  if (a.stash != null) {
-    if (typeof a.stash !== 'object' || Array.isArray(a.stash)) { drop(`stash ${show(a.stash)} 뺌(객체가 아님: {"<ObjectID>": true|false|0~9999} 꼴)`); delete a.stash; }
+  // "lock": {"<ObjectID>": true | false | 0 … 9999} — how much of each named item a store without an item keeps in the bag (true: all,
+  // n: n of them, false / 0: unlocked). Like valuable: an entry of a bad name or value is dropped (the rest stays), a non-object or an
+  // empty one too. The mod reads it the same way (AIPlanProtocol.LockNameOk · LockValueOf) and refuses gear names and a new item past 30
+  if (a.lock != null) {
+    if (typeof a.lock !== 'object' || Array.isArray(a.lock)) { drop(`lock ${show(a.lock)} 뺌(객체가 아님: {"<품목>": 남길 수|true|false} 꼴)`); delete a.lock; }
     else {
-      for (const [k, v] of Object.entries(a.stash)) {
-        const why = !ITEM_NAME.test(k) ? NAME_WHY : !(typeof v === 'boolean' || (Number.isInteger(v) && v >= 0 && v <= 9999)) ? '값은 true·false나 0~9999 정수' : null;
-        if (why) { drop(`stash의 ${show(k)}: ${show(v)} 뺌(${why})`); delete a.stash[k]; }
+      for (const [k, v] of Object.entries(a.lock)) {
+        const why = !ITEM_NAME.test(k) ? NAME_WHY : !(typeof v === 'boolean' || (Number.isInteger(v) && v >= 0 && v <= 9999)) ? '값은 남길 수(0~9999 정수)·true·false' : null;
+        if (why) { drop(`lock의 ${show(k)}: ${show(v)} 뺌(${why})`); delete a.lock[k]; }
       }
-      if (Object.keys(a.stash).length === 0) delete a.stash;
+      if (Object.keys(a.lock).length === 0) delete a.lock;
     }
   }
   // 안 쓰는 물건 정리 X6 (2026-11-19, design.md 4-3, 결정 N3): "gear": {"u1": "keep" | "share" | "unused"} — the LLM's judgment of the gear pieces

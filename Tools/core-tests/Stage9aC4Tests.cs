@@ -117,8 +117,8 @@ public static class Stage9aC4Tests
             && mainOnlyTeam.Dropped.Count == 0,
             "C4-4 main-base only rows omit main-base prefix");
 
-        string headLine = "본 기지 상자: 빈 상자 8";
-        var withHead = AIShareBoard.FitTeamFacts(null, outRows, null, null, out var headM, 900, 600, new[] { new TeamChestHeadFact { Counted = true, Empty = 8 } });
+        string headLine = "본 기지 상자 8개: 144칸 중 72칸 참(50%) · 빈칸 72";
+        var withHead = AIShareBoard.FitTeamFacts(null, outRows, null, null, out var headM, 900, 600, new[] { new TeamChestHeadFact { Fill = new ChestFill { Chests = 8, Slots = 144, Free = 72 } } });
         var withHeadBase = AIShareBoard.RenderBaseLines(withHead);
         Program.Check(withHeadBase[0] == headLine && withHead.Dropped.Count == 0
             && headM.BaseChars == outFullM.BaseChars + headLine.Length + 3
@@ -206,12 +206,9 @@ public static class Stage9aC4Tests
     {
         Program.Check(typeof(BagTidyDraft).GetField("BagRows") == null && typeof(BagTidyDraft).GetField("SoonRows") == null
             && typeof(BagTidyDraft).GetField("PutRows") == null, "C4-12 no storage preview in BagTidyDraft");
-        var rows = new List<AIBagTidy.KeptRow> { new AIBagTidy.KeptRow { Item = "Mushroom", Keep = 4, LeftMinutes = 10 } };
-        var draft = new BagTidyDraft { KeptRows = BagTidyDraft.CopyKept(rows) };
-        rows[0].Keep = 999; rows.Clear();
-        string tidyJson = AIReportGear.BagTidyJson(draft, null, Esc);
-        Program.Check(tidyJson == "\"stash_kept\":\"Mushroom 4개 남김(10분)\",",
-            $"C4-13 BagTidyDraft snapshots kept settings: {tidyJson}");
+        string lockJson = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Unix = 1000L, BagLockText = "Mushroom 4개 남김", Esc = Esc }).ReportJson;
+        Program.Check(typeof(FourZoneInput).GetField("BagLockText")?.FieldType == typeof(string) && lockJson.Contains("\"lock\":\"Mushroom 4개 남김\""),
+            "C4-13 the locks reach the report as text");
 
         // 2. GoalFacts.PlanShort (PlanShortFacts)
         var pw = new PlanWorld

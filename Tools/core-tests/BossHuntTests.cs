@@ -2,6 +2,8 @@
 // and GoalKind.Hunt movement/way-memory integration.
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 public static class BossHuntTests
 {
@@ -11,6 +13,7 @@ public static class BossHuntTests
         TestBossMemoryRules();
         TestHuntGoalAndMovementRules();
         TestGhormSupportAndScannerContract();
+        TestHuntBlockClassificationAndSharedApiWiring();
     }
 
     private static void TestBossPlaceIdentifiers()
@@ -463,5 +466,136 @@ public static class BossHuntTests
             && mergedPlaces.Exists(b => b.Id == AICombatBoss.LarvaHiveBossId && b.X == 50 && b.Y == -80 && b.SeenUnix == 400)
             && dualSlimeMarkers.Count == 2,
             "BH22. AIBossMemRules.MergeActiveAndRemembered overrides BossLarva by ID and preserves distant stationary boss locations");
+    }
+
+    private static void TestHuntBlockClassificationAndSharedApiWiring()
+    {
+        Program.Check(
+            AICombatBoss.StepWhyForBossHuntBlock(BossHuntBlockReason.PatrolPassLimit) == StepWhy.BossFirepower
+            && AICombatBoss.StepWhyForBossHuntBlock(BossHuntBlockReason.ConsecutiveDowns) == StepWhy.BossDefeat
+            && AICombatBoss.StepWhyForBossHuntBlock(BossHuntBlockReason.RecoveryExhausted) == StepWhy.BossDefeat
+            && AICombatBoss.StepWhyForBossHuntBlock(BossHuntBlockReason.Retreat) == StepWhy.BossDefeat
+            && AICombatBoss.StepWhyForBossHuntBlock(BossHuntBlockReason.BossAbsent) == StepWhy.BossMissing
+            && AICombatBoss.StepWhyForBossHuntBlock(BossHuntBlockReason.AmbushTimeout) == StepWhy.BossMissing
+            && AICombatBoss.StepWhyForBossHuntBlock(BossHuntBlockReason.LocationUnknown) == StepWhy.BossMissing
+            && AICombatBoss.StepWhyForBossHuntBlock(BossHuntBlockReason.UnsupportedBoss) == StepWhy.BossUnsupported
+            && AICombatBoss.NormalizeBossHuntEndOutcome("completed") == "completed"
+            && AICombatBoss.NormalizeBossHuntEndOutcome("blocked") == "blocked"
+            && AICombatBoss.NormalizeBossHuntEndOutcome("cancelled") == "cancelled"
+            && AICombatBoss.NormalizeBossHuntEndOutcome("replaced") == "cancelled"
+            && AICombatBoss.NormalizeBossHuntEndOutcome("") == "",
+            "BH23. BossHunt block reason -> StepWhy 4-class mapping and end outcome normalization");
+
+        string ReadScript(string name) => System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", name));
+        string huntSrc = ReadScript("AIBossHunt.cs");
+        string goalsSrc = ReadScript("AIGoals.cs");
+        string bossReadSrc = ReadScript("AICombatBossRead.cs");
+        string bossSkillSrc = ReadScript("AICombatScriptSkill.Boss.cs");
+        string combatScriptSrc = ReadScript("AIBrain.CombatScript.cs");
+        string combatSkillSrc = ReadScript("AICombatScriptSkill.cs");
+        string plannerSrc = ReadScript("AIPlanner.cs");
+
+        var goalsTree = RoslynRules.Parse("AIGoals.cs");
+        var clearMethod = RoslynRules.FindMethod(goalsTree, "ClearGoal");
+        bool setGoalNotifiesHunt = goalsTree.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Any(m => m.Identifier.ValueText == "SetGoal" && RoslynRules.HasCall(m, "AIBossHunt.NoteGoalEnded"));
+        var checkDoneMethod = RoslynRules.FindMethod(goalsTree, "CheckDone");
+
+        var bossReadTree = RoslynRules.Parse("AICombatBossRead.cs");
+        var noteDownMethod = RoslynRules.FindMethod(bossReadTree, "NoteAttemptDown");
+        var gaveUpCoreMethod = RoslynRules.FindMethod(bossReadTree, "IsAttemptGaveUpCore");
+        var huntStartMethod = RoslynRules.FindMethod(bossReadTree, "OnHuntGoalStarted");
+        var isBossAllowed4 = bossReadTree.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .FirstOrDefault(m => m.Identifier.ValueText == "IsBossAllowed" && m.ParameterList.Parameters.Count == 4);
+        var isBossAllowed5 = bossReadTree.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .FirstOrDefault(m => m.Identifier.ValueText == "IsBossAllowed" && m.ParameterList.Parameters.Count == 5);
+        var isBossAllowed6 = bossReadTree.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .FirstOrDefault(m => m.Identifier.ValueText == "IsBossAllowed" && m.ParameterList.Parameters.Count == 6);
+
+        var huntTree = RoslynRules.Parse("AIBossHunt.cs");
+        var notifyKilledMethod = RoslynRules.FindMethod(huntTree, "NotifyBossKilled");
+        var matchesTargetMethod = RoslynRules.FindMethod(huntTree, "MatchesTarget");
+        var markKilledMethod = RoslynRules.FindMethod(huntTree, "MarkBossKilledForCurrent");
+        var tryReadAgentMethod = huntTree.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .FirstOrDefault(m => m.Identifier.ValueText == "TryReadMemberHunt"
+                && m.ParameterList.Parameters.Count == 2
+                && m.ParameterList.Parameters[0].Type.ToString() == "AIAgent");
+
+        Program.Check(
+            huntSrc.Contains("public struct BossHuntMemberStatus")
+            && huntSrc.Contains("public static bool TryReadMemberHunt(string memberNameOrId, out BossHuntMemberStatus status)")
+            && huntSrc.Contains("public static bool TryReadMemberHunt(AIAgent agent, out BossHuntMemberStatus status)")
+            && huntSrc.Contains("public static bool TryEndStalled(World server, Entity player, float now, out string why, out StepWhy kind)")
+            && huntSrc.Contains("public static string CheckGoal(World server, Entity player, string item, string where, out StepWhy failKind)")
+            && RoslynRules.HasCall(clearMethod, "AIBossHunt.NoteGoalEnded")
+            && setGoalNotifiesHunt
+            && RoslynRules.HasCall(checkDoneMethod, "AIBossHunt.TryEndStalled")
+            && goalsSrc.Contains("EndBlocked(server, player, now, huntStall, kind: huntKind);")
+            && goalsSrc.Contains("hasExplicitBossId: true")
+            && bossReadSrc.Contains("80%")
+            && bossReadSrc.Contains("(화력·준비 부족)")
+            && !bossReadSrc.Contains("(원거리 무기·화력 부족)")
+            && bossReadSrc.Contains("EvaluateAllyHunting")
+            && bossSkillSrc.Contains("CombatScriptSuppressAssistEndFleeForBoss(boss.E.Index, now)"),
+            "BH24. Shared BossHuntMemberStatus read API, AIGoals lifecycle/StepWhy/explicit-bossId wiring, Ghorm 80% wording, and BossSkill one-shot assist-end suppression");
+
+        // BH25. Review-fix wiring invariants (grace preservation, upgrade unlock, kill propagation, disallowed-boss guard, StepWhy)
+        string gaveUpCoreBody = gaveUpCoreMethod != null ? gaveUpCoreMethod.ToString() : "";
+        int iUpgradeCheck = gaveUpCoreBody.IndexOf("TryReleaseAttemptOnUpgrade", StringComparison.Ordinal);
+        int iDownsCheck = gaveUpCoreBody.IndexOf("rec.Downs >= AICombatBoss.GiveUpDowns", StringComparison.Ordinal);
+        string isAllowedBody = isBossAllowed6 != null ? isBossAllowed6.ToString() : "";
+        int assistIdx = combatScriptSrc.IndexOf("if (o.BossAssistEnded || st.ConsumeAssistEndFleeSuppression(bossKey))", StringComparison.Ordinal);
+        int assistElse = assistIdx >= 0 ? combatScriptSrc.IndexOf("else", assistIdx, StringComparison.Ordinal) : -1;
+        string assistBranch = assistIdx >= 0 && assistElse > assistIdx ? combatScriptSrc.Substring(assistIdx, assistElse - assistIdx) : "";
+
+        Program.Check(
+            RoslynRules.HasCall(noteDownMethod, "AIBossHunt.NotifyBossRetreat")
+            && RoslynRules.HasCall(tryReadAgentMethod, "AICombatBossRead.IsAttemptGaveUpForAgent")
+            && iUpgradeCheck > 0 && iDownsCheck > iUpgradeCheck
+            && RoslynRules.HasCall(huntStartMethod, "TryReleaseAttemptOnUpgrade")
+            && isBossAllowed4 != null && isBossAllowed5 != null && isBossAllowed6 != null
+            && isAllowedBody.Contains("_allowGraceUntil.TryGetValue(key, out float existingUntil)")
+            && isAllowedBody.Contains("hostGraceUntil = existingUntil")
+            && RoslynRules.HasCall(notifyKilledMethod, "AIAgent.Enter")
+            && RoslynRules.HasCall(notifyKilledMethod, "MarkBossKilledForCurrent")
+            && combatScriptSrc.Contains("if ((wasBossAllowed && !st.BossAllowed) || o.BossAssistEnded)")
+            && combatSkillSrc.Contains("AICombatScript.DisallowedBossAction(")
+            && !assistBranch.Contains("run.BossReportAt")
+            && plannerSrc.Contains("AIStepRefusal.WhyWords(huntErr, goalFailKind)")
+            && plannerSrc.Contains("mark.Kind != StepWhy.None ? mark.Kind"),
+            "BH25. Leader 2nd-down immediate retreat/inactive read, upgrade unlock before Downs>=2, host grace preservation, kill propagation, disallowed-boss guard, no BossReportAt pollution, and hunt CannotStart StepWhy");
+
+        // BH26. Coordinate-only hunt kill match & stall guard + BossSkill 0-frame no-grace check & boss-switch reset + CombatScript flight-cancel & multi-boss pick
+        bool coordMatchSame = AICombatBoss.MatchesHuntTarget(0, AICombatBoss.SlimeBossId, true, 100f, 100f, AICombatBoss.SlimeBossId, 110f, 100f, 45f);
+        bool coordMatchOtherRejected = !AICombatBoss.MatchesHuntTarget(0, AICombatBoss.SlimeBossId, true, 100f, 100f, AICombatBoss.LarvaHiveBossId, 110f, 100f, 45f);
+        bool coordUnconfirmedAllowed = AICombatBoss.MatchesHuntTarget(0, 0, true, 100f, 100f, AICombatBoss.LarvaHiveBossId, 110f, 100f, 45f);
+        bool propagateStalledBlocked = !AICombatBoss.CanPropagateHuntKill(false, false, "보스 없음")
+            && !AICombatBoss.CanPropagateHuntKill(true, false, "")
+            && !AICombatBoss.CanPropagateHuntKill(false, true, "")
+            && AICombatBoss.CanPropagateHuntKill(false, false, "");
+
+        var bossSkillTree = RoslynRules.Parse("AICombatScriptSkill.Boss.cs");
+        var resolveBossMethod = RoslynRules.FindMethod(bossSkillTree, "ResolveBossFoe");
+        var handleGoneMethod = RoslynRules.FindMethod(bossSkillTree, "HandleBossGone");
+        var bossFightMethod = RoslynRules.FindMethod(bossSkillTree, "BossFight");
+        string bossFightBody = bossFightMethod != null ? bossFightMethod.ToString() : "";
+        string resolveBossBody = resolveBossMethod != null ? resolveBossMethod.ToString() : "";
+
+        Program.Check(
+            coordMatchSame && coordMatchOtherRejected && coordUnconfirmedAllowed && propagateStalledBlocked
+            && RoslynRules.HasCall(matchesTargetMethod, "AICombatBoss.MatchesHuntTarget")
+            && RoslynRules.HasCall(markKilledMethod, "AICombatBoss.CanPropagateHuntKill")
+            && RoslynRules.HasCall(notifyKilledMethod, "AICombatBoss.CanPropagateHuntKill")
+            && resolveBossBody.Contains("_st.BossAllowedId")
+            && RoslynRules.HasCall(resolveBossMethod, "ResetBossTargetState")
+            && RoslynRules.HasCall(resolveBossMethod, "CommitBossSwitchTarget")
+            && RoslynRules.HasCall(handleGoneMethod, "ResetBossTargetState")
+            && bossFightBody.Contains("bool checkAllowNow = resolvedAllowChecked")
+            && bossFightBody.Contains("out resolvedUsesGrace, out resolvedHostGraceUntil")
+            && !bossFightBody.Contains("now + 5f")
+            && combatScriptSrc.Contains("if (o.CancelBossFleeToAssist)")
+            && combatScriptSrc.Contains("ResetFlightStateForAssist()")
+            && combatScriptSrc.Contains("AICombatBoss.FirstDisallowedBossIndex(run.Mine)"),
+            "BH26. Coordinate hunt confirmed BossId & StalledWhy kill-propagation guard, 0-frame no-grace single allow check, boss-switch target commit/reset, flight cancel reset, and multi-boss disallowed pick");
     }
 }

@@ -171,6 +171,7 @@ public static class AICook
     public static void MarkStepOwedNow() { }
     public static void LostSaid() { }
     public static void ScriptFacts(World s, Entity p, out int a, out float b, out string cookNote, out string d, out bool e, string targetKey = null) { a = 0; b = CookLeftForTest; cookNote = CookNoteForTest; d = ""; e = false; }
+    public static void ScriptFacts(World s, Entity p, out int a, out float b, out string cookNote, out string d, out bool e, out bool puttingWait, string targetKey = null) { a = 0; b = CookLeftForTest; cookNote = CookNoteForTest; d = ""; e = false; puttingWait = false; }
 }
 public static partial class AISmelt
 {
@@ -287,6 +288,10 @@ public static class AIPlayerSpikeMod
         Harness.Trace.Add(message);
     }
     public static void LogError(string message, Exception error = null) { ErrorCount++; LastError = error; Harness.Trace.Add(error != null ? message + " " + error.Message : message); }
+}
+public static class AIWorldSettings
+{
+    public static List<string> Members(string worldId) => new List<string>();
 }
 public static class AIPlaceGoal
 {
@@ -695,6 +700,7 @@ public static class AITravel
     internal static AIAreaRules.Area AreaById(AIAreaRules.Map map, int id) => null;
     internal static AIExploreJudge.Look Judge(AITravelRules.Cell at) => AIExploreJudge.LookFrom(at, cell => 0);
     public static bool TryApplyTurn(World w, Entity p, AICandidate c, out string why) { why = null; return true; }
+    public static int ObservedCount => 0;
     public static int ProgressBucketCount => 0;
     public static void AttachAreaSummary(List<AICandidate> cands) { }
     public static void ObserveView(World w, Entity p, bool force = false) { }
@@ -1051,10 +1057,13 @@ public sealed partial class CombatScriptSkill : AISkill
         Reason = reason ?? "";
         return default;
     }
-    public void RunEndGuardHelpForTest(CombatScriptState st, string why, bool suppressDeciderCall = false, Entity? failedFoe = null)
+    // a guard fight whose last act was a failed help closes: the mode off, this skill done, then what its Cleanup says about the end's call
+    public void RunFailedGuardEndForTest(CombatScriptState st, string why, Entity failedFoe)
     {
         _st = st;
-        EndGuardHelp(why, suppressDeciderCall, failedFoe);
+        EndGuardHelp(why);
+        _st.GuardFailFoe = new CombatEntityKey(failedFoe.Index, failedFoe.Version);
+        SuppressFailedGuardEnd();
     }
     public void SetEndForTest(SkillStatus status, SkillEnd end = SkillEnd.None, CombatSelfEnd selfEnd = CombatSelfEnd.None, string reason = "", bool threwException = false)
     {
@@ -1413,6 +1422,7 @@ public static class AIPlanReport
             CoopAlerts = coopAlerts,
             Me = MeBodyFacts.Empty,
             BagTidyDraft = tidyDraft,
+            BagLockText = AIPlanner.BagLockText(),
             ChatNameOf = id => id,
             Esc = EscOf,
         });
@@ -1482,12 +1492,14 @@ public static class AIBossHunt
 {
     public static bool IsHuntActive() => false;
     public static bool IsHuntTarget(ObjectID bossId, float3 bossPos) => false;
-    public static void NotifyBossRetreat(ObjectID bossId, float3 bossPos, string why) { }
+    public static void NotifyBossRetreat(ObjectID bossId, float3 bossPos, string why, StepWhy kind = StepWhy.BossDefeat) { }
     public static void NotifyBossKilled(ObjectID bossId, float3 bossPos) { }
     public static void NoteBossSeenAlive(ObjectID bossId, float3 pos) { }
     public static void CheckKillDuringDown(ObjectID bossId, float3 bossPos) { }
     public static string CheckForm(PlanStep s) => s == null ? "hunt 단계가 비어 있음" : null;
+    public static string CheckForm(PlanStep s, out StepWhy failKind) { failKind = StepWhy.None; return CheckForm(s); }
     public static string CheckGoal(World server, Entity player, string item, string where) => null;
+    public static string CheckGoal(World server, Entity player, string item, string where, out StepWhy failKind) { failKind = StepWhy.None; return CheckGoal(server, player, item, where); }
     public static bool ParseHostArgs(string[] parts, out string bossItem, out string where, out string usageErr)
     {
         bossItem = parts != null && parts.Length > 3 ? parts[3] : null;
@@ -1496,7 +1508,10 @@ public static class AIBossHunt
         return bossItem != null;
     }
     public static void OnGoalSet(World server, Entity player, AIGoal g) { }
+    public static ObjectID PeekCurrentBossId() => ObjectID.None;
+    public static void NoteGoalEnded(AIGoal endedGoal, string outcome, string why, int goalRev, ObjectID bossIdOverride = ObjectID.None, bool hasExplicitBossId = false) { }
     public static bool TryEndStalled(World server, Entity player, float now, out string why) { why = null; return false; }
+    public static bool TryEndStalled(World server, Entity player, float now, out string why, out StepWhy kind) { why = null; kind = StepWhy.None; return false; }
     public static bool TryTarget(out int2 dest, out string label) { dest = default; label = ""; return false; }
     public static List<AICandidate> Candidates(World server, Entity player, AIObservation o, string curKey) => new List<AICandidate>();
     public static bool GoalDone(World server, Entity player, out string note) { note = null; return false; }

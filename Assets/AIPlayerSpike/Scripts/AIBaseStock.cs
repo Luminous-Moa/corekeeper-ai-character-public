@@ -42,7 +42,7 @@ public static class AIBaseStockReader
 
     private static BoardChest Row(AIBase.ChestView v, int2 t)
     {
-        var r = new BoardChest { Key = AIPlaces.ObjectId("chest", v.id.ToString(), t.x, t.y), X = t.x, Y = t.y, Opened = true, Free = v.free, Slots = v.slots };
+        var r = new BoardChest { Key = AIPlaces.ObjectId("chest", v.id.ToString(), t.x, t.y), X = t.x, Y = t.y, Opened = true, Free = v.free, Slots = v.slots, Stacks = v.stacks };
         foreach (var kv in v.items) r.Items[kv.Key.ToString()] = kv.Value;
         return r;
     }

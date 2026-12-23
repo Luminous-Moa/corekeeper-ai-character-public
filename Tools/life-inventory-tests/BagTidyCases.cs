@@ -618,6 +618,26 @@ static partial class Program
                     && groups.Any(g => g.GroupKey == "무덤 뒤 가방 정렬|inventory:move:#:#:#:#:#:#:#:#:#:#|#->#x# swap 핫바 복구 교환 요청 후 #초 동안 변화를 확인하지 못함(복구 미확인; 재요청 없음)" && g.Count == 1),
                     "A3-payload-6: FailureReportBuffer groups real BagTidySkill recorded failures with exact keys, shapes, counts, and raw targets");
             }
+
+            // (K) Auto bag sort settled no-change completes early after UIActionSettled + 0.2s with no failure
+            {
+                var (w, p, _) = SetupFullBag();
+                var t = MakeTidy(true);
+                t.Start(w, p, 0f);
+                t.Tick(w, p, 0f);
+                t.Tick(w, p, 0.3f);
+                bool beforeSettle = t.Status == SkillStatus.Running;
+                AICraft.SettledTick = AICraft.NextTick;
+                t.Tick(w, p, 0.3f);
+                t.Tick(w, p, 0.45f);
+                bool beforeGrace = t.Status == SkillStatus.Running;
+                t.Tick(w, p, 0.51f);
+                t.Cleanup(w);
+                Check(beforeSettle && beforeGrace && t.Status == SkillStatus.Done
+                    && t.Reason.Contains("자동 가방 정렬 확인: 이미 정렬된 상태(칸 변화 없음)")
+                    && AIPlanner.RecordedFailures.Count == 0,
+                    "A3-auto-settled-nochange: auto bag sort completes Done at >=0.2s after UIActionSettled when unchanged (" + t.Reason + ")");
+            }
         }
     }
 }

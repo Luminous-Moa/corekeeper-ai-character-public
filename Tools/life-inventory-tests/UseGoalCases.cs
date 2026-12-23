@@ -79,12 +79,80 @@ static void UseGoalCases(){
  s=new InventorySkill(m);s.Start(w,p,0);s.Tick(w,p,0);bi=s.Tick(w,p,0.5f);Sent(s,bi);b[2]=default;s.Tick(w,p,1f);bool still=s.Status==SkillStatus.Running;s.Tick(w,p,8.5f);
  Check(bi.secondary&&still&&s.Status==SkillStatus.Done&&s.ConfirmedWork==0,"U leash with a real secondary: a decrease is not counted; done, confirmed 0 (result unknown)");
 
- // a hand weapon pushed out of the hotbar: said in the facts and the end, never moved back
+ // non-gear/non-tool hotbar slot preferred over hand gear; after consumption, restore swap is asked once, Completed waits until restore ends
  (w,p,b)=Setup();b[0]=Item(ObjectID.CopperSword);for(int i=1;i<10;i++)b[i]=Item(ObjectID.Wood,0,5);b[12]=Item(ObjectID.Mushroom,0,2);
  UseGoal(w,p,ObjectID.Mushroom);m=UseRow(w,p,out why);
- Check(m!=null&&m.from==12&&m.to==0&&m.beforeTo.objectID==ObjectID.CopperSword,"U row: a full hotbar -> the first hotbar slot in order");
+ Check(m!=null&&m.from==12&&m.to==1&&m.beforeTo.objectID==ObjectID.Wood,"U row: full hotbar prefers non-gear/non-tool slot over hand weapon (to="+(m?.to)+")");
+ s=new InventorySkill(m);s.Start(w,p,0);s.Tick(w,p,0);Swap(w,m);s.Tick(w,p,0.1f);bi=s.Tick(w,p,0.6f);Sent(s,bi);b[1]=Item(ObjectID.Mushroom,0,1);s.Tick(w,p,0.8f);
+ Check(s.Status==SkillStatus.Running&&s.ConfirmedWork==1&&AICraft.Requests.Count==2&&!AIInventory.Delivered(AIGoals.Goal)&&s.Facts.Exists(f=>f.Contains("원래 핫바 복원 교환 요청")),
+  "U restore pending: consumption confirms work=1, posts restore swap once, does not mark Completed before restore");
+ Swap(w,m);s.Tick(w,p,0.9f);
+ Check(s.Status==SkillStatus.Done&&s.Reason.Contains("원래 핫바 복원 확인")&&AIInventory.Delivered(AIGoals.Goal)&&b[1].objectID==ObjectID.Wood&&b[12].objectID==ObjectID.Mushroom&&b[12].amount==1&&AICraft.Requests.Count==2,
+  "U restore confirmed: both slots restored completes once with restore confirmation ("+s.Reason+")");
+
+ // restore unconfirmed over 3 s: ends Done with unconfirmed note, no retry, Completed recorded
+ (w,p,b)=Setup();for(int i=0;i<10;i++)b[i]=Item(ObjectID.CopperSword);b[12]=Item(ObjectID.Mushroom,0,2);
+ UseGoal(w,p,ObjectID.Mushroom);m=UseRow(w,p,out why);
+ Check(m!=null&&m.from==12&&m.to==0&&m.beforeTo.objectID==ObjectID.CopperSword,"U row: all-gear hotbar falls back to slot 0");
  s=new InventorySkill(m);s.Start(w,p,0);s.Tick(w,p,0);Swap(w,m);s.Tick(w,p,0.1f);bi=s.Tick(w,p,0.6f);Sent(s,bi);b[0]=Item(ObjectID.Mushroom,0,1);s.Tick(w,p,0.8f);
- Check(s.Status==SkillStatus.Done&&s.Facts.Exists(f=>f.Contains("밀려난 CopperSword"))&&s.Reason.Contains("밀려난 CopperSword")&&s.Reason.Contains("가방 12")&&AICraft.Requests.Count==1&&b[12].objectID==ObjectID.CopperSword,"U hand gear moved: the swap and the pushed item in the facts and the end, no move back ("+s.Reason+")");
+ s.Tick(w,p,3.7f);bool stillRestoring=s.Status==SkillStatus.Running;s.Tick(w,p,3.9f);
+ Check(stillRestoring&&s.Status==SkillStatus.Done&&s.ConfirmedWork==1&&s.Reason.Contains("원래 핫바 복원 미확인")&&AIInventory.Delivered(AIGoals.Goal)&&AICraft.Requests.Count==2,
+  "U restore timeout 3 s: ends Done with unconfirmed note, no retry, Completed recorded ("+s.Reason+")");
+
+ // cancel during restore preserves confirmed consumption and marks Completed once
+ (w,p,b)=Setup();b[0]=Item(ObjectID.CopperSword);for(int i=1;i<10;i++)b[i]=Item(ObjectID.Wood,0,5);b[12]=Item(ObjectID.Mushroom,0,2);
+ UseGoal(w,p,ObjectID.Mushroom);m=UseRow(w,p,out why);
+ s=new InventorySkill(m);s.Start(w,p,0);s.Tick(w,p,0);Swap(w,m);s.Tick(w,p,0.1f);bi=s.Tick(w,p,0.6f);Sent(s,bi);b[1]=Item(ObjectID.Mushroom,0,1);s.Tick(w,p,0.8f);
+ bool beforeCancelDelivered=AIInventory.Delivered(AIGoals.Goal);
+ s.Status=SkillStatus.Cancelled;s.Reason="전투 시작";s.Cleanup(w);
+ Check(!beforeCancelDelivered&&s.ConfirmedWork==1&&s.Reason.Contains("원래 핫바 복원 확인 전에 끝남")&&AIInventory.Delivered(AIGoals.Goal)&&AICraft.Requests.Count==2&&!s.Reason.Contains("되돌리기 요청"),
+  "U cancel during restore: preserves ConfirmedWork=1 and records Completed once on Cleanup ("+s.Reason+")");
+
+ // a use cut off: the swap back is asked once when the hotbar swap is in place or not processed yet
+ {
+  const string askedBack=" · 원래 핫바로 되돌리기 요청함";
+  InventorySkill Use(bool fullHotbar=true)
+  {
+   (w,p,b)=Setup();if(fullHotbar){b[0]=Item(ObjectID.CopperSword);for(int i=1;i<10;i++)b[i]=Item(ObjectID.Wood,0,5);}
+   b[12]=Item(ObjectID.Mushroom,0,2);UseGoal(w,p,ObjectID.Mushroom);m=UseRow(w,p,out why);
+   var u=new InventorySkill(m);u.Start(w,p,0);return u;
+  }
+  void Cut(InventorySkill u){u.Status=SkillStatus.Cancelled;u.Reason="전투 시작";u.Cleanup(w);}
+  bool Back(int count)=>AICraft.Requests.Count==count&&AICraft.Requests[count-1].mode=="swap"&&AICraft.Requests[count-1].from==12&&AICraft.Requests[count-1].to==1;
+
+  s=Use();s.Tick(w,p,0);Swap(w,m);AICraft.SettledTick=AICraft.NextTick;s.Tick(w,p,0.1f);Cut(s);bool once=Back(2);s.Cleanup(w);
+  Check(once&&AICraft.Requests.Count==2&&s.Reason.Contains("보내기 전")&&s.Reason.Contains(askedBack),"U cut after the swap: the swap back is asked once ("+s.Reason+")");
+  s=Use();s.Tick(w,p,0);Cut(s);
+  Check(Back(2)&&s.Reason.EndsWith(askedBack),"U cut before the swap is processed: the swap back is queued behind it ("+s.Reason+")");
+  s=Use();s.Tick(w,p,0);AICraft.SettledTick=AICraft.NextTick;Cut(s);
+  Check(AICraft.Requests.Count==1&&!s.Reason.Contains("되돌리기"),"U cut after a processed request that swapped nothing: no swap back");
+  s=Use();Cut(s);
+  Check(AICraft.Requests.Count==0&&!s.Reason.Contains("되돌리기"),"U cut before the swap is asked: no request");
+  s=Use(false);s.Tick(w,p,0);Swap(w,m);s.Tick(w,p,0.1f);Cut(s);
+  Check(AICraft.Requests.Count==1&&!s.Reason.Contains("되돌리기"),"U cut with a hotbar slot that was empty: no swap back");
+  s=Use();s.Tick(w,p,0);Swap(w,m);s.Tick(w,p,0.1f);b[1]=Item(ObjectID.CopperOre,0,3);Cut(s);
+  Check(AICraft.Requests.Count==1&&b[1].objectID==ObjectID.CopperOre,"U cut with another item in the hotbar slot: it is not pushed out");
+  s=Use();s.Tick(w,p,0);Swap(w,m);s.Tick(w,p,0.1f);AICraft.RefuseQueue=true;Cut(s);AICraft.RefuseQueue=false;
+  Check(AICraft.Requests.Count==1&&s.Reason.EndsWith(" · 원래 핫바로 되돌리기 요청을 넣지 못함"),"U cut with a refused queue: the end says the swap back was not asked ("+s.Reason+")");
+  s=Use();s.Tick(w,p,0);s.Tick(w,p,3.1f);s.Cleanup(w);
+  Check(s.Status==SkillStatus.Failed&&Back(2)&&s.Reason==InventorySkill.UseSwapUnseen+askedBack&&s.ResolveFailure().Shape==InventorySkill.UseSwapUnseenShape+askedBack,"U swap unseen over 3 s and still waiting: failed, the swap back is asked ("+s.ResolveFailure().Shape+")");
+ }
+
+ // auto-pickup puts another item into the emptied hotbar before EndUse: skip restore swap (never push new item out)
+ (w,p,b)=Setup();b[0]=Item(ObjectID.CopperSword);for(int i=1;i<10;i++)b[i]=Item(ObjectID.Wood,0,5);b[12]=Item(ObjectID.Mushroom,0,1);
+ UseGoal(w,p,ObjectID.Mushroom);m=UseRow(w,p,out why);
+ s=new InventorySkill(m);s.Start(w,p,0);s.Tick(w,p,0);Swap(w,m);s.Tick(w,p,0.1f);bi=s.Tick(w,p,0.6f);Sent(s,bi);b[1]=Item(ObjectID.CopperOre,0,3);s.Tick(w,p,0.8f);
+ Check(s.Status==SkillStatus.Done&&s.ConfirmedWork==1&&AICraft.Requests.Count==1&&AIInventory.Delivered(AIGoals.Goal)&&b[1].objectID==ObjectID.CopperOre,
+  "U restore skipped when unrelated auto-pickup occupies hotbar slot ("+s.Reason+")");
+
+ // same-ID restore requires both UIActionSettled and cross-matched amounts (rejected swap stays unconfirmed)
+ (w,p,b)=Setup();for(int i=0;i<10;i++)b[i]=Item(ObjectID.Mushroom,0,5);b[12]=Item(ObjectID.Mushroom,0,2);
+ UseGoal(w,p,ObjectID.Mushroom,12);m=UseRow(w,p,out why);
+ s=new InventorySkill(m);s.Start(w,p,0);s.Tick(w,p,0);Swap(w,m);s.Tick(w,p,0.1f);bi=s.Tick(w,p,0.6f);Sent(s,bi);b[0]=Item(ObjectID.Mushroom,0,1);s.Tick(w,p,0.8f);
+ AICraft.SettledTick=AICraft.NextTick;s.Tick(w,p,1.0f);bool rejectedNotConfirmed=s.Status==SkillStatus.Running;
+ Swap(w,m);s.Tick(w,p,1.1f);
+ Check(rejectedNotConfirmed&&s.Status==SkillStatus.Done&&s.Reason.Contains("원래 핫바 복원 확인")&&b[0].amount==5&&b[12].amount==1,
+  "U same-ID restore: settled without swapped amounts stays Running; swapped amounts + settled confirms ("+s.Reason+")");
 
  // a cancel before and after the input: the end says which
  (w,p,b)=Setup();b[3]=Item(ObjectID.Mushroom,0,2);UseGoal(w,p,ObjectID.Mushroom);m=UseRow(w,p,out why);
@@ -97,18 +165,18 @@ static void UseGoalCases(){
  // DirectUseTick structured failure shapes: pairs differing only in slot/variation/count merge into 1 failure group
  {
   var buf=new FailureReportBuffer();
-  // Pair 1: hotbar swap pushing hand gear + 8s no-decrease with different slots, variations, and counts (2->2 vs 3->3)
-  (w,p,b)=Setup();b[0]=Item(ObjectID.CopperSword,0,1);for(int i=1;i<10;i++)b[i]=Item(ObjectID.Wood,0,5);b[12]=Item(ObjectID.Mushroom,0,2);
+  // Pair 1: hotbar swap pushing hand gear (all-gear hotbar) + 8s no-decrease + restore confirmed with different slots, variations, and counts
+  (w,p,b)=Setup();b[0]=Item(ObjectID.CopperSword,0,1);for(int i=1;i<10;i++)b[i]=Item(ObjectID.MiningPick,0,1);b[12]=Item(ObjectID.Mushroom,0,2);
   UseGoal(w,p,ObjectID.Mushroom);m=UseRow(w,p,out why);
-  var s1=new InventorySkill(m);s1.Start(w,p,0);s1.Tick(w,p,0);Swap(w,m);s1.Tick(w,p,0.1f);bi=s1.Tick(w,p,0.6f);Sent(s1,bi);s1.Tick(w,p,8.7f);
-  (w,p,b)=Setup();b[0]=Item(ObjectID.CopperSword,2,1);for(int i=1;i<10;i++)b[i]=Item(ObjectID.Wood,0,5);b[15]=Item(ObjectID.Mushroom,1,3);
+  var s1=new InventorySkill(m);s1.Start(w,p,0);s1.Tick(w,p,0);Swap(w,m);s1.Tick(w,p,0.1f);bi=s1.Tick(w,p,0.6f);Sent(s1,bi);s1.Tick(w,p,8.7f);Swap(w,m);s1.Tick(w,p,8.8f);
+  (w,p,b)=Setup();b[0]=Item(ObjectID.CopperSword,2,1);for(int i=1;i<10;i++)b[i]=Item(ObjectID.MiningPick,0,1);b[15]=Item(ObjectID.Mushroom,1,3);
   UseGoal(w,p,ObjectID.Mushroom,15);var m2=UseRow(w,p,out why);
-  var s2=new InventorySkill(m2);s2.Start(w,p,0);s2.Tick(w,p,0);Swap(w,m2);s2.Tick(w,p,0.1f);bi=s2.Tick(w,p,0.6f);Sent(s2,bi);s2.Tick(w,p,8.7f);
+  var s2=new InventorySkill(m2);s2.Start(w,p,0);s2.Tick(w,p,0);Swap(w,m2);s2.Tick(w,p,0.1f);bi=s2.Tick(w,p,0.6f);Sent(s2,bi);s2.Tick(w,p,8.7f);Swap(w,m2);s2.Tick(w,p,8.8f);
   var f1=s1.ResolveFailure();var f2=s2.ResolveFailure();
   buf.AddStructured(s1.Name,s1.ResolveWorkKey().NormalizedKey,f1.Shape,f1.Text,s1.ResolveTargets(),"",1f);
   buf.AddStructured(s2.Name,s2.ResolveWorkKey().NormalizedKey,f2.Shape,f2.Text,s2.ResolveTargets(),"",2f);
   var gs=buf.Take(out _,out _);
-  const string wantNoDecShape="사용 입력 뒤 #초 동안 수량 감소를 관측하지 못함(Mushroom #→#) — 재사용 대기, 지금 쓸 수 없는 상태일 수 있음 · 핫바 교환 확인: Mushroom(변형 #, 개수 #) 가방 # → 핫바 #, 밀려난 CopperSword(변형 #, 개수 #) → 가방 #";
+  const string wantNoDecShape="사용 입력 뒤 #초 동안 수량 감소를 관측하지 못함(Mushroom #→#) — 재사용 대기, 지금 쓸 수 없는 상태일 수 있음 · 핫바 교환 확인: Mushroom(변형 #, 개수 #) 가방 # → 핫바 #, 밀려난 CopperSword(변형 #, 개수 #) → 가방 # · 원래 핫바 복원 확인";
   Check(gs.Count==1&&gs[0].Count==2&&f1.Shape==wantNoDecShape&&f2.Shape==wantNoDecShape
    &&gs[0].Targets.Count==2&&gs[0].Targets[0]==s1.Key&&gs[0].Targets[1]==s2.Key&&s1.Key!=s2.Key,
    "U A07 no-decrease + swap note: pairs differing in slot/variation/count merge into 1 group (count=2) with raw targets ("+f1.Shape+")");

@@ -53,36 +53,21 @@ public static partial class UnusedTests
         int sub;
         Check(AIChestSort.RoleRank(rows.Find(c => c.Key == uk), t, 5, "TinPickaxe", 1, out sub) < 0 && AIChestSort.RoleOrder(rows, t, 1, "CopperOre", 9999, 0, 0).All(x => x.c.Key != uk)
             && AIChestSort.RoleOrder(rows, t, 5, "TinPickaxe", 1, 0, 0).All(x => x.c.Key != uk), "X3-1 the deposit ranks never take [안 씀] (ore or gear)");
-        var e1 = AIChestSort.Expand(new StoreAsk { Named = "base" }, new[] { SI("CopperOre", 5), SI("TinPickaxe", 1, 7) }, rows, t, true, 0, 0);
+        var e1 = AIChestSort.Expand(new StoreAsk(), new[] { SI("CopperOre", 5), SI("TinPickaxe", 1, 7) }, rows, t, true, 0, 0);
         Check(e1.Status == ExpandStatus.Ok && e1.Steps.All(s => s.Chest != uk) && e1.Steps.Any(s => s.Item == "TinPickaxe" && s.Chest == K(-5, -1)), "X3-1 Expand of a base store: nothing into [안 씀] — the pick to [장비]");
-        var e1b = AIChestSort.Expand(new StoreAsk { Named = "chest:" + uk, NamedKey = uk }, new[] { SI("CopperOre", 5) }, rows, t, true, 0, 0);
-        Check(e1b.Steps.Count == 1 && e1b.Steps[0].Chest == K(2, -2), "X3-1 an ore store naming [안 씀] goes to its role chest (not a gear item)");
-        // 2 a gear store naming [안 씀] → there; full → another [안 씀]; none → no room
-        var e2 = AIChestSort.Expand(new StoreAsk { Slot = 7, Named = "chest:" + uk, NamedKey = uk }, new[] { SI("TinPickaxe", 1, 7) }, rows, t, true, 0, 0);
-        Check(e2.Steps.Count == 1 && e2.Steps[0].Chest == uk && e2.Steps[0].Label == "[안 씀]" && e2.Unchanged, $"X3-2 a gear slot store naming [안 씀] goes there (as named): {string.Join(",", e2.Steps.Select(s => s.Chest))}");
-        var full = rows.ConvertAll(c => c); var fu = full.Find(c => c.Key == uk); fu.Free = 0;
-        var t3 = Base().t; var u3 = t3.Of(K(-1, -3)); u3.Keep = true; u3.Unused = true;
-        var e3 = AIChestSort.Expand(new StoreAsk { Slot = 7, Named = "chest:" + uk, NamedKey = uk }, new[] { SI("TinPickaxe", 1, 7) }, full, t3, true, 0, 0);
-        Check(e3.Steps.Count == 1 && e3.Steps[0].Chest == K(-1, -3) && e3.Steps[0].Label == "[안 씀]", "X3-2 the named [안 씀] full: another [안 씀] with room");
-        var e4 = AIChestSort.Expand(new StoreAsk { Slot = 7, Named = "chest:" + uk, NamedKey = uk }, new[] { SI("TinPickaxe", 1, 7) }, full, t, true, 0, 0);
-        Check(e4.Status == ExpandStatus.NoRoom && e4.Steps.Count == 0 && e4.Left.ContainsKey("TinPickaxe") && e4.Next == ExpandNext.Blocked, "X3-2 no [안 씀] with room: NoRoom (the step ends blocked, never into a role chest)");
-        fu.Free = 16;
-        // 3 no ping-pong: [안 씀]'s gear is never misplaced; a non-gear item there is (K7 takes it to its role chest)
+        // 2 only [안 씀] has room: a gear slot store is blocked, never put there by the roles
+        var others = Base().rows; foreach (var c in others) if (c.Key != uk) c.Free = 0;
+        var e2 = AIChestSort.Expand(new StoreAsk { Slot = 7 }, new[] { SI("TinPickaxe", 1, 7) }, others, t, true, 0, 0);
+        Check(others.Find(c => c.Key == uk).Free > 0 && e2.Status == ExpandStatus.NoRoom && e2.Steps.Count == 0 && e2.Left.ContainsKey("TinPickaxe") && e2.Next == ExpandNext.Blocked, "X3-2 only [안 씀] with room: NoRoom (a store of no named chest never goes into it)");
+        // 3 no ping-pong: [안 씀]'s gear is never misplaced; a non-gear item there is
         Check(AIChestSort.MisplacedSlots(rows.Find(c => c.Key == uk), t, G, S) == 0, "X3-3 [안 씀] holding gear only: 0 misplaced");
         var mixed = C(5, 3, ("TinSword", 1), ("WallDirt", 20)); var rows3 = rows.ConvertAll(c => c.Key == uk ? mixed : c);
-        Check(AIChestSort.MisplacedSlots(mixed, t, G, S) == 1, "X3-3 [안 씀] holding dirt: its dirt slot is misplaced");
-        var plan = AIChestSort.Plan(new SortPlanFacts { Chests = rows3, Roles = t, GroupOf = G, StackOf = S, BagFree = 10 });
-        Check(plan.From == uk && plan.Takes.Count == 1 && plan.Takes[0].Item == "WallDirt" && plan.Takes[0].To == K(-4, 1), $"X3-3 K7 takes the dirt out of [안 씀] to [블록], the sword stays: {plan.From} {string.Join(",", plan.Takes.Select(x => x.Item + "→" + x.To))}");
-        var gearOut = rows.ConvertAll(c => c); gearOut.Add(C(6, 6, ("TinPickaxe", 1)));   // a spare holding a pick: K7 never carries it into [안 씀]
-        var plan2 = AIChestSort.Plan(new SortPlanFacts { Chests = gearOut, Roles = t, GroupOf = G, StackOf = S, BagFree = 10 });
-        Check(plan2.Takes.All(x => x.To != uk), "X3-3 K7 never takes anything into [안 씀] (a pick in a spare goes to [장비])");
-        Check(WithOn(false, () => AIChestSort.MisplacedSlots(mixed, t, G, S) == 0 && AIChestSort.Plan(new SortPlanFacts { Chests = rows3, Roles = t, GroupOf = G, StackOf = S, BagFree = 10 }).From != uk),
-            "X3-3 off: the same chest is [뺌] — nothing in it is misplaced, never a source");
-        // 4 the place check: an empty [안 씀] is no empty chest
+        Check(WithOn(false, () => AIChestSort.MisplacedSlots(mixed, t, G, S) == 0), "X3-3 off: the same chest is [뺌] — nothing in it is misplaced");
+        // 4 the report's head: an empty [안 씀] is no empty chest, its free slots are said as [안 씀]'s
         var rows4 = new List<SortChest> { C(2, -2, ("CopperOre", 9999 * 18)), C(5, 3) }; rows4[0].Free = 0;
         var t4 = new ChestRoleTable { Assigned = true }; t4.Of(rows4[0].Key).R[1] = 1; var r4 = t4.Of(rows4[1].Key); r4.Keep = true; r4.Unused = true;
-        var d4 = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, TableLive = true, BaseId = "main", Count = 1, Chests = rows4, Roles = t4, Want = new List<ChestWant> { new ChestWant { Item = "CopperOre", Group = 1, N = 5, Stack = 9999 } } });
-        Check(d4.Checked && d4.Empty == 0 && d4.Allow, $"X3-4 an empty [안 씀] is not counted as an empty chest (the place allowed when the rest are full): empty {d4.Empty} allow {d4.Allow}");
+        var fill4 = ChestFill.Of(ChestSortTests.OnBoard(rows4), t4);
+        Check(fill4.Empty == 0 && fill4.Free == 18 && fill4.UnusedFree == 18, $"X3-4 an empty [안 씀] is not counted as an empty chest: '{fill4.Text}'");
         // 5 kept through Assign (:302), Expand's copy (:650), Sync, Revive, 다시
         var a5 = AIChestSort.Assign(rows, true, t, G, S);
         Check(a5 != null && a5.IsUnused(uk) && a5.Label(uk) == "[안 씀]", "X3-5 Assign (the first roles again) keeps [안 씀] (검수 B1)");
@@ -92,7 +77,7 @@ public static partial class UnusedTests
         var dead = new ChestRoleTable { Assigned = true }; var dk = dead.Of(uk); dk.Keep = true; dk.Unused = true;
         var rev = AIChestRoles.Revive(dead, rows, true, G, S, 3);
         Check(again != null && again.IsUnused(uk) && sync.Table.IsUnused(uk) && rev != null && rev.IsUnused(uk) && rev.Roled, "X3-5 다시 · Sync (a chest added) · Revive keep [안 씀]");
-        var e5 = AIChestSort.Expand(new StoreAsk { Named = "base" }, new[] { SI("Fiber", 5) }, rows, t, true, 0, 0);
+        var e5 = AIChestSort.Expand(new StoreAsk(), new[] { SI("Fiber", 5) }, rows, t, true, 0, 0);
         Check(e5.Steps.All(s => s.Chest != uk) && t.IsUnused(uk), "X3-5 Expand's scratch copy keeps the mark (no store into it, the table unchanged)");
         // 6 뺌 풀기 on [안 씀] lifts Unused too (검수 B2); a role set lifts it
         var t6 = Base().t; t6 = AIChestRoles.SetKeep(t6, rows, uk, false, 4);
@@ -112,13 +97,13 @@ public static partial class UnusedTests
         Check(set8 && foodMoved && t8b.Spare(K(-3, 0)) && !t8b.Get(K(-3, 0)).Unused, "X3-8 /ai 상자 용도 안씀 x,y: its roles go as 뺌's ([음식] moves on), [안 씀]; 풀기: a spare");
         var t8c = Base(false).t; t8c = AIChestRoles.SetKeep(t8c, rows, K(5, 0), true, 7); t8c = AIChestRoles.SetUnused(t8c, rows, K(5, 0), true, 8);
         Check(t8c.IsUnused(K(5, 0)) && t8c.Label(K(5, 0)) == "[안 씀]", "X3-8 a [뺌] chest made [안 씀]");
-        // 9 team.base head emits counts only; [안 씀] definition lives in brief.md
+        // 9 team.base head emits how full the chests are only; [안 씀] definition lives in brief.md
         var v = AIChestReport.View(rows, t, false); var v0 = WithOn(false, () => AIChestReport.View(rows, t, false)); var vn = AIChestReport.View(rows, Base(false).t, false);
+        string head9 = AIChestReport.HeadText(new TeamChestHeadFact { Fill = ChestFill.Of(ChestSortTests.OnBoard(rows), t) });
         string brief9 = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
         Check(v.Unused && v.Tags[uk] == "[안 씀]" && !v0.Unused && v0.Tags[uk] == "[뺌]" && !vn.Unused
-              && AIChestReport.Head(v) == "본 기지 상자: " + v.Counts && AIChestReport.Head(vn) == "본 기지 상자: " + vn.Counts
-              && !AIChestReport.Head(v).Contains("[안 씀]=") && brief9.Contains("[안 씀]=안 쓰는 장비 모음, 누구나 꺼내 씀"),
-            "X3-9 team.base: tag [안 씀] active on view, Head outputs counts only, and brief.md carries [안 씀] definition");
+              && head9.Contains("([안 씀] ") && !head9.Contains("[안 씀]=") && brief9.Contains("[안 씀]=안 쓰는 장비 모음, 누구나 꺼내 씀"),
+            "X3-9 team.base: tag [안 씀] active on view, Head outputs how full the chests are only, and brief.md carries [안 씀] definition");
         // the audit (3-2): left out, its gear said apart
         var au = AIChestSort.Audit(rows3, t, G, S); string al = AIChestSort.AuditLine("main", au);
         string al0 = WithOn(false, () => AIChestSort.AuditLine("main", AIChestSort.Audit(rows3, t, G, S)));

@@ -27,11 +27,15 @@ console.log('1. the checker\'s texts');
   const posCan = sys.indexOf('[가능]'), posPart = sys.indexOf('[일부]'), posNo = sys.indexOf('[불가능]');
   const canBlock = sys.slice(posCan, posPart), partBlock = sys.slice(posPart, posNo), noBlock = sys.slice(posNo);
   ok(sys.includes('sleep(침대에서 자기)') && sys.includes('use(가방 물건 한 번 직접 쓰기)') && sys.includes('hunt(보스 사냥)')
+    && sys.includes('가능한 범위 안에서 자연스럽게 표현한 약속·역할')
+    && sys.includes('세부 예외나 미지원 대상을 따로 덧붙이지 않았더라도 가능에 해당하며')
     && canBlock.includes('- 침대에서 자기·쉬기(sleep:') && canBlock.includes('- 지정한 소모품·음식·물약·악기 한 번 쓰기(use:')
     && canBlock.includes('- 보스 잡기(초반 지원 보스 8종:') && canBlock.includes('고름') && !partBlock.includes('- 보스 잡기')
+    && canBlock.includes('일상적인 보스 사냥 약속은 예외 대상을 따로 적지 않아도 가능')
+    && canBlock.includes('미지원 보스를 직접 지목하거나 모든 보스를 예외 없이 잡겠다고 맡는 경우는 제외')
     && canBlock.includes('연주 성공 보장과 평소 자동 먹기 시점 결정은 별개')
     && !noBlock.includes('침대에서 자기'),
-    'sleep, use, and hunt appear in the goal list and [가능] (boss hunting promoted out of [일부])');
+    'sleep, use, and hunt appear in the goal list and [가능], with relaxed natural-promise criteria');
   ok(sys.includes('look(상자 열어 내용 보기)') && sys.includes('sort_chest(상자 안 정렬)')
     && canBlock.includes('- 상자를 열어 내용만 확인하기·상자 안 정렬(look·sort_chest: 상자 하나나 상자 구역을 가리킴 — 정렬 요청 뒤 칸 변화가 안 보이면 결과 모름)')
     && !noBlock.includes('상자를 열어 내용만 확인하기') && !noBlock.includes('상자 안 정렬'),
@@ -79,7 +83,9 @@ console.log('3. the words to the member and what the kept answer did');
   ok(verdictLine(tunnel, 'Luminous').endsWith('→ 못 맡는 부분을 say로 Luminous에게 알린다.') && verdictLine({ ...part, others: 'others' }).endsWith('→ 못 하는 부분은 모드의 다른 기능이 맡으니 역할에는 네가 할 수 있는 부분만 적는다.') && verdictLine({ ...tunnel, host_text: '' }) === '"동쪽으로 통로를 뚫는다"(스스로 적음): 일부. 할 수 있는 부분: 바닥·다리 깔기. 까닭: 지정한 선을 따라 벽 파기는 지원하지 않는다', 'done by nobody: the host is told; 일부 done elsewhere; done by nobody but of its own: nobody told');
   const first = { decision: 'keep', say: '맡을게요', standing: [{ order_id: 3, kind: 'role', text: '기지 설계를 맡는다' }] };
   const t = reaskText(first, [it], 'Luminous');
-  ok(t.startsWith('\n너의 앞선 답: {"decision":"keep"') && t.includes('"standing":[{"order_id":3') && t.includes('역할 검수 결과') && t.includes('- "기지 설계를 맡는다"(Luminous의 말') && t.includes('앞선 답은 아직 게임에 전해지지 않았고') && t.trimEnd().endsWith('recall은 쓰지 않는다.'), 'the re-ask: the first answer with its standing, the verdict lines, the facts, write it again', t);
+  ok(t.startsWith('\n너의 앞선 답: {"decision":"keep"') && t.includes('"standing":[{"order_id":3') && t.includes('역할 검수 결과') && t.includes('- "기지 설계를 맡는다"(Luminous의 말')
+    && t.includes('게임 채팅(say)은 호스트와 나누는 동료의 말이라') && t.includes('시스템·모드 용어 대신 게임 속 자연스러운 표현으로 적는다.')
+    && t.includes('앞선 답은 아직 게임에 전해지지 않았고') && t.trimEnd().endsWith('recall은 쓰지 않는다.'), 'the re-ask: the first answer with its standing, the verdict lines, natural chat note, the facts, write it again', t);
   const A = (...texts) => texts.map((text, i) => ({ id: `s${i + 1}`, text }));
   ok(outcomes([it], null, true).join() === 'not_applied', 'nothing applied: not_applied');
   ok(outcomes([it], [], true).join() === 'removed' && outcomes([it], A('기지 설계를  맡는다'), true).join() === 'kept' && outcomes([it], A('기지 배치를 돕는다'), true).join() === 'reworded', 'the second answer: removed / kept (the same words) / reworded');

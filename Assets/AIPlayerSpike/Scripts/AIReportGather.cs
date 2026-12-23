@@ -61,6 +61,7 @@ internal sealed class ReportFacts
     public bool CanSleep;   // can_do.sleep: a visible bed that is mine or free (AIBed.SleepBed)
     public BagTidyDraft BagTidyDraft;
     public IReadOnlyList<AvoidZone> AvoidZones;
+    public string BagLockText;
     public MemoryFacts MemoryCounts;
     public List<AICraft.Station> Near;
     public List<CanDoCraftGroupFact> CraftGroups;
@@ -173,7 +174,6 @@ internal static class AIReportGather
             o.enemies.Count,
             bagItems,
             bagOutside,
-            AIShare.CaptureSortCarry(),
             AIShare.CaptureDeferCarry(),
             stored);
     }
@@ -250,6 +250,7 @@ internal static class AIReportGather
         F.BagTidyDraft = AIPlanner.BagTidyGather(server, player, trigger, F.ReportId);
         AIVitals.SettleAsks(F.Unix);
         F.AvoidZones = AIPlanner.AvoidZonesNow();
+        F.BagLockText = AIPlanner.BagLockText();
         F.MemoryCounts = AIMemory.CaptureReportCounts();
         Lap.Mark("rg.me");
         Craft(F);

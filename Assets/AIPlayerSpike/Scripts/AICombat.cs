@@ -1173,6 +1173,7 @@ public static partial class AIVitals
         try { AIGrave.OnDown(AIDownCause.FirstName(by)); } catch (Exception e) { AIPlayerSpikeMod.LogError("vitals: grave recovery down count failed", e); }
         S._hits.Clear();
         AIPlayerSpikeMod.Log(built.VitalsLogLine);
+        try { AIBrain.CombatScriptDownOutside(by, nearKind, pos); } catch (Exception e) { AIPlayerSpikeMod.LogError("vitals: the line of a down outside a round failed", e); }
         AIPlayerSpikeMod.Reply(built.ChatLine, ChatKind.Status);
         long downSeq = AITimelineSeq.Next();
         long downId = 0;

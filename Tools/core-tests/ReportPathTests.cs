@@ -63,11 +63,27 @@ public static class ReportPathTests
     // refused (no ore) while '호스트 따라가기' ran -> no re-ask, the request waited 48 s for the host to say it again.
     private static void RefusedHost()
     {
-        Program.Check(AIPlanRules.RefusedForHost("host_said", "follow", null), "D3: the host speaking: the refused plan was for the host");
-        Program.Check(AIPlanRules.RefusedForHost("host_goal", null, null), "D3: a host /ai goal report too");
-        Program.Check(AIPlanRules.RefusedForHost("periodic", "follow", null), "D3: a periodic report whose answer follows the latest instruction");
-        Program.Check(AIPlanRules.RefusedForHost("retry", null, new Dictionary<int, string> { { 2, "follow" } }), "D3: an earlier instruction followed through orders");
-        Program.Check(!AIPlanRules.RefusedForHost("periodic", null, null) && !AIPlanRules.RefusedForHost("gear_worn", "defer", new Dictionary<int, string> { { 1, "drop" } }), "D3: the member's own plan (no host trigger, no follow): not for the host");
+        Program.Check(AIPlanRules.RefusedForHost("host_said", "follow", null, hasOpenLatest: true, hasOpenEarlier: true), "D3: the host speaking: the refused plan was for the host");
+        Program.Check(AIPlanRules.RefusedForHost("host_goal", null, null, hasOpenLatest: true, hasOpenEarlier: true), "D3: a host /ai goal report too");
+        Program.Check(AIPlanRules.RefusedForHost("periodic", "follow", null, hasOpenLatest: true, hasOpenEarlier: true), "D3: a periodic report whose answer follows the latest instruction");
+        Program.Check(AIPlanRules.RefusedForHost("retry", null, new Dictionary<int, string> { { 2, "follow" } }, hasOpenLatest: true, hasOpenEarlier: true), "D3: an earlier instruction followed through orders");
+        Program.Check(!AIPlanRules.RefusedForHost("periodic", null, null, hasOpenLatest: true, hasOpenEarlier: true) && !AIPlanRules.RefusedForHost("gear_worn", "defer", new Dictionary<int, string> { { 1, "drop" } }, hasOpenLatest: true, hasOpenEarlier: true), "D3: the member's own plan (no host trigger, no follow): not for the host");
+        // Ghost follow guard: order="follow" / orders follow counts only when a matching open host order actually exists
+        Program.Check(!AIPlanRules.RefusedForHost("retry", "follow", null, hasOpenLatest: false, hasOpenEarlier: false)
+            && !AIPlanRules.RefusedForHost("periodic", "follow", null, hasOpenLatest: false, hasOpenEarlier: true)
+            && AIPlanRules.RefusedForHost("periodic", "follow", null, hasOpenLatest: true, hasOpenEarlier: false)
+            && !AIPlanRules.RefusedForHost("retry", null, new Dictionary<int, string> { { 2, "follow" } }, hasOpenLatest: false, hasOpenEarlier: false)
+            && AIPlanRules.RefusedForHost("retry", null, new Dictionary<int, string> { { 2, "follow" } }, hasOpenLatest: false, hasOpenEarlier: true)
+            && AIPlanRules.RefusedForHost("host_said", null, null, hasOpenLatest: false, hasOpenEarlier: false)
+            && AIPlanRules.RefusedForHost("host_goal", null, null, hasOpenLatest: false, hasOpenEarlier: false),
+            "D3b: RefusedForHost ignores ghost order='follow' / orders follow when no matching open host instruction exists");
+        string plannerSrc = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIPlanner.cs"));
+        string craftSrc = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AICraft.cs"));
+        string memSrc = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIMemory.cs"));
+        Program.Check(plannerSrc.Contains("AIPlanRules.RefusedForHost(_reqTrigger, a.order, a.orders, hasOpenLatest, hasOpenEarlier)")
+            && craftSrc.Contains("IsCattleEntity(em, e)") && craftSrc.Contains("IsCattlePrefab(World server, ObjectID id)")
+            && memSrc.Contains("PurgeCattleStationsOnce(server, changes)"),
+            "D3b + Cattle station guard wiring: AIPlanner passes open-order flags; AICraft/AIMemory filter and purge cattle via ECS components");
         // the run: a follow goal runs (goalReal), no plan, not asked yet
         Program.Check(AIPlanRules.RefusedAskAgain(0, true, false, false, false, true), "D3: for the host, a follow goal running: asked again at once");
         Program.Check(AIPlanRules.RefusedAskAgain(0, true, true, false, false, true), "D3: for the host, another plan running: asked again at once too");

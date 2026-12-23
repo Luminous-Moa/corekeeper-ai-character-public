@@ -110,6 +110,24 @@ async function initIn(mode, over = {}, args = []) {
   ok(await bridgeUp(healthUrl) === false, 'bridgeUp: nothing on the port → false');
 }
 
+// 5. Steam Workshop setupDir installs node_modules into <bridgeHome>/deps so Workshop updates never wipe it
+{
+  const wsHome = path.join(T, 'ws-home');
+  const wsSetup = path.join(T, 'steamapps', 'workshop', 'content', '1621690', '3857687446', 'Tools', 'ai-bridge-setup');
+  fs.mkdirSync(wsSetup, { recursive: true });
+  for (const f of ['package.json', 'package-lock.json', 'tested-versions.json']) {
+    const src = path.join(SETUP, f);
+    if (fs.existsSync(src)) fs.copyFileSync(src, path.join(wsSetup, f));
+  }
+  const depsDir = path.join(wsHome, 'deps');
+  fs.mkdirSync(depsDir, { recursive: true });
+  fs.writeFileSync(path.join(depsDir, 'fake-npm-mode.txt'), 'ok');
+  const wsLines = [];
+  const rcWs = await main(['init'], makeCtx({ env: ENV(wsHome), home: wsHome, setupDir: wsSetup, npm: NPM, bridgeUp: async () => false, out: (l) => wsLines.push(l) }));
+  ok(rcWs === 0 && !fs.existsSync(path.join(wsSetup, 'node_modules')) && fs.existsSync(path.join(depsDir, 'node_modules')),
+    'init: Steam Workshop setupDir installs node_modules under <home>/deps without touching Workshop folder', wsLines.join(' | '));
+}
+
 fs.rmSync(T, { recursive: true, force: true });
 console.log(fails ? `${fails}/${checks} FAILED` : `SETUP INIT: ALL ${checks} CHECKS OK`);
 process.exit(fails ? 1 : 0);

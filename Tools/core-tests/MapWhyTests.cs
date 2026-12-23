@@ -201,7 +201,7 @@ public static class MapWhyTests
         string tv = S("AITravel.cs"), tn = S("AITunnel.cs") + "\n" + S("AITunnel.Batch.cs") + "\n" + S("AITunnel.Job.cs"), ts = S("AITunnelSkill.cs"), g = S("AIFillCrossGame.cs"), fc = S("Core/AIFillCross.cs"), mw = S("Core/AIMapWhy.cs"), wc = S("Core/AIWayRules.Cell.cs"), ga = S("AIBrain.Candidates.Gather.cs");
 
         Program.Check(tv.Contains("public int version = 6;") && tv.Contains("public string why = \"\";") && tv.Contains("public string mat = \"\";")
-            && tv.Contains("public readonly Dictionary<AITravelRules.Cell, byte> Tileset = new Dictionary<AITravelRules.Cell, byte>();")
+            && tv.Contains("public Dictionary<AITravelRules.Cell, byte> Tileset = new Dictionary<AITravelRules.Cell, byte>();")
             && tv.Contains("s.Map.Clear(); s.OverGround.Clear(); s.Why.Clear(); s.Tileset.Clear();")
             && tv.Contains("if (!walk && why == AIMapWhy.Critter) { walk = true; why = AIMapWhy.Unknown; }")
             && tv.Contains("s.Map[c] = walk; s.Grid.Set(c, walk && !og); s.MapRev++;")

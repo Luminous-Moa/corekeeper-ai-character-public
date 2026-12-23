@@ -571,7 +571,7 @@ public static class AIBasePlan
     public static bool DigOn = true;
     public static void WidenChanged(string s, bool progress = false) { }
 }
-public enum SealMiss { None, ModRefused, GameRefused, NoBlocks, AccessChanged }
+public enum SealMiss { None, ModRefused, GameRefused, NoBlocks, AccessChanged, Mob }
 public static class AIBaseWiden
 {
     public const string PhDig = ""dig"", PhSeal = ""seal"";
@@ -608,7 +608,7 @@ public sealed class MineSkill : AISkill
     }
 }
 public sealed class BreakSkill : AISkill { public static bool GoneOther(AISkill s) => false; }
-public sealed class PlaceSkill : AISkill { public bool TileFault; }
+public sealed class PlaceSkill : AISkill { public bool TileFault; public bool BodyBlocked; }
 public sealed class StubSubSkill : AISkill { }
 public sealed class BaseDigSkill : AISkill
 {

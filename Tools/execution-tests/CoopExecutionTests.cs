@@ -800,77 +800,39 @@ public static class CoopExecutionTests
         var w = Harness.World;
         var p = Harness.Player;
 
-        // 1) Forward co-rejection on CapacityFull (idle Gemini -> cancels paired escort goto, queues 1 immediate retry)
-        Harness.Reset();
-        AIPlanner.Auto = true;
-        AIPlanner.CoopOnlineForTest = Online3();
-        Time.realtimeSinceStartup = 10f;
-        var board = AIPlanner.CoopBoardForTests;
-        var e1 = board.TryApply("claude", "Claude", new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "무덤 동행", Where = "tile:50,-20", Need = 1 }, Online3(), 10f);
-        board.TryApply("gpt", "ChatGPT", new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = e1.RequestId }, Online3(), 11f);
-        board.TryApply("claude", "Claude", new CoopOpRequest { Op = CoopOpKind.Start, RequestId = e1.RequestId }, Online3(), 11.5f);
-
-        TestExecInputs.QueueJson(TestExecInputs.AnswerJson("set", 1, AIBrain.GoalRevision,
-            say: "내가 무덤으로 먼저 갈게",
-            extraFields: "\"coop\":{\"op\":\"accept\",\"id\":\"" + e1.RequestId + "\"},\"goal\":{\"do\":\"goto\",\"where\":\"tile:50,-20\"}"));
-        AIPlanner.ReportForTest(w, p, AIPlanner.CoopTrigger);
-        AIPlanner.FinishAnswerForTest(w, p, 12f);
-        bool fwdIdleRejected = !AIGoals.Goal.IsReal
-            && AIPlanner.RejectedForTest != null && AIPlanner.RejectedForTest.Contains(AICoopApply.CoRejectSetWhy)
-            && AIPlanner.PendingTriggerForTest == "retry"
-            && AIPlanner.RetryAtForTest <= 12f + 1e-4f
-            && !board.FindRequest(e1.RequestId).IsPartner("gemini");
-
-        // 2) Forward co-rejection while already running a goal -> preserves existing goal AND queues immediate retry once
-        Harness.Reset();
-        AIPlanner.Auto = true;
-        AIPlanner.CoopOnlineForTest = Online3();
-        Time.realtimeSinceStartup = 10f;
-        AIGoals.SetGoal(w, p, GoalKind.Explore, ObjectID.None, "", 1, "llm:gemini#0");
-        var runningGoal = AIGoals.Goal;
-        var board2 = AIPlanner.CoopBoardForTests;
-        var h2 = board2.TryApply("claude", "Claude", new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Help, What = "구리 2개", Item = "CopperOre", Count = 2, Need = 1 }, Online3(), 10f);
-        board2.TryApply("gpt", "ChatGPT", new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = h2.RequestId }, Online3(), 11f);
-
-        TestExecInputs.QueueJson(TestExecInputs.AnswerJson("set", 1, AIBrain.GoalRevision,
-            extraFields: "\"coop\":{\"op\":\"accept\",\"id\":\"" + h2.RequestId + "\"},\"goal\":{\"do\":\"give\",\"item\":\"CopperOre\",\"count\":2,\"where\":\"Claude\"}"));
-        AIPlanner.ReportForTest(w, p, AIPlanner.CoopTrigger);
-        AIPlanner.FinishAnswerForTest(w, p, 12f);
-        bool fwdBusyReask = ReferenceEquals(runningGoal, AIGoals.Goal)
-            && AIPlanner.RejectedForTest != null && AIPlanner.RejectedForTest.Contains(AICoopApply.CoRejectSetWhy)
-            && AIPlanner.PendingTriggerForTest == "retry"
-            && AIPlanner.RetryAtForTest <= 12f + 1e-4f;
-
-        // 2b) COOP-C4: Busy start failure (CoRejectStartWhy) preserves existing goal WITHOUT immediate busy retry
-        Harness.Reset();
-        AIPlanner.Auto = true;
-        AIPlanner.CoopOnlineForTest = Online3();
-        Time.realtimeSinceStartup = 10f;
-        AIGoals.SetGoal(w, p, GoalKind.Explore, ObjectID.None, "", 1, "llm:gemini#0");
-        var runningForStart = AIGoals.Goal;
-        var boardStart = AIPlanner.CoopBoardForTests;
-        var sFail = boardStart.TryApply("gemini", "Gemini", new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "무덤 동행", Where = "tile:50,-20", Need = 1 }, Online3(), 10f);
-        TestExecInputs.QueueJson(TestExecInputs.AnswerJson("set", 1, AIBrain.GoalRevision,
-            extraFields: "\"coop\":{\"op\":\"start\",\"id\":\"" + sFail.RequestId + "\"},\"goal\":{\"do\":\"goto\",\"where\":\"tile:50,-20\"}"));
-        AIPlanner.ReportForTest(w, p, "periodic");
-        AIPlanner.FinishAnswerForTest(w, p, 12f);
-        bool busyStartNoReask = ReferenceEquals(runningForStart, AIGoals.Goal)
-            && AIPlanner.RejectedForTest != null && AIPlanner.RejectedForTest.Contains(AICoopApply.CoRejectStartWhy)
-            && AIPlanner.PendingTriggerForTest == null;
-
-        // 3) Forward: unrelated set (explore) succeeds even when accept fails CapacityFull
-        Harness.Reset();
-        AIPlanner.Auto = true;
-        AIPlanner.CoopOnlineForTest = Online3();
-        Time.realtimeSinceStartup = 10f;
-        var board3 = AIPlanner.CoopBoardForTests;
-        var h3 = board3.TryApply("claude", "Claude", new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Help, What = "구리 2개", Item = "CopperOre", Count = 2, Need = 1 }, Online3(), 10f);
-        board3.TryApply("gpt", "ChatGPT", new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = h3.RequestId }, Online3(), 11f);
-        TestExecInputs.QueueJson(TestExecInputs.AnswerJson("set", 1, AIBrain.GoalRevision,
-            extraFields: "\"coop\":{\"op\":\"accept\",\"id\":\"" + h3.RequestId + "\"},\"goal\":{\"do\":\"explore\"}"));
-        AIPlanner.ReportForTest(w, p, AIPlanner.CoopTrigger);
-        AIPlanner.FinishAnswerForTest(w, p, 12f);
-        bool fwdUnrelatedAccepted = AIGoals.Goal.IsReal && AIGoals.Goal.kind == GoalKind.Explore;
+        // 1) A refused accept: the goal given with it starts at once (idle, and in place of a running goal), and the refusal is an
+        // alert to the member itself; the same accept again is not told
+        bool Refused(bool busy, string goalJson, GoalKind kind, bool start)
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            AIPlanner.CoopOnlineForTest = Online3();
+            Time.realtimeSinceStartup = 10f;
+            if (busy) AIGoals.SetGoal(w, p, GoalKind.Explore, ObjectID.None, "", 1, "llm:gemini#0");
+            var board = AIPlanner.CoopBoardForTests;
+            string by = start ? "gemini" : "claude";
+            var req = board.TryApply(by, by, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "무덤 동행", Where = "tile:50,-20", Need = 1 }, Online3(), 10f);
+            if (!start)
+            {
+                board.TryApply("gpt", "ChatGPT", new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = req.RequestId }, Online3(), 11f);
+                board.TryApply("claude", "Claude", new CoopOpRequest { Op = CoopOpKind.Start, RequestId = req.RequestId }, Online3(), 11.5f);
+            }
+            board.DrainReadyAlerts("gemini", 11.5f);
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("set", 1, AIBrain.GoalRevision,
+                extraFields: "\"coop\":{\"op\":\"" + (start ? "start" : "accept") + "\",\"id\":\"" + req.RequestId + "\"},\"goal\":" + goalJson));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIPlanner.FinishAnswerForTest(w, p, 12f);
+            var told = board.DrainReadyAlerts("gemini", 12f);
+            bool once = told.Count == 1 && told[0].EventKind == "refused" && told[0].RequestId == req.RequestId
+                && !board.TellRefused("gemini", "Gemini", start ? CoopOpKind.Start : CoopOpKind.Accept, req.RequestId, "x", 13f);
+            return once && AIGoals.Goal.IsReal && AIGoals.Goal.kind == kind && AIPlanner.PendingTriggerForTest != "retry"
+                && !board.FindRequest(req.RequestId).IsPartner("gemini");
+        }
+        const string gotoJson = "{\"do\":\"goto\",\"where\":\"tile:50,-20\"}";
+        bool acceptIdle = Refused(false, gotoJson, GoalKind.Goto, false);
+        bool acceptBusy = Refused(true, gotoJson, GoalKind.Goto, false);
+        bool acceptUnrelated = Refused(false, "{\"do\":\"explore\"}", GoalKind.Explore, false);
+        bool startBusy = Refused(true, gotoJson, GoalKind.Goto, true);
 
         // 4) Reverse rollback on BindPlanLimits refusal: accept(Help) rolled back, non-commit decline preserved, CoopAlert settled as answered
         Harness.Reset();
@@ -904,7 +866,7 @@ public static class CoopExecutionTests
             && AIPlanner.RejectedForTest != null && AIPlanner.RejectedForTest.Contains(AICoopApply.RollbackCommitWhy)
             && coopAlertSettledOnPartial;
 
-        check(fwdIdleRejected && fwdBusyReask && busyStartNoReask && fwdUnrelatedAccepted && reverseRollbackOk,
-            $"COOP-EX-3 bidirectional coop<->set atomic apply: fwdIdle={fwdIdleRejected} fwdBusyReask={fwdBusyReask} busyStartNoReask={busyStartNoReask} fwdUnrel={fwdUnrelatedAccepted} revBindRollback={reverseRollbackOk} partialCoopSettled={coopAlertSettledOnPartial}");
+        check(acceptIdle && acceptBusy && acceptUnrelated && startBusy && reverseRollbackOk,
+            $"COOP-EX-3 a refused accept / start leaves the paired goal running and is told once; a refused plan takes its commitment back: idle={acceptIdle} busy={acceptBusy} unrelated={acceptUnrelated} start={startBusy} revBindRollback={reverseRollbackOk} partialCoopSettled={coopAlertSettledOnPartial}");
     }
 }

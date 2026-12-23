@@ -54,8 +54,7 @@ public static class ChestSortLiveFixTests
             $"R2: a chest paired by its content (-2,0 [음식]) does not take [광물] from the first chest — ContentFirst only in the leftover step ({AIChestRoles.Text(tw, won)})");
         // k ≥ 6 (the 18 chests) as before
         var b = ChestSortTests.Base18(); var tb = AIChestSort.Assign(b, true, null, G, St);
-        var m6 = AIChestSort.Plan(new SortPlanFacts { Chests = b, Roles = tb, GroupOf = G, StackOf = St, BagFree = 20, Memo = new SortMemo() });
-        Check(m6.From == K(-2, 0) && m6.Takes.Count == 6, "C4: k ≥ 6 untouched (the 18 chests' first trip as before)");
+        Check(AIChestSort.Audit(b, tb, G, St).Misplaced == 10, "C4: k ≥ 6 untouched (the 18 chests' misplaced slots as before)");
     }
 
     static void C3()
@@ -84,9 +83,7 @@ public static class ChestSortLiveFixTests
         string sc = Src("AIShare.ChestSort.cs"), cc = Body(sc, "public static void ChestCommand(");
         Check(cc.Contains("int empty = rows.FindAll(c => c.Empty && !Kept(c)).Count, unknown = rows.FindAll(c => !c.Opened && !Kept(c)).Count, kept = rows.FindAll(Kept).Count;")
               && cc.Contains("(빈 {empty}·못 본 {unknown}{(kept > 0 ? $\"·뺌 {kept}\" : \"\")})") && cc.Contains("bool Kept(SortChest c) => roles != null && roles.Keep(c.Key);"),
-            "C2: /ai 상자 놓기's head counts no keep chest as empty / not seen (as the judgement), the keep ones said apart; none left out → the words as before");
-        string ps = Src("Core/AIChestSort.cs");
-        Check(ps.Contains("foreach (var c in f.Chests) if (c != null && !(f.Roles?.Keep(c.Key) ?? false)) chests.Add(c);"), "C2: the judgement (PlaceAllowed) leaves the keep chests out — the head now says the same");
+            "C2: /ai 상자 놓기's head counts no keep chest as empty / not seen, the keep ones said apart; none left out → the words as before");
     }
 
     static string Src(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");

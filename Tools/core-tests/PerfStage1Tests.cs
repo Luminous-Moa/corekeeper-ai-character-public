@@ -191,36 +191,6 @@ public static class PerfStage1Tests
             try { Directory.Delete(dir, true); } catch { }
         }
 
-        // Main-base chest placement check must not emit a definitive 70% rejection during temporary WaitPath timeout.
-        string probeWorld = "w-perf-s1-" + Guid.NewGuid().ToString("N");
-        try
-        {
-            ChestSortProbeScene.AIShare.Reset(probeWorld);
-            ChestSortProbeScene.AIChestSortBase.RowList = new List<SortChest>
-            {
-                new SortChest { Key = "chest:InventoryChest@0,1", Slots = 18, Free = 10, Opened = true, X = 0, Y = 1 },
-            };
-            ChestSortProbeScene.AIChestSortBase.Live = true;
-            var cw = new ChestSortProbeScene.World();
-            var cp = new ChestSortProbeScene.Entity { Index = 1 };
-            var cg = new ChestSortProbeScene.AIGoal { item = ChestSortProbeScene.ObjectID.InventoryChest, count = 1, source = "llm:Alice#1" };
-
-            ChestSortProbeScene.AIRecords.WaitPathResult = false;
-            var dBusy = ChestSortProbeScene.AIShare.ChestPlaceCheck(cw, cp, cg, 0, 0, readOnly: false);
-            var dBusyRo = ChestSortProbeScene.AIShare.ChestPlaceCheck(cw, cp, cg, 0, 0, readOnly: true);
-
-            ChestSortProbeScene.AIRecords.WaitPathResult = true;
-            ChestSortProbeScene.AIShare.NowMsValue += 6000;
-            var dReady = ChestSortProbeScene.AIShare.ChestPlaceCheck(cw, cp, cg, 0, 0, readOnly: false);
-
-            Check(!dBusy.Checked && dBusy.Allow && !dBusyRo.Checked && dBusyRo.Allow && dReady.Checked && !dReady.Allow,
-                "P1-4 ChestPlaceCheck skips judgment during temporary WaitPath timeout and resumes 70% check once roles load");
-        }
-        finally
-        {
-            ChestSortProbeScene.AIShare.Reset();
-        }
-
         Check(AICharLoad.LooksWhole("{\"v\":1}") && !AICharLoad.LooksWhole("{\"v\":1") && !AICharLoad.LooksWhole(""),
             "P1-4 AICharLoad.LooksWhole rejects truncated .tmp text");
 
@@ -244,8 +214,7 @@ public static class PerfStage1Tests
         string cs = NoComments(Src("AIShare.ChestSort.cs"));
         string rSave = Body(cs, "private static void SaveRoles()");
         string rLoad = Body(cs, "private static ChestRoleStore Roles(");
-        string rJudge = Body(cs, "private static ChestPlaceDecision Judge(");
-        string rWiden = Body(cs, "public static ChestPlaceDecision WidenChestCheck(");
+        string rWiden = Body(cs, "internal static WidenChestFacts WidenChests(");
         int rWriteAt = rSave.IndexOf("string text = target.Write();", StringComparison.Ordinal);
         int rDirtyAt = rWriteAt > 0 ? rSave.IndexOf("_rolesDirty = false;", rWriteAt, StringComparison.Ordinal) : -1;
         int rRepAt = rSave.IndexOf("AIRecords.Writer.Replace(", StringComparison.Ordinal);
@@ -253,13 +222,13 @@ public static class PerfStage1Tests
         int rWaitAt = rLoad.IndexOf("AIRecords.WaitPath(", StringComparison.Ordinal);
         int rNotWaitedAt = rLoad.IndexOf("if (!waited)", StringComparison.Ordinal);
         int rTmpAt = rLoad.IndexOf(".tmp", StringComparison.Ordinal);
-        const string rolesBusyGuard = "if (ScopeOfBase(b) == ChestSortScope.Full && roles == null && _roles == null && NowMs < _rolesRetryMs) return none;";
+        const string rolesBusyGuard = "if (ScopeOfBase(b) == ChestSortScope.Full && roles == null && _roles == null && NowMs < _rolesRetryMs) return w;";
         Check(!rSave.Contains("WriteAllText")
               && rDirtyAt > rWriteAt && rRepAt > rDirtyAt
               && rSave.Contains("ReferenceEquals(_roles, target)")
               && rRoAt > 0 && rWaitAt > rRoAt && rNotWaitedAt > rWaitAt && rTmpAt > rNotWaitedAt
               && rLoad.Contains("AICharLoad.LooksWhole(tmpText)")
-              && rJudge.Contains(rolesBusyGuard) && rWiden.Contains(rolesBusyGuard),
+              && rWiden.Contains(rolesBusyGuard),
             "P1-4 AIShare.ChestSort: async Replace, _rolesDirty=false after Write and before Replace, readOnly before WaitPath, LooksWhole .tmp, and retry-window guard");
 
         string pl = NoComments(Src("AIPlanner.cs"));

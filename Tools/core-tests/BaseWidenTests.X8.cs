@@ -79,10 +79,6 @@ public static partial class BaseWidenTests
         bool t0 = AIBaseWiden.EdgeTableDue(es, j, U), t4 = AIBaseWiden.EdgeTableDue(es, j, U + 4), t5 = AIBaseWiden.EdgeTableDue(es, j, U + 5);
         Program.Check(due0 && far1 && !due10 && !far2 && due30 && !t0 && !t4 && t5,
             "BASEWIDENREVIEW2 하3 · 하12: a far member in the edge table tries again every 30 s, logged once (no log nor save each second); a restart's edge table made 5 s after the first look");
-        var allow = new ChestPlaceDecision { Checked = true, Allow = true }; var spare = new ChestPlaceDecision { Checked = true, Allow = false, Assign = "chest:2,1" };
-        Program.Check(AIBaseWiden.StoreTakes(allow, (AIBaseWiden.StoreMake, "")) && !AIBaseWiden.StoreTakes(allow, (AIBaseWiden.StoreChest, "chest:1,1")) && AIBaseWiden.StoreTakes(spare, (AIBaseWiden.StoreChest, "chest:2,1"))
-                      && !AIBaseWiden.StoreTakes(spare, (AIBaseWiden.StoreBag, "")) && !AIBaseWiden.StoreTakes(new ChestPlaceDecision(), (AIBaseWiden.StoreMake, "")),
-            "BASEWIDENREVIEW2 하7: the chest decision taken ('놓는 중', a spare's [블록]) only when the pick uses it — judging each block kind takes nothing");
         var walk = new HashSet<(int x, int y)> { (-1, 0), (1, 0) };   // a corridor 1 wide along x
         var room = new HashSet<(int x, int y)>(Rect(-1, -1, 1, 1)); room.Remove((0, 0));
         var end = new HashSet<(int x, int y)> { (-1, 0) };
@@ -97,7 +93,7 @@ public static partial class BaseWidenTests
         string share = NoComments(Src("AIShare.Tidy.cs")), door = NoComments(Src("AIBaseWidenDoorRun.cs")), store = NoComments(Src("AIBaseWidenStoreRun.cs")), sort = NoComments(Src("AIShare.ChestSort.cs"));
         Program.Check(share.Contains("keepWiden: true") && door.Contains("f.Bags.AddRange(AIBaseWiden.DoorBags(members, Me,") && door.Contains("var r = AIBase.StoredRow(id, x, y, n, false);") && door.Contains("if (!AIChestSort.StoredOk(r)) return;") && Src("AIBase.cs").Contains("if (r.MayTake > 0) r.HostUsing = AIHostUse.Using(AIBaseTidyRun.HostUse(), x, y, 1, 1);")   /* 가방 남김 후속 review.md 중요-1: the host check moved into the shared StoredRow / StoredOk */
                       && door.Contains("_back = new TakeSkill(_chest, _item, put - _n)") && door.Contains("AIBaseTidyRun.Tell(AIBaseWiden.NoDoorText(_e.SX, _e.SY, why));")
-                      && store.Contains("PathOk = t => AIBaseWiden.ChestSpotLocalOk(") && !Body(sort, "public static ChestPlaceDecision WidenChestCheck(").Contains("ChestTaken("),
+                      && store.Contains("PathOk = t => AIBaseWiden.ChestSpotLocalOk(") && Body(sort, "internal static WidenChestFacts WidenChests(").Length > 0 && !Body(sort, "internal static WidenChestFacts WidenChests(").Contains("PlacingBegin("),
             "BASEWIDENREVIEW2 하 wiring: explicit tidy keeps (14), ③ filtered (1), ④ skips the host's open chest (2), door_store takes the member's own doors back (5), the open line (13), the chest spot's local path rule (8), the widen check takes nothing by itself (7)");
     }
 

@@ -415,7 +415,7 @@ public static class GuardBreachTests
             var pl = new GuardApproachScene.Unity.Entities.Entity { Index = 1, Version = 1 };
             var foeE = new GuardApproachScene.Unity.Entities.Entity { Index = 10, Version = 1 };
             var st = new CombatScriptState(1); st.BeginFight(71, 10f);
-            st.GuardOnly = true; st.GuardTarget = new CombatEntityKey(10, 1); st.MeleeSlot = 0; st.HeldId = 10;
+            GuardApproachScene.AIBrain.JoinGuard(st, new CombatEntityKey(10, 1)); st.MeleeSlot = 0; st.HeldId = 10;
             GuardApproachScene.AIBrain.ActiveCombatState = st;
             var plan = new GuardBreachPlan { Kind = GuardWayKind.DigBase, EstimatedSeconds = 2f, GoalStand = (2, 0) };
             plan.Walls.Add(new GuardBreachWall { X = 1, Y = 0, StandX = 0, StandY = 0, WallObjId = (int)GuardApproachScene.ObjectID.WallStoneBlock, Tileset = 5, IsBaseWall = true });
@@ -507,7 +507,7 @@ public static class GuardBreachTests
             var wDW = NewWorld(pickSlot: 2, eqSlot: 2);
             var plDW = new GuardApproachScene.Unity.Entities.Entity { Index = 1, Version = 1 };
             var foeDWE = new GuardApproachScene.Unity.Entities.Entity { Index = 14, Version = 1 };
-            var stDW = new CombatScriptState(30); stDW.BeginFight(730, 1f); stDW.GuardOnly = true; stDW.GuardTarget = new CombatEntityKey(14, 1); stDW.MeleeSlot = 0;
+            var stDW = new CombatScriptState(30); stDW.BeginFight(730, 1f); GuardApproachScene.AIBrain.JoinGuard(stDW, new CombatEntityKey(14, 1)); stDW.MeleeSlot = 0;
             GuardApproachScene.AITileReader.Cells[new Unity.Mathematics.int2(2, 0)] = new GuardApproachScene.AITileReader.Cell { HasWall = true, Wall = new GuardApproachScene.PugTilemap.TileCD { tileset = 1 } };
             GuardApproachScene.AIWallData.WallObj = GuardApproachScene.ObjectID.WallDirtBlock;
             var skDW = new GuardApproachScene.CombatScriptSkill(stDW, planDW);
@@ -533,7 +533,7 @@ public static class GuardBreachTests
             var w = NewWorld(pickSlot: 2, eqSlot: 2);
             var pl = new GuardApproachScene.Unity.Entities.Entity { Index = 1, Version = 1 };
             var foeE = new GuardApproachScene.Unity.Entities.Entity { Index = 11, Version = 1 };
-            var st = new CombatScriptState(3); st.BeginFight(73, 1f); st.GuardOnly = true; st.GuardTarget = new CombatEntityKey(11, 1); st.MeleeSlot = 0;
+            var st = new CombatScriptState(3); st.BeginFight(73, 1f); GuardApproachScene.AIBrain.JoinGuard(st, new CombatEntityKey(11, 1)); st.MeleeSlot = 0;
             GuardApproachScene.AITileReader.Cells[new Unity.Mathematics.int2(1, 0)] = new GuardApproachScene.AITileReader.Cell { HasWall = true, Wall = new GuardApproachScene.PugTilemap.TileCD { tileset = 1 } };
             GuardApproachScene.AIWallData.WallObj = GuardApproachScene.ObjectID.WallDirtBlock;
             var skWD = new GuardApproachScene.CombatScriptSkill(st, planWD);
@@ -585,7 +585,7 @@ public static class GuardBreachTests
                 };
                 var plOr = new GuardApproachScene.Unity.Entities.Entity { Index = 1, Version = 1 };
                 var foeOrE = new GuardApproachScene.Unity.Entities.Entity { Index = 12, Version = 1 };
-                var stOr = new CombatScriptState((uint)(40 + di)); stOr.BeginFight(740 + di, 1f); stOr.GuardOnly = true; stOr.GuardTarget = new CombatEntityKey(12, 1); stOr.MeleeSlot = 0;
+                var stOr = new CombatScriptState((uint)(40 + di)); stOr.BeginFight(740 + di, 1f); GuardApproachScene.AIBrain.JoinGuard(stOr, new CombatEntityKey(12, 1)); stOr.MeleeSlot = 0;
                 var pOr = new GuardBreachPlan { Kind = GuardWayKind.DigBase, EstimatedSeconds = 2f, GoalStand = (wx * 2, wy * 2) };
                 pOr.Walls.Add(new GuardBreachWall { X = wx, Y = wy, StandX = 0, StandY = 0, WallObjId = (int)GuardApproachScene.ObjectID.WallStoneBlock, Tileset = 5, IsBaseWall = true });
                 GuardApproachScene.AITileReader.Cells[new Unity.Mathematics.int2(wx, wy)] = new GuardApproachScene.AITileReader.Cell { HasWall = true, Wall = new GuardApproachScene.PugTilemap.TileCD { tileset = 5 } };
@@ -619,7 +619,7 @@ public static class GuardBreachTests
             var wMis = NewWorld(pickSlot: 2, pickId: GuardApproachScene.ObjectID.CopperMiningPick, eqId: GuardApproachScene.ObjectID.TinSword, eqSlot: 2);
             var pl = new GuardApproachScene.Unity.Entities.Entity { Index = 1, Version = 1 };
             var foeE = new GuardApproachScene.Unity.Entities.Entity { Index = 12, Version = 1 };
-            var st = new CombatScriptState(4); st.BeginFight(74, 1f); st.GuardOnly = true; st.GuardTarget = new CombatEntityKey(12, 1); st.MeleeSlot = 0;
+            var st = new CombatScriptState(4); st.BeginFight(74, 1f); GuardApproachScene.AIBrain.JoinGuard(st, new CombatEntityKey(12, 1)); st.MeleeSlot = 0;
             var plan1 = new GuardBreachPlan { Kind = GuardWayKind.DigBase, EstimatedSeconds = 2f, GoalStand = (2, 0) };
             plan1.Walls.Add(new GuardBreachWall { X = 1, Y = 0, StandX = 0, StandY = 0, WallObjId = (int)GuardApproachScene.ObjectID.WallStoneBlock, Tileset = 5, IsBaseWall = true });
             GuardApproachScene.AITileReader.Cells[new Unity.Mathematics.int2(1, 0)] = new GuardApproachScene.AITileReader.Cell { HasWall = true, Wall = new GuardApproachScene.PugTilemap.TileCD { tileset = 5 } };
@@ -633,7 +633,7 @@ public static class GuardBreachTests
             // K6: Eat active during DigSwing with food in hand -> preserves eat.Slot/secondary, primary=false, 0 wall cooldown, then re-equips pick after eat!
             GuardApproachScene.AIBrain.ResetAll();
             var wEat = NewWorld(pickSlot: 2, eqSlot: 2);
-            var stEat = new CombatScriptState(5); stEat.BeginFight(75, 1f); stEat.GuardOnly = true; stEat.GuardTarget = new CombatEntityKey(12, 1); stEat.MeleeSlot = 0;
+            var stEat = new CombatScriptState(5); stEat.BeginFight(75, 1f); GuardApproachScene.AIBrain.JoinGuard(stEat, new CombatEntityKey(12, 1)); stEat.MeleeSlot = 0;
             GuardApproachScene.AITileReader.Cells[new Unity.Mathematics.int2(1, 0)] = new GuardApproachScene.AITileReader.Cell { HasWall = true, Wall = new GuardApproachScene.PugTilemap.TileCD { tileset = 5 } };
             GuardApproachScene.AIEdge.ProtectedWall = true;
             var skEat = new GuardApproachScene.CombatScriptSkill(stEat, plan1); skEat.WalkDriver.NextStepStatus = GuardApproachScene.WalkStatus.Arrived;
@@ -643,15 +643,15 @@ public static class GuardBreachTests
             GuardApproachScene.AIBody.HeldSlotValue = 5;
             skEat.RunApproachTick(wEat, pl, 3.0f, sense, foe, new GuardApproachScene.EatOut { Active = true, Slot = 5, Secondary = true }, out var biEat);
             bool eatPreserved = biPreEat.primary && biEat.slot == 5 && biEat.secondary && !biEat.primary && biEat.usePress == 0
-                && !GuardApproachScene.AIBrain.CombatScriptGuardBreachCooldowns.IsWallBlocked((1, 0), 3.0f) && skEat.EndSelfCalls == 0;
+                && !GuardApproachScene.AIBrain.CombatScriptGuardBreachCooldowns.IsWallBlocked((1, 0), 3.0f) && skEat.GuardFails == 0;
             // Eat finishes while slot 5 still held -> transitions back to DigEquip (requests slot 2, primary=false, no wall block)
             skEat.RunApproachTick(wEat, pl, 3.1f, sense, foe, default, out var biReequip);
-            bool reequipOk = biReequip.slot == 2 && !biReequip.primary && skEat.EndSelfCalls == 0;
+            bool reequipOk = biReequip.slot == 2 && !biReequip.primary && skEat.GuardFails == 0;
 
             // K7: Promotion without taking hand -> IsRestoringWeapon == false (0 delay); promotion AFTER taking hand -> IsRestoringWeapon == true (slot=WeaponSlot, primary=false)
             GuardApproachScene.AIBrain.ResetAll();
             var wNoHand = NewWorld(pickSlot: 2, eqSlot: 5); // holding unrelated slot 5, never entered DigEquip
-            var stNH = new CombatScriptState(6); stNH.BeginFight(76, 1f); stNH.GuardOnly = true; stNH.GuardTarget = new CombatEntityKey(12, 1); stNH.MeleeSlot = 0;
+            var stNH = new CombatScriptState(6); stNH.BeginFight(76, 1f); GuardApproachScene.AIBrain.JoinGuard(stNH, new CombatEntityKey(12, 1)); stNH.MeleeSlot = 0;
             var skNH = new GuardApproachScene.CombatScriptSkill(stNH, new GuardBreachPlan { Kind = GuardWayKind.Door, FirstDoor = (1, 0), GoalStand = (2, 0) });
             skNH.RunApproachTick(wNoHand, pl, 1.0f, sense, foe, default, out _);
             skNH.RunAbort(wNoHand, pl, 1.1f, "자위전 승격", restoreWeapon: true);
@@ -663,7 +663,7 @@ public static class GuardBreachTests
             // K8: 9s replan preserves original 10s approach start time -> 10.1s fails
             GuardApproachScene.AIBrain.ResetAll();
             var wCap = NewWorld(pickSlot: 2, eqSlot: 0);
-            var stCap = new CombatScriptState(7); stCap.BeginFight(77, 10f); stCap.GuardOnly = true; stCap.GuardTarget = new CombatEntityKey(12, 1); stCap.MeleeSlot = 0;
+            var stCap = new CombatScriptState(7); stCap.BeginFight(77, 10f); GuardApproachScene.AIBrain.JoinGuard(stCap, new CombatEntityKey(12, 1)); stCap.MeleeSlot = 0;
             var doorPlan = new GuardBreachPlan { Kind = GuardWayKind.Door, FirstDoor = (1, 0), DoorAfterLastWall = (1, 0), GoalStand = (2, 0) };
             GuardApproachScene.AICombatRules.ReplanFactory = () => new GuardBreachPlan { Kind = GuardWayKind.Door, FirstDoor = (1, 1), DoorAfterLastWall = (1, 1), GoalStand = (2, 0) };
             var skCap = new GuardApproachScene.CombatScriptSkill(stCap, doorPlan);
@@ -678,7 +678,7 @@ public static class GuardBreachTests
             skCap.RunApproachTick(wCap, pl, 19.1f, sense, foe, default, out _);
             // At t=20.1 (10.1s from original 10.0), must fail despite recent replan!
             skCap.RunApproachTick(wCap, pl, 20.1f, sense, foe, default, out _);
-            bool capPreserved = skCap.EndSelfCalls == 1 && skCap.LastEndWhy.Contains("10초 초과");
+            bool capPreserved = skCap.GuardFails == 1 && skCap.LastFail.Contains("10초 초과") && stCap.GuardFoes.Count == 0 && skCap.EndSelfCalls == 0;
 
             // KT: 7-point pre-swing recheck mutations (immune / explosive / ef.IsDoorSide / live 4-neighbor DoorAt / low mining dmg / budget full / CanWriteFor=false / gradeUpgrade / wallObjChanged / tilesetChanged)
             bool recheckAllBlocked = true;
@@ -687,7 +687,7 @@ public static class GuardBreachTests
             {
                 GuardApproachScene.AIBrain.ResetAll();
                 var wr = NewWorld(pickSlot: 2, eqSlot: 2);
-                var str = new CombatScriptState(8); str.BeginFight(78, 1f); str.GuardOnly = true; str.GuardTarget = new CombatEntityKey(12, 1); str.MeleeSlot = 0;
+                var str = new CombatScriptState(8); str.BeginFight(78, 1f); GuardApproachScene.AIBrain.JoinGuard(str, new CombatEntityKey(12, 1)); str.MeleeSlot = 0;
                 bool isBasePlan = rc != "gradeUpgrade";
                 var pr = new GuardBreachPlan { Kind = isBasePlan ? GuardWayKind.DigBase : GuardWayKind.DigNatural, EstimatedSeconds = 2f, GoalStand = (2, 0) };
                 pr.Walls.Add(new GuardBreachWall { X = 1, Y = 0, StandX = 0, StandY = 0, WallObjId = (int)GuardApproachScene.ObjectID.WallStoneBlock, Tileset = 5, IsBaseWall = isBasePlan });
@@ -706,7 +706,7 @@ public static class GuardBreachTests
                 var skr = new GuardApproachScene.CombatScriptSkill(str, pr); skr.WalkDriver.NextStepStatus = GuardApproachScene.WalkStatus.Arrived;
                 skr.RunApproachTick(wr, pl, 1.0f, sense, foe, default, out var bir);
                 if (bir.primary) recheckAllBlocked = false;
-                if ((rc == "wallObjChanged" || rc == "tilesetChanged") && (skr.EndSelfCalls != 1 || !skr.LastEndWhy.Contains("벽 구성 변경")))
+                if ((rc == "wallObjChanged" || rc == "tilesetChanged") && (skr.GuardFails != 1 || !skr.LastFail.Contains("벽 구성 변경")))
                     recheckAllBlocked = false;
             }
 
@@ -714,9 +714,18 @@ public static class GuardBreachTests
                 $"GB-C4 K5-K8/N4/KT: 4dir={all4Ok} srvOrient4={serverOrientAll4Ok} eqMis={eqMismatchSafe} eat={eatPreserved}/{reequipOk} restore={noHandNoRestore}/{tookHandRestores} cap10s={capPreserved} recheck={recheckAllBlocked}");
         }
 
-        // 5. K1: All 3 REAL executor failure exits -> EndGuardHelp(suppressDeciderCall:true) -> verbatim AIBrain.OnSkillEnded
-        //    The failed foe is absorbed. An ordinary skill end still schedules preparation.
+        // 5. K1: All 3 REAL executor failures -> the foe leaves the guard fight, the mode's own end closes it -> the end's suppression -> verbatim
+        //    AIBrain.OnSkillEnded. The failed foe is absorbed. An ordinary skill end still schedules preparation.
         {
+            // the mode ends by its own rule (3 s with nobody to help against), the skill's Cleanup runs, then OnSkillEnded
+            void EndByMode(GuardApproachScene.CombatScriptSkill s, GuardApproachScene.Unity.Entities.World ew, float at)
+            {
+                GuardApproachScene.AICombatChoices.Observe(ew, false, at, "script");
+                GuardApproachScene.AIBrain.SyncCombatModeOff();
+                s.Status = GuardApproachScene.SkillStatus.Done;
+                s.RunCleanup(ew, at);
+                s.RunFailedGuardEnd();
+            }
             var pl = new GuardApproachScene.Unity.Entities.Entity { Index = 1, Version = 1 };
             var foeE = new GuardApproachScene.Unity.Entities.Entity { Index = 33, Version = 2 };
             var foe = new GuardApproachScene.AICombatSense.Foe { E = foeE, Name = "SlimeBlob", Pos = new Unity.Mathematics.float3(2f, 0f, 0f), Dist = 2f };
@@ -731,7 +740,7 @@ public static class GuardBreachTests
                     GuardApproachScene.AICombatChoices.On = true;
                     GuardApproachScene.AIBrain._inCombat = true;
                     var st = new CombatScriptState((uint)(10 + attempt)); st.BeginFight(80 + mode * 10 + attempt, 10f * attempt);
-                    st.GuardOnly = true; st.GuardTarget = new CombatEntityKey(33, 2); st.MeleeSlot = 0;
+                    GuardApproachScene.AIBrain.JoinGuard(st, new CombatEntityKey(33, 2)); st.MeleeSlot = 0;
                     GuardApproachScene.AIBrain.ActiveCombatState = st;
                     GuardApproachScene.CombatScriptSkill sk;
                     if (mode == 0) // Unopened door failure exit
@@ -761,7 +770,10 @@ public static class GuardBreachTests
                         sk.RunApproachTick(w, pl, 10f * attempt, sense, foe, default, out _);
                         sk.RunApproachTick(w, pl, 10f * attempt + 3.0f, sense, foe, default, out _);
                     }
-                    GuardApproachScene.AIBrain.OnSkillEnded(sk, 10f * attempt + 11f);
+                    if (!GuardApproachScene.AICombatChoices.On || GuardApproachScene.AIBrain.HasPendingGuardSuppress || st.GuardFoes.Count != 0 || !st.GuardOnly) all3RealExitsOk = false;   // the failure itself ends nothing
+                    EndByMode(sk, w, 10f * attempt + 40f);
+                    if (!GuardApproachScene.AIBrain.HasPendingGuardSuppress) all3RealExitsOk = false;
+                    GuardApproachScene.AIBrain.OnSkillEnded(sk, 10f * attempt + 40f);
                     if (GuardApproachScene.AIBrain._needCall) all3RealExitsOk = false;
                 }
                 bool modeOk = !GuardApproachScene.AICombatChoices.On && !GuardApproachScene.AIBrain._inCombat
@@ -783,11 +795,12 @@ public static class GuardBreachTests
             //     OnSkillEnded consumes suppression even when called during skill application.
             GuardApproachScene.AIBrain.ResetAll();
             var wN2 = NewWorld(pickSlot: 2, eqSlot: 2);
-            var stN2 = new CombatScriptState(200); stN2.BeginFight(200, 10f); stN2.GuardOnly = true; stN2.GuardTarget = new CombatEntityKey(33, 2); stN2.MeleeSlot = 0;
+            var stN2 = new CombatScriptState(200); stN2.BeginFight(200, 10f); GuardApproachScene.AIBrain.JoinGuard(stN2, new CombatEntityKey(33, 2)); stN2.MeleeSlot = 0;
             var skN2 = new GuardApproachScene.CombatScriptSkill(stN2, new GuardBreachPlan { Kind = GuardWayKind.Door, FirstDoor = (1, 0), GoalStand = (2, 0) });
             skN2.WalkDriver.NextStepStatus = GuardApproachScene.WalkStatus.Failed;
             skN2.WalkDriver.FailedDoorTile = new Unity.Mathematics.int2(1, 0);
             skN2.RunApproachTick(wN2, pl, 10f, sense, foe, default, out _);
+            EndByMode(skN2, wN2, 40f);
             GuardApproachScene.AIBrain._needCall = true;
             GuardApproachScene.AIBrain._needReason = "기지 둘레 부서짐";
             GuardApproachScene.AIBrain._issuePending = true;
@@ -814,11 +827,12 @@ public static class GuardBreachTests
             bool earlyReturnsClean;
             {
                 GuardApproachScene.AIBrain.ResetAll();
-                var stEr = new CombatScriptState(210); stEr.BeginFight(210, 10f); stEr.GuardOnly = true; stEr.GuardTarget = new CombatEntityKey(33, 2); stEr.MeleeSlot = 0;
+                var stEr = new CombatScriptState(210); stEr.BeginFight(210, 10f); GuardApproachScene.AIBrain.JoinGuard(stEr, new CombatEntityKey(33, 2)); stEr.MeleeSlot = 0;
                 var skFail = new GuardApproachScene.CombatScriptSkill(stEr, new GuardBreachPlan { Kind = GuardWayKind.Door, FirstDoor = (1, 0), GoalStand = (2, 0) });
                 skFail.WalkDriver.NextStepStatus = GuardApproachScene.WalkStatus.Failed;
                 skFail.WalkDriver.FailedDoorTile = new Unity.Mathematics.int2(1, 0);
                 skFail.RunApproachTick(wN2, pl, 10f, sense, foe, default, out _);
+                EndByMode(skFail, wN2, 40f);
                 GuardApproachScene.AIBrain._applying = true;
                 GuardApproachScene.AIBrain.OnSkillEnded(skFail, 10.1f);
                 GuardApproachScene.AIBrain._applying = false;
@@ -850,7 +864,7 @@ public static class GuardBreachTests
             var w = NewWorld(pickSlot: 2, eqSlot: 0);
             var pl = new GuardApproachScene.Unity.Entities.Entity { Index = 1, Version = 1 };
             var foeE = new GuardApproachScene.Unity.Entities.Entity { Index = 21, Version = 1 };
-            var st = new CombatScriptState(9); st.BeginFight(91, 1f); st.GuardOnly = true; st.GuardTarget = new CombatEntityKey(21, 1); st.MeleeSlot = 0;
+            var st = new CombatScriptState(9); st.BeginFight(91, 1f); GuardApproachScene.AIBrain.JoinGuard(st, new CombatEntityKey(21, 1)); st.MeleeSlot = 0;
             var planFar = new GuardBreachPlan { Kind = GuardWayKind.Door, FirstDoor = (5, 0), DoorAfterLastWall = (5, 0), GoalStand = (13, 0) };
             var skFar = new GuardApproachScene.CombatScriptSkill(st, planFar);
             skFar.WalkDriver.NextStepStatus = GuardApproachScene.WalkStatus.Moving;
@@ -863,12 +877,12 @@ public static class GuardBreachTests
             var s13 = new GuardApproachScene.AICombatSense.Reads { Me = Unity.Mathematics.float3.zero }; s13.All.Add(f13);
             bool end13 = skFar.RunGuardOnlyStep(w, pl, s13, ref f13, 2.5f, out _);
             bool act13 = skFar.RunApproachTick(w, pl, 2.5f, s13, f13, default, out var bi13);
-            // Out of view -> GuardOnlyStep ends cleanly
+            // Out of view -> nobody to strike or walk to: the approach ends, the guard fight stays for the mode's own rule
             GuardApproachScene.AIVision.CanSeeValue = false;
             bool endOov = skFar.RunGuardOnlyStep(w, pl, s13, ref f13, 3.0f, out var biOov);
             bool v4OutOk = !end9 && act9 && bi9.move.x > 0.5f && bi9.slot == 0
                 && !end13 && act13 && bi13.move.x > 0.5f && bi13.slot == 0
-                && endOov && !st.GuardOnly && !biOov.primary && skFar.EndSelfCalls == 1;
+                && endOov && st.GuardOnly && f13 == null && !skFar.IsApproachActive && !biOov.primary && biOov.slot == 0 && biOov.move.x == 0f && biOov.move.y == 0f && skFar.EndSelfCalls == 0;
 
             string rules = File.ReadAllText(SrcPath("AICombatRules.cs"));
             string skill = File.ReadAllText(SrcPath("AICombatScriptSkill.cs"));
@@ -880,13 +894,13 @@ public static class GuardBreachTests
                 && rules.Contains("using (AIFrameProf.S(\"guard.breach.plan\"))")
                 && idxFlee > 0 && idxPre > idxFlee
                 && mod.Contains("if (sentTick != 0) AIBody.NoteEmittedPrimary(ci, sentTick, now);")
-                && skill.Contains("if (GuardApproachTick(") && many.Contains("if (GuardApproachTick(");
+                && skill.Contains("if (GuardApproachTick(") && many.Contains("if (GuardApproachStep(");
             C(v4OutOk && wireOk, $"GB-C4 V4+K9+wiring: 9/13-tile actual BodyInput move/slot + OOV exit ({v4OutOk}), K9 ranged-precheck & K2/K3 wiring ({wireOk})");
         }
 
         // 8. KT (Item 1): First-frame behavior via verbatim GuardOnlyStep — Boss join (no-swing vs lagged-swing),
         //    Promotion A (pre-dig, 0 restore wait) & B (post-dig, weapon slot restore + primary=false + settlement),
-        //    Target ended (dead 0-settle vs aggro-drop after swung base-wall break 1-settle).
+        //    Nobody left to help against (dead 0-settle vs aggro-drop after swung base-wall break 1-settle): the quiet, no end.
         {
             var pl = new GuardApproachScene.Unity.Entities.Entity { Index = 1, Version = 1 };
             var foeAE = new GuardApproachScene.Unity.Entities.Entity { Index = 41, Version = 1 };
@@ -896,7 +910,7 @@ public static class GuardBreachTests
             // (a) Boss join during door walk (no swung base wall marker) -> slot=-1, primary=false, secondary=false, 0 debt/pending
             GuardApproachScene.AIBrain.ResetAll();
             var wB0 = NewWorld(pickSlot: 2, eqSlot: 0);
-            var stB0 = new CombatScriptState(101); stB0.BeginFight(101, 1f); stB0.GuardOnly = true; stB0.GuardTarget = new CombatEntityKey(41, 1); stB0.MeleeSlot = 0;
+            var stB0 = new CombatScriptState(101); stB0.BeginFight(101, 1f); GuardApproachScene.AIBrain.JoinGuard(stB0, new CombatEntityKey(41, 1)); stB0.MeleeSlot = 0;
             GuardApproachScene.AIBrain.ActiveCombatState = stB0;
             var skB0 = new GuardApproachScene.CombatScriptSkill(stB0, new GuardBreachPlan { Kind = GuardWayKind.Door, FirstDoor = (1, 0), GoalStand = (2, 0) });
             var foeA0 = new GuardApproachScene.AICombatSense.Foe { E = foeAE, Pos = new Unity.Mathematics.float3(2f, 0f, 0f), Dist = 2f };
@@ -912,7 +926,7 @@ public static class GuardBreachTests
             // (b) Boss join during base-wall dig with 1-frame lagged swing -> slot=-1, primary=false, secondary=false, 1 pending reservation
             GuardApproachScene.AIBrain.ResetAll();
             var wB1 = NewWorld(pickSlot: 2, eqSlot: 2);
-            var stB1 = new CombatScriptState(102); stB1.BeginFight(102, 2f); stB1.GuardOnly = true; stB1.GuardTarget = new CombatEntityKey(41, 1); stB1.MeleeSlot = 0;
+            var stB1 = new CombatScriptState(102); stB1.BeginFight(102, 2f); GuardApproachScene.AIBrain.JoinGuard(stB1, new CombatEntityKey(41, 1)); stB1.MeleeSlot = 0;
             GuardApproachScene.AIBrain.ActiveCombatState = stB1;
             var basePlan1 = new GuardBreachPlan { Kind = GuardWayKind.DigBase, EstimatedSeconds = 2f, GoalStand = (2, 0) };
             basePlan1.Walls.Add(new GuardBreachWall { X = 1, Y = 0, StandX = 0, StandY = 0, WallObjId = (int)GuardApproachScene.ObjectID.WallStoneBlock, Tileset = 5, IsBaseWall = true });
@@ -931,7 +945,7 @@ public static class GuardBreachTests
             // (c) Promotion A via GuardOnlyStep (pre-dig, no hand taken, holding slot 5, foeA targets me) -> 0 restore delay, 0 settle
             GuardApproachScene.AIBrain.ResetAll();
             var wPA = NewWorld(pickSlot: 2, eqSlot: 5);
-            var stPA = new CombatScriptState(103); stPA.BeginFight(103, 3f); stPA.GuardOnly = true; stPA.GuardTarget = new CombatEntityKey(41, 1); stPA.MeleeSlot = 0;
+            var stPA = new CombatScriptState(103); stPA.BeginFight(103, 3f); GuardApproachScene.AIBrain.JoinGuard(stPA, new CombatEntityKey(41, 1)); stPA.MeleeSlot = 0;
             GuardApproachScene.AIBrain.ActiveCombatState = stPA;
             var skPA = new GuardApproachScene.CombatScriptSkill(stPA, new GuardBreachPlan { Kind = GuardWayKind.Door, FirstDoor = (1, 0), GoalStand = (2, 0) });
             var foePA = new GuardApproachScene.AICombatSense.Foe { E = foeAE, Pos = new Unity.Mathematics.float3(2f, 0f, 0f), Dist = 2f };
@@ -947,7 +961,7 @@ public static class GuardBreachTests
             //     -> settles 1 debt, target switches to foeB, same-frame RunApproachTick returns weapon slot 0 + primary=false
             GuardApproachScene.AIBrain.ResetAll();
             var wPB = NewWorld(pickSlot: 2, eqSlot: 2);
-            var stPB = new CombatScriptState(104); stPB.BeginFight(104, 4f); stPB.GuardOnly = true; stPB.GuardTarget = new CombatEntityKey(41, 1); stPB.MeleeSlot = 0;
+            var stPB = new CombatScriptState(104); stPB.BeginFight(104, 4f); GuardApproachScene.AIBrain.JoinGuard(stPB, new CombatEntityKey(41, 1)); stPB.MeleeSlot = 0;
             GuardApproachScene.AIBrain.ActiveCombatState = stPB;
             GuardApproachScene.AITileReader.Cells[new Unity.Mathematics.int2(1, 0)] = new GuardApproachScene.AITileReader.Cell { HasWall = true, Wall = new GuardApproachScene.PugTilemap.TileCD { tileset = 5 } };
             GuardApproachScene.AIEdge.ProtectedWall = true;
@@ -966,20 +980,20 @@ public static class GuardBreachTests
                 && skPB.IsRestoringWeapon && tickPB && outPB.slot == 0 && !outPB.primary && !outPB.secondary
                 && DigFillDebt.Of("ai").Count == 1 && stPB.GuardBaseWallsDug == 1;
 
-            // (e) Target ended via GuardOnlyStep: (i) dead during walk -> 0 settle; (ii) aggro dropped after swung base-wall break -> 1 settle
+            // (e) Nobody left via GuardOnlyStep: (i) dead during walk -> 0 settle; (ii) aggro dropped after swung base-wall break -> 1 settle
             GuardApproachScene.AIBrain.ResetAll();
             var wTE0 = NewWorld(pickSlot: 2, eqSlot: 0);
-            var stTE0 = new CombatScriptState(105); stTE0.BeginFight(105, 5f); stTE0.GuardOnly = true; stTE0.GuardTarget = new CombatEntityKey(41, 1); stTE0.MeleeSlot = 0;
+            var stTE0 = new CombatScriptState(105); stTE0.BeginFight(105, 5f); GuardApproachScene.AIBrain.JoinGuard(stTE0, new CombatEntityKey(41, 1)); stTE0.MeleeSlot = 0;
             var skTE0 = new GuardApproachScene.CombatScriptSkill(stTE0, new GuardBreachPlan { Kind = GuardWayKind.Door, FirstDoor = (1, 0), GoalStand = (2, 0) });
             var senseTE0 = new GuardApproachScene.AICombatSense.Reads { Me = Unity.Mathematics.float3.zero };
             GuardApproachScene.AICombatSense.Foe deadTarget = null;
             bool endedTE0 = skTE0.RunGuardOnlyStep(wTE0, pl, senseTE0, ref deadTarget, 5.1f, out var outTE0);
-            bool targetDeadOk = endedTE0 && outTE0.slot == -1 && !outTE0.primary && !outTE0.secondary && skTE0.EndSelfCalls == 1
+            bool targetDeadOk = endedTE0 && outTE0.slot == 0 && !outTE0.primary && !outTE0.secondary && skTE0.EndSelfCalls == 0 && stTE0.GuardOnly
                 && DigFillDebt.Of("ai").Count == 0 && GuardApproachScene.PendingBaseWallBook.Count == 0;
 
             GuardApproachScene.AIBrain.ResetAll();
             var wTE1 = NewWorld(pickSlot: 2, eqSlot: 2);
-            var stTE1 = new CombatScriptState(106); stTE1.BeginFight(106, 6f); stTE1.GuardOnly = true; stTE1.GuardTarget = new CombatEntityKey(41, 1); stTE1.MeleeSlot = 0;
+            var stTE1 = new CombatScriptState(106); stTE1.BeginFight(106, 6f); GuardApproachScene.AIBrain.JoinGuard(stTE1, new CombatEntityKey(41, 1)); stTE1.MeleeSlot = 0;
             GuardApproachScene.AIBrain.ActiveCombatState = stTE1;
             GuardApproachScene.AITileReader.Cells[new Unity.Mathematics.int2(1, 0)] = new GuardApproachScene.AITileReader.Cell { HasWall = true, Wall = new GuardApproachScene.PugTilemap.TileCD { tileset = 5 } };
             GuardApproachScene.AIEdge.ProtectedWall = true;
@@ -992,7 +1006,7 @@ public static class GuardBreachTests
             GuardApproachScene.AITileReader.Cells[new Unity.Mathematics.int2(1, 0)] = new GuardApproachScene.AITileReader.Cell { HasWall = false };
             GuardApproachScene.AIEdge.MateResult = MateTarget.None;
             bool endedTE1 = skTE1.RunGuardOnlyStep(wTE1, pl, senseTE1, ref foeTE1, 6.1f, out var outTE1);
-            bool targetDropSettleOk = biSwTE1.primary && endedTE1 && outTE1.slot == -1 && !outTE1.primary && !outTE1.secondary && skTE1.EndSelfCalls == 1
+            bool targetDropSettleOk = biSwTE1.primary && endedTE1 && outTE1.slot == 0 && skTE1.IsRestoringWeapon && !outTE1.primary && !outTE1.secondary && skTE1.EndSelfCalls == 0 && stTE1.GuardOnly
                 && DigFillDebt.Of("ai").Count == 1 && stTE1.GuardBaseWallsDug == 1 && GuardApproachScene.PendingBaseWallBook.Count == 0;
 
             C(bossNoSwingOk && bossLagSwingOk && promoAOk && promoBOk && targetDeadOk && targetDropSettleOk,
@@ -1006,7 +1020,7 @@ public static class GuardBreachTests
             var pl = new GuardApproachScene.Unity.Entities.Entity { Index = 1, Version = 1 };
             var foeE = new GuardApproachScene.Unity.Entities.Entity { Index = 55, Version = 1 };
             var st = new CombatScriptState(110); st.BeginFight(110, 10f);
-            st.GuardOnly = true; st.GuardTarget = new CombatEntityKey(55, 1); st.MeleeSlot = 0; st.HeldId = 55;
+            GuardApproachScene.AIBrain.JoinGuard(st, new CombatEntityKey(55, 1)); st.MeleeSlot = 0; st.HeldId = 55;
             GuardApproachScene.AIBrain.ActiveCombatState = st;
             var plan = new GuardBreachPlan { Kind = GuardWayKind.DigBase, EstimatedSeconds = 2f, GoalStand = (2, 0) };
             plan.Walls.Add(new GuardBreachWall { X = 1, Y = 0, StandX = 0, StandY = 0, WallObjId = (int)GuardApproachScene.ObjectID.WallStoneBlock, Tileset = 5, IsBaseWall = true });
@@ -1044,7 +1058,7 @@ public static class GuardBreachTests
             var w = NewWorld(pickSlot: 2, eqSlot: 0);
             var pl = new GuardApproachScene.Unity.Entities.Entity { Index = 1, Version = 1 };
             var foeE = new GuardApproachScene.Unity.Entities.Entity { Index = 66, Version = 1 };
-            var st = new CombatScriptState(120); st.BeginFight(120, 1f); st.GuardOnly = true; st.GuardTarget = new CombatEntityKey(66, 1); st.MeleeSlot = 0; st.Category = CombatFightCategory.ManyRanged;
+            var st = new CombatScriptState(120); st.BeginFight(120, 1f); GuardApproachScene.AIBrain.JoinGuard(st, new CombatEntityKey(66, 1)); st.MeleeSlot = 0; st.Category = CombatFightCategory.ManyRanged;
             var planMany = new GuardBreachPlan { Kind = GuardWayKind.Door, FirstDoor = (5, 0), DoorAfterLastWall = (5, 0), GoalStand = (13, 0) };
             var skMany = new GuardApproachScene.CombatScriptSkill(st, planMany) { NextManyKind = ManyKind.Guess };
             skMany.WalkDriver.NextStepStatus = GuardApproachScene.WalkStatus.Moving;
@@ -1054,17 +1068,17 @@ public static class GuardBreachTests
             var s9 = new GuardApproachScene.AICombatSense.Reads { Me = Unity.Mathematics.float3.zero }; s9.All.Add(f9);
             var biM9 = skMany.RunManyFightGuardApproach(w, pl, 2.0f, s9, f9, out bool ret9);
             bool m9Ok = ret9 && skMany.ManyThreatList.Count == 1 && skMany.ManyThreatList[0].Kind == ManyKind.Guess
-                && biM9.move.x > 0.5f && biM9.slot == 0 && skMany.EndSelfCalls == 0;
+                && biM9.move.x > 0.5f && biM9.slot == 0 && skMany.GuardFails == 0;
 
             var f13 = new GuardApproachScene.AICombatSense.Foe { E = foeE, Name = "UnknownGuess", Pos = new Unity.Mathematics.float3(13f, 0f, 0f), Dist = 13f, Hp = 100 };
             var s13 = new GuardApproachScene.AICombatSense.Reads { Me = Unity.Mathematics.float3.zero }; s13.All.Add(f13);
             var biM13 = skMany.RunManyFightGuardApproach(w, pl, 2.5f, s13, f13, out bool ret13);
             bool m13Ok = ret13 && skMany.ManyThreatList.Count == 1 && skMany.ManyThreatList[0].Kind == ManyKind.Guess
-                && biM13.move.x > 0.5f && biM13.slot == 0 && skMany.EndSelfCalls == 0;
+                && biM13.move.x > 0.5f && biM13.slot == 0 && skMany.GuardFails == 0;
 
             GuardApproachScene.AIVision.CanSeeValue = false;
             var biMOov = skMany.RunManyFightGuardApproach(w, pl, 3.0f, s13, f13, out bool retOov);
-            bool mOovOk = retOov && biMOov.slot == -1 && !biMOov.primary && !st.GuardOnly && skMany.ManyEndCalls == 1 && skMany.EndSelfCalls == 1;
+            bool mOovOk = retOov && biMOov.slot == 0 && !biMOov.primary && biMOov.move.x == 0f && st.GuardOnly && !skMany.IsApproachActive && skMany.ManyEndCalls == 0 && skMany.EndSelfCalls == 0;
             C(m9Ok && m13Ok && mOovOk, $"GB-C4 KT ManyFight Guess V4 9/13-tile: 9t={m9Ok} 13t={m13Ok} oov={mOovOk}");
         }
 
@@ -1218,7 +1232,7 @@ public static class GuardBreachTests
             var wOpen = NewWorld(pickSlot: 2, eqSlot: 0);
             var pl = new GuardApproachScene.Unity.Entities.Entity { Index = 1, Version = 1 };
             var foeE = new GuardApproachScene.Unity.Entities.Entity { Index = 77, Version = 1 };
-            var stOpen = new CombatScriptState(301); stOpen.BeginFight(301, 10f); stOpen.GuardOnly = true; stOpen.GuardTarget = new CombatEntityKey(77, 1); stOpen.MeleeSlot = 0;
+            var stOpen = new CombatScriptState(301); stOpen.BeginFight(301, 10f); GuardApproachScene.AIBrain.JoinGuard(stOpen, new CombatEntityKey(77, 1)); stOpen.MeleeSlot = 0;
             var doorPlan = new GuardBreachPlan { Kind = GuardWayKind.Door, FirstDoor = (1, 0), DoorAfterLastWall = (1, 0), GoalStand = (2, 0) };
             GuardApproachScene.AICombatRules.ReplanEvalHook = () => (true, new GuardApproachScene.CombatGuardEval { Allow = true, UseRanged = false, BreachPlan = null });
             var skOpen = new GuardApproachScene.CombatScriptSkill(stOpen, doorPlan);
@@ -1233,7 +1247,7 @@ public static class GuardBreachTests
                 && skOpen.PhaseCode == 4 // GuardApproachPhase.Done
                 && skOpen.ActivePlan == null
                 && stOpen.GuardOnly
-                && skOpen.EndSelfCalls == 0
+                && skOpen.GuardFails == 0
                 && !GuardApproachScene.AIBrain.CombatScriptGuardBreachCooldowns.Foes.ContainsKey(foeKey)
                 && !GuardApproachScene.AIBrain.CombatScriptGuardBreachCooldowns.IsFoeBlocked(foeKey, 10.5f)
                 && GuardApproachScene.AIBrain.ReportedUpper.Count == 0;
@@ -1241,7 +1255,7 @@ public static class GuardBreachTests
             // (c) Replan finding Open during DigSwing (took pickaxe) restores melee weapon without failing, then hands off to Fight body!
             GuardApproachScene.AIBrain.ResetAll();
             var wOpenDig = NewWorld(pickSlot: 2, eqSlot: 2);
-            var stOpenDig = new CombatScriptState(302); stOpenDig.BeginFight(302, 10f); stOpenDig.GuardOnly = true; stOpenDig.GuardTarget = foeKey; stOpenDig.MeleeSlot = 0;
+            var stOpenDig = new CombatScriptState(302); stOpenDig.BeginFight(302, 10f); GuardApproachScene.AIBrain.JoinGuard(stOpenDig, foeKey); stOpenDig.MeleeSlot = 0;
             var wallPlan = new GuardBreachPlan { Kind = GuardWayKind.DigNatural, GoalStand = (2, 0) };
             wallPlan.Walls.Add(new GuardBreachWall { X = 1, Y = 0, StandX = 0, StandY = 0, WallObjId = (int)GuardApproachScene.ObjectID.WallStoneBlock, Tileset = 5 });
             GuardApproachScene.AITileReader.Cells[new Unity.Mathematics.int2(1, 0)] = new GuardApproachScene.AITileReader.Cell { HasWall = true, Wall = new GuardApproachScene.PugTilemap.TileCD { tileset = 5 } };
@@ -1254,7 +1268,7 @@ public static class GuardBreachTests
             bool handledAfterRestore = skOpenDig.RunApproachTick(wOpenDig, pl, 13.1f, sense, foe, default, out _); // slot 0 held -> returns false (Fight body)
             bool execOpenDigOk = handledDigRestore && biRestore.slot == 0 && !biRestore.primary
                 && !handledAfterRestore && skOpenDig.PhaseCode == 4 && skOpenDig.ActivePlan == null
-                && stOpenDig.GuardOnly && skOpenDig.EndSelfCalls == 0
+                && stOpenDig.GuardOnly && skOpenDig.GuardFails == 0
                 && !GuardApproachScene.AIBrain.CombatScriptGuardBreachCooldowns.Foes.ContainsKey(foeKey)
                 && GuardApproachScene.AIBrain.ReportedUpper.Count == 0;
 
@@ -1283,12 +1297,12 @@ public static class GuardBreachTests
             GuardApproachScene.AIWallData.Reduction = 55;
             GuardApproachScene.AIWallData.MiningDamage = 20;
             GuardApproachScene.AITileReader.Cells[new Unity.Mathematics.int2(1, 0)] = new GuardApproachScene.AITileReader.Cell { HasWall = true, Wall = new GuardApproachScene.PugTilemap.TileCD { tileset = 5 } };
-            var stLag = new CombatScriptState(401); stLag.BeginFight(401, 10f); stLag.GuardOnly = true; stLag.GuardTarget = new CombatEntityKey(81, 1); stLag.MeleeSlot = 0;
+            var stLag = new CombatScriptState(401); stLag.BeginFight(401, 10f); GuardApproachScene.AIBrain.JoinGuard(stLag, new CombatEntityKey(81, 1)); stLag.MeleeSlot = 0;
             var skLag = new GuardApproachScene.CombatScriptSkill(stLag, MakeStonePlan());
             skLag.WalkDriver.NextStepStatus = GuardApproachScene.WalkStatus.Arrived;
 
             bool h0 = skLag.RunApproachTick(wLag, pl, 10.00f, sense, foe, default, out var bi0);
-            bool tick0SwapReq = h0 && skLag.PhaseCode == 2 && bi0.slot == 2 && !bi0.primary && skLag.EndSelfCalls == 0
+            bool tick0SwapReq = h0 && skLag.PhaseCode == 2 && bi0.slot == 2 && !bi0.primary && skLag.GuardFails == 0
                 && GuardApproachScene.AIBrain.CombatScriptGuardBreachCooldowns.WallsUntil.Count == 0;
 
             // Tick 1: EquippedObjectCD switched to pickaxe, but ConditionEffect.Mining still reports 20 <= 55
@@ -1300,7 +1314,7 @@ public static class GuardBreachTests
             GuardApproachScene.AIBody.HeldSlotValue = 2;
             bool h1 = skLag.RunApproachTick(wLag, pl, 10.05f, sense, foe, default, out var bi1);
             bool tick1LagWait = h1 && skLag.PhaseCode == 2 && bi1.slot == 2 && !bi1.primary && bi1.aim
-                && skLag.EndSelfCalls == 0
+                && skLag.GuardFails == 0
                 && GuardApproachScene.AIBrain.CombatScriptGuardBreachCooldowns.WallsUntil.Count == 0
                 && !GuardApproachScene.AIBrain.CombatScriptGuardBreachCooldowns.IsWallBlocked((1, 0), 10.05f);
 
@@ -1308,7 +1322,7 @@ public static class GuardBreachTests
             GuardApproachScene.AIWallData.MiningDamage = 200;
             bool h2 = skLag.RunApproachTick(wLag, pl, 10.10f, sense, foe, default, out var bi2);
             bool tick2SwingOk = h2 && skLag.PhaseCode == 3 && bi2.slot == 2 && bi2.primary && bi2.aim
-                && skLag.EndSelfCalls == 0
+                && skLag.GuardFails == 0
                 && GuardApproachScene.AIBrain.CombatScriptGuardBreachCooldowns.WallsUntil.Count == 0;
 
             // (b) Negative control: MiningDmg stays 20 <= 55 past EquipTimeout (1.5s) -> safe abort with primary=false & wall cooldown
@@ -1317,15 +1331,15 @@ public static class GuardBreachTests
             GuardApproachScene.AIWallData.Reduction = 55;
             GuardApproachScene.AIWallData.MiningDamage = 20;
             GuardApproachScene.AITileReader.Cells[new Unity.Mathematics.int2(1, 0)] = new GuardApproachScene.AITileReader.Cell { HasWall = true, Wall = new GuardApproachScene.PugTilemap.TileCD { tileset = 5 } };
-            var stLow = new CombatScriptState(402); stLow.BeginFight(402, 20f); stLow.GuardOnly = true; stLow.GuardTarget = new CombatEntityKey(81, 1); stLow.MeleeSlot = 0;
+            var stLow = new CombatScriptState(402); stLow.BeginFight(402, 20f); GuardApproachScene.AIBrain.JoinGuard(stLow, new CombatEntityKey(81, 1)); stLow.MeleeSlot = 0;
             var skLow = new GuardApproachScene.CombatScriptSkill(stLow, MakeStonePlan());
             skLow.WalkDriver.NextStepStatus = GuardApproachScene.WalkStatus.Arrived;
             skLow.RunApproachTick(wLow, pl, 20.00f, sense, foe, default, out var biLow0);
             skLow.RunApproachTick(wLow, pl, 21.40f, sense, foe, default, out var biLow1);
-            bool waitBeforeTimeout = !biLow0.primary && !biLow1.primary && skLow.PhaseCode == 2 && skLow.EndSelfCalls == 0
+            bool waitBeforeTimeout = !biLow0.primary && !biLow1.primary && skLow.PhaseCode == 2 && skLow.GuardFails == 0
                 && GuardApproachScene.AIBrain.CombatScriptGuardBreachCooldowns.WallsUntil.Count == 0;
             skLow.RunApproachTick(wLow, pl, 21.60f, sense, foe, default, out var biLow2);
-            bool timeoutAbortOk = !biLow2.primary && skLow.EndSelfCalls == 1
+            bool timeoutAbortOk = !biLow2.primary && skLow.GuardFails == 1
                 && GuardApproachScene.AIBrain.CombatScriptGuardBreachCooldowns.IsWallBlocked((1, 0), 21.60f);
 
             // (c) Eat preservation during DigEquip mining-lag wait + DigSwing live recheck still blocks mid-swing mining drop
@@ -1334,7 +1348,7 @@ public static class GuardBreachTests
             GuardApproachScene.AIWallData.Reduction = 55;
             GuardApproachScene.AIWallData.MiningDamage = 20;
             GuardApproachScene.AITileReader.Cells[new Unity.Mathematics.int2(1, 0)] = new GuardApproachScene.AITileReader.Cell { HasWall = true, Wall = new GuardApproachScene.PugTilemap.TileCD { tileset = 5 } };
-            var stEatLag = new CombatScriptState(403); stEatLag.BeginFight(403, 30f); stEatLag.GuardOnly = true; stEatLag.GuardTarget = new CombatEntityKey(81, 1); stEatLag.MeleeSlot = 0;
+            var stEatLag = new CombatScriptState(403); stEatLag.BeginFight(403, 30f); GuardApproachScene.AIBrain.JoinGuard(stEatLag, new CombatEntityKey(81, 1)); stEatLag.MeleeSlot = 0;
             var skEatLag = new GuardApproachScene.CombatScriptSkill(stEatLag, MakeStonePlan());
             skEatLag.WalkDriver.NextStepStatus = GuardApproachScene.WalkStatus.Arrived;
             skEatLag.RunApproachTick(wEatLag, pl, 30.00f, sense, foe, default, out _);
@@ -1347,7 +1361,7 @@ public static class GuardBreachTests
             GuardApproachScene.AIWallData.MiningDamage = 20;
             skEatLag.RunApproachTick(wEatLag, pl, 32.10f, sense, foe, default, out var biSwingDrop);
             bool eatAndSwingDropOk = biEatWait.slot == 5 && biEatWait.secondary && !biEatWait.primary
-                && !biAfterEat.primary && skEatLag.EndSelfCalls == 1
+                && !biAfterEat.primary && skEatLag.GuardFails == 1
                 && biSwingReady.primary && !biSwingDrop.primary
                 && GuardApproachScene.AIBrain.CombatScriptGuardBreachCooldowns.IsWallBlocked((1, 0), 32.10f);
 

@@ -20,6 +20,10 @@ public static class WalkStage3aTests
         BaseDigNoNextAndBypassWiring();
         K5FailPropagationAndTakeMemory();
         K3SixtySecondStallPolicyWiring();
+        StuckRealProgressResetRules();
+        BodyStuckDetourAndCapRules();
+        ImmobileEnemyRulesAndWiring();
+        RecentStuckEdgeInheritanceRules();
     }
 
     static void CanArriveRules()
@@ -646,5 +650,206 @@ public static class WalkStage3aTests
 
         Program.Check(boundaryOk && noDupWalkAt && noDeadSeek && tidyWired && widenWired && gfixWired,
             $"W3A-11. K3 60s StallPolicy wired in BaseMove(Walk/Seek), BaseDig, FarmGroundFix with dead SeekPolicy/WalkStart removed (bound={boundaryOk} noWalkAt={noDupWalkAt} noDead={noDeadSeek} tidy={tidyWired} widen={widenWired} gfix={gfixWired})");
+    }
+
+    static void StuckRealProgressResetRules()
+    {
+        int obs = 4, body = 5;
+        bool jitterZeroGain = AIWalkStepRules.ResetStucksOnRealProgress(0.55f, 0.0f, ref obs, ref body);
+        bool jitterNearGain = AIWalkStepRules.ResetStucksOnRealProgress(0.55f, 0.59f, ref obs, ref body);
+        bool nearEscape = AIWalkStepRules.ResetStucksOnRealProgress(1.19f, 0.59f, ref obs, ref body);
+        bool nanSafe = AIWalkStepRules.ResetStucksOnRealProgress(float.NaN, float.NaN, ref obs, ref body);
+        bool keptAfterJitter = !jitterZeroGain && !jitterNearGain && !nearEscape && !nanSafe && obs == 4 && body == 5;
+
+        bool anchorEscape = AIWalkStepRules.ResetStucksOnRealProgress(1.2f, -0.5f, ref obs, ref body);
+        bool resetOnAnchor = anchorEscape && obs == 0 && body == 0;
+
+        obs = 3; body = 4;
+        bool targetGain = AIWalkStepRules.ResetStucksOnRealProgress(0.35f, 0.6f, ref obs, ref body);
+        bool resetOnTarget = targetGain && obs == 0 && body == 0;
+
+        string walkStep = File.ReadAllText(Path.Combine(ScriptsRoot, "AIWalkStep.cs"));
+        string walkRules = File.ReadAllText(Path.Combine(ScriptsRoot, "Core", "AIWalkStepRules.cs"));
+        bool wired = walkStep.Contains("AIWalkStepRules.ResetStucksOnRealProgress(")
+            && walkStep.Contains("CaptureStuckAnchor(pos);")
+            && !walkStep.Contains("ResetStucksOnProgress(")
+            && !walkRules.Contains("ResetStucksOnProgress(");
+
+        Program.Check(keptAfterJitter && resetOnAnchor && resetOnTarget && wired,
+            $"W3A-12. Stuck counters stay across 0.55-tile jitter, reset on >=1.2 anchor escape or >=0.6 target gain, and legacy ResetStucksOnProgress is removed (kept={keptAfterJitter} anchor={resetOnAnchor} target={resetOnTarget} wired={wired})");
+    }
+
+    static void BodyStuckDetourAndCapRules()
+    {
+        bool capOk = AIWalkStepRules.DefaultMaxBodyStucks >= 5 && AIWalkStepRules.DefaultMaxBodyStucks <= 6
+            && AIWalkStepRules.BodyBypassEdgeTtlSeconds > 0f
+            && AIWalkStepRules.BodyBypassEdgeTtlSeconds <= WalkStuckMemory.DefaultTtlSeconds;
+
+        // Open side tile with a verified bypass path: immediately detours, still caps at DefaultMaxBodyStucks if trapped locally.
+        int openStucks = 0;
+        var firstOpen = AIWalkStepRules.DecideBodyStuck(true, true, ref openStucks, out SkillEnd code1);
+        bool openDetours = firstOpen == BodyStuckAction.Detour && openStucks == 1 && code1 == SkillEnd.None;
+        BodyStuckAction lastOpen = firstOpen;
+        SkillEnd lastOpenCode = code1;
+        for (int i = 1; i < AIWalkStepRules.DefaultMaxBodyStucks; i++)
+            lastOpen = AIWalkStepRules.DecideBodyStuck(true, true, ref openStucks, out lastOpenCode);
+        bool openCaps = lastOpen == BodyStuckAction.Fail && lastOpenCode == SkillEnd.Stuck && openStucks == AIWalkStepRules.DefaultMaxBodyStucks;
+
+        // Dead-end 1-tile side alcove (hasOpenEscape=true, hasBypassPath=false): waits instead of detouring into alcove, then fails at cap.
+        int alcoveStucks = 0;
+        bool alcoveWaits = true;
+        SkillEnd alcoveCode = SkillEnd.None;
+        for (int i = 0; i < AIWalkStepRules.DefaultMaxBodyStucks - 1; i++)
+        {
+            var act = AIWalkStepRules.DecideBodyStuck(true, false, ref alcoveStucks, out alcoveCode);
+            if (act != BodyStuckAction.Wait || alcoveCode != SkillEnd.None) alcoveWaits = false;
+        }
+        var finalAlcove = AIWalkStepRules.DecideBodyStuck(true, false, ref alcoveStucks, out alcoveCode);
+        bool alcoveFailsAtCap = alcoveWaits && finalAlcove == BodyStuckAction.Fail && alcoveCode == SkillEnd.Stuck
+            && alcoveStucks == AIWalkStepRules.DefaultMaxBodyStucks;
+
+        // 1-tile corridor/door (no side escape): waits until DefaultMaxBodyStucks, then fails cleanly with SkillEnd.Stuck.
+        int narrowStucks = 0;
+        bool waitedBeforeCap = true;
+        SkillEnd narrowCode = SkillEnd.None;
+        for (int i = 0; i < AIWalkStepRules.DefaultMaxBodyStucks - 1; i++)
+        {
+            var act = AIWalkStepRules.DecideBodyStuck(false, false, ref narrowStucks, out narrowCode);
+            if (act != BodyStuckAction.Wait || narrowCode != SkillEnd.None) waitedBeforeCap = false;
+        }
+        var finalNarrow = AIWalkStepRules.DecideBodyStuck(false, false, ref narrowStucks, out narrowCode);
+        bool narrowFailsAtCap = waitedBeforeCap && finalNarrow == BodyStuckAction.Fail && narrowCode == SkillEnd.Stuck
+            && narrowStucks == AIWalkStepRules.DefaultMaxBodyStucks;
+
+        string walkStep = File.ReadAllText(Path.Combine(ScriptsRoot, "AIWalkStep.cs"));
+        bool wired = walkStep.Contains("lateralOnly: true")
+            && walkStep.Contains("HasBodyBypassPath(cand, cur, intendedNext, now)")
+            && walkStep.Contains("AIWalkStepRules.DecideBodyStuck(hasAnyLateral, hasBypassPath, ref _bodyStucks, out SkillEnd bodyFailCode)")
+            && walkStep.Contains("_stuckMem.BlockEdge(entry.x, entry.y, intendedNext.x, intendedNext.y, now, AIWalkStepRules.BodyBypassEdgeTtlSeconds)");
+
+        Program.Check(capOk && openDetours && openCaps && alcoveFailsAtCap && narrowFailsAtCap && wired,
+            $"W3A-13. Body-blocked stuck detours only with verified bypass path, waits on dead-end side alcoves and narrow lanes, and fails at cap (cap={capOk} detour={openDetours} openCap={openCaps} alcove={alcoveFailsAtCap} narrow={narrowFailsAtCap} wired={wired})");
+    }
+
+    static void ImmobileEnemyRulesAndWiring()
+    {
+        bool noSpeedComp = AIWalkStepRules.IsImmobileEnemy(true, false, true, 50, false, 0f, false);
+        bool zeroOrigSpeed = AIWalkStepRules.IsImmobileEnemy(true, false, true, 50, true, 0f, false);
+        bool tinyOrigSpeed = AIWalkStepRules.IsImmobileEnemy(true, false, true, 50, true, 0.01f, false);
+        bool nanOrigSpeed = AIWalkStepRules.IsImmobileEnemy(true, false, true, 50, true, float.NaN, false);
+        bool noHealthNoSpeed = AIWalkStepRules.IsImmobileEnemy(true, false, false, 0, false, 0f, false);
+        bool mobileOrigSpeedExcluded = !AIWalkStepRules.IsImmobileEnemy(true, false, true, 50, true, 0.02f, false)
+            && !AIWalkStepRules.IsImmobileEnemy(true, false, true, 50, true, 3.5f, false);
+        bool altMoveExcluded = !AIWalkStepRules.IsImmobileEnemy(true, false, true, 500, false, 0f, true)
+            && !AIWalkStepRules.IsImmobileEnemy(true, false, true, 500, true, 0f, true);
+        bool deadOrDestroyedExcluded = !AIWalkStepRules.IsImmobileEnemy(true, false, true, 0, false, 0f, false)
+            && !AIWalkStepRules.IsImmobileEnemy(true, false, true, -5, true, 0f, false)
+            && !AIWalkStepRules.IsImmobileEnemy(true, true, true, 50, false, 0f, false)
+            && !AIWalkStepRules.IsImmobileEnemy(false, false, true, 50, false, 0f, false);
+
+        string objects = File.ReadAllText(Path.Combine(ScriptsRoot, "AIObjects.cs"));
+        int queryIdx = objects.IndexOf("private static EntityQuery BlockedQueryOf(", StringComparison.Ordinal);
+        int computeIdx = objects.IndexOf("private static HashSet<int2> Compute(", Math.Max(0, queryIdx), StringComparison.Ordinal);
+        string queryBody = queryIdx >= 0 && computeIdx > queryIdx ? objects.Substring(queryIdx, computeIdx - queryIdx) : "";
+        bool queryWired = queryBody.Contains("ComponentType.ReadOnly<PlayerGhost>()")
+            && !queryBody.Contains("ComponentType.ReadOnly<EnemyCD>()");
+        bool computeWired = objects.Contains("internal static bool IsImmobileEnemy(EntityManager em, Entity e)")
+            && objects.Contains("em.GetComponentData<MovementSpeedCD>(e).originalSpeed")
+            && !objects.Contains("em.GetComponentData<MovementSpeedCD>(e).speed")
+            && objects.Contains("em.HasComponent<BossCD>(e)")
+            && objects.Contains("em.HasComponent<SlimeBossJumpStateCD>(e)")
+            && objects.Contains("em.HasComponent<JumpAttackStateCD>(e)")
+            && objects.Contains("em.HasComponent<ChargeAttackStateCD>(e)")
+            && objects.Contains("em.HasComponent<SnakeMovementStateCD>(e)")
+            && objects.Contains("em.HasComponent<TeleportStateCD>(e)")
+            && objects.Contains("em.HasComponent<ChaseStateCD>(e)")
+            && objects.Contains("em.HasComponent<RandomWalkStateCD>(e)")
+            && objects.Contains("em.HasComponent<RoamingStateCD>(e)")
+            && objects.Contains("if (isEnemy && !IsImmobileEnemy(em, e)) continue;")
+            && objects.Contains("bool natural = !isEnemy && (em.HasComponent<RootCD>(e) || em.HasComponent<DestructibleObjectCD>(e));")
+            && objects.Contains("if (size.x * size.y > 1 && !critter && !isEnemy)");
+        bool bodyNearWired = objects.Contains("if (e == player || IsDestroyed(em, e)) continue;")
+            && objects.Contains("if (em.GetComponentData<HealthCD>(e).health <= 0) continue;")
+            && objects.Contains("if (isEnemy && IsImmobileEnemy(em, e)) continue;");
+
+        Program.Check(noSpeedComp && zeroOrigSpeed && tinyOrigSpeed && nanOrigSpeed && noHealthNoSpeed
+            && mobileOrigSpeedExcluded && altMoveExcluded && deadOrDestroyedExcluded && queryWired && computeWired && bodyNearWired,
+            $"W3A-14. Immobile living EnemyCD uses originalSpeed + alt-movement exclusions and skips BigSeen (rules={noSpeedComp}/{zeroOrigSpeed}/{tinyOrigSpeed}/{nanOrigSpeed}/{noHealthNoSpeed}/{mobileOrigSpeedExcluded}/{altMoveExcluded}/{deadOrDestroyedExcluded} wired={queryWired}/{computeWired}/{bodyNearWired})");
+    }
+
+    static void RecentStuckEdgeInheritanceRules()
+    {
+        var recent = new RecentStuckEdgeMemory();
+        recent.ResetForMember("world1", "agentA");
+        recent.Record("agentA", 3, 0, 4, 0, now: 10f);
+        recent.Record("agentA", 3, 0, 3, 0, now: 10f); // self-edge ignored
+
+        var nextMem = new WalkStuckMemory();
+        int copiedSame = recent.CopyTo("agentA", 3, 0, now: 10.2f, nextMem);
+        bool blockedBeforeExpiry = nextMem.IsEdgeBlocked(3, 0, 4, 0, 27.9f);
+        bool expiredAtTtl = !nextMem.IsEdgeBlocked(3, 0, 4, 0, 28.0f);
+
+        var otherMem = new WalkStuckMemory();
+        int copiedOtherAgent = recent.CopyTo("agentB", 3, 0, now: 10.2f, otherMem);
+
+        var nearMem = new WalkStuckMemory();
+        int copiedDist1 = recent.CopyTo("agentA", 4, 0, now: 10.5f, nearMem);
+        var farMem = new WalkStuckMemory();
+        int copiedDist2 = recent.CopyTo("agentA", 5, 0, now: 10.5f, farMem);
+
+        // Revalidation callback: cleared edges are dropped immediately and not copied; still-blocked edges are inherited.
+        recent.Record("agentA", 3, 0, 3, 1, now: 10.5f);
+        var filteredMem = new WalkStuckMemory();
+        int copiedFiltered = recent.CopyTo(
+            "agentA", 3, 0, now: 11f, filteredMem,
+            stillBlocked: (fx, fy, tx, ty) => tx == 3 && ty == 1);
+        bool filterKeptBlocked = copiedFiltered == 1
+            && filteredMem.IsEdgeBlocked(3, 0, 3, 1, 11.5f)
+            && !filteredMem.IsEdgeBlocked(3, 0, 4, 0, 11.5f)
+            && recent.CountFor("agentA", 11.5f) == 1;
+
+        var clearAllFilterMem = new WalkStuckMemory();
+        int copiedNone = recent.CopyTo("agentA", 3, 0, now: 11.5f, clearAllFilterMem, stillBlocked: (fx, fy, tx, ty) => false);
+        bool filterDroppedLast = copiedNone == 0 && recent.CountFor("agentA", 11.6f) == 0;
+
+        // Multi-AI isolation: joining member B in same world clears only B and preserves A; switching world clears all.
+        recent.Record("agentA", 1, 1, 2, 1, now: 30f);
+        recent.Record("agentB", 1, 1, 2, 1, now: 30f);
+        recent.ResetForMember("world1", "agentB");
+        bool sameWorldIsolates = recent.CountFor("agentA", 31f) == 1 && recent.CountFor("agentB", 31f) == 0;
+        recent.ResetForMember("world2", "agentB");
+        bool worldChangeClearsAll = recent.CountFor("agentA", 31f) == 0 && recent.CountFor("agentB", 31f) == 0;
+
+        recent.Record("agentA", 3, 0, 4, 0, now: 40f);
+        var expiredMem = new WalkStuckMemory();
+        int copiedAfterTtl = recent.CopyTo("agentA", 3, 0, now: 58.0f, expiredMem);
+        bool prunedAfterTtl = recent.CountFor("agentA", 58.0f) == 0;
+
+        string walkStep = File.ReadAllText(Path.Combine(ScriptsRoot, "AIWalkStep.cs"));
+        string objects = File.ReadAllText(Path.Combine(ScriptsRoot, "AIObjects.cs"));
+        string memory = File.ReadAllText(Path.Combine(ScriptsRoot, "AIMemory.cs"));
+        int clearFailedIdx = walkStep.IndexOf("public static void ClearFailedDoorCache()", StringComparison.Ordinal);
+        int clearFailedEnd = clearFailedIdx >= 0 ? walkStep.IndexOf("public static void ClearFailedDoorCacheFor(", clearFailedIdx, StringComparison.Ordinal) : -1;
+        string clearFailedBody = clearFailedIdx >= 0 && clearFailedEnd > clearFailedIdx ? walkStep.Substring(clearFailedIdx, clearFailedEnd - clearFailedIdx) : "";
+        bool wired = walkStep.Contains("stillBlocked: (fx, fy, tx, ty) => IsRecentStuckEdgeStillBlocked(")
+            && walkStep.Contains("AIObjects.BodyAtTile(server, player, to)")
+            && walkStep.Contains("int2 entry = intendedNext + CardinalDirs[i];")
+            && walkStep.Contains("_stuckMem.BlockEdge(entry.x, entry.y, intendedNext.x, intendedNext.y, now, AIWalkStepRules.BodyBypassEdgeTtlSeconds);")
+            && walkStep.Contains("input = new BodyInput { slot = holdSlot };")
+            && walkStep.Contains("ProbeDirectionBlocked(server, player, probePos, to - from, out Entity he, out _) == ProbeResult.Blocked")
+            && walkStep.Contains("!IsPassableDoorHit(server, probePos, he, to)")
+            && walkStep.Split("_recentStuckEdges.Record(").Length >= 3
+            && walkStep.Contains("public static void ResetRecentStuckEdgesForMember(string worldId, string memberId)")
+            && !walkStep.Contains("ClearRecentStuckEdgesFor(")
+            && !clearFailedBody.Contains("_recentStuckEdges.ClearAll()")
+            && !objects.Contains("AIWalkStep.ClearRecentStuckEdges();")
+            && memory.Contains("AIWalkStep.ResetRecentStuckEdgesForMember(w, AIAgent.Cur?.Id);");
+
+        Program.Check(copiedSame == 1 && blockedBeforeExpiry && expiredAtTtl
+            && copiedOtherAgent == 0 && copiedDist1 == 1 && copiedDist2 == 0
+            && filterKeptBlocked && filterDroppedLast
+            && sameWorldIsolates && worldChangeClearsAll
+            && copiedAfterTtl == 0 && prunedAfterTtl && wired,
+            $"W3A-15. RecentStuckEdgeMemory revalidates edges on inheritance and isolates members within same world (same={copiedSame} ttl={blockedBeforeExpiry}/{expiredAtTtl} other={copiedOtherAgent} dist={copiedDist1}/{copiedDist2} filt={filterKeptBlocked}/{filterDroppedLast} iso={sameWorldIsolates}/{worldChangeClearsAll} exp={copiedAfterTtl}/{prunedAfterTtl} wired={wired})");
     }
 }

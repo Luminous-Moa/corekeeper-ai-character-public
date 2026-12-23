@@ -1,6 +1,6 @@
 // 기지 공용 상자 분류 정리 K4 (2026-11-15, work/2026-11/2026-11-15-상자분류정리/design.md 2-1 ~ 2-4 · 3-1 · 8-1 SORT 4~8 · 11 · 13 · 17 · 42):
 // the roles kept (Core/AIChestRoles.cs) — the store file, the sync from the table's rows (first roles once on a Live table, a new row with
-// the placed g, a gone row, contents alone change nothing), the host's 뺌 · 정함 · 다시, ChangedMs without a basestock field, the place
+// the placed g, a gone row, contents alone change nothing), the host's 뺌 · 정함 · 다시, the place
 // check on the roles (review-k12 C9: AssignGroup), and the wiring read from the sources (all behind ChestSortActive, the main base only).
 using System;
 using System.Collections.Generic;
@@ -93,49 +93,25 @@ public static class ChestSortK4Tests
               && ChestRoleStore.Parse("{\"v\":1,\"bases\":{\"base\":3}}") == null,
             "2-1 no file → an empty store; another form → null (not used, never saved over)");
 
-        // ---- 5-4: ChangedMs from the read times (no basestock field)
-        var mark = new ChestChangeMark(); var mc = ChestSortTests.C(K(9, 9), 9, 9, ("Wood", 5));
-        long m1 = mark.Note(mc, 1000), m2 = mark.Note(mc, 3000);
-        mc.Items["Wood"] = 7; long m3 = mark.Note(mc, 5000), m4 = mark.Note(mc, 9000);
-        mc.Free = 3; long m5 = mark.Note(mc, 11000);
-        Check(m1 == 0 && m2 == 0 && m3 == 5000 && m4 == 5000 && m5 == 11000, $"5-4 ChangedMs: first seen 0, the same 0, changed → that read's time, then kept ({m1},{m2},{m3},{m4},{m5})");
-
-        // ---- 3-1 on the roles: 11 empty spares block (UnclassifiedRoom, no auto-assign); 13 all spares full → allowed (new chest starts as 여분 in k>=6, splits bundle in k<6)
-        var rp = ChestSortTests.Base18(); var tp = Sync(null, rp).Table;
-        var fp = new ChestPlaceFacts { IsChest = true, InBase = true, TableLive = true, BaseId = "base", Count = 2, Chests = rp, Roles = tp };
-        var dp = AIChestSort.PlaceAllowed(fp);
-        Check(!dp.Allow && dp.Fact.SkipKind == ChestSkipKind.UnclassifiedRoom && dp.Assign == null && dp.Group == -1 && AIChestSort.TakeSpare(tp, K(-1, -3), ChestGroup.Mineral, 700) && tp.Rank(K(-1, -3), ChestGroup.Mineral) >= 1,
-            $"11 · C9 skipped (empty spares < 70%): PlaceAllowed blocks without mutating roles; TakeSpare still assigns a spare when called");
-        var rf = ChestSortTests.Full(ChestSortTests.Base18()); var tf = Sync(null, ChestSortTests.Base18()).Table;
-        var df = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, TableLive = true, BaseId = "base", Count = 2, Chests = rf, Roles = tf });
-        var board = new ChestPlacingBoard(); board.Begin("base", "Claude", df.Group, 0); int pg = board.Placed("base", "Claude", 1000);
-        var rf2 = new List<SortChest>(rf); rf2.Add(ChestSortTests.C(K(8, 8), 8, 8));
-        var tf2 = Sync(tf, rf2, true, (x, y) => x == 8 && y == 8 ? pg : -1).Table;
-        Check(df.Allow && df.Count == 1 && df.Group == -1 && pg == -1 && tf2.Spare(K(8, 8)),
-            $"13 · 6 all spares full → one chest allowed (group -1 → 여분 in k>=6): '{df.Why}'");
+        // ---- 13 · 6 a chest placed with no group of its own: a spare in a base of k >= 6; one placed for a group (the widen store's): that group's next chest
+        ChestRoleTable Placed(int group)
+        {
+            var marks = new ChestPlacingBoard(); marks.Begin("base", "Claude", group, 0); int left = marks.Placed("base", "Claude", 1000);
+            var after = new List<SortChest>(ChestSortTests.Base18()) { ChestSortTests.C(K(8, 8), 8, 8) };
+            return Sync(Sync(null, ChestSortTests.Base18()).Table, after, true, (px, py) => px == 8 && py == 8 ? left : -1).Table;
+        }
+        var asSpare = Placed(-1); var asBlock = Placed(ChestGroup.Block);
+        Check(asSpare.Spare(K(8, 8)) && asBlock.Rank(K(8, 8), ChestGroup.Block) >= 1, $"13 · 6 the placed chest: 여분 with no group ({asSpare.Label(K(8, 8))}), [블록] when placed for the blocks ({asBlock.Label(K(8, 8))})");
+        var tf = Sync(null, ChestSortTests.Base18()).Table;
+        Check(AIChestSort.TakeSpare(tf, K(-1, -3), ChestGroup.Mineral, 700) && tf.Rank(K(-1, -3), ChestGroup.Mineral) >= 1, "11 · C9 TakeSpare makes a spare the group's next chest");
 
         Review34();
         Wiring();
     }
 
-    // 검수 review-k34 B1 (probe P2) · B4 (probe P4)
+    // 검수 review-k34 B4 (probe P4)
     static void Review34()
     {
-        // B1: empty spares block new chests without mutating spare roles across repeated asks
-        List<SortChest> Rows(bool full)
-        {
-            var l = new List<SortChest> { ChestSortTests.C("chest:M@1,0", 1, 0, ("CopperOre", 30)), ChestSortTests.C("chest:S1@2,0", 2, 0), ChestSortTests.C("chest:S2@3,0", 3, 0), ChestSortTests.C("chest:S3@4,0", 4, 0) };
-            l[0].Free = 10; if (full) ChestSortTests.Full(new List<SortChest> { l[0] });
-            return l;
-        }
-        ChestRoleTable Roles() { var t = new ChestRoleTable { Assigned = true }; t.Of("chest:M@1,0").R[ChestGroup.Mineral] = 1; foreach (var k in new[] { "chest:M@1,0", "chest:S1@2,0", "chest:S2@3,0", "chest:S3@4,0" }) t.Seen.Add(k); return t; }
-        ChestPlaceDecision Ask(List<SortChest> rows, ChestRoleTable t) => AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, TableLive = true, BaseId = "base", Count = 1, Chests = rows, Roles = t });
-        var roomRows = Rows(false); var roomT = Roles(); int given = 0;
-        for (int i = 0; i < 3; i++) { var d = Ask(roomRows, roomT); if (!d.Allow && d.Assign != null && AIChestSort.TakeSpare(roomT, d.Assign, d.AssignGroup, 0)) given++; }
-        var fullRows = Rows(true); var fullT = Roles(); int fullGiven = 0;
-        for (int i = 0; i < 3; i++) { var d = Ask(fullRows, fullT); if (!d.Allow && d.Assign != null) fullGiven++; }
-        Check(given == 0 && fullGiven == 0 && AIChestRoles.Text(roomT, roomRows).EndsWith("여분 3", StringComparison.Ordinal) && AIChestRoles.Text(fullT, fullRows).EndsWith("여분 3", StringComparison.Ordinal),
-            $"review-k34 B1 (probe P2): empty spares block without auto-assigning roles ({AIChestRoles.Text(fullT, fullRows)})");
         // B4: "bases" missing or not an object → another form (null): left unread, never saved over
         Check(ChestRoleStore.Parse("{\"v\":1,\"bases\":[1,2]}") == null && ChestRoleStore.Parse("{\"v\":1,\"other\":{\"x\":1}}") == null && ChestRoleStore.Parse("{\"v\":1}") == null
               && ChestRoleStore.Parse("{\"v\":1,\"bases\":{}}") != null && ChestRoleStore.Parse("   ") != null,
@@ -152,18 +128,16 @@ public static class ChestSortK4Tests
     }
     static void Wiring()
     {
-        string share = Src("AIShare.ChestSort.cs"), helper = Src("AIChestSortBase.cs"), chat = Src("AIPlayerSpikeMod.Chat.cs");
+        string share = Src("AIShare.ChestSort.cs"), chat = Src("AIPlayerSpikeMod.Chat.cs");
         string judge = Body(share, "private static ChestPlaceDecision Judge("), rolesFor = Body(share, "private static ChestRoleTable RolesFor("), placed = Body(share, "public static void ChestPlaced("),
             clear = Body(share, "public static void ChestSortClear("), cmd = Body(share, "private static void RolesCommand(");
-        string taken = Body(share, "public static void ChestTaken("), mark = Body(Src("AIPlanner.ChestSort.cs"), "private static ChestPlaceDecision ChestMarkPlan("),
-            markTaken = Body(Src("AIPlanner.ChestSort.cs"), "private static void ChestMarkTaken("), roles = Body(share, "private static ChestRoleStore Roles("), save = Body(share, "private static void SaveRoles(");
-        Check(judge.Contains("RolesFor(server, b, rows, live)") && judge.Contains("Roles = roles,") && !judge.Contains("TakeSpare")
-              && judge.IndexOf("ChestSortActive", StringComparison.Ordinal) < judge.IndexOf("RolesFor(", StringComparison.Ordinal),
-            "3-1 the check on the roles (behind ChestSortActive); the check itself gives no spare a group (review-k34 B1)");
-        Check(taken.Contains("if (t != null && AIChestSort.TakeSpare(t, d.Assign, d.AssignGroup, Unix))") && !mark.Contains("ChestTaken(") && markTaken.Contains("AIShare.ChestTaken(d);")
-              && Src("AIPlaces.cs").Contains("if (!cd.Allow) { if (fresh) { AIPlanner.AddEventRecord(EventRecord.StorageChestPlace(cd.Fact, host ? \"host\" : g.source), force: true); if (host) AIPlanner.NoteChestHostEvent(); AIShare.ChestTaken(cd); } }")
-              && Src("AIGoals.cs").Contains("AIShare.ChestTaken(d);   // review-k34 B1: a skip taken") && Src("AIBody.Commands.cs").Contains("AIShare.ChestTaken(d);   // the test command taken"),
-            "review-k34 B1 wiring: a spare takes the group only when the decision is taken (a place goal, a plan set, the host / test command) — never when a plan is only judged or an answer dropped");
+        string taken = Body(share, "public static void ChestTaken("), step = Body(Src("AIPlanner.ChestSort.cs"), "private static bool ChestStepBlocked("),
+            roles = Body(share, "private static ChestRoleStore Roles("), save = Body(share, "private static void SaveRoles(");
+        Check(judge.Contains("ChestSortActive") && !judge.Contains("RolesFor(") && !judge.Contains("Rows(") && !judge.Contains("TakeSpare"),
+            "3-1 the check reads no chest contents and no roles, and gives no spare a group");
+        Check(step.Contains("AIShare.ChestTaken(d);") && taken.Contains("PlacingBegin(d.BaseId, -1);")
+              && Src("AIPlaces.cs").Contains("AIShare.ChestTaken(cd);") && Src("AIGoals.cs").Contains("AIShare.ChestTaken(d);") && Src("AIBody.Commands.cs").Contains("AIShare.ChestTaken(d);"),
+            "review-k34 B1 wiring: the base's placing mark begins only when the decision is taken (a place goal, a craft step starting, the host / test command) — never when a plan comes");
         Check(rolesFor.Contains("if (ScopeOfBase(b) != ChestSortScope.Full) return null;") && cmd.Contains("if (ScopeOfBase(b) != ChestSortScope.Full)")
               && judge.Contains("ScopeOfBase(b) == ChestSortScope.None) return none;") && Body(share, "public static ChestSortScope SortScope(").Contains("return ScopeOfBase(b);")
               && share.Contains("public static ChestSortScope ScopeOfBase(ShareBase b) => !AITestSwitches.ChestSortActive ? ChestSortScope.None : AIChestSort.ScopeOf(true, b.Main, !b.Main);")
@@ -171,10 +145,10 @@ public static class ChestSortK4Tests
             "review-k34 B2: the three scope questions (the check, the roles, the roles command) all ask SortScope / ScopeOfBase — one line for N6");
         Check(rolesFor.Contains("AIChestRoles.Sync(t, rows, live,") && rolesFor.Contains("if (r.Table != null && !ReferenceEquals(r.Table, t)) st.Bases[b.Id] = r.Table;"),
             "2-2 · 2-3 synced from the table's rows; C9 the table Sync gives is the one kept");
-        Check(placed.Contains("int g = ChestPlacingBoard.Shared.Placed(b.Id, me, NowMs);") && placed.Contains("_placedG[PlacedKey(b.Id, x, y)] = (g, NowMs);"),
+        Check(placed.Contains("int g = ChestPlacingBoard.Shared.Placed(b.Id, me, NowMs, more);") && placed.Contains("_placedG[PlacedKey(b.Id, x, y)] = (g, NowMs);"),
             "2-3 the placed chest's g goes with its tile until its row comes");
-        Check(clear.Contains("_roles = null;") && clear.Contains("_rolesMemoryOnly = false;") && clear.Contains("_placedG.Clear();") && clear.Contains("AIChestSortBase.Clear();") && helper.Contains("if (v.Live) c.ChangedMs = _changes.Note(c, v.ReadMs);"),
-            "5-4 ChangedMs in the basestock helper from the read times; the world's roles / marks go with the world");
+        Check(clear.Contains("_roles = null;") && clear.Contains("_rolesMemoryOnly = false;") && clear.Contains("_placedG.Clear();"),
+            "the world's roles / marks go with the world");
         Check(share.Contains("\"AIPlayers\", worldId, ChestRoleStore.FileName") && roles.Contains("if (s == null) { _roles = new ChestRoleStore(); _rolesMemoryOnly = true;") && roles.Contains("never saved over")
               && save.Contains("if (_rolesMemoryOnly) { _rolesDirty = false; return; }") && save.IndexOf("_rolesMemoryOnly", StringComparison.Ordinal) < save.IndexOf("AIRecords.Writer.Replace", StringComparison.Ordinal),
             "2-1 · review-k34 B4: AIPlayers/<world>/chest-roles.json; a file of another form is left unread, never saved over, the roles kept in memory only");

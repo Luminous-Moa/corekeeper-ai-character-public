@@ -162,6 +162,47 @@ public static partial class StepResultTests
             && metaCopy.Ended != null && metaCopy.Ended.Item == "CopperBar"
             && metaCopy.CutTiles != null && metaCopy.CutTiles.Count == 1,
             "SR-D9 StepResult carries GoalRev/StopAnswerReport from StepEndIn and Copy() deep-copies Orders, Ended, and CutTiles");
+
+        // SR-D10: store failing with no_place (chest room shortage) annotates Basis when remaining steps also store to the same base
+        {
+            Func<string, string> baseOf = w => w == "base:tile:100,200" ? "outpost1" : "main";
+            var stFull = In(StepPath.ExecBlocked, "store Wood 10 base", "store");
+            stFull.Why = StepWhy.NoChestRoom; stFull.Basis = "상자 가득 참"; stFull.BasisCore = "상자 가득 참";
+            var rFull = AIStepResult.Decide(stFull);
+            var restSame = new List<(string Do, string Where)> { ("store", "base:main") };
+            AIStepResult.NoteRemainingStoreBlocked(rFull, restSame, baseOf, "chest:-5,-1");
+            bool appendedOnce = rFull.ChestRoomShort && rFull.Basis == "상자 가득 참 · " + AIStepResult.RemainingStoreBlockedNote
+                && rFull.Basis.StartsWith(rFull.BasisCore, StringComparison.Ordinal);
+            AIStepResult.NoteRemainingStoreBlocked(rFull, restSame, baseOf, "chest:-5,-1");
+            bool idempotent = rFull.Basis == "상자 가득 참 · " + AIStepResult.RemainingStoreBlockedNote;
+
+            var stEmptyBasis = In(StepPath.CannotStart, "store Wood 10 base", "store");
+            stEmptyBasis.Why = StepWhy.NoChestRoom;
+            var rEmptyBasis = AIStepResult.Decide(stEmptyBasis);
+            AIStepResult.NoteRemainingStoreBlocked(rEmptyBasis, new List<(string Do, string Where)> { ("store", null) }, null, "base");
+            bool fallbackSameBase = rEmptyBasis.Basis == AIStepResult.RemainingStoreBlockedNote;
+
+            var rDiffBase = AIStepResult.Decide(stFull);
+            AIStepResult.NoteRemainingStoreBlocked(rDiffBase, new List<(string Do, string Where)> { ("store", "base:tile:100,200") }, baseOf, "base:main");
+            bool diffBaseUntouched = rDiffBase.Basis == "상자 가득 참";
+
+            var rIntervening = AIStepResult.Decide(stFull);
+            AIStepResult.NoteRemainingStoreBlocked(rIntervening, new List<(string Do, string Where)> { ("place", "base:main"), ("store", "base:main") }, baseOf, "base:main");
+            bool interveningBlocksNote = rIntervening.Basis == "상자 가득 참";
+
+            var rInterveningTake = AIStepResult.Decide(stFull);
+            AIStepResult.NoteRemainingStoreBlocked(rInterveningTake, new List<(string Do, string Where)> { ("take", "base:main"), ("store", "base:main") }, baseOf, "base:main");
+            bool interveningTakeBlocksNote = rInterveningTake.Basis == "상자 가득 참";
+
+            var stNoBagItem = In(StepPath.CannotStart, "store Wood 10 base", "store");
+            var rNoBagItem = AIStepResult.Decide(stNoBagItem);
+            AIStepResult.NoteRemainingStoreBlocked(rNoBagItem, restSame, baseOf, "base");
+            bool nonChestFullUntouched = !rNoBagItem.ChestRoomShort && rNoBagItem.Basis == "";
+
+            var rCopy = rFull.Copy();
+            Check(appendedOnce && idempotent && fallbackSameBase && diffBaseUntouched && interveningBlocksNote && interveningTakeBlocksNote && nonChestFullUntouched && rCopy.ChestRoomShort,
+                "SR-D10 NoteRemainingStoreBlocked appends remaining-store notice only on chest-room-short store no_place with consecutive same-base store");
+        }
     }
 
     // local time → unix (the clock words are by the local day)
@@ -281,6 +322,101 @@ public static partial class StepResultTests
         finally { try { Directory.Delete(tmpDir, true); } catch { } }
         Check(ExpReport.ClsKo("ground_mismatch") == "땅이 씨앗과 안 맞음" && ExpReport.ClsKo("held_tiles") == "실패해 잠시 빼 둔 칸" && ExpReport.ClsKo("no_target") == "받는 사람 없음"
             && ExpReport.ClsKo("no_spot") == "놓을 칸 없음" && ExpReport.ClsKo("no_item") == "가방에 없음" && ExpReport.ClsKo("stalled") == "진척 없음", "SR-X4 the new class words");
+
+        // SR-BOSS: boss hunt failure classes (ClsOf -> ClsKo -> ExpResolve.Judge -> KeyPart) and unclassified fallback
+        Check(AIStepResult.ClsOf(StepWhy.BossFirepower) == "boss_firepower"
+            && AIStepResult.ClsOf(StepWhy.BossDefeat) == "boss_defeat"
+            && AIStepResult.ClsOf(StepWhy.BossMissing) == "boss_missing"
+            && AIStepResult.ClsOf(StepWhy.BossUnsupported) == "boss_unsupported"
+            && ExpReport.ClsKo("boss_firepower") == "보스전 화력 부족"
+            && ExpReport.ClsKo("boss_defeat") == "보스전 패배"
+            && ExpReport.ClsKo("boss_missing") == "보스 못 찾음"
+            && ExpReport.ClsKo("boss_unsupported") == "미지원 보스",
+            "SR-BOSS1 ClsOf and ClsKo map all 4 boss hunt failure classes");
+
+        var baseFight = new ExpCond { weaponLv = 5, armorLv = 4, hpMax = 200, seen = 100, seenUnit = 1 };
+        var sameFight = new ExpCond { weaponLv = 5, armorLv = 4, hpMax = 200, seen = 100, seenUnit = 1 };
+        var downgradedFight = new ExpCond { weaponLv = 3, armorLv = 2, hpMax = 150, seen = 500, seenUnit = 1 };
+        var upgradedWpn = new ExpCond { weaponLv = 7, armorLv = 4, hpMax = 200, seen = 100, seenUnit = 1 };
+        var upgradedHp = new ExpCond { weaponLv = 5, armorLv = 4, hpMax = 230, seen = 100, seenUnit = 1 };
+        var moreLandBoss = new ExpCond { weaponLv = 5, armorLv = 4, hpMax = 200, seen = 100 + ExpResolve.SeenStep, seenUnit = 1 };
+
+        var fpRun = new List<ExpRun> { new ExpRun { key = "hunt:BossLarva", outcome = "blocked", cls = "boss_firepower", play1 = 100, c1 = baseFight } };
+        var fpSameV = ExpResolve.Judge(fpRun, sameFight, 200, -1, -1, -1, out string fpSameWhy, out _);
+        var fpDownV = ExpResolve.Judge(fpRun, downgradedFight, 200, -1, -1, -1, out _, out _);
+        var fpUpV = ExpResolve.Judge(fpRun, upgradedWpn, 200, -1, -1, -1, out string fpUpWhy, out _);
+
+        var defRun = new List<ExpRun> { new ExpRun { key = "hunt:SlimeBoss", outcome = "blocked", cls = "boss_defeat", play1 = 100, c1 = baseFight } };
+        var defDownV = ExpResolve.Judge(defRun, downgradedFight, 200, -1, -1, -1, out _, out _);
+        var defUpV = ExpResolve.Judge(defRun, upgradedHp, 200, -1, -1, -1, out string defUpWhy, out _);
+
+        var missRun = new List<ExpRun> { new ExpRun { key = "hunt:BossLarva", outcome = "blocked", cls = "boss_missing", play1 = 100, c1 = baseFight } };
+        var missSameV = ExpResolve.Judge(missRun, sameFight, 200, -1, -1, -1, out string missSameWhy, out _);
+        var missFoundV = ExpResolve.Judge(missRun, moreLandBoss, 200, -1, -1, -1, out _, out _);
+
+        var unsupRun = new List<ExpRun> { new ExpRun { key = "hunt:OctopusBoss", item = "OctopusBoss", outcome = "blocked", cls = "boss_unsupported", play1 = 100, c1 = baseFight } };
+        var unsupLaterV = ExpResolve.Judge(unsupRun, new ExpCond { weaponLv = 15, armorLv = 15, hpMax = 900, seen = 5000, seenUnit = 1 }, 50000, -1, -1, -1, out string unsupWhy, out _);
+
+        // Coordinate-only hunt (no item / key=="hunt") with boss_unsupported must NOT permanently block other coordinates (Astra 2-5)
+        var coordUnsupRun = new List<ExpRun> { new ExpRun { key = "hunt", item = "", outcome = "blocked", cls = "boss_unsupported", play1 = 100, c1 = baseFight } };
+        var coordUnsupStaleV = ExpResolve.Judge(coordUnsupRun, sameFight, 50000, -1, -1, -1, out _, out _);
+
+        // boss_defeat uses cDown ahead of EndCond so recovering a grave (bag slots 10+) is NOT mistaken for a gear upgrade (Opus 2-2)
+        var downBeforeGrave = new ExpCond { weaponLv = 7, armorLv = 5, hpMax = 250, seen = 100, seenUnit = 1 };
+        var endAfterGraveDrop = new ExpCond { weaponLv = 3, armorLv = 5, hpMax = 250, seen = 100, seenUnit = 1 };
+        var graveDefRun = new List<ExpRun> { new ExpRun { key = "hunt:SlimeBoss", item = "SlimeBoss", outcome = "blocked", cls = "boss_defeat", play1 = 100, c1 = endAfterGraveDrop, cDown = downBeforeGrave } };
+        var graveRecoverV = ExpResolve.Judge(graveDefRun, new ExpCond { weaponLv = 7, armorLv = 5, hpMax = 250, seen = 100, seenUnit = 1 }, 200, -1, -1, -1, out _, out _);
+        var graveRealUpgradeV = ExpResolve.Judge(graveDefRun, new ExpCond { weaponLv = 9, armorLv = 5, hpMax = 250, seen = 100, seenUnit = 1 }, 200, -1, -1, -1, out string graveUpWhy, out _);
+
+        // hunt CannotStart maps to boss_missing by default and preserves explicit boss_unsupported (Astra 1-7)
+        AIStepRefusal.Clear();
+        AIStepRefusal.WhyWords("미지원 보스", StepWhy.BossUnsupported);
+        var takenRefusal = AIStepRefusal.Take();
+        var afterTakeRefusal = AIStepRefusal.Take();
+        var huntStartMissing = AIStepResult.Decide(new StepEndIn { Path = StepPath.CannotStart, GoalDo = "hunt", Why = StepWhy.None, Step = "hunt SlimeBoss", Detail = "위치 모름" });
+        var huntStartUnsup = AIStepResult.Decide(new StepEndIn { Path = StepPath.CannotStart, GoalDo = "hunt", Why = StepWhy.BossUnsupported, Step = "hunt OctopusBoss", Detail = "미지원" });
+
+        var emptyClsRun = new List<ExpRun> { new ExpRun { key = "hunt:Unknown", outcome = "blocked", cls = "", play1 = 100, c1 = baseFight } };
+        string emptyClsJson = ExpReport.KeyPart(emptyClsRun, sameFight, 200, null, null);
+
+        Check(fpSameV == ExpVerdict.Standing && fpSameWhy.Contains("무기·방어구·체력 그대로")
+            && fpDownV == ExpVerdict.Standing
+            && fpUpV == ExpVerdict.Changed && fpUpWhy.Contains("무기 레벨 5→7")
+            && defDownV == ExpVerdict.Standing
+            && defUpV == ExpVerdict.Changed && defUpWhy.Contains("최대 체력 200→230")
+            && missSameV == ExpVerdict.Standing && missSameWhy.Contains("그 뒤 새로 본 땅 없음")
+            && missFoundV == ExpVerdict.Changed
+            && unsupLaterV == ExpVerdict.Standing && unsupWhy == "아직 지원하지 않는 보스"
+            && coordUnsupStaleV == ExpVerdict.Stale
+            && graveRecoverV == ExpVerdict.Standing
+            && graveRealUpgradeV == ExpVerdict.Changed && graveUpWhy.Contains("무기 레벨 7→9")
+            && AIStepResult.ClsOfDo("hunt") == "boss_missing"
+            && takenRefusal.Kind == StepWhy.BossUnsupported && afterTakeRefusal.Kind == StepWhy.None
+            && huntStartMissing.Cls == "boss_missing" && huntStartUnsup.Cls == "boss_unsupported"
+            && emptyClsJson.Contains("막힘(원인 미분류: 이전 상태 그대로")
+            && !emptyClsJson.Contains("막힘(: "),
+            $"SR-BOSS2 boss block resolve verdicts (upgrade=Changed, downgrade=Standing, unsupported=Standing, coord-unsupported=Stale, cDown grave guard, hunt CannotStart) & unclassified fallback ({emptyClsJson})");
+
+        // Consecutive 2 downs (1st wpn=7 -> 2nd grave-dropped wpn=3) keeps max combat spec (7) in Open.cDown so recovering 1st grave stays Standing
+        string tmpBossDown = Path.Combine(Path.GetTempPath(), "exp-bossdown-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var rec2 = new ExpRecorder(tmpBossDown, "w", "c") { Clock = () => 2000 };
+            rec2.Load();
+            var tok = new object();
+            rec2.GoalStart(tok, null, "hunt:SlimeBoss", "hunt", "SlimeBoss", 0, "llm:b#1",
+                new ExpCond { weaponLv = 7, armorLv = 5, hpMax = 250, seen = 100, seenUnit = 1 });
+            rec2.Down(new[] { "SlimeBoss" }, "1st down", new ExpCond { weaponLv = 7, armorLv = 5, hpMax = 250, seen = 100, seenUnit = 1 });
+            rec2.Down(new[] { "SlimeBoss" }, "2nd down after grave drop", new ExpCond { weaponLv = 3, armorLv = 5, hpMax = 250, seen = 105, seenUnit = 1 });
+            bool maxKeptInOpen = rec2.Open != null && rec2.Open.cDown != null && rec2.Open.cDown.weaponLv == 7 && rec2.Open.cDown.seen == 105;
+            rec2.GoalEnd(tok, "연속 2회 쓰러짐", "blocked", "boss_defeat", 0,
+                new ExpCond { weaponLv = 3, armorLv = 5, hpMax = 250, seen = 105, seenUnit = 1 }, null, null);
+            var vRecover1stGrave = ExpResolve.Judge(rec2.Book.Rows, new ExpCond { weaponLv = 7, armorLv = 5, hpMax = 250, seen = 105, seenUnit = 1 }, 100, -1, -1, -1, out _, out _);
+            var vRealUpgrade2 = ExpResolve.Judge(rec2.Book.Rows, new ExpCond { weaponLv = 8, armorLv = 5, hpMax = 250, seen = 105, seenUnit = 1 }, 100, -1, -1, -1, out string up2Why, out _);
+            Check(maxKeptInOpen && vRecover1stGrave == ExpVerdict.Standing && vRealUpgrade2 == ExpVerdict.Changed && up2Why.Contains("무기 레벨 7→8"),
+                $"SR-BOSS3 consecutive 2-down Open.cDown preserves max combat spec (openMax={maxKeptInOpen}, recover={vRecover1stGrave}, up={vRealUpgrade2})");
+        }
+        finally { try { Directory.Delete(tmpBossDown, true); } catch { } }
     }
 
     // SR-W: the bridge's memrender.mjs words are the C# table's
@@ -570,14 +706,10 @@ public static partial class StepResultTests
             "SR-H16 the places that keep what the plan keeps read the held plan too (station rows, smelt shares, gear use, store routes)");
         Check(RoslynRules.HasCall(held, "AIPlanHoldRules.OtherGoalRefused"),
             "SR-H17 another real goal running: the held step is neither started again nor accepted (last_answer_rejected)");
-        var carryCalls = bt.DescendantNodes().OfType<InvocationExpressionSyntax>().Concat(sbt.DescendantNodes().OfType<InvocationExpressionSyntax>())
-            .Where(inv => RoslynRules.MatchesCall(inv, "Carry")).ToList();
-        bool carryNoActiveBranch = !carryCalls.Any(inv => inv.ArgumentList.Arguments.Any(a => RoslynRules.HasMemberAccess(a, ".Active")));
         Check(RoslynRules.HasMemberAccess(door, "AIPlanner.PlanKeeps") && RoslynRules.HasMemberAccess(widen, "AIPlanner.PlanKeeps")
             && pl.DescendantNodes().OfType<PropertyDeclarationSyntax>().Any(p => p.Identifier.ValueText == "PlanKeeps" && RoslynRules.HasMemberAccess(p, "S.Plan.Keeps"))
-            && carryNoActiveBranch && carryCalls.Count == 5
             && !RoslynRules.HasCall(sr, "BagTidyHeld"),
-            $"SR-H18 a held plan keeps its names without preparing storage ({carryCalls.Count} Carry calls)");
+            "SR-H18 a held plan keeps its names without preparing storage");
         // SR-B: the brief's sentences and the Core answers they describe
         string brief = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")).Replace("\r\n", "\n");
         var r = AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, Step = "craft X", InPlan = true, PlanAt = 2, PlanOf = 3, Detail = "재료 부족" });
@@ -752,17 +884,17 @@ public static partial class StepResultTests
             && share.DescendantNodes().OfType<PropertyDeclarationSyntax>().Any(p => p.Identifier.ValueText == "MyWalk" && RoslynRules.HasMemberAccess(p, "M.Walk")),
             "SR-HS6 HoldNow walks the plan once before Hold when the record does not fit (PublishShareWalk: craft script on, the plan still running)");
 
-        // SR-HS7: the board's Wheres of a held plan (another member's idle sort leaves those chests): from the held step on
+        // SR-HS7: the board's Wheres of a held plan (another member's idle take of marked gear leaves those chests): from the held step on
         var q7 = new AIPlanQueue(); q7.Set("llm:a#7", s6); q7.Advance();
         var runW = q7.KeepsWheresAhead();
         Check(runW.Count == 1 && runW[0] == chest, "SR-HS7 running at step 2: the places after it (its own goal holds its place)");
         q7.Hold(AIStepResult.Decide(In(StepPath.CannotStart, "craft CopperHelm 1")), 0f);
         var heldW = q7.KeepsWheresAhead();
         Check(heldW.Count == 2 && heldW.Contains("station:Workbench@0,2") && heldW.Contains(chest), "SR-HS7 held at step 2: the held step's place and the later ones");
-        var sf = new SortSkipFacts { Rows = new List<SortChest> { new SortChest { Key = "c", X = -2, Y = 1 } }, OtherWheres = heldW };
+        var sf = new UnusedSkipFacts { Rows = new List<SortChest> { new SortChest { Key = "c", X = -2, Y = 1 } }, OtherWheres = heldW };
         var skip = new HashSet<string>(); var why = new List<string>();
-        AIChestSortIdle.Skips(sf, skip, new HashSet<string>(), why);
-        Check(skip.Contains("c") && why.Exists(w => w.Contains("남의 계획")), "SR-HS7 another member's idle sort leaves the held plan's take chest");
+        AIUnusedMove.UnusedSkips(sf, skip, new HashSet<string>(), why);
+        Check(skip.Contains("c") && why.Exists(w => w.Contains("남의 계획")), "SR-HS7 another member's idle take of marked gear leaves the held plan's take chest");
         q7.ReleaseHeld("버림(hold) — 막힘");
         Check(q7.KeepsWheresAhead().Count == 0, "SR-HS7 a plan let go keeps no places");
         var wb = RoslynRules.Parse("AIShare.WorldBoard.cs");

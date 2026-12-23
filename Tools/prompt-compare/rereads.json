@@ -13,7 +13,7 @@
     "effects": "v3: 33행 69자리(row 1~33). file·anchors(또는 files): 상태를 쓰는 자리. call: 그것을 부르는 한 단계 위 자리(대개 AIReportGather.cs의 Gather 걸음). how: G(부작용 함수를 Gather가 그대로 부르고 값·글을 담음) / S(생산 함수를 가르고 Gather는 쓰기만) / P(첫 로드를 Gather가 먼저 부름) / gone(없앤 두 번째 부름). note: 설계와 다르게 글째 담은 까닭",
     "gather_order": "AIReportGather.Run이 부작용을 내는 차례(at: Run 본문의 그 부름 글자). bunch: 원래 한 문장(AIPlanReport의 그 줄)에서 함께 나던 자리 — 겹 렌더 옛 사본은 그 문장 앞에 몰아 멈춘다 (:185은 셋: E19a Take·E33 CanFarm·E18a)"
   },
-  "counts_note": "가방 자율 정리에서 보관 예고 관련 4자리 퇴역, 남김 설정과 장비 질문의 기록 4자리 명시. v2(단계 1): effects 33행 65자리 = v1 26행 38자리 + 넓힌 16 + 새 7행 11(E27a~d·E28a·b·E29·E30·E31·E32·E33). 단계 1 설계 2-1·2-2 v3(단계 2 S2a): gather_order 끝에 읽기만 걸음 G2(GoalFactsGather), (d) C9·C18 absent. 단계 2 S2c: (c) R8·R9·R10 absent(곁 값 goal_facts).",
+  "counts_note": "가방 자율 정리에서 보관 예고 관련 4자리 퇴역, 장비 질문의 기록 1자리 명시, 남김 설정 기록 3자리 퇴역. v2(단계 1): effects 33행 65자리 = v1 26행 38자리 + 넓힌 16 + 새 7행 11(E27a~d·E28a·b·E29·E30·E31·E32·E33). 단계 1 설계 2-1·2-2 v3(단계 2 S2a): gather_order 끝에 읽기만 걸음 G2(GoalFactsGather), (d) C9·C18 absent. 단계 2 S2c: (c) R8·R9·R10 absent(곁 값 goal_facts).",
   "bridge": [
     {
       "id": "R1",
@@ -1615,7 +1615,9 @@
     {
       "id": "E14f",
       "row": 14,
-      "how": "G",
+      "how": "gone",
+      "absent": true,
+      "why": "남김 설정의 계획 귀속과 이월이 없어 보고 직전에 옮길 것이 없음",
       "fn": "AIBagStash.Carry",
       "file": "Assets/AIPlayerSpike/Scripts/Core/AIBagStash.cs",
       "anchors": [
@@ -1633,7 +1635,9 @@
     {
       "id": "E14g",
       "row": 14,
-      "how": "G",
+      "how": "gone",
+      "absent": true,
+      "why": "남김 설정 보고가 없어 전송 표시를 두지 않음",
       "fn": "AIBagStash.KeptEmpty",
       "file": "Assets/AIPlayerSpike/Scripts/Core/AIBagStash.cs",
       "anchors": [
@@ -1650,7 +1654,9 @@
     {
       "id": "E14h",
       "row": 14,
-      "how": "G",
+      "how": "gone",
+      "absent": true,
+      "why": "남김 설정 보고가 없어 전송 표시를 두지 않음",
       "fn": "AIBagStash.KeptTold",
       "file": "Assets/AIPlayerSpike/Scripts/Core/AIBagStash.cs",
       "anchors": [

@@ -138,6 +138,10 @@ public static partial class BaseWidenTests
                       && door.Contains("AIBasePlan.Widen.CraftTried.Add(_id);") && door.Contains("if (AIHostUse.Using(AIBaseTidyRun.HostUse(), ct.x, ct.y, 1, 1)) continue;") && door.Contains("new PlaceSkill(_door, spot, false, stand, true)")
                       && door.Contains("if (_full) AIBaseWiden.DoorWaitNext(_wait, unix); else AIBaseWiden.DoorWaitSkip(_wait, _source);") && door.Contains("plan = AIBaseWiden.CraftNeed(per, 1, bag, held ? null : bench, others, held);"),
             "BASEWIDENDOOR the door skill: ⑤ a chest into tried as it is picked (before the walk — 꼭1), one craft a door step, the chest the host has open skipped (3.10), the door hung from the inside, a door_wait turn that hung nothing skips its source / steps the look (꼭2), the materials by CraftNeed (X0-9 · 하3)");
+        Program.Check(Body(door, "BodyInput Ended(World server, Entity player, BasePlanRecord rec, AISkill s, bool ok, float now)")
+                      .Contains("if (s is TakeSkill mat && mat.Received < mat.Asked) return NoDoor(rec, $\"재료를 모자라게 꺼냄: {mat.Received}/{mat.Asked}개\");")
+                      && door.Contains("if (_back.Received < _back.Asked) Log($\"door_store {Me}: own {_item} {_back.Asked - _back.Received}개 not taken back\");"),
+            "BASEWIDENDOOR a door material taken short (3 of 5) ends that door try; own doors taken back short are logged");
         Program.Check(run.Contains("string want = AIBaseWidenSteps.DoorWant(d, members);") && steps.Contains("string r = AIEdge.WidenRepick(server, player, dug, keep, out var oldGaps, out var newGaps);")
                       && edge.Contains("if (door.HasValue && s.inside.Contains(door.Value)) { s.door = firstKeep; s.doorSidesEW = null; }") && edge.Contains("else { s.door = door; s.doorSidesEW = sides; }")
                       && edge.Contains("if (math.distance(me.xz, (float2)s.seed) > Window) return \"far\";"),

@@ -66,6 +66,18 @@ namespace ErrandScene
                 if (MainRoleChest.TryGetValue(it, out var t)) { var m = AIBase.Known.Find(c => math.all(c.tile == t)); if (m != null) picks.Add((m, it)); }
             return true;
         }
+        // a store naming an area: its base's roles decide (AreaRolesDecide) — the first chest inside the area with room
+        public static bool AreaRolesDecide;
+        public static bool StoreRoledChestsFor(World world, Entity player, string where, List<ObjectID> items, out List<(AIBase.ChestMem m, ObjectID it)> picks, ChestBlocks blocks = null)
+        {
+            string area = where != null && where.StartsWith("base:area:", StringComparison.Ordinal) ? where.Substring(5) : where;
+            if (!AIChestAreas.IsArea(area)) return AIInventory.IsBaseWhere(where) ? StoreRoledChestsMain(world, player, items, out picks, blocks) : StoreRoledChests(world, player, items, out picks, blocks);
+            picks = new List<(AIBase.ChestMem, ObjectID)>();
+            if (!AITestSwitches.ChestSortActive || !AreaRolesDecide) return false;
+            var m = AIBase.Known.Find(c => AIChestAreas.Holds(area, c.tile) && !c.full);
+            if (m != null) foreach (var it in items) picks.Add((m, it));
+            return true;
+        }
         public static List<ShareBase> SharedBases()
         {
             var l = new List<ShareBase>();
@@ -120,7 +132,7 @@ namespace ErrandScene
 
         static void Reset(bool sortOn, bool rolesDecide)
         {
-            AITestSwitches.ChestSortActive = sortOn; AIShare.RolesDecide = rolesDecide; AIShare.RoleChest.Clear(); AIShare.SortedTiles.Clear(); AIShare.MainRolesDecide = false; AIShare.MainRoleChest.Clear();
+            AITestSwitches.ChestSortActive = sortOn; AIShare.RolesDecide = rolesDecide; AIShare.RoleChest.Clear(); AIShare.SortedTiles.Clear(); AIShare.MainRolesDecide = false; AIShare.MainRoleChest.Clear(); AIShare.AreaRolesDecide = false;
             AIBase.Known.Clear(); AIBase.BaseTiles.Clear(); AIBase.Bag.Clear(); AIBase.PickTiles.Clear(); AIInventory.CoreSide.Clear(); AIInventory.VisibleTiles.Clear(); AIInventory.JustLookedAt = null;
             AIBase.Known.Add(new AIBase.ChestMem { id = 1, tile = Ck });                                          // the base chest, far
             AIBase.Known.Add(new AIBase.ChestMem { id = 2, tile = Outside, takeRows = { ObjectID.CopperOre } });   // outside every base, near
@@ -197,7 +209,7 @@ namespace ErrandScene
             C(Run(new AIGoal { kind = GoalKind.Give, item = ObjectID.Wood }) == null && Run(new AIGoal { kind = GoalKind.None }) == null, "F1-7 a give / no goal: no row");
 
             // 8. (F1 검수 사소 2) sorting on, the roles not deciding where the AI stands: no 'any chest' errand into a sorted base's chest
-            // (AIShare.PrepStoreOk, as Candidates' loops) — an unsorted outpost's chest instead; a store naming an area as asked
+            // (AIShare.PrepStoreOk, as Candidates' loops) — an unsorted outpost's chest instead; a store naming an area the same
             Reset(true, false); AIShare.SortedTiles.Add(Ck);
             C(Run(Bare()) == null, "F1-8 on, the base chest Ck in a sorted base (roles not deciding here): a bare store gets no 'any chest' errand into it");
             AIBase.BaseTiles.Add(Outpost); AIBase.Known.Add(new AIBase.ChestMem { id = 3, tile = Outpost });
@@ -205,7 +217,8 @@ namespace ErrandScene
             C(r != null && math.all(r.tile == Outpost), "F1-8 on: the unsorted outpost's chest instead of the sorted base's Ck — " + (r?.key ?? "null"));
             AIBase.Known.RemoveAll(m => math.all(m.tile == Outpost) || math.all(m.tile == Outside));
             r = Run(new AIGoal { kind = GoalKind.Store, where = "area:-82,32,10" });
-            C(r != null && math.all(r.tile == Ck), "F1-8 on, where=area:…: the sorted base's chest as asked (a named place is not filtered)");
+            var one = Run(new AIGoal { kind = GoalKind.Store, where = "chest:-82,32" });
+            C(r == null && one != null && math.all(one.tile == Ck), "F1-8 on, where=area:…: no 'any chest' errand into the sorted base's chest either; the chest itself named: as asked");
             Reset(false, false); AIShare.SortedTiles.Add(Ck); AIBase.Known.RemoveAll(m => math.all(m.tile == Outside));
             r = Run(Bare());
             C(r != null && math.all(r.tile == Ck), "F1-8 off: no sorted-base filter (as before)");
@@ -249,7 +262,7 @@ namespace ErrandScene
             C(Run(Bare()) == null, "F1-10 on, the main base's role chest full too: no row");
             Outpost6(true); AIShare.MainRoleChest[ObjectID.Wood] = Ck;
             C(Run(new AIGoal { kind = GoalKind.Store, where = "chest:" + Outpost.x + "," + Outpost.y }) == null, "F1-10 on, where=chest:x,y (the full outpost chest): that chest only, no main-base fallback");
-            // where=area: the chest order as before (F1-8: a named place is not filtered) — the main-base step adds nothing to it
+            // where=area: the main-base step adds nothing to it
             var withMain = Run(new AIGoal { kind = GoalKind.Store, where = "area:40,40,4" });
             AIShare.MainRolesDecide = false;
             var noMain = Run(new AIGoal { kind = GoalKind.Store, where = "area:40,40,4" });
@@ -263,6 +276,16 @@ namespace ErrandScene
             C(AIShare.MainCalls > 0, "F1-10 on, a bare store, every chest full: the main-base step asked (the area check above can fail) — calls " + AIShare.MainCalls);
             Outpost6(true); AIShare.MainRoleChest[ObjectID.Wood] = Ck;
             C(!Room("chest:40,40", false) && !Room("area:40,40,4", false), "F1-10 on, a named place: the old count (no main-base room)");
+            // T5a an area of a sorted base, its roles deciding: a chest inside the area only; none there takes it → no row, though another has room
+            Reset(true, true); AIShare.SortedTiles.Add(Ck); AIShare.AreaRolesDecide = true;
+            var beside = new int2(-79, 32); AIBase.BaseTiles.Add(beside); AIBase.Known.Insert(0, new AIBase.ChestMem { id = 6, tile = beside });
+            foreach (var it in new[] { ObjectID.CopperOre, ObjectID.Wood, ObjectID.Torch }) { AIShare.RoleChest[it] = beside; AIShare.MainRoleChest[it] = beside; }
+            AIShare.MainRolesDecide = true; AIShare.MainCalls = 0;
+            r = Run(new AIGoal { kind = GoalKind.Store, where = "area:-82,32,2" });
+            AIBase.Known.Find(m => math.all(m.tile == Ck)).full = true;
+            var areaNone = Run(new AIGoal { kind = GoalKind.Store, where = "area:-82,32,2" });
+            C(r != null && math.all(r.tile == Ck) && areaNone == null && AIShare.MainCalls == 0, "T5a on, where=area:…, its roles deciding: the chest inside the area; full → no row, not the role chest outside it — " + (r?.key ?? "null") + " / " + (areaNone?.key ?? "null"));
+            Outpost6(true); AIShare.MainRoleChest[ObjectID.Wood] = Ck;
             // 검수 중요 1: the old count first — room there: the main-base pick not asked; none there: asked
             AIShare.MainCalls = 0; C(Room("", true) && AIShare.MainCalls == 0, "F1-10 on, roles not deciding here, the old count has room: true without asking the main base — calls " + AIShare.MainCalls);
             AIShare.MainCalls = 0; C(Room("", false) && AIShare.MainCalls == 1, "F1-10 on, the old count has none: the main base asked once and takes Wood — calls " + AIShare.MainCalls);
@@ -573,7 +596,7 @@ namespace ErrandScene
             // 검수 중요 2: base is the main base in the code (ChestWhere's base context, StoreBase, the home walk) — the brief no longer says
             // 'base … 지금 선 기지부터'; the omitted where is the one that starts at the base I stand in
             C(!brief.Contains("base로 주면 지금 선 기지부터") && brief.Contains("base는 본 기지이며") && brief.Contains("품목 지정 보관에서 where 생략(상자 정리 ON) 시 현재 기지→본 기지·기지 밖 미사용")
-                && brief.Contains("본 기지 넣기·정리는 코드가 용도 상자로 보낸다"),
+                && brief.Contains("본 기지에서 상자·구역을 지목하지 않은 store는 코드가 용도 상자를 고르고, 용도 상자가 가득 차면 [안 씀]을 뺀 다른 상자의 빈칸에 넣는다"),
                 "BP-P5 brief.md: base is the main base, the omitted where starts at the base I stand in (sorting on), the role note on the main base");
             // base 통일 (사용자 결정 "기지라고만 하면 코어쪽 우선"): base's main-base chests wherever I stand, and how it differs from base:main
             C(brief.Contains("base는 본 기지이며 자리 없으면 상자 배치·제작 가능") && brief.Contains("기지 where는 그 기지 내 한정, 상자 미마련"),

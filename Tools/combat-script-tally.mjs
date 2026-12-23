@@ -92,7 +92,7 @@ export function tally(text, who = null) {
     if (s.startsWith('COMBAT-SCRIPT many take ')) c.manyTakes++;
     else if ((x = /^COMBAT-SCRIPT many engage fight=#\d+ (stay|leave) worst=(\S*) oneHit=(-?\d+)/.exec(s))) { if (x[1] === 'stay') c.manyStay++; else c.manyLeave++; c.manyOneHit.push(x[2] + ':' + x[3]); }   // 결함 3: the take's one hit (stay / leave)
     else if (s.startsWith('COMBAT-SCRIPT many shift ')) { const k = (x = / from=(\S+) to=(\S+)/.exec(s)) ? x[1] + '>' + x[2] : '?'; c.manyShifts[k] = (c.manyShifts[k] || 0) + 1; }
-    else if (s.startsWith('COMBAT-SCRIPT many dodge ')) { c.manyDodges++; if (/ forced=1/.test(s)) c.manyDodgeForced++; }
+    else if (s.startsWith('COMBAT-SCRIPT many dodge ')) { if (/ again=1\b/.test(s)) continue; c.manyDodges++; if (/ forced=1/.test(s)) c.manyDodgeForced++; }
     else if (s.startsWith('COMBAT-SCRIPT many switch ')) { const k = (x = / to=(\w+) why=([\w:-]+)/.exec(s)) ? x[1] + ':' + x[2].split(':')[0] : '?'; c.manySwitch[k] = (c.manySwitch[k] || 0) + 1; }
     else if (s.startsWith('COMBAT-SCRIPT many end ')) { c.manyEnds++; const g = (n) => (x = new RegExp(' ' + n + '=([0-9.]+)').exec(s)) ? +x[1] : 0; c.manyEndHits += g('hitsTaken'); c.manyEndShots += g('shots'); c.manyEndCornered += g('cornered'); c.manyEndFlips += g('modeFlips'); c.manyEndSecs += g('secs'); const wk = (x = / walk=(\w+)/.exec(s)) ? x[1] : '-'; const w = c.manyWalk[wk] || (c.manyWalk[wk] = { n: 0, hits: 0, shots: 0, secs: 0, flips: 0, cornered: 0 }); w.n++; w.hits += g('hitsTaken'); w.shots += g('shots'); w.secs += g('secs'); w.flips += g('modeFlips'); w.cornered += g('cornered'); }   // 검수 4 사소 3: the end lines by walk (C / orbit / mixed)
     else if (s.startsWith('COMBAT-SCRIPT many fight=')) {
@@ -235,7 +235,7 @@ function selftest() {
     L(26.6, 'COMBAT-SCRIPT dodge kind=range go fight=#30 e=4 CavelingShaman #1 body=fight start=early pick=side+ forced=0 dist=3.10 gap=0.00 need=1.10 impactIn=-1.00 windupLeft=0.09 locked=0 walk=5.70 hp=300'),
     L(26.7, 'COMBAT-SCRIPT dodge kind=range end fight=#30 e=4 #1 body=fight moved=1 start=early pick=side+ forced=0 gap0=0.30 gap=1.30 hit=0 drop=0 hp=300 (shots 1, hits 0)'),
     L(26.8, 'COMBAT-SCRIPT dodge kind=range go fight=#30 e=4 CavelingShaman #2 body=flee start=shot pick=side- forced=1 dist=4.10 gap=0.10 need=1.10 impactIn=0.20 windupLeft=-1.00 locked=0 walk=5.70 hp=300'),
-    L(26.9, 'COMBAT-SCRIPT dodge kind=range end fight=#30 e=4 #2 body=flee moved=1 start=shot pick=side- forced=1 gap0=0.10 gap=0.70 hit=1 drop=76 hitGap=0.62 hitAt=0.31 hp=224 (shots 2, hits 1)'),
+    L(26.9, 'COMBAT-SCRIPT dodge kind=range end fight=#30 e=4 #2 body=flee moved=1 start=shot pick=side- forced=1 gap0=0.10 gap=0.70 hit=1 drop=76 hitGap=0.62 hitAt=0.31 earliest=0.20 me=(1.00,2.00) proj=(1.20,2.10) projBy=rec projDir=(-1.00,0.00) projSpeed=13.0/12.8 lineDev=0.02 gapNow=0.10 projAge=0.02 hp=224 (shots 2, hits 1)'),
     L(26.95, 'COMBAT-SCRIPT dodge kind=range end fight=#30 e=4 #3 body=flee moved=0 start=- pick=- forced=0 gap0=2.10 gap=2.20 hit=0 drop=0 hp=224 (shots 3, hits 1)'),
     L(28, 'COMBAT-SCRIPT wield fight=#40 to=ranged why=rangedOnly slot0:WoodBow melee=- cat=②rangedOnly reach=- line open=1 wide=1 d=8.0'),
     L(28.1, 'COMBAT-SCRIPT shot fight=#40 n=1 e=5 d=8.00 line=wide dur=256 gate=-0.400 lead=1.300 next=1.30(approach) foePhase=0 hp=163 foeHp=510'),
@@ -250,7 +250,8 @@ function selftest() {
     L(40, "COMBAT-SCRIPT many engage fight=#50 stay worst=Caveling oneHit=83 hitsICanTake=3"),
     L(40.2, "COMBAT-SCRIPT many engage fight=#51 leave worst= oneHit=0 hitsICanTake=1 sumHitsToKill=3 flee=1"),
     L(40.5, 'COMBAT-SCRIPT many fight=#50 mode=kite target=e7:SlimeBlob near=1 fast=0 shot=go dist=3.20 band=-0.10 run=3.0 foes=3 hp=90 bestRun=3.0 me=(1.0,2.0) nearE=(3.0,2.0) way=orbit:45'),
-    L(41, 'COMBAT-SCRIPT many dodge fight=#50 by=e7:jump pick=prefer forced=1 others=2'),
+    L(41, 'COMBAT-SCRIPT many dodge fight=#50 by=e7:jump pick=prefer forced=1 others=2 dir=(1.00,0.00) again=0'),
+    L(41.2, 'COMBAT-SCRIPT many dodge fight=#50 by=e7:jump pick=45! forced=1 others=2 dir=(0.71,0.71) again=1'),
     L(42, 'COMBAT-SCRIPT many switch fight=#50 to=melee why=many-corner run=1.2 backs=0 near=2 (⑥r 3.6)'),
     L(43, 'COMBAT-SCRIPT many shift fight=#50 from=⑥r-manyRanged to=⑦b-jump mine=1 shifts=1 weapon=melee (⑥r design 2.3)'),
     L(43, 'COMBAT-SCRIPT many end fight=#50 why=shift:⑦b-jump foesMax=3 shots=12 hitsTaken=1 cornered=1 switches=1 shifts=1 forcedDodges=1 dodges=3 dodgeShare=0.20 modeFlips=4 damage=300 secs=3.0 walk=orbit'),

@@ -277,14 +277,14 @@ public static class NoCutTests
               && !RoslynRules.HasIdentifier(report, "ReasonChars") && !HasCallWithFirstArg(report, "TrimReason", "_head"),
             "NC1 AST wiring: NoteEnd gets s.FailHead; AIStallText.Targets / BlindNote / CleanReason wired; no reason cut in gather/craft/life/farm/failure report");
         bool noTrimInEvents = !cs.DescendantNodes().OfType<InvocationExpressionSyntax>()
-            .Where(inv => RoslynRules.MatchesCall(inv, "AIShare.SortEnded")
+            .Where(inv => RoslynRules.MatchesCall(inv, "AIPlanner.UnusedTakeEnded")
                 || RoslynRules.MatchesCall(inv, "EventRecord.StorageDepositWaitFailed"))
             .Any(inv => RoslynRules.HasCall(inv.ArgumentList, "Trim"));
         Check(RoslynRules.HasCall(cs, "EventRecord.StorageDepositWaitFailed")
-              && RoslynRules.HasCall(cs, "AIShare.SortEnded")
+              && RoslynRules.HasCall(cs, "AIPlanner.UnusedTakeEnded")
               && !RoslynRules.HasMemberAccess(cs, "AISmeltRules.TakeEmptyHead")
               && noTrimInEvents && !HasCallWithFirstArg(cs, "Trim", "emptyText"),
-            "NC1 AST wiring: idle deposit / sort ends and empty take blocked words pass reasons whole without Trim or TakeEmptyHead");
+            "NC1 AST wiring: idle deposit / unused take ends and empty take blocked words pass reasons whole without Trim or TakeEmptyHead");
     }
 
     // NC7 budgets on the ways that lost their cut: a step script's re-plan targets (300) — whole targets from the first, the rest

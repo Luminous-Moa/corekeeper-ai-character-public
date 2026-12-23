@@ -105,6 +105,11 @@ public static class AvoidZoneTests
         rows = new List<AvoidRow> { Row("mine", 60, 5), Row("mine", 61, 5), Row("grave", 54, 11, true) };
         AIAvoidRules.Apply(rows, z, 65f, 5f, true);
         Program.Check(rows[0].removed && !rows[1].removed && rows[2].note != "" && !rows[2].removed, "rule: radius 6 holds (60,5), not (61,5); the own grave inside stays as the only goal option");
+        // the grave being headed to stays on a follow step too; another grave and an ore in the zone still go
+        rows = new List<AvoidRow> { Row("grave", 54, 8), Row("grave", 52, 3), Row("dig", 55, 6, false, "기억한 광석 CopperOre"), Row("explore", 30, 30) };
+        rows[0].headedGrave = true;
+        AIAvoidRules.Apply(rows, z, 53f, 9f, false);
+        Program.Check(!rows[0].removed && rows[0].note != "" && rows[1].removed && rows[2].removed, "rule: following inside the zone keeps only the grave being headed to");
         rows = new List<AvoidRow> { Row("dig", 56, 10, true) };
         Program.Check(AIAvoidRules.Apply(rows, new List<AvoidZone>(), 0f, 0f, false) == "" && !rows[0].removed && rows[0].note == "", "rule: no zones -> nothing changes");
         AfterFilter(z);

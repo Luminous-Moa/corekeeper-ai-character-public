@@ -38,6 +38,16 @@ const off = createItemNames(null);
 assert.equal(off.enabled, false);
 assert.equal(off.translateText('Wood'), 'Wood');
 assert.equal(off.decodeAnswer({ decision: 'set', goal: { item: '미등록' } }).error, null);
+{
+  // no game graph: a lock still holds an item with all its variations
+  const a = off.decodeAnswer({ decision: 'keep', lock: { 'CookedSoup#v12': true, CookedSoup: 3, Wood: 5 }, valuable: { 'Wood#v2': true } });
+  assert.deepEqual(a.answer.lock, { CookedSoup: true, Wood: 5 });
+  assert.deepEqual(a.answer.valuable, { 'Wood#v2': true });
+  assert.equal(a.drops.length, 1);
+  shape(a.answer, [], []);
+  assert.deepEqual(a.answer.lock, { CookedSoup: true, Wood: 5 });
+  assert.equal(off.decodeAnswer(null).answer, null);
+}
 
 const oreIds = ['CopperOre', 'TinOre', 'IronOre', 'GoldOre', 'ScarletOre', 'OctarineOre', 'GalaxiteOre', 'SolariteOre', 'PandoriumOre', 'ReluciteOre'];
 const oreNames = ['구리 광석', '주석 광석', '철광석', '금광석', '진홍 광석', '팔색석 광석', '갈락사이트 광석', '태양석 광석', '팬더리움 광석', '렐루사이트 광석'];
@@ -215,7 +225,7 @@ const raw = {
   about: ['\u0085n:\u0085구리 광석\u0085', 'n:CopperOre', 'n:없는물건', 'p:Wood'],
   avoid: [{ at: 'ore:구리 광석@1,2' }, { at: 'boss:없는물건@1,2' }], base: { at: ' station:용광로 ' },
   extra: [invalid, { ...goal, item: '나무#v2' }], valuable: { 나무: true, Wood: false, '구리 광석#v2': true },
-  stash: { 없는물건: false, '나무#v2': true }, say: '구리 광석', why: 'Wood',
+  lock: { 없는물건: false, '나무#v2': true }, say: '구리 광석', why: 'Wood',
 };
 const copy = structuredClone(raw);
 const norm = decodeAnswer(raw);
@@ -229,11 +239,11 @@ assert.deepEqual(norm.answer.avoid, [{ at: 'ore:CopperOre@1,2' }]);
 assert.deepEqual(norm.answer.base, { at: 'station:Furnace' });
 assert.deepEqual(norm.answer.valuable, { Wood: true, 'CopperOre#v2': true });
 assert.equal(norm.answer.extra[0].item, 'Wood#v2');
-assert.equal(norm.answer.stash['Wood#v2'], true);
+assert.deepEqual(norm.answer.lock, { Wood: true });
 const drops = [];
 delete norm.answer.goal.second;
 assert.ok(!shape(norm.answer, [], drops));
-assert.ok(!norm.answer.extra && !norm.answer.stash && norm.answer.valuable.Wood);
+assert.ok(!norm.answer.extra && norm.answer.lock.Wood === true && norm.answer.valuable.Wood);
 assert.deepEqual(norm.raw, copy);
 assert.ok(shape(decodeAnswer({ decision: 'set', goal: { do: 'hunt', item: displayOf('SlimeBoss') + '#v1' } }).answer, [], []));
 const hunt = decodeAnswer({ decision: 'set', goal: { do: 'hunt', item: '혐오스러운 덩어리 글러치', where: 'boss:혐오스러운 덩어리 글러치@10,20' } });
@@ -241,11 +251,12 @@ assert.equal(hunt.error, null);
 assert.deepEqual(hunt.answer.goal, { do: 'hunt', item: 'SlimeBoss', where: 'boss:SlimeBoss@10,20' });
 assert.equal(shape(hunt.answer, [], []), null);
 const duplicate = decodeAnswer({ decision: 'keep', valuable: { '구리 광석': 1, CopperOre: true, Wood: false, 나무: true },
-  stash: { 나무: 10000, Wood: 0, CopperOre: 9999, '구리 광석': false } });
-assert.equal(duplicate.drops.length, 4);
+  lock: { 나무: 10000, Wood: 0, CopperOre: 9999, '구리 광석': false, '구리 광석#v2': 5 } });
+assert.equal(duplicate.drops.length, 5);
 assert.equal(shape(duplicate.answer, [], []), null);
 assert.deepEqual(duplicate.answer.valuable, { CopperOre: true, Wood: false });
-assert.deepEqual(duplicate.answer.stash, { Wood: 0, CopperOre: 9999 });
+assert.deepEqual(duplicate.answer.lock, { Wood: 0, CopperOre: 9999 });
+assert.deepEqual(decodeAnswer({ decision: 'keep', lock: { '나무#v1': 3, 'Wood#v2': true } }).answer.lock, { Wood: 3 });
 assert.deepEqual(decodeAnswer({ decision: 'keep', base: [{ at: 'ore:없는물건' }], extra: [invalid], about: ['n:없는물건'] }).answer, { decision: 'keep' });
 
 // follow.where excluded from resolvePlaceToken; coop.item reverse-translated with non-fatal per-entry drops; team.coop & timeline coop_event protection

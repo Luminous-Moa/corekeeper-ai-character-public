@@ -192,9 +192,9 @@ public static class ShareBoardTests
             "BOARD11. a shared line (and shareError omits fake 0 usable): " + sh);
         string json = AIShareBoard.RenderTeamJson(new TeamFacts(
             members: new[] { new BoardMember { Name = "Gemini", Goal = "구리 투구", Now = "2/4", Where = "기지 3칸" } },
-            headLines: new[] { new TeamChestHeadFact { Counted = true, Empty = 1, HostEvent = true } },
+            headLines: new[] { new TeamChestHeadFact { Fill = new ChestFill { Chests = 1, Slots = 18, Free = 18, Empty = 1 }, HostEvent = true } },
             mineOwed: new[] { new TeamOwedFact { Item = "Cop\"perBar", Count = 3, ForMember = "Claude" } }), s => s.Replace("\"", "\\\""));
-        Program.Check(json == "\"team\":{\"members\":[{\"name\":\"Gemini\",\"goal\":\"구리 투구\",\"now\":\"2/4\",\"where\":\"기지 3칸\"}],\"base\":[\"본 기지 상자: 빈 상자 1 · 호스트 요청 변경 있음\"],\"shared\":[],\"mine_owed\":\"가방에 남의 몫 Cop\\\"perBar 3(Claude) — 기지 공용 상자에 맡길 것\"}" && ExpJson.Parse("{" + json + "}") != null,
+        Program.Check(json == "\"team\":{\"members\":[{\"name\":\"Gemini\",\"goal\":\"구리 투구\",\"now\":\"2/4\",\"where\":\"기지 3칸\"}],\"base\":[\"본 기지 상자 1개: 18칸 중 0칸 참(0%) · 빈칸 18 · 통째로 빈 상자 1개 · 호스트 요청 변경 있음\"],\"shared\":[],\"mine_owed\":\"가방에 남의 몫 Cop\\\"perBar 3(Claude) — 기지 공용 상자에 맡길 것\"}" && ExpJson.Parse("{" + json + "}") != null,
             "BOARD12. the team JSON (empty parts left out of a member): " + json);
         var tb = new ShareBoard();
         tb.PutMember(new BoardMember { Name = "Grok", Index = 3, Goal = "g", Now = "" }); tb.PutMember(new BoardMember { Name = "Claude", Index = 0, Goal = "g" }); tb.PutMember(new BoardMember { Name = "Gemini", Index = 2, Goal = "g" });

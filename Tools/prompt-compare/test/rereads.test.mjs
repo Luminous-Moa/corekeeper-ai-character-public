@@ -34,12 +34,12 @@ test('every anchor of rereads.json is in this checkout (absent items named)', ()
   assert.deepEqual(au.anchors.missing, []);
   assert.deepEqual(au.revived, []);
   assert.deepEqual(au.guards_failed, []);
-  assert.ok(au.anchors.checked >= 175, `${au.anchors.checked} anchors`);
-  assert.deepEqual(ACTIVE_FLOOR, { bridge: 14, csharp: 3, effects: 58, calls: 55 });
+  assert.ok(au.anchors.checked >= 168, `${au.anchors.checked} anchors`);
+  assert.deepEqual(ACTIVE_FLOOR, { bridge: 14, csharp: 3, effects: 55, calls: 52 });
   assert.ok(au.counts.c.ids.length >= 14, `bridge active rows ${au.counts.c.ids.length} < 14`);
   assert.ok(au.counts.d.rows >= 3, `csharp active rows ${au.counts.d.rows} < 3`);
-  assert.ok(au.counts.e.places >= 58, `effects active places ${au.counts.e.places} < 58`);
-  assert.ok(au.counts.e.calls >= 55, `effects active call anchors ${au.counts.e.calls} < 55`);
+  assert.ok(au.counts.e.places >= 55, `effects active places ${au.counts.e.places} < 55`);
+  assert.ok(au.counts.e.calls >= 52, `effects active call anchors ${au.counts.e.calls} < 52`);
   assert.equal(au.counts.c.words, 5, `W rows ${au.counts.c.words}`);
   for (const id of au.anchors.absent) assert.ok(loadList().bridge.concat(loadList().csharp, loadList().effects).find((x) => x.id === id)?.why, `${id} says why it is absent`);
   const c = au.counts;

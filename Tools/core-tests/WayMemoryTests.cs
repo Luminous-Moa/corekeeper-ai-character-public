@@ -39,7 +39,7 @@ public static class WayMemoryTests
     public static void Run()
     {
         SameKey(); AnyActivity(); Chooser(); LettingGo(); FarNoPath(); LiveNoPath(); PeerBaseLiveCapture(); WayOut(); IndexSearch(); Saved(); LegacyEnumDeserialization(); SeedRows(); Entrance(); EndPlace(); HaltWayOut(); KindForKind(); ZeroStep(); Wiring();
-        ScaledRule(); TripStops(); PlanNoneCells(); Fills();
+        ScaledRule(); TripStops(); TripStopRingClosestOnly(); PlanNoneCells(); Fills();
         MultiStrongestVerdict(); MultiInfiniteCapPriority(); MultiExpiredAndTieBreak();
     }
 
@@ -122,9 +122,28 @@ public static class WayMemoryTests
         m4.NotePlanNone(me, 300, 0, "y", "dig:300,0", null, true, 1); var p4 = m4.NotePlanNone(me, 200, 0, "z", "dig:200,0", null, true, 1);
         bool arrived = m4.Arrived(me, 200, 0) == 2 && r4.ReleasedBy == "arrived" && p4.ReleasedBy == "arrived" && m4.TripNote(me, 300, 0) == "";
         bool saved = Array.IndexOf(m4.ToRows().reason, (int)WayReason.TripStop) < 0;
-        Check(far && note.StartsWith(" 지난 구간 이동 기록: 30초 전 (12,5)에서 멈춤 — 구간 4개를 갔으나") && note.Contains("가장 가까웠던 (29,0)와 멈춘 자리 8칸 안") && !note.Contains("멤버 공용")
+        Check(far && note.StartsWith(" 지난 구간 이동 기록: 30초 전 (12,5)에서 멈춤 — 구간 4개를 갔으나") && note.Contains("가장 가까웠던 (29,0) 8칸 안") && !note.Contains("멈춘 자리") && !note.Contains("멤버 공용")
             && time && outside && soon && map && tool && arrived && saved,
             $"WM15 TripStop: held with the body far ({far}); its fact '{note}'; 599 s held, 601 s let go ({time}); a cell changed off the ring held ({outside}), next to the block let go by map at the 5 s check ({soon} {map}); a better tool at once ({tool}); reached — its way not found too ({arrived}); not saved ({saved})");
+    }
+
+    // TripStop watches the map ring around closest only: unrelated changes near stopAt do not release by=map early.
+    static void TripStopRingClosestOnly()
+    {
+        var me = new Me { B = (0, 0), ToolV = 30 }; me.Fill(-20, -20, 60, 20, WayRing.Walk);
+        var m = new AIWayMemory();
+        var r = m.NoteTripStop(me, (200, 0), (0, 0), (30, 0), 170, "먼 목표 (200,0) 멈춤", "dig:200,0");
+        bool ringClosestOnly = r.Ev.RingAt != null && r.Ev.RingAt.Length == 1 && r.Ev.RingAt[0] == (30, 0);
+        // Edit near stopAt (0,0) -> (2,0) is 28 tiles away from closest (30,0): must NOT release even after 15s
+        me.Map[(2, 0)] = WayRing.Blocked;
+        me.T = 15f;
+        bool heldAfterStopAtEdit = m.PlanNoneOut(me, 200, 0, true, out _) && r.Live;
+        // Edit near closest (30,0) -> (32,0) within SideRing (8): releases with by=map after 5s check interval
+        me.Map[(32, 0)] = WayRing.Blocked;
+        me.T = 21f;
+        bool releasedByClosest = !m.PlanNoneOut(me, 200, 0, true, out _) && !r.Live && r.ReleasedBy == "map";
+        Check(ringClosestOnly && heldAfterStopAtEdit && releasedByClosest,
+            $"WM15c TripStop ring watches closest only ({ringClosestOnly}): stopAt edit keeps block ({heldAfterStopAtEdit}), closest edit releases by=map ({releasedByClosest})");
     }
 
     // WM15b: the cells the code's choosing leaves out (PlanNone from about here, TripStop), and a better tool than a PlanNone's plan

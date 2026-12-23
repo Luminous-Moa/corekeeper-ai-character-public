@@ -1303,7 +1303,6 @@ public static partial class AIMaintenance
         {
             if (!AIInventory.Read(world, player, i, out var x) || x.objectID == ObjectID.None) continue;
             var info = AIInventory.Info(x); if (info == null) continue;
-            if (AIShare.SortCarried(world, player, x.objectID)) continue;   // 상자분류정리 K7 review-k7 F2: a sort carry is the base's — never salvaged (버리기 없음; off: never)
             bool mines = AIHandCapabilities.Mines(info.objectType.ToString(), x.objectID.ToString()), wpn = AIHandCapabilities.IsWeapon(info.objectType.ToString());
             bool broken = PlayerController.ItemIsBroken(x.objectData);
             if (!broken) { if (mines) miners++; if (wpn) weapons++; }

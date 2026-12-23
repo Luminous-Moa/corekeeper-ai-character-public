@@ -36,26 +36,35 @@ public static class UnusedFix8bTests
         Check(!BagTidyTests.Src("Core/AIBagTidy.cs").Contains("HowGear") && !BagTidyTests.Src("Core/AIReportGear.cs").Contains("\\\"how\\\":"),
             "report code emits no tidy_ask.how prose");
 
-        // ---- 3 every piece in its line; only the 10,000-char safety cap cuts, with '(비교 조각 n개 줄임)'
+        // ---- 3 every distinct piece in its line; duplicate comparison-only chest pieces compact; only the 10,000-char safety cap cuts, with '(비교 조각 n개 줄임)'
         var f = new GearFacts { Me = "Grok", Members = { "Grok", "Gemini", "ChatGPT", "Claude" } };
         for (int i = 0; i < 4; i++) f.Pieces.Add(P("CopperMiningPick", "MiningPick", 40, GearAt.Bag, "Grok", 10 + i, 100 - i * 10));
-        for (int i = 0; i < 14; i++) f.Pieces.Add(P("WoodMiningPick", "MiningPick", 20, GearAt.Chest, "", i, 50 + i));
+        for (int i = 0; i < 14; i++) f.Pieces.Add(P("WoodMiningPick" + i, "MiningPick", 20, GearAt.Chest, "", i, 50 + i));
         foreach (var p in f.Pieces.Where(p => p.At == GearAt.Chest)) { p.Chest = "chest:InventoryChest@-5,-1"; p.X = -5; p.Y = -1; }
         var gl = UnusedTests.RenderUnusedLines(f, p => p.At == GearAt.Bag && p.Owner == "Grok");
         string l = gl.Lines.Count == 1 ? gl.Lines[0] : "";
         int shown = f.Pieces.Count(p => p.At == GearAt.Bag ? l.Contains($"[내 가방 칸 {p.Slot}]") : l.Contains($"[상자 -5,-1 칸 {p.Slot}]"));
         Check(shown == f.Pieces.Count && l.Length > 900 && !l.Contains("비교 조각") && gl.Asked.Count == 4,
-            $"3 no character cap: all {f.Pieces.Count} pieces in the line ({shown} shown, {l.Length} chars, past the old 900), nothing cut, my 4 asked");
-        // the safety cap: a late base's chests full of one kind (300 chest pieces) — cut to 10,000 from the end, the chest (not asked) pieces
+            $"3 no character cap: all {f.Pieces.Count} distinct pieces in the line ({shown} shown, {l.Length} chars, past the old 900), nothing cut, my 4 asked");
+        // identical comparison-only chest pieces compact into one highest-durability representative with ×N
+        var fDup = new GearFacts { Me = "Grok", Members = { "Grok", "Gemini", "ChatGPT", "Claude" } };
+        for (int i = 0; i < 4; i++) fDup.Pieces.Add(P("CopperMiningPick", "MiningPick", 40, GearAt.Bag, "Grok", 10 + i, 100 - i * 10));
+        for (int i = 0; i < 14; i++) { var c = P("WoodMiningPick", "MiningPick", 20, GearAt.Chest, "", i, 50 + i); c.Chest = "chest:InventoryChest@-5,-1"; c.X = -5; c.Y = -1; fDup.Pieces.Add(c); }
+        var glDup = UnusedTests.RenderUnusedLines(fDup, p => p.At == GearAt.Bag && p.Owner == "Grok");
+        string lDup = glDup.Lines.Count == 1 ? glDup.Lines[0] : "";
+        Check(lDup.Contains("WoodMiningPick 캐기 +20 내구 63% [상자 -5,-1 칸 13 등 ×14]") && !lDup.Contains("[상자 -5,-1 칸 0]")
+            && lDup.Contains(". 쓸 수 있는 MiningPick 18개 / AI 멤버 4명.") && glDup.Asked.Count == 4,
+            $"3 duplicate comparison-only chest pieces compact to highest durability with ×14 while keeping total usable count: {lDup}");
+        // the safety cap: a late base's chests full of one kind (300 distinct chest pieces) — cut to 10,000 from the end, the chest (not asked) pieces
         // first, my asked ones kept, the cut said
         var huge = new GearFacts { Me = "Grok", Members = { "Grok", "Gemini", "ChatGPT", "Claude" } };
         for (int i = 0; i < 3; i++) huge.Pieces.Add(P("CopperMiningPick", "MiningPick", 40, GearAt.Bag, "Grok", 10 + i, 100 - i));
-        for (int i = 0; i < 300; i++) { var c = P("WoodMiningPick", "MiningPick", 20, GearAt.Chest, "", i, 1 + i % 99); c.Chest = "chest:InventoryChest@-5,-1"; c.X = -5; c.Y = -1; huge.Pieces.Add(c); }
+        for (int i = 0; i < 300; i++) { var c = P("WoodMiningPick" + i, "MiningPick", 20, GearAt.Chest, "", i, 1 + i % 99); c.Chest = "chest:InventoryChest@-5,-1"; c.X = -5; c.Y = -1; huge.Pieces.Add(c); }
         var gh = UnusedTests.RenderUnusedLines(huge, p => p.At == GearAt.Bag && p.Owner == "Grok");
         string lh0 = gh.Lines.FirstOrDefault() ?? "";
         int chestShown = huge.Pieces.Count(p => p.At == GearAt.Chest && lh0.Contains($"[상자 -5,-1 칸 {p.Slot}]")), cutN = 300 - chestShown;
         Check(lh0.Length <= AIUnusedGear.LineChars && cutN > 0 && lh0.EndsWith($" (비교 조각 {cutN}개 줄임)") && gh.Asked.Count == 3 && lh0.Contains("u1 ") && lh0.Contains("u3 ") && lh0.Contains("멤버별 가장 좋은 것: "),
-            $"3 the safety cap: 303 pieces → {lh0.Length} ≤ {AIUnusedGear.LineChars} chars, {cutN} chest pieces cut from the end, said '(비교 조각 {cutN}개 줄임)'; my 3 still asked, the members' best kept");
+            $"3 the safety cap: 303 distinct pieces → {lh0.Length} ≤ {AIUnusedGear.LineChars} chars, {cutN} chest pieces cut from the end, said '(비교 조각 {cutN}개 줄임)'; my 3 still asked, the members' best kept");
         Check(AIUnusedGear.LineChars == 10000 && AIUnusedGear.CutWords(4) == " (비교 조각 4개 줄임)", "3 the cap is 10,000 chars a line; the words");
 
         // ---- 하-3 a broken piece: its effects / set come back once repaired (r:gear-broken), said beside 부서짐

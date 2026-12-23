@@ -400,11 +400,11 @@ namespace PlacePlanScene
         public static int RenewCalls;
         public static int TakenCalls;
 
-        public static ChestPlaceDecision ChestPlaceCheck(World w, Entity p, AIGoal g, int x, int y, bool readOnly = false)
+        public static ChestPlaceDecision ChestPlaceCheck(World w, AIGoal g, int x, int y, bool readOnly = false)
         {
             if (readOnly) ReadOnlyCheckCalls++;
             else MutatingCheckCalls++;
-            return ChestPlaceCheckFn != null ? ChestPlaceCheckFn(g, x, y) : new ChestPlaceDecision { Count = g?.count ?? 1 };
+            return ChestPlaceCheckFn != null ? ChestPlaceCheckFn(g, x, y) : new ChestPlaceDecision();
         }
         public static bool ChestPlacingRenew(ChestPlaceDecision d)
         {

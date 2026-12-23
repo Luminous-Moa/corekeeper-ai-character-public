@@ -784,7 +784,7 @@ public static class MemDbTests
         // memsql 기본 켬 (2026-11-25): on unless AIPlayers/memsql.off — with it no writer is made (On / Pump / Flush / Stop nothing)
         C(sql.Contains("public const string OffFile = \"memsql.off\";") && sql.Contains("bool on = true;") && sql.Contains("try { on = !AIFileFlags.Exists(Path.Combine(Root, OffFile)); }")
           && sql.Contains("catch (Exception e) { if (!_offFileSaid) { _offFileSaid = true; AIPlayerSpikeMod.Log($\"MEMSQL: {OffFile} could not be checked")   // review-chatinc-2 사소-3: a failed check is on, said once
-          && sql.Contains("if (!on || string.IsNullOrEmpty(world) || string.IsNullOrEmpty(member)) return null;") && !sql.Contains("\"memsql.on\"")
+          && sql.Contains("if (_writer != null) StopWriter(\"memsql.off\");") && sql.Contains("if (string.IsNullOrEmpty(world) || string.IsNullOrEmpty(member)) return null;") && !sql.Contains("\"memsql.on\"")
           && sql.Contains("if (_writer == null || _off) return false;") && sql.Contains("var w = _writer; if (w == null) return;"),
             "MDB-B9 AIMemSql: on by default — the writer is made at attach unless AIPlayers/memsql.off exists (memsql.on no longer read); with it On / Pump / Flush / Stop do nothing");
         C(new ExpRecorder(TempRoot(), World, "claude").MemSink == null, "MDB-B9 ExpRecorder.MemSink is null by default");

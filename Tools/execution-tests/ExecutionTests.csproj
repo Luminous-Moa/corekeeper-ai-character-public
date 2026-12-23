@@ -31,6 +31,7 @@
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIPlanner.ReplanAfterAnswer.cs" Link="AIPlanner.ReplanAfterAnswer.cs" />   <!-- RequestReplan and the let-go of a waiting replan (its rule: Core ReplanLetGo) -->
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIPlanner.Failures.cs" Link="AIPlanner.Failures.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIPlanner.JoinStart.cs" Link="AIPlanner.JoinStart.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIPlanner.BagLock.cs" Link="AIPlanner.BagLock.cs" />   <!-- the answer's lock, its file and what the stores read -->
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIPlanner.StepResult.cs" Link="AIPlanner.StepResult.cs" />   <!-- the one place a step / goal result is applied (Settle); its feature hooks are boundaries in PlannerBoundary.cs -->
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIPlanner.Delivery.cs" Link="AIPlanner.Delivery.cs" />   <!-- stage 8a: real InFlightReport delivery capsule, hold/barrier dispatch, and unified settlement -->
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIPlanner.Events.cs" Link="AIPlanner.Events.cs" />   <!-- stage 8a: real EventQueue bridge and pure-read EventsFacts / ChatFacts capture -->

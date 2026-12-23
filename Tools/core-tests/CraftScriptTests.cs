@@ -118,7 +118,7 @@ public static class CraftScriptTests
         Program.Check(cs.Contains("case GoalKind.Cook: add.AddRange(AICook.ScriptRows(server, player, o, cur)); break;")
             && cs.Contains("if (k == \"cook\") return c.actionMode == \"take\" ? CraftRole.CookTake : CraftRole.CookPut;") && cs.Contains("if (k == \"cookwait\") return CraftRole.CookWait;")
             && cs.Contains("label.StartsWith(AICook.PotWalkLabel, StringComparison.Ordinal)) return CraftRole.CookWalk;")
-            && cs.Contains("AICook.ScriptFacts(server, player, out int cookOut, out float cookLeft, out string cookNote, out string cookLost, out bool cookToBag); f.SmeltOut = cookOut; f.SmeltLeft = cookLeft; f.CookNote = cookNote; f.CookMineGone = cookLost; f.CookGoneToBag = cookToBag;")
+            && cs.Contains("AICook.ScriptFacts(server, player, out int cookOut, out float cookLeft, out string cookNote, out string cookLost, out bool cookToBag, out bool cookPuttingWait); f.SmeltOut = cookOut; f.SmeltLeft = cookLeft; f.CookNote = cookNote; f.CookMineGone = cookLost; f.CookGoneToBag = cookToBag; f.CookPuttingWait = cookPuttingWait;")
             && cs.Contains("if (d.Rule == CraftScriptState.CookChestRule || d.Rule == CraftScriptState.CookTakenRule) AICook.LostSaid();"),
             "cook wiring: ScriptRows loaded for a cook step (CraftScriptLoad), the roles of AICook's rows, the pot facts the rules read");
         string others = string.Join("\n", Directory.GetFiles(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts"), "*.cs", SearchOption.AllDirectories).Where(x => !x.EndsWith("AIBrain.CraftScript.cs")).Select(File.ReadAllText));
@@ -290,6 +290,16 @@ public static class CookWorkScene
         // a put step never waits nor looks again for a cooking pot
         p = new CraftScriptState(1).Decide(stale, At(10f, "put", 5f), P);
         Program.Check(p.Blocked && p.BlockedWhy.StartsWith("넣기 후보 없음"), "fix-1: cook put beside a cooking pot → blocked as before (no look again): " + p.BlockedWhy);
+        // another member sending into a shared pot defers across repeated checks without hitting CookLookAgainMax or completing early
+        st = new CraftScriptState(1); st.ByRule[CraftScriptState.CookWaitRule] = 1;
+        bool allPutWait = true;
+        for (int i = 0; i < 4; i++)
+        {
+            var fw = At(20f + 2f * i, "wait", -1f, countless: true); fw.CookPuttingWait = true;
+            p = st.Decide(new List<CraftRow>(), fw, P);
+            if (p.Blocked || p.Completed || p.Rule != CraftScriptState.CookPuttingWaitRule || st.CookLookAgain != 0) allPutWait = false;
+        }
+        Program.Check(allPutWait, "shared pot putting wait: defers across 4 checks without Stalled, early completion, or burning CookLookAgain");
         // the wiring: the wait skill's key is its row's key (so the continue row of a build begun while it runs has that key)
         string actions = Src("AIActions.cs");
         Program.Check(actions.Contains("[\"cookwait\"] = new AIAction { Make = c => new WaitSkill(c.waitSeconds) { Key = c.key }"),

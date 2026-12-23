@@ -90,8 +90,9 @@ public static partial class UnusedTests
         var (rn, tn) = Base(); rn.Find(c => c.X == 5 && c.Y == 3).Free = 0; rn.RemoveAll(c => c.Empty);
         var dn = new List<string>();
         mv = Moves(j, pieces, AIUnusedMove.UnusedTo(new UnusedRoom(rn, tn, 0, 0), () => AIUnusedMove.PickSpare(rn, tn)), gearChest, new List<string>(), out int w5, dn);
-        Check(mv.Count == 0 && w5 == 2 && j.Get(GearJudged.BagKey("Grok", 7, "CopperMiningPick", 0))?.Value == Judge.Unused && AIUnusedMove.WaitEvent(w5) == "unused: 안 쓰는 장비 상자에 자리 없음(빈 상자 없음) — 2개 옮기지 못함, 상자 1개 놓기 허용",
-            "X7a-5 Q5 (a): [안 씀] full and no empty spare — nothing moves, 2 wait (the marks stay), the event says one chest may be placed");
+        Check(mv.Count == 0 && w5 == 2 && j.Get(GearJudged.BagKey("Grok", 7, "CopperMiningPick", 0))?.Value == Judge.Unused && AIUnusedMove.WaitEvent(w5, false) == "unused: 안 쓰는 장비 2개는 [안 씀] 상자에 빈칸이 없어 지금 상자에 그대로 있음"
+            && AIUnusedMove.WaitEvent(w5, false, inBag: true) == "unused: 안 쓰는 장비 2개는 [안 씀] 상자에 빈칸이 없어 지금 가방에 그대로 있음",
+            "X7a-5 [안 씀] full and no empty spare — nothing moves, 2 wait (the marks stay), the event says where they are");
 
         // ---- 6 · 7 나눔 → the gear chest (never [안 씀]); no gear chest room → stays, said, mark kept
         j = new GearJudged(); j.Answer(Bag("CopperMiningPick", 8, 100), Judge.Share, 60, "Grok", t0);
@@ -115,7 +116,7 @@ public static partial class UnusedTests
         mv = Moves(j, new List<GearPiece> { g1 }, To(), gearChest, ev, out _);
         var j2 = new GearJudged(); j2.Answer(Bag("CopperMiningPick", 1, 30), Judge.Unused, 60, "Grok", t0);
         var mv3 = Moves(j2, new List<GearPiece> { Bag("CopperMiningPick", 1, 30) }, To(), gearChest, new List<string>(), out _, null, new HashSet<string> { "CopperMiningPick" });
-        Check(mv.Count == 0 && j.Count == 0 && ev.Count == 1 && ev[0].Contains("손·고른 손·하나뿐인 도구·정리 운반이라 옮기지 않음") && mv3.Count == 0 && j2.Count == 1,
+        Check(mv.Count == 0 && j.Count == 0 && ev.Count == 1 && ev[0].Contains("손·고른 손·하나뿐인 도구라 옮기지 않음") && mv3.Count == 0 && j2.Count == 1,
             "X7a-8 2-7 a piece guarded since (the hand, the only pick): the mark goes with an event; an item whose tidy failed in this plan: left out (the mark kept)");
         // another member's marks are not mine
         j = new GearJudged(); j.Answer(Bag("CopperMiningPick", 7, 12, "Gemini"), Judge.Unused, 60, "Gemini", t0);
@@ -131,65 +132,26 @@ public static partial class UnusedTests
         Check(into == c5 && j.Get(shp.Key) == null && j.Get(c5.Key)?.Value == Judge.UseShared && j.Get(c4.Key)?.By == "Gemini" && AIUnusedMove.SharedPiece(new[] { c6 }, -5, -1, "CopperMiningPick", 0, 100, j) == null,
             "X7a-6 2-7 the 나눔 done: the chest piece of the same three with no record (slot 5, not the judged slot 4, not the 70%) is 씀(나눔); the bag record goes");
 
-        // ---- the wait board (Q5 (a)): each member's count, 10 minutes
-        var wb = new UnusedWaitBoard(); wb.Set("main", "Grok", 2, 0); wb.Set("main", "Gemini", 1, 0); wb.Set("out", "Grok", 5, 0);
-        int a = wb.Waiting("main", 1000); wb.Set("main", "Gemini", 0, 2000);
-        Check(a == 3 && wb.Waiting("main", 3000) == 2 && wb.Waiting("main", UnusedWaitBoard.KeepMs + 10) == 0, "X7a-5 the wait board: the members' counts of a base (3), a 0 takes one out, 10 minutes then none");
     }
 
     static void X7aPlace()
     {
-        // ---- 5 Q5 (a): PlaceAllowed — when PlaceBase skips (!d.Allow, e.g. a non-empty <70% spare exists that [안 씀] cannot take),
-        //      and every [안 씀] is full with pieces waiting → one chest allowed for [안 씀]. When no <70% spare exists, PlaceBase allows a normal chest (Group -1).
-        var (rows, t) = Base(); rows.RemoveAll(c => c.Empty); foreach (var c in rows) c.Free = 0;
-        var partialSpare = C(8, 7, ("Wood", 1)); partialSpare.Free = 17;   // non-empty spare at 5% (<70%) -> PlaceBase skips
-        var rowsBlocked = new List<SortChest>(rows) { partialSpare };
-        ChestPlaceFacts F(int waiting) => new ChestPlaceFacts { IsChest = true, InBase = true, Count = 1, Chests = rowsBlocked, Roles = t, TableLive = true, BaseId = "main", UnusedWaiting = waiting };
-        var d = AIChestSort.PlaceAllowed(F(3));
-        Check(d.Checked && d.Allow && d.Count == 1 && d.Group == AIUnusedMove.PlacedMark && d.Why.Contains("[안 씀] 상자에 자리 없음(안 쓰는 장비 3개 기다림). 새 상자는 [안 씀]"),
-            $"X7a-5 Q5 (a): non-empty <70% spare blocks general chest, [안 씀] full, 3 waiting → one chest allowed, its role [안 씀] ({d.Why})");
-        var dGeneral = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, Count = 1, Chests = rows, Roles = t, TableLive = true, BaseId = "main", UnusedWaiting = 3 });
-        var d0 = AIChestSort.PlaceAllowed(F(0));
-        rowsBlocked.Find(c => c.X == 5 && c.Y == 3).Free = 1; var dRoom = AIChestSort.PlaceAllowed(F(3)); rowsBlocked.Find(c => c.X == 5 && c.Y == 3).Free = 0;
-        var withEmpty = new List<SortChest>(rowsBlocked) { C(9, 9) };
-        var dEmpty = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, Count = 1, Chests = withEmpty, Roles = t, TableLive = true, BaseId = "main", UnusedWaiting = 3 });
-        Check(dGeneral.Allow && dGeneral.Group == -1 && !d0.Allow && !dRoom.Allow && dRoom.Group != AIUnusedMove.PlacedMark && !dEmpty.Allow && dEmpty.Fact.SkipKind == ChestSkipKind.UnclassifiedRoom,
-            "X7a-5 Q5 (a) only then: roled-only base keeps normal chest (Group -1); nothing waiting or [안 씀] with room or an empty spare → not [안 씀]");
-        // HEAD 결정 11-19 (나): an empty chest with a role ([안 씀] never takes it) is not counted while pieces wait — one chest is allowed; no role
-        // is taken away. Without waiting pieces, with an empty spare, with [안 씀] room, an unseen chest or another member's chest on its way: as before
-        var roledEmpty = C(9, 9); var rE = new List<SortChest>(rowsBlocked) { roledEmpty }; t.Of(K(9, 9)).R[1] = 2;
-        ChestPlaceFacts FE(int waiting, List<SortChest> rr, int placing = 0) => new ChestPlaceFacts { IsChest = true, InBase = true, Count = 1, Chests = rr, Roles = t, TableLive = true, BaseId = "main", UnusedWaiting = waiting, Placing = placing };
-        var dRoled = AIChestSort.PlaceAllowed(FE(2, rE));
-        var dRoled0 = AIChestSort.PlaceAllowed(FE(0, rE));
-        var rES = new List<SortChest>(rE) { C(8, 8) }; var dSpare = AIChestSort.PlaceAllowed(FE(2, rES));
-        var rEU = new List<SortChest>(rE); var unseen = C(7, 7); unseen.Opened = false; rEU.Add(unseen); var dUnseen = AIChestSort.PlaceAllowed(FE(2, rEU));
-        var dPlacing = AIChestSort.PlaceAllowed(FE(2, rE, 1));
-        rowsBlocked.Find(c => c.X == 5 && c.Y == 3).Free = 1; var dRoom2 = AIChestSort.PlaceAllowed(FE(2, rE)); rowsBlocked.Find(c => c.X == 5 && c.Y == 3).Free = 0;
-        Check(dRoled.Allow && dRoled.Count == 1 && dRoled.Group == AIUnusedMove.PlacedMark && dRoled.Why.Contains("빈 여분 없고(용도 있는 빈 상자 1개는 [안 씀]이 받지 않음) [안 씀] 상자에 자리 없음(안 쓰는 장비 2개 기다림)")
-            && t.Get(K(9, 9)).R[1] == 2 && !t.Keep(K(9, 9)) && dRoled.Assign == null,
-            $"X7a-5 HEAD (나): only an empty [광물2] (a role) + non-empty <70% spare and [안 씀] full, 2 waiting → one chest, for [안 씀]; the [광물2] keeps its role ({dRoled.Why})");
-        Check(!dRoled0.Allow && !dSpare.Allow && dSpare.Fact.SkipKind == ChestSkipKind.UnclassifiedRoom && !dUnseen.Allow && dUnseen.Group != AIUnusedMove.PlacedMark && !dPlacing.Allow && dPlacing.Group != AIUnusedMove.PlacedMark
-            && !dRoom2.Allow && dRoom2.Group != AIUnusedMove.PlacedMark,
-            "X7a-5 HEAD (나) only then: no waiting, empty spare, unseen chest, another member's chest on its way, or [안 씀] room → not allowed");
-        t.Map.Remove(K(9, 9));
-        // no [안 씀] at all and a non-empty <70% spare: one chest for [안 씀]
-        var (r2, t2) = Base(false); r2.RemoveAll(c => c.Empty); foreach (var c in r2) c.Free = 0;
-        var p2 = C(8, 7, ("Wood", 1)); p2.Free = 17; r2.Add(p2);
-        var dNone = AIChestSort.PlaceAllowed(new ChestPlaceFacts { IsChest = true, InBase = true, Count = 1, Chests = r2, Roles = t2, TableLive = true, BaseId = "main", UnusedWaiting = 1 });
-        Check(dNone.Allow && dNone.Group == AIUnusedMove.PlacedMark, "X7a-5 Q5 (a): no [안 씀] chest yet and non-empty <70% spare — one chest, for [안 씀]");
-        // the placed chest becomes [안 씀] (Sync, the placing g)
-        var (r3, t3) = Base(); var nc = C(7, 7); r3.Add(nc);
-        var sync = AIChestRoles.Sync(t3, r3, true, (x, y) => x == 7 && y == 7 ? AIUnusedMove.PlacedMark : -1, G, S, 5);
-        Check(sync.Changed && sync.Table.IsUnused(nc.Key) && sync.Table.Label(nc.Key) == "[안 씀2]" && sync.Table.Get(nc.Key).By == "놓기" && sync.Log.Exists(l => l.Contains("placed for [안 씀]")),
-            "X7a-5 Q5 (a): the chest placed through that check becomes [안 씀] ([안 씀2] beside 5,3), by 놓기");
+        // ---- 5 pieces wait ([안 씀] full, no empty spare); a chest placed then is a spare, and the next look makes it [안 씀]
+        var (r3, t3) = Base(); r3.RemoveAll(c => c.Empty); foreach (var c in r3) c.Free = 0;
+        t3 = AIChestRoles.Sync(t3, r3, true, null, G, S, 4).Table;
+        bool waits = !AIUnusedMove.HasRoom(r3, t3) && AIUnusedMove.PickSpare(r3, t3) == null;
+        var nc = C(7, 7); r3.Add(nc);
+        t3 = AIChestRoles.Sync(t3, r3, true, (x, y) => -1, G, S, 5).Table;
+        var spare = AIUnusedMove.PickSpare(r3, t3);
+        bool spareNow = t3.Spare(nc.Key) && spare == nc;
+        t3 = AIChestRoles.SetUnused(t3, r3, nc.Key, true, 6, "code");
+        Check(waits && spareNow && t3.IsUnused(nc.Key) && t3.Label(nc.Key) == "[안 씀2]" && AIUnusedMove.HasRoom(r3, t3),
+            $"X7a-5 the chest placed while pieces wait is an empty spare, the one the next look takes as [안 씀] (UnusedTakeSpare): {t3.Label(nc.Key)}");
 
-        // ---- HEAD 결정 (impl-2 넣기 위험): a gear store named into a full [안 씀] — NoRoom says '[안 씀] 상자에 자리 없음'
-        var (r4, t4) = Base(); r4.Find(c => c.X == 5 && c.Y == 3).Free = 0;
-        var ask = new StoreAsk { Item = "CopperPickaxe", Named = "chest:5,3", NamedKey = K(5, 3) };
-        var ex = AIChestSort.Expand(ask, new[] { SI("CopperPickaxe", 1, 7) }, r4, t4, true, 0, 0);
-        var ex2 = AIChestSort.Expand(new StoreAsk { Item = "CopperOre", Named = "chest:5,3", NamedKey = K(5, 3) }, new[] { SI("CopperOre", 5) }, r4.Select(c => { var v = C(c.X, c.Y); v.Free = 0; return v; }).ToList(), t4, true, 0, 0);
-        Check(ex.Status == ExpandStatus.NoRoom && ex.UnusedFull && ex.Why == "넣을 상자 없음 — [안 씀] 상자에 자리 없음" && ex2.Status == ExpandStatus.NoRoom && !ex2.UnusedFull && ex2.Why == "넣을 상자 없음 — 용도·넘침 상자 모두 가득(표)",
-            $"X7a HEAD: a gear store into a full [안 씀] — '{ex.Why}'; a non-gear store with every chest full keeps '{ex2.Why}'");
+        // ---- every chest full: the store says so
+        var (r4, t4) = Base();
+        var ex = AIChestSort.Expand(new StoreAsk { Item = "CopperOre" }, new[] { SI("CopperOre", 5) }, r4.Select(c => { var v = C(c.X, c.Y); v.Free = 0; return v; }).ToList(), t4, true, 0, 0);
+        Check(ex.Status == ExpandStatus.NoRoom && ex.Why == "넣을 상자 없음 — 용도·넘침 상자 모두 가득(표)", $"X7a: a store with every chest full — '{ex.Why}'");
     }
 
     static void X7aWiring()
@@ -202,9 +164,8 @@ public static partial class UnusedTests
         Check(mv.Contains("AIUnusedMove.StepCheck(mv, now, room)") && menu.Contains("slot == -1 || i.slot == slot"),
             "X7a: marked gear is rechecked and moved from its designated slot");
         Check(pshare.Contains("if (cur.Slot >= 0) UnusedStepDone(server, player, cur);")
-            && sort.Contains("f.UnusedWaiting = UnusedWaitBoard.Shared.Waiting(b.Id, now);")
             && mv.Contains("new PlanStep(\"store\", mv.Item, 1, mv.To, slot: mv.Slot)") && mv.Contains("if (!AITestSwitches.ChestSortActive || server == null) return none;"),
-            "X7a wiring: a gear step done → its ledger; the place check reads the waiting count; the step 'store <item> 1 chest:x,y slot=<n>'; off → none");
+            "X7a wiring: a gear step done → its ledger; the step 'store <item> 1 chest:x,y slot=<n>'; off → none");
         Check(AIUnusedAsk.Event(new AIUnusedAsk.Result { }) == null && !System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")).Contains("다음 빌드") && BagTidyTests.Src("Core/AIUnusedAsk.cs").Contains("\" 받음(옮김 기다림)\""),
             "X7a: the answer's event says '받음(옮김 기다림)' and brief.md has no '다음 빌드'");
     }

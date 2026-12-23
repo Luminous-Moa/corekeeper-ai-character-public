@@ -57,6 +57,25 @@ public static class Program
                 && double.Parse(to.Groups[1].Value) >= double.Parse(ti.Groups[1].Value) && line.EndsWith("(thread)") && AIFrameProf.AllocSource == "thread" && gc.StartsWith("GCSTAT 30s: n=");
         }
         Check(ok, $"R0 sections: nested scopes are inclusive in ms and bytes (inner 50000 B, outer 20000 B more), counter {AIFrameProf.AllocSource}: {line} / {gc}");
+        // the ALLOC line, only with the switch: a parent's own bytes are without both children, a grandchild counts once
+        bool offNull = AIFrameProf.AllocLine(30) == null, okA = false; string al = "";
+        var was = AIFrameProf.ScopeHeapCheck; AIFrameProf.ScopeHeapCheck = () => true; AIFrameProf.PickAlloc(true);
+        for (int attempt = 0; attempt < 3 && !okA; attempt++)
+        {
+            Time.frameCount++; AIFrameProf.FrameEnd(Time.realtimeSinceStartup, 8f); AIFrameProf.SectionsLineAndReset(30);
+            GC.Collect();
+            using (AIFrameProf.S("a.root"))
+            {
+                using (AIFrameProf.S("a.one")) { GC.KeepAlive(new byte[52429]); using (AIFrameProf.S("a.deep")) GC.KeepAlive(new byte[104858]); }
+                using (AIFrameProf.S("a.two")) GC.KeepAlive(new byte[157286]);
+                GC.KeepAlive(new byte[209715]);
+            }
+            Time.frameCount++; AIFrameProf.FrameEnd(Time.realtimeSinceStartup, 8f);
+            al = AIFrameProf.AllocLine(30) ?? "null"; AIFrameProf.SectionsLineAndReset(30);
+            okA = al == "ALLOC 30s: mod=0.50MB | self/all: a.root 0.20/0.50(n 1), a.two 0.15/0.15(n 1), a.deep 0.10/0.10(n 1), a.one 0.05/0.15(n 1) (thread)";
+        }
+        AIFrameProf.ScopeHeapCheck = was; AIFrameProf.PickAlloc(true);
+        Check(offNull && okA && !AIFrameProf.AllocDetail, $"J1 ALLOC line: off without the switch; own bytes without the nested sections, the sum counts each byte once: {al}");
     }
 }
 

@@ -1233,5 +1233,387 @@ public static class BossCombatTests
             Program.Check(oZeroMelee.Action == BossAction.OrbitAttack && oZeroTp.Action == BossAction.OrbitAttack,
                 "BOS29b. Step uses spec evade distances directly with no hidden fallback when MeleeEvadeDist or TeleportEvadeDist is 0");
         }
+
+        // 30. Ally hunt assist allow source, no-grace policy, and target matching
+        {
+            var srcSelf = AICombatBoss.EvaluateBossAllow(3020, false, true, false);
+            var srcHost = AICombatBoss.EvaluateBossAllow(3020, true, false, false);
+            var srcAlly = AICombatBoss.EvaluateBossAllow(3020, false, false, true);
+            var srcNone = AICombatBoss.EvaluateBossAllow(3020, false, false, false);
+            var srcUnsup = AICombatBoss.EvaluateBossAllow(3131, true, true, true);
+            Program.Check(srcSelf == BossAllowSource.SelfHunt && !AICombatBoss.BossAllowUsesGrace(srcSelf)
+                && srcHost == BossAllowSource.HostEngaged && AICombatBoss.BossAllowUsesGrace(srcHost)
+                && srcAlly == BossAllowSource.AllyHunt && !AICombatBoss.BossAllowUsesGrace(srcAlly)
+                && srcNone == BossAllowSource.None && srcUnsup == BossAllowSource.None
+                && AICombatBoss.BossAllowed(3020, false, false, allyHunting: true)
+                && AICombatBoss.BossAllowed(3003, false, false, allyHunting: true)
+                && !AICombatBoss.BossAllowed(3131, false, false, allyHunting: true),
+                "BOS30a. EvaluateBossAllow/BossAllowed supports allyHunting and restricts 5s grace to HostEngaged");
+
+            Program.Check(
+                AICombatBoss.MatchesAllyHuntBoss(3020, 105f, 100f, true, 3020, true, 100, 100, 35f)
+                && !AICombatBoss.MatchesAllyHuntBoss(3020, 200f, 100f, true, 3020, true, 100, 100, 35f)
+                && AICombatBoss.MatchesAllyHuntBoss(3003, -200f, 50f, true, 3003, true, 200, 0, 35f)
+                && !AICombatBoss.MatchesAllyHuntBoss(3003, 100f, 100f, true, 0, true, 100, 100, 35f)
+                && AICombatBoss.MatchesAllyHuntBoss(3020, 105f, 100f, true, 0, true, 100, 100, 35f)
+                && !AICombatBoss.MatchesAllyHuntBoss(3020, 105f, 100f, false, 3020, true, 100, 100, 35f)
+                && !AICombatBoss.MatchesAllyHuntBoss(3131, 100f, 100f, true, 3131, true, 100, 100, 35f),
+                "BOS30b. MatchesAllyHuntBoss validates active state, boss ID, mobile ID match, and stationary radius");
+
+            var allyBossThreat = new CombatThreatInfo { Name = "BossLarva", ObjectId = 3003, Boss = true, BossAllowed = true, BossAllowNoGrace = true };
+            var hostBossThreat = new CombatThreatInfo { Name = "SlimeBoss", ObjectId = 3020, Boss = true, BossAllowed = true, BossAllowNoGrace = false };
+            var nonBossThreat = new CombatThreatInfo { Name = "Slime", ObjectId = 3001, Boss = false, BossAllowed = false, BossAllowNoGrace = false };
+            Program.Check(AICombatBoss.AllBossesNoGrace(new[] { allyBossThreat, nonBossThreat })
+                && !AICombatBoss.AllBossesNoGrace(new[] { hostBossThreat })
+                && !AICombatBoss.AllBossesNoGrace(new[] { allyBossThreat, hostBossThreat }),
+                "BOS30c. AllBossesNoGrace is true only when every allowed boss has BossAllowNoGrace=true");
+        }
+
+        // 31. Hook no-grace immediate release when ally hunt ends (no 5s grace, BossAssistEnded suppresses solo boss-flee report)
+        {
+            var stAlly = new CombatScriptState(31);
+            var hTake = AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 1, Event = true, Candidate = true, LightThreat = true, Now = 1f },
+                stAlly, P,
+                _ => new CombatObserved { FightOn = true, FightN = 1, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, Category = CombatFightCategory.Boss, BossAllowed = true, BossAllowNoGrace = true },
+                () => true, () => false);
+            bool takenNoGrace = hTake.Start && stAlly.BossAllowed && stAlly.BossAllowNoGrace && stAlly.BossAllowGraceUntil < 0f;
+
+            // Leader hunt ends 0.5s later while boss still targets companion -> immediate drop, no 5s grace, BossAssistEnded=true
+            var hEnd = AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 1, SkillMine = true, Event = true, LightThreat = true, Now = 1.5f },
+                stAlly, P,
+                _ => new CombatObserved { FightOn = true, FightN = 1, Threats = 1, Mine = 1, Safety = CombatSafety.Unsupported, Category = CombatFightCategory.Boss, LeaveNow = true, LeaveBoss = true, LeaveAnswer = CombatHandAnswer.Flee, BossAllowed = false, BossAllowNoGrace = true },
+                () => true, () => false);
+            bool droppedImmediate = !stAlly.BossAllowed && !stAlly.BossAllowNoGrace && stAlly.BossAllowGraceUntil < 0f
+                && hEnd.LeaveTake && hEnd.BossAssistEnded && stAlly.FleeOrder;
+
+            // Solo accidental boss encounter still sets BossAssistEnded=false so solo boss-flee report fires normally
+            var stSolo2 = new CombatScriptState(32);
+            var hSolo2 = AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 2, Event = true, Candidate = true, LightThreat = true, Now = 1f },
+                stSolo2, P,
+                _ => new CombatObserved { FightOn = true, FightN = 2, Threats = 1, Mine = 1, Safety = CombatSafety.Unsupported, Category = CombatFightCategory.Boss, LeaveNow = true, LeaveBoss = true, LeaveAnswer = CombatHandAnswer.Flee, BossAllowed = false, BossAllowNoGrace = false },
+                () => true, () => false);
+            bool soloReportPreserved = hSolo2.LeaveTake && stSolo2.BossFlee && !hSolo2.BossAssistEnded;
+
+            // Safety.Ok observation dropping BossAllowed with no-grace clears BossAllowed immediately
+            var stOkDrop = new CombatScriptState(33);
+            AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 3, Event = true, Candidate = true, LightThreat = true, Now = 1f },
+                stOkDrop, P,
+                _ => new CombatObserved { FightOn = true, FightN = 3, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, Category = CombatFightCategory.Boss, BossAllowed = true, BossAllowNoGrace = true },
+                () => true, () => false);
+            AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 3, SkillMine = true, Event = true, LightThreat = true, Now = 1.5f },
+                stOkDrop, P,
+                _ => new CombatObserved { FightOn = true, FightN = 3, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, Category = CombatFightCategory.Boss, BossAllowed = false, BossAllowNoGrace = true },
+                () => true, () => false);
+            bool okDroppedImmediate = !stOkDrop.BossAllowed && !stOkDrop.BossAllowNoGrace && stOkDrop.BossAllowGraceUntil < 0f;
+
+            Program.Check(takenNoGrace && droppedImmediate && soloReportPreserved && okDroppedImmediate,
+                $"BOS31. Hook ally-hunt no-grace drops immediately without 5s grace and flags BossAssistEnded while preserving solo boss flee (take={takenNoGrace}, drop={droppedImmediate}, solo={soloReportPreserved}, okDrop={okDroppedImmediate})");
+        }
+
+        // 32. Companion mobile-boss flanking stand geometry (off orbital centerline, consistent leader/anchor bounds, multi-candidate fallback, no-assist escape, travel gate)
+        {
+            bool tooClose = AICombatBoss.IsCompanionMobileHuntTooClose(201f, 1f, 200f, 0f, true, 200f, 0f);
+            bool notSafeClose = !AICombatBoss.IsCompanionMobileHuntSafeStand(201f, 1f, 200f, 0f, true, 200f, 0f);
+            bool safeFlank = AICombatBoss.IsCompanionMobileHuntSafeStand(207f, 0f, 200f, 0f, true, 200f, 0f);
+            bool notSafeFar = !AICombatBoss.IsCompanionMobileHuntSafeStand(215f, 0f, 200f, 0f, true, 200f, 0f);
+            // Orbital centerline tangent (200, 7) is 7 tiles away along the orbit (radial offset ~0.12 < 5.0): MUST be rejected
+            bool tangentRejected = !AICombatBoss.IsCompanionMobileHuntSafeStand(200f, 7f, 200f, 0f, true, 200f, 0f)
+                && AICombatBoss.NeedsCompanionMobileHuntStandMove(200f, 7f, 200f, 0f, true, 200f, 0f);
+            // Former 5.0..5.5 dead zone (205.2, 0) now triggers stand move cleanly
+            bool deadZoneGone = !AICombatBoss.IsCompanionMobileHuntSafeStand(205.2f, 0f, 200f, 0f, true, 200f, 0f)
+                && AICombatBoss.NeedsCompanionMobileHuntStandMove(205.2f, 0f, 200f, 0f, true, 200f, 0f);
+            // Open map around orbital point (200,0): orbital tangent is +/-Y, radial off-corridor axis is +/-X
+            bool pickedOpen = AICombatBoss.TryPickCompanionBossStandTile(201f, 0f, 200f, 0f, true, 200f, 0f, (x, y) => true, out int sx, out int sy);
+            float dOpen = Dist(sx, sy, 200f, 0f);
+            bool radialOffCorridor = Math.Abs(sx - 200) >= 5;
+            // Wall blocks +X side (x > 202): must pick -X inward radial side
+            bool pickedWall = AICombatBoss.TryPickCompanionBossStandTile(201f, 0f, 200f, 0f, true, 200f, 0f, (x, y) => x <= 202, out int wx, out int wy);
+            float dWall = Dist(wx, wy, 200f, 0f);
+
+            // Leader/target separation: target (200,0), leader (192.5,0), companion (190,0) -> every candidate must pass IsCompanionMobileHuntSafeStand
+            var sepCands = new (int x, int y)[4];
+            int sepCount = AICombatBoss.TryPickCompanionBossStandCandidates(190f, 0f, 192.5f, 0f, true, 200f, 0f, (x, y) => true, sepCands, 4);
+            bool sepAllSafe = sepCount >= 2;
+            for (int i = 0; i < sepCount; i++)
+            {
+                if (!AICombatBoss.IsCompanionMobileHuntSafeStand(sepCands[i].x, sepCands[i].y, 192.5f, 0f, true, 200f, 0f))
+                    sepAllSafe = false;
+            }
+            // Multi-candidate opposite-side fallback: candidate 0 on +X and candidate 1 on -X (or vice versa) so water-cut side falls back cleanly
+            var multiCands = new (int x, int y)[4];
+            int multiCount = AICombatBoss.TryPickCompanionBossStandCandidates(201f, 0f, 200f, 0f, true, 200f, 0f, (x, y) => true, multiCands, 4);
+            bool hasBothSides = multiCount >= 2 && ((multiCands[0].x > 200 && multiCands[1].x < 200) || (multiCands[0].x < 200 && multiCands[1].x > 200));
+
+            // Travel gate: leader still far from target and not waiting -> stand positioning inactive
+            bool travelOff = !AICombatBoss.ShouldUseCompanionMobileHuntStand(false, true, 170f, 0f, 200f, 0f);
+            bool nearOn = AICombatBoss.ShouldUseCompanionMobileHuntStand(false, true, 192f, 0f, 200f, 0f);
+            bool waitOn = AICombatBoss.ShouldUseCompanionMobileHuntStand(true, true, 170f, 0f, 200f, 0f);
+
+            // No-assist safety check and escape candidates
+            bool noAssistCloseUnsafe = !AICombatBoss.IsCompanionNoAssistSafe(202f, 0f, 200f, 0f, true, true, 200f, 0f);
+            bool noAssistTangentUnsafe = !AICombatBoss.IsCompanionNoAssistSafe(200f, 11f, 200f, 0f, true, true, 200f, 0f);
+            bool noAssistFlankSafe = AICombatBoss.IsCompanionNoAssistSafe(211f, 0f, 200f, 0f, true, true, 200f, 0f);
+            bool noAssistFarBaseSafe = AICombatBoss.IsCompanionNoAssistSafe(0f, 0f, 200f, 0f, true, true, 200f, 0f);
+            var escCands = new (int x, int y)[4];
+            int escCount = AICombatBoss.TryPickCompanionNoAssistSafeCandidates(202f, 0f, 200f, 0f, true, true, 200f, 0f, (x, y) => true, escCands, 4);
+            bool escAllSafe = escCount >= 2;
+            for (int i = 0; i < escCount; i++)
+            {
+                if (!AICombatBoss.IsCompanionNoAssistSafe(escCands[i].x, escCands[i].y, 200f, 0f, true, true, 200f, 0f))
+                    escAllSafe = false;
+            }
+
+            Program.Check(tooClose && notSafeClose && safeFlank && notSafeFar && tangentRejected && deadZoneGone
+                && pickedOpen && dOpen >= 5.75f && dOpen <= 10.25f && radialOffCorridor
+                && pickedWall && wx < 196 && dWall >= 5.75f && dWall <= 10.25f
+                && sepAllSafe && hasBothSides && travelOff && nearOn && waitOn
+                && noAssistCloseUnsafe && noAssistTangentUnsafe && noAssistFlankSafe && noAssistFarBaseSafe && escAllSafe,
+                $"BOS32. Companion mobile-boss stand rejects orbital tangent, enforces identical safe-stand predicate on leader/target split, offers opposite-side fallback, gates travel, and escapes no-assist danger (open=({sx},{sy}), sep={sepCount}, multi={multiCount}, esc={escCount})");
+        }
+
+        // 33. Disallowed boss guard, host 5s grace preservation on ally overlap, one-shot assist-end suppression, boss entity mismatch, and BossFlee -> BossAllowed transition
+        {
+            // Disallowed boss combat guard (Astra 1-1)
+            bool guardEnd = AICombatScript.DisallowedBossAction(true, false, false, false, false) == AICombatScript.DisallowedBossGuardAction.EndMode;
+            bool guardFleeTarget = AICombatScript.DisallowedBossAction(true, false, false, true, false) == AICombatScript.DisallowedBossGuardAction.Flee;
+            bool guardFleeHurt = AICombatScript.DisallowedBossAction(true, false, false, false, true) == AICombatScript.DisallowedBossGuardAction.Flee;
+            bool guardAllowedOk = AICombatScript.DisallowedBossAction(true, true, false, true, true) == AICombatScript.DisallowedBossGuardAction.None;
+            bool guardNonBossOk = AICombatScript.DisallowedBossAction(false, false, false, true, true) == AICombatScript.DisallowedBossGuardAction.None;
+
+            // Host 5s grace preserved when ally hunt overlaps then ends (Astra 1-6)
+            var stOverlap = new CombatScriptState(34);
+            AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 10, Event = true, Candidate = true, LightThreat = true, Now = 1f },
+                stOverlap, P,
+                _ => new CombatObserved { FightOn = true, FightN = 10, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, Category = CombatFightCategory.Boss, BossAllowed = true, BossAllowNoGrace = false, HasBossEntityId = true, BossEntityId = 50 },
+                () => true, () => false);
+            bool hostGraceSet = stOverlap.BossAllowed && !stOverlap.BossAllowNoGrace && Math.Abs(stOverlap.BossAllowGraceUntil - 6f) < 0.01f;
+            AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 10, SkillMine = true, Event = true, LightThreat = true, Now = 2f },
+                stOverlap, P,
+                _ => new CombatObserved { FightOn = true, FightN = 10, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, Category = CombatFightCategory.Boss, BossAllowed = true, BossAllowNoGrace = true, HasBossEntityId = true, BossEntityId = 50 },
+                () => true, () => false);
+            bool graceKeptOnAlly = stOverlap.BossAllowed && !stOverlap.BossAllowNoGrace && Math.Abs(stOverlap.BossAllowGraceUntil - 6f) < 0.01f;
+            var hOverlapEnd = AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 10, SkillMine = true, Event = true, LightThreat = true, Now = 3f },
+                stOverlap, P,
+                _ => new CombatObserved { FightOn = true, FightN = 10, Threats = 1, Mine = 1, Safety = CombatSafety.Unsupported, Category = CombatFightCategory.Boss, LeaveNow = true, LeaveBoss = true, LeaveAnswer = CombatHandAnswer.Flee, BossAllowed = false, BossAllowNoGrace = true, HasBossEntityId = true, BossEntityId = 50 },
+                () => true, () => false);
+            bool stillAllowedInGrace = stOverlap.BossAllowed && !stOverlap.BossFlee && !hOverlapEnd.LeaveTake;
+            var hOverlapExpired = AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 10, SkillMine = true, Event = true, LightThreat = true, Now = 6.5f },
+                stOverlap, P,
+                _ => new CombatObserved { FightOn = true, FightN = 10, Threats = 1, Mine = 1, Safety = CombatSafety.Unsupported, Category = CombatFightCategory.Boss, LeaveNow = true, LeaveBoss = true, LeaveAnswer = CombatHandAnswer.Flee, BossAllowed = false, BossAllowNoGrace = false, HasBossEntityId = true, BossEntityId = 50 },
+                () => true, () => false);
+            bool droppedAfterGrace = !stOverlap.BossAllowed && stOverlap.BossFlee && hOverlapExpired.LeaveTake;
+
+            // Different boss encountered during ally assist must NOT suppress solo boss-flee report (Astra 1-8)
+            var stOtherBoss = new CombatScriptState(35);
+            AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 11, Event = true, Candidate = true, LightThreat = true, Now = 1f },
+                stOtherBoss, P,
+                _ => new CombatObserved { FightOn = true, FightN = 11, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, Category = CombatFightCategory.Boss, BossAllowed = true, BossAllowNoGrace = true, HasBossEntityId = true, BossEntityId = 50 },
+                () => true, () => false);
+            var hOtherBoss = AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 11, SkillMine = true, Event = true, LightThreat = true, Now = 1.5f },
+                stOtherBoss, P,
+                _ => new CombatObserved { FightOn = true, FightN = 11, Threats = 1, Mine = 1, Safety = CombatSafety.Unsupported, Category = CombatFightCategory.Boss, LeaveNow = true, LeaveBoss = true, LeaveAnswer = CombatHandAnswer.Flee, BossAllowed = false, BossAllowNoGrace = true, HasBossEntityId = true, BossEntityId = 99 },
+                () => true, () => false);
+            bool diffBossNotSuppressed = hOtherBoss.LeaveTake && stOtherBoss.BossFlee && !hOtherBoss.BossAssistEnded;
+
+            // One-shot assist-end suppression only consumes once for the same boss entity and resets on EscapeEnd/BeginFight
+            var stSup = new CombatScriptState(36);
+            stSup.SuppressAssistEndFleeForBoss(50);
+            bool supWrongBoss = !stSup.ConsumeAssistEndFleeSuppression(99);
+            bool supOnce = stSup.ConsumeAssistEndFleeSuppression(50) && !stSup.ConsumeAssistEndFleeSuppression(50);
+            stSup.SuppressAssistEndFleeForBoss(50);
+            stSup.EscapeEnd(5f);
+            bool supClearedOnEscape = !stSup.ConsumeAssistEndFleeSuppression(50);
+
+            // Plain BossFlee transitions into boss assist when ob.BossAllowed turns true; health/unwinnable flee stays fleeing (Astra 2-3)
+            var stResume = new CombatScriptState(37);
+            AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 12, Event = true, Candidate = true, LightThreat = true, Now = 1f },
+                stResume, P,
+                _ => new CombatObserved { FightOn = true, FightN = 12, Threats = 1, Mine = 1, Safety = CombatSafety.Unsupported, Category = CombatFightCategory.Boss, LeaveNow = true, LeaveBoss = true, LeaveAnswer = CombatHandAnswer.Flee, BossAllowed = false, HasBossEntityId = true, BossEntityId = 77 },
+                () => true, () => false);
+            bool startedBossFlee = stResume.BossFlee && stResume.FleeOrder && !stResume.FleeHealth;
+            AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 12, SkillMine = true, Event = true, LightThreat = true, Now = 1.5f },
+                stResume, P,
+                _ => new CombatObserved { FightOn = true, FightN = 12, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, Category = CombatFightCategory.Boss, BossAllowed = true, BossAllowNoGrace = true, HasBossEntityId = true, BossEntityId = 77 },
+                () => true, () => false);
+            bool switchedToAssist = !stResume.BossFlee && !stResume.FleeOrder && !stResume.FleeRetry && !stResume.LeaveTaken && stResume.BossAllowed && stResume.BossAllowedId == 77;
+
+            var stHealthFlee = new CombatScriptState(38);
+            AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 13, Event = true, Candidate = true, LightThreat = true, Now = 1f },
+                stHealthFlee, P,
+                _ => new CombatObserved { FightOn = true, FightN = 13, Threats = 1, Mine = 1, Safety = CombatSafety.Unsupported, Category = CombatFightCategory.Boss, LeaveNow = true, LeaveBoss = true, LeaveAnswer = CombatHandAnswer.Flee, BossAllowed = false },
+                () => true, () => false);
+            stHealthFlee.FleeHealth = true;
+            AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 13, SkillMine = true, Event = true, LightThreat = true, Now = 1.5f },
+                stHealthFlee, P,
+                _ => new CombatObserved { FightOn = true, FightN = 13, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, Category = CombatFightCategory.Boss, BossAllowed = true, BossAllowNoGrace = true },
+                () => true, () => false);
+            bool healthFleeKept = stHealthFlee.BossFlee && stHealthFlee.FleeOrder && !stHealthFlee.BossAllowed;
+
+            // Gear upgrade unlocks give-up attempt while grave recovery (equal stats) or unrecovered state keeps it blocked (Opus 1-2/2-2, Astra 1-5)
+            var preDown = new ExpCond { weaponLv = 7, armorLv = 5, hpMax = 250 };
+            var postGraveDrop = new ExpCond { weaponLv = 3, armorLv = 5, hpMax = 250 };
+            var mergedSnap = AICombatBoss.MaxCombatCond(preDown, postGraveDrop);
+            bool graveRecoveryBlocked = !AICombatBoss.ShouldReleaseAttemptGiveUpOnUpgrade(mergedSnap, new ExpCond { weaponLv = 7, armorLv = 5, hpMax = 250 }, aliveAndRecovered: true);
+            bool realUpgradeUnlocks = AICombatBoss.ShouldReleaseAttemptGiveUpOnUpgrade(mergedSnap, new ExpCond { weaponLv = 8, armorLv = 5, hpMax = 250 }, aliveAndRecovered: true);
+            bool deadUpgradeBlocked = !AICombatBoss.ShouldReleaseAttemptGiveUpOnUpgrade(mergedSnap, new ExpCond { weaponLv = 8, armorLv = 5, hpMax = 250 }, aliveAndRecovered: false);
+
+            Program.Check(guardEnd && guardFleeTarget && guardFleeHurt && guardAllowedOk && guardNonBossOk
+                && hostGraceSet && graceKeptOnAlly && stillAllowedInGrace && droppedAfterGrace
+                && diffBossNotSuppressed && supWrongBoss && supOnce && supClearedOnEscape
+                && startedBossFlee && switchedToAssist && healthFleeKept
+                && graveRecoveryBlocked && realUpgradeUnlocks && deadUpgradeBlocked,
+                $"BOS33. Disallowed boss guard, host grace preservation, one-shot suppression, diff-boss solo report, BossFlee->assist switch, and upgrade unlock (guard={guardEnd && guardFleeTarget}, grace={stillAllowedInGrace && droppedAfterGrace}, diff={diffBossNotSuppressed}, switch={switchedToAssist && healthFleeKept}, upg={graveRecoveryBlocked && realUpgradeUnlocks})");
+        }
+
+        // 34. Survival flee preservation across boss join, boss-flee cancel episode reset, host grace non-extension on ally overlap, multi-boss disallowed selection, and 25f orbital/distant no-assist guards
+        {
+            // 1) Health/early-health flee -> disallowed boss joins -> leader starts hunt: survival flee flags preserved and assist switch blocked
+            var stSurv = new CombatScriptState(39);
+            AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 14, Event = true, Candidate = true, LightThreat = true, Now = 1f },
+                stSurv, P,
+                _ => new CombatObserved { FightOn = true, FightN = 14, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, Category = CombatFightCategory.Melee1, Pass = true, Flee = true, FleeHealth = true, FleeEarlyHealth = true },
+                () => true, () => false);
+            stSurv.Fleeing = true;
+            AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 14, SkillMine = true, Event = true, LightThreat = true, Now = 2f },
+                stSurv, P,
+                _ => new CombatObserved { FightOn = true, FightN = 14, Threats = 2, Mine = 2, Safety = CombatSafety.Unsupported, Category = CombatFightCategory.Boss, LeaveNow = true, LeaveBoss = true, LeaveAnswer = CombatHandAnswer.Flee, BossAllowed = false, HasBossEntityId = true, BossEntityId = 80 },
+                () => true, () => false);
+            bool survPreservedOnBossJoin = stSurv.BossFlee && !stSurv.FleeHealth && stSurv.FleePriorSurvival && stSurv.FleeOrder;
+            var hSurvAssist = AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 14, SkillMine = true, Event = true, LightThreat = true, Now = 3f },
+                stSurv, P,
+                _ => new CombatObserved { FightOn = true, FightN = 14, Threats = 2, Mine = 2, Safety = CombatSafety.Ok, Category = CombatFightCategory.Boss, BossAllowed = true, BossAllowNoGrace = true, HasBossEntityId = true, BossEntityId = 80 },
+                () => true, () => false);
+            bool survRefusedAssist = stSurv.BossFlee && stSurv.FleePriorSurvival && stSurv.FleeOrder && !stSurv.BossAllowed && !hSurvAssist.CancelBossFleeToAssist;
+
+            // Unwinnable flee -> disallowed boss joins -> leader starts hunt: unwinnable flee preserved
+            var stUnw = new CombatScriptState(40);
+            AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 15, Event = true, Candidate = true, LightThreat = true, Now = 1f },
+                stUnw, P,
+                _ => new CombatObserved { FightOn = true, FightN = 15, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, Category = CombatFightCategory.Melee1, Pass = true, Flee = true, FleeHealth = true, FleeUnwinnable = true, FleeFoeName = "CavelingBrute" },
+                () => true, () => false);
+            stUnw.Fleeing = true;
+            AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 15, SkillMine = true, Event = true, LightThreat = true, Now = 2f },
+                stUnw, P,
+                _ => new CombatObserved { FightOn = true, FightN = 15, Threats = 2, Mine = 2, Safety = CombatSafety.Unsupported, Category = CombatFightCategory.Boss, LeaveNow = true, LeaveBoss = true, LeaveAnswer = CombatHandAnswer.Flee, BossAllowed = false, HasBossEntityId = true, BossEntityId = 81 },
+                () => true, () => false);
+            var hUnwAssist = AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 15, SkillMine = true, Event = true, LightThreat = true, Now = 3f },
+                stUnw, P,
+                _ => new CombatObserved { FightOn = true, FightN = 15, Threats = 2, Mine = 2, Safety = CombatSafety.Ok, Category = CombatFightCategory.Boss, BossAllowed = true, BossAllowNoGrace = true, HasBossEntityId = true, BossEntityId = 81 },
+                () => true, () => false);
+            bool unwRefusedAssist = stUnw.BossFlee && stUnw.FleePriorSurvival && !stUnw.BossAllowed && !hUnwAssist.CancelBossFleeToAssist;
+
+            // 2) Plain boss flee -> leader starts hunt sets CancelBossFleeToAssist and episode flight closes cleanly for next flight/kill
+            var stPlainBoss = new CombatScriptState(41);
+            AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 16, Event = true, Candidate = true, LightThreat = true, Now = 0f },
+                stPlainBoss, P,
+                _ => new CombatObserved { FightOn = true, FightN = 16, Threats = 1, Mine = 1, Safety = CombatSafety.Unsupported, Category = CombatFightCategory.Boss, LeaveNow = true, LeaveBoss = true, LeaveAnswer = CombatHandAnswer.Flee, BossAllowed = false, HasBossEntityId = true, BossEntityId = 82 },
+                () => true, () => false);
+            stPlainBoss.Fleeing = true;
+            var hPlainCancel = AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 16, SkillMine = true, Event = true, LightThreat = true, Now = 2f },
+                stPlainBoss, P,
+                _ => new CombatObserved { FightOn = true, FightN = 16, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, Category = CombatFightCategory.Boss, BossAllowed = true, BossAllowNoGrace = true, HasBossEntityId = true, BossEntityId = 82 },
+                () => true, () => false);
+            var epAssist = new CombatEpisode();
+            epAssist.Take(16, 82, 0f, 0f, 0f);
+            bool f1Started = epAssist.BeginFlight(0f, 0f, 0f, CombatFleeCause.Boss, "SlimeBoss");
+            bool f1Ended = epAssist.EndFlight(CombatFlightEnd.FoughtOn);
+            bool killAfterCancel = AICombatFlee.EndEvent(CombatEndCause.ModeEnded, false, epAssist.Escaped, epAssist.Fleeing, allKilled: true, out var relAfterCancel)
+                && relAfterCancel == CombatReleaseWhy.AllKilled;
+            bool f2Fresh = epAssist.BeginFlight(32f, 5f, 0f, CombatFleeCause.Health, "SlimeBoss") && Math.Abs(epAssist.FlightAt - 32f) < 0.01f;
+            bool cancelAssistOk = hPlainCancel.CancelBossFleeToAssist && !stPlainBoss.BossFlee && !stPlainBoss.FleeOrder && !stPlainBoss.Fleeing && stPlainBoss.BossAllowed
+                && f1Started && f1Ended && killAfterCancel && f2Fresh;
+
+            // 3) Host 5s grace (1s->6s) overlapped by ally hunt at 5.5s must NOT re-extend grace to 10.5s
+            var stNoExt = new CombatScriptState(42);
+            AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 17, Event = true, Candidate = true, LightThreat = true, Now = 1f },
+                stNoExt, P,
+                _ => new CombatObserved { FightOn = true, FightN = 17, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, Category = CombatFightCategory.Boss, BossAllowed = true, BossAllowNoGrace = false, BossAllowHostGrace = true, BossAllowHostGraceUntil = 6f, HasBossEntityId = true, BossEntityId = 60 },
+                () => true, () => false);
+            AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 17, SkillMine = true, Event = true, LightThreat = true, Now = 5.5f },
+                stNoExt, P,
+                _ => new CombatObserved { FightOn = true, FightN = 17, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, Category = CombatFightCategory.Boss, BossAllowed = true, BossAllowNoGrace = false, BossAllowHostGrace = true, BossAllowHostGraceUntil = 6f, HasBossEntityId = true, BossEntityId = 60 },
+                () => true, () => false);
+            bool graceNotExtended = stNoExt.BossAllowed && !stNoExt.BossAllowNoGrace && Math.Abs(stNoExt.BossAllowGraceUntil - 6f) < 0.01f;
+            var hGraceDone = AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 17, SkillMine = true, Event = true, LightThreat = true, Now = 6.1f },
+                stNoExt, P,
+                _ => new CombatObserved { FightOn = true, FightN = 17, Threats = 1, Mine = 1, Safety = CombatSafety.Unsupported, Category = CombatFightCategory.Boss, LeaveNow = true, LeaveBoss = true, LeaveAnswer = CombatHandAnswer.Flee, BossAllowed = false, HasBossEntityId = true, BossEntityId = 60 },
+                () => true, () => false);
+            bool graceExpiredAt5 = !stNoExt.BossAllowed && stNoExt.BossFlee && hGraceDone.LeaveTake;
+
+            // 4) Allowed boss A (index 0) + disallowed boss B (index 1) in mine: FirstDisallowedBossIndex picks B and A's grace does not shield B
+            var dualMine = new List<CombatThreatInfo>
+            {
+                new CombatThreatInfo { Name = "SlimeBoss", Boss = true, BossAllowed = true, BossAllowNoGrace = false, BossAllowHostGrace = true, BossAllowHostGraceUntil = 6f, ObjectId = AICombatBoss.SlimeBossId },
+                new CombatThreatInfo { Name = "LarvaHiveBoss", Boss = true, BossAllowed = false, ObjectId = AICombatBoss.LarvaHiveBossId },
+            };
+            bool firstDisallowedIsB = AICombatBoss.FirstDisallowedBossIndex(dualMine) == 1 && !AICombatBoss.AllBossesAllowed(dualMine);
+            var stDual = new CombatScriptState(43);
+            AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 18, Event = true, Candidate = true, LightThreat = true, Now = 1f },
+                stDual, P,
+                _ => new CombatObserved { FightOn = true, FightN = 18, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, Category = CombatFightCategory.Boss, BossAllowed = true, BossAllowNoGrace = false, BossAllowHostGrace = true, BossAllowHostGraceUntil = 6f, HasBossEntityId = true, BossEntityId = 50 },
+                () => true, () => false);
+            var hDualB = AICombatScript.Hook(
+                new CombatHookIn { Supported = true, FightOn = true, FightN = 18, SkillMine = true, Event = true, LightThreat = true, Now = 2f },
+                stDual, P,
+                _ => new CombatObserved { FightOn = true, FightN = 18, Threats = 2, Mine = 2, Safety = CombatSafety.Unsupported, Category = CombatFightCategory.Boss, LeaveNow = true, LeaveBoss = true, LeaveAnswer = CombatHandAnswer.Flee, BossAllowed = false, HasBossEntityId = true, BossEntityId = 99 },
+                () => true, () => false);
+            bool dualBNotMasked = firstDisallowedIsB && hDualB.LeaveTake && stDual.BossFlee && !hDualB.BossAssistEnded;
+
+            // 5) Mobile boss IsCompanionNoAssistSafe rejects (200,26) on orbital centerline and allows (208,26); distant traveling leader skips far target search
+            bool orbit26Rejected = !AICombatBoss.IsCompanionNoAssistSafe(200f, 26f, 200f, 0f, true, true, 200f, 0f);
+            bool orbit26FlankAllowed = AICombatBoss.IsCompanionNoAssistSafe(208f, 26f, 200f, 0f, true, true, 200f, 0f);
+            bool farStatSkip = !AICombatBoss.ShouldSearchCompanionNoAssistEscape(52f, 0f, 50f, 0f, false, true, 200f, 0f, out _, out _, out _);
+            bool farMobOffTrackSkip = !AICombatBoss.ShouldSearchCompanionNoAssistEscape(52f, 0f, 50f, 0f, true, true, 200f, 0f, out _, out _, out _);
+            bool farMobOnTrackLocal = AICombatBoss.ShouldSearchCompanionNoAssistEscape(0f, 200f, 0f, 198f, true, true, 200f, 0f, out bool useLocal, out float locAx, out float locAy)
+                && useLocal && Math.Abs(locAx) < 0.01f && Math.Abs(locAy - 200f) < 0.01f;
+            var localEsc = new (int x, int y)[4];
+            int localEscN = AICombatBoss.TryPickCompanionNoAssistSafeCandidates(0f, 200f, 0f, 198f, true, true, 200f, 0f, (x, y) => true, localEsc, 4, locAx, locAy);
+            bool localEscNearby = localEscN >= 2 && Math.Abs(localEsc[0].x) <= 20 && Math.Abs(localEsc[0].y - 200) <= 20;
+
+            // 6) Run-level assist-end suppression survives ModeEnded -> immediate follow-up flee against same boss without masking other bosses or expired encounters
+            int runSupId = 50;
+            float runSupUntil = 10f + AICombatScript.AssistEndSuppressSeconds;
+            bool runSupWrongBoss = !AICombatScript.TryConsumeAssistEndRunSuppression(ref runSupId, ref runSupUntil, 99, 12f) && runSupId == 50;
+            bool runSupSameBossOnce = AICombatScript.TryConsumeAssistEndRunSuppression(ref runSupId, ref runSupUntil, 50, 12f)
+                && runSupId == -1
+                && !AICombatScript.TryConsumeAssistEndRunSuppression(ref runSupId, ref runSupUntil, 50, 12.5f);
+            int runSupExpId = 50;
+            float runSupExpUntil = 10f + AICombatScript.AssistEndSuppressSeconds;
+            bool runSupExpired = !AICombatScript.TryConsumeAssistEndRunSuppression(ref runSupExpId, ref runSupExpUntil, 50, 25f) && runSupExpId == -1;
+            bool runSupOk = runSupWrongBoss && runSupSameBossOnce && runSupExpired;
+
+            Program.Check(survPreservedOnBossJoin && survRefusedAssist && unwRefusedAssist
+                && cancelAssistOk && graceNotExtended && graceExpiredAt5
+                && dualBNotMasked && orbit26Rejected && orbit26FlankAllowed
+                && farStatSkip && farMobOffTrackSkip && farMobOnTrackLocal && localEscNearby && runSupOk,
+                $"BOS34. Survival flee preserved on boss join, assist-cancel episode reset, non-extended host grace, multi-boss disallowed pick, 25f orbital corridor guard, distant no-assist search gate, and cross-fight assist-end suppression (surv={survPreservedOnBossJoin && survRefusedAssist && unwRefusedAssist}, cancel={cancelAssistOk}, grace={graceNotExtended && graceExpiredAt5}, dual={dualBNotMasked}, orbit26={orbit26Rejected && orbit26FlankAllowed}, far={farStatSkip && farMobOffTrackSkip && farMobOnTrackLocal && localEscNearby}, runSup={runSupOk})");
+        }
     }
 }

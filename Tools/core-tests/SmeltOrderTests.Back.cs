@@ -54,7 +54,7 @@ public static partial class SmeltOrderTests
         int dep = ps.IndexOf("var dep = AIShare.DepositSteps(false);"), pk = ps.IndexOf("PickupAfterDone(server, player, goalText, source);"), t1 = ps.IndexOf("if (AIPlanShare.T1(true, S.Plan.HasNext, AtMainBase(server, player), kind))");
         Program.Check(dep > 0 && pk > dep && t1 > pk && so.Contains("if (!AIShare.SmeltOrderOn || S.SmeltOv.DeferEnd != null) return;") && so.Contains("while (at < all.Count && S.Plan.KindOf(all[at]) == AIPlanShare.Deposit) at++;"),
             "SORD-PICK the chest steps go in at the same tick as the take's end, after my deposit steps and before T1; never at a deferred take's end (하6)");
-        Program.Check(so.Contains("string bad = where == null ? null : CheckGoal(server, player, s, s.Count);") && so.Contains("AISmeltRules.UsedBy(pk.Output, new List<(string, string, string, string)>")
+        Program.Check(so.Contains("string bad = where == null ? null : CheckGoal(server, player, s, s.Count);") && so.Contains("AISmeltRules.UsedBy(pk.Output, new List<(string, string, string, string, int)>")
             && so.Contains("foreach (var s in put) AIShare.LinkPickup(s, pk.Station, pk.Output);") && ps.Contains("PickupAtStart(st);"),
             "SORD-PICK each step checked as a deposit is (CheckGoal); the bag part before the first later step that uses it; each linked to its (station, result); its chests looked at again when it starts");
         Program.Check(sh.Contains("bool pick = SmeltOrderOn && PickupNow(item.ToString(), out pst, out pout, false);") && sh.Contains("int cut = Registry.TakeConfirmed(AIAgent.Cur.Name, item.ToString(), n, key, pick, out int orderCut);")

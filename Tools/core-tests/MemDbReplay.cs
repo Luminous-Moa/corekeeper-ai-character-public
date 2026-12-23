@@ -64,6 +64,89 @@ public static class MemDbReplay
         return ok ? 0 : 1;
     }
 
+    // Simulates attach ExpBackfill + part=memory + part=travel + chunked CellsSnapshot + part=avoid on an existing database copy.
+    public static int AttachRecover(string worldDir, string db)
+    {
+        string world = Path.GetFileName(worldDir.TrimEnd('/', '\\'));
+        if (!File.Exists(db)) { Console.WriteLine($"ATTACH-RECOVER: {db} missing"); return 2; }
+        _names.Clear();
+        using (var ro = AISqlite.Open(db, create: false, readOnly: true))
+        {
+            foreach (var r in ro.Rows("SELECT source_id, json_extract(static_json, '$.object_id') FROM entities WHERE kind = 'object_kind' AND scope = 'game' AND catalog_id = '' AND static_json IS NOT NULL ORDER BY entity_id"))
+                if (!string.IsNullOrEmpty(r[0]) && !string.IsNullOrEmpty(r[1]) && int.TryParse(r[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int oid) && !_names.ContainsKey(oid))
+                    _names[oid] = r[0];
+            foreach (var r in ro.Rows(@"SELECT n.object_id, COALESCE((SELECT e.source_id FROM entities e WHERE e.entity_id = n.kind_entity), n.name)
+FROM catalog_nodes n WHERE n.catalog_id = (SELECT active_catalog FROM database_meta WHERE id = 1) AND n.node_type = 'o' AND n.object_id IS NOT NULL AND COALESCE(n.name, '') <> ''"))
+                if (!string.IsNullOrEmpty(r[0]) && !string.IsNullOrEmpty(r[1]) && int.TryParse(r[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int oid) && !_names.ContainsKey(oid))
+                    _names[oid] = r[1];
+        }
+        var memberDirs = Directory.GetDirectories(worldDir).Where(d => File.Exists(Path.Combine(d, "events.jsonl"))).OrderBy(d => d, StringComparer.Ordinal).ToList();
+        if (memberDirs.Count == 0) { Console.WriteLine($"ATTACH-RECOVER: no member folders with events.jsonl in {worldDir}"); return 2; }
+        var w = new AIMemWriter(db, world) { RetryDelaysMs = new[] { 20 } };
+        var feeds = new Dictionary<string, AIMemFeed>();
+        var sw = Stopwatch.StartNew();
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        foreach (var dir in memberDirs)
+        {
+            string m = Path.GetFileName(dir);
+            var f = feeds[m] = new AIMemFeed(w, m);
+            f.ExpBackfill(dir, now);
+            string mp = Path.Combine(dir, "memory.json");
+            if (File.Exists(mp))
+            {
+                string mtext = File.ReadAllText(mp);
+                var ms = Memory(AIMemRules.Js.Parse(mtext), DateTimeOffset.FromUnixTimeSeconds(now).UtcDateTime);
+                ms.FindsKept = AIRareFinds.HasArrays(mtext);
+                f.Snapshot(ms);
+            }
+            string tp = Path.Combine(dir, "travel-memory.json");
+            if (File.Exists(tp))
+            {
+                var td = AIMemRules.Js.Parse(File.ReadAllText(tp));
+                var keys = Arr(td, "exitKeys"); var outs = Arr(td, "exitOutcomes"); var steps = Arr(td, "exitSteps"); var vis = Arr(td, "exitVisits"); var sq = Arr(td, "exitSeq");
+                var xy = Arr(td, "xy"); var walk = Arr(td, "walk");
+                var s = new AIMemSnapshot { Part = "travel", Utc = now, CellSize = 1 };
+                for (int i = 0; i < keys.Count; i++)
+                {
+                    if (!(keys[i] is string k) || !System.Text.RegularExpressions.Regex.IsMatch(k, @"^g:-?\d+,-?\d+:[EWNS]$")) continue;
+                    var x = new AIMemSnapshot.ExitSnap { Key = k, Outcome = i < outs.Count ? Str(outs[i]) ?? "" : "", Steps = i < steps.Count ? (int)L(steps[i]) : 0, Visits = i < vis.Count ? (int)L(vis[i]) : 0, Seq = i < sq.Count ? (int)L(sq[i]) : 0 };
+                    s.Exits.Add(x); s.ExitSeq = Math.Max(s.ExitSeq, x.Seq);
+                }
+                int nCells = Math.Min(walk.Count, xy.Count / 2);
+                s.HeldSeenCells = nCells;
+                f.Snapshot(s);
+                if (nCells > 0)
+                {
+                    var arr = new int[nCells * 2];
+                    for (int i = 0; i < nCells; i++) { arr[i * 2] = (int)L(xy[i * 2]); arr[i * 2 + 1] = (int)L(xy[i * 2 + 1]); }
+                    f.CellsSnapshot(arr, now, 1);
+                }
+            }
+            string ap = Path.Combine(dir, AvoidStore.FileName);
+            if (File.Exists(ap))
+                f.Snapshot(AvoidStore.Snapshot(File.ReadAllText(ap), now));
+        }
+        bool more = true, flushed = true;
+        while (more && sw.ElapsedMilliseconds < 120000)
+        {
+            more = false;
+            if (!w.Flush(60000)) { flushed = false; break; }
+            w.Pump(l => Console.WriteLine("  " + l), a =>
+            {
+                if (a.More && a.Member != null && feeds.TryGetValue(a.Member, out var f))
+                {
+                    if (a.Kind == "cells_sync" && f.CellsAgain(a)) more = true;
+                    else if (a.Kind == "exp_backfill" && f.BackfillAgain(a)) more = true;
+                }
+            });
+        }
+        bool ok = flushed && !more && w.Flush(60000) && w.Rejected == 0 && w.Dropped == 0;
+        long totalMs = sw.ElapsedMilliseconds;
+        w.Stop(5000);
+        Console.WriteLine($"ATTACH-RECOVER {world}: ok={ok} elapsed={totalMs} ms ({w.StatusLine()})");
+        return ok ? 0 : 1;
+    }
+
     // chatinc (memsql 읽기 기본 켬 준비 2.8 시간 재기): the attach of every member of a world folder on an existing database the
     // way the game does it now — the writer thread, the talk part in chunks (chunkLines; 0: one batch, the whole read at once as
     // before), the next chunk posted from the ACK at the Pump (a main-thread loop here), and a probe: a small batch of another

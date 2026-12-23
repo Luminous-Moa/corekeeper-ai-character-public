@@ -149,11 +149,19 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
     ev(7, 'goal_end', 150, { run: 's1.23', sess: 's1', key: 'take:CopperBar', kind: 'take', item: 'CopperBar', count: 2, source: 'llm', source_raw: 'llm:gemini#23', outcome: 'blocked', cls: 'share_short', cause: '길 없음이라 몫 부족', secs: 1 }, { run: 's1.23' }),
     ev(8, 'plan_result', 160, { result: 'accepted', report: 24, decision: 'set', goal: 'take CopperBar 2 chest:-2,0' }, { src: 'llm' }),
     ev(9, 'goal_end', 170, { run: 's1.24', sess: 's1', key: 'take:CopperBar', kind: 'take', item: 'CopperBar', count: 2, source: 'llm', source_raw: 'llm:gemini#24', outcome: 'blocked', cls: 'chest_unknown', cause: '경로 없음 미확인', secs: 1 }, { run: 's1.24' }),
+    ev(10, 'plan_result', 180, { result: 'accepted', report: 25, decision: 'set', goal: 'take CopperBar 2 chest:-2,0' }, { src: 'llm' }),
+    ev(11, 'goal_end', 190, { run: 's1.25', sess: 's1', key: 'take:CopperBar', kind: 'take', item: 'CopperBar', count: 2, source: 'llm', source_raw: 'llm:gemini#25', outcome: 'blocked', cls: 'boss_firepower', cause: '길 없음 보스 화력 부족', secs: 1 }, { run: 's1.25' }),
+    ev(12, 'plan_result', 200, { result: 'accepted', report: 26, decision: 'set', goal: 'take CopperBar 2 chest:-2,0' }, { src: 'llm' }),
+    ev(13, 'goal_end', 210, { run: 's1.26', sess: 's1', key: 'take:CopperBar', kind: 'take', item: 'CopperBar', count: 2, source: 'llm', source_raw: 'llm:gemini#26', outcome: 'blocked', cls: 'boss_defeat', cause: '길 없음 보스 패배', secs: 1 }, { run: 's1.26' }),
+    ev(14, 'plan_result', 220, { result: 'accepted', report: 27, decision: 'set', goal: 'take CopperBar 2 chest:-2,0' }, { src: 'llm' }),
+    ev(15, 'goal_end', 230, { run: 's1.27', sess: 's1', key: 'take:CopperBar', kind: 'take', item: 'CopperBar', count: 2, source: 'llm', source_raw: 'llm:gemini#27', outcome: 'blocked', cls: 'boss_missing', cause: '경로 없음 보스 못 찾음', secs: 1 }, { run: 's1.27' }),
+    ev(16, 'plan_result', 240, { result: 'accepted', report: 28, decision: 'set', goal: 'take CopperBar 2 chest:-2,0' }, { src: 'llm' }),
+    ev(17, 'goal_end', 250, { run: 's1.28', sess: 's1', key: 'take:CopperBar', kind: 'take', item: 'CopperBar', count: 2, source: 'llm', source_raw: 'llm:gemini#28', outcome: 'blocked', cls: 'boss_unsupported', cause: '경로 없음 미지원 보스', secs: 1 }, { run: 's1.28' }),
   ];
   const clsRows = blockedTakes(makeCtx({ events: clsEvents, mem }).idx).get('-2,0') || [];
   const pathKinds = clsRows.filter((x) => x.path).map((x) => x.kind);
-  ok(clsRows.length === 4 && pathKinds.length === 1 && pathKinds[0] === 'goal_blocked:chest_no_way',
-    `b2 cls classification: chest_no_way is path without PATH_RE; bag_no_room/share_short/chest_unknown excluded (${JSON.stringify(clsRows.map((x) => [x.kind, x.path]))})`);
+  ok(clsRows.length === 8 && pathKinds.length === 1 && pathKinds[0] === 'goal_blocked:chest_no_way',
+    `b2 cls classification: chest_no_way is path without PATH_RE; non-path and boss_* classes excluded (${JSON.stringify(clsRows.map((x) => [x.kind, x.path]))})`);
 }
 
 // ---- 4. periodic (c): old records (no session_end: connections by session_start)

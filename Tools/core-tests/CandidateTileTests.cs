@@ -89,7 +89,7 @@ public static class CandidateTileTests
     static void AvoidWiring()
     {
         string loop = Src("AIBrain.Loop.cs");
-        bool own = loop.Contains("rows.Add(new AvoidRow { kind = c.kind ?? \"\", label = c.targetLabel ?? \"\", hasTile = c.hasTile, x = c.tile.x, y = c.tile.y, progress = c.progress });")
+        bool own = loop.Contains("rows.Add(new AvoidRow { kind = c.kind ?? \"\", label = c.targetLabel ?? \"\", hasTile = c.hasTile, x = c.tile.x, y = c.tile.y, progress = c.progress, headedGrave = headedGrave });")
             && !loop.Contains("new AvoidRow { kind = c.kind ?? \"\", label = c.targetLabel ?? \"\", hasTile = true");
         // a row with no place is not judged by the rule, whatever its kind
         var z = new List<AvoidZone> { new AvoidZone { At = "tile:0,0", X = 0, Y = 0, R = 3, Why = "x" } };

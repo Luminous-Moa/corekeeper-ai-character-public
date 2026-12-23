@@ -48,6 +48,13 @@ export function replaySelectInput(c, { view = null, name = 'Gemini', hostName = 
     : typeof c?.canRecall === 'boolean'
       ? c.canRecall
       : undefined;
+  const rawMultiMember = typeof c?.select_in?.multiMember === 'boolean'
+    ? c.select_in.multiMember
+    : typeof c?.body?.multi_member === 'boolean'
+      ? c.body.multi_member
+      : typeof c?.multiMember === 'boolean'
+        ? c.multiMember
+        : undefined;
   return {
     pk: '',
     report,
@@ -58,6 +65,7 @@ export function replaySelectInput(c, { view = null, name = 'Gemini', hostName = 
     nowSec: replayNowSec(c, nowFallback),
     side,
     ...(rawCanRecall !== undefined ? { canRecall: rawCanRecall } : {}),
+    ...(rawMultiMember !== undefined ? { multiMember: rawMultiMember } : {}),
   };
 }
 

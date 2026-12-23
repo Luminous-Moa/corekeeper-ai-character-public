@@ -31,9 +31,9 @@ public static partial class UnusedTests
         int cs = inv.IndexOf("internal static void ChosenSlots(", StringComparison.Ordinal);
         string chosen = cs > 0 ? inv.Substring(cs, inv.IndexOf('\n', cs) - cs) : "";
         Check(chosen.Contains("S.mining?.slot") && chosen.Contains("WeaponHand()?.slot") && !chosen.Contains("TryChosenHand"), "X5 the chosen hands read as recorded (TryChosenHand would forget a stale record — not called)");
-        Check(us.Contains("equippedSlotIndex") && us.Contains("AIInventory.ChosenSlots(out int chosenMine, out int chosenWeapon)") && us.Contains("picks == 1") && us.Contains("melees == 1") && us.Contains("Registry.SortRows(name)")
+        Check(us.Contains("equippedSlotIndex") && us.Contains("AIInventory.ChosenSlots(out int chosenMine, out int chosenWeapon)") && us.Contains("picks == 1") && us.Contains("melees == 1")
             && us.Contains("p.PlanUse = AIUnusedGear.PlanUseOf(p, left, taken, ") && us.Contains("plan.StoppedRest") && us.Contains("PlanTakenNow()"),
-            "X5 (2-7) the guards: the hand, the chosen hands, the only usable pick / melee, a sort carry; the plan pieces of the running and the stopped plan, PlanTaken");
+            "X5 (2-7) the guards: the hand, the chosen hands, the only usable pick / melee; the plan pieces of the running and the stopped plan, PlanTaken");
         Check(chat.Contains("case \"unused\":") && chat.Contains("if (!AITestSwitches.ChestSortActive) goto default;") && chat.Contains("AIUnusedGearFacts.Command(server, _serverPlayer, parts)"),
             "X5 /ai <member> unused facts only while chest sorting is active (off: the default branch as before)");
         // who calls the reader: the command and (X6) the report — both behind ChestSortActive; 묶음 ③ X7a · X7b: the moves (AIPlanner.UnusedMove.cs · UnusedCarry.cs, behind ChestSortActive)

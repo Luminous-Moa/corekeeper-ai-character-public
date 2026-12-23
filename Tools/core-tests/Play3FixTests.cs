@@ -62,7 +62,7 @@ public static class Play3FixTests
         Program.Check(AIIdleWork.Decide(st2, Out(900f), P).Action == "gather" && AIIdleWork.Decide(st2, Out(571.2f + P.LowerAfterSeconds + 1f), P).Action == "wait" && P.LowerKeeps == 2,
             "A (review 3): keeps not in a row (an ask between) do not lower it; 10 minutes after the start it stands anyway");
         var st3 = new IdleWorkState(); st3.Start("x", 0f); st3.PeriodicAnswer("keep", P); st3.PeriodicAnswer("keep", P);
-        var inBase = new IdleFacts { Now = 10f, InBase = true, InBag = _ => 1, WaitRow = 0 }; inBase.Deposits.Add(("CopperBar", 1, "chest:1,1"));
+        var inBase = new IdleFacts { Now = 10f, InBase = true, InBag = _ => 1, WaitRow = 0 }; inBase.Deposits.Add(("CopperBar", 1, "chest:1,1", -1));
         Program.Check(AIIdleWork.Decide(st3, inBase, P).Action == "deposit" && st3.Lowered(10f, P),
             "A (review 3): lowered, inside the base the deposit still goes (only the ore mining outside is lowered)");
         Program.Check(pl.Contains("if (!S.Plan.IsHeld && _reqTrigger == \"periodic\" && S.Idle.PeriodicAnswer(a.decision, IdleWorkParams.Default))") && pl.Contains("if (holdMeaning == HoldMeaning.Refuse && _reqTrigger == \"periodic\") S.Idle.PeriodicAnswer(\"hold\", IdleWorkParams.Default);")

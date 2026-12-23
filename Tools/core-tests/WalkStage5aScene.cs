@@ -603,7 +603,15 @@ namespace ApproachScene
         private static List<PotMem> KnownPots() => new List<PotMem>(KnownPotList);
         private static bool KnowsAnyPot() => KnownPotList.Count > 0;
         private static bool InBase(PotMem m) => true;
-        private static int MemoryRank(PotMem m, string mode, bool better) => MemoryRankVal;
+        private static bool CountlessPutSatisfied(LifeSelection s) => false;
+        private static int MemoryRank(World w, Entity p, PotMem m, string mode, bool better, string item, string second) => MemoryRankVal;
+        private static bool IsOffscreenPotEligible(World w, Entity p, PotMem m, string where, string mode, bool better, string item, string second)
+        {
+            if (m == null) return false;
+            if (!(where == "" ? InBase(m) : PotKey(m) == where)) return false;
+            if (where != "" && mode == "") return true;
+            return (m.avoid == "" || mode == "put" && !m.cooking) && MemoryRank(w, p, m, mode, better, item, second) >= 0;
+        }
     }
 
     public static class SceneReset

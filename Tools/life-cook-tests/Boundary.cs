@@ -51,7 +51,7 @@ public static class AISlot {public const int Cook=14;}
 // 솥 공용: the members of one world (AIAgent.All, a slot read without making it) for the put records of the others
 public sealed class AIAgent {public string Name="test";public static AIAgent Cur=new AIAgent();public static List<AIAgent> All=new List<AIAgent>();readonly Dictionary<int,object> s=new Dictionary<int,object>();public T Get<T>(int key) where T:class,new(){if(!s.ContainsKey(key))s[key]=new T();return (T)s[key];}public T Peek<T>(int key) where T:class=>s.TryGetValue(key,out var o)?o as T:null;}
 public static class AIPlayerSpikeMod {public static string LastReply;public static string WorldId="w";public static void Log(string s){}public static void LogError(string s,Exception e){}public static void Reply(string s){LastReply=s;}}
-public static class AIMemory {public sealed class Data{public int[] potId,potXY;public long[] potSeen;public int[] potPutA,potPutVarA,potPutB,potPutVarB,potPutDish,potPutDishVar;public long[] potPutUnix;public int[] potHeard;}public sealed class Station{public ObjectID id;public int2 tile;}public static void MarkDirty(){}public static void Save(bool force){}public static string Ago(long t)=>"last seen";internal static string WorldOfPeek(AIAgent a)=>"w";}
+public static class AIMemory {public sealed class Data{public int[] potId,potXY;public long[] potSeen;public int[] potPutA,potPutVarA,potPutB,potPutVarB,potPutDish,potPutDishVar;public long[] potPutUnix,potPutBatch;public int[] potHeard;}public sealed class Station{public ObjectID id;public int2 tile;}public static void MarkDirty(){}public static void Save(bool force){}public static string Ago(long t)=>"last seen";internal static string WorldOfPeek(AIAgent a)=>"w";}
 public sealed class AIObservation {public float3 pos;public int hunger=-1;}
 // the shared chest side (owed / step owed / gone marks recorded), the board (pots) and the step revision
 public struct HungerCD {public int hunger;}
@@ -64,6 +64,8 @@ public static class AILife {public static bool RequestSatisfied(LifeSelection s)
     public static LifeSelection GoalSel;public static string GoalMode="";
     public static LifeSelection ForGoal(AIGoal g)=>GoalSel?.Copy()??new LifeSelection{Branch="cook"};
     public static LifeSelection Resolve(LifeSelection s){var q=s.Copy();q.MatchesGoal=GoalMode!=""&&q.Mode==GoalMode;q.RequestedCount=q.MatchesGoal?GoalSel?.RequestedCount??0:1;return q;}
+    public static int ConfirmedWorkValue;
+    public static int ConfirmedWork(AIGoal g)=>ConfirmedWorkValue;
     // review 고칠 것-2: the explicit-count judgement the production AILife.ExplicitDone makes (driven by the test)
     public static bool ExplicitResult;public static int ExplicitCalls;public static bool ExplicitDone(AIGoal g,string what,out string text){ExplicitCalls++;text=ExplicitResult?"명시 요청량의 확인된 "+what+" 작업 충족":"";return ExplicitResult;}}
 public sealed class AICandidate {public string kind,key,actionMode,targetLabel;public ObjectID itemId,secondItemId;public int itemVariation,itemCount,waitSeconds;public Entity entity;private int2 _tile;public bool hasTile;public int2 tile{get=>_tile;set{_tile=value;hasTile=true;}}public WalkTargetKind walkTarget;public bool progress;public LifeSelection life;public AICook.Selection cook;}

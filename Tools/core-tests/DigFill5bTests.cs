@@ -277,7 +277,7 @@ public static class DigFill5bTests
             && DigFillRules.FillWatchCut(0, false, DigFillRules.FillElapsed(-1f, 30f)) == null
             && DigFillRules.FillWatchCut(1, true, DigFillRules.FillElapsed(15f, 27.1f)) != null;
 
-        // 1C: DigFillDebt.KeepCounts + AIShareRules SurplusOf/TidyPlan with DebtKeep (including chestsort.off and stash=0).
+        // 1C: DigFillDebt.KeepCounts + AIShareRules SurplusOf/TidyPlan with DebtKeep .
         DigFillDebt.ClearAll();
         DigFillDebt.SyncWorld("wA");
         var d = DigFillDebt.Of("claude");
@@ -285,12 +285,10 @@ public static class DigFill5bTests
         d.Add(11, 0, 200, 2, "dig:11,0", "cut", true);
         var keep = d.KeepCounts(new List<(int id, int n)> { (100, 2), (200, 1) });
         bool keepCountsOk = keep.TryGetValue(100, out int k100) && k100 == 1 && keep.TryGetValue(200, out int k200) && k200 == 1;
-        var tidyOff = new TidyItem { Item = "WallWoodBlock", Kind = ShareKind.Block, Bag = 5, On = false, DebtKeep = 2 };
-        var tidyStash0 = new TidyItem { Item = "WallWoodBlock", Kind = ShareKind.Block, Bag = 5, On = true, Stash = 0, DebtKeep = 2 };
-        var planOff = AIShareRules.TidyPlan(new[] { tidyOff }, null);
-        var planStash0 = AIShareRules.TidyPlan(new[] { tidyStash0 }, null);
-        bool tidyOk = planOff.Count == 1 && planOff[0].Put == 3 && planOff[0].Keep == 2
-            && planStash0.Count == 1 && planStash0[0].Put == 3 && planStash0[0].Keep == 2;
+        var planDebt = AIShareRules.TidyPlan(new[] { new TidyItem { Item = "WallWoodBlock", Kind = ShareKind.Block, Bag = 5, DebtKeep = 2 } }, null);
+        var planLocked = AIShareRules.TidyPlan(new[] { new TidyItem { Item = "WallWoodBlock", Kind = ShareKind.Block, Bag = 5, Lock = 1, DebtKeep = 2 } }, null);
+        bool tidyOk = planDebt.Count == 1 && planDebt[0].Put == 3 && planDebt[0].Keep == 2
+            && planLocked.Count == 1 && planLocked[0].Put == 2 && planLocked[0].Keep == 3;
 
         // 1D: 8-arg Rows excludes <0.8f before spending blocks, prioritizes [0.8, 32] inner-first then nearer; SyncWorld clears across worlds.
         d.Items.Clear();
@@ -334,6 +332,7 @@ public static class DigFill5bTests
         string fillFailedBody = MethodBody(ts, "private void FillFailed(");
         string placeTick = MethodBody(place, "public override BodyInput Tick(");
         string debtFallback = MethodBody(placeTick, "if (DebtFill && _target.HasValue)");
+        string resolveWall = MethodBody(place, "private bool TryResolveLoadedWall(");
         string debtEndedBody = MethodBody(bw, "internal static void DigFillDebtEnded(");
         string tryPickBody = MethodBody(ss, "private static bool TryPickBaseFill(");
         string pickSafeBody = MethodBody(ss, "private static bool StepScriptPickSafe(");
@@ -352,15 +351,17 @@ public static class DigFill5bTests
             && ts.Contains("NoteBrokenMineChild(server, c, false);")
             && ts.Contains("NoteBrokenMineChild(server, _child, false);")
             && !ts.Contains(".Loaded(") && !place.Contains(".Loaded(") && !bw.Contains(".Loaded(");
-        bool wire1C = tidy.Contains("AvailWallBagOf(") && tidy.Contains(".KeepCounts(availWallBag)") && tidy.Contains("row.DebtKeep = dk;");
+        bool wire1C = tidy.Contains("AvailWallBagOf(") && tidy.Contains(".KeepCounts(availWallBag)") && tidy.Contains("row.DebtKeep = Math.Max(0, debt);");
         bool wire1D = place.Contains("public bool DebtFill;")
             && debtFallback.Contains("DigFillRules.FillElapsed(_debtSettleStart, now)")
             && place.Contains("if (_debtSettleStart < 0f) _debtSettleStart = now;")
-            && debtFallback.Contains("if (actualWall == _item && _item != ObjectID.None && _presses > 0)")
-            && debtFallback.Contains("AIEdge.NotePlaced(server, _item, _target.Value);")
-            && debtFallback.Contains("AIPlacedWallBook.Note(server, _item, _target.Value);")
-            && debtFallback.Contains("AIPlacedWallBook.NoteFallback(server, actualWall, _target.Value);")
+            && debtFallback.Contains("TryResolveLoadedWall(server, out var resolved)")
+            && resolveWall.Contains("if (actualWall == _item && _item != ObjectID.None && _presses > 0)")
+            && resolveWall.Contains("AIEdge.NotePlaced(server, _item, _target.Value);")
+            && resolveWall.Contains("AIPlacedWallBook.Note(server, _item, _target.Value);")
+            && resolveWall.Contains("AIPlacedWallBook.NoteFallback(server, actualWall, _target.Value);")
             && !debtFallback.Contains("if (have < _before)")
+            && !resolveWall.Contains("if (have < _before)")
             && !place.Contains("DebtGiveUp")
             && bw.Contains("placeDebtFill = true") && bw.Contains("AIShare.AvailWallBag(server, player)")
             && bw.Contains("if (DigFillRules.IsOverlapStale(why)) return;")

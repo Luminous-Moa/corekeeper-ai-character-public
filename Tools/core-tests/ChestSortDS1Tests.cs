@@ -234,7 +234,7 @@ public static class ChestSortDS1Tests
         Check(!Src("Core/AIGatherScript.cs").Contains("AIChestSortDefer") && !Src("AIBrain.GatherScript.cs").Contains("DeferReturn"), "R5-가방가득 untouched: the gather script stops and asks; the return waits for the next step / the new plan");
     }
 
-    // ---- 규칙 3: the world's file (K7 chest-sort-carry.txt's way)
+    // ---- 규칙 3: the world's file
     static void SaveLoad()
     {
         var b = new DeferBook();
@@ -247,7 +247,7 @@ public static class ChestSortDS1Tests
         var d = new DeferBook(); d.Load("Claude\tCopperOre\t12\r\nbad line\nClaude\t9Wood\t3\nClaude\tWood\t0\nClaude\tWood\t-2\nClaude\tFiber\tx\nClaude\tCopperOre\t3\n\n");
         Check(d.Of("Claude").Count == 1 && d.Count("Claude", "CopperOre") == 15, "a bad line is left out (no tabs, not an item, count not above 0); the same item twice is merged");
         var e = new DeferBook(); e.Load(""); Check(!e.Has("Claude") && e.Write() == "", "no file → nothing carried");
-        Check(AIChestSortDefer.FileName == "chest-sort-defer.txt" && AIChestSortIdle.CarryFileName == "chest-sort-carry.txt", "its own file beside K7's carries");
+        Check(AIChestSortDefer.FileName == "chest-sort-defer.txt", "its own file");
         string d2 = Src("AIShare.ChestSortDefer.cs");
         Check(Body(d2, "private static void DeferLoad(").Contains("if (string.IsNullOrEmpty(w) || _deferWorld == w) return;") && Body(d2, "private static void DeferSave(").Contains("AIRecordWriter.Shared.Replace(DeferPath(_deferWorld), _defer.Write(), AIRecordWriter.Utf8, null, _ => _deferRetry = true)"),
             "규칙 3: read once a world, written off the main thread on every change (a failed write is tried again at the next tick)");
@@ -275,7 +275,7 @@ public static class ChestSortDS1Tests
         Check(g.Contains("if (pick == DeferPick.GoNow) {") && Body(g, "if (pick == DeferPick.GoNow)").Contains("return false;"), "규칙 6: the bag full → on to the A path (StoreRouteExpand below)");
         string rep = Src("Core/AIReportFourZone.cs");
         string gear = Src("Core/AIReportGear.cs");
-        Check(rep.Contains("AIReportGear.MeField(input.Me, input.Vitals, input.Gear, esc)") && gear.IndexOf("\\\"bag_defer\\\"", StringComparison.Ordinal) > gear.IndexOf("\\\"bag_sort\\\"", StringComparison.Ordinal) && gear.IndexOf("\\\"enemies_in_view\\\"", StringComparison.Ordinal) > gear.IndexOf("\\\"bag_defer\\\"", StringComparison.Ordinal), "규칙 7: me.bag_defer beside me.bag_sort");
+        Check(rep.Contains("AIReportGear.MeField(input.Me, input.Vitals, input.Gear, esc)") && gear.IndexOf("\\\"bag_defer\\\"", StringComparison.Ordinal) > gear.IndexOf("\\\"bag_outside\\\"", StringComparison.Ordinal) && gear.IndexOf("\\\"enemies_in_view\\\"", StringComparison.Ordinal) > gear.IndexOf("\\\"bag_defer\\\"", StringComparison.Ordinal), "규칙 7: me.bag_defer beside me.bag_outside");
         string dj = Body(Src("AIShare.ChestSortDefer.cs"), "internal static List<MeBagDeferEntry> CaptureDeferCarry(");
         Check(dj.Contains("if (raw == null || raw.Count == 0) return null;"), "nothing carried → no field (the report as before)");
     }
@@ -310,7 +310,7 @@ public static class ChestSortDS1Tests
     {
         string d = Src("AIShare.ChestSortDefer.cs");
         var entries = new[] { "internal static DeferPick StoreDeferPick(", "internal static List<(string item, int n)> StoreDefer(", "internal static List<(string item, int n)> DeferDeposits(", "private static void DeferStored(",
-            "internal static List<PlanStep> DeferReturnSteps(", "internal static List<MeBagDeferEntry> CaptureDeferCarry(", "internal static void DeferTick(" };
+            "internal static List<PlanStep> DeferReturnSteps(", "internal static List<MeBagDeferEntry> CaptureDeferCarry(", "internal static void DeferTick(", "internal static void DeferLock(" };
         var late = new List<string>(); foreach (var e in entries) { string body = Body(d, e); if (!(Early(body, "ChestSortActive") || Early(body, "DeferActive"))) late.Add(e); }
         Check(late.Count == 0, $"규칙 8: every D-S1 entry returns first when chestsort is not active ({entries.Length}; late: {string.Join(" ", late)})");
         var late2 = new List<string>(); foreach (var e in entries) { string body = Body(d, e); if (!(Early(body, "ChestSortDefer") || Early(body, "DeferActive"))) late2.Add(e); }
@@ -319,7 +319,8 @@ public static class ChestSortDS1Tests
         string pr = Src("AIPlanner.StoreRoute.cs");
         string gate = Body(pr, "private static bool StoreRouteGate(");
         int ifirst = gate.IndexOf("if (S.Plan.IsFirst(st))", StringComparison.Ordinal), dg = gate.IndexOf("if (StoreDeferGate(server, player, st)) return true;", StringComparison.Ordinal), ex = gate.IndexOf("AIShare.StoreRouteExpand(server, player, st, 0, out var ask)", StringComparison.Ordinal);
-        Check(Early(gate) && ifirst > 0 && dg > ifirst && ex > dg, "the step-start gate: after the marks and the step done first, before the A path's expansion (only a marked LLM store reaches it)");
+        int off = gate.IndexOf("if (!AITestSwitches.ChestSortActive) return false;", StringComparison.Ordinal);
+        Check(off > 0 && ifirst > off && dg > ifirst && ex > dg, "the step-start gate: after the marks and the step done first, before the A path's expansion (only a marked LLM store reaches it)");
         string first = Body(pr, "private static bool StoreRouteFirst(");
         Check(first.Contains("bool defer = AIShare.StoreDeferPick(server, player, c, AIPlanRules.IsHostTrigger(S.PlanTrigger)) == DeferPick.Defer;") && first.Contains("var r = defer ? null : AIShare.StoreRouteExpand(server, player, c, 0, out ask);")
               && first.IndexOf("bool ran = DeferReceivedFirstStep(", StringComparison.Ordinal) > first.IndexOf("bool defer", StringComparison.Ordinal), "step 1 carried: the goal that ran ends, the start helper ends it on the next tick (as done / blocked)");
@@ -328,7 +329,7 @@ public static class ChestSortDS1Tests
         Check(sw.Contains("public static bool ChestSortDefer = true;") && sw.Contains("ChestSortDefer = !cdOff;") && sw.Contains("string cdSay = !ChestSortActive ? null :") && AIChestSortDefer.SwitchOffFile == "chestsort-defer.off",
             "규칙 8: chestsort-defer.off (기본 켬) — a SWITCH-FILE line only while chestsort is active (off: no line)");
         string share = Src("AIShare.cs");
-        Check(share.Contains("        DeferTick(server, player);   // 상자분류정리 D-S1") && share.IndexOf("DeferTick(server, player);", StringComparison.Ordinal) > share.IndexOf("SortTick(server, player);", StringComparison.Ordinal), "the tick's line after K7's");
+        Check(share.Contains("        DeferTick(server, player);   // 상자분류정리 D-S1") && share.IndexOf("DeferTick(server, player);", StringComparison.Ordinal) > share.IndexOf("ChestAuditTick(server);", StringComparison.Ordinal), "the tick's line after the audit's");
         Check(!d.Contains("ErrandRoute(") && !d.Contains("new InventorySkill") && !d.Contains("ChestRoom(") && !d.Contains("DepositChestIn("), "공통감사: no new walk / transfer / chest pick — the deposit's DepositChestIn and the A path's StoreRouteExpand only");
         Check(Count(d, "AIPlanner.AddEventRecord") == 1 && d.Contains("AIPlanner.AddEventRecord(EventRecord.StorageDeferLetGo(item), force: true);"), "one event from the game side: a carried item let go (C4); the step's end words are the planner's, the rest is me.bag_defer");
         Check(Body(pr, "private static bool StoreDeferGate(").Contains("var pick = AIShare.StoreDeferPick(server, player, st, AIPlanRules.IsHostTrigger(S.PlanTrigger));"), "C6: the gate passes whether the plan answers the host");
@@ -337,7 +338,7 @@ public static class ChestSortDS1Tests
         Check(pk.Contains("InAnyBase = AIChestSortBase.BaseAt(p.x, p.z, out _),"), "C8 M4: the turn reads whether the member stands in a base");
         Check(pk.Contains("BagEmpty = AIBody.BagEmptySlots(server, player), HostPlan = hostPlan });"), "C8 M5: the turn reads the bag's empty slots (the bag full → GoNow)");
         Check(Body(Src("AIShare.Deposits.cs"), "public static List<PlanStep> DepositSteps(bool atBaseOnly, bool carried = false)").Contains("        if (defer != null) foreach (var (dit, dn) in defer) sum[dit] = AIChestSortDefer.DepositSum(sum.TryGetValue(dit, out int dv) ? dv : 0, dn);"), "C8 M9: the carried items' sum line whole");
-        Check(Body(d, "internal static List<(string item, int n)> StoreDefer(").Contains("            _defer.Add(me, items); _deferDirty = true;"), "C8 M19: the deferral puts the items on the list");
+        Check(Body(d, "internal static List<(string item, int n)> StoreDefer(").Contains("            _defer.Add(me, items, it => AIPlanner.LockKeep(it) != 0); _deferDirty = true;"), "C8 M19: the deferral puts the items on the list");
         Check(Body(d, "internal static void DeferTick(").Contains("            DeferLoad();\n            DeferRecount(server, player, AIAgent.Cur.Name, false);"), "C8 M6: the tick reads the world's file (되살림)");
         Check(Body(d, "private static void DeferClear(").Contains("_defer.Clear(); _deferWorld = null;"), "C8 M7: leaving the world forgets the world read (the same world again reads its file, never overwrites it empty)");
     }
@@ -347,7 +348,7 @@ public static class ChestSortDS1Tests
     {
         string pr = Src("AIPlanner.StoreRoute.cs");
         // merge-bs: N3's line right below D-S1's, and the N3 Blocked line, between the expansion and its old lines
-        Check(pr.Contains("            if (OwedStoreGate(server, player, st)) return true;   // basestock K5b N3") && pr.Contains("            var r = AIShare.StoreRouteExpand(server, player, st, 0, out var ask);\n            if (r != null && r.Next == ExpandNext.Blocked && AIShare.OwedStoreIsRouted(st)) return OwedRouteBlocked(server, player, st, r);   // merge-bs (HEAD 결정): N3's base chest step with no room by the table — held, not failed\n            if (r == null) { if (!S.Plan.RouteLater(st)) RouteFlush(); return false; }   // not the sorted base now: as named (F1: the waiting lines go)\n            return RouteAct(server, player, ref st, now, r, new StoreRouteOrigin { Step = st, Ask = ask, OriginNamed = originNamed, OriginUnused = originNamed && ask != null && ask.ForceUnused }, \"into role chests\");"),
+        Check(pr.Contains("            if (OwedStoreGate(server, player, st)) return true;   // basestock K5b N3") && pr.Contains("            var r = AIShare.StoreRouteExpand(server, player, st, 0, out var ask);\n            if (r != null && r.Next == ExpandNext.Blocked && AIShare.OwedStoreIsRouted(st)) return OwedRouteBlocked(server, player, st, r);   // merge-bs (HEAD 결정): N3's base chest step with no room by the table — held, not failed\n            if (r == null) { if (!S.Plan.RouteLater(st)) RouteFlush(); return false; }   // not the sorted base now: as named (F1: the waiting lines go)\n            return RouteAct(server, player, ref st, now, r, new StoreRouteOrigin { Step = st, Ask = ask }, \"into role chests\");"),
             "규칙 8: the A path below the gate's added line is the K5 code as it was");
         // StoreRouteFirst while not deferred: r is the same StoreRouteExpand; the log words with defer false are the old ones
         string first = Body(pr, "private static bool StoreRouteFirst(");

@@ -1,5 +1,5 @@
 // 기지 공용 상자 분류 정리 K6 (2026-11-16, work/2026-11/2026-11-15-상자분류정리/design.md 6장 · 7-2 K6 · 8-1 39 ~ 43, 검수 review-k6 F1 · F2 · L1 ~
-// L4): what the LLM sees — the one head line (the rule, the main base's chest counts, the host words), the chest tags, off = the bytes before.
+// L4): what the LLM sees — the one head line (how full the main base's chests are, the host words), the chest tags, off = the bytes before.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -20,6 +20,7 @@ public static class ChestSortK6Tests
         Off43();
         Rule39();
         Counts40();
+        NoWayHead();
         Tags41();
         Team();
         Budget();
@@ -36,6 +37,12 @@ public static class ChestSortK6Tests
         b.Sort = AIChestReport.View(rows, Roles18(rows), hostEvent);
         return b;
     }
+    // the head line of the first `main` chests of the 18-chest base
+    static string HeadOf(int main = 18, bool hostEvent = false)
+    {
+        var rows = ChestSortTests.Base18().GetRange(0, main);
+        return AIChestReport.HeadText(new TeamChestHeadFact { Fill = ChestFill.Of(ChestSortTests.OnBoard(rows), Roles18(rows)), HostEvent = hostEvent });
+    }
     static TeamFacts On(int main = 18, int outposts = 0, bool hostEvent = false, bool mine = false) =>
         ChestSortK6Scene.SceneTeam(true, b => WithView(b, hostEvent, main), main, outposts, mine, outposts > 0 ? Bases : MainOnly);
     static TeamFacts Off(int main = 18, int outposts = 0, bool mine = false) => ChestSortK6Scene.SceneTeam(true, null, main, outposts, mine, outposts > 0 ? Bases : MainOnly);
@@ -46,30 +53,62 @@ public static class ChestSortK6Tests
     {
         var vNo = AIChestReport.View(ChestSortTests.Base18(), Roles18(ChestSortTests.Base18()), false);
         var vYes = AIChestReport.View(ChestSortTests.Base18(), Roles18(ChestSortTests.Base18()), true);
-        var vUnseen = new ChestTeamView { Counted = true, Empty = 18, Unseen = 3, HostEvent = true };
-        Check(AIChestReport.Head(null) == "" && AIChestReport.Head(new ChestTeamView()) == "", "39 null or empty view: no head line");
-        Check(AIChestReport.Head(vNo) == "본 기지 상자: 빈 상자 8" && !AIChestReport.Head(vNo).Contains("상자 규칙"),
-            $"39 head line carries counts only (no rule prose): '{AIChestReport.Head(vNo)}'");
-        Check(!vNo.HostEvent && vYes.HostEvent && AIChestReport.Head(vYes) == "본 기지 상자: 빈 상자 8 · 호스트 요청 변경 있음"
-              && AIChestReport.Head(vUnseen) == "본 기지 상자: 빈 상자 18 / 못 본 상자 3 · 호스트 요청 변경 있음",
-            $"39 host event flag appends signal without parsing event strings: '{AIChestReport.Head(vYes)}'");
+        var none = new Dictionary<string, BoardChest>();
+        List<TeamChestHeadFact> Applied(ChestTeamView v) => AIChestReport.Apply(new List<TeamBaseRow>(), v, none);
+        Check(AIChestReport.HeadText(null) == "" && Applied(null).Count == 0 && Applied(new ChestTeamView()).Count == 0, "39 null or empty view: no head line");
+        string head = HeadOf(); var hostOnly = Applied(new ChestTeamView { HostEvent = true });
+        Check(head.StartsWith("본 기지 상자 18개: 324칸 중 ", StringComparison.Ordinal) && head.EndsWith(" · 통째로 빈 상자 8개", StringComparison.Ordinal) && !head.Contains("상자 규칙"),
+            $"39 the head line says how full the chests are (no rule prose): '{head}'");
+        Check(!vNo.HostEvent && vYes.HostEvent && HeadOf(18, true) == head + " · 호스트 요청 변경 있음" && hostOnly.Count == 1 && AIChestReport.HeadText(hostOnly[0]) == "본 기지 상자: 호스트 요청 변경 있음",
+            $"39 host event flag appends signal without parsing event strings: '{HeadOf(18, true)}'");
     }
 
-    // ---- 8-1 40 (검수 L1, HEAD 결정): no free slots per group — the counts only: empty chests (opened, not keep), chests not seen
+    // ---- 8-1 40: how full — every seen chest's slots, the [안 씀] part said; whole empty chests without [안 씀] · [뺌]; chests not seen apart; a 0 part left out
     static void Counts40()
     {
-        var b = ChestSortTests.Base18(); var t = Roles18(b);
-        Check(AIChestReport.Counts(b, t) == "빈 상자 8", $"40 the 18-chest base: '{AIChestReport.Counts(b, t)}'");
-        var b2 = ChestSortTests.Base18(); var t2 = Roles18(b2);
-        string emptyKey = b2.Find(c => c.Empty && t2.Spare(c.Key)).Key;
-        t2 = AIChestRoles.SetKeep(t2, b2, emptyKey, true, 0);
-        b2.Find(c => t2.Rank(c.Key, 1) == 2).Opened = false;
-        var b3 = ChestSortTests.Base18(); b3.Find(c => c.Empty).Opened = false;   // an empty one not seen is no empty chest
-        Check(AIChestReport.Counts(b2, t2) == "빈 상자 7 / 못 본 상자 1" && AIChestReport.Counts(b3, Roles18(b3)) == "빈 상자 7 / 못 본 상자 1" && AIChestReport.Counts(null, t) == "",
-            $"40 a keep chest is not counted; a chest not seen apart: '{AIChestReport.Counts(b2, t2)}'");
+        string Text(ChestRoleTable t, params SortChest[] rows) => ChestFill.Of(ChestSortTests.OnBoard(rows), t).Text;
+        SortChest R(int x, int free, bool opened = true, params (string item, int n)[] items) { var c = ChestSortTests.C(K(x, 0), x, 0, items); c.Slots = 18; c.Free = free; c.Opened = opened; return c; }
+        var was = ChestRoleTable.UnusedOn; ChestRoleTable.UnusedOn = true;
+        try
+        {
+            var t = new ChestRoleTable { Assigned = true };
+            t.Of(K(1, 0)).R[ChestGroup.Block] = 1; var u = t.Of(K(2, 0)); u.Keep = true; u.Unused = true; t.Of(K(3, 0)).Keep = true;
+            string all = Text(t, R(1, 4, true, ("Wood", 1)), R(2, 18), R(3, 18), R(4, 18), R(5, 0, false));
+            Check(all == "본 기지 상자 5개: 72칸 중 14칸 참(19%) · 빈칸 58([안 씀] 18 포함) · 통째로 빈 상자 1개 · 못 본 상자 1개", $"40 every part: '{all}'");
+            string full = Text(t, R(1, 0, true, ("Wood", 1))), some = Text(t, R(1, 5, true, ("Wood", 1))), unseen = Text(t, R(5, 0, false));
+            Check(full == "본 기지 상자 1개: 18칸 중 18칸 참(100%)" && some == "본 기지 상자 1개: 18칸 중 13칸 참(72%) · 빈칸 5" && unseen == "본 기지 상자 1개 · 못 본 상자 1개",
+                $"40 the parts that are 0 are left out: '{full}' / '{some}' / '{unseen}'");
+        }
+        finally { ChestRoleTable.UnusedOn = was; }
     }
 
-    // ---- 8-1 41: the tags — role chests only, the second's number, [뺌], none on a spare; with the counts about 80 chars on the 18 chests (N4)
+    // ---- the head line and the chest line's '남은 칸' are of the same chests: one with no way is in neither
+    static void NoWayHead()
+    {
+        SortChest R(int x, int free, string item) { var c = ChestSortTests.C(K(x, 0), x, 0, (item, 10)); c.Slots = 18; c.Free = free; return c; }
+        var rows = new List<SortChest> { R(1, 0, "CopperOre"), R(2, 5, "Mushroom"), R(3, 17, "TinSword") };
+        (string head, string chests) Lines(bool wall)
+        {
+            var b = new ShareBoard(); foreach (var c in ChestSortTests.OnBoard(rows)) b.PutChest(c);
+            b.Sort = AIChestReport.View(rows, Roles18(rows), false);
+            var stock = new List<StockChest>();
+            foreach (var c in rows)
+            {
+                var sc = new StockChest { Key = c.Key, X = c.X, Y = c.Y, BaseId = "base", FromTable = true, Opened = true, Free = c.Free, Slots = c.Slots };
+                foreach (var kv in c.Items) sc.Items[kv.Key] = kv.Value;
+                if (wall && c.X == 3) sc.Way = new ChestWay(true, T / 1000 - 60, false, 0, 0, "벽");
+                stock.Add(sc);
+            }
+            var parts = new List<StockPart> { AIStockScope.Part(AIStockScope.BaseKey("base"), AIStockScope.BaseLabel("base", true), stock, true) };
+            var lines = AIShareBoard.RenderBaseLines(AIShareBoard.BuildTeam(b, "Claude", new HashSet<string>(), MainOnly, 0, 0, new List<TeamSharedRow>(), null, ms => "", T, parts: parts));
+            return (lines[0], lines.Find(l => l.StartsWith("공용 상자 ", StringComparison.Ordinal)) ?? "");
+        }
+        var open = Lines(false); var walled = Lines(true);
+        Check(open.head == "본 기지 상자 3개: 54칸 중 32칸 참(59%) · 빈칸 22" && open.chests.Contains("· 남은 칸 22"), $"40 every chest with a way: '{open.head}' / '{open.chests}'");
+        Check(walled.head == "본 기지 상자 2개: 36칸 중 31칸 참(86%) · 빈칸 5" && walled.chests.Contains("· 남은 칸 5"), $"40 a chest with no way is out of both lines: '{walled.head}' / '{walled.chests}'");
+    }
+
+    // ---- 8-1 41: the tags — role chests only, the second's number, [뺌], none on a spare
     static void Tags41()
     {
         var b = ChestSortTests.Base18(); var t = Roles18(b);
@@ -77,10 +116,10 @@ public static class ChestSortK6Tests
         bool spareNone = true, roleAll = true;
         foreach (var c in b) { bool has = tags.ContainsKey(c.Key); if (t.Spare(c.Key)) spareNone &= !has; else roleAll &= has && tags[c.Key] == t.Label(c.Key); }
         var v = AIChestReport.View(b, t, false);
-        int tagChars = TagChars(v), counts = v.Counts.Length + 2;   // " " + counts + "."
+        int tagChars = TagChars(v);
         Check(spareNone && roleAll && tags[K(2, -2)] == "[광물]" && tags[K(-4, 1)] == "[블록]",
             $"41 tags on the role chests only ({tags.Count} of 18; spares none): {string.Join(" ", new SortedDictionary<string, string>(tags).Values)}");
-        Check(tagChars + counts <= 80, $"41 N4: the counts {counts} + the tags {tagChars} = {tagChars + counts} chars on the 18 chests (≤ 80; the rule line apart)");
+        Check(tagChars <= 72, $"41 N4: the tags take {tagChars} chars on the 18 chests");
         var t2 = AIChestRoles.SetKeep(Roles18(b), b, K(-5, 1), true, 0);
         Check(AIChestReport.Tag(t2, K(-5, 1)) == "[뺌]" && AIChestReport.Tag(t2, "chest:InventoryChest@99,99") == "" && AIChestReport.Tag(null, K(2, -2)) == "", "41 [뺌]; a chest the roles do not know, no roles: no tag");
         var t3 = Roles18(b); AIChestSort.TakeSpare(t3, K(-5, -2), ChestGroup.Mineral);
@@ -97,23 +136,23 @@ public static class ChestSortK6Tests
         Console.WriteLine("    K6 example (18 chests, main base only):\n      " + string.Join("\n      ", tmBase));
         Console.WriteLine("    K6 example (3 chests + an outpost kept, a host request event):\n      " + string.Join("\n      ", tsBase));
         Console.WriteLine("    K6 example (6 chests):\n      " + string.Join("\n      ", t6Base));
-        string head = "본 기지 상자: 빈 상자 8";
+        string head = HeadOf();
         string chestLine = tmBase.Find(l => l.StartsWith("공용 상자 ", StringComparison.Ordinal)) ?? "";
-        Check(tmBase[0] == head && !tmBase.Exists(l => l.StartsWith("용도별", StringComparison.Ordinal)), $"one head line heads team.base (no roles line): '{tmBase[0]}'");
+        Check(head.StartsWith("본 기지 상자 18개: ", StringComparison.Ordinal) && tmBase[0] == head && !tmBase.Exists(l => l.StartsWith("용도별", StringComparison.Ordinal)), $"one head line heads team.base (no roles line): '{tmBase[0]}'");
         Check(chestLine.StartsWith("공용 상자 18개(3초 전 읽음) · 남은 칸 ", StringComparison.Ordinal) && chestLine.Contains(": 본 기지 상자 합(상자 18개)") && !chestLine.Contains("chest:InventoryChest@"),
             $"the main base's chest line is a 1-line summary with free slots and base sum (no per-chest listing): '{chestLine}'");
-        Check(tbBase[0] == "본 기지 상자: 빈 상자 8 · 호스트 요청 변경 있음", $"a host request event → the host signal: '{tbBase[0]}'");
+        Check(tbBase[0] == head + " · 호스트 요청 변경 있음", $"a host request event → the host signal: '{tbBase[0]}'");
         string outLine = tsBase.Find(l => l.StartsWith("[전초기지 tile:200,0] 공용 상자", StringComparison.Ordinal)) ?? "", mainLine = tsBase.Find(l => l.StartsWith("[본 기지] 공용 상자", StringComparison.Ordinal)) ?? "";
         Check(outLine.Contains("· 남은 칸 ") && outLine.Contains(": 전초기지 tile:200,0 상자 합(상자 3개)") && !outLine.Contains("] chest:")
-              && mainLine.Contains("· 남은 칸 ") && mainLine.Contains(": 본 기지 상자 합(상자 3개)") && tsBase[0].StartsWith("본 기지 상자: ", StringComparison.Ordinal),
-            "with an outpost kept: both main and outpost chest lines use 1-line summaries; the head says '본 기지 상자:'");
+              && mainLine.Contains("· 남은 칸 ") && mainLine.Contains(": 본 기지 상자 합(상자 3개)") && tsBase[0].StartsWith("본 기지 상자 3개", StringComparison.Ordinal),
+            "with an outpost kept: both main and outpost chest lines use 1-line summaries; the head says '본 기지 상자 n개'");
         // NoWay chest rows still receive main-base role tags while outpost NoWay rows do not
         var nwRows = new List<TeamBaseRow>
         {
             new TeamBaseRow { Kind = "chest", Chest = true, Table = true, NoWay = true, Base = "본 기지", BaseId = "base", WayChest = new StockChest { Key = K(2, -2), X = 2, Y = -2, Way = new ChestWay(true, T / 1000 - 60, false, 0, 0, "벽") }, NowUnix = T / 1000, Items = { new TeamBaseItem { Key = K(2, -2), X = 2, Y = -2, Mine = true } } },
             new TeamBaseRow { Kind = "chest", Chest = true, Table = true, NoWay = true, Outpost = true, Base = "전초기지 tile:200,0", BaseId = "tile:200,0", WayChest = new StockChest { Key = K(200, 1), X = 200, Y = 1, Way = new ChestWay(true, T / 1000 - 60, false, 0, 0, "벽") }, NowUnix = T / 1000, Items = { new TeamBaseItem { Key = K(200, 1), X = 200, Y = 1, Mine = true } } },
         };
-        AIChestReport.Apply(nwRows, WithView(new ShareBoard(), false, 18).Sort);
+        AIChestReport.Apply(nwRows, WithView(new ShareBoard(), false, 18).Sort, new Dictionary<string, BoardChest>());
         Check(nwRows[0].Items[0].Tag == "[광물]" && nwRows[1].Items[0].Tag == "",
             $"Apply tags main-base NoWay chest rows ([광물]) and leaves outpost NoWay rows untagged");
         // the view null (on, but the main base not Full / its table not Live / its roles not made): team.base off's bytes
@@ -129,7 +168,7 @@ public static class ChestSortK6Tests
                 compared++;
                 var onBase = AIShareBoard.RenderBaseLines(on); var offBase = AIShareBoard.RenderBaseLines(off);
                 var body = onBase.GetRange(1, onBase.Count - 1);
-                if (string.Join("\n", body) != string.Join("\n", offBase) || onBase[0] != AIChestReport.Head(v)) { same = false; bad.Add($"{n}+{o}"); }
+                if (string.Join("\n", body) != string.Join("\n", offBase) || onBase[0] != HeadOf(n)) { same = false; bad.Add($"{n}+{o}"); }
             }
         Check(same && compared == 34, $"on − the head line = off, line for line across all 34 roled scenes ({compared}/34){(same ? "" : ": " + string.Join(",", bad))}");
     }
@@ -356,7 +395,7 @@ namespace ChestSortSceneNS
             realBoard.Sort = nonLiveSort;
             var nonLiveTeam = AIShareBoard.BuildTeam(realBoard, ""Claude"", new HashSet<string>(), new List<ShareBase> { new ShareBase(""base"", true, 0, 0) }, 0, 0, new List<TeamSharedRow>(), null, null, 10);
             var nonLiveBase = AIShareBoard.RenderBaseLines(nonLiveTeam);
-            if (!nonLiveQuiet || nonLiveSort == null || nonLiveSort.Counted || !nonLiveSort.HostEvent
+            if (!nonLiveQuiet || nonLiveSort == null || nonLiveSort.Roles != null || !nonLiveSort.HostEvent
                 || nonLiveBase.Count != 1 || nonLiveBase[0] != ""본 기지 상자: 호스트 요청 변경 있음"")
             {
                 detail = $""non-Live hostEvent failed: quiet={nonLiveQuiet} sort={nonLiveSort != null} base='{string.Join(""|"", nonLiveBase)}'"";
@@ -372,7 +411,7 @@ namespace ChestSortSceneNS
             var k1Base = AIShareBoard.RenderBaseLines(k1Team);
             AIShare.ChestSortTeamPrep(null, false);
             bool k1Quiet = AIShare.Board.Sort == null;
-            if (k1Sort == null || k1Sort.Counted || !k1Sort.HostEvent || k1Base.Count != 1
+            if (k1Sort == null || k1Sort.Roles != null || !k1Sort.HostEvent || k1Base.Count != 1
                 || k1Base[0] != ""본 기지 상자: 호스트 요청 변경 있음"" || !k1Quiet)
             {
                 detail = $""k=1 hostEvent failed: sort={k1Sort != null} quiet={k1Quiet} base='{string.Join(""|"", k1Base)}'"";

@@ -133,6 +133,31 @@ static partial class Program
                 "W5a-inv-4: SetNextPreferredChest pins farther A(20,0) ahead of closer B(3,0) for one build then returns to distance order");
         }
 
+        // 4b) T5a: a store naming an area — the errand and the approach probe take the same chest inside it; none there takes the item → neither
+        {
+            var (w, p, b) = Setup();
+            b[10] = Item(ObjectID.Wood, 5);
+            var a = new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(3, 0), openedUnix = 100, slots = 36, free = 20 };
+            var inside = new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(20, 0), openedUnix = 100, slots = 36, free = 20 };
+            AIBase.Memories.Add(a); AIBase.Memories.Add(inside);
+            var o = new AIObservation { pos = AIBody.Pos(w, p) };
+            var g = new AIGoal { kind = GoalKind.Store, item = ObjectID.Wood, count = 5, where = "area:16,0,8" };
+            SetGoal(w, p, g);
+            bool room = true;
+            AIShare.TestRoledFor = where => where != "area:16,0,8" ? new() { (a, ObjectID.Wood) } : room ? new() { (inside, ObjectID.Wood) } : new();
+            try
+            {
+                var errand = AIInventoryMenu.ScriptChestErrand(w, p, o, "");
+                var probe = AIInventoryMenu.ProbeStoreApproach(w, p, o, g, "", false, null, null);
+                room = false;
+                var noErrand = AIInventoryMenu.ScriptChestErrand(w, p, o, "");
+                var noProbe = AIInventoryMenu.ProbeStoreApproach(w, p, o, g, "", false, null, null);
+                Check(errand != null && errand.inventory.errandTile.x == 20 && probe.Eligible && probe.TargetKey == "chest:20,0" && noErrand == null && !noProbe.Eligible,
+                    "W5a-inv-4b: a store naming an area takes the chest inside it in the errand and the probe, and no other when none there has room");
+            }
+            finally { AIShare.TestRoledFor = null; }
+        }
+
         // 5) Read-only probe side-effect check: ErrandRoute(recordFound: false) / ProbeStoreApproach / ProbeTakeApproach record 0 Found/PlanFound
         //    (contrast: default out-of-view ErrandRoute calls AIChestWay.PlanFound, keeping FoundAt untouched).
         {

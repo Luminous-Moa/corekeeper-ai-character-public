@@ -20,14 +20,13 @@ public static class AIShare
     public static bool MustDepositBeforeUse(string item, int need, int bag) => false;
     public static int NearShared(string item, int sx, int sy, int near) => 0;
     public static void NoteGaveAway(World world, Entity player, ObjectID item, int n, string receiver) { }
-    public static void NoteStored(World world, Entity chest, ObjectID item, int n) { }
-    public static void NoteTaken(World world, Entity chest, ObjectID item, int n, bool skipUnusedMark = false) { }
+    public static void NoteStored(World world, Entity chest, ObjectID item, int n, int fromSlot = -1, int variation = 0) { }
+    public static void NoteTaken(World world, Entity chest, ObjectID item, int n, bool skipUnusedMark = false, int toSlot = -1) { }
     internal static ChestRoleTable UnusedMainRoles(World server, out string mainId) { mainId = null; return null; }
     public static int OwedCount(string item) => 0;
     internal static bool PickupDoneShort(string item, string chest, int want, int moved, out string note) { note = null; return false; }
     public static bool PrepStoreOk(World server, int x, int y) => true;
     public static bool QuickStackOff(World world, IList<Entity> chests) => false;
-    internal static bool SortCarried(DynamicBuffer<ContainedObjectsBuffer> buf, ObjectID id) => false;
     public static bool SameBase(float x, float y, float x2, float y2) => AIShareBases.SameBase(SharedBases(), x, y, x2, y2);
     public static List<ShareBase> SharedBases() { var l = new List<ShareBase>(); foreach (var b in AIBase.WorldBases()) l.Add(new ShareBase(b.id, b.main, b.x, b.y)); return l; }
     public static bool TakeCutSince(string item, long sinceMs, out string where, out int othersHeld) { where = null; othersHeld = 0; return false; }

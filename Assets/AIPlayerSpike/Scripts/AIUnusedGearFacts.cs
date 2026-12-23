@@ -3,7 +3,7 @@
 // bag, every joined AI member's bag and worn slots (all on the one server World), and, for the asking member, the main base's chests
 // ([안 씀] left out). Per piece: its kind (objectType), main value (weapon damage at its level · MiningIncrease · ArmorIncrease), level,
 // durability and the other effects it gives when equipped. This member's guarded pieces (the hand, the chosen hands, the only usable pick /
-// melee, a sort carry) and the plan's pieces are marked (AIShare.UnusedGuards). The rules are Core (AIUnusedGear, AIGearJudged); called only
+// melee) and the plan's pieces are marked (AIShare.UnusedGuards). The rules are Core (AIUnusedGear, AIGearJudged); called only
 // while AITestSwitches.ChestSortActive (off: nothing is read). /ai <member> unused facts shows what is read (PERF section unused.facts).
 using System;
 using System.Collections.Generic;

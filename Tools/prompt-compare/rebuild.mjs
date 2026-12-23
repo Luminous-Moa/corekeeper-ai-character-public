@@ -348,7 +348,7 @@ export function stripPaths(report, paths = []) {
 // the scene's selector as the bridge made it (its switches, the plan kinds it had noted)
 function selectorFor(t, si, raw, pk) {
   const sw = si.switches || {};
-  const selector = t.sel.createSelector({ game: t.game, briefRaw: raw, cfg: { promptSelect: true, selectCut: !!sw.cut, selectFacts: !!sw.facts, selectBrief: !!sw.brief }, logsDir: null });
+  const selector = t.sel.createSelector({ game: t.game, briefRaw: raw, cfg: { promptSelect: true, selectCut: !!sw.cut, selectFacts: !!sw.facts, selectBrief: !!sw.brief }, logsDir: null, ...(typeof si.multiMember === 'boolean' ? { multiMember: si.multiMember } : {}) });
   if (si.lastKinds?.length) selector.note(pk, { plan: si.lastKinds.map((k) => ({ do: k })) });
   return selector;
 }
@@ -402,7 +402,7 @@ export async function rebuildScene(t, run, id, sc, form = 'new', { strip = [], r
   const lastjoin = lastjoinOf();
   const a = t.asm.assemble({ selector: si.on ? selectorOf() : null, body: { report_id: sc.report_id, goal_rev: sc.goal_rev, report }, brief, index, searchNote: b.searchNote, lasting: b.lasting, resultChain: b.resultChain || '',
     itemNames: t.itemNames, blocks: { pf: b.pf, front: b.front, recentGame: b.recentGame || '', lastjoin, failCarried: b.failCarried } },
-    { pk, report, view: ctx?.view || null, name: sc.name, hostName: si.hostName || '', recall: !!si.recall, ...(typeof si.canRecall === 'boolean' ? { canRecall: si.canRecall } : {}), mem: ctx, nowSec, stock, goalFacts, eventsFacts, gearFacts, vitalsFacts, worldFacts, obsFacts, ...(side ? { side } : {}) });
+    { pk, report, view: ctx?.view || null, name: sc.name, hostName: si.hostName || '', recall: !!si.recall, ...(typeof si.canRecall === 'boolean' ? { canRecall: si.canRecall } : {}), ...(typeof si.multiMember === 'boolean' ? { multiMember: si.multiMember } : {}), mem: ctx, nowSec, stock, goalFacts, eventsFacts, gearFacts, vitalsFacts, worldFacts, obsFacts, ...(side ? { side } : {}) });
   if (a.error) throw a.error;   // a selection that throws stops the rebuild (the scene's own selection did not throw: select_in.on)
   return { brief: a.brief, turn: a.turn, sys_hash: sysHashOf(a.brief), report, index, view: ctx?.view || null, cut, chunks: a.sel ? a.sel.log?.varying_ids || a.sel.log?.sections || null : null };
 }

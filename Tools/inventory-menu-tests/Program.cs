@@ -9,7 +9,7 @@ static partial class Program
     static ContainedObjectsBuffer Item(ObjectID id, int state = 100) => new() { objectData = new() { objectID = id, amount = state } };
     static (World, Entity, DynamicBuffer<ContainedObjectsBuffer>) Setup()
     {
-        AIAgent.Cur = new(); AIInventory.Reset(); AIBase.Memories.Clear(); AITeammates.Seen.Clear();
+        AIAgent.Cur = new(); AIInventory.Reset(); AIBase.Memories.Clear(); AITeammates.Seen.Clear(); AICraft.NextTick = 1; AICraft.SettledTick = 0;
         var w = new World(); var p = new Entity { Index = 1 };
         var b = new DynamicBuffer<ContainedObjectsBuffer>(); for (int i = 0; i < 70; i++) b.Add(default); w.EntityManager.PutBuffer(p, b);
         var iv = new DynamicBuffer<InventoryBuffer>();

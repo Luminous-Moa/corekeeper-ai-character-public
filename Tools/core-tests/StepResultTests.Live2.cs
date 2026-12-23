@@ -26,7 +26,7 @@ public static partial class StepResultTests
         // Explicit tidy with chest sorting on keeps seeds that the plan needs.
         int Put(ShareWalk walk, IList<PlanStep> rest, int bag)
         {
-            var row = new TidyBagNeeds(rest, walk, null).Row("HeartBerrySeed", ShareKind.Seed, bag, 0, out _); row.On = true;
+            var row = new TidyBagNeeds(rest, walk, null).Row("HeartBerrySeed", ShareKind.Seed, bag, 0, out _);
             var put = AIShareRules.TidyPlan(new List<TidyItem> { row }, new HashSet<string>());
             return put.Count == 0 ? 0 : put[0].Put;
         }

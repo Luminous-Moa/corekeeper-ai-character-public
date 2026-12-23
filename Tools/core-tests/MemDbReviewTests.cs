@@ -30,6 +30,7 @@ public static class MemDbReviewTests
         OpenFailure(); StrayWal(); RejectedCounting(); ReceiptChecks(); LoadCloseKnownRun(); KindNumberLater(); KindNumberSameBatch(); Schema2Upgrade(); OtherGameVersion(); EmptyText();
         CatalogUnreadable(); GiveUp(); BusyNotGivenUp();
         GiveUpAtOpen(); GiveUpNeedsAttemptsToo(); GiveUpDuringFlush();   // B0b: the test gaps of 3a8e0803 (review-fix-retry.md 하-3)
+        StationPurgeGuards();
     }
 
     // fix 2026-11-16 (review-v2 '기록 단계 판 확인' 1): a catalog package that cannot be read ends as a rejection, not a head
@@ -407,5 +408,48 @@ public static class MemDbReviewTests
     {
         using (var c = AISqlite.Open(":memory:", create: true))
             C(c.Scalar("SELECT typeof(?)", "") == "text" && c.ScalarLong("SELECT length(?)", -1, "") == 0 && c.Scalar("SELECT ? = ''", "") == "1", "MDB-R6 \"\" binds as the empty text (not NULL)");
+    }
+
+    // Cattle station purge guards: via='purge' only removes a tile whose newest observation is that cattle kind
+    // (preserving a real station placed on the same tile), and attach-snapshot PurgedStationKinds reconciles legacy SQLite rows.
+    private static void StationPurgeGuards()
+    {
+        string db = NewDb();
+        var w = W(db);
+        try
+        {
+            var f = new AIMemFeed(w, "claude");
+            f.Station("s:cow55", "Cow", 1300, 5, 5, "presence", "in_view", 100);
+            f.Station("s:fur55", "Furnace", 2001, 5, 5, "presence", "in_view", 200);
+            f.Station("s:cow66", "Cow", 1300, 6, 6, "presence", "in_view", 100);
+            f.Station("s:cow77", "Cow", 1300, 7, 7, "presence", "in_view", 100);
+            f.Station("s:cow88", "Cow", 1300, 8, 8, "presence", "in_view", 100);
+            f.Station("s:wb88", "WoodenWorkBench", 2002, 8, 8, "presence", "in_view", 200);
+            C(w.Flush(5000), "MDB-PO1 setup station observations flushed");
+
+            // Purge absence on tile (5,5) must NOT hide Furnace on top; on tile (6,6) it removes Cow with via='purge'
+            f.Station(null, "Cow", 1300, 5, 5, "absence", "purge", 300);
+            f.Station(null, "Cow", 1300, 6, 6, "absence", "purge", 300);
+            C(w.Flush(5000), "MDB-PO1 live purge flushed");
+
+            C(S(db, "SELECT e.name FROM v_station_current v JOIN entities e ON e.entity_id = v.entity_id WHERE v.member_id = 'claude' AND v.occupancy_key = 'tile:5,5'") == "Furnace"
+              && N(db, "SELECT COUNT(*) FROM observations WHERE member_id = 'claude' AND occupancy_key = 'tile:5,5' AND via = 'purge'") == 0
+              && N(db, "SELECT COUNT(*) FROM v_station_current WHERE member_id = 'claude' AND occupancy_key = 'tile:6,6'") == 0
+              && S(db, "SELECT via FROM observations WHERE member_id = 'claude' AND occupancy_key = 'tile:6,6' ORDER BY observation_id DESC LIMIT 1") == "purge",
+                "MDB-PO1 via='purge' skips tiles topped by a real station and clears standalone cattle tiles with via='purge'");
+
+            // Attach snapshot with PurgedStationKinds reconciles remaining legacy cattle row (7,7) while preserving WoodenWorkBench at (8,8)
+            var snap = new AIMemSnapshot { Member = "claude", Part = "memory", Utc = 400 };
+            snap.PurgedStationKinds.Add("Cow");
+            f.Snapshot(snap);
+            C(w.Flush(5000), "MDB-PO1 snapshot cattle reconciliation flushed");
+
+            C(N(db, "SELECT COUNT(*) FROM v_station_current WHERE member_id = 'claude' AND occupancy_key = 'tile:7,7'") == 0
+              && S(db, "SELECT via FROM observations WHERE member_id = 'claude' AND occupancy_key = 'tile:7,7' ORDER BY observation_id DESC LIMIT 1") == "purge"
+              && S(db, "SELECT e.name FROM v_station_current v JOIN entities e ON e.entity_id = v.entity_id WHERE v.member_id = 'claude' AND v.occupancy_key = 'tile:8,8'") == "WoodenWorkBench"
+              && N(db, "SELECT COUNT(*) FROM observations WHERE member_id = 'claude' AND occupancy_key = 'tile:8,8' AND via = 'purge'") == 0,
+                "MDB-PO1 attach snapshot PurgedStationKinds removes legacy cattle rows without touching tiles topped by real stations");
+        }
+        finally { w.Stop(2000); }
     }
 }

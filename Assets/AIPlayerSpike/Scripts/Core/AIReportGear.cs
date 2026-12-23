@@ -341,35 +341,7 @@ public sealed class UnusedGearSnapshot
 
 public sealed class BagTidyDraft
 {
-    private static readonly IReadOnlyList<AIBagTidy.KeptRow> EmptyKept = Array.AsReadOnly(new AIBagTidy.KeptRow[0]);
-
-    public IReadOnlyList<AIBagTidy.KeptRow> KeptRows = EmptyKept;
     public UnusedGearDraft UnusedGear;
-
-    public static IReadOnlyList<AIBagTidy.KeptRow> CopyKept(IList<AIBagTidy.KeptRow> src)
-    {
-        if (src == null || src.Count == 0) return EmptyKept;
-        var copy = new List<AIBagTidy.KeptRow>(src.Count);
-        for (int i = 0; i < src.Count; i++)
-        {
-            var r = src[i];
-            if (r == null) continue;
-            copy.Add(new AIBagTidy.KeptRow { Item = r.Item ?? "", Keep = r.Keep, LeftMinutes = r.LeftMinutes });
-        }
-        return copy.Count == 0 ? EmptyKept : Array.AsReadOnly(copy.ToArray());
-    }
-}
-
-public sealed class MeBagSortEntry
-{
-    public string Item { get; }
-    public int Count { get; }
-
-    public MeBagSortEntry(string item, int count)
-    {
-        Item = item ?? "";
-        Count = count;
-    }
 }
 
 public sealed class MeBagDeferEntry
@@ -401,18 +373,16 @@ public sealed class StoredSpecialEntry
 public sealed class MeBodyFacts
 {
     private static readonly IReadOnlyList<(string Item, int Count)> EmptyBag = Array.AsReadOnly(new (string, int)[0]);
-    private static readonly IReadOnlyList<MeBagSortEntry> EmptySort = Array.AsReadOnly(new MeBagSortEntry[0]);
     private static readonly IReadOnlyList<MeBagDeferEntry> EmptyDefer = Array.AsReadOnly(new MeBagDeferEntry[0]);
     private static readonly IReadOnlyList<StoredSpecialEntry> EmptyStored = Array.AsReadOnly(new StoredSpecialEntry[0]);
 
-    public static readonly MeBodyFacts Empty = new MeBodyFacts(0, 0, 0, null, "", null, null, null);
+    public static readonly MeBodyFacts Empty = new MeBodyFacts(0, 0, 0, null, "", null, null);
 
     public int Hunger { get; }
     public int CoreDist { get; }
     public int EnemiesInView { get; }
     public IReadOnlyList<(string Item, int Count)> BagItems { get; }
     public string BagOutside { get; }
-    public IReadOnlyList<MeBagSortEntry> BagSort { get; }
     public IReadOnlyList<MeBagDeferEntry> BagDefer { get; }
     public IReadOnlyList<StoredSpecialEntry> StoredSpecial { get; }
 
@@ -422,7 +392,6 @@ public sealed class MeBodyFacts
         int enemiesInView,
         IReadOnlyList<(string Item, int Count)> bagItems,
         string bagOutside,
-        IReadOnlyList<MeBagSortEntry> bagSort,
         IReadOnlyList<MeBagDeferEntry> bagDefer,
         IReadOnlyList<StoredSpecialEntry> storedSpecial)
     {
@@ -431,7 +400,6 @@ public sealed class MeBodyFacts
         EnemiesInView = enemiesInView;
         BagItems = CopyBag(bagItems);
         BagOutside = bagOutside ?? "";
-        BagSort = CopySort(bagSort);
         BagDefer = CopyDefer(bagDefer);
         StoredSpecial = CopyStored(storedSpecial);
     }
@@ -441,14 +409,6 @@ public sealed class MeBodyFacts
         if (src == null || src.Count == 0) return EmptyBag;
         var arr = new (string, int)[src.Count];
         for (int i = 0; i < src.Count; i++) arr[i] = (src[i].Item ?? "", src[i].Count);
-        return Array.AsReadOnly(arr);
-    }
-
-    private static IReadOnlyList<MeBagSortEntry> CopySort(IReadOnlyList<MeBagSortEntry> src)
-    {
-        if (src == null || src.Count == 0) return EmptySort;
-        var arr = new MeBagSortEntry[src.Count];
-        for (int i = 0; i < src.Count; i++) arr[i] = src[i] != null ? new MeBagSortEntry(src[i].Item, src[i].Count) : new MeBagSortEntry("", 0);
         return Array.AsReadOnly(arr);
     }
 
@@ -997,20 +957,6 @@ public static class AIReportGear
         sb.Append("},");
         if (!string.IsNullOrEmpty(m.BagOutside))
             sb.Append("\"bag_outside\":\"").Append(E(m.BagOutside)).Append("\",");
-        if (m.BagSort != null && m.BagSort.Count > 0)
-        {
-            var parts = new List<string>(m.BagSort.Count);
-            for (int i = 0; i < m.BagSort.Count; i++)
-            {
-                var s = m.BagSort[i];
-                if (s != null && s.Count > 0) parts.Add($"{s.Item} {s.Count}");
-            }
-            if (parts.Count > 0)
-            {
-                string text = $"{string.Join("·", parts)} — 정리 운반 중(용도 상자에 넣을 것, 쓰거나 착용하지 않음)";
-                sb.Append("\"bag_sort\":\"").Append(E(text)).Append("\",");
-            }
-        }
         if (m.BagDefer != null && m.BagDefer.Count > 0)
         {
             var pairs = new List<(string item, int n)>(m.BagDefer.Count);
@@ -1040,15 +986,13 @@ public static class AIReportGear
 
     public static string BagTidyJson(BagTidyDraft draft, ReportGearFacts gear, Func<string, string> esc)
     {
-        if (draft == null) return "";
+        if (draft?.UnusedGear == null) return "";
         string E(string s) => esc == null ? (s ?? "") : esc(s ?? "");
-        string keptJson = AIBagTidy.KeptJson(AIBagTidy.KeptLine(draft.KeptRows, AIBagTidy.KeptChars), E);
-        if (draft.UnusedGear == null) return keptJson;
         var gearLines = UnusedGearLines(gear);
-        if (gearLines.Count == 0) return keptJson;
+        if (gearLines.Count == 0) return "";
         var quoted = new List<string>(gearLines.Count);
         foreach (string line in gearLines) quoted.Add($"\"{E(line)}\"");
-        return $"\"tidy_ask\":{{\"gear\":[{string.Join(",", quoted)}]}},{keptJson}";
+        return $"\"tidy_ask\":{{\"gear\":[{string.Join(",", quoted)}]}},";
     }
 
     private static int UnusedOrder(GearPiece a, GearPiece b)
@@ -1085,8 +1029,13 @@ public static class AIReportGear
         int lastV = int.MinValue;
         bool first = true;
         int Rank(GearPiece p) => p.Value >= 0 ? p.Value : -1 - p.Effects.Count;
-        foreach (var p in keep)
+        var askedFlags = new bool[keep.Count];
+        for (int i = 0; i < keep.Count; i++) askedFlags[i] = asked.Contains(keep[i]);
+        var displayed = AIUnusedGear.CompactComparePieces(keep, askedFlags, repairOf);
+        for (int i = 0; i < displayed.Count; i++)
         {
+            var entry = displayed[i];
+            var p = entry.Piece;
             if (!first) sb.Append(Rank(p) == lastV ? " · " : " > ");
             first = false;
             lastV = Rank(p);
@@ -1094,7 +1043,7 @@ public static class AIReportGear
             bool showLevel = items.TryGetValue(p.Item, out var lv) && lv.Count > 1;
             bool hasOverride = repairOf != null && p.Max > 0 && p.Amount <= 0;
             string repair = hasOverride ? repairOf(p) : null;
-            sb.Append(AIUnusedGear.PieceText(p, u, f.Me, showLevel, best, hasOverride, repair));
+            sb.Append(AIUnusedGear.PieceText(p, u, f.Me, showLevel, best, hasOverride, repair, entry.Count));
         }
         return sb.Append(tail).Append(cut > 0 ? AIUnusedGear.CutWords(cut) : "").ToString();
     }

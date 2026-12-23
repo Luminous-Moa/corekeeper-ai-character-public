@@ -23,6 +23,7 @@ public sealed class FourZoneInput
     public IReadOnlyList<CoopAlertEvent> CoopAlerts;
     public MeBodyFacts Me;
     public BagTidyDraft BagTidyDraft;
+    public string BagLockText;
     public Func<string, string> ChatNameOf;
     public Func<string, string> Esc;
     public string HpNoteOverride;
@@ -1363,6 +1364,8 @@ public static class AIReportFourZone
 
         string bagTidy = TrimTrailingComma(AIReportGear.BagTidyJson(input.BagTidyDraft, input.Gear, esc));
         if (!string.IsNullOrEmpty(bagTidy)) parts.Add(bagTidy);
+
+        parts.Add($"\"lock\":\"{E(esc, string.IsNullOrEmpty(input.BagLockText) ? AIBagLock.NoneText : input.BagLockText)}\"");
 
         if (input.Vitals?.Losses != null && input.Vitals.Losses.Count > 0)
             parts.Add("\"lost_on_down\":" + AIReportVitals.LostOnDownJson(input.Vitals, esc));

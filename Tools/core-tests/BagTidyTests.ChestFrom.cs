@@ -1,6 +1,6 @@
-// 가방 남김 기본값 후속 (2026-11-24, impl.md 위험 2 · 3): with chest sorting on the chests are put away at the tidy, so a chest placed
+// 가방 남김 기본값 후속 (2026-11-24, impl.md 위험 2): with chest sorting on the chests are put away at the tidy, so a chest placed
 // outside a plan (the store goal's place line, the widen store's new block chest) comes from a main-base chest that holds one before one is
-// made (AIChestSort.ChestFrom); and the place check's want leaves the chest items out (AIChestSort.WantRows). Off: as before.
+// made (AIChestSort.ChestFrom). Off: as before.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -18,32 +18,6 @@ public static partial class BagTidyTests
             "CF-1 on, none in the bag, none stored or reachable → made as before");
         Check(AIChestSort.ChestFrom(0, false, true) == AIChestSort.FromCraft && AIChestSort.ChestFrom(0, false, false) == AIChestSort.FromCraft,
             "CF-1 off: a stored chest is never taken — made as before");
-
-        // 2. the place check's want: the chest items left out, every other row kept as it was (the tidy itself still puts the chests)
-        var rows = new List<TidyItem> { On("WoodenChest", ShareKind.Chest, 2), On("Wood", ShareKind.Material, 30), On("BombPepperSeed", ShareKind.Seed, 4), On("SmallBomb", ShareKind.Explosive, 1) };
-        var kept = AIChestSort.WantRows(rows);
-        Check(kept.Count == 3 && !kept.Exists(t => t.Kind == ShareKind.Chest) && kept.Select(t => t.Item).SequenceEqual(new[] { "Wood", "BombPepperSeed", "SmallBomb" }) && kept.All(t => rows.Contains(t)),
-            "CF-2 WantRows drops the chest rows only (the same rows, in order)");
-        Check(Txt(AIShareRules.TidyPlan(rows, null)).Contains("WoodenChest:2/keep0") && !Txt(AIShareRules.TidyPlan(kept, null)).Contains("WoodenChest"),
-            "CF-2 the tidy still puts the chests (TidyPlan over every row); the want has none");
-        Check(AIChestSort.WantRows(null).Count == 0 && AIChestSort.WantRows(new List<TidyItem> { null }).Count == 0, "CF-2 null / null rows: nothing");
-
-        // 3. bag-independent chest check: a full unclassified chest allows placing even with empty want; a <70% chest blocks even with surplus wood
-        var full = new SortChest { Key = "a", X = 0, Y = 0, Slots = 18, Free = 0 }; full.Items["Wood"] = 9999;
-        var half = new SortChest { Key = "a", X = 0, Y = 0, Slots = 18, Free = 9 }; half.Items["Wood"] = 9999;
-        ChestPlaceFacts F(SortChest c, List<TidyItem> bag) => new ChestPlaceFacts
-        {
-            IsChest = true, InBase = true, Count = 1, Item = "WoodenChest", TableLive = true, BaseId = "b", Chests = new List<SortChest> { c },
-            Want = AIChestSort.WantOf(null, AIShareRules.TidyPlan(bag, null).ConvertAll(p => new ChestWant { Item = p.Item, N = p.Put, Group = ChestGroup.Placeable, Stack = 1 })),
-        };
-        var onlyChest = new List<TidyItem> { On("WoodenChest", ShareKind.Chest, 1) };
-        var dFull = AIChestSort.PlaceAllowed(F(full, AIChestSort.WantRows(onlyChest)));
-        var withWood = new List<TidyItem> { On("WoodenChest", ShareKind.Chest, 1), On("Wood", ShareKind.Material, 30) };
-        var dHalf = AIChestSort.PlaceAllowed(F(half, AIChestSort.WantRows(withWood)));
-        var wood = AIChestSort.PlaceAllowed(F(full, AIChestSort.WantRows(withWood)));
-        Check(dFull.Checked && dFull.Allow && dHalf.Checked && !dHalf.Allow && dHalf.Fact.SkipKind == ChestSkipKind.UnclassifiedRoom,
-            $"CF-3 bag-independent: full base allows with empty want ({dFull.Log}), <70% base skips even with wood ({dHalf.Why})");
-        Check(wood.Checked && wood.Allow, $"CF-3 a real surplus with no room still allows one ({wood.Log})");
 
         // 5. (review.md 중요-1) the stored chest rule both flows read: main base, no missing route lately, not all held by another member's plan,
         //    not open on the host's screen — only such chests hold one → made as before
@@ -96,20 +70,5 @@ public static partial class BagTidyTests
         Check(sort.Contains("if (AIBasePick.Parse(w, out bool pickMain, out int px, out int py))") && sort.Contains("var mb = AIShareBases.Main(SharedBases());")
               && sort.Contains("TryFirstPair(w, \"rect:\"") && sort.Contains("var b = StandingBase(p.x, p.z);"),
             "CF-4 PlaceTile matches AIPlaceGoal.Resolve (main base, outpost, rect/line, standing base) without cross-talk");
-        // the chest the preparation took out (behaviour: execution-tests ● the chest the preparation took out): the take row offered marks
-        // its key under the goal, a take of it finished under that goal marks the chest (in that world) while it is in the bag, the place
-        // line and the taken place ask PrepPlaceGo
-        string offer = Body(sort, "public static bool ChestPrepPlaceOk("), taken = Body(sort, "public static bool ChestPrepPlaceTaken(");
-        Check(bas.Contains("if (t.kind == \"take\" && asGoal == null) S.prepChest.Offered(g, t.key);")
-              && bas.Contains("var opened = AIBase.NoteOpened(server, _chest);")
-              && bas.Contains("AIBase.TakeDone(Key, _item, c - _before);\n            return Finish(SkillStatus.Done,")
-              && bas.Contains("internal static void TakeDone(string key, ObjectID item, int got) => S.prepChest.Took(AIBrain.Goal, key, item.ToString(), got, AIPlayerSpikeMod.WorldId);")
-              && bas.Contains("return S.prepChest.For(ci.ToString(), n, AIPlayerSpikeMod.WorldId);")
-              // the mark goes when the chest leaves the bag: placed (ChestPlaced, before its base check), seen gone at every memory look (Observe)
-              && Body(sort, "public static void ChestPlaced(").Contains("AIBase.PrepChestPlaced();") && Body(sort, "public static void ChestPlaced(").IndexOf("AIBase.PrepChestPlaced();") < Body(sort, "public static void ChestPlaced(").IndexOf("if (!AIChestSortBase.BaseAt(x, y, out var b)) return;")
-              && bas.Contains("public static void Observe(World server, Entity player, float3 pos, long unix)\n    {\n        PrepChestSeen(server, player);")
-              && offer.Contains("bool go = AIChestSort.PrepPlaceGo(d, AIBase.PrepChestOut(server, player, chest));") && offer.Contains("return go;") && !offer.Contains("return d.Allow;")
-              && taken.Contains("bool prepOut = !d.Allow && AIChestSort.PrepPlaceGo(d, AIBase.PrepChestOut(server, player, chest));") && taken.Contains("if (d.Allow) return true;\n            if (prepOut) return true;"),
-            "CF-7 the chest a store goal's preparation took out: marked by its take while it is in the bag (past that goal; placed or seen gone: cleared), placed through the place line and its taken check (PrepPlaceGo)");
     }
 }

@@ -283,6 +283,7 @@ public static class DetonateTests
         Run2C4();
         RunFix13();
         Run2C5();
+        RunPrecheckAndFormat();
     }
 
     // ---- 2차 C5 (3절): the gather script lights an explosive wall on a dig's way (R6x)
@@ -409,6 +410,99 @@ public static class DetonateTests
             "반영 2: the brain gives every new gather state of the character its one DetonateLimits");
     }
 
+    static void RunPrecheckAndFormat()
+    {
+        // ScriptRowPrecheck: all refusal branches and success
+        bool outView = !AIDetonateRules.ScriptRowPrecheck(false, true, true, true, false, true, out string w1) && w1.Contains("시야 밖");
+        bool blockedFront = !AIDetonateRules.ScriptRowPrecheck(true, false, true, true, false, true, out string w2) && w2.Contains("앞에 먼저 부술 벽");
+        bool clusterUnseen = !AIDetonateRules.ScriptRowPrecheck(true, true, true, true, true, true, out string w3) && w3.Contains("무리 연결 범위");
+        bool perimUnseen = !AIDetonateRules.ScriptRowPrecheck(true, true, true, true, false, false, out string w4) && w4.Contains("기지 판정 범위");
+        bool noStand = !AIDetonateRules.ScriptRowPrecheck(true, true, false, false, false, true, out string w5) && w5.Contains("옆에 설 수 있는 칸");
+        bool noRetreat = !AIDetonateRules.ScriptRowPrecheck(true, true, true, false, false, true, out string w6) && w6.Contains("물러날 자리");
+        bool ok = AIDetonateRules.ScriptRowPrecheck(true, true, true, true, false, true, out string w7) && w7 == "";
+        Program.Check(outView && blockedFront && clusterUnseen && perimUnseen && noStand && noRetreat && ok,
+            $"DET precheck: outOfView={outView} frontWall={blockedFront} clusterUnseen={clusterUnseen} perimUnseen={perimUnseen} noStand={noStand} noRetreat={noRetreat} ok={ok}");
+
+        // ClusterInView: never queries isExplosive on out-of-view cells and marks outOfView when RLink crosses view edge
+        float rl = AIDetonateRules.RLink(AIDetonateRules.DefaultRadius);
+        var boom = new HashSet<(int x, int y)> { (0, 0), (2, 0) };
+        bool queriedOutOfView = false;
+        var clPart = AIDetonateRules.ClusterInView(
+            (0, 0),
+            c => c.x <= 1 && Math.Abs(c.x) <= 5 && Math.Abs(c.y) <= 5,
+            c => { if (c.x > 1) queriedOutOfView = true; return boom.Contains(c); },
+            rl, AIDetonateRules.ScanRadius, out bool ovPart, out bool oovPart);
+        bool clusterOutOfViewOk = oovPart && !ovPart && !queriedOutOfView && clPart.Count == 1;
+
+        var clSeedOov = AIDetonateRules.ClusterInView(
+            (0, 0),
+            c => false,
+            c => { queriedOutOfView = true; return true; },
+            rl, AIDetonateRules.ScanRadius, out _, out bool oovSeed);
+        bool seedOovOk = oovSeed && !queriedOutOfView && clSeedOov.Count == 1;
+
+        var clFull = AIDetonateRules.ClusterInView(
+            (0, 0),
+            c => Math.Abs(c.x) <= 6 && Math.Abs(c.y) <= 6,
+            c => boom.Contains(c),
+            rl, AIDetonateRules.ScanRadius, out bool ovFull, out bool oovFull);
+        bool clusterFullOk = !oovFull && !ovFull && clFull.Count == 2;
+
+        // ClusterPerimeterInView: base check radius (rl + 1f) must be entirely in view
+        bool perimMissing = !AIDetonateRules.ClusterPerimeterInView(clFull, rl + 1f, c => c.x <= 4 && c.x >= -4 && Math.Abs(c.y) <= 4);
+        bool perimComplete = AIDetonateRules.ClusterPerimeterInView(clFull, rl + 1f, c => Math.Abs(c.x) <= 6 && Math.Abs(c.y) <= 6);
+
+        // Dead-end pocket with standable neighbor (-1,0) but no retreat blocks precheck before DetonateSkill starts
+        var deadBox = new HashSet<(int x, int y)> { (0, 0), (1, 0), (-3, 0) };
+        for (int x = -6; x <= 1; x++) { deadBox.Add((x, 1)); deadBox.Add((x, -1)); }
+        var deadWalk = Floor(deadBox);
+        var lone = new List<(int x, int y)> { (0, 0) };
+        bool deadRetreatFound = AIDetonateRules.PickStand(
+            (0, 0), deadWalk, c => true,
+            c => AIDetonateRules.PickRetreat(c, deadWalk, lone, AIDetonateRules.DSafe(AIDetonateRules.DefaultRadius), AIDetonateRules.MaxRetreatTiles, null),
+            -1f, 0f, out _, out _);
+        bool deadBlocked = !deadRetreatFound && !AIDetonateRules.ScriptRowPrecheck(true, true, true, deadRetreatFound, false, true, out string dw) && dw.Contains("물러날 자리");
+
+        Program.Check(clusterOutOfViewOk && seedOovOk && clusterFullOk && perimMissing && perimComplete && deadBlocked,
+            $"DET in-view cluster/perimeter & retreat precheck: oov={clusterOutOfViewOk} seed={seedOovOk} full={clusterFullOk} perim={perimMissing}/{perimComplete} dead={deadBlocked}");
+
+        // Mid-run explosive stop wording & HardFail compatibility
+        string atStart = AIDetonateRules.ExplosiveStopFor(0);
+        string midRun = AIDetonateRules.ExplosiveStopFor(1);
+        var st = new GatherScriptState(1);
+        var rows = new List<GatherRow> { R("dig", "dig:5,5", true, 5f, 5, 5), R("wait", "wait", false, 1f, 0, 0) };
+        st.Decide(rows, GF(0f), GatherScriptParams.Default);
+        st.NoteEnd("dig:5,5", 1, midRun + " · 벽 1개 뚫음", 1f, GatherScriptParams.Default);
+        Program.Check(atStart == AIExploreJudge.ExplosiveStopText && midRun == AIDetonateRules.ExplosiveMidStopText
+            && atStart.Contains("시작하지 않음") && !midRun.Contains("시작하지 않음") && midRun.Contains("진행 중 다음 구간")
+            && AIDetonateRules.IsExplosiveStop(atStart) && AIDetonateRules.IsExplosiveStop(midRun)
+            && st.Excluded("dig:5,5", 20f) && st.Retries == 0,
+            "DET mid-run stop: step 0 says '시작하지 않음', step >= 1 says mid-run stop, and GatherScript treats both as HardFail");
+
+        // Detour length delta format (+4, -6, 0)
+        Program.Check(AIDetonateRules.FormatDelta(4) == "+4" && AIDetonateRules.FormatDelta(-6) == "-6" && AIDetonateRules.FormatDelta(0) == "0",
+            $"DET detour delta format: +4='{AIDetonateRules.FormatDelta(4)}', -6='{AIDetonateRules.FormatDelta(-6)}', 0='{AIDetonateRules.FormatDelta(0)}'");
+
+        // Wiring in AIDetonate.cs and AITunnelSkill.cs
+        string det = Src("AIDetonate.cs"), tsk = Src("AITunnelSkill.cs");
+        string row = DetBody(det, "internal static bool ScriptRow(");
+        int canSeeIdx = row.IndexOf("AIVision.CanSee(pos, w.p)", StringComparison.Ordinal);
+        int expIdx = row.IndexOf("ExplosiveAt(server, tr, (w.p.x, w.p.y), rt)", StringComparison.Ordinal);
+        bool canSeeBeforeExplosive = canSeeIdx >= 0 && expIdx > canSeeIdx;
+        bool noBlockedCatchFallback = row.Contains("var blocked = AIObjects.BlockedInView(server, player, out _);")
+            && !row.Contains("catch { blocked = new HashSet");
+        bool rowWired = canSeeBeforeExplosive && noBlockedCatchFallback
+            && row.Contains("AIDetonateRules.ClusterInView(")
+            && row.Contains("AIDetonateRules.ClusterPerimeterInView(cl, rl + 1f, cellInView)")
+            && row.Contains("AIDetonateRules.PickStand(")
+            && row.Contains("AIDetonateRules.PickRetreat(")
+            && row.Contains("AIDetonateRules.ScriptRowPrecheck(true, firstWallIsExplosive, hasStand, hasRetreat, clusterOutOfView, perimeterInView, out why)");
+        Program.Check(rowWired
+            && tsk.Contains("AIDetonateRules.ExplosiveStopFor(_steps)")
+            && tsk.Contains("AIDetonateRules.FormatDelta(diff)"),
+            $"DET wiring: ScriptRow checks CanSee before ExplosiveAt, removes BlockedInView catch fallback, and validates cluster/perimeter/retreat (canSeeFirst={canSeeBeforeExplosive} noCatch={noBlockedCatchFallback} rowWired={rowWired})");
+    }
+
     // ---- 2차 C4 (3절): the way round explosive walls first, with or without detonate.on
     static void Run2C4()
     {
@@ -424,7 +518,7 @@ public static class DetonateTests
             Program.Check(a >= 0 && b > a && d > b && cand.Contains("if (risk != \"\")") && cand.Contains("c.digAvoidExplosive = true; risk = \"\";") && cand.Contains("TUNNEL avoid-explosive"),
                 "C4: only a dig option whose way crosses an explosive wall is planned again with them closed; a way round is offered without the hazard fact");
         }
-        Program.Check(act.Contains("AvoidExplosive = c.digAvoidExplosive,") && tunSkill.Contains("AITunnel.Plan(server, player, _target, out string why, allowEdge: wasFenced && _fw.Escaped ? _initAllowEdge : _allowEdge, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: CloseWall, banFill: BanFillNow, maxFills: RemainingMaxFills);"),
+        Program.Check(act.Contains("AvoidExplosive = c.digAvoidExplosive,") && tunSkill.Contains("AITunnel.Plan(server, player, _target, out string why, allowEdge: wasFenced && _fw.Escaped ? _initAllowEdge : _allowEdge, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: CloseWall, legHint: _trip?.Hint ?? _walkHint, banFill: BanFillNow, maxFills: RemainingMaxFills);"),
             "C4: the dig walk keeps the explosive walls closed in every plan of its own (it walks the way it offered)");
     }
 

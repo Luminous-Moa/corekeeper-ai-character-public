@@ -8,14 +8,16 @@ function Extract-Method([string]$signature) {
   while ($depth -gt 0) { if ($source[$end] -eq '{') { $depth++ }; if ($source[$end] -eq '}') { $depth-- }; $end++ }
   return $source.Substring($start, $end - $start)
 }
-$storable = Extract-Method 'public static List<(int slot, ObjectID id, int amount)> Storable('
+$storable = Extract-Method 'public static List<(int slot, ObjectID id, int amount)> Storable('   # with StorableKinds and SlotsOf after it: the first braces are SlotsOf's
+$bare = $source.Substring($source.IndexOf('public static bool BareStoreTakes('))
+$bare = $bare.Substring(0, $bare.IndexOf(';') + 1)
 $stack = (Extract-Method 'private static bool MayStackStored(').Replace('private static bool MayStackStored(', 'public static bool MayStackStored(')
 $known = (Extract-Method 'private static bool MayStoreKnownChest(').Replace('private static bool MayStoreKnownChest(', 'public static bool MayStoreKnownChest(')
 $target = Extract-Method 'public static ObjectID ChestTarget('
 $prepAlt = (Extract-Method 'internal static bool HasStorePrepAlternative(').Replace('internal static bool HasStorePrepAlternative(', 'public static bool HasStorePrepAlternative(')
 $storeSkill = Extract-Method 'public class StoreSkill : AISkill'
 $takeSkill = Extract-Method 'public class TakeSkill : AISkill'
-$text = "// Verbatim method slices extracted from frozen AIBase.cs; supporting calls are stubs.`nusing System.Collections.Generic;`nusing Inventory;`nusing Unity.Entities;`nusing ChestMem = AIBase.ChestMem;`nusing ChestView = AIBase.ChestView;`nusing Unity.Mathematics;`nusing Unity.Transforms;`npublic static class ReviewBase {`n" + $storable + "`n" + $target + "`n" + $stack + "`n" + $known + "`n" + $prepAlt + @'
+$text = "// Verbatim method slices extracted from frozen AIBase.cs; supporting calls are stubs.`nusing System.Collections.Generic;`nusing Inventory;`nusing Unity.Entities;`nusing ChestMem = AIBase.ChestMem;`nusing ChestView = AIBase.ChestView;`nusing Unity.Mathematics;`nusing Unity.Transforms;`npublic static class ReviewBase {`n" + $bare + "`n" + $storable + "`n" + $target + "`n" + $stack + "`n" + $known + "`n" + $prepAlt + @'
 
 public static bool TestStoredChestKnown;
 public static bool TestStoreAwayFromBase;

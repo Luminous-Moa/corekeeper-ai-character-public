@@ -53,6 +53,7 @@ public static class FarmScriptTests
         FS5_StallInterruptAndFarmWait();
         FS6_WiringAndContracts();
         FS7_DestApproachAndStage2Contracts();
+        FS8_WaterModeAutoFillAndTransientBlocker();
     }
 
     // FS1: mode == "" full priority chain (pairwise & full drain), bare watering, auto fill without dry crops, PlantOut.
@@ -2014,6 +2015,203 @@ public static class FarmScriptTests
                     && wired,
                     $"FS7-9: FARM2-C1 PeerClaimedDeferred wait={dWait.Kind}/{dWait.Rule}, otherWork={dWater.Kind}, rankedEmpty={rankedEmpty.Count}, wired={wired}");
             }
+        }
+    }
+
+    // FS8: mode == "water" watering can auto-fill (Fill / FillWalk) + generic TransientBlockedDeferred wait & stall detail.
+    static void FS8_WaterModeAutoFillAndTransientBlocker()
+    {
+        // 1. mode == "water" with empty can (0/100) and remaining work picks Fill when visible water exists.
+        {
+            var f = Facts(now: 10f, mode: "water");
+            f.HasCan = true;
+            f.CanWater = 0;
+            f.CanWantsWater = true;
+            f.HasWaterWorkLeft = true;
+            f.DryCount = 3;
+            var rows = new List<FarmRow>
+            {
+                Row(FarmRole.FieldWalk, "field_walk", kind: "dig"),
+                Row(FarmRole.FillWalk, "fill_walk", kind: "dig"),
+                Row(FarmRole.Fill, "fill"),
+            };
+            var p = new FarmScriptState(101).Decide(rows, f, P);
+            Program.Check(p.Kind == FarmPickKind.Action && PickKey(rows, p) == "fill" && p.Rule == "F-물채우기",
+                $"FS8-1: mode=water empty can picks Fill first: {p.Kind}/{p.Rule}/{PickKey(rows, p)}");
+        }
+
+        // 2. mode == "water" with empty can and no visible water picks FillWalk over FieldWalk.
+        {
+            var f = Facts(now: 10f, mode: "water");
+            f.HasCan = true;
+            f.CanWater = 0;
+            f.CanWantsWater = true;
+            f.HasWaterWorkLeft = true;
+            f.WaterKnownCount = 64;
+            var rows = new List<FarmRow>
+            {
+                Row(FarmRole.FieldWalk, "field_walk", kind: "dig"),
+                Row(FarmRole.FillWalk, "fill_walk", kind: "dig"),
+            };
+            var p = new FarmScriptState(102).Decide(rows, f, P);
+            Program.Check(p.Kind == FarmPickKind.Action && PickKey(rows, p) == "fill_walk" && p.Rule == "F-물칸이동",
+                $"FS8-2: mode=water empty can picks FillWalk when no visible water: {p.Kind}/{p.Rule}/{PickKey(rows, p)}");
+        }
+
+        // 3. mode == "water" with enough water (>= WaterPerUse) does NOT fill even if CanWantsWater is true.
+        {
+            var f = Facts(now: 10f, mode: "water");
+            f.HasCan = true;
+            f.CanWater = P.WaterPerUse;
+            f.CanWantsWater = true;
+            f.HasWaterWorkLeft = true;
+            var rows = new List<FarmRow>
+            {
+                Row(FarmRole.Fill, "fill"),
+                Row(FarmRole.FillWalk, "fill_walk", kind: "dig"),
+                Row(FarmRole.FieldWalk, "field_walk", kind: "dig"),
+            };
+            var p = new FarmScriptState(103).Decide(rows, f, P);
+            Program.Check(p.Kind == FarmPickKind.Action && PickKey(rows, p) == "field_walk",
+                $"FS8-3: mode=water with usable water skips Fill/FillWalk: {p.Kind}/{p.Rule}/{PickKey(rows, p)}");
+        }
+
+        // 4a. mode == "water" already GoalDoneNow with empty can completes instead of refilling.
+        {
+            var f = Facts(now: 10f, mode: "water");
+            f.HasCan = true;
+            f.CanWater = 0;
+            f.CanWantsWater = true;
+            f.HasWaterWorkLeft = true;
+            f.GoalDoneNow = true;
+            var rows = new List<FarmRow>
+            {
+                Row(FarmRole.Fill, "fill"),
+                Row(FarmRole.FillWalk, "fill_walk", kind: "dig"),
+            };
+            var p = new FarmScriptState(104).Decide(rows, f, P);
+            Program.Check(p.Kind == FarmPickKind.TriggerCheckDone && p.Rule == "F-완료확인",
+                $"FS8-4a: mode=water GoalDoneNow completes without refilling: {p.Kind}/{p.Rule}");
+        }
+
+        // 4b. FA-C2: countless mode == "water" right after watering the last dry tile (0/100, HasWaterWorkLeft == false) finishes without refilling.
+        {
+            var f = Facts(now: 10f, mode: "water");
+            f.HasCan = true;
+            f.CanWater = 0;
+            f.CanWantsWater = true;
+            f.HasWaterWorkLeft = false;
+            f.IsCountless = true;
+            f.GoalDoneNow = false;
+            f.EmptyCode = "0";
+            f.ConfirmedWork = 1;
+            var rows = new List<FarmRow>
+            {
+                Row(FarmRole.Fill, "fill"),
+                Row(FarmRole.FillWalk, "fill_walk", kind: "dig"),
+            };
+            var p = new FarmScriptState(108).Decide(rows, f, P);
+            Program.Check(p.Kind == FarmPickKind.Complete,
+                $"FS8-4b: mode=water with HasWaterWorkLeft=false finishes without refilling: {p.Kind}/{p.Rule}");
+        }
+
+        // 5a. mode == "water" with DirectNamed approach target and empty can runs Fill/FillWalk as direct prep.
+        {
+            var f = Facts(now: 10f, mode: "water");
+            f.HasCan = true;
+            f.CanWater = 0;
+            f.CanWantsWater = true;
+            f.HasWaterWorkLeft = true;
+            f.HasApproachTarget = true;
+            f.ApproachDirectNamed = true;
+            var rows = new List<FarmRow>
+            {
+                Row(FarmRole.FillWalk, "fill_walk", kind: "dig"),
+            };
+            var p = new FarmScriptState(105).Decide(rows, f, P);
+            Program.Check(p.Kind == FarmPickKind.Action && PickKey(rows, p) == "fill_walk",
+                $"FS8-5a: mode=water DirectNamed empty can runs FillWalk prep: {p.Kind}/{p.Rule}/{PickKey(rows, p)}");
+        }
+
+        // 5b. FA-C3: mode == "water" with empty can + EmptyCode=="tool" + FillWalk approach target enters RequestApproachPick (not preBlocked).
+        {
+            var f = Facts(now: 10f, mode: "water");
+            f.HasCan = true;
+            f.CanWater = 0;
+            f.CanWantsWater = true;
+            f.HasWaterWorkLeft = true;
+            f.EmptyCode = "tool";
+            f.HasApproachTarget = true;
+            f.ApproachRole = FarmRole.FillWalk;
+            f.ApproachTargetLabel = "기억한 물";
+            var p = new FarmScriptState(109).Decide(new List<FarmRow>(), f, P);
+            Program.Check(p.Kind == FarmPickKind.RequestApproach && p.Rule == "F-목적지접근",
+                $"FS8-5b: mode=water EmptyCode=tool with FillWalk approach enters RequestApproach: {p.Kind}/{p.Rule}");
+        }
+
+        // 5c. FA-C4: where=tile:x,y out-of-view arrival at water with DesignatedTileWalk + Fill both present picks Fill before DesignatedTileWalk.
+        {
+            var f = Facts(now: 10f, mode: "water");
+            f.HasCan = true;
+            f.CanWater = 0;
+            f.CanWantsWater = true;
+            f.HasWaterWorkLeft = true;
+            f.IsDesignated = true;
+            var rows = new List<FarmRow>
+            {
+                Row(FarmRole.DesignatedTileWalk, "dest_walk", kind: "dig"),
+                Row(FarmRole.Fill, "fill"),
+            };
+            var p = new FarmScriptState(110).Decide(rows, f, P);
+            Program.Check(p.Kind == FarmPickKind.Action && PickKey(rows, p) == "fill" && p.Rule == "F-물채우기",
+                $"FS8-5c: mode=water empty can prefers Fill over DesignatedTileWalk to avoid ping-pong: {p.Kind}/{p.Rule}/{PickKey(rows, p)}");
+        }
+
+        // 6. TransientBlockedDeferred waits with F-점유대기, runs other usable work immediately, and reports blocker on stall cap.
+        {
+            var st = new FarmScriptState(106);
+            var f = Facts(now: 10f, mode: "plant");
+            f.TransientBlockedDeferred = true;
+            f.TransientBlockedWhy = "Cow이(가) (1,-8) 칸 점유 중";
+            f.HeldCount = 0;
+
+            // Other usable work runs immediately instead of waiting.
+            var otherRows = new List<FarmRow> { Row(FarmRole.Plant, "plant:2,-8") };
+            var dOther = st.Decide(otherRows, f, P);
+            Program.Check(dOther.Kind == FarmPickKind.Action && dOther.Index == 0,
+                $"FS8-6a: usable work runs before transient wait: {dOther.Kind}");
+
+            // When only transient-blocked tiles remain, StandRetry with F-점유대기 up to MaxStandRetries, then StallBlock with blocker detail.
+            var stWait = new FarmScriptState(107);
+            FarmPick firstWait = null;
+            FarmPick capped = null;
+            for (int i = 0; i <= P.MaxStandRetries; i++)
+            {
+                f.Now = 10f + i * P.RetrySeconds;
+                var d = stWait.Decide(new List<FarmRow>(), f, P);
+                if (i == 0) firstWait = d;
+                if (i == P.MaxStandRetries) capped = d;
+            }
+            Program.Check(
+                firstWait != null && firstWait.Kind == FarmPickKind.StandRetry && firstWait.Rule == "F-점유대기" && firstWait.Why.Contains("Cow")
+                && capped != null && capped.Kind == FarmPickKind.Block && capped.Rule == "F-무진척막힘" && capped.BlockedWhy.Contains("Cow"),
+                $"FS8-6b: transient wait first={firstWait?.Kind}/{firstWait?.Rule}, capped={capped?.Kind}/{capped?.Rule} ('{capped?.BlockedWhy}')");
+        }
+
+        // 7. Source wiring check: FillSubReq detaches goal attribution, water fill is gated by HasWaterWorkLeft, and AIFarm.Skills uses AITileBlocker + group key.
+        {
+            string farmScriptSrc = System.IO.File.ReadAllText(System.IO.Path.Combine(
+                System.AppContext.BaseDirectory, "..", "..", "..", "..", "..", "Assets", "AIPlayerSpike", "Scripts", "AIBrain.FarmScript.cs"));
+            string farmSkillsSrc = System.IO.File.ReadAllText(System.IO.Path.Combine(
+                System.AppContext.BaseDirectory, "..", "..", "..", "..", "..", "Assets", "AIPlayerSpike", "Scripts", "AIFarm.Skills.cs"));
+            Program.Check(
+                farmScriptSrc.Contains("FillSubReq(request, detachGoal: mode == \"water\")")
+                && farmScriptSrc.Contains("q.MatchesGoal = false;")
+                && farmScriptSrc.Contains("box.HasWaterWorkLeft = hasWork;")
+                && farmScriptSrc.Contains("TransientBlockedDeferred = box?.TransientBlockedDeferred ?? false")
+                && farmSkillsSrc.Contains("AITileBlocker.InspectTile(")
+                && farmSkillsSrc.Contains("key: \"눌러도 칸 상태가 바뀌지 않음\""),
+                "FS8-7: AIBrain.FarmScript and AIFarm.Skills wiring verified");
         }
     }
 }

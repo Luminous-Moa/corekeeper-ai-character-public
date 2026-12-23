@@ -7,7 +7,8 @@ using UnityEngine.Networking;
 
 // Stage 8a H9: real Delivery, Events, StepResult, ReplanAfterAnswer are compiled whole, and real Answer, Apply,
 // CheckReason, StepForm, Disable, Reset, TurnOn, AlertsSettled, PauseSettle, OnBackUp, OnHostSaid, OnHostGoal, Say,
-// OnOrder, ApplyHold, and BagTidyAnswerEnd are extracted from production in run.ps1.
+// OnOrder, ApplyHold, BagTidyAskAnswer · BagTidyAskTaken · BagTidyAnswerEnd and LockRecheck are extracted from production in run.ps1;
+// AIPlanner.BagLock.cs is compiled whole.
 // Same-name stubs (Answer, Disable, AlertsSettled, OwedSettle, OwedAfter, BagTidyAnswerEnd, NoteChestHostEvent,
 // OnOrderChanged, SetOrder, fake Chat, fake _events) are removed; only unrelated feature hooks and HTTP transport live here.
 public static partial class AIPlanner
@@ -71,7 +72,7 @@ public static partial class AIPlanner
     internal static bool BagTidyGatherForTest(string trigger, int reportId)
     {
         if (!AITestSwitches.ChestSortActive) return false;
-        var led = S.BagStash;
+        var led = S.BagTidy;
         string kind = led.TakeAsk(trigger, BagTidyTestStanding || S.Idle.Active || (S.HeldWatch && !S.Plan.Active && !AIGoals.Goal.IsReal));
         if (kind == null || !BagTidyTestHasGear) return false;
         led.Asked(reportId, trigger);
@@ -202,8 +203,7 @@ public static partial class AIPlanner
     private static bool ApplyBase(World server, Entity player, List<BaseInput> acts, HostOrder from)
         => TestApplyBaseHook != null && TestApplyBaseHook(acts, from);
     private static void ApplyFarmPlanAsk(World server, Entity player, PlanAnswer an, bool talkOnly) { }
-    private static ChestPlaceDecision ChestMarkPlan(World server, Entity player, List<PlanStep> steps) => null;
-    private static void ChestMarkTaken(ChestPlaceDecision d) { }
+    private static bool ChestStepBlocked(World server, Entity player, PlanStep st) => st?.ChestSkip != null;
     private static void StoreRouteMark(World server, Entity player, List<PlanStep> steps) { }
     private static bool StoreRouteFirst(World server, Entity player, float now) => false;
     private static bool OwedStoreFirst(World server, Entity player, float now) => false;
@@ -231,20 +231,7 @@ public static partial class AIPlanner
     private static void FindReset() { S.FindAlert.ReleaseAll(out _); }
     private static void FindTold(List<(int id, int x, int y)> keys) { }
     private static void UnusedAnswerEnd(int report, bool taken) { OnUnusedAnswerEnd?.Invoke(report, taken); }
-    private static void BagTidyStash(World server, Entity player, PlanAnswer an, string decision, bool talkOnly, bool refusedAll)
-    {
-        if (!AITestSwitches.ChestSortActive) return;
-        var led = S.BagStash;
-        if (talkOnly) { if (led.AskReport == _reqReport) led.AskDropped(); return; }
-        if (refusedAll || decision != "set") { if (led.AskReport == _reqReport) led.AskTaken(); }
-    }
-    private static void BagTidySetTaken(string src)
-    {
-        if (!AITestSwitches.ChestSortActive) return;
-        var led = S.BagStash;
-        if (led.AskReport == _reqReport) led.AskTaken();
-    }
-    private static void BagTidyOverlapKeep() { }
+    private static void UnusedGearPending(PlanAnswer an, bool talkOnly) { }
     internal static string CheckGoalForTest(World w, Entity p, PlanStep st, int count) => CheckGoal(w, p, st, count);
     internal static string CheckReasonForTest(World w, Entity p, List<PlanStep> steps, out int cut, out string cutWhy)
         => CheckReason(w, p, new PlanAnswerJ { decision = "set", @for = new PlanForJ { report = _reqReport, goal_rev = AIBrain.GoalRevision } }, steps, 0f, out _, out cut, out cutWhy, out _);
@@ -324,7 +311,7 @@ public static partial class AIPlanner
         block = null;
         return new List<PlanStep>();
     }
-    private static bool StoreRouteGate(World server, Entity player, ref PlanStep st, float now) => false;
+    private static bool StoreRouteGate(World server, Entity player, ref PlanStep st, float now) => LockRecheck(server, player, st, S.Plan.KindOf(st));   // its first look alone
     private static bool OwedStoreGate(World server, Entity player, PlanStep st) => false;
     private static void BagTidyAfterAnswer(string decision, bool stopped) { }
     private static void BagTidyMissing(PlanStep st, string bad) { }
@@ -384,12 +371,10 @@ public static partial class AIPlanner
     }
 
     private static void ApplyCoop(
-        World server, Entity player, List<CoopInput> inputs, string decision, List<PlanStep> steps, int cut,
-        bool talkOnly, bool refusedAll, float now, out bool coopRefusedSet, out string coopRefusedWhy)
+        World server, Entity player, List<CoopInput> inputs, string decision,
+        bool talkOnly, bool refusedAll, float now)
     {
         _ansCoopTxnTest = null;
-        coopRefusedSet = false;
-        coopRefusedWhy = null;
         var cur = AIAgent.Cur;
         if (cur == null || inputs == null || inputs.Count == 0) return;
         var online = CoopOnlineForTest ?? new List<CoopMemberInfo> { new CoopMemberInfo(cur.Id, cur.Name) };
@@ -399,8 +384,6 @@ public static partial class AIPlanner
             cur.Name,
             inputs,
             decision,
-            steps,
-            cut,
             talkOnly,
             refusedAll,
             online,
@@ -410,10 +393,7 @@ public static partial class AIPlanner
             (string w, out int gx, out int gy) => TryResolveActiveGrave(server, w, out gx, out gy),
             AITimelineSeq.Next,
             NoteRejected,
-            null,
-            out coopRefusedSet,
-            out coopRefusedWhy,
-            AITeammates.NormalizeTargetWhere);
+            null);
         if (decision != "set") LinkEscortGrave(server);
     }
 
@@ -437,7 +417,11 @@ public static partial class AIShare
 {
     internal static void UnusedMainRoles(World server, out string mainId) => mainId = "main";
     internal static List<PlanStep> DepositSteps(bool first) => null;
-    internal static void TidyPut(string item, string where) => AIPlanner.Cur.BagStash.Put(item, false, where, Time.realtimeSinceStartup);
+    internal static void TidyPut(string item, string where) => AIPlanner.Cur.BagTidy.Put(item, false, where, Time.realtimeSinceStartup);
+    internal static ShareKind KindOn(World server, ObjectID id) => id == ObjectID.CopperBreastArmor || id == ObjectID.CopperSword ? ShareKind.Tool : ShareKind.Material;
+    internal static void DeferLock(World server, Entity player, string item) => Harness.Trace.Add("defer-lock " + item);
+    internal static List<ShareBase> SharedBases() => new List<ShareBase>();
+    internal static int LockCap(string item, int n, int bag, int chestBase) => n;
     internal static void TidyFailed(string source, string item, ErrandFailKind fail) => Harness.Trace.Add("tidy-failed " + item);
 }
 

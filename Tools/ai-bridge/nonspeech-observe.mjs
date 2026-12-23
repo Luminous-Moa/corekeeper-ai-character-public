@@ -39,7 +39,7 @@ export const OPEN_STATES = new Set(['받음', '따름', '미룸', '막힘']);   
 export const END_STATE = '접속끝';   // an order the mod closed when the connection ended (trigger "session_end"; not open)
 // words of a way that could not be found (b2). '만들 방법 없음' (cannot_craft) has no '이' and stays out.
 export const PATH_RE = /no route|길 ?없음|길을 (?:못|찾지)|길찾기|갈 방법이 없|넣을 방법이 없|닿을 방법이 없|방법이 없음|경로 없음/i;
-const NOT_PATH_CLS = new Set(['no_source', 'only_wait', 'cannot_craft', 'tool_weak', 'bag_no_room', 'share_short', 'chest_unknown']);
+const NOT_PATH_CLS = new Set(['no_source', 'only_wait', 'cannot_craft', 'tool_weak', 'bag_no_room', 'share_short', 'chest_unknown', 'boss_firepower', 'boss_defeat', 'boss_missing', 'boss_unsupported']);
 const TAKE_RE = /\btake\s+([A-Za-z0-9_]+)\s+(\d+)\s+chest:(?:[A-Za-z0-9_]+@)?(-?\d+),(-?\d+)/g;
 const CAP = { keys: 8, targets: 8, prev: 12, later: 6, team: 6 };
 // a3: structural report fields from which station coordinates are extracted (never fact / index / prefetch text).

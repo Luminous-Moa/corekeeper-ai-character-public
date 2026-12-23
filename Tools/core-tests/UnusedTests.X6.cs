@@ -59,12 +59,12 @@ public static partial class UnusedTests
         bool lapsed = lease.Try("main", "Grok", t + 2 * UnusedAskLease.LeaseMs + 10);
         lease.Release("main", "Grok"); bool left = lease.Holder("main", t + 2 * UnusedAskLease.LeaseMs + 11) == null && lease.Try("main", "ChatGPT", t + 2 * UnusedAskLease.LeaseMs + 12);
         Check(first && !second && kept && lapsed && left, "X6-5 Q6 (a): the first member asks; two at once → one; renewed at each report that may carry the gear lines; 15 min with none → another; the holder leaving → the next");
-        // 6 a dropped answer puts the lines back (the same lines show again; the next report retries them once — the bag's mark, BagStash.TakeAsk)
+        // 6 a dropped answer puts the lines back (the same lines show again; the next report retries them once — the bag's mark, BagTidyLedger.TakeAsk)
         var asked6 = new AIUnusedAsked(); bool s0 = asked6.Shows(gl.Sig, 100f); asked6.Asked(50, gl, 100f);
         bool hidden = !asked6.Shows(gl.Sig, 200f); asked6.Dropped();
         bool back = asked6.Shows(gl.Sig, 200f) && asked6.Report == -1 && asked6.Shown.Count == 0;
         asked6.Asked(51, gl, 300f); asked6.Taken(); bool takenHides = !asked6.Shows(gl.Sig, 400f) && asked6.Shows(gl.Sig, 300f + AIBagTidy.SigSeconds);
-        var led = new AIBagStash(); led.Asked(50, "plan_done"); led.AskDropped(); string k6 = led.TakeAsk("retry", false), k6b = led.TakeAsk("retry", false);
+        var led = new BagTidyLedger(); led.Asked(50, "plan_done"); led.AskDropped(); string k6 = led.TakeAsk("retry", false), k6b = led.TakeAsk("retry", false);
         Check(s0 && hidden && back && takenHides && k6 == "retry" && k6b == null, "X6-6 a dropped answer: the gear lines and their 30-minute signature back, the very next retry once (a gear-only report too); taken: hidden 30 min");
         // 8 tidy_ask emits value keys only (no "how"); gear rules live in brief.md
         string brief8 = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
@@ -73,24 +73,25 @@ public static partial class UnusedTests
 
         // ---- the wiring (sources)
         string bt = BagTidyTests.Src("AIPlanner.BagTidy.cs"), un = BagTidyTests.Src("AIPlanner.Unused.cs"), pr = BagTidyTests.Src("AIPlanReport.cs"), pl = BagTidyTests.Src("AIPlanner.cs");
-        int rep = bt.IndexOf("internal static BagTidyDraft BagTidyGather(", StringComparison.Ordinal), cond = bt.IndexOf("if (inMain && !HostHoldOpen && kind != null)", rep, StringComparison.Ordinal);
+        int rep = bt.IndexOf("internal static BagTidyDraft BagTidyGather(", StringComparison.Ordinal), cond = bt.IndexOf("if (!ask) return null;", rep, StringComparison.Ordinal);
         int lines = bt.IndexOf("var gear = UnusedGearGather(server, player, reportId, trigger, retry, asker, now);", rep, StringComparison.Ordinal), askedAt = bt.IndexOf("led.Asked(reportId, trigger);", rep, StringComparison.Ordinal);
-        Check(rep > 0 && bt.IndexOf("string kind = led.TakeAsk(", rep, StringComparison.Ordinal) < cond && cond < lines && lines < askedAt && bt.Substring(rep, cond - rep).Contains("bool asker = UnusedAsker(inMain, inMain && !HostHoldOpen && kind != null);"),
+        Check(rep > 0 && bt.IndexOf("string kind = led.TakeAsk(", rep, StringComparison.Ordinal) < cond && cond < lines && lines < askedAt && bt.Substring(rep, cond - rep).Contains("bool ask = inMain && !HostHoldOpen && kind != null;\n            bool asker = UnusedAsker(inMain, ask);"),
             "X6-7 · Q6: the gear lines on the same two triggers (and the retry) in the main base, never while the host's stop is open; the asking member looked at on every report");
         string rg = BagTidyTests.Src("Core/AIReportGear.cs");
         Check(!bt.Contains("AIBagTidy.HowFor(") && !bt.Contains("OpenGraves")
               && rg.Contains("\\\"gear\\\":[") && !rg.Contains("\\\"how\\\":") && !bt.Contains("AIShare.TidyAskRows("),
             "X6-8 the report: value-only tidy_ask with \"gear\":[…] when present, no \"how\" key; no bag rows read");
-        int stash = bt.IndexOf("private static void BagTidyStash(", StringComparison.Ordinal), end = bt.IndexOf("private static void BagTidyAnswerEnd(int report, bool taken)", StringComparison.Ordinal);
-        int pending = bt.IndexOf("UnusedGearPending(an, talkOnly);", stash, StringComparison.Ordinal);
-        Check(stash > 0 && pending > stash && pending < bt.IndexOf("if (talkOnly)", stash, StringComparison.Ordinal)
+        int end = bt.IndexOf("private static void BagTidyAnswerEnd(int report, bool taken)", StringComparison.Ordinal);
+        int pending = pl.IndexOf("        UnusedGearPending(an, act == StaleAction.TalkOnly);", StringComparison.Ordinal);
+        Check(pending > 0 && pending < pl.IndexOf("            // asked again once already and still stale: the say and order are kept", StringComparison.Ordinal)
+            && un.Contains("private static void UnusedGearPending(PlanAnswer an, bool talkOnly)\n    {\n        if (!AITestSwitches.ChestSortActive) return;")
             && end > 0 && bt.IndexOf("UnusedAnswerEnd(report, taken);", end, StringComparison.Ordinal) > end,
             "X6-6 the answer's gear held at Apply (TalkOnly / refusedAll reach it too) and taken at the answer's end (BagTidyAnswerEnd: taken, or put back)");
         Check(un.Contains("if (action == AskEndAct.Drop)") && un.Contains("asked.Dropped();") && un.Contains("AIUnusedAsk.Take(asked, report, gear, bad, Now)") && un.Contains("j.Answer(t.p, t.v,") && un.Contains("j.NoAnswer(p,") && un.Contains("UNUSED-ASK #{report} gear={pieces} answered={answered}"),
             "X6-6 · 9 the answer's end: not taken or stale twice → lines back; taken → judged (no value: no answer); one UNUSED-ASK line per report with gear lines");
         Check(un.Contains("asker && p.At == GearAt.Chest") && un.Contains("p.At == GearAt.Bag && p.Owner == f.Me") && un.Contains("j.Due(p, AIUnusedGear.KindBest(f.Pieces, p.Kind), unix)") && un.Contains("!retry && !asked.Shows(draft.Sig, now)"),
             "X6 the lines: my bag pieces, the chest pieces for the asking member only, due by the ledger (Q2 (a)), the 30-minute signature (not for the retry)");
-        Check(pl.Contains("S.BagStash.Clear();\n            S.UnusedAsked.Clear();") && bt.Contains("AITestSwitches.ChestSortActive && S.HostHeld || AITestControl.Held"),
+        Check(pl.Contains("S.BagTidy.Clear();\n            S.UnusedAsked.Clear();") && bt.Contains("AITestSwitches.ChestSortActive && S.HostHeld || AITestControl.Held"),
             "X6 reset clears the bag and asked numbers together; the host stop follows chest sorting and the test hold");
     }
 }
