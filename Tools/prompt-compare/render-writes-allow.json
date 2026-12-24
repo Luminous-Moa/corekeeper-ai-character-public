@@ -86,6 +86,7 @@
   "AIPlanMaterials.Walk: ~w.ByCode": "읽기 전용 코드 선택 상자 여부 콜백(Core/AIPlanMaterials.cs:319)",
   "AIPlanMaterials.Walk: ~w.ChestRoute": "읽기 전용 상자 경로 조회 콜백(Core/AIPlanMaterials.cs:324)",
   "AIPlanMaterials.Walk: ~w.Craft": "읽기 전용 제작 레시피 조회 콜백(Core/AIPlanMaterials.cs:256)",
+  "AIPlanMaterials.Walk: ~w.Ground": "읽기 전용 바닥에 떨어진 시설 수량 조회 콜백(AIPlanner.Facility.cs FacilityGround; 시설 장부를 아직 안 읽었으면 파일에서 한 번 읽음)",
   "AIPlanMaterials.Walk: ~w.Grave": "읽기 전용 무덤 위치 조회 콜백(Core/AIPlanMaterials.cs:367)",
   "AIPlanMaterials.Walk: ~w.NearShared": "읽기 전용 근처 공유 상자 조회 콜백(Core/AIPlanMaterials.cs:195)",
   "AIPlanMaterials.Walk: ~w.Share?.Copy": "공유 예산 지역 사본 생성(읽기 전용)",

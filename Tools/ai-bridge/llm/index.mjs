@@ -11,7 +11,7 @@ import * as X from './codex-cli.mjs';
 import * as A from './anthropic-api.mjs';
 import * as O from './openai-api.mjs';
 import { redactorOf, secretValue } from './secrets.mjs';
-import { bridgeHome, SETUP_DIR, resolveCliDir } from './home.mjs';
+import { bridgeHome, SETUP_DIR, resolveRuntimeCliDir } from './home.mjs';
 import { validMs, DETAIL_MAX, RAW_MAX } from './result.mjs';
 import { entryOf, entryProblem, waysOf } from './table.mjs';
 
@@ -21,7 +21,7 @@ const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 // table: from table.mjs makeTable(). secrets: the readSecrets() object. proxy: {claude, codex} local recording proxy
 // addresses, given only by setup's verify for its own run. bins / apiFetch: tests only (a stand-in binary,
 // as a path or [binary, ...arguments]; a fetch for the SDKs). log(obj): what check() found worth a line.
-export function createLlm({ table, secrets = {}, home = bridgeHome(), cliDir = resolveCliDir({ ...process.env, AI_BRIDGE_HOME: home }, SETUP_DIR), log = () => {}, proxy = {}, bins = {}, apiFetch, codexSeed = true } = {}) {
+export function createLlm({ table, secrets = {}, home = bridgeHome(), cliDir = resolveRuntimeCliDir({ ...process.env, AI_BRIDGE_HOME: home }, SETUP_DIR), log = () => {}, proxy = {}, bins = {}, apiFetch, codexSeed = true } = {}) {
   const bin = { claude: bins.claude ?? C.claudeBin(cliDir), codex: bins.codex ?? X.codexBin(cliDir) };
   const token = () => secretValue(secrets, 'claude_token');
   const hide = redactorOf(secrets);
@@ -36,12 +36,13 @@ export function createLlm({ table, secrets = {}, home = bridgeHome(), cliDir = r
     'openai-api': (o) => O.call({ ...o, key: secretValue(secrets, 'openai_key'), cliDir, fetch: apiFetch }),
   };
 
-  // {tag, way, model, effort, system, turn, turnPrefix?, cacheKeyHint?, noSeed?, timeoutMs, signal} -> {ok, text, ms, model, effort, way, usage, error, detail, detail_raw}
-  async function call({ tag, way, model, effort, system, turn, turnPrefix = '', cacheKeyHint = '', noSeed = false, timeoutMs, signal } = {}) {
+  // {tag, way, model, effort, system, turn, turnPrefix?, cacheKeyHint?, noSeed?, session?, timeoutMs, signal} -> {ok, text, ms, model, effort, way, usage, error, detail, detail_raw, session_id?}
+  async function call({ tag, way, model, effort, system, turn, turnPrefix = '', cacheKeyHint = '', noSeed = false, session = null, timeoutMs, signal } = {}) {
     const t0 = Date.now();
     const out = (r) => ({
       ok: !r.error, text: r.error ? '' : r.text, ms: Date.now() - t0, model, effort, way, usage: r.usage ?? null, error: r.error || null,
       detail: clip(String(hide(r.detail || '')), DETAIL_MAX), detail_raw: clip(String(hide(r.detail_raw || '')), RAW_MAX),
+      ...(r.session_id !== undefined ? { session_id: r.session_id } : {}),
     });
     const bad = (detail) => out({ error: 'spawn', detail: `spawn: ${detail}` });
     if (typeof tag !== 'string' || !tag) return bad('꼬리표 없음');
@@ -56,16 +57,17 @@ export function createLlm({ table, secrets = {}, home = bridgeHome(), cliDir = r
     if (signal?.aborted) ac.abort(); else signal?.addEventListener('abort', onAbort, { once: true });
     if (!running.has(tag)) running.set(tag, new Set());
     running.get(tag).add(ac);
-    const dir = way.endsWith('-cli') ? path.join(home, 'work', safeTag(tag), crypto.randomUUID()) : null;
+    const keepDir = !!(way.endsWith('-cli') && session?.dir);
+    const dir = way.endsWith('-cli') ? (keepDir ? session.dir : path.join(home, 'work', safeTag(tag), crypto.randomUUID())) : null;
     try {
-      if (dir) { fs.mkdirSync(dir, { recursive: true }); active.add(dir); }
-      return out(await ways[way]({ model, effort, system, turn, turnPrefix, cacheKeyHint, noSeed: !!noSeed, timeoutMs, signal: ac.signal }, dir));
+      if (dir) { fs.mkdirSync(dir, { recursive: true }); if (!keepDir) active.add(dir); }
+      return out(await ways[way]({ model, effort, system, turn, turnPrefix, cacheKeyHint, noSeed: !!noSeed, ...(session ? { session } : {}), timeoutMs, signal: ac.signal }, dir));
     } catch (e) {
       return out({ error: 'spawn', detail: 'spawn: 브리지 안 오류', detail_raw: String(e?.stack || e) });
     } finally {
       signal?.removeEventListener('abort', onAbort);
       const set = running.get(tag); set?.delete(ac); if (set && !set.size) running.delete(tag);
-      if (dir) { active.delete(dir); try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* a file still held: check() counts what is left */ } }
+      if (dir && !keepDir) { active.delete(dir); try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* a file still held: check() counts what is left */ } }
     }
   }
 

@@ -580,7 +580,7 @@ public static partial class AIBrain
                 return "";
             case GoalKind.Place:
                 if ((k == "place" || k == "placetiles") && c.progress) return CraftRole.PlaceTile;
-                if ((k == "dig" || k == "root") && c.progress) return CraftRole.StationWalk;   // the walk or root clear to the place (AIPlaceGoal)
+                if ((k == "dig" || k == "root" || k == "dropwait") && c.progress) return CraftRole.StationWalk;   // the walk or root clear to the place, or to its item on the ground (AIPlaceGoal)
                 return "";
             case GoalKind.Store: case GoalKind.Take:
                 if (AIInventoryMenu.IsGoalChestDirect(c) || _csLoaded.Contains(c.key ?? "") && c.inventory != null && AIInventory.Errand(c.inventory.mode)) return CraftRole.Chest;
@@ -1188,6 +1188,7 @@ public static partial class AIBrain
             // 공용생활 실기 1판 D2: a chest take with nothing more to do may be done-short (moved some, the rest another's plan share)
             if (Goal.kind == GoalKind.Take && d.BlockedKind == StepWhy.ShareShort && !AIBase.ErrandFailedFor(Goal))
                 AIInventory.AllowShareShort(Goal);
+            if (Goal.kind == GoalKind.Place) AIPlaceGoal.EndContents(server, "the walk to them is blocked");   // placed: what is left on the ground does not make the step fail
             AIGoals.CheckSoon();
             if (AIGoals.CheckDone(server, player, now)) { AIPlayerSpikeMod.Log($"SCRIPT blocked candidate set aside: step='{stepText}' why='{why}' — its completion condition holds (completed) area=craft"); CraftScriptStats(run, now, "end"); return; }
             // 공용 검수 B-2 (impl-6): the press would use another's share in the bag — the owed deposit goes in before this step (at the
@@ -1380,7 +1381,9 @@ public static partial class AIBrain
                     }
                     case GoalKind.Place:
                     {
-                        string placeFact = AIPlaceGoal.ApproachBlockFact(server, player, block.X, block.Y);
+                        // on the way to a drop the block's tile is the drop's, not the place's: its own reason alone
+                        string placeFact = (block.TargetKey ?? "").StartsWith("place:drop:", StringComparison.Ordinal)
+                            ? AIPlaceGoal.NoChoiceWhy : AIPlaceGoal.ApproachBlockFact(server, player, block.X, block.Y);
                         if (!string.IsNullOrEmpty(placeFact)) fullWhy += ". " + placeFact;
                         break;
                     }

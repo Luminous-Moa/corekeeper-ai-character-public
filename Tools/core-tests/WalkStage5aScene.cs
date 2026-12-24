@@ -490,6 +490,7 @@ namespace ApproachScene
             public PlaceNoChoiceFact LastWhy = PlaceNoChoiceFact.Empty;
             public bool LastWhyNoWay;
             public string RouteFact = "";
+            public FacilityPile Contents;
         }
 
         private const string RouteKey = "route";
@@ -512,6 +513,7 @@ namespace ApproachScene
         private static bool CountsIn(PlaceTarget t, ObjectID item, int2 at) => true;
         private static Dictionary<int2, string> RememberedObjects() => new Dictionary<int2, string>();
         private static bool WouldChestSkipReadOnly(World w, Entity p, AIGoal g, PlaceTarget t) => false;
+        private static DestApproachProbe ProbeDrop(World w, Entity p, AIGoal g, string stickyTargetKey, PlaceTarget t, DestApproachProbe probe) => probe;
         private static void LogChanged(string key, string msg) { }
         private static List<(int2 t, int2 w)> DigEdge(TunnelPlan p) => new List<(int2, int2)>();
         private static string EdgeText(TunnelPlan p, List<(int2 t, int2 w)> edge) => "";

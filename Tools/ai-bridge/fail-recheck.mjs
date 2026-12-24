@@ -1758,7 +1758,7 @@ export function createFailRecheck({ on = () => true, logAnswer = () => false, me
       try { return ctx?.store ? resultHostChain({ store: ctx.store, report, goalFacts, side, nowSec, hostName }) : ''; }
       catch { return ''; }
     },
-    async run({ loop, chat, itemNames, protectedNames, baseTurn, budget = 0, recvAt, deadlineMs, p90Sec = 10, aborted = () => false, member, world, key = `${world}/${member}`, ctx = null, reportId = null, trigger, hostName = '', shown = null, noPathLive = null, peerBaseLive = null, memberNames = null, getPeerStores = null }) {
+    async run({ loop, chat, itemNames, protectedNames, stripStrategy = false, baseTurn, budget = 0, recvAt, deadlineMs, p90Sec = 10, aborted = () => false, member, world, key = `${world}/${member}`, ctx = null, reportId = null, trigger, hostName = '', shown = null, noPathLive = null, peerBaseLive = null, memberNames = null, getPeerStores = null }) {
       const first = loop?.answer;
       if (!first || loop.error || loop.nameError || first.decision !== 'set' || !ctx?.store) return null;
       const firstProbe = structuredClone(first);
@@ -1814,7 +1814,7 @@ export function createFailRecheck({ on = () => true, logAnswer = () => false, me
         open: g.source === 'peer' ? [] : g.chain.open.map((l) => l.chat.id),
       }));
       const handle = {
-        facts: null, log: L,
+        facts: null, peerAsked: false, log: L,
         done(went = true) {
           L.went = !!went;
           write(L);
@@ -1857,14 +1857,16 @@ export function createFailRecheck({ on = () => true, logAnswer = () => false, me
           carry.set(key, makeCarry(left, { store: ctx.store, nowSec, hostName, memberNames, world, member })); L.next_turn = true;
           return handle;
         }
+        const followUp = reaskText(loop.raw ?? first, facts).trimStart();
         const turn = `${turn0}\n${reaskText(loop.raw ?? first, facts)}`;
-        const r2 = await chat(turn, sec);
+        const r2 = await chat(turn, sec, { followUp });
         loop.calls.push({ ms: r2?.ms, ok: !!r2?.ok, timeoutSec: sec, chars: turn.length, usage: r2?.usage || null, fail_reask: true });
         L.reasked = true; L.reask_ms = r2?.ms;
+        handle.peerAsked = left.some((g) => g.source === 'peer');
         if (gone()) return handle;
         const a2 = r2?.ok ? firstJson(r2.text) : null;
         // the second answer passes the same shape check as any answer to the mod (on a copy, without the lasting fields)
-        const next = a2 && a2.decision !== 'recall' ? answerFields(a2, r2, loop.calls, itemNames) : null;
+        const next = a2 && a2.decision !== 'recall' ? answerFields(a2, r2, loop.calls, itemNames, 3, { stripStrategy }) : null;
         const probe = next && !next.nameError ? structuredClone(next.answer) : null;
         if (probe) takeFields(probe);
         const bad2 = probe ? shape(probe, [], []) : next?.nameError;

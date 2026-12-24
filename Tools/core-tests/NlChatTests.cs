@@ -161,6 +161,23 @@ public static class NlChatTests
         Program.Check(!AIPlanRules.RefusedAskAgain(0, false, true, false, false) && !AIPlanRules.RefusedAskAgain(0, false, false, true, false), "K1: a plan runs or a step is about to start: no re-ask");
         Program.Check(!AIPlanRules.RefusedAskAgain(0, false, false, false, true), "K1: asked again already: not a second time (no loop on the same impossible step)");
         Program.Check(!AIPlanRules.RefusedAskAgain(1, false, false, false, false) && !AIPlanRules.RefusedAskAgain(-1, false, false, false, false), "K1: some steps were taken, or none cut: no re-ask");
+        // Autonomous set-refused immediate retry discards premature say; host triggers/orders, problems, grave-help, and non-retry cases keep say
+        Program.Check(AIPlanRules.DropRefusedRetrySay(true, "plan_done", null, null, null, false, false, 0, false, false, false, false, true),
+            "retry-say: autonomous set-refused with immediate retry discards premature first say");
+        Program.Check(!AIPlanRules.DropRefusedRetrySay(true, "host_said", null, null, null, false, false, 0, false, false, false, false, true)
+            && !AIPlanRules.DropRefusedRetrySay(true, "periodic", "defer", null, null, false, false, 0, false, false, false, false, true)
+            && !AIPlanRules.DropRefusedRetrySay(true, "periodic", null, new Dictionary<int, string> { [1] = "미룸" }, null, false, false, 0, false, false, false, false, true),
+            "retry-say: host trigger or order state update keeps immediate say");
+        Program.Check(!AIPlanRules.DropRefusedRetrySay(true, "periodic", null, null, "상자 길이 막힘", false, false, 0, false, false, false, false, true)
+            && !AIPlanRules.DropRefusedRetrySay(true, "periodic", null, null, null, true, false, 0, false, false, false, false, true)
+            && !AIPlanRules.DropRefusedRetrySay(true, "periodic", null, null, null, false, true, 0, false, false, false, false, true),
+            "retry-say: problem report and grave-help situations keep immediate say");
+        Program.Check(!AIPlanRules.DropRefusedRetrySay(true, "periodic", null, null, null, false, false, 0, false, false, false, true, true)
+            && !AIPlanRules.DropRefusedRetrySay(true, "periodic", null, null, null, false, false, 0, true, false, false, false, true)
+            && !AIPlanRules.DropRefusedRetrySay(true, "periodic", null, null, null, false, false, 0, false, false, false, false, false)
+            && !AIPlanRules.DropRefusedRetrySay(true, "periodic", null, null, null, false, false, 0, false, false, false, false, true, owedPending: true)
+            && !AIPlanRules.DropRefusedRetrySay(false, "periodic", null, null, null, false, false, -1, false, false, false, false, true),
+            "retry-say: when no immediate retry is queued (already asked, goal running, inbox busy, owed plan_done pending, or not refusedAll), say goes out normally");
 
         // K1 — the order of a cut-0 answer applies like the other fields; a follow is not taken (no goal carries it)
         var log = new List<string>();

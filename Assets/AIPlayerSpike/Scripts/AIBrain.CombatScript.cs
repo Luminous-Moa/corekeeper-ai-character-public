@@ -567,6 +567,7 @@ public static partial class AIBrain
     // Handles non-combat damage-floor step-off and recovery; returns true when HazardStepSkill owns the frame.
     private static bool NonCombatHazardTick(World server, Entity player, float now)
     {
+        using var prof = AIFrameProf.D("brain", "hazard");
         try
         {
             if (AITestControl.Held || AIDetonate.Locked) return false;
@@ -842,6 +843,7 @@ public static partial class AIBrain
     // Returns true when the combat script holds control and the brain tick ends here.
     private static bool CombatScriptTick(World server, Entity player, float now)
     {
+        using var prof = AIFrameProf.D("brain", "combat");
         CombatScriptRun run = null;
         try
         {

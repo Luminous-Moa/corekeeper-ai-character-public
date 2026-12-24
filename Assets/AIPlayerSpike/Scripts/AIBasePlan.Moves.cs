@@ -47,6 +47,9 @@ public static partial class AIBasePlan
         catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: moved-origin read failed (as before)", e); return false; }
     }
 
+    /// <summary>PlaceSkill's confirm of item at tile is a base design move's placing (its target or its own tile), whoever's the object is.</summary>
+    internal static bool PlacedByMove(Unity.Mathematics.int2 tile, ObjectID item) => AIBasePlanMove.PlacedByMove(MoveRecordAny(), tile.x, tile.y, item.ToString());
+
     /// <summary>4.6: how many of item the member carries for a move (struck or carried, not placed yet) — left out of its deposits, tidy and
     /// other placing (the bag rules unchanged: the lists that make steps leave it out).</summary>
     // unusedfix-8c (code-review-8c 재검수 하-a3): plus the ScrapPart this member's open repair goal is about to spend (AIMaintenance.RepairKeep, 0 for any

@@ -81,6 +81,7 @@ public static class AIChoiceHead
             case "cookwait": return "요리 대기";
             case "farm": return mode == "hoe" ? "밭 갈기" : mode == "water" ? "물 주기" : mode == "plant" ? "심기" : mode == "harvest" ? "수확" : mode == "fill" ? "물 채우기" : "농사";
             case "farmwait": return "농사 대기";
+            case "dropwait": return "줍기 대기";
             case "maintain":
                 return mode == "repair" ? "수리" : mode == "salvage" ? "분해" : mode == "upgrade" ? "강화"
                     : mode == "recover" ? "정비 회수" : mode == "salvage_return" ? "분해대 회수" : "정비";
@@ -246,6 +247,7 @@ public static class AIChoiceHead
             case "smeltwait":
             case "cookwait":
             case "farmwait":
+            case "dropwait":
             case "sleep":
             case "doorclose":
             case "edgefill":

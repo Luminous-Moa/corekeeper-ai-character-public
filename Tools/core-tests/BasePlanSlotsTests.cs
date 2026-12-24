@@ -8,7 +8,32 @@ using System.Collections.Generic;
 
 public static class BasePlanSlotsTests
 {
-    public static void Run() { MainBase(); Fits(); Pick(); Holds(); Decide(); DefersItemsAndSig(); PlanPlace(); Script(); Wired(); NamedSlotTry(); RootCutStep(); }
+    public static void Run() { MainBase(); Fits(); Pick(); Holds(); Decide(); DefersItemsAndSig(); PlanPlace(); Script(); Wired(); NamedSlotTry(); RootCutStep(); FacilitySlot(); }
+
+    // T14: the slot of a facility gone is kept for that item alone, then open to any of its kind again
+    static void FacilitySlot()
+    {
+        var slots = new List<BasePlanSlot> { S("s1", "station", 0, 0, 1, 1), S("s2", "station", 3, 0, 1, 1, BasePlanSlot.Placed), S("s3", "chest", 6, 0, 1, 1, BasePlanSlot.Placed) };
+        slots[1].Seen = "CookingPot"; slots[1].PlacedBy = "Gemini"; slots[2].Seen = "InventoryChest";
+        var kept = AIBasePlanSlots.FacilitySlot(slots, "CookingPot", 3, 0, true);
+        bool named = kept?.Id == "s2" && kept.Item == "CookingPot" && kept.State == BasePlanSlot.Free && kept.Seen == "" && kept.PlacedBy == "" && AIBasePlanSlots.FacilitySlot(slots, "CookingPot", 3, 0, true) == null;
+        var pot = AIBasePlanSlots.Ordered(slots, "CookingPot", 1, 1, "Claude", 0, null); var other = AIBasePlanSlots.Ordered(slots, "Furnace", 1, 1, "Claude", 0, null);
+        Program.Check(named && pot.Count == 2 && pot[0].Id == "s2" && other.Count == 1 && other[0].Id == "s1",
+            $"BASEPLANSLOTS T14 a gone facility's slot: its own item takes it first ({pot[0].Id}), another item not at all");
+        var open = AIBasePlanSlots.FacilitySlot(slots, "CookingPot", 3, 0, false);
+        bool again = open?.Id == "s2" && open.Item == "station" && AIBasePlanSlots.Ordered(slots, "Furnace", 1, 1, "Claude", 0, null).Count == 2;
+        var chest = AIBasePlanSlots.FacilitySlot(slots, "InventoryChest", 6, 0, false);
+        slots[0].State = BasePlanSlot.Bad; slots[1].ForMove = "m1";
+        Program.Check(again && chest?.Id == "s3" && chest.Item == "chest" && chest.State == BasePlanSlot.Free && AIBasePlanSlots.FacilitySlot(slots, "Furnace", 0, 0, true) == null && AIBasePlanSlots.FacilitySlot(slots, "Furnace", 3, 0, true) == null
+                      && AIBasePlanSlots.FacilitySlot(slots, "Furnace", 9, 9, true) == null && AIBasePlanSlots.FacilitySlot(null, "Furnace", 0, 0, true) == null,
+            "BASEPLANSLOTS a facility standing elsewhere now: its old slot free and open to any of its kind; a bad slot, one kept for a move, no slot there → nothing");
+        // a slot made for a facility that stood there keeps its item
+        var seen = new List<BasePlanSlot> { S("s1", "Furnace", 0, 0, 1, 1, BasePlanSlot.Placed) }; seen[0].By = "seen"; seen[0].Seen = "Furnace";
+        var line = AIBasePlanSlots.FacilitySlot(seen, "Furnace", 0, 0, true); bool free = line != null && line.State == BasePlanSlot.Free && line.Item == "Furnace";
+        bool stays = AIBasePlanSlots.FacilitySlot(seen, "Furnace", 0, 0, false) == null && seen[0].Item == "Furnace";
+        seen[0].State = BasePlanSlot.Placed; seen[0].Seen = "Furnace"; var moved = AIBasePlanSlots.FacilitySlot(seen, "Furnace", 0, 0, false);
+        Program.Check(free && stays && moved != null && moved.State == BasePlanSlot.Free && moved.Item == "Furnace", "BASEPLANSLOTS a slot of a facility seen standing: free once it is gone, its item kept");
+    }
 
     static string Src(string rel) => System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", rel)).Replace("\r\n", "\n");
     static string NoComments(string s) => System.Text.RegularExpressions.Regex.Replace(s, @"//[^\n]*", "");

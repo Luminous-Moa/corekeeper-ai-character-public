@@ -48,6 +48,9 @@ public sealed class PlanAnswer
     // 안 쓰는 물건 정리 X6 (design.md 4-3, 결정 N3): "gear": {"u1": "keep" | "share" | "unused"} — the LLM's judgment of the gear pieces its report
     // numbered (lower case, spaces at the ends off). Entries of a bad key or value go to GearBad (named in an event); null when missing
     public Dictionary<string, string> Gear; public List<string> GearBad;
+    // "gone": {"f12": "forget"} — base facilities gone from their tile that are forgotten, by the number of their row in state.world.base_gone.
+    // Entries of a bad key or value go to GoneBad (named in an event); null when missing or not an object
+    public List<int> Gone; public List<string> GoneBad;
     // "step" (2026-11-08 목표계층): {"count": N} changes the current gather/craft step's quantity (StepCount, -2 when not a
     // positive integer), {"stop": true} ends the current step now. HasStep false when missing or not an object.
     public bool HasStep; public int StepCount = -1; public bool StepStop;
@@ -198,6 +201,15 @@ public static class AIPlanProtocol
                     else p.GearBad.Add(kv.Key);
                 }
             }
+            if (a.TryGetValue("gone", out var gonev) && gonev is Dictionary<string, object> gonem)
+            {
+                p.Gone = new List<int>(); p.GoneBad = new List<string>();
+                foreach (var kv in gonem)
+                {
+                    if (GoneKeyOf(kv.Key, out int n) && GoneValueOk(kv.Value)) p.Gone.Add(n);
+                    else p.GoneBad.Add(kv.Key);
+                }
+            }
             if (a.TryGetValue("step", out var sv2) && sv2 is Dictionary<string, object> sm)
             {
                 p.HasStep = true;
@@ -327,6 +339,15 @@ public static class AIPlanProtocol
         if (w == "keep" || w == "share" || w == "unused") return true;
         w = null; return false;
     }
+    // a gone key is ^f[0-9]{1,6}$; its value forget (case and spaces at the ends ignored). The bridge reads it alike (protocol.mjs gone)
+    public static bool GoneKeyOf(string k, out int n)
+    {
+        n = 0;
+        if (k == null || k.Length < 2 || k.Length > 7 || k[0] != 'f') return false;
+        for (int i = 1; i < k.Length; i++) { if (k[i] < '0' || k[i] > '9') return false; n = n * 10 + (k[i] - '0'); }
+        return true;
+    }
+    public static bool GoneValueOk(object v) => (v as string)?.Trim().ToLowerInvariant() == "forget";
     public static bool LockValueOf(object v, out int keep)
     {
         keep = 0;

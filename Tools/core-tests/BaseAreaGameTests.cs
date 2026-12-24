@@ -70,6 +70,7 @@ public static class BaseAreaGameTests
             "AIEdge.cs: AIBaseArea.DigTilesOut(b)) continue;",   // S4 C5b (6.7): the fill lines
             "AIPlayerSpikeMod.Chat.cs: AIBaseArea.HostSaid(server, _serverPlayer, a, text, all); } catch (Exception e) { LogError($\"basearea: host line for {a.Name} failed\", e); }",   // S4 C6 (9.3): the host's @line
             "AIPlayerSpikeMod.cs: AIBaseArea.Frame(hosted, server); } catch (Exception e) { LogError(\"basearea frame failed\", e); }",
+            "AIFacilityBook.cs: AIBaseArea.ShareBox(b);",   // the log of a base too wide for its first facility look
             "AIReportGather.cs: AIBaseArea.ShareBox(b);",
         };
         want.Sort(StringComparer.Ordinal);

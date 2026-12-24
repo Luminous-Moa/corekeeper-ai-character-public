@@ -42,7 +42,13 @@ namespace PlanShortScene
         public bool IsReal;
         public GoalKind kind;
         public string source = "";
-        public string mode = "";
+        public string mode = "", item = "";
+    }
+
+    public static class AIPlaceGoal
+    {
+        public static int Placed;
+        public static int PlacedSinceStart(string item) => Placed;
     }
 
     public static class AIGoals
@@ -103,6 +109,7 @@ namespace PlanShortScene
             AIPlayerSpikeMod.Errors.Clear();
             AIGoals.Goal = new AIGoal();
             AISmelt.PutUnits = 0;
+            AIPlaceGoal.Placed = 0;
             AISmelt.ReceivedUnits = 0;
             AIInventory.MovedForGoalFn = null;
         }

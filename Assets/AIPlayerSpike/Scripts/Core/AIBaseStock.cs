@@ -206,9 +206,11 @@ public static class AIBaseStock
     /// query (null: every tile of a loaded base); a row not read whose tile was not loaded is kept and not counted as missed.
     /// baseOf: tile → base id (null: no base), the one rule of which base a chest is of (BaseOf). disabled (K5 결함 2A): how many
     /// of the read chests the game had Disabled (far from every player; the query takes them) — for the read line only.
+    /// ledgerRows: how many chests of this base the facility ledger has standing — with none found, they keep the safety on as the
+    /// board's rows do (a world just entered has an empty board).
     /// </summary>
     public static BaseStockResult Apply(ShareBoard b, BaseStockState st, string baseId, IList<BoardChest> read, bool loaded,
-        Func<int, int, bool> tileLoaded, Func<int, int, string> baseOf, long nowMs, bool settled = false, int disabled = 0)
+        Func<int, int, bool> tileLoaded, Func<int, int, string> baseOf, long nowMs, bool settled = false, int disabled = 0, int ledgerRows = 0)
     {
         // settled (share-review-k2 N1, the loading delay): the base disk has been inside an immediate circle for LoadHold.HoldMs — its
         // chunks are loaded, so 'no chest found' ZeroReadsToTrust times in a row means none is there (the safety lets go)
@@ -230,7 +232,7 @@ public static class AIBaseStock
         // gone in view (GoneSeen) is counted missed — so chests that really went still go.
         int found = 0;
         if (read != null) foreach (var r in read) if (r != null && !string.IsNullOrEmpty(r.Key) && baseOf(r.X, r.Y) == s.Id) found++;
-        bool rowsThere = CountRows(b, s.Id, baseOf) > 0;
+        bool rowsThere = ledgerRows > 0 || CountRows(b, s.Id, baseOf) > 0;
         if (found == 0 && rowsThere && settled) s.ZeroReads++; else s.ZeroReads = 0;   // K4N-1 · review-indep 3: only settled reads count
         if (found == 0 && rowsThere && !(settled && s.ZeroReads >= ZeroReadsToTrust))
         {

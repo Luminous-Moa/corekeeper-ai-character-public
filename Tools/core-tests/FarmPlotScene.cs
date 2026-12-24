@@ -14,7 +14,7 @@ namespace FarmPlotScene
     public struct AIViewRect { public int X0, Y0, X1, Y1; }
     public struct FrameProfScope : IDisposable { public void Dispose() { } }
 
-    public static class AIFrameProf { public static FrameProfScope S(string name) => default; }
+    public static class AIFrameProf { public static FrameProfScope S(string name) => default; public static FrameProfScope D(string group, string part) => default; }
     public static class Time { public static float realtimeSinceStartup = 100f; }
 
     public static class AIPlayerSpikeMod

@@ -154,6 +154,7 @@ public static partial class AIShare
     // ---------------------------------------------------------------- AIShare.Tick's line
     internal static void DeferTick(World server, Entity player)
     {
+        using var prof = AIFrameProf.D("share", "defer");
         if (!AITestSwitches.ChestSortActive || !AITestSwitches.ChestSortDefer || server == null) return;
         try
         {

@@ -277,7 +277,7 @@ test('render-writes-allow.json: no wildcards, valid metadata, zero stage9 defers
   assert.deepEqual(stage9Defers, []);
   const supplyReads = ['AIBase.CheckEdibleEffects: raw', 'AIBase.CheckEdibleEffects: ~condition.ToString'];
   for (const key of supplyReads) assert.ok(parsed.entries.has(key), key);
-  assert.equal(parsed.entries.size - supplyReads.length, 174);
+  assert.equal(parsed.entries.size - supplyReads.length, 175);
 });
 
 test('dualcheck: a call on an effect→value line is not followed; an unmarked one to a changed function or a side effect fails', () => {

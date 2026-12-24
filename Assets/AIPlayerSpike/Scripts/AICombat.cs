@@ -241,6 +241,7 @@ public static partial class AIVitals
     // switched-off (yesno.off) question counts nothing (logged). The answer's "help": "grave" mark and decision set + follow
     // no longer decide; the mark is logged.
     static long UnixNow => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    public static bool HasHelpGrave() => AIDownLossRules.LatestHelpGrave(S.Losses) != null;
     public static void GraveHelpSaid(string decision, string say, bool marked)
     {
         if (string.IsNullOrWhiteSpace(say)) return;

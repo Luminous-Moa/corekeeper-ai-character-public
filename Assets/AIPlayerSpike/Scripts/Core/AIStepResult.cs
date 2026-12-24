@@ -84,6 +84,7 @@ public sealed class StepResult
     public int GoalRev;                            // goal revision of the ending execution (0 when no goal run started)
     public int DoneN = -1, DoneM = -1;
     public string What = "", Where = "", Change = "", Basis = "", BasisCore = "";   // the reason: what, where, what change would undo it, the basis
+    public string Facility = "";                   // the fact of a gone base facility the blocked step needs (AIFacilityLines.Fact): said in front of What (EffectiveWhat)
     public List<(int x, int y, string ground)> CutTiles;
     public (string tiles, string layers) AreaGround;
     public string EndWhy;
@@ -171,6 +172,7 @@ public sealed class StepResult
         copy.DoneN = src.DoneN;
         copy.DoneM = src.DoneM;
         copy.What = src.What;
+        copy.Facility = src.Facility;
         copy.Where = src.Where;
         copy.Change = src.Change;
         copy.Basis = src.Basis;
@@ -729,8 +731,14 @@ public static partial class AIStepResult
         if (r == null) return "";
         string what = r.What ?? "";
         if (r.LiveNoPathActive && !HasPhrase(what, AIFacilityNoPath.StillLiveLine))
-            return string.IsNullOrEmpty(what) ? AIFacilityNoPath.StillLiveLine : what + " · " + AIFacilityNoPath.StillLiveLine;
-        return what;
+            what = string.IsNullOrEmpty(what) ? AIFacilityNoPath.StillLiveLine : what + " · " + AIFacilityNoPath.StillLiveLine;
+        return WithFacility(r.Facility, what);
+    }
+    // a blocked step's reason behind the fact of the gone facility it needs ("" none: the reason as it is)
+    public static string WithFacility(string fact, string why)
+    {
+        if (string.IsNullOrEmpty(fact)) return why;
+        return string.IsNullOrEmpty(why) ? fact : fact + " " + why;
     }
 
     public static bool HasCompleteFailureReason(StepResult r)

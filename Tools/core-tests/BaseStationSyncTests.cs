@@ -169,6 +169,14 @@ public static class BaseStationSyncTests
 
         Program.Check(keptUnloaded && keptOutsideEnable && unsettledZero && heldForTwo && thirdMissedOnce && fourthRemoved,
             "BSTN-safety. unloaded and outside-109 tiles keep rows; zero-read safety defers deletion until settled ZeroReadsToTrust(3) then MissedToRemove(2)");
+
+        // The facility ledger's rows of the base count as rows there: an empty board does not make an empty scan trusted at once.
+        var b3 = new ShareBoard();
+        var st3 = new BaseStationState();
+        BaseStationResult Empty(long ms, int ledgerRows) => AIBaseStationSync.Apply(b3, st3, Main, new List<BoardStation>(), true, (x, y) => true, BaseOf, ms, settled: true, ledgerRows: ledgerRows);
+        bool ledgerHeld = Empty(T0, 1).NoneFound && Empty(T0 + 2000, 1).NoneFound && !st3.Get(Main).Read;
+        bool ledgerThird = !Empty(T0 + 4000, 1).Unloaded && st3.Get(Main).Read && !Empty(T0 + 6000, 0).Unloaded;
+        Program.Check(ledgerHeld && ledgerThird, "BSTN-safety ledger. none found with an empty board and a ledger row: held for two settled reads, trusted at the third; no ledger row: at once");
     }
 
     static void TestPruneAndGoneReread()

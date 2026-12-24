@@ -1785,8 +1785,10 @@ public static partial class AIPlanner
         // 실게임4 K1: a set answer whose step cannot be taken is not thrown away. No step can be taken (cut 0): the say and
         // order are kept, the goal is left as it is (a follow is not taken: nothing carries it). Some can: those are set.
         bool refusedAll = act != StaleAction.TalkOnly && a.decision == "set" && cut == 0;
+        bool dropRetrySay = AIPlanRules.DropRefusedRetrySay(refusedAll, _reqTrigger, a.order, a.orders, a.problem,
+            AIVitals.HasHelpGrave(), an != null && an.HelpGrave, cut, AIBrain.Goal.IsReal, S.Plan.Active, S._planNext, askedBefore, PendingFree, S._ansOwed != null);
         var replanEffect = ReplanLetGo.Effect(a.decision, act == StaleAction.TalkOnly, refusedAll, holdMeaning == HoldMeaning.Stop);   // the replan waiting from the old goal: let go where the plan is set or the goal put down
-        string cutNote = a.decision == "set" && cut >= 0 ? AIPlanRules.RefusedNote(steps, cut, cutWhy) : null;
+        string cutNote = a.decision == "set" && cut >= 0 ? AIPlanRules.RefusedNote(steps, cut, cutWhy, dropRetrySay && !string.IsNullOrEmpty(a.say)) : null;
         // 제작쪽 실기결함 2: the host instruction the answer's base actions come from (read before the answer changes the instructions)
         HostOrder baseOrder = an?.Base != null ? AIWorldBaseRules.OrderFor(a.order, a.orders, S.Orders, S._reqOrderSeq, _baseOrdersApplied) : null;   // K1 실기 결함 2: the open base instruction the report carried when the named ones are not about a base
         List<HostOrder> prefDirectCands = null;
@@ -1796,11 +1798,9 @@ public static partial class AIPlanner
         { string dropped = AIPlanRules.RejectedStart(null, reply.ShapeDroppedRaw); if (dropped != null) NoteRejected(dropped); }
         if (AIPlanRules.IsHostTrigger(_reqTrigger)) { S._hostAskedAgain = false; S._hostTries = 0; }
         S.Plan.ForgetStopped();   // a stopped plan was shown in this answer's report
-        // 무덤 도움 요청 ((라) 2026-11-16), 무덤도움판정 (2026-11-23 user decision): the say always goes out at once, whatever the
-        // decision. While a grave has 3 recovery downs the fast decision model is asked beside it whether it asks the host for
-        // help with that grave (AIVitals.GraveHelpSaid; its answer opens or counts the open request later). The answer's
-        // "help": "grave" mark is only logged there.
-        if (!string.IsNullOrEmpty(a.say))
+        // 무덤 도움 요청 ((라) 2026-11-16), 무덤도움판정 (2026-11-23 user decision): host replies and grave-help says go out at once;
+        // autonomous set-refused answers that immediately queue a `retry` re-ask (no owed plan_done/goal_done blocking PendingFree) discard the premature first say.
+        if (!string.IsNullOrEmpty(a.say) && !dropRetrySay)
         {
             S._ansTaken = true;
             Say(a.say);
@@ -1825,6 +1825,7 @@ public static partial class AIPlanner
         BagTidyAskAnswer(a.decision, act == StaleAction.TalkOnly, refusedAll);
         // item locks: the answer's "lock" changes the named items, whatever becomes of its plan
         ApplyLock(server, player, an);
+        ApplyGone(an, a.decision == "set" && act == StaleAction.Apply && !refusedAll ? cut > 0 ? steps.GetRange(0, cut) : steps : null);
         if (valuableChanged != "") AIPlayerSpikeMod.Log($"PLANNER: report #{_reqReport} valuable kinds {valuableChanged}");
         // secondary goals (2026-11-08 목표계층): the answer's "extra" replaces the list; omitted = unchanged
         ApplyExtra(an?.Extra);
@@ -1864,7 +1865,7 @@ public static partial class AIPlanner
             NotePartialReject(completionConflict == null ? cutNote : cutNote + " " + AIReportEventsReplan.RenderOrderCompletionConflict(completionConflict));
             _askedAgain = true;   // until an answer is taken, no second re-ask for this
             StationIntentTaken(server, player, now, SiAt.Refused, ref cutNote);   // 시설 계획 겹침: the station steps taken out are told (the re-ask below stays one)
-            AIExperience.PlanResult("accepted", _reqReport, _reqTrigger, "set-refused", string.Join(" → ", steps.ConvertAll(x => x.Text)), a.why, a.say, cutNote, secs, reply.RecallSummaryRaw, S._ansAbout);
+            AIExperience.PlanResult("accepted", _reqReport, _reqTrigger, "set-refused", string.Join(" → ", steps.ConvertAll(x => x.Text)), a.why, dropRetrySay ? "" : a.say, cutNote, secs, reply.RecallSummaryRaw, S._ansAbout);
             ReportCompletionConflict(server, player, completionConflict, completionConflictKey);
             // 실기 D3: a refused plan for the host's request is asked again at once even under a goal (follow …), once
             var latestOrder = S.Orders.Latest;
@@ -1984,6 +1985,7 @@ public static partial class AIPlanner
         S.Plan.Set(src, steps); S.PlanTrigger = _reqTrigger;
         K1CloseWaitOnPlanSet(now);
         StationIntentTaken(server, player, now, SiAt.Set, ref cutNote);   // 시설 계획 겹침: my row on the board now; the station steps taken out are told with the steps set
+        FacilityClaim(src);   // the base facilities its place steps put back are this plan's
         S._startCurrent = false; S._shareFrontPending = false;
         S._shareBefore.Clear(); S._shareBeforeFirst.Clear(); S._emptyUsed.Clear(); S._emptyConsumer.Clear(); S._noRouteSaid.Clear(); S._depFirstUsed.Clear(); S._c5Used.Clear(); S._shareWalkDirty = true;
         try { AIShare.BindShown(src); } catch (Exception e) { AIPlayerSpikeMod.LogError("planner: share snapshot bind failed", e); }   // 공용생활 3-2: the plan keeps the team.base its report showed
@@ -2241,6 +2243,7 @@ public static partial class AIPlanner
         }
         cut = AIPlanRules.PlanCut(errs);
         cutWhy = cut >= 0 ? errs[cut] : null;
+        if (cut == 0) cutWhy = AIStepResult.WithFacility(FacilityFact(steps[0].Do, steps[0].Item, steps[0].Where, steps[0].Mode), cutWhy);
         return null;
     }
 

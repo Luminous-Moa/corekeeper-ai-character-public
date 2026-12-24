@@ -47,6 +47,7 @@ namespace SmeltScene
     public static class AIFrameProf
     {
         public static FrameProfScope S(string name) => default;
+        public static FrameProfScope D(string group, string part) => default;
     }
 
     public static class AITestSwitches

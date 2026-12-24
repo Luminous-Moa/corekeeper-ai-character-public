@@ -68,7 +68,7 @@ public static partial class AIMaintenance
         return s;
     }
     public static void Reset() { States.Remove(AIAgent.Cur); }
-    private static ObjectID Facility(string mode) => mode == "repair" || mode == "salvage" ? ObjectID.SalvageAndRepairStation : ObjectID.UpgradeForge;
+    internal static ObjectID Facility(string mode) => mode == "repair" || mode == "salvage" ? ObjectID.SalvageAndRepairStation : ObjectID.UpgradeForge;
     private static string Where(ObjectID id, int2 tile) => $"station:{id}@{tile.x},{tile.y}";
     private static bool ItemMatches(string selector, ObjectID item) => string.IsNullOrEmpty(selector) || selector.Split('#')[0] == item.ToString();
     private static bool SameObject(ContainedObjectsBuffer a, ContainedObjectsBuffer b) => a.objectID == b.objectID && a.auxDataIndex == b.auxDataIndex && a.objectID != ObjectID.None;

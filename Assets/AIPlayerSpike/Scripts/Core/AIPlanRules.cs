@@ -191,6 +191,21 @@ public static class AIPlanRules
         return false;
     }
 
+    // Autonomous set-refused answers that immediately queue a `retry` re-ask discard their premature first `say` so the
+    // character speaks only the settled action after re-asking. Host replies/order updates, problem reports, and grave-help
+    // situations keep immediate speech.
+    public static bool DropRefusedRetrySay(bool refusedAll, string trigger, string order, IDictionary<int, string> orders,
+        string problem, bool hasHelpGrave, bool helpGraveMarked,
+        int cut, bool goalReal, bool planActive, bool planNext, bool askedAgainAlready, bool pendingFree, bool owedPending = false)
+    {
+        if (!refusedAll || !pendingFree || owedPending) return false;
+        if (IsHostTrigger(trigger)) return false;
+        if (!string.IsNullOrEmpty(order) || (orders != null && orders.Count > 0)) return false;
+        if (!string.IsNullOrWhiteSpace(problem)) return false;
+        if (hasHelpGrave || helpGraveMarked) return false;
+        return RefusedAskAgain(cut, goalReal, planActive, planNext, askedAgainAlready, forHost: false);
+    }
+
     // 문구 BC L20 (2026-11-25; 검수 사소 5: the order said here, tested in core-tests): the next report's last_answer_rejected as the
     // handling of an answer starts it. The bridge's shape_dropped (what its shape check took out of the answer, one line a part;
     // null or "null": nothing) becomes "브리지가 답의 꼴이 틀린 부분을 뺌: …". Taken (refusedWhy null): that note alone —
@@ -205,14 +220,15 @@ public static class AIPlanRules
     }
 
     // The next report's last_answer_rejected for a cut plan: which steps were not taken and why.
-    public static string RefusedNote(IList<PlanStep> steps, int cut, string why)
+    public static string RefusedNote(IList<PlanStep> steps, int cut, string why, bool sayDropped = false)
     {
         if (steps == null || cut < 0 || cut >= steps.Count) return null;
         var left = new List<string>();
         for (int i = cut; i < steps.Count; i++) left.Add(steps[i].Text);
         string at = $"{cut + 1}단계 '{steps[cut].Text}'";
+        string tail = sayDropped ? "즉시 다시 물으므로 직전 say는 채팅에 나가지 않음" : "say와 order는 적용됨";
         return cut == 0
-            ? $"계획을 받지 않음(목표는 그대로): {at} — {why}. 받지 않은 단계: {string.Join(", ", left)}. say와 order는 적용됨"
+            ? $"계획을 받지 않음(목표는 그대로): {at} — {why}. 받지 않은 단계: {string.Join(", ", left)}. {tail}"
             : $"계획을 {cut}단계까지만 받음: {at}부터 받지 않음 — {why}. 받지 않은 단계: {string.Join(", ", left)}";
     }
 }

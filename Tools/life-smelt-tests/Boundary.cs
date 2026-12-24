@@ -48,7 +48,7 @@ public struct CraftingTimerSlotBuffer { public float timeLeftToCraft; }
 public static class AISlot { public const int Smelt = 21; }
 public sealed class AIAgent { public string Name = "test"; public static AIAgent Cur = new AIAgent(); public static readonly List<AIAgent> All = new List<AIAgent> { Cur }; readonly Dictionary<int, object> s = new Dictionary<int, object>(); public T Get<T>(int key) where T : class, new() { if (!s.ContainsKey(key)) s[key] = new T(); return (T)s[key]; } }
 public struct FrameProfScope : IDisposable { public void Dispose() { } }
-public static class AIFrameProf { public static FrameProfScope S(string name) => default; }
+public static class AIFrameProf { public static FrameProfScope S(string name) => default; public static FrameProfScope D(string group, string part) => default; }
 public static class AIPlayerSpikeMod { public static readonly List<string> Logs = new List<string>(); public static void Log(string s) => Logs.Add(s); public static void LogError(string s, Exception e) => Logs.Add("ERROR " + s + " " + e); public static void Reply(string s) {} }
 public static class AIMemory
 {

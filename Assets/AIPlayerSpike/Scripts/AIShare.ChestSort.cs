@@ -226,7 +226,7 @@ public static partial class AIShare
         try
         {
             var t = _roles?.Get(w.BaseId);
-            if (!w.Keys.TryGetValue((x, y), out string key) || !AIChestSort.TakeSpare(t, key, ChestGroup.Block, Unix)) return;
+            if (t == null || !w.Keys.TryGetValue((x, y), out string key) || !t.Seen.Contains(key) || !AIChestSort.TakeSpare(t, key, ChestGroup.Block, Unix)) return;   // Seen: a chest the ledger has not taken in gets no role yet
             AIPlayerSpikeMod.Log($"CHEST-ROLES {w.BaseId}: {key} → {t.Label(key)} (a spare the dug blocks go into)");
             _rolesDirty = true; SaveRoles();
         }
@@ -238,6 +238,7 @@ public static partial class AIShare
     public const long ChestAuditMs = 300_000;
     private static void ChestAuditTick(World server)
     {
+        using var prof = AIFrameProf.D("share", "audit");
         long ms = NowMs;
         if (!AITestSwitches.ChestSortActive || server == null || ms - _chestAuditMs < ChestAuditMs) return;
         _chestAuditMs = ms;
@@ -340,12 +341,26 @@ public static partial class AIShare
             var st = Roles(); if (st == null) return null;
             MarkNear(rows);
             var t = st.Get(b.Id);
-            var r = AIChestRoles.Sync(t, rows, live, (x, y) => TakePlacedG(b.Id, x, y), it => GroupOfName(server, it), it => StackOfName(server, it), Unix);
+            AIFacilityBook.ChestRules(server, out var stands, out var kept);   // the facility ledger: which chests stand, which are its own though gone
+            var r = AIChestRoles.Sync(t, rows, live, (x, y) => TakePlacedG(b.Id, x, y), it => GroupOfName(server, it), it => StackOfName(server, it), Unix, stands, kept);
             if (r.Table != null && !ReferenceEquals(r.Table, t)) st.Bases[b.Id] = r.Table;   // review-k12 C9: Assign / OnAdded may give a new table
             if (r.Changed) { foreach (var l in r.Log) AIPlayerSpikeMod.Log($"CHEST-ROLES {b.Id}: {l}"); _rolesDirty = true; SaveRoles(); }
             return r.Table;
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("chestsort: roles failed (no roles)", e); return null; }
+    }
+    // a base chest moved to another tile (AIFacilityBook): its roles go with it (keys: the board's chest keys)
+    internal static void ChestMoved(string baseId, string from, string to)
+    {
+        if (!AITestSwitches.ChestSortActive) return;
+        try
+        {
+            var t = Roles()?.Get(baseId);
+            if (!AIChestRoles.Rename(t, from, to)) return;
+            AIPlayerSpikeMod.Log($"CHEST-ROLES {baseId}: moved {from} → {to} {t.Label(to)}");
+            _rolesDirty = true; SaveRoles();
+        }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("chestsort: moved chest's roles failed", e); }
     }
     private static int TakePlacedG(string baseId, int x, int y)
     {

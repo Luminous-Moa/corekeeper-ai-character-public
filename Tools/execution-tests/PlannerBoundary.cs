@@ -261,6 +261,10 @@ public static partial class AIPlanner
     private static bool HostStoreGoOn(World server, Entity player, string trigger, string goalText, string source) => false;
     private static void PublishShareWalk(World server, Entity player, PlanWorld w = null) { }
     private static bool StationIntentOn => true;
+    // the base facility ledger's side of the planner (AIPlanner.Facility.cs; its rules: core-tests FACILITYLEDGER)
+    private static void FacilityClaim(string src) { }
+    private static void ApplyGone(PlanAnswer an, List<PlanStep> set) { }
+    private static string FacilityFact(string d, string item, string where, string mode) => "";
     private static void StationIntentRow(World server, Entity player, long ms) { }
     private static bool SiMadeAt(World server, Entity player, string item, string kind) => false;
     private static bool SiHasNow(string kind, string baseId) => false;

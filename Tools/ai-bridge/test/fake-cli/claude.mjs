@@ -36,6 +36,11 @@ process.stdin.on('end', async () => {
     CLAUDE_CONFIG_DIR: e.CLAUDE_CONFIG_DIR, TTL: e.CLAUDE_CODE_PROMPT_CACHE_TTL, DISABLE_UPDATES: e.DISABLE_UPDATES,
     token: e.CLAUDE_CODE_OAUTH_TOKEN ? sha(e.CLAUDE_CODE_OAUTH_TOKEN) : null,
   };
+  const resumeIdx = argv.indexOf('--resume');
+  const sid = !argv.includes('--no-session-persistence')
+    ? { session_id: resumeIdx >= 0 && argv[resumeIdx + 1] ? argv[resumeIdx + 1] : 'fake-sess-1' }
+    : {};
   process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: mode === 'empty' ? '' : JSON.stringify(report),
+    ...sid,
     usage: { input_tokens: 12, cache_read_input_tokens: 40789, cache_creation_input_tokens: 25824, output_tokens: 80 }, total_cost_usd: 0.059, duration_api_ms: 2918 }));
 });

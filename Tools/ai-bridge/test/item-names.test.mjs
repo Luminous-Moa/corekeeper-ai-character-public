@@ -49,6 +49,15 @@ assert.equal(off.decodeAnswer({ decision: 'set', goal: { item: '미등록' } }).
   assert.equal(off.decodeAnswer(null).answer, null);
 }
 
+{
+  // the base facilities' rows show the items' names and keep their numbers; the answer's gone goes on as it is
+  const rows = ['f12 IronAnvil — 본 기지 tile:16,-4에서 12분 전 사라짐. 마지막으로 친 이: 적 CavelingBrute. 지금: ChatGPT 가방 1. 그 칸: Furnace가 있음. 놓기를 맡은 멤버: 없음.'];
+  const shown = translateReport({ state: { world: { base_gone: rows } } }).state.world.base_gone[0];
+  assert.ok(shown.startsWith('f12 ' + displayOf('IronAnvil') + ' — 본 기지 tile:16,-4에서') && shown.includes('ChatGPT 가방 1') && !/IronAnvil|Furnace/.test(shown), shown);
+  const a = decodeAnswer({ decision: 'keep', gone: { f12: 'forget' } });
+  assert.deepEqual([a.error, a.drops, a.answer.gone], [null, [], { f12: 'forget' }]);
+}
+
 const oreIds = ['CopperOre', 'TinOre', 'IronOre', 'GoldOre', 'ScarletOre', 'OctarineOre', 'GalaxiteOre', 'SolariteOre', 'PandoriumOre', 'ReluciteOre'];
 const oreNames = ['구리 광석', '주석 광석', '철광석', '금광석', '진홍 광석', '팔색석 광석', '갈락사이트 광석', '태양석 광석', '팬더리움 광석', '렐루사이트 광석'];
 const memoryLine = ids => '본 땅 120칸, 기억한 광석 55곳(' + ids.map((id, i) => id + ' ' + (10 - i) + '곳').join(', ') + '), 기억한 제작대 7곳';

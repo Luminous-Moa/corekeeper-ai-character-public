@@ -1018,5 +1018,17 @@ public static partial class StepResultTests
             && string.IsNullOrEmpty(gatherTotalShort)
             && PlanShortScene.AIPlayerSpikeMod.Errors.Count == 0,
             $"SR-HD5 production PlanShortGather: smelt put ({putShort}), smelt take ({smeltTakeShort}), gather more ({gatherMoreShort}), gather total ({gatherTotalShort ?? "none"})");
+
+        // a place step running: what it put down is not short any more (its chest's contents are being picked up then)
+        string PlaceShort(int down, string where)
+        {
+            PlanShortScene.AIPlanner.Reset(new PlanWorld());
+            PlanShortScene.AIPlanner.S.Plan.Set("llm:a#24", new List<PlanStep> { new PlanStep("place", "InventoryChest", 1, where) });
+            PlanShortScene.AIGoals.Goal = new PlanShortScene.AIGoal { IsReal = true, kind = GoalKind.Place, source = "llm:a#24", item = "InventoryChest" };
+            PlanShortScene.AIPlaceGoal.Placed = down;
+            return PlanShortScene.AIPlanner.PlanShortGather(psServer, psPlayer, new PlanShortScene.ReportFacts()) ?? "";
+        }
+        string before = PlaceShort(0, "tile:1,1"), after = PlaceShort(1, "tile:1,1"), shape = PlaceShort(1, "rect:1,1,3,1");
+        Program.Check(before.Contains("InventoryChest") && after == "" && shape.Contains("InventoryChest"), $"2-4 plan short of a place step: none for the one it put down; a shape is counted by its tiles as before ({before} / {after} / {shape})");
     }
 }

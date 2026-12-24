@@ -180,7 +180,7 @@ public static partial class SmeltOrderTests
             && so.Contains("var told = AIShare.Order.HoldsOf(me).FindAll(h => h.Told);") && so.Contains("AIShare.OrderForce();"),
             "SORD-REL the answers taken (every one passes AIExperience.PlanResult: keep, ask, hold, the overlap keep, set; a limit not fixed has none) close only the holds that report said, and publish at that tick (Gate.Force)");
         Program.Check(ov.Contains("if (AIShare.SmeltOrderOn) { AIShare.Order.OpenHold(AIAgent.Cur.Name, station, output, (long)(nowU * 1000)); AIShare.OrderForce();")
-            && Src("AIShare.SmeltOrder.cs").Contains("Order.HoldsOf(me), PickupOf, hereSt, hereOut)"),
+            && Src("AIShare.SmeltOrder.cs").Contains("Order.HoldsOf(me, _sigHolds);") && Src("AIShare.SmeltOrder.cs").Contains("_sigHolds, _pickupOf, hereSt, hereOut, _sigSpare)"),
             "SORD-REL K1Defer opens the deferred hold (on only), and the hold is part of my signal (시설 보유 b)");
         Program.Check(ov.Contains("if (AIShare.SmeltOrderOn) rows.AddRange(OrderHoldRows(listedKeys));") && so.Contains("h.Told = true;") && so.Contains("if (left + moved <= 0)"),
             "SORD-DEF (하4) while a hold is open its smelt_deferred line goes on (after its batch ended too) and says it; a hold of nothing closes (impl.md 편차 4)");

@@ -106,10 +106,13 @@ async function start() {
     { createLasting },
     { createRoleCheck },
     { createFailRecheck, OFF_FILE: FAIL_RECHECK_OFF },
+    { createStrategy, MARK_ON: STRAT_ON, MARK_OFF: STRAT_OFF },
+    { createSurfaceMultiturn, MARK_ON: SURF_ON, MARK_OFF: SURF_OFF },
+    { createItemNames },
     { createLlm },
     { configPath, readConfig, makeTable, cliName, waysOf, modelWarning, resolvePort },
     { readSecrets, secretValue, secretStatus },
-    { bridgeHome, SETUP_DIR, resolveCliDir },
+    { bridgeHome, SETUP_DIR, resolveRuntimeCliDir },
   ] = await Promise.all([
     import('node:http'),
     import('./memory.mjs'),
@@ -123,6 +126,9 @@ async function start() {
     import('./lasting.mjs'),
     import('./role-check.mjs'),
     import('./fail-recheck.mjs'),
+    import('./strategy.mjs'),
+    import('./surface-multiturn.mjs'),
+    import('./item-names.mjs'),
     import('./llm/index.mjs'),
     import('./llm/table.mjs'),
     import('./llm/secrets.mjs'),
@@ -214,7 +220,7 @@ async function start() {
     for (const line of formatCodexHelpers(o)) console.log(line);
   };
 
-  const llm = FAKE_CHAT ? null : createLlm({ table, secrets, home: HOME, cliDir: resolveCliDir(process.env, SETUP_DIR), log: llmLog });
+  const llm = FAKE_CHAT ? null : createLlm({ table, secrets, home: HOME, cliDir: resolveRuntimeCliDir(process.env, SETUP_DIR), log: llmLog });
   const call = FAKE_CHAT
     ? (member, system, turn, sec, o = {}) => FAKE_CHAT(member, system, turn, sec, o)
     : (member, system, turn, sec, o = {}) => llm.call({
@@ -223,6 +229,7 @@ async function start() {
       ...(o.turnPrefix ? { turnPrefix: o.turnPrefix } : {}),
       ...(o.cacheKeyHint ? { cacheKeyHint: o.cacheKeyHint } : {}),
       ...(o.noSeed ? { noSeed: true } : {}),
+      ...(o.session ? { session: o.session } : {}),
       system, turn, timeoutMs: Math.round(sec * 1000),
     });
 
@@ -344,7 +351,18 @@ async function start() {
   const { createSceneRecord } = await import('./scene-record.mjs');
   const sceneCliVersions = cliVersions ? { 'claude-cli': cliVersions['claude-cli'] ?? null, 'codex-cli': cliVersions['codex-cli'] ?? null } : null;
   const sceneRecord = createSceneRecord({ logsDir: LOGS, cfg, here: HERE, gameDir, game, cliVersions: sceneCliVersions });
-  const plan = createPlan({ MEMBERS, cfg, call, game, briefFor, busy, preflight, log, recallLog, lat, p90Sec, DEADLINE_SEC, selector, promptDump, front, lastJoin, nsobs, memRead, memTime: true, lasting, roleCheck, failRecheck, sceneRecord, onSideWarnings, multiMember });
+  const FAKE_STRATEGY = process.env.AI_BRIDGE_FAKE_STRATEGY ? (await import(pathToFileURL(path.resolve(process.env.AI_BRIDGE_FAKE_STRATEGY)).href)).default : null;
+  const strategyLlmCall = FAKE_STRATEGY
+    || (llm ? (o) => llm.call(o) : async () => ({ ok: false, error: 'spawn', detail: 'no strategy llm', text: '', usage: null }));
+  const strategy = createStrategy({ root: cfg.aiPlayers, logsDir: LOGS, home: HOME, cfg, table, game, itemNames: createItemNames(game), llmCall: strategyLlmCall });
+  if (Object.keys(MEMBERS).some((id) => strategy.on(id))) {
+    console.log(`ai-bridge: upper strategy ON (${Object.keys(MEMBERS).filter((id) => strategy.on(id)).join(',')}; files ${STRAT_ON}/${STRAT_OFF} in ${LOGS})`);
+  }
+  const surface = createSurfaceMultiturn({ root: cfg.aiPlayers, logsDir: LOGS, home: HOME, cfg, table, briefRaw: briefMode(briefTpl, !!cfg.memoryIndex) });
+  if (Object.keys(MEMBERS).some((id) => surface.on(id))) {
+    console.log(`ai-bridge: surface multiturn ON (${Object.keys(MEMBERS).filter((id) => surface.on(id)).join(',')}; files ${SURF_ON}/${SURF_OFF} in ${LOGS})`);
+  }
+  const plan = createPlan({ MEMBERS, cfg, call, game, briefFor, busy, preflight, log, recallLog, lat, p90Sec, DEADLINE_SEC, selector, promptDump, front, lastJoin, nsobs, memRead, memTime: true, lasting, roleCheck, failRecheck, strategy, surface, sceneRecord, onSideWarnings, multiMember });
   const judgeLog = (o) => fs.appendFileSync(path.join(LOGS, 'judge.jsonl'), JSON.stringify({ t: new Date().toISOString(), ...o }) + '\n');
   const judge = createJudge({ MEMBERS, cfg, table, call, busy, preflight, log: judgeLog });
 

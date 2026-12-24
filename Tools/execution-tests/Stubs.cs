@@ -318,6 +318,9 @@ public static class AIPlaceGoal
     public static void LogChanged(string key, string msg) => AIPlayerSpikeMod.Log(msg);
     public static string ApproachBlockFactForTest = "";
     internal static string ApproachBlockFact(World server, Entity player, int x, int y) => ApproachBlockFactForTest;
+    public static bool PlacingDone;      // placed, its chest's contents still picked up
+    public static Action OnEndContents;  // the script ended that
+    internal static void EndContents(World server, string why) => OnEndContents?.Invoke();
 }
 public static class AIGoalFeatures
 {
@@ -631,11 +634,13 @@ public static class AIVitals
     public static readonly List<bool> GraveHelpAnsweredLog = new List<bool>();
     public static Action<bool> OnGraveHelpAnswered;
     public static void GraveHelpAnswered(bool taken) { GraveHelpAnsweredLog.Add(taken); OnGraveHelpAnswered?.Invoke(taken); }
+    public static bool HelpGraveForTest;
+    public static bool HasHelpGrave() => HelpGraveForTest;
     public static void GraveHelpHeard(string text, bool direct) { }
     public static void GraveHelpSaid(string decision, string say, bool helpGrave) { }
     public static int LostSince(int hp0, int hpNow) => AIBaseGuard.HurtAmount(hp0, hpNow, int.MaxValue);
     public static List<int> TrackedGraves() => AIGrave.Visible.ConvertAll(x => x.e.Index);
-    public static void ResetForTest() { Downs = 0; LastDown = null; GraveHelpAnsweredLog.Clear(); OnGraveHelpAnswered = null; }
+    public static void ResetForTest() { Downs = 0; LastDown = null; HelpGraveForTest = false; GraveHelpAnsweredLog.Clear(); OnGraveHelpAnswered = null; }
 }
 // The game side of the goal's chest errands. The first supply (GoalChestFirst) and its mark (IsGoalChestDirect) are the
 // product's, extracted into .generated/InventoryChoiceSurface.cs; the errand GoalChestDirect would build from chests and the bag is
@@ -1231,7 +1236,7 @@ public static class Harness
         AICook.CookNoteForTest = "";
         AICook.CookLeftForTest = 0f;
         AISmelt.ApproachBlockFactForTest = "";
-        AIPlaceGoal.ApproachBlockFactForTest = "";
+        AIPlaceGoal.ApproachBlockFactForTest = ""; AIPlaceGoal.PlacingDone = false; AIPlaceGoal.OnEndContents = null;
         AICombatChoices.On = false;
         AIPlanner.ResetTransport();
         AIGathering.LimitBlock = null;

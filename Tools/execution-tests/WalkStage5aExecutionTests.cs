@@ -606,6 +606,15 @@ internal static class WalkStage5aExecutionTests
             && AIBrain.LastCraftDecisionForTest != null
             && AIBrain.LastCraftDecisionForTest.BlockedWhy.Contains("소진 제작대 설명");
 
+        // on the way to a facility on the ground: the drop's own reason, not the place's label with the drop's tile
+        Harness.Reset();
+        AIGoals.SetGoal(w, p, GoalKind.Place, ObjectID.Torch, "Torch", 1, "llm:pd#1", where: "tile:20,0");
+        AIPlaceGoal.ApproachBlockFactForTest = "놓기 대안 사실"; AIPlaceGoal.NoChoiceTextValue = "바닥의 Torch (17,-3)(으)로 갈 길 없음";
+        AIBrain.CraftScriptBlockFromApproach(w, p, 52f, new DestApproachBlock { AreaId = "craft", Cause = DestApproachCause.NoCloser, Why = "놓기 자리 접근: 90초", X = 17, Y = -3, TargetKey = "place:drop:17,-3" });
+        string dropWhy = AIBrain.LastCraftDecisionForTest?.BlockedWhy ?? "";
+        check(dropWhy == "놓기 자리 접근: 90초. 바닥의 Torch (17,-3)(으)로 갈 길 없음" && AIPlanner.LastEndForTest?.Outcome == "blocked" && !AIGoals.Goal.IsReal,
+            $"the approach to a facility on the ground used up: the goal ends blocked with that drop's reason ({dropWhy})");
+
         foreach (var (why, tried) in new[] { (StepWhy.BagNoRoom, false), (StepWhy.ChestNoWay, false),
             (StepWhy.NotInChest, false), (StepWhy.ChestUnknown, false), (StepWhy.ShareShort, true), (StepWhy.ShareShort, false) })
         {
@@ -628,6 +637,17 @@ internal static class WalkStage5aExecutionTests
         AIBrain.CraftScriptBlockFromApproach(w, p, 60f, new DestApproachBlock { AreaId = "craft", Cause = DestApproachCause.Nothing, Why = "제작대 접근: 길 없음" });
         bool gateCheckDone = !AIGoals.Goal.IsReal && AIPlanner.EndReports == 1 && AIPlanner.LastEndForTest?.Outcome == "completed"
             && AIPlanner.DepositFirstRecheckCalls == 0;
+
+        //    (a2) a place goal whose chest is down, the walk to its contents blocked -> their pickup is ended first: completed, not blocked;
+        //    and with that left alone no stall is told of it
+        Harness.Reset();
+        AIGoals.SetGoal(w, p, GoalKind.Place, ObjectID.Torch, "Torch", 1, "llm:r#1", where: "tile:20,0");
+        AIPlaceGoal.PlacingDone = true; AIGoals.CheckAfterBuild(w, p, 59f, new GoalBuildFacts()); bool noStall = AIGoals.PeekObs().Blocked.IsEmpty;
+        AIPlaceGoal.PlacingDone = false; AIGoals.CheckAfterBuild(w, p, 59.5f, new GoalBuildFacts()); bool stallElse = !AIGoals.PeekObs().Blocked.IsEmpty;
+        AIPlaceGoal.OnEndContents = () => AIGoalFeatures.Done = true;
+        AIBrain.QueueAndApplyCraftDecisionForTest(w, p, 60f, new CraftPick { Blocked = true, BlockedKind = StepWhy.Stalled, BlockedWhy = "진척 없음" });
+        check(noStall && stallElse && !AIGoals.Goal.IsReal && AIPlanner.EndReports == 1 && AIPlanner.LastEndForTest?.Outcome == "completed",
+            $"L5 a placed chest's contents not picked up: the step is completed, not blocked, and no stall told ({noStall}/{stallElse}/{AIPlanner.LastEndForTest?.Outcome})");
 
         //    (b) DepositFirstRecheck == true -> 0 EndBlocked!
         Harness.Reset();

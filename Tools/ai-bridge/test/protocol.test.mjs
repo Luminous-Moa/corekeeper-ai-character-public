@@ -234,7 +234,7 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
     && many.length === 501 && tMany.split(' / ').length === 9 && tMany.endsWith(' / 외 493개') && tMany.length < 400,
     'L20 사소 2: shape_dropped keeps at most 8 drop lines, then says how many more', `${many.length} lines → ${tMany.length} chars`);
 }
-// order / orders / valuable / lock / gear / base: every part shape() takes out is one line in drops too (→ shape_dropped); good
+// order / orders / valuable / lock / gear / gone / base: every part shape() takes out is one line in drops too (→ shape_dropped); good
 // values stay as they were and give no line; the answer is shaped the same with or without drops
 {
   const OW = '값은 follow·defer·drop·done·answered 가운데 하나', NW = '영문자로 시작하고 영문·숫자·_만 쓰는 ObjectID 이름';
@@ -258,6 +258,12 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
       ['lock의 "Neg": -1 뺌(값은 남길 수(0~9999 정수)·true·false)', 'lock의 "Big": 10000 뺌(값은 남길 수(0~9999 정수)·true·false)', `lock의 "3Bomb": 1 뺌(${NW})`], { lock: { Torch: false } }],
     [{ decision: 'keep', gear: ['u1'] }, ['gear ["u1"] 뺌(객체가 아님: {"u1": "keep"|"share"|"unused"} 꼴)'], { gear: undefined }],
     [{ decision: 'keep', gear: { u1: 'yes', x1: 'keep' } }, ['gear의 "u1": "yes" 뺌(값은 keep·share·unused)', 'gear의 "x1": "keep" 뺌(번호는 tidy_ask.gear의 u1 꼴)'], { gear: undefined }],
+    // T19 · L2: gone — f numbers with forget (case and spaces off; leave is no value), the rest of the answer as it was
+    [{ decision: 'set', goal: { do: 'explore' }, gone: { f12: ' Forget ', f7: 'leave', F3: 'forget', f1234567: 'forget', f: 'forget', f2: true } },
+      ['gone의 "f7": "leave" 뺌(값은 forget)', 'gone의 "F3": "forget" 뺌(번호는 state.world.base_gone의 f12 꼴)', 'gone의 "f1234567": "forget" 뺌(번호는 state.world.base_gone의 f12 꼴)', 'gone의 "f": "forget" 뺌(번호는 state.world.base_gone의 f12 꼴)', 'gone의 "f2": true 뺌(값은 forget)'],
+      { gone: { f12: 'forget' }, goal: { do: 'explore' } }],
+    [{ decision: 'keep', gone: ['f12'] }, ['gone ["f12"] 뺌(객체가 아님: {"f12": "forget"} 꼴)'], { gone: undefined }],
+    [{ decision: 'keep', gone: { f1: 'no' } }, ['gone의 "f1": "no" 뺌(값은 forget)'], { gone: undefined }],
     [{ decision: 'keep', order: 'done', base: 'add_outpost' }, ['base "add_outpost" 뺌(목록이 아님: [{"do", "at"}] 꼴)'], { order: 'done', base: undefined }],
     [{ decision: 'keep', order: 'done', base: { do: 'fly' } }, ['base {"do":"fly"} 뺌(do는 move_main·add_outpost·remove_outpost·area_stop·area_start·area_redo)'], { base: undefined }],
     [{ decision: 'keep', order: 'done', base: [{ do: 'area_redo', note: '남쪽 굴' }, 'x', { do: 'move_main', at: ' ' }, { at: 'here' }] },
@@ -289,7 +295,7 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
     const fieldsOk = Object.entries(wantFields).every(([k, v]) => same(a[k], v));
     if (err !== null || !same(drops, wantDrops) || !same(a, twin) || !fieldsOk) bad.push(`${JSON.stringify(a)}: ${JSON.stringify(drops)}`);
   }
-  ok(!bad.length, `shape() names every order / orders / valuable / lock / gear / base drop (${D.length} cases); good values kept, no line`, bad.join('; '));
+  ok(!bad.length, `shape() names every order / orders / valuable / lock / gear / gone / base drop (${D.length} cases); good values kept, no line`, bad.join('; '));
 }
 // 제작쪽 실기결함 2 (2026-11-13): base — the world's base actions the host asked for; bad entries go, nothing left = no field
 {

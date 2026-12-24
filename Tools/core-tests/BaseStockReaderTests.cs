@@ -195,7 +195,7 @@ public static class BaseStockReaderTests
             string pts = Between(rd, "public static List<(float X, float Y)> EnablePoints(World server)", "\n    }\n"), circ = Between(rd, "public static List<LoadCircle> Circles(World server)", "\n    }\n");
             Program.Check(chq.Contains("All = new[] { ComponentType.ReadOnly<InventoryAutoTransferEnabledCD>(), ComponentType.ReadOnly<LocalTransform>() },") && chq.Contains("Options = EntityQueryOptions.IncludeDisabledEntities,")
                 && chq.Contains("using (var q = em.CreateEntityQuery(desc))") && read.Contains("foreach (var e in ChestEntities(server))") && !read.Contains("em.CreateEntityQuery(ComponentType.ReadOnly<InventoryAutoTransferEnabledCD>()")
-                && read.Contains("if (em.HasComponent<Disabled>(e))") && read.Contains("tileMiss, BaseOf, now, settled, off);") && read.Contains("var cams = EnablePoints(server);") && read.Contains("NoteHold(circles, cams, now);")
+                && read.Contains("if (em.HasComponent<Disabled>(e))") && read.Contains("tileMiss, BaseOf, now, settled, off, AIFacilityBook.Rows(facts, b.Id, FacilityKind.Chest));") && read.Contains("var cams = EnablePoints(server);") && read.Contains("NoteHold(circles, cams, now);")
                 && read.Contains("res.NoneFound || res.Added.Count > 0 ? $\" cams {CameraWords(server)}\" : \"\"")
                 && hold.Contains("AILoadArea.BaseIn(circles, box, b.X, b.Y, AIShareRules.BaseChestRadius, LoadRing.Immediate) && AILoadArea.EnableBaseIn(cams, box, b.X, b.Y, AIShareRules.BaseChestRadius)")   /* C8 + basestock: by the range's box */
                 && hold.Contains("AILoadArea.TileIn(circles, c.X, c.Y, LoadRing.Immediate) && AILoadArea.EnableIn(cams, c.X, c.Y)")

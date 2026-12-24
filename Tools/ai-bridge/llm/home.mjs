@@ -26,6 +26,14 @@ export function resolveCliDir(env = process.env, setupDir = SETUP_DIR) {
   return setupDir;
 }
 
+// Read-only runtime CLI directory lookup for bridge execution (honors AI_BRIDGE_CLI_DIR without altering setup.cmd installer targets).
+export function resolveRuntimeCliDir(env = process.env, setupDir = SETUP_DIR) {
+  if (env.AI_BRIDGE_CLI_DIR && fs.existsSync(path.join(env.AI_BRIDGE_CLI_DIR, 'node_modules'))) {
+    return path.resolve(env.AI_BRIDGE_CLI_DIR);
+  }
+  return resolveCliDir(env, setupDir);
+}
+
 // Whether file is inside <cliDir>/node_modules (module lookup also climbs to the folders above, never used here).
 // Both paths are compared as real paths: a junction or link on the way to the setup folder does not move it.
 export function insideSetup(file, cliDir = SETUP_DIR) {

@@ -1385,6 +1385,8 @@ public static class AIReportFourZone
 
         string boundary = TrimTrailingComma(AIReportWorld.BaseBoundaryField(input.World, esc));
         if (!string.IsNullOrEmpty(boundary)) parts.Add(boundary);
+        string baseGone = TrimTrailingComma(AIReportWorld.BaseGoneField(input.World, esc));
+        if (!string.IsNullOrEmpty(baseGone)) parts.Add(baseGone);
 
         string chestsPart = AIReportStock.ChestsJson(input.Stock, esc, team.IncludeTeamShownChests);
         parts.Add(chestsPart);

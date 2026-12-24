@@ -2,6 +2,7 @@
 // placed-object ledger round trip, 128 tiles of a world base, origin ai / unknown, moved, a tile placed again, the rows inside a read
 // with no object of their item dropped (outside kept), a lenient read, the store; the wiring: one line beside each of PlaceSkill's
 // three confirms (chest, pot, station), the forget at the base design's read, the flush with the wall ledger's; no game state touched.
+// The lines of the facilities gone (gone · next · looked) and the rows only seen: FACILITYLEDGER.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -136,6 +137,7 @@ public static class PlacedObjectsTests
                 continue;
             }
             if (name == "AIBaseTidyRun.cs") { if (Regex.Matches(s, @"\bAIPlacedObjectBook\.\w+").Cast<Match>().Any(x => x.Value != "AIPlacedObjectBook.Moved")) users.Add(name); continue; }   // TPC R1: a base move drops the old tile's row (Moved) only
+            if (name == "AIFacilityBook.cs") { if (Regex.Matches(s, @"\bAIPlacedObjectBook\.\w+").Cast<Match>().Any(x => x.Value != "AIPlacedObjectBook.Ledger" && x.Value != "AIPlacedObjectBook.Changed")) users.Add(name); continue; }   // the facility looks: the ledger read, and written by the book
             if (name == "AIBaseAreaRead.cs") { if (Regex.Matches(s, @"\bAIPlacedObjectBook\.\w+").Cast<Match>().Any(x => x.Value != "AIPlacedObjectBook.Ledger")) users.Add(name); continue; }   // the base range read marks the AI members' stations (Ledger read only)
             if (name == "AIFirstRepair.cs") { if (Regex.Matches(s, @"\bAIPlacedObjectBook\.\w+").Cast<Match>().Any(x => x.Value != "AIPlacedObjectBook.EverPlaced" && x.Value != "AIPlacedObjectBook.NoteFirst")) users.Add(name); continue; }   // 수리대 챙기기 (설계 2.4): the firsts only (EverPlaced · NoteFirst; FIRSTREPAIR)
             if (Regex.IsMatch(s, @"\bAIPlacedObjectBook\b")) users.Add(name);

@@ -42,6 +42,7 @@ public static partial class AIPlanner
             if (r.EndSeq <= 0) r.EndSeq = AITimelineSeq.Next();
             if (r.TimelineSeq <= 0) r.TimelineSeq = r.EndSeq;
         }
+        if (r.Outcome == "blocked") r.Facility = FacilityFact(x.GoalDo, x.Ended?.Item, string.IsNullOrEmpty(x.Where) ? x.Ended?.Where : x.Where, x.Ended?.Mode);
         return r;
     }
 

@@ -381,6 +381,20 @@ export function shape(a, warn, drops) {
       if (Object.keys(a.gear).length === 0) delete a.gear;
     }
   }
+  // "gone": {"f12": "forget"} — base facilities gone from their tile that are forgotten, by the number of their row in
+  // state.world.base_gone. Read like gear: an entry of a bad key (^f[0-9]{1,6}$) or value is dropped (the rest stays), a non-object
+  // or an empty one too. The mod reads it the same way (AIPlanProtocol.GoneKeyOf · GoneValueOk)
+  if (a.gone != null) {
+    if (typeof a.gone !== 'object' || Array.isArray(a.gone)) { drop(`gone ${show(a.gone)} 뺌(객체가 아님: {"f12": "forget"} 꼴)`); delete a.gone; }
+    else {
+      for (const [k, v] of Object.entries(a.gone)) {
+        const w = typeof v === 'string' ? v.trim().toLowerCase() : null;
+        const why = !/^f[0-9]{1,6}$/.test(k) ? '번호는 state.world.base_gone의 f12 꼴' : w !== 'forget' ? '값은 forget' : null;
+        if (why) { drop(`gone의 ${show(k)}: ${show(v)} 뺌(${why})`); delete a.gone[k]; } else a.gone[k] = w;
+      }
+      if (Object.keys(a.gone).length === 0) delete a.gone;
+    }
+  }
   // 2026-11-08 목표계층: "step" (keep / ask only; the mod refuses it with set / hold and says so in the next report)
   // and "extra" (the whole secondary-goal list). No caps on counts or list length: positive integers and ObjectID names.
   // Review 작은 것 3 (2026-11-08): like the game, a bad step / extra part is dropped, never the whole answer (set, say and

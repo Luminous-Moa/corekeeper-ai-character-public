@@ -978,6 +978,7 @@ namespace CombatGuardScene
         private sealed class Scope : IDisposable { public void Dispose() { } }
         private static readonly Scope _s = new Scope();
         public static IDisposable S(string name) => _s;
+        public static IDisposable D(string group, string part) => _s;
     }
 
     public static class AITestControl { public static bool Held; }

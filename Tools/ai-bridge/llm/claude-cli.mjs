@@ -25,17 +25,18 @@ export function binProblem(bin, plat = process) {
 }
 
 // The variables a claude child gets on top of the whitelist.
-export function claudeEnv({ home, token = null, withToken = true }) {
+export function claudeEnv({ home, token = null, withToken = true, cacheTtl = '5m' }) {
   return {
     CLAUDE_CONFIG_DIR: path.join(home, 'claude-config'),
-    CLAUDE_CODE_PROMPT_CACHE_TTL: '5m',
+    CLAUDE_CODE_PROMPT_CACHE_TTL: cacheTtl || '5m',
     DISABLE_UPDATES: '1',
     ...(withToken && token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}),
   };
 }
 
-export function claudeArgs({ model, effort, sysFile }) {
-  return ['-p', '--model', model, '--tools', '', '--strict-mcp-config', '--no-session-persistence',
+export function claudeArgs({ model, effort, sysFile, sessionId = '', persist = false }) {
+  const sessArgs = sessionId ? ['--resume', sessionId] : persist ? [] : ['--no-session-persistence'];
+  return ['-p', '--model', model, '--tools', '', '--strict-mcp-config', ...sessArgs,
     '--setting-sources', '', '--system-prompt-file', sysFile, ...(effort ? ['--effort', effort] : []), '--output-format', 'json'];
 }
 
@@ -64,7 +65,7 @@ export function failureOf(text) {
 // bin: the binary, or [binary, ...arguments before the CLI's own] (tests run a node script that way).
 // proxy: a local recording proxy's address (setup's verify only), as ANTHROPIC_BASE_URL.
 // turnPrefix: when non-empty, appended to system.md so Claude Code CLI's 5m system prompt cache covers it across rounds.
-export async function call({ bin = claudeBin(), model, effort, system, turn, turnPrefix = '', timeoutMs, signal, cwd, home, token, proxy } = {}) {
+export async function call({ bin = claudeBin(), model, effort, system, turn, turnPrefix = '', session = null, timeoutMs, signal, cwd, home, token, proxy } = {}) {
   if (!validMs(timeoutMs)) return result({ error: 'spawn', detail: 'spawn: 시간 한도 없음' }, token);
   if (!cwd || !home) return result({ error: 'spawn', detail: 'spawn: 호출 폴더 없음' }, token);
   const missing = binProblem(bin);
@@ -73,24 +74,28 @@ export async function call({ bin = claudeBin(), model, effort, system, turn, tur
   const sysFile = path.join(cwd, 'system.md');
   const sysText = turnPrefix ? `${system}\n\n${turnPrefix}` : system;
   fs.writeFileSync(sysFile, sysText);
+  const sessionId = typeof session?.resumeId === 'string' ? session.resumeId.trim() : '';
+  const persist = !!(session?.persist || sessionId);
+  const cacheTtl = session?.cacheTtl || '5m';
   const [exe, ...pre] = [].concat(bin);
-  const r = await run({ bin: exe, args: [...pre, ...claudeArgs({ model, effort, sysFile })], stdin: turn, cwd, addEnv: { ...claudeEnv({ home, token }), ...(proxy ? { ANTHROPIC_BASE_URL: proxy, NO_PROXY: localNoProxy() } : {}) }, timeoutMs, signal });
+  const r = await run({ bin: exe, args: [...pre, ...claudeArgs({ model, effort, sysFile, sessionId, persist })], stdin: turn, cwd, addEnv: { ...claudeEnv({ home, token, cacheTtl }), ...(proxy ? { ANTHROPIC_BASE_URL: proxy, NO_PROXY: localNoProxy() } : {}) }, timeoutMs, signal });
   const failed = runFailure(r, 'claude', [token]);
   if (failed) return result(failed, token);
   let j = null; try { j = JSON.parse(r.out); } catch { /* not the json result */ }
   const raw = `exit ${r.code}; ${tail(j ? String(j.result ?? j.subtype ?? '') : r.out, 290, [token])}; ${tail(r.err, 290, [token])}`;
   const usage = usageOf(j);
+  const sidOut = persist ? { session_id: typeof j?.session_id === 'string' && j.session_id ? j.session_id : (sessionId || null) } : {};
   if (j?.type === 'result' && j.is_error) {
     const why = failureOf(`${j.result ?? ''} ${j.subtype ?? ''} ${r.err}`) || { error: 'server', detail: 'server error: claude 호출이 오류로 끝남' };
-    return { ...result({ ...why, raw }, token), usage };
+    return { ...result({ ...why, raw }, token), usage, ...sidOut };
   }
   if (j?.type !== 'result' || r.code !== 0) {
     const why = failureOf(`${r.out} ${r.err}`) || { error: 'spawn', detail: `spawn: claude가 결과 없이 끝남(exit ${r.code})` };
-    return { ...result({ ...why, raw }, token), usage };
+    return { ...result({ ...why, raw }, token), usage, ...sidOut };
   }
   const text = String(j.result ?? '');
-  if (!text.trim()) return { ...result({ error: 'empty', detail: 'empty: claude 답이 비어 있음', raw }, token), usage };
-  return result({ text, usage }, token);
+  if (!text.trim()) return { ...result({ error: 'empty', detail: 'empty: claude 답이 비어 있음', raw }, token), usage, ...sidOut };
+  return { ...result({ text, usage }, token), ...sidOut };
 }
 
 // `claude auth status` with the bridge's own environment: ok only when logged in by the setup-token token.

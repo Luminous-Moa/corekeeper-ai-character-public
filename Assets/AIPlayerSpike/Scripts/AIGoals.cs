@@ -819,7 +819,8 @@ public static class AIGoals
 
         var nextBlocked = GoalBlockedFact.Empty;
         bool inventoryDone = AIInventory.OwnsGoal(Goal) && AIInventory.GoalDone(server, player, out _);
-        if (Goal.IsReal && !inventoryDone && !facts.InventorySelectionPending && !facts.InCombat && !facts.FrontierPending && !facts.HasProgress && !AIBrain.DestApproachOn)
+        bool placed = Goal.kind == GoalKind.Place && AIPlaceGoal.PlacingDone;   // only what its chest held is left to pick up
+        if (Goal.IsReal && !inventoryDone && !placed && !facts.InventorySelectionPending && !facts.InCombat && !facts.FrontierPending && !facts.HasProgress && !AIBrain.DestApproachOn)
         {
             var completion = AIGoalKinds.Of(Goal.kind)?.Completion;
             if (completion == GoalCompletion.Feature)

@@ -15,7 +15,7 @@ using System.Diagnostics;
 public static class AIFrameProf
 {
     public const float HitchMs = 50f;
-    const int MaxSections = 224, MaxNotes = 6, MaxAgents = 8;   // 구현 3: 96 -> 160 (rp.*, pa.*, exp.* sections); 모드성능2 R0: -> 224 (the sub-sections)
+    const int MaxSections = 320, MaxNotes = 6, MaxAgents = 8;   // 구현 3: 96 -> 160 (rp.*, pa.*, exp.* sections); 모드성능2 R0: -> 224 (the sub-sections)
 
     static readonly Dictionary<string, int> _ids = new Dictionary<string, int>(StringComparer.Ordinal);
     static readonly string[] _names = new string[MaxSections];
@@ -94,7 +94,8 @@ public static class AIFrameProf
             _outerNested = a != null ? _nestedBytes : 0; if (a != null) _nestedBytes = 0; _a0 = a != null ? a() : 0; _g0 = a != null ? GC.CollectionCount(0) : 0;
             _t0 = Stopwatch.GetTimestamp();
         }
-        public void Dispose()
+        public void Dispose() => Close(_i);
+        internal void Close(int _i)
         {
             double ms = (Stopwatch.GetTimestamp() - _t0) * 1000.0 / Stopwatch.Frequency;
             var f = _cur; f.ms[_i] += ms; f.n[_i]++; if (ms > f.max[_i]) f.max[_i] = ms;
@@ -176,6 +177,30 @@ public static class AIFrameProf
     // using (AIFrameProf.S("observe")) { ... }
     public static Scope S(string name) => new Scope(Id(name));
     public static Scope Top(string name) => new Scope(Id(name, true));
+    // a part of a section measured only with the ALLOC detail (nothing otherwise): "<group>:<part>"
+    public static DetailScope D(string group, string part) => AllocDetail ? new DetailScope(DetailId(group, part)) : default;
+    public struct DetailScope : IDisposable
+    {
+        readonly bool _on; Scope _s;
+        public DetailScope(int i) { _s = new Scope(i); _on = true; }
+        public void Dispose() { if (_on) _s.Dispose(); }
+    }
+    // The same for a step whose phase is known only at its end: named by the phase it ended in, "<from>><to>" when it began in another.
+    public static DetailStep Step() => AllocDetail ? new DetailStep(true) : default;
+    public struct DetailStep
+    {
+        readonly bool _on; Scope _s;
+        public DetailStep(bool on) { _s = new Scope(0); _on = on; }
+        public void End(string group, string from = null) { if (_on) _s.Close(DetailId(group, Phase, from)); }
+    }
+    static readonly Dictionary<(string, string, string), int> _detailIds = new Dictionary<(string, string, string), int>();
+    static int DetailId(string group, string part, string from = null)
+    {
+        if (from == part) from = null;
+        var key = (group, part ?? "-", from ?? "");
+        if (!_detailIds.TryGetValue(key, out int i)) _detailIds[key] = i = Id(group + ":" + (from == null ? "" : from + ">") + key.Item2);
+        return i;
+    }
 
     public static void Add(string name, double ms) => Add(Id(name), ms);
     public static void Add(int i, double ms)

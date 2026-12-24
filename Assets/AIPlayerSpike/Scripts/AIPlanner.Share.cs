@@ -284,6 +284,7 @@ public static partial class AIPlanner
             if (g.kind == GoalKind.Smelt) { AISmelt.StepProgress(out int put, out int got); return g.mode == "take" ? got : put; }
             if (AIInventory.OwnsGoal(g)) return AIInventory.MovedForGoal(g);
             if ((g.kind == GoalKind.Gather || g.kind == GoalKind.Craft) && AIGoals.StepAcquired(server, player, out long acq, out _)) return acq;
+            if (g.kind == GoalKind.Place && !AIPlaces.IsShapeWhere(st.Where)) return AIPlaceGoal.PlacedSinceStart(g.item);
             return 0;
         }
         catch { return 0; }

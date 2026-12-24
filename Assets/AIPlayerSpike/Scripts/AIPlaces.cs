@@ -4,6 +4,9 @@
 //   placing counts in. A place that is not remembered is refused with the fact.
 // - goto: walk there with the dig option every "go to X" already uses (AIBrain.PlanC -> TunnelSkill: digging, own and
 //   my doors on the way); done when there.
+// - place with the bag empty of the item: a base facility lying round the tile it stood on is picked up first (GoDrop; the drops
+//   AIFacilityBook gives), then as below. One that put a chest back picks its contents up from the ground before it ends (ContentsGoing ·
+//   GoContents; how long: FacilityPile, Core/AIFacilityLines.cs) — its placing is done whatever becomes of them.
 // - place: walk to the place, then the place options of AIPlaceSpot (each spot with what placing there does, the place's
 //   area in the facts) — the script picks the spot; a rect / line places its tiles in order (PlaceTilesSkill).
 //   Done when PlaceSkill saw the item placed in the area as many times as the goal asked (every tile of a shape holds it).
@@ -62,6 +65,12 @@ public static partial class AIPlaceGoal
         public PlaceRef BaseRef; public (string id, bool main, int x, int y) BasePin;
         // fardest 1 (Core/AIFarDest): the goto tile goal (its ref) whose tile and sides gave no walk — its walk goes into the range, arrived there
         public PlaceRef RangeRef;
+        // the chests this goal put back and their contents on the ground (null: none); once those are over what is said of them with its end
+        public FacilityPile Contents; public string ChestBack = "";
+        // the same of a step whose plan puts another facility back next (AIPlanner.NextPutsBack), for that step: the contents wait until the last is down
+        public (string plan, FacilityPile pile) Later;
+        // the drop it went for last, with its line (GoDrop)
+        public (FacilityDrop drop, FacilityGone line) Went;
         // 검수 중요 1·2: the range's stands as AreaGo last gave them (arrived on one of them too, the walk's own stand rule) and the point's reason
         public readonly List<(int x, int y)> RangeStands = new List<(int x, int y)>(); public string RangeWhy = "";
     }
@@ -78,7 +87,8 @@ public static partial class AIPlaceGoal
         s.Ref = r; s.Start = g.startTime; s.LastWhy = PlaceNoChoiceFact.Empty; s.LastWhyNoWay = false; s.NoChoice = PlaceNoChoiceFact.Empty; s.NoChoiceNoWay = false;
         s.Placed.Clear(); s.Skipped.Clear(); s.RouteFact = ""; s.ShapeCursor = 0;
         s.Area.Clear(); s.FullWhy = s.FullKey = ""; s.FullFilled = 0; s.NoWalkAsk = ""; s.NoWalkWhy = PlaceNoChoiceFact.Empty; s.NoWalkNoWay = false;
-        g.note = "";
+        g.note = ""; s.Contents = null; s.ChestBack = ""; s.Went = default;
+        TakeLater(g);
         s.BaseRef = null; s.RangeRef = null; s.RangeStands.Clear(); s.RangeWhy = "";
         s.ExactTile = g.kind == GoalKind.Place && r != null && AIPlaces.IsExactTile(r.Kind, math.max(1, g.count));
         if (g.kind == GoalKind.Place && r != null && r.Kind == "base")
@@ -102,7 +112,7 @@ public static partial class AIPlaceGoal
                 ShapePlan(server, player, g.item, ShapeList(r), out _, out var todo, s.Skipped);
                 g.note = Join(AIPlaces.ShortFact(g.item.ToString(), g.startCount, g.count, true) + $" · 전체 {g.count}칸 중 현재 검사묶음 {todo.Count}칸", AIPlaces.SkippedText(SkipList(s)));
             }
-            else g.note = AIPlaces.ShortFact(g.item.ToString(), g.startCount, g.count, false);
+            else g.note = AIPlaces.ShortFact(g.item.ToString(), g.startCount, g.count, false, g.startCount >= g.count || Resolve(server, player, r, out var gt, true) != null ? 0 : DropCount(server, g.item, gt));
             if (g.note != "") AIPlayerSpikeMod.Log($"PLACEGOAL: taken with: {g.note}");
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("place: goal facts failed", e); }
@@ -461,6 +471,12 @@ public static partial class AIPlaceGoal
         }
         string err = Resolve(server, player, r, out var t, true);
         if (err != null) { if (!string.IsNullOrEmpty(r?.Item)) AIStepRefusal.AddItem(r.Item); return AIStepRefusal.WhereWords(err); }
+        string noRoom = null;
+        if (shortWhy != null)
+        {
+            var drops = DropsOf(server, id, t);
+            if (drops.Count > 0) { shortWhy = null; if (!AIBody.BagHasRoomFor(server, player, id)) noRoom = AIFacilityLines.NoRoom(drops[0].line); }
+        }
         if (r.IsShape)
         {
             // 검수 F4: a shape with no tile left to place is refused with what is on its tiles
@@ -483,6 +499,7 @@ public static partial class AIPlaceGoal
                 if (visRefusal != null) return visRefusal;
             }
         }
+        if (noRoom != null) return noRoom;
         if (shortWhy != null) { AIStepShort.Mark(); return shortWhy; }   // short only: every other check passed
         return null;
     }
@@ -540,8 +557,8 @@ public static partial class AIPlaceGoal
             int total = (int)AIPlaces.ShapeCount(t.Ref);
             int outstanding = Math.Max(0,total - placed - s.Skipped.Count);
             var end = AIPlaces.EndOf(placed, outstanding, have);
-            if (end != AIPlaces.PlaceEnd.Done && end != AIPlaces.PlaceEnd.Short) return false;
-            text = AIPlaces.EndText(g.item.ToString(), t.Label, end, placed, total, true, s.Skipped.Count, AIPlaces.SkippedText(SkipList(s)));
+            if (end != AIPlaces.PlaceEnd.Done && end != AIPlaces.PlaceEnd.Short || ContentsGoing(server, player)) return false;
+            text = AIPlaces.EndText(g.item.ToString(), t.Label, end, placed, total, true, s.Skipped.Count, AIPlaces.SkippedText(SkipList(s))) + ChestBackTail();
             return true;
         }
         bool boundaryGoal = BoundaryGoal(g, t);
@@ -565,9 +582,10 @@ public static partial class AIPlaceGoal
             return false;
         }
         int need = math.max(1, g.count);
+        if (have <= 0 && n < need) have = DropCount(server, g.item, t);   // one still to pick up from the ground
         var e2 = AIPlaces.EndOf(n, need - n, have);
-        if (e2 != AIPlaces.PlaceEnd.Done && e2 != AIPlaces.PlaceEnd.Short) return false;
-        text = AIPlaces.EndText(g.item.ToString(), t.Label, e2, n, need, false, 0, "") + $"(마지막 ({last.x},{last.y}))";
+        if (e2 != AIPlaces.PlaceEnd.Done && e2 != AIPlaces.PlaceEnd.Short || ContentsGoing(server, player)) return false;
+        text = AIPlaces.EndText(g.item.ToString(), t.Label, e2, n, need, false, 0, "") + $"(마지막 ({last.x},{last.y}))" + ChestBackTail();
         return true;
     }
 
@@ -749,12 +767,13 @@ public static partial class AIPlaceGoal
         var probe = new DestApproachProbe();
         if (g == null || !g.IsReal || g.byCode || g.kind != GoalKind.Place) return probe;
         if (placeFails >= placeTileFailsLimit) return probe;
+        if (S.Contents != null && S.Contents.On) return probe;   // placed: its chest's contents are picked up
         AIBody.InventoryCounts(server, player).TryGetValue(g.item, out int have);
-        if (have <= 0) return probe;
         int savedCursor = S.ShapeCursor;
         try
         {
             var t = Target(server, player, out _);
+            if (t != null && have <= 0) return ProbeDrop(server, player, g, stickyTargetKey, t, probe);
             if (t == null || t.Ref.Kind == "here") return probe;
             return EvaluatePlaceApproachCore(server, player, o, g, stickyTargetKey, t, probe);
         }
@@ -1022,10 +1041,10 @@ public static partial class AIPlaceGoal
         var s = S; var g = AIBrain.Goal;
         s.LastWhyNoWay = false;
         var res = CandidatesNow(server, player, o, curKey);
-        bool running = !string.IsNullOrEmpty(curKey) && (curKey.StartsWith("place", StringComparison.Ordinal) || curKey.StartsWith("dig", StringComparison.Ordinal) || curKey.StartsWith("root:", StringComparison.Ordinal));
+        bool running = !string.IsNullOrEmpty(curKey) && (curKey.StartsWith("place", StringComparison.Ordinal) || curKey.StartsWith("dig", StringComparison.Ordinal) || curKey.StartsWith("root:", StringComparison.Ordinal) || curKey.StartsWith("dropwait:", StringComparison.Ordinal));
         bool has = running || res.Exists(c => c.progress);
         bool isGoto = g.kind == GoalKind.Goto;
-        if (has || (g.kind != GoalKind.Place && !isGoto))
+        if (has || PlacingDone || (g.kind != GoalKind.Place && !isGoto))
             s.NoChoice = PlaceNoChoiceFact.Empty;
         else if (s.LastWhy == null || s.LastWhy.IsEmpty)
             s.NoChoice = new PlaceNoChoiceFact(isGoto, PlaceNoChoiceKind.NoCandidate, "진행할 후보 없음");
@@ -1102,7 +1121,14 @@ public static partial class AIPlaceGoal
         }
         if (g.kind != GoalKind.Place) return res;
         AIBody.InventoryCounts(server, player).TryGetValue(g.item, out int have);
-        if (have <= 0) { s.LastWhy = new PlaceNoChoiceFact(false, PlaceNoChoiceKind.MissingItem, $"가방에 {g.item} 없음"); return res; }
+        if (s.Contents != null && s.Contents.On)
+        {
+            if (ContentsGoing(server, player) && GoContents(server, player, curKey, res)) return res;
+            EndContents(server, "no way to them");
+            AIGoals.CheckSoon();
+            if (have <= 0 || PlacedSinceStart(g.item) >= Math.Max(1, g.count)) return res;   // all placed: the goal ends at that check
+        }
+        if (have <= 0) { if (!GoDrop(server, player, curKey, g.item, t, res)) s.LastWhy = new PlaceNoChoiceFact(false, PlaceNoChoiceKind.MissingItem, $"가방에 {g.item} 없음"); return res; }
         if (BoundaryGoal(g, t))
         {
             var boundary = AIBasePlan.WallBoundary(server, player);
@@ -1502,6 +1528,170 @@ public static partial class AIPlaceGoal
         LogChanged(RouteKey, $"PLACEGOAL: no route to {t.Label}: {why}{(failFact != null ? " — said as: " + failFact : "")}");
     }
 
+    // ------------------------------------------------------------------ a base facility on the ground round the tile it stood on
+
+    // the drops the place may pick up: round the lines of its item in the base it places in, none for a rect / line
+    private static List<(FacilityDrop drop, FacilityGone line)> DropsOf(World server, ObjectID item, PlaceTarget t) =>
+        AIFacilityBook.DropsFor(server, item, t == null || t.Shape != null ? null : AIBaseStockReader.BaseOf(t.Center.x, t.Center.y));
+    private static int DropCount(World server, ObjectID item, PlaceTarget t) { int n = 0; foreach (var d in DropsOf(server, item, t)) n += d.drop.Count; return n; }
+
+    private const int DropWaitSeconds = 1;
+    // The walk to the first of them with a way (AIFacilityLines.DropRank, then the nearest; each read again here: before the walk and once
+    // there), or the wait while the game pulls it into the bag. False: none lies there. True with nothing added: that walk or wait runs now, or LastWhy says why not.
+    private static bool GoDrop(World server, Entity player, string curKey, ObjectID item, PlaceTarget t, List<AICandidate> res)
+    {
+        var s = S; var drops = DropsToPick(server, player, item, t);
+        if (drops.Count == 0) return false;
+        if (!AIBody.BagHasRoomFor(server, player, item)) { s.LastWhy = new PlaceNoChoiceFact(false, PlaceNoChoiceKind.MissingItem, AIFacilityLines.NoRoom(drops[0].line)); return true; }
+        int went = GoPickUp(server, player, curKey, drops.ConvertAll(d => (d.tile, d.at, item)), res);
+        if (went >= 0) s.Went = (drops[went].drop, drops[went].line);
+        return true;
+    }
+    // the drops the place may pick up that lie there still, in the order it goes for them
+    private static List<(int2 tile, float2 at, FacilityDrop drop, FacilityGone line)> DropsToPick(World server, Entity player, ObjectID item, PlaceTarget t)
+    {
+        float3 me = AIBody.Pos(server, player);
+        var drops = new List<(int2 tile, float2 at, FacilityDrop drop, FacilityGone line)>();
+        foreach (var d in DropsOf(server, item, t)) if (AIFacilityBook.Alive(server, d.drop, out float3 at)) drops.Add((AIBody.TileOf(at), at.xz, d.drop, d.line));
+        int Rank(FacilityGone line) => AIFacilityLines.DropRank(line, AIAgent.Cur?.Name ?? "", t.Center.x, t.Center.y);
+        drops.Sort((a, b) => { int d = Rank(a.line).CompareTo(Rank(b.line)); return d != 0 ? d : math.distance(me.xz, a.at).CompareTo(math.distance(me.xz, b.at)); });
+        return drops;
+    }
+    // The destination approach to a drop GoDrop goes for: handed back once one of them is within reach or has a way, else the approach goes to
+    // the one it was going to, or the first. Not one: none lies there, or the bag has no room. Nothing is written.
+    private static DestApproachProbe ProbeDrop(World server, Entity player, AIGoal g, string stickyTargetKey, PlaceTarget t, DestApproachProbe probe)
+    {
+        var drops = DropsToPick(server, player, g.item, t);
+        if (drops.Count == 0 || !AIBody.BagHasRoomFor(server, player, g.item)) return probe;
+        string Key(int2 at) => $"place:drop:{at.x},{at.y}";
+        int pick = 0, steps = -1; string why = "";
+        bool here = InPickupReach(server, player, drops[0].at);
+        if (!here)
+        {
+            var tr = new AITileReader(server);
+            for (int i = 0; i < drops.Count && i < DropTries; i++)
+            {
+                int n = ProbeGoRoute(server, player, DropTarget(server, player, tr, drops[i].tile, drops[i].at, g.item), 3, out string w);
+                if (n >= 0) { pick = i; steps = n; why = ""; break; }
+                if (i == 0 || string.Equals(stickyTargetKey, Key(drops[i].tile), StringComparison.Ordinal)) { pick = i; why = w; }
+            }
+        }
+        var tile = drops[pick].tile;
+        probe.Eligible = true; probe.DirectNamed = IsDirectNamedPlace(g, t); probe.HasAlternative = !probe.DirectNamed && AIFacilityBook.InBaseChest(g.item, t.Center);
+        probe.CanActNow = here; probe.RouteSteps = here ? 0 : steps;
+        probe.WalkOnly = false;
+        probe.X = tile.x; probe.Y = tile.y;
+        probe.Prefix = "놓기 자리 접근"; probe.TargetLabel = DropLabel(g.item, tile);
+        probe.TargetKey = Key(tile);
+        probe.RouteWhy = why;
+        return probe;
+    }
+    private const int DropTries = 3;   // how many of the drops, in their order, a way is looked for to
+    private static string DropLabel(ObjectID item, int2 tile) => $"바닥의 {item} ({tile.x},{tile.y})";
+    // where to walk to for a drop: the tiles the pickup reaches it from
+    private static PlaceTarget DropTarget(World server, Entity player, AITileReader tr, int2 tile, float2 at, ObjectID item)
+    {
+        float reach = PickupReach(server, player);
+        var to = new PlaceTarget { Ref = new PlaceRef { Kind = "tile", X = tile.x, Y = tile.y }, Label = DropLabel(item, tile), Center = tile, ArriveR = reach, AreaR = 3f };
+        foreach (var p in AIPlaces.DropStands(tile.x, tile.y, at.x, at.y, reach)) { var q = new int2(p.x, p.y); if (tr.Walkable(q) && !AIFarm.IsWater(tr, q) && !ObjectOnTile(server, player, q)) to.Stands.Add(q); }
+        return to;
+    }
+    private static bool InPickupReach(World server, Entity player, float2 at) => math.distance(AIBody.Pos(server, player).xz, at) <= PickupReach(server, player);
+    private static float PickupReach(World server, Entity player)
+    {
+        var em = server.EntityManager;
+        return em.HasComponent<AutoPickUpItemCD>(player) ? em.GetComponentData<AutoPickUpItemCD>(player).pickupDistance : 1.4f;
+    }
+    // The walk to the first of the drops with a way (of three, in their order), or the wait while the game pulls the first into the bag: which one
+    // it goes for (-1: none has a way, LastWhy says why). Nothing added: that walk or wait runs now.
+    private static int GoPickUp(World server, Entity player, string curKey, List<(int2 tile, float2 at, ObjectID item)> drops, List<AICandidate> res)
+    {
+        var s = S;
+        s.LastWhy = PlaceNoChoiceFact.Empty;
+        if (InPickupReach(server, player, drops[0].at))
+        {
+            string wait = $"dropwait:{drops[0].tile.x},{drops[0].tile.y}";
+            if (curKey != wait) res.Add(new AICandidate { kind = "dropwait", key = wait, tile = drops[0].tile, itemId = drops[0].item, waitSeconds = DropWaitSeconds, progress = true });
+            return 0;
+        }
+        var tr = new AITileReader(server);
+        for (int i = 0; i < drops.Count && i < DropTries; i++)
+        {
+            var (tile, at, item) = drops[i];
+            var to = DropTarget(server, player, tr, tile, at, item);
+            int before = res.Count;
+            Go(server, player, curKey, to, $"{item}을(를) 바닥에서 주우려고", res);
+            if (res.Count > before) { var walk = res[res.Count - 1]; walk.digArrive = AIPlaces.DropArrive(math.distance((float2)walk.tile, at), PickupReach(server, player)); return i; }
+            if (to.Stands.Exists(p => curKey == $"dig:{p.x},{p.y}")) return i;
+        }
+        return -1;
+    }
+    /// <summary>The line whose drop this goal went for and that lies there no more: the one it has in its bag (0: none).</summary>
+    internal static int Picked(World server, ObjectID item)
+    {
+        var g = AIBrain.Goal; var went = S.Went;
+        return went.line != null && g != null && g.kind == GoalKind.Place && g.item == item && !AIFacilityBook.Alive(server, went.drop, out _) ? went.line.N : 0;
+    }
+
+    // ------------------------------------------------------------------ the contents of a chest put back
+
+    /// <summary>This goal put the chest of item back (its event); drops: its contents on the ground.</summary>
+    internal static void NoteChestBack(ObjectID item, FacilityEvent chest, List<FacilityDrop> drops)
+    {
+        var g = AIBrain.Goal; var s = S;
+        if (g != null && g.IsReal && g.kind == GoalKind.Place && g.item == item) (s.Contents ?? (s.Contents = new FacilityPile())).Add(chest, drops);
+    }
+    private static string ChestBackTail() => S.ChestBack;
+    // the contents a step of the same plan left for this place goal; another plan's goal: they stay where they lie
+    private static void TakeLater(AIGoal g)
+    {
+        var s = S;
+        if (s.Later.pile == null || s.Later.plan == g.source && g.kind != GoalKind.Place) return;
+        if (s.Later.plan == g.source) s.Contents = s.Later.pile;
+        s.Later = default;
+    }
+    /// <summary>The goal's placing is done; its chest's contents are being picked up or that is over.</summary>
+    internal static bool PlacingDone => S.Contents != null && (S.Contents.On || S.Contents.Over);
+    // the contents that lie there and the bag takes, the nearest first
+    private static List<(int2 tile, float2 at, ObjectID item)> ContentsLeft(World server, Entity player)
+    {
+        var l = new List<(int2 tile, float2 at, ObjectID item)>(); float3 me = AIBody.Pos(server, player);
+        foreach (var d in S.Contents.Drops)
+        {
+            ObjectID id = AIFacilityBook.IdOf(d.Item);
+            if (AIFacilityBook.Alive(server, d, out float3 at) && AIBody.BagHasRoomFor(server, player, id)) l.Add((AIBody.TileOf(at), at.xz, id));
+        }
+        l.Sort((a, b) => math.distance(me.xz, a.at).CompareTo(math.distance(me.xz, b.at)));
+        return l;
+    }
+    // asked once the goal's placing is done: its chest's contents are still being picked up (FacilityPile)
+    private static bool ContentsGoing(World server, Entity player)
+    {
+        var c = S.Contents;
+        if (c == null || c.Over) return false;
+        if (!c.On && AIPlanner.NextPutsBack(AIBrain.Goal)) { S.Later = (AIBrain.Goal.source, c); S.Contents = null; return false; }
+        var left = ContentsLeft(server, player);
+        string over = c.Look(Time.realtimeSinceStartup, left.Count, left.Count > 0 && InPickupReach(server, player, left[0].at));
+        if (over == null) return true;
+        EndContents(server, over);
+        return false;
+    }
+    // the walk or the wait to the next of them (false: none has a way)
+    private static bool GoContents(World server, Entity player, string curKey, List<AICandidate> res)
+    {
+        var left = ContentsLeft(server, player);
+        return left.Count > 0 && GoPickUp(server, player, curKey, left, res) >= 0;
+    }
+    /// <summary>Their picking up, when it is on, is over whatever is left; what is said of them is as of now.</summary>
+    internal static void EndContents(World server, string why)
+    {
+        var s = S; var c = s.Contents;
+        if (c == null || !c.On) return;
+        c.End();
+        s.ChestBack = AIFacilityBook.ChestBack(server, c.Chests);
+        AIPlayerSpikeMod.Log($"PLACEGOAL {AIAgent.Cur.Name}: pickup of the chest's contents over ({why}){s.ChestBack}");
+    }
+
     // 공용생활 3 (I1 · N4, 커밋 8; craftscript on): placing a crafting station inside the shared base, decided by the upper LLM on report
     // #n — when a station of that kind that report's team.base did not show (AIShare.ShownFor: the snapshot bound to the plan) is in
     // the shared base now and not busy, it is not placed (one fewer per such station, none when it covers the count): the step ends
@@ -1522,7 +1712,7 @@ public static partial class AIPlaceGoal
             var held = s.ChestHold.Held(g);
             if (held == null || !held.Checked || !held.Allow || AIShare.ChestPlacingRenew(held)) return true;
             bool host = !(g.source ?? "").StartsWith("llm:", StringComparison.Ordinal);
-            var lost = AIChestSortPlan.PlacingLost(held, g.item.ToString(), host, ChestsDown(g), g.count);
+            var lost = AIChestSortPlan.PlacingLost(held, g.item.ToString(), host, PlacedSinceStart(g.item), g.count);
             s.ChestHold.Put(g, lost);
             AIPlayerSpikeMod.Log($"PLACEGOAL {AIAgent.Cur.Name}: {lost.Log} at the skill start ({g.source})");
             AIPlanner.AddEventRecord(EventRecord.StorageChestPlace(lost.Fact, host ? "host" : ""), force: true);
@@ -1533,18 +1723,16 @@ public static partial class AIPlaceGoal
         catch (Exception e) { AIPlayerSpikeMod.LogError("place: chest skill start check failed (placed as before)", e); return true; }
     }
 
-    // the goal's chests already down
-    private static int ChestsDown(AIGoal g)
+    // one more of the goal's chests in the bag, or on the ground where it picks it up first (GoDrop)
+    private static bool ChestToPlace(World server, Entity player, AIGoal g, PlaceTarget t)
     {
-        var s = S; int down = 0;
-        foreach (var p in s.Placed) if (p.item == g.item && p.t >= s.Start) down++;
-        return down;
+        return AIBody.InventoryCounts(server, player).TryGetValue(g.item, out int have) && have > 0 || DropCount(server, g.item, t) > 0;
     }
     // a chest just put down (not noted as placed yet) leaves the running place goal with more of them to place
     internal static bool ChestsLeftAfterOne(World server, Entity player, ObjectID item)
     {
         var g = AIBrain.Goal;
-        return g.kind == GoalKind.Place && g.item == item && ChestsDown(g) + 1 < g.count && AIBody.InventoryCounts(server, player).TryGetValue(item, out int have) && have > 0;
+        return g.kind == GoalKind.Place && g.item == item && PlacedSinceStart(g.item) + 1 < g.count && ChestToPlace(server, player, g, Target(server, player, out _));
     }
     // the base the place goal's chest check let it place in: "" when it is passed over or outside every base, null while it is not asked yet
     internal static string ChestPlaceBase(AIGoal g)
@@ -1553,11 +1741,11 @@ public static partial class AIPlaceGoal
         return d == null ? null : d.Checked && d.Allow ? d.BaseId : "";
     }
 
-    // the goal still has chests to place: none is down yet, or fewer than its count with one left in the bag (a shape: its batch places them)
+    // the goal still has chests to place: none is down yet, or fewer than its count with one left (a shape: its batch places them)
     private static bool ChestsLeft(World server, Entity player, AIGoal g, PlaceTarget t)
     {
-        int down = ChestsDown(g);
-        return down == 0 || t.Shape == null && down < Math.Max(1, g.count) && AIBody.InventoryCounts(server, player).TryGetValue(g.item, out int have) && have > 0;
+        int down = PlacedSinceStart(g.item);
+        return down == 0 || t.Shape == null && down < Math.Max(1, g.count) && ChestToPlace(server, player, g, t);
     }
 
     // Non-mutating counterpart of ChestSkip for approach probes: mirrors skip conditions without writing
@@ -1593,7 +1781,7 @@ public static partial class AIPlaceGoal
                     if (fresh) { AIPlayerSpikeMod.Log($"PLACEGOAL {AIAgent.Cur.Name}: {cd.Log} ({g.source})"); AIShare.ChestTaken(cd); }
                     else if (cd.Allow && ChestsLeft(server, player, g, t) && !AIShare.ChestPlacingRenew(cd))
                     {
-                        cd = AIChestSortPlan.PlacingLost(cd, g.item.ToString(), host, ChestsDown(g), g.count);
+                        cd = AIChestSortPlan.PlacingLost(cd, g.item.ToString(), host, PlacedSinceStart(g.item), g.count);
                         s.ChestHold.Put(g, cd); fresh = true;
                         AIPlayerSpikeMod.Log($"PLACEGOAL {AIAgent.Cur.Name}: {cd.Log} ({g.source})");
                     }
@@ -1625,6 +1813,7 @@ public static partial class AIPlaceGoal
         s.ShareGoal = g; s.ShareAt = now; s.ShareSkip = null;
         if (chestSort) { string cs = ChestSkip(server, player, g, t); if (cs != null) { s.ShareSkip = cs; return cs; } }
         foreach (var p in s.Placed) if (p.item == g.item && p.t >= s.Start) return null;   // already placing: decided
+        if (AIFacilityBook.PutsBack(g.item, t.Center) >= Math.Max(1, s.ShareCount0)) return null;   // each is one that stood: none more than there were
         try
         {
             string kind = g.item.ToString();

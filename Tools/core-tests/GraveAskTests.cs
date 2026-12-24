@@ -311,10 +311,12 @@ public static class GraveAskTests
 
         // wiring (text; the Unity side is not compiled here)
         string vit = N(Src("AICombat.cs") + Src("AIVitals.Report.cs")), plan = N(Src("AIPlanner.cs")), fz = N(Src("Core/AIReportFourZone.cs")), gat = N(Src("AIReportGather.cs")), chat = N(Src("AIPlayerSpikeMod.Chat.cs"));
-        Program.Check(plan.Contains("        if (!string.IsNullOrEmpty(a.say))\n        {\n            S._ansTaken = true;\n            Say(a.say);\n            try { AIVitals.GraveHelpSaid(a.decision, a.say, an != null && an.HelpGrave); }")
+        Program.Check(plan.Contains("bool dropRetrySay = AIPlanRules.DropRefusedRetrySay(")
+                && plan.Contains("AIVitals.HasHelpGrave(), an != null && an.HelpGrave")
+                && plan.Contains("        if (!string.IsNullOrEmpty(a.say) && !dropRetrySay)\n        {\n            S._ansTaken = true;\n            Say(a.say);\n            try { AIVitals.GraveHelpSaid(a.decision, a.say, an != null && an.HelpGrave); }")
                 && plan.Contains("catch (Exception e) { AIPlayerSpikeMod.LogError(\"GRAVE: asking whether the say is a help request failed; the answer is applied as it is\", e); }")
                 && !plan.Contains("sayHeld") && !plan.Contains("GraveHelpSay("),
-            "wiring (2026-11-23): the answer's say is always said at once, then asked about (with the help mark for the log; a failure is logged and the answer goes on — 검수 1-2); nothing held, nothing dropped from the answer");
+            "wiring (2026-11-23 + autonomous retry say discard): grave-help and host replies always go out at once and ask GraveHelpSaid; only autonomous set-refused immediate retries drop the premature say");
         {
             // 검수 1-4: an empty or blank say is never asked about (the guard comes first, before the help grave and the call)
             int fn = vit.IndexOf("    public static void GraveHelpSaid(string decision, string say, bool marked)\n    {\n");
@@ -357,7 +359,7 @@ public static class GraveAskTests
             Program.Check(orLine.Contains("\"kind\": \"field\"") && !orLine.Contains("\"fixed\""),
                 "brief (review HEAD C2): the open_requests line is a field section shown only with open requests — not in the cached fixed part");
         }
-        int gate = plan.IndexOf("        if (!string.IsNullOrEmpty(a.say))\n        {\n            S._ansTaken = true;\n            Say(a.say);\n            try { AIVitals.GraveHelpSaid("), askBranch = plan.IndexOf("if (a.decision == \"keep\" || a.decision == \"ask\")");
+        int gate = plan.IndexOf("        if (!string.IsNullOrEmpty(a.say) && !dropRetrySay)\n        {\n            S._ansTaken = true;\n            Say(a.say);\n            try { AIVitals.GraveHelpSaid("), askBranch = plan.IndexOf("if (a.decision == \"keep\" || a.decision == \"ask\")");
         Program.Check(gate > 0 && askBranch > gate, "wiring (2026-11-19 item 4): every decision's say, ask included, is asked about before the decision's branch");
         Program.Check(plan.Contains("AIVitals.GraveHelpHeard(text, direct);") && plan.Contains("public static void OnHostSaid(World server, Entity player, string text, int lineSeq = 0, bool direct = true)"),
             "wiring: the host's line comes with whether it names this member");

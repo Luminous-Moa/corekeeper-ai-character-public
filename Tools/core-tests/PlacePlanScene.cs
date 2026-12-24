@@ -59,6 +59,8 @@ namespace PlacePlanScene
     {
         public static readonly List<string> Events = new List<string>();
         public static int HostEventNotes;
+        public static bool NextPutsBackNow;
+        public static bool NextPutsBack(AIGoal g) => NextPutsBackNow;
         public static void SayFor(AIAgent a, string msg) { }
         public static void AddEventRecord(string rec, bool force = false) => Events.Add(rec);
         public static void NoteChestHostEvent() => HostEventNotes++;
@@ -86,6 +88,19 @@ namespace PlacePlanScene
     public static class AIGoals
     {
         public static int GoalRevision = 1;
+        public static int ChecksAsked;
+        public static void CheckSoon() => ChecksAsked++;
+    }
+
+    // the drops as the ledger's game side reads them: Lying are still there; ChestBack: what is said of the chests at the end
+    public static class AIFacilityBook
+    {
+        public static readonly HashSet<FacilityDrop> Lying = new HashSet<FacilityDrop>();
+        public static bool SpareInBase;   // a chest of the base holds the item
+        public static bool InBaseChest(ObjectID item, int2 at) => SpareInBase;
+        public static ObjectID IdOf(string item) => Enum.TryParse(item, out ObjectID id) ? id : ObjectID.None;
+        public static bool Alive(World w, FacilityDrop d, out float3 at) { at = new float3(d.X, 0f, d.Y); return Lying.Contains(d); }
+        public static string ChestBack(World w, List<FacilityEvent> chests) => $" · {chests.Count} chest(s), {Lying.Count} left";
     }
 
     public sealed class TunnelPlan
@@ -134,6 +149,8 @@ namespace PlacePlanScene
         public static float3 Pos(World w, Entity p) => PosValue;
         public static int2 TileOf(float3 p) => new int2((int)Math.Round(p.x), (int)Math.Round(p.z));
         public static Dictionary<ObjectID, int> InventoryCounts(World w, Entity p) => new Dictionary<ObjectID, int>(Bag);
+        public static readonly HashSet<ObjectID> NoRoomFor = new HashSet<ObjectID>();
+        public static bool BagHasRoomFor(World w, Entity p, ObjectID id) => !NoRoomFor.Contains(id);
     }
 
     public static class AIVision
@@ -215,6 +232,7 @@ namespace PlacePlanScene
         public int2 placeStand;
         public bool digWalkOnly;
         public string targetLabel = "";
+        public float waitSeconds, digArrive;
     }
 
     public static class AIApproach
@@ -447,6 +465,9 @@ namespace PlacePlanScene
             public readonly List<int2> RangeStands = new List<int2>();
             public readonly ChestPlaceHold ChestHold = new ChestPlaceHold();
             public float ChestAskAt = -100f;
+            public FacilityPile Contents; public string ChestBack = "";
+            public (string plan, FacilityPile pile) Later;
+            public (FacilityDrop drop, FacilityGone line) Went;
         }
 
         public static State S = new State();
@@ -467,6 +488,13 @@ namespace PlacePlanScene
         }
 
         private static bool Arrived(World w, Entity p, PlaceTarget t, out float d) { d = 0f; return false; }
+        public static readonly List<(FacilityDrop drop, FacilityGone line)> Drops = new List<(FacilityDrop, FacilityGone)>();   // the drops round the lines the place is for
+        private static List<(FacilityDrop drop, FacilityGone line)> DropsOf(World w, ObjectID item, PlaceTarget t) => Drops;
+        private static int DropCount(World w, ObjectID item, PlaceTarget t) => DropsLying;
+        public static int DropsLying;   // what the place may pick up from the ground
+        private const int DropWaitSeconds = 1, DropTries = 3;
+        private static float PickupReach(World w, Entity p) => 1.4f;
+        private static bool ObjectOnTile(World w, Entity p, int2 t) => false;
         private static bool InRange(PlaceTarget t) => false;
         private static void LogChanged(string key, string msg) { }
         private static string ShareSkip(World w, Entity p, AIGoal g, PlaceTarget t) => null;
@@ -506,6 +534,10 @@ namespace PlacePlanScene
             => CandidatesNow(w, p, o, curKey);
         public static bool RunHolds(World w, AITileReader tr, ObjectID item, int2 p)
             => Holds(w, tr, item, p);
+        public static void RunNoteChestBack(ObjectID item, FacilityEvent chest, List<FacilityDrop> drops) => NoteChestBack(item, chest, drops);
+        public static void RunTakeLater(AIGoal g) => TakeLater(g);
+        public static void RunEndContents(World w, string why) => EndContents(w, why);
+        public static bool RunChestsLeft(World w, Entity p, AIGoal g, PlaceTarget t) => ChestsLeft(w, p, g, t);
     }
 
     public static class SceneReset
@@ -519,12 +551,16 @@ namespace PlacePlanScene
             AIPlayerSpikeMod.Logs.Clear();
             AIPlanner.Events.Clear();
             AIPlanner.HostEventNotes = 0;
+            AIPlanner.NextPutsBackNow = AIFacilityBook.SpareInBase = false;
             AITestSwitches.ChestSortActive = false;
             AIBrain.Goal = new AIGoal();
             AIBrain.Plans.Clear();
             AIBrain.WalkOnlyPlans.Clear();
             AIBody.PosValue = float3.zero;
             AIBody.Bag.Clear();
+            AIBody.NoRoomFor.Clear();
+            AIFacilityBook.Lying.Clear();
+            AIGoals.ChecksAsked = 0;
             AIBody.Current = null;
             AIVision.CanSeeFn = null;
             AIEdge.PlacedEntities.Clear();
@@ -565,6 +601,8 @@ namespace PlacePlanScene
             AIPlaceGoal.BoundaryFlag = false;
             AIPlaceGoal.PlanPlaceFlag = false;
             AIPlaceGoal.InAreaFlag = false;
+            AIPlaceGoal.DropsLying = 0;
+            AIPlaceGoal.Drops.Clear();
         }
     }
 }

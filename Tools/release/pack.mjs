@@ -46,7 +46,7 @@ export function collectBridgeFiles(dir) {
   function include(base, names) {
     for (const name of names.split(/\s+/)) files.add(base + '/' + name);
   }
-  include(bridge, 'brief.md brief-select.md brief-slim.md brief-sections.json biome-ko.json role-check-list.md select-bridge.json llm/defaults.json');
+  include(bridge, 'brief.md brief-select.md brief-slim.md brief-sections.json biome-ko.json role-check-list.md select-bridge.json strategy-brief.md llm/defaults.json');
   include(setup, 'INSTALL.md package.json package-lock.json setup.cmd setup.mjs start-bridge.cmd tested-versions.json verify.mjs');
   for (const name of fs.readdirSync(path.join(dir, setup, 'setup')))
     if (name.endsWith('.mjs')) files.add(setup + '/setup/' + name);

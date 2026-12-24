@@ -22,6 +22,7 @@ public static partial class AIShare
         if (!AITestSwitches.ChestSortActive || mainId == null) return null;
         try
         {
+            if (rows != null && roles != null) rows = rows.FindAll(x => x != null && roles.Seen.Contains(x.Key));   // a chest the ledger has not taken in gets no role yet
             var c = AIUnusedMove.PickSpare(rows, roles, reserve); if (c == null) return null;
             string me = AIAgent.Cur.Name ?? "";
             if (!UnusedSpareBoard.Shared.Try(mainId, me, NowMs)) { AIPlayerSpikeMod.Log($"UNUSED-MOVE {me}: another member took a spare as [안 씀] within {UnusedSpareBoard.HoldMs / 1000} s — waits"); return null; }

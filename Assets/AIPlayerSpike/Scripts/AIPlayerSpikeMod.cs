@@ -397,6 +397,7 @@ public partial class AIPlayerSpikeMod : IMod
             if (!string.IsNullOrEmpty(WorldIdNow)) AIDigFillDebtBook.EnsureWorld(WorldIdNow, Time.realtimeSinceStartup);
             try { using (AIFrameProf.Top("path")) AIPathWorker.Frame(server); } catch (Exception e) { LogError("path worker frame failed", e); }
             if (!string.IsNullOrEmpty(WorldIdNow)) try { AIFarmPlotBook.ObserveHostHoe(server); } catch (Exception e) { LogError("farm: host hoe observe failed", e); }
+            if (!string.IsNullOrEmpty(WorldIdNow)) try { AIFacilityDeath.Frame(server); } catch (Exception e) { LogError("facility death frame failed", e); }
         }
         // Every member has its own state machine; members that are off just sit in Stage.Disabled.
         // charsave 구현 3 (review G2): out of the hosted game every member leaves this frame — one records flush after the last

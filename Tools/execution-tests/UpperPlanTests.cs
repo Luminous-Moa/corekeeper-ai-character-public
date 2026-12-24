@@ -81,6 +81,82 @@ public static class UpperPlanTests
         RunKeepAskFollow(check);
         FinalTidy(check);
         RunLocks(check);
+        RunRefusedRetrySay(check);
+    }
+
+    // Autonomous set-refused immediate retry discards first say, while second refusal (no retry), host replies, and grave-help keep immediate say.
+    private static void RunRefusedRetrySay(Action<bool, string> check)
+    {
+        var w = Harness.World; var p = Harness.Player;
+        try
+        {
+            // 1. Autonomous periodic set-refused with immediate retry: first say suppressed, retry answer's say goes out once
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            Time.realtimeSinceStartup = 1f;
+            AIPlanner.TestCheckGoalHook = (d, it, cnt) => d == "maintain" ? "수리 대상 없음" : null;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("set", 1, AIBrain.GoalRevision, "남은 장비도 마저 수리할게!", "수리 시도", null, "\"goal\":{\"do\":\"maintain\",\"mode\":\"repair\",\"all\":true}"));
+            AIPlanner.ReportForTest(w, p, "plan_done");
+            AIPlanner.FinishAnswerForTest(w, p, 1f);
+            bool firstSayDropped = !Harness.Trace.Contains("[Gemini] 남은 장비도 마저 수리할게!")
+                && AIPlanner.Chat.LastSeq == 0;
+
+            Time.realtimeSinceStartup = 2f;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 2, AIBrain.GoalRevision, "수리는 끝났으니 잠깐 쉴게!", "대기"));
+            AIPlanner.TickPending(w, p, 2f);
+            bool retryReportSaysUnsent = AIPlanner.LastRequestBody.Contains("즉시 다시 물으므로 직전 say는 채팅에 나가지 않음");
+            AIPlanner.FinishAnswerForTest(w, p, 3f);
+            bool retrySaySpoken = Harness.Trace.Contains("[Gemini] 수리는 끝났으니 잠깐 쉴게!");
+            check(firstSayDropped && retryReportSaysUnsent && retrySaySpoken,
+                "RETRY-SAY-1: autonomous set-refused with immediate retry discards premature first say, notes unsent say in retry report, and speaks only the settled retry say");
+
+            // 2. Host trigger set-refused: immediate say is preserved even when re-asking
+            Harness.Reset();
+            AIPlanner.TestCheckGoalHook = (d, it, cnt) => "수리 대상 없음";
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("set", 1, AIBrain.GoalRevision, "지금 바로 확인해 볼게요!", "호스트 응답", "follow", "\"goal\":{\"do\":\"maintain\",\"mode\":\"repair\",\"all\":true}"));
+            ReportSendGuardTests.HostSpeaks("장비 수리해 줘", 10f);
+            AIPlanner.FinishAnswerForTest(w, p, 11f);
+            check(Harness.Trace.Contains("[Gemini] 지금 바로 확인해 볼게요!"),
+                "RETRY-SAY-2: host request set-refused keeps immediate say");
+
+            // 3. Grave-help active: autonomous set-refused still speaks immediately
+            Harness.Reset();
+            AIVitals.HelpGraveForTest = true;
+            AIPlanner.TestCheckGoalHook = (d, it, cnt) => "수리 대상 없음";
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("set", 1, AIBrain.GoalRevision, "무덤 회수 도와주세요!", "무덤 도움", null, "\"goal\":{\"do\":\"maintain\",\"mode\":\"repair\",\"all\":true}"));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIPlanner.FinishAnswerForTest(w, p, 1f);
+            check(Harness.Trace.Contains("[Gemini] 무덤 회수 도와주세요!"),
+                "RETRY-SAY-3: active help-grave situation keeps immediate say even on autonomous set-refused");
+
+            // 4. Plan ends while periodic report is in flight (_owedPlanTrigger == plan_done): OwedSettle promotes plan_done so retry is NOT queued -> first say is preserved!
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            Time.realtimeSinceStartup = 20f;
+            AIPlanner.TestCheckGoalHook = (d, it, cnt) => d == "maintain" ? "수리 대상 없음" : null;
+            AIPlanner.Cur.Plan.Set("llm:gemini#20", new List<PlanStep> { new PlanStep("gather", "Wood", 3), new PlanStep("gather", "CopperOre", 5) });
+            AIPlanner.Cur.Plan.Advance(); // running final step 2/2
+            AIGoals.SetGoal(w, p, GoalKind.Gather, ObjectID.CopperOre, "구리", 5, "llm:gemini#20");
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("set", 1, AIBrain.GoalRevision, "구리 다 캤으니 수리도 해 볼게!", "수리 전환", null, "\"goal\":{\"do\":\"maintain\",\"mode\":\"repair\",\"all\":true}"));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIBody.Bag[ObjectID.CopperOre] = 5;
+            AIGoals.CheckDone(w, p, 21f); // completes plan while waiting -> _owedPlanTrigger = "plan_done"
+            AIPlanner.FinishAnswerForTest(w, p, 22f);
+            bool owedKeptAndSpoken = AIPlanner.PendingTriggerForTest == "plan_done"
+                && Harness.Trace.Contains("[Gemini] 구리 다 캤으니 수리도 해 볼게!")
+                && AIPlanner.Chat.LastSeq > 0;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 2, AIBrain.GoalRevision, "", "대기"));
+            AIPlanner.TickPending(w, p, 22.1f);
+            bool owedReportSaysApplied = AIPlanner.LastRequestBody.Contains("say와 order는 적용됨")
+                && !AIPlanner.LastRequestBody.Contains("직전 say는 채팅에 나가지 않음");
+            check(owedKeptAndSpoken && owedReportSaysApplied,
+                "RETRY-SAY-4: when owed plan_done blocks immediate retry, autonomous set-refused preserves say and notes say applied");
+        }
+        finally
+        {
+            AIPlanner.TestCheckGoalHook = null;
+            AIVitals.HelpGraveForTest = false;
+        }
     }
 
     // The answer's lock through the whole answer path (report, HTTP answer, Apply), the world's file and the next step of a store of the bag.

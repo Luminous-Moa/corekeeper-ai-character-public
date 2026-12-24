@@ -274,9 +274,12 @@ export function createItemNames(game) {
     });
   }
 
-  function decodeAnswer(a, maxQ = 3) {
+  function decodeAnswer(a, maxQ = 3, { stripStrategy = false } = {}) {
     const raw = a && typeof a === 'object' ? { ...a } : a;
-    if (raw && typeof raw === 'object') { delete raw.recall; delete raw.prefetch; delete raw.recall_keep; }
+    if (raw && typeof raw === 'object') {
+      delete raw.recall; delete raw.prefetch; delete raw.recall_keep;
+      if (stripStrategy) { delete raw.strategy_align; delete raw.strategy_signal; delete raw.strategy_note; }
+    }
     const answer = structuredClone(raw);
     const prefetch = Array.isArray(a?.prefetch) ? normalizeRecall(a.prefetch.slice(0, maxQ)) : null;
     const drops = [];

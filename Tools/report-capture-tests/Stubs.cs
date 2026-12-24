@@ -485,6 +485,7 @@ internal sealed class ReportFacts
     public List<OverlapAlertEvent> OverlapAlertEvents;
     public List<SmeltDeferredRowFact> SmeltDeferredRows;
     public BaseBoundaryFacts BoundaryFacts;
+    public List<string> BaseGone;
     public IReadOnlyList<AvoidZone> AvoidZones;
     public MemoryFacts MemoryCounts;
     public List<CanDoCraftGroupFact> CraftGroups;

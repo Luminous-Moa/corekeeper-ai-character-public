@@ -105,8 +105,51 @@ public static class ChestSortK4Tests
         var tf = Sync(null, ChestSortTests.Base18()).Table;
         Check(AIChestSort.TakeSpare(tf, K(-1, -3), ChestGroup.Mineral, 700) && tf.Rank(K(-1, -3), ChestGroup.Mineral) >= 1, "11 · C9 TakeSpare makes a spare the group's next chest");
 
+        Ledger();
         Review34();
         Wiring();
+    }
+
+    // the facility ledger (stands · kept): a chest the host moves keeps its roles, no other chest's roles change (a base with a bundle chest)
+    static void Ledger()
+    {
+        List<SortChest> Rows(params (int x, int y, string item)[] at) { var l = new List<SortChest>(); foreach (var c in at) l.Add(c.item == null ? ChestSortTests.C(K(c.x, c.y), c.x, c.y) : ChestSortTests.C(K(c.x, c.y), c.x, c.y, (c.item, 3))); return l; }
+        ChestRoleTable Synced(ChestRoleTable t, List<SortChest> now, HashSet<string> standing, HashSet<string> lines, out bool changed)
+        {
+            var r = AIChestRoles.Sync(t, now, true, (x, y) => -1, G, St, 900, k => standing.Contains(k), k => standing.Contains(k) || lines.Contains(k));
+            changed = r.Changed; return r.Table;
+        }
+        string Labels(ChestRoleTable t, params string[] keys) => string.Join(" ", Array.ConvertAll(keys, k => t.Label(k)));
+        string a = K(0, 0), b = K(1, 0), c0 = K(2, 0), n = K(5, 5);
+        var stand = new HashSet<string> { a, b, c0 }; var line = new HashSet<string>();
+        var t0 = Synced(null, Rows((0, 0, "CopperOre"), (1, 0, "Mushroom"), (2, 0, "TinSword")), stand, line, out _);
+        string was = Labels(t0, a, b, c0);
+        bool bundle = t0.Label(a).Contains("·") || t0.Label(b).Contains("·") || t0.Label(c0).Contains("·");
+        // the host takes c0 off and puts it down at n: the table shows it before the ledger does
+        var t1 = Synced(t0, Rows((0, 0, "CopperOre"), (1, 0, "Mushroom"), (5, 5, null)), stand, line, out bool ch1);
+        bool held = !ch1 && Labels(t1, a, b, c0) == was && !t1.Seen.Contains(n) && t1.Seen.Contains(c0) && t1.Spare(n);
+        stand.Remove(c0); line.Add(c0);
+        var t2 = Synced(t1, Rows((0, 0, "CopperOre"), (1, 0, "Mushroom")), stand, line, out bool ch2);
+        bool lineHeld = !ch2 && Labels(t2, a, b, c0) == was;
+        line.Clear(); stand.Add(n);
+        bool renamed = AIChestRoles.Rename(t2, c0, n) && !AIChestRoles.Rename(t2, c0, n) && !AIChestRoles.Rename(t2, b, n);
+        var t3 = Synced(t2, Rows((0, 0, "CopperOre"), (1, 0, "Mushroom"), (5, 5, null)), stand, line, out bool ch3);
+        Check(bundle && held && lineHeld && renamed && !ch3 && Labels(t3, a, b, n) == was && t3.Get(c0) == null && !t3.Seen.Contains(c0),
+            $"T12 ledger: a moved chest keeps its roles on its new tile, the others' unchanged ({was} → {Labels(t3, a, b, n)})");
+        // a chest the ledger has not taken in: none of the bundle's roles; once it stands: as a new chest
+        var t4 = Synced(t3, Rows((0, 0, "CopperOre"), (1, 0, "Mushroom"), (5, 5, null), (7, 7, null)), stand, line, out bool ch4);
+        bool waits = !ch4 && Labels(t4, a, b, n) == was && !t4.Seen.Contains(K(7, 7));
+        stand.Add(K(7, 7));
+        var t5 = Synced(t4, Rows((0, 0, "CopperOre"), (1, 0, "Mushroom"), (5, 5, null), (7, 7, null)), stand, line, out bool ch5);
+        Check(waits && ch5 && t5.Seen.Contains(K(7, 7)), $"2-7 a new chest gets a role only once the ledger has it standing ({t5.Label(K(7, 7))})");
+        // gone from the ledger too: its roles go on as before; the ranks go round the chests still held
+        var big = ChestSortTests.Base18(); var tb = Sync(null, big).Table;
+        string first = K(2, -2), second = KeyOfRank(tb, ChestGroup.Mineral, 2);
+        AIChestSort.TakeSpare(tb, K(-1, -3), ChestGroup.Mineral, 700); string third = KeyOfRank(tb, ChestGroup.Mineral, 3);
+        var all = new HashSet<string>(); foreach (var c in big) all.Add(c.Key); all.Remove(first);
+        var t6 = Synced(tb, big.FindAll(c => c.Key != first && c.Key != second), all, line, out bool ch6);
+        Check(ch6 && t6.Get(first) == null && t6.Rank(second, ChestGroup.Mineral) == 1 && t6.Rank(third, ChestGroup.Mineral) == 2 && t6.Seen.Contains(second),
+            $"2-7 the first chest settled as gone, the second held for the ledger: ranked before the third (ranks {t6.Rank(second, ChestGroup.Mineral)}, {t6.Rank(third, ChestGroup.Mineral)})");
     }
 
     // 검수 review-k34 B4 (probe P4)
@@ -143,6 +186,7 @@ public static class ChestSortK4Tests
               && share.Contains("public static ChestSortScope ScopeOfBase(ShareBase b) => !AITestSwitches.ChestSortActive ? ChestSortScope.None : AIChestSort.ScopeOf(true, b.Main, !b.Main);")
               && !rolesFor.Contains("b.Main") && !cmd.Contains("b.Main") && !judge.Contains("b.Main"),
             "review-k34 B2: the three scope questions (the check, the roles, the roles command) all ask SortScope / ScopeOfBase — one line for N6");
+        Check(rolesFor.Contains("AIFacilityBook.ChestRules(server, out var stands, out var kept);") && rolesFor.Contains("Unix, stands, kept);"), "2-7 wiring: the roles follow the facility ledger");
         Check(rolesFor.Contains("AIChestRoles.Sync(t, rows, live,") && rolesFor.Contains("if (r.Table != null && !ReferenceEquals(r.Table, t)) st.Bases[b.Id] = r.Table;"),
             "2-2 · 2-3 synced from the table's rows; C9 the table Sync gives is the one kept");
         Check(placed.Contains("int g = ChestPlacingBoard.Shared.Placed(b.Id, me, NowMs, more);") && placed.Contains("_placedG[PlacedKey(b.Id, x, y)] = (g, NowMs);"),

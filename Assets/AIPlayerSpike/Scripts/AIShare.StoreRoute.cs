@@ -90,7 +90,7 @@ public static partial class AIShare
             if (!AIChestSortBase.BaseAt(x, y, out var b) || !RoledOn(world, b, out var rows, out var roles, fresh: true)) return;
             var row = AIStoreRoute.RowAt(rows, x, y);
             int g = AIChestSortFacts.Group(world, item);
-            if (row == null || g < 1 || roles.Keep(row.Key) || !roles.Spare(row.Key)) return;
+            if (row == null || g < 1 || !roles.Seen.Contains(row.Key) || roles.Keep(row.Key) || !roles.Spare(row.Key)) return;   // Seen: a chest the ledger has not taken in gets no role yet
             if (AIChestSort.TakeSpare(roles, row.Key, g, Unix))
             { AIPlayerSpikeMod.Log($"CHEST-ROLES {b.Id}: {row.Key} → {roles.Label(row.Key)} ({item} {n} put into the spare)"); _rolesDirty = true; SaveRoles(); }
         }

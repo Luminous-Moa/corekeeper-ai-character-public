@@ -36,6 +36,7 @@ internal sealed class ReportFacts
     public List<SmeltDeferredRowFact> SmeltDeferredRows;
     public bool StepOk; public AIGoalCount.HaveResult StepHave; public long StepGot; public int StepBag; public string GatherMoreWord;
     public BaseBoundaryFacts BoundaryFacts;
+    public List<string> BaseGone;   // state.world.base_gone (null: none)
     public int MaintUse; public bool MaintChanged; public string MaintOptSigNext; public int[] MaintRepairSlots;
     public List<FightRecord> FightRecords;
     public Dictionary<string, (int fights, int downs)> FightTally;
@@ -258,6 +259,7 @@ internal static class AIReportGather
         Lap.Mark("rg.craft");
         F.PlaceEntries = AIPlaces.CapChars(AIPlaceGoal.BagPlaceableEntries(server, player), e => $"{e.id}:{e.count}", AIPlanReport.PlaceChars, out F.PlaceMore);
         AIBaseStockReader.ReadDue(server, "report");   // the base chests read before can_do and team.base (2 s)
+        F.BaseGone = AIFacilityBook.ReportLines(server);
         F.Farm = AIFarm.Take(server, player, AIBody.Pos(server, player));
         F.CanFarmWhy = AIFarm.CanFarm(F.Farm);   // can_do.farm: CanFarm notes the farm worker waiting on the widening (AIBasePlan.FarmWidenLine)
         F.BagFood = AIFood.InBag(server, player);

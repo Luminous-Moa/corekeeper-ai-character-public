@@ -6,9 +6,52 @@ using System.Collections.Generic;
 
 public static partial class SmeltOrderTests
 {
-    public static void RunRead() { States(); Sim1(); Fresh(); WaitQueue(); Words(); Off2(); }
+    public static void RunRead() { States(); Reuse(); Sim1(); Fresh(); WaitQueue(); Words(); Off2(); }
 
     static PlanStep Take(string item, string where) => new PlanStep("smelt", item, 0, where, mode: "take");
+
+    // ---- the signal is made every frame: the one replaced is filled again, and a frame with nothing new allocates nothing
+    static void Reuse()
+    {
+        var b = new SmeltOrderBook();
+        b.NotePut("Claude", F, Bar, Ore, 4, 0); b.NotePut("Claude", F2, Bar, Ore, 3, 0); b.NotePut("Grok", F2, Bar, Ore, 3, 1);
+        b.Holds.Add(new SmeltHold { Owner = "Claude", Station = F2, Output = Bar });
+        var craft = new PlanStep("craft", "CopperPickaxe", 1);
+        var cases = new (List<PlanStep> steps, int from, bool holds, string here, string hereOut)[] {
+            (new List<PlanStep> { Take(null, F), craft }, 0, true, F, Bar), (new List<PlanStep> { craft }, 0, false, null, null),
+            (new List<PlanStep> { craft, Take(Bar, F2) }, 1, false, null, null), (new List<PlanStep>(), 0, true, F2, null), (new List<PlanStep>(), 0, false, null, null) };
+        SmeltOrderSignal spare = null; bool same = true; var lines = new List<SmeltOrderEntry>(); var holds = new List<SmeltHold>();
+        foreach (var c in cases)
+        {
+            lines.Clear(); holds.Clear(); b.LinesOf("Claude", lines); if (c.holds) b.HoldsOf("Claude", holds);
+            var fresh = SmeltOrderRules.Signal("Claude", c.steps, c.from, b.LinesOf("Claude"), c.holds ? b.HoldsOf("Claude") : null, null, c.here, c.hereOut);
+            spare = SmeltOrderRules.Signal("Claude", c.steps, c.from, lines, holds, null, c.here, c.hereOut, spare);
+            same &= spare.Same(fresh) && fresh.Same(spare) && spare.Sig() == fresh.Sig() && spare.Keep.SetEquals(fresh.Keep) && spare.Member == "Claude";
+        }
+        Program.Check(same, "SORD-REUSE1 a signal filled again reads as a new one, whatever it held before");
+        var x = SmeltOrderRules.Signal("Claude", cases[0].steps, 0, lines, null, null, null, null);
+        Program.Check(!x.Same(null) && !x.Same(SmeltOrderRules.Signal("Claude", cases[0].steps, 0, lines, null, null, F, Bar)) && !x.Same(SmeltOrderRules.Signal("Claude", cases[1].steps, 0, lines, null, null, null, null)),
+            "SORD-REUSE2 another Here or other holds are not the same signal");
+        // a plan with no smelt step (most frames)
+        var plan = new List<PlanStep> { craft, new PlanStep("gather", "Wood", 5) }; var into = new List<PlanStep>();
+        var last = SmeltOrderRules.Signal("Claude", plan, 0, new List<SmeltOrderEntry>(), null, null, null, null);
+        long now = long.MaxValue, before = long.MaxValue;
+        for (int k = 0; k < 50; k++)
+        {
+            long t0 = GC.GetAllocatedBytesForCurrentThread();
+            into.Clear(); lines.Clear(); holds.Clear(); into.AddRange(plan); b.LinesOf("Nobody", lines); b.HoldsOf("Nobody", holds);
+            spare = SmeltOrderRules.Signal("Claude", into, 0, lines, holds, null, null, null, spare); bool eq = last.Same(spare);
+            now = Math.Min(now, GC.GetAllocatedBytesForCurrentThread() - t0);
+            long t1 = GC.GetAllocatedBytesForCurrentThread();
+            var old = SmeltOrderRules.Signal("Claude", new List<PlanStep>(plan), 0, b.LinesOf("Nobody"), b.HoldsOf("Nobody"), null, null, null); eq &= last.Sig() == old.Sig();
+            before = Math.Min(before, GC.GetAllocatedBytesForCurrentThread() - t1);
+            if (!eq) { now = -1; break; }
+        }
+        Program.Check(now == 0, $"SORD-REUSE3 a frame with nothing new allocates {now} bytes (made anew and compared as text: {before})");
+        var so = Src("AIShare.SmeltOrder.cs");
+        Program.Check(so.Contains("if (Order.Signals.TryGetValue(me, out var was) && was.Same(sig)) { _sigSpare = sig; return; }") && so.Contains("Order.Signals[me] = sig; _sigSpare = was;"),
+            "SORD-REUSE4 only a signal the book no longer holds is filled again");
+    }
 
     // ---- SORD3 상태 (중1 · 중6 · 하3 · 하7)
     static void States()

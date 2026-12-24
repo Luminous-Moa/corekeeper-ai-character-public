@@ -169,6 +169,7 @@ public static class FirstRepairTests
     {
         var n = AIFirstRepairRules.Decide(With(f => { f.EverPlaced = true; f.Mats = Mats(1, 2, 3, 4); }));
         Check(n.Form == 'N' && n.Field == "repair_station_note" && !n.Carry, "placed once, none of the board in a base's reach (a station out at an outpost far off does not count), none in the bag → the note");
+        Check(Form(With(f => { f.EverPlaced = true; f.LineOpen = true; })) == '\0' && Form(With(f => f.LineOpen = true)) == '\0', "a repair station that stood in a base has its line in state.world.base_gone: no note and no first field beside it");
         Check(Form(With(f => { f.EverPlaced = true; f.StationInMyBag = true; })) == '\0' && Form(With(f => { f.EverPlaced = true; f.BoardStationInBase = true; })) == '\0', "the note: not with one in the bag, not with one standing in a base's reach");
         Check(Form(With(f => { f.EverPlaced = true; f.Near = false; f.Trigger = "periodic"; f.PlanActive = true; f.HostBusy = true; f.OtherWaiting = true; })) == 'N',
             "the note: every member's every report (no lock, ⑤, ⑥ or ③)");

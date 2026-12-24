@@ -39,10 +39,10 @@ public static partial class BasePlanMoveTests
         string t = AIBasePlanAsk.Target(q, qm);
         Program.Check(!t.Contains("?") && t.StartsWith("제작 구역"), $"BASEPLANMOVE R1 (결함 후보 4): a chest slot beside the target whose group is not known yet is said in words ({t})");
 
-        // 5: the game drops the old tile's ledger row when an AI's object is moved
+        // 5: the game drops the old tile's ledger row when a move takes its object off it (AIBaseTidyRun.Off; its places: FACILITYLEDGER N3)
         string run = Regex.Replace(File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBaseTidyRun.cs")).Replace("\r\n", "\n"), @"//[^\n]*", "");
-        int placed = run.IndexOf("AIBasePlanMove.Placed(rec, m, unix);", StringComparison.Ordinal);
-        Program.Check(placed > 0 && run.IndexOf("AIPlacedObjectBook.Moved(", placed, StringComparison.Ordinal) > placed,
-            "BASEPLANMOVE R1 (결함 후보 5): placed on its target, the old tile's ledger row goes at once (not at the next map read)");
+        int placed = run.IndexOf("AIBasePlanMove.Placed(rec, m, unix);", StringComparison.Ordinal), picked = run.IndexOf("AIBasePlanMove.Picked(m, Me, unix); _pickedAt = now;", StringComparison.Ordinal);
+        Program.Check(picked > 0 && placed > picked && run.LastIndexOf("AIBaseTidyRun.Off(m);", picked, StringComparison.Ordinal) > 0,
+            "BASEPLANMOVE R1 (결함 후보 5): struck for the move, the old tile's ledger row goes at once (not at the next map read)");
     }
 }

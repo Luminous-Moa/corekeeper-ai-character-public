@@ -84,6 +84,9 @@ gate nsobs-perf 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/nsobs-pe
 if [ -f "$KG_DATA/current.txt" ]; then gate nsobsjoin-wiring 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/nsobsjoin-wiring.test.mjs"; else line nsobsjoin-wiring "SKIPPED (no KG data at $KG_DATA)"; fi   # gates-out: the observer and lastjoin.mjs together through the real bridge with a fake CLI (port 8397)
 if [ -n "$MEMDB_M2" ]; then gate memrules-migrate 'MEMRULES MIGRATE CHECKS OK' node "$ROOT/Tools/ai-bridge/test/memrules-migrate.mjs" --db "$MEMDB_M2"; else line memrules-migrate "SKIPPED (MEMDB_M2 not set: a copy of a real schema-3 memory.sqlite, migrated and compared with MemIndex.add)"; fi
 gate bridge-wiring 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/bridge-wiring.test.mjs"
+if [ -f "$KG_DATA/current.txt" ]; then gate strategy 'STRATEGY: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/strategy.test.mjs"; else line strategy "SKIPPED (no KG data at $KG_DATA)"; fi
+if [ -f "$KG_DATA/current.txt" ]; then gate surface-multiturn '# pass [1-9][0-9]*' node --test --test-reporter=tap "$ROOT/Tools/ai-bridge/test/surface-multiturn.test.mjs"; else line surface-multiturn "SKIPPED (no KG data at $KG_DATA)"; fi
+if [ -f "$KG_DATA/current.txt" ]; then gate strategy-watch '# pass [1-9][0-9]*' node --test --test-reporter=tap "$ROOT/Tools/ai-bridge/test/strategy-watch.test.mjs"; else line strategy-watch "SKIPPED (no KG data at $KG_DATA)"; fi
 gate llm-run 'LLM RUN: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/llm-run.test.mjs"
 gate llm-secrets 'LLM SECRETS: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/llm-secrets.test.mjs"
 gate llm-api 'LLM API: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/llm-api.test.mjs"

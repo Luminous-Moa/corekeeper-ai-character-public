@@ -17,7 +17,7 @@ import { findGame, createMemoryOpener, memoryIndex } from '../memory.mjs';
 import { viewForCall } from '../select-retrieve.mjs';
 import { cutReport, BIG_CHARS } from '../select-report.mjs';
 import { createSelector } from '../select.mjs';
-import { splitBrief, stripSoloCoop } from '../select-brief.mjs';
+import { composeBrief, splitBrief, stripSoloCoop } from '../select-brief.mjs';
 import { createItemNames } from '../item-names.mjs';
 import { reportTurn } from '../recall-loop.mjs';
 import { assemble, BLOCK_ORDER } from '../assemble.mjs';
@@ -35,14 +35,18 @@ const sections = JSON.parse(fs.readFileSync(path.join(HERE, '../brief-sections.j
 const split = splitBrief(fs.readFileSync(path.join(HERE, '../brief.md'), 'utf8'), sections);
 const maintenance = itemNames.translateText(split.chunks.find((c) => c.id === 'b.do.maintain')?.text || '', { protectQuotes: false });
 ok(maintenance.includes('폐품 조각+재료') && !maintenance.includes('폐품 조각와'), 'salvage names the scrap and returned materials');
-ok(split.ok && split.whole.split('\n').length === 164 && split.chunks.length === 82
+ok(split.ok && split.whole.split('\n').length === 165 && split.chunks.length === 83
   && split.chunks.every(({ id, raw }, i) => raw.startsWith(sections.chunks[i].start)
-    && raw.split('\n').length === (id === 'b.lasting' ? 7 : sections.chunks[i].lines)), 'brief: 164 lines, all 82 chunk starts and lengths');
+    && raw.split('\n').length === (id === 'b.lasting' ? 7 : sections.chunks[i].lines)), 'brief: 165 lines, all 83 chunk starts and lengths');
+{ // the row of the base facilities gone goes with the reports that have them, never in the fixed part
+  const of = (world) => composeBrief(split, { report: { wake: { trigger: 'periodic' }, state: { world } }, name: 'Claude' }), head = '- state.world.base_gone(있을 때):';
+  const some = of({ base_gone: ['f1 Furnace'] }), none = of({ base_gone: [] });
+  ok(some.varying.includes(head) && some.fields.includes('b.f.base_gone') && !none.varying.includes(head) && !some.brief.includes(head) && some.brief === none.brief, 'b.f.base_gone: only with a report that has base_gone'); }
 
 // ---- 1. the decisions against the 4-zone golden hashes on assemble-drive.mjs
 const GOLDEN = {
-  'host_said/none': '20b711b732893e65', 'goal_done/none': '565d31acb5c93847', 'back_up/none': 'de76c5b974f74191', 'periodic/none': 'db8a116a2f697e5c',
-  'host_said/all': '857d97e904371694', 'goal_done/all': 'b863263056949e46', 'back_up/all': 'f412fea0e637c274', 'periodic/all': '9f801135e3f50095',
+  'host_said/none': '1d4da6b8fba167ef', 'goal_done/none': 'db2c0debe905ea6a', 'back_up/none': '4d2bfc8598b3ea6e', 'periodic/none': '5598243001816478',
+  'host_said/all': '7499a0eac16e68e6', 'goal_done/all': '9f0ed20dc6e29852', 'back_up/all': '94bed147b2dbc99a', 'periodic/all': 'c3db36e93be8cd2d',
 };
 const hash = (x) => crypto.createHash('sha256').update(`${x.brief}\n===== TURN =====\n${x.turn}`).digest('hex').slice(0, 16);
 const hashText = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);

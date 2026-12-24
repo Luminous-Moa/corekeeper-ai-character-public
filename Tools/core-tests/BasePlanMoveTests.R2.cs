@@ -67,8 +67,8 @@ public static partial class BasePlanMoveTests
         string run = Src("AIBaseTidyRun.cs"), plan = Src("AIBasePlan.Moves.cs");
         Program.Check(run.Contains("AIBasePlanMove.PlaceStuck(") && run.Contains("AIBasePlanMove.AfterRestoreFail(") && run.Contains("AIBasePlanMove.HoldNow(")
                       && run.Contains("OnTile = m =>") && run.Contains("AIBasePlanMove.Unclaim(mv, ") && run.Contains("AIBasePlanMove.SafeDown(") && run.Contains("AIBasePlanMove.ClaimWhy(")
-                      && Regex.IsMatch(run, @"AIPlacedObjectBook\.Moved\(_movedFrom") && !Regex.IsMatch(run + BasePlanSources.AllCode, @"NameOf\([^)]*\)\}(는|를|가|로)")
+                      && run.Contains("AIBasePlanMove.SafeDown(rec, m, _movedFrom.Value.x, _movedFrom.Value.y, unix);") && !Regex.IsMatch(run + BasePlanSources.AllCode, @"NameOf\([^)]*\)\}(는|를|가|로)")
                       && plan.Contains("AIBasePlanAsk.AskBackLine(rec, m)"),
-            "BASEPLANMOVE R2 (game): the place skill watched (tile taken, 20 s) → nearest free tile → held once; a gone member's unstruck move given back; the safe put-down ends dropped and moves the ledger row; the claim checks the item first; no fixed particle after a name");
+            "BASEPLANMOVE R2 (game): the place skill watched (tile taken, 20 s) → nearest free tile → held once; a gone member's unstruck move given back; the safe put-down ends dropped, back on the tile it came from; the claim checks the item first; no fixed particle after a name");
     }
 }
