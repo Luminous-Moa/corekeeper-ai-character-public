@@ -26,8 +26,8 @@ fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({ aiPlayers: path.j
 fs.writeFileSync(path.join(T, 'fake.mjs'), `
 import fs from 'node:fs';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-export default async function (member, brief, turn, sec, opts = {}) {
-  fs.appendFileSync(${JSON.stringify(SEEN)}, JSON.stringify({ member, brief, turn, sec, tag: opts.tag || null, effort: opts.effort || null, turnPrefix: opts.turnPrefix || '', cacheKeyHint: opts.cacheKeyHint || '', noSeed: !!opts.noSeed }) + '\\n');
+export default async function (member, brief, turn, opts = {}) {
+  fs.appendFileSync(${JSON.stringify(SEEN)}, JSON.stringify({ member, brief, turn, sec: opts.timeoutSec, tag: opts.tag || null, effort: opts.effort || null, turnPrefix: opts.turnPrefix || '', cacheKeyHint: opts.cacheKeyHint || '', noSeed: !!opts.noSeed }) + '\\n');
   const tag = (turn.match(/CASE:(\\w+)/) || [])[1] || 'ok';
   const j = (text, extraUsage = {}) => ({ ok: true, text, ms: 15, detail: '', model: 'fake-model', usage: { input: brief.length + (opts.turnPrefix || '').length + turn.length, output: text.length, ...extraUsage } });
   const review = (turn.match(/case=review-([a-z]+)/) || [])[1];

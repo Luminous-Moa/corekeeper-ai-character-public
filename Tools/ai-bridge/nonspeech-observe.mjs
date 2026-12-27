@@ -42,7 +42,7 @@ export const PATH_RE = /no route|길 ?없음|길을 (?:못|찾지)|길찾기|갈
 const NOT_PATH_CLS = new Set(['no_source', 'only_wait', 'cannot_craft', 'tool_weak', 'bag_no_room', 'share_short', 'chest_unknown', 'boss_firepower', 'boss_defeat', 'boss_missing', 'boss_unsupported']);
 const TAKE_RE = /\btake\s+([A-Za-z0-9_]+)\s+(\d+)\s+chest:(?:[A-Za-z0-9_]+@)?(-?\d+),(-?\d+)/g;
 const CAP = { keys: 8, targets: 8, prev: 12, later: 6, team: 6 };
-// a3: structural report fields from which station coordinates are extracted (never fact / index / prefetch text).
+// a3: structural report fields from which station coordinates are extracted (never fact / prefetch text).
 const STRUCT_RE = /^(state\.world\.places#|state\.world\.team\.base#|state\.world\.can_do\.stations_in_view#|state\.body\.maintain_options#|state\.work\.goal_now\.where$|state\.work\.plan\.)/;
 // what may stand between a name and its tile: "Kind@x,y", "수리대 @x,y", "InventoryChest (x,y)", "작업대 타일 x,y"
 const ATTACH_RE = /^[\s@:(]*(?:타일[\s:]*)?$/;
@@ -82,9 +82,9 @@ export function reportLines(rep) {
 }
 export const textLines = (block, s) => String(s || '').split('\n').map((text, i) => ({ at: `${block}:${i}`, text })).filter((l) => l.text.trim());
 
-// The first input of the call: the sent report as lines, and the fact / index / prefetch blocks as text lines.
-export function firstInput({ sentReport, facts = '', index = '', prefetched = '' }) {
-  return { report: reportLines(sentReport), blocks: [textLines('facts', facts), textLines('index', index), textLines('prefetch', prefetched)].filter((b) => b.length) };
+// The first input of the call: the sent report as lines, and the fact / prefetch blocks as text lines.
+export function firstInput({ sentReport, facts = '', prefetched = '' }) {
+  return { report: reportLines(sentReport), blocks: [textLines('facts', facts), textLines('prefetch', prefetched)].filter((b) => b.length) };
 }
 const blockLines = (F) => (F.blocks || []).flat();
 
@@ -122,7 +122,7 @@ export function attachedPairs(text, nt) {
   if (!sp.length) return [];
   return pairsOf(s).filter((p) => sp.some((n) => n.end <= p.i && p.i - n.end <= ATTACH_MAX && ATTACH_RE.test(s.slice(n.end, p.i))));
 }
-// the input lines where the kind's own tile is within tol of the tile: report lines and the fact / index / prefetch
+// the input lines where the kind's own tile is within tol of the tile: report lines and the fact / prefetch
 // lines, each one line (review R6: no window across lines)
 export function posHits(F, nt, tile, tol = 1) {
   const hits = [];
@@ -150,7 +150,7 @@ export function chestSegments(lines) {
   }
   return out;
 }
-// b1: the chest segment of that tile naming the item, or a fact / index / prefetch line with the item and that tile
+// b1: the chest segment of that tile naming the item, or a fact / prefetch line with the item and that tile
 function stockWhere(F, segs, nt, tile) {
   const w = segs.filter((s) => sameTile(s.tile, tile) && nt.test(s.text)).map((s) => s.at);
   for (const l of blockLines(F)) if (nt.test(l.text) && pairsOf(l.text).some((p) => near(p, tile, 0))) w.push(l.at);
@@ -317,7 +317,7 @@ export const orderKey = (w) => (w.length <= 120 ? w : `${w.slice(0, 100)}…#${c
 // ---------------------------------------------------------------- scene (a)
 const pctOf = (st) => { const p = String(st).match(/(\d+)%/); if (p) return +p[1]; if (/^부서짐/.test(st)) return 0; const f = String(st).match(/(\d+)\/(?:최대 )?(\d+)/); return f && +f[2] > 0 ? Math.round((+f[1] / +f[2]) * 100) : null; };
 const kindByName = (n) => (/MiningPick|Pickaxe|Shovel|Hoe|FishingRod|WaterCan|Drill/.test(n) ? 'tool' : /Armor|Helm|Boots|Gloves|Pants|Breast|Necklace|Ring/.test(n) ? 'armor' : 'weapon');
-const GOOD = /^(쓸 만함|새것|보강됨)/;
+const GOOD = /^(쓸 만함|새것|강화됨|보강됨)/;   // 보강됨: the older logs' word for 강화됨
 // me.gear: "캐는 도구 2개 …: WoodMiningPick[슬롯 5] 쓸 만함(…) · …, CopperMiningPick[슬롯 6, 손] 닳음(…) / 근접 무기 …"; a part whose
 // items all broke starts "쓸 수 있는 캐는 도구 없음", and older logs say "곡괭이 n자루" for the same role
 export function gearRoles(gear) {
@@ -477,7 +477,7 @@ function sceneC(I, F, over, cue) {
   if (!I.S) items.push({ id: 'c1', session: 'same', status: 'lookup_error', why: 'no_index' });
   else {
     const S = I.S, groups = [...S.groups.values()];
-    // in the first input: the report's orders, or the words in a fact / index / prefetch line — the join-end hint block
+    // in the first input: the report's orders, or the words in a fact / prefetch line — the join-end hint block
     // of joinorders (lastjoin.mjs, "지난 접속에서 못 끝낸 호스트 지시") goes into the prefetched lines while it is on
     const texts = blockLines(F).map((l) => sameWords(l.text));
     // 반영 확인 N1: a short instruction (5 letters or fewer: "기지 지켜", "나 따라와") is found only as a quoted string of its own
@@ -647,7 +647,7 @@ export function deepFreeze(o, seen = new Set()) {
 const frozenCopy = (o) => { if (o == null) return o; try { return deepFreeze(structuredClone(o)); } catch { return o; } };
 
 // ---------------------------------------------------------------- one call
-// I: {member, world, reportId, goalRev, report (as the mod sent it), sentReport (in the first turn), facts, index,
+// I: {member, world, reportId, goalRev, report (as the mod sent it), sentReport (in the first turn), facts,
 //     prefetched, search (select.mjs sel.search), selLog (sel.log), baseTurn, ctx (memgraph context()), nowSec}
 // opts: {aReportFixed, budgetMs, clock, sqlite: {reader} | {db: {...}} | null}
 // Each scene: its cue first (cheap); not the cue → cue null; over the budget or an exception → its main items as
@@ -668,7 +668,7 @@ export function observe(input, opts = {}) {
     play: ctx.play, worldDir: ctx.dir ? path.dirname(ctx.dir) : null, nowSec: input.nowSec ?? Date.now() / 1000, nowMs: Date.now(),
     selCut: !!input.selLog?.switches?.cut,
   };
-  const F = firstInput({ sentReport, facts: input.facts, index: input.index, prefetched: input.prefetched });
+  const F = firstInput({ sentReport, facts: input.facts, prefetched: input.prefetched });
   const origLines = reportLines(report);
   const line = {
     v: 2, t: new Date().toISOString(), world: input.world, member: input.member, report_id: input.reportId, goal_rev: input.goalRev, trigger: report.wake?.trigger ?? null,

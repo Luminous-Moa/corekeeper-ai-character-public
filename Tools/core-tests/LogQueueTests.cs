@@ -489,6 +489,35 @@ public static class LogQueueTests
             && mod.Contains("try { string fw = AIFileFlags.Watch.TakeNotice(); if (fw != null) Log(fw); } catch { }")
             && dec.Contains("try { logSync = File.Exists(Path.Combine(Dir, \"logsync.on\")); } catch { }") && dec.Contains("AIPlayerSpikeMod.SetLogSync(logSync);") && mod.Contains("LogQ.Inline = on;"),
             "LS4c. a flush that ran out says so past the queue (WriteDirect); the switch poll's notice is logged from Update; logsync.on (AITestSwitches) turns the queue's Inline on / off");
+        int earlyInit = mod.IndexOf("public void EarlyInit()"), earlyEnd = earlyInit < 0 ? -1 : mod.IndexOf("\n    }\n", earlyInit);
+        string earlyBody = earlyInit < 0 || earlyEnd < 0 ? "" : mod.Substring(earlyInit, earlyEnd - earlyInit);
+        int logFn = mod.IndexOf("public static void Log(string msg)"), logEnd = logFn < 0 ? -1 : mod.IndexOf("\n    }\n", logFn);
+        string logBody = logFn < 0 || logEnd < 0 ? "" : mod.Substring(logFn, logEnd - logFn);
+        int infoFn = mod.IndexOf("public static void LogInfo(string msg)"), infoEnd = infoFn < 0 ? -1 : mod.IndexOf("\n    }\n", infoFn);
+        string infoBody = infoFn < 0 || infoEnd < 0 ? "" : mod.Substring(infoFn, infoEnd - infoFn);
+        int errFn = mod.IndexOf("public static void LogError("), errEnd = errFn < 0 ? -1 : mod.IndexOf("\n    }\n", errFn);
+        string errBody = errFn < 0 || errEnd < 0 ? "" : mod.Substring(errFn, errEnd - errFn);
+        string planner = Src("AIPlanner.cs"), delivery = Src("AIPlanner.Delivery.cs"), wfields = Src("Core/AIWFields.cs"), charStore = Src("AICharacterStore.cs");
+        Program.Check(mod.Contains("private static volatile bool _verboseLog;")
+            && mod.Contains("public static bool VerboseLog => _verboseLog;")
+            && mod.Contains("internal static void SetVerboseLog(bool on) => _verboseLog = on;")
+            && earlyBody.Length > 0 && earlyBody.Contains("Path.Combine(Application.persistentDataPath, \"AIPlayers\", \"log.on\")")
+            && earlyBody.IndexOf("log.on", StringComparison.Ordinal) < earlyBody.IndexOf("LogInfo(", StringComparison.Ordinal)
+            && logBody.Length > 0 && logBody.Contains("if (!_verboseLog) return;") && logBody.Contains("LogInfo(msg);")
+            && infoBody.Length > 0 && !infoBody.Contains("_verboseLog") && infoBody.Contains("Emit(AILogQueue.KLog,")
+            && errBody.Length > 0 && errBody.Contains("Emit(AILogQueue.KError,") && !errBody.Contains("_verboseLog")
+            && dec.Contains("try { logVerbose = File.Exists(Path.Combine(Dir, \"log.on\")); } catch { }")
+            && dec.Contains("AIPlayerSpikeMod.SetVerboseLog(logVerbose);")
+            && dec.Contains("AIPlayerSpikeMod.LogInfo($\"SWITCH-FILE verbose log:")
+            && wfields.Contains("\"AIPlayerSpikeMod._verboseLog\\tX\\t")
+            && mod.Contains("LogInfo($\"STEP 1 OK: SECOND PLAYER SPAWNED on server:")
+            && mod.Contains("LogInfo($\"disposing thin world ({reason})\");")
+            && planner.Contains("AIPlayerSpikeMod.LogInfo($\"PLANNER: bridge url {_bridgeUrl} ({src})\");")
+            && planner.Contains("AIPlayerSpikeMod.LogInfo($\"PLANNER: upper LLM answers again (was: {S._down})\");")
+            && delivery.Contains("AIPlayerSpikeMod.LogInfo($\"PLANNER: upper LLM unavailable ({why});")
+            && delivery.Contains("AIPlayerSpikeMod.LogInfo($\"PLANNER: the bridge does not reply;")
+            && charStore.Contains("st._save.OnDirty = p => AIPlayerSpikeMod.LogError("),
+            "LS4d. release log separation (AIPlayers/log.on): Log gates on _verboseLog (default off), EarlyInit reads log.on once, AITestSwitches watches log.on, LogInfo/LogError always emit, and core lifecycle/bridge/save-failure lines use LogInfo/LogError");
         Program.Check(Src("AIAgents.cs").Contains("AIPlayerSpikeMod.Log($\"LOGQ {secs:F0}s: {AIPlayerSpikeMod.LogQ.WindowLine()}"), "LS5. the 30 s LOGQ line follows EXPWRITER");
 
         // LS6: the switch reads go through the snapshot

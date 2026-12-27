@@ -442,8 +442,8 @@ test('F1-9 integration: build9b2 enforces 4zone forward dual 9-key strict checks
       world_facts_old: oldSides.world_facts,
       obs_facts_old: oldSides.obs_facts,
     };
-    const rb = await rebuildScene(tBase, runDiff, id, sc, 'new', { rebuildIndex: true });
-    sc.blocks = { ...sc.blocks, index: rb.index, resultChain: '' };
+    const rb = await rebuildScene(tBase, runDiff, id, sc, 'new');
+    sc.blocks = { ...sc.blocks, resultChain: '' };
     sc.out = { ...sc.out, brief: rb.brief, turn: rb.turn, sys_hash: rb.sys_hash };
     writeJson(full, sc);
   }
@@ -530,8 +530,8 @@ test('F1-9 integration: build9b2 enforces 4zone forward dual 9-key strict checks
     sc.body.report = fzRep;
     sc.body.goal_facts_old = { ...makeSideSet(true, DUAL_UNIX).goal_facts, last: oldLast };
     sc.body.goal_facts = { ...makeSideSet(false, DUAL_UNIX).goal_facts, last: newLast };
-    const rb = await rebuildScene(tBase, runRc, fileSceneId, sc, 'new', { rebuildIndex: true });
-    sc.blocks = { ...sc.blocks, index: rb.index, resultChain: '' };
+    const rb = await rebuildScene(tBase, runRc, fileSceneId, sc, 'new');
+    sc.blocks = { ...sc.blocks, resultChain: '' };
     sc.out = { ...sc.out, brief: rb.brief, turn: rb.turn, sys_hash: rb.sys_hash };
     writeJson(rcFile, sc);
   };
@@ -1650,9 +1650,8 @@ test('E2E dual 9-key wire payload -> scene-record -> pick -> build9b2 --stage 4z
     ctx: null,
     joinEnd: false,
     memTime: false,
-    memoryIndex: false,
     select: { on: true, switches: { cut: true, facts: true, brief: true }, recall: false, hostName: '', log: { on: true, switches: { cut: true, facts: true, brief: true } } },
-    blocks: { index: '', pf: '', front: '', lastjoin: '', failCarried: '', searchNote: '이번 판단에는 기억 찾아보기(recall)를 쓸 수 없다.', lasting: '', resultChain: '' },
+    blocks: { pf: '', front: '', lastjoin: '', failCarried: '', searchNote: '이번 판단에는 기억 찾아보기(recall)를 쓸 수 없다.', lasting: '', resultChain: '' },
     out: { brief: '', turn: '', sys_hash: '' },
   });
   const writtenFiles = fs.readdirSync(scenesDir).filter((f) => f.endsWith('.json'));
@@ -1671,7 +1670,7 @@ test('E2E dual 9-key wire payload -> scene-record -> pick -> build9b2 --stage 4z
   const pickedId = path.basename(writtenFiles[0], '.json');
   const pickedPath = path.join(tmpRun, 'scenes', `${pickedId}.json`);
   const pickedSc = readJson(pickedPath);
-  const rb = await rebuildScene(tree, tmpRun, pickedId, pickedSc, 'new', { rebuildIndex: true });
+  const rb = await rebuildScene(tree, tmpRun, pickedId, pickedSc, 'new');
   pickedSc.out = { brief: rb.brief, turn: rb.turn, sys_hash: rb.sys_hash };
   writeJson(pickedPath, pickedSc);
 

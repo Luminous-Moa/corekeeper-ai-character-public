@@ -5,7 +5,7 @@ using Unity.Entities;
 static partial class Program {
 static void Sent(InventorySkill s,BodyInput bi)=>s.NoteUseEmitted(bi.slot,bi.primary,bi.secondary);
 static void Suppressed(InventorySkill s,BodyInput bi)=>s.NoteUseEmitted(bi.slot,false,false);
-static AIGoal UseGoal(World w,Entity p,ObjectID item,int slot=-1){var g=new AIGoal{kind=GoalKind.Use,item=item,slot=slot,count=1};Goal(w,p,g);AIExperience.Meals=0;AICraft.RefuseQueue=false;return g;}
+static AIGoal UseGoal(World w,Entity p,ObjectID item,int slot=-1,int count=1){var g=new AIGoal{kind=GoalKind.Use,item=item,slot=slot,count=count};Goal(w,p,g);AIExperience.Meals=0;AICraft.RefuseQueue=false;return g;}
 static AIInventoryMove UseRow(World w,Entity p,out string why){var c=AIInventory.ScriptUseRow(w,p,out why);return c?.inventory;}
 static void UseGoalCases(){
  // the row: a named slot, the first carried slot, the absence reasons
@@ -129,7 +129,9 @@ static void UseGoalCases(){
   s=Use();Cut(s);
   Check(AICraft.Requests.Count==0&&!s.Reason.Contains("되돌리기"),"U cut before the swap is asked: no request");
   s=Use(false);s.Tick(w,p,0);Swap(w,m);s.Tick(w,p,0.1f);Cut(s);
-  Check(AICraft.Requests.Count==1&&!s.Reason.Contains("되돌리기"),"U cut with a hotbar slot that was empty: no swap back");
+  Check(AICraft.Requests.Count==2&&AICraft.Requests[1].mode=="swap"&&AICraft.Requests[1].from==12&&AICraft.Requests[1].to==0&&s.Reason.Contains(askedBack),"U cut with an originally empty hotbar still holding remaining items: restores remaining stack back to source slot");
+  s=Use(false);s.Tick(w,p,0);Swap(w,m);s.Tick(w,p,0.1f);b[0]=default;Cut(s);
+  Check(AICraft.Requests.Count==1&&!s.Reason.Contains("되돌리기"),"U cut with an originally empty hotbar that is now empty: no swap back");
   s=Use();s.Tick(w,p,0);Swap(w,m);s.Tick(w,p,0.1f);b[1]=Item(ObjectID.CopperOre,0,3);Cut(s);
   Check(AICraft.Requests.Count==1&&b[1].objectID==ObjectID.CopperOre,"U cut with another item in the hotbar slot: it is not pushed out");
   s=Use();s.Tick(w,p,0);Swap(w,m);s.Tick(w,p,0.1f);AICraft.RefuseQueue=true;Cut(s);AICraft.RefuseQueue=false;
@@ -161,6 +163,34 @@ static void UseGoalCases(){
  (w,p,b)=Setup();b[3]=Item(ObjectID.Mushroom,0,2);UseGoal(w,p,ObjectID.Mushroom);m=UseRow(w,p,out why);
  s=new InventorySkill(m);s.Start(w,p,0);s.Tick(w,p,0);bi=s.Tick(w,p,0.5f);Sent(s,bi);s.Status=SkillStatus.Cancelled;s.Reason="전투 시작";s.Cleanup(w);
  Check(s.UseInputSent&&s.ConfirmedWork==0&&s.Reason.Contains("보낸 뒤"),"U cancel after the input: sent stays true, confirmed 0, the end says so");
+
+ // multi-count continuous consumption: 1 swap in, consecutive consumes with 0.15s release gap, 1 restore out
+ (w,p,b)=Setup();b[0]=Item(ObjectID.CopperSword);for(int i=1;i<10;i++)b[i]=Item(ObjectID.Wood,0,5);b[12]=Item(ObjectID.Mushroom,0,5);
+ UseGoal(w,p,ObjectID.Mushroom,-1,3);m=UseRow(w,p,out why);
+ Check(m!=null&&m.from==12&&m.to==1&&m.count==3,"U multi-count row: targets count=3 from slot 12");
+ s=new InventorySkill(m);s.Start(w,p,0);s.Tick(w,p,0);Swap(w,m);s.Tick(w,p,0.1f);
+ bi=s.Tick(w,p,0.6f);Sent(s,bi);b[1]=Item(ObjectID.Mushroom,0,4);bi=s.Tick(w,p,0.8f);
+ bool after1=s.Status==SkillStatus.Running&&s.ConfirmedWork==1&&!s.UseInputSent&&!bi.secondary;
+ bi=s.Tick(w,p,0.9f);bool duringGap=!bi.secondary;
+ bi=s.Tick(w,p,1.0f);Sent(s,bi);b[1]=Item(ObjectID.Mushroom,0,3);bi=s.Tick(w,p,1.2f);
+ bool after2=s.Status==SkillStatus.Running&&s.ConfirmedWork==2&&!s.UseInputSent&&!bi.secondary;
+ bi=s.Tick(w,p,1.4f);Sent(s,bi);b[1]=Item(ObjectID.Mushroom,0,2);s.Tick(w,p,1.6f);
+ bool restoring3=s.Status==SkillStatus.Running&&s.ConfirmedWork==3&&!s.UseInputSent&&AICraft.Requests.Count==2;
+ Swap(w,m);s.Tick(w,p,1.7f);
+ Check(after1&&duringGap&&after2&&restoring3&&s.Status==SkillStatus.Done&&s.ConfirmedWork==3&&AIExperience.Meals==3&&b[1].objectID==ObjectID.Wood&&b[12].objectID==ObjectID.Mushroom&&b[12].amount==2&&AICraft.Requests.Count==2,
+  "U multi-count full hotbar: 1 swap in, 3 consecutive consumes with release gap, 1 restore out ("+s.Reason+")");
+
+ // multi-count with empty hotbar: remaining stack is restored back to original bag slot
+ (w,p,b)=Setup();b[12]=Item(ObjectID.Mushroom,0,5);
+ UseGoal(w,p,ObjectID.Mushroom,12,3);m=UseRow(w,p,out why);
+ s=new InventorySkill(m);s.Start(w,p,0);s.Tick(w,p,0);Swap(w,m);s.Tick(w,p,0.1f);
+ bi=s.Tick(w,p,0.6f);Sent(s,bi);b[0]=Item(ObjectID.Mushroom,0,4);s.Tick(w,p,0.8f);
+ bi=s.Tick(w,p,1.0f);Sent(s,bi);b[0]=Item(ObjectID.Mushroom,0,3);s.Tick(w,p,1.2f);
+ bi=s.Tick(w,p,1.4f);Sent(s,bi);b[0]=Item(ObjectID.Mushroom,0,2);s.Tick(w,p,1.6f);
+ bool emptyRestoring=s.Status==SkillStatus.Running&&AICraft.Requests.Count==2&&AICraft.Requests[1].from==12&&AICraft.Requests[1].to==0;
+ Swap(w,m);s.Tick(w,p,1.7f);
+ Check(emptyRestoring&&s.Status==SkillStatus.Done&&s.ConfirmedWork==3&&b[0].objectID==ObjectID.None&&b[12].objectID==ObjectID.Mushroom&&b[12].amount==2,
+  "U multi-count empty hotbar: remaining stack restored to bag slot 12 ("+s.Reason+")");
 
  // DirectUseTick structured failure shapes: pairs differing only in slot/variation/count merge into 1 failure group
  {

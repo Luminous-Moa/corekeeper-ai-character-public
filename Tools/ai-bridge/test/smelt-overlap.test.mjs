@@ -3,6 +3,7 @@
 // Run: node test/smelt-overlap.test.mjs
 import fs from 'node:fs';
 import path from 'node:path';
+import { withQueryGuide } from '../memory.mjs';
 import { fileURLToPath } from 'node:url';
 import { STATES, situationsOf, loadTable } from '../select-retrieve.mjs';
 import { readWorldFacts } from '../worldfacts.mjs';
@@ -40,13 +41,8 @@ const raw = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'select-bridge.json
 ok(raw.situations.smelt_overlap?.when?.state === 'smelt_overlap' && raw.situations.smelt_deferred?.when?.state === 'smelt_deferred' && !raw.situations.smelt_overlap.when.trigger,
   'both situations are tied to a state (a trigger would miss a smelt_overlap merged into another one)');
 
-console.log('no memory search for a smelt_overlap report (plan.mjs)');
-const plan = fs.readFileSync(path.join(HERE, '..', 'plan.mjs'), 'utf8');
-ok(plan.includes("const overlap = trig === 'smelt_overlap';") && plan.includes('const noSearch = !cfg.recall || !ctx || capRetry || overlap;') && plan.includes("'제련 겹침 판단은 보고의 timeline(smelt_overlap) 사실로 한다'"),
-  'trigger smelt_overlap → noSearch, with its own words (a merged one keeps its trigger\'s rule)');
-
 console.log('the brief (brief.md, brief-sections.json)');
-const S = splitBrief(fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8'));
+const S = splitBrief(withQueryGuide(fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8')));
 const ov = S.chunks.find((c) => c.id === 'b.f.smelt_overlap'), df = S.chunks.find((c) => c.id === 'b.f.smelt_deferred');
 ok(S.ok && S.notes.length === 0, `the brief splits as its table says (${S.why || ''}${S.notes.join('; ')})`);
 ok(ov && ov.kind === 'field' && ov.follows.includes('timeline:smelt_overlap') && ov.text.startsWith('- timeline(smelt_overlap):') && df && df.kind === 'field' && df.follows.includes('state.world.smelt_deferred') && df.text.startsWith('- state.world.smelt_deferred(있을 때):'),

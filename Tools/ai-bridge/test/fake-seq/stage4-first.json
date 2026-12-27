@@ -49,7 +49,6 @@
         "stderr_api_override": false,
         "calls": 1,
         "searches": 0,
-        "index_chars": 0,
         "prefetch_used": false,
         "recall_summary": ""
       }
@@ -89,7 +88,6 @@
         "stderr_api_override": false,
         "calls": 1,
         "searches": 0,
-        "index_chars": 0,
         "prefetch_used": false,
         "recall_summary": ""
       }
@@ -130,7 +128,6 @@
         "stderr_api_override": false,
         "calls": 1,
         "searches": 0,
-        "index_chars": 0,
         "prefetch_used": false,
         "recall_summary": ""
       }
@@ -178,7 +175,6 @@
         "stderr_api_override": false,
         "calls": 1,
         "searches": 0,
-        "index_chars": 0,
         "prefetch_used": false,
         "recall_summary": ""
       }
@@ -218,7 +214,6 @@
         "stderr_api_override": false,
         "calls": 1,
         "searches": 0,
-        "index_chars": 0,
         "prefetch_used": false,
         "recall_summary": ""
       }
@@ -259,7 +254,6 @@
         "stderr_api_override": false,
         "calls": 1,
         "searches": 0,
-        "index_chars": 0,
         "prefetch_used": false,
         "recall_summary": ""
       }

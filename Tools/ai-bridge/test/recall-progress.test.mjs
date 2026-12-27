@@ -90,7 +90,6 @@ for (const [cls, text] of Object.entries({
 }
 assert.doesNotMatch(query(base, { ...follow, rel: 'goal_start' }, true), /수확 목표|x=14/);
 assert.doesNotMatch(query(base, { ...goal, before: 5 }, true), /목표 기준|x=14/);
-assert.doesNotMatch(runQueries(base, [goal], { maxQ: 0, wantTiles: true }).text, /목표 기준|x=14/);
 const noCount = rows();
 noCount[2].d = { ...first, text: '@Claude 밭에서 원기베리 수확해 줘.' };
 noCount[1].d.text = noCount[2].d.text;
@@ -115,7 +114,7 @@ for (const [d, value] of [[less, /12\/13.*수확 12칸.*목표 15칸·범위 판
 }
 assert.match(renderBoth(rows({ done_n: 12, done_m: 15 }), goal), /12\/15.*목표 12\/15칸, 목표 기준 3칸 남음/);
 const facility = { act: 'smelt.put', where: 'station:Furnace@88,-11', item: 'CopperBar', ok: 1, fail: 2, tiles: [[88, -11]] };
-assert.equal(renderBoth(rows({ acts: [harvest, facility] }), goal, true), renderBoth(rows({ acts: [harvest] }), goal, true));
+assert.match(renderBoth(rows({ acts: [harvest, facility] }), goal, true), /한 일: 화로에 넣기 CopperBar station:Furnace@88,-11\(실패 2\)/);
 assert.doesNotMatch(renderBoth(rows({ key: 'smelt:CopperBar', item: 'CopperBar', acts: [facility] }), follow, true), /smelt.put|x=88|실패 기록 2건/);
 const dup = renderBoth(rows({ acts: [harvest, harvest] }), goal);
 assert.equal(dup.match(/수확 목표/g)?.length, 1);
@@ -482,7 +481,7 @@ blockedStore[3].d.outcome = 'blocked';
 const wordsOnly = [e('chat', { role: 'host', from: 'Luminous', text: 'store:WoodSword → 완료' }), stored[0], stored[2]];
 for (const text of [renderBoth(blockedStore, storeGoal), renderBoth(wordsOnly, host), renderBoth(wordsOnly, storeGoal),
   renderBoth(rows({ outcome: 'completed' }), goal), query(storeCtx, { ...follow, rel: 'goal_start' }),
-  query(storeCtx, { ...storeGoal, before: 2 }), runQueries(storeCtx, [goal, storeGoal], { maxQ: 1 }).text]) {
+  query(storeCtx, { ...storeGoal, before: 2 }), runQueries(storeCtx, [goal]).text]) {
   assert.ok(!text.includes(limit), text);
 }
 // The chain only shows 12 keys and the final run. A hidden key must not
@@ -502,9 +501,8 @@ function chain(items) {
 const grouped = renderBoth(chain(['WoodSword', 'WoodSword', 'CopperOre']), host);
 assert.ok(grouped.includes('store:WoodSword 2번(완료 2) (' + limit + ')'), grouped);
 const hidden = chain([...Array.from({ length: 12 }, (_, i) => 'Item' + i), 'WoodSword', 'CopperOre']);
-const clippedChain = renderBoth(hidden, host);
-assert.match(clippedChain, /목표별:.*외 2 · 마지막: .*gather:CopperOre/);
-assert.ok(!clippedChain.includes(limit));
+const longChain = renderBoth(hidden, host);
+assert.match(longChain, /목표별:.* · 마지막: .*gather:CopperOre/);
 assert.ok(runQueries(context(hidden), [host, storeGoal]).text.includes('store:WoodSword → 완료 (' + limit + ')'));
 console.log('Store completion limits OK');
 // C2. Opening the start by event, run or place cannot disclose the end. Only
@@ -668,7 +666,7 @@ for (const value of [0, 3]) {
   assert.match(renderBoth(list, follow), new RegExp('가방 기준 획득 ' + value + '개'));
 }
 
-// Farm query isolation: chest/maintenance acts in goal_end.acts never skew multiFarm missing/unknown or farmFold.
+// Farm query isolation: chest/maintenance acts in goal_end.acts never skew multiFarm missing/unknown.
 {
   const takeOnlyRun = e('goal_end', { ...end, acts: [{ act: 'take', item: 'HeartBerrySeed', where: 'chest:42,10', ok: 1, tiles: [[42, 10]] }], run: sess + '.91' }, sess + '.91');
   const takeUnkRun = e('goal_end', { ...end, acts: [{ act: 'take', item: 'HeartBerrySeed', where: 'chest:42,10', tiles: [[42, 10]] }, harvest], run: sess + '.92' }, sess + '.92');
@@ -676,20 +674,5 @@ for (const value of [0, 3]) {
   const farmSum = renderBoth(farmWithTake, goal);
   assert.match(farmSum, /동작 기록 미상 1건/);
   assert.doesNotMatch(farmSum, /성공 수 미상/);
-
-  const farmWithSeedTake = e('goal_end', {
-    ...end, key: 'farm:HeartBerry', item: 'HeartBerry', tile: [14, -5], run: sess + '.93',
-    acts: [harvest, { act: 'take', item: 'Wood', where: 'chest:42,10', ok: 1, tiles: [[42, 10]] }],
-  }, sess + '.93');
-  const filler = Array.from({ length: 26 }, (_, i) => e('goal_end', {
-    key: 'gather:Wood', kind: 'gather', item: 'Wood', count: 5, got: 5, outcome: 'completed',
-    source: 'llm', source_raw: `llm:claude#${100 + i}`, tile: [14, -5], run: `${sess}.${200 + i}`,
-    acts: [{ act: 'store', item: 'HeartBerry', where: 'chest:42,10', ok: 1, tiles: [[42, 10]] }],
-  }, `${sess}.${200 + i}`));
-  const nearList = [farmWithSeedTake, ...filler];
-  const foldedOut = runQuery(context(nearList), { q: 'near', place: 'tile:14,-5', radius: 10, show: 'goal' }, { nearFarmKey: 'farm:HeartBerry' }).text;
-  assert.match(foldedOut, /r:ed000002\.93/);
-  assert.match(foldedOut, /목표 끝 26/);
-  assert.doesNotMatch(foldedOut, /r:ed000002\.200/);
 }
 console.log('RECALL PROGRESS CHECKS OK');

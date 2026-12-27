@@ -13,7 +13,7 @@ internal static partial class RecordedExperience
 foreach ($decl in @(
     'private sealed class State\b', 'public static string KeyOf\(', 'private static bool Alive\(',
     'public static void GoalStarting\(', 'public static void GoalEnding\(', 'public static void StepNotStarted\(',
-    'private static ExpEndExtra EndExtra\(', 'private static string WorkArea\(',
+    'public static void NoteUseCarried\(', 'private static ExpEndExtra EndExtra\(', 'private static string WorkArea\(',
     'public static void OnReset\(', 'private static ExpRecorder RecHeld\(',
     'private static ExpRecorder FacilityRecorder\(', 'internal static ExpRun FacilityRun\(',
     'internal static string CurrentOpenRunId\(', 'internal static void ChestOk\(',
@@ -21,8 +21,8 @@ foreach ($decl in @(
     'internal static void NoteFacilityNoPath\(', 'internal static bool TryFindLiveFacilityNoPath\(',
     'internal static long CurrentFailToken\(', 'internal static ReportFailRefSnapshot SnapshotFailRefs\(',
     'internal static void FacilityOk\(', 'internal static ExpRun OpenRun\(',
-    'internal static long Act\(', 'private static void ActFailed\(',
-    'public static void Order\(', 'private static List<string> HostEnts\(', 'private static string Place\(',
+    'internal static long Act\(', 'internal static void ActAround\(', 'private static void ActFailed\(',
+    'public static void Order\(', 'private static List<string> HostEnts\(', 'private static string Place\(', 'private static string Here\(', 'private static string PlaceAt\(',
     'private static string AboutJson\(', 'public static void PlanResult\(', 'private static void PlanResultRecord\('))
 {
     $experience += Get-Member $experienceLines $decl 'AIExperience member'

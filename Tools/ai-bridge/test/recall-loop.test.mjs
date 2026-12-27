@@ -1,106 +1,83 @@
-// Offline tests of recall-loop.mjs (design 7.1-5): a fake chat and a fake clock drive the loop through every case.
+// Offline tests of recall-loop.mjs: a fake chat drives the loop.
 // Run: node test/recall-loop.test.mjs
-import { recallLoop, composeTurn, recallSummary, PrefetchStore, CAP_WORDS, firstJson } from '../recall-loop.mjs';
+import { recallLoop, reportTurn, recallSummary, usageSum, PrefetchStore, firstJson } from '../recall-loop.mjs';
+import { PAGE_CHARS, fitRoom } from '../memquery.mjs';
 
 let fails = 0, checks = 0;
 const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`  [FAIL] ${what}${extra ? `\n         ${extra}` : ''}`); } else console.log(`  [OK] ${what}`); };
 
-// fake clock and chat: each scripted answer takes `secs` of fake time
-function rig(script, { start = 0, recvAt = start } = {}) {
-  let t = start;
-  const seen = [];
-  const chat = async (turn, timeoutSec) => {
+// fake chat: the scripted answers one after another. runQueries gives `size` characters a query, as much as fits
+function rig(script, { size = 20 } = {}) {
+  const seen = [], runs = [];
+  const chat = async (turn, { followUp } = {}) => {
     const step = script[Math.min(seen.length, script.length - 1)];
-    seen.push({ turn, timeoutSec });
-    // the call honours its limit like run.mjs: past it the process is killed
-    const kill = timeoutSec * 1000, took = Math.min((step.secs ?? 5) * 1000, kill);
-    t += took;
-    if ((step.secs ?? 5) * 1000 > kill) return { ok: false, text: '', ms: took, detail: 'exit=-2 (timeout)' };
-    if (step.fail) return { ok: false, text: '', ms: took, detail: step.fail };
-    return { ok: true, text: typeof step.a === 'string' ? step.a : JSON.stringify(step.a), ms: took, usage: { input: turn.length, output: 10 } };
+    seen.push({ turn, followUp });
+    return { ok: true, text: typeof step.a === 'string' ? step.a : JSON.stringify(step.a), ms: 1000, usage: step.usage || { input: 1000, output: 10 } };
   };
-  const runs = [];
-  const runQueries = (qs, o) => { runs.push(qs); return { text: `RESULT(${JSON.stringify(qs).slice(0, 60)})`, log: (Array.isArray(qs) ? qs : []).slice(0, o?.maxQ ?? 3).map((q) => ({ q: q?.q, target: q?.target ?? null, hits: 2, chars: 30 })) }; };
-  return { chat, runQueries, now: () => t, seen, runs, recvAt, advance: (ms) => { t += ms; } };
+  const runQueries = (qs, { room }) => {
+    runs.push(qs);
+    const list = Array.isArray(qs) ? qs : [], fits = fitRoom(list.map((q) => ({ name: JSON.stringify(q), text: `R(${q.target})`.padEnd(size, '.') })), room);
+    return { text: fits.map((f) => f.text).join('\n'), items: list.map((q, i) => ({ q, sent: fits[i].sent })), failRefs: [{ id: 77 }],
+      log: list.map((q, i) => ({ q: q.q, target: q.target, hits: 2, ...(fits[i].sent ? {} : { sent: false }) })) };
+  };
+  return { chat, runQueries, seen, runs };
 }
 const FOR = { report: 7, goal_rev: 3 };
 const SET = { decision: 'set', for: FOR, goal: { do: 'explore' }, why: 'x' };
-const REC = (n = 1) => ({ decision: 'recall', for: FOR, recall: Array.from({ length: n }, (_, i) => ({ q: 'about', target: `o:30${i}` })), why: 'look' });
-const go = (r, o = {}) => recallLoop({ chat: r.chat, runQueries: r.runQueries, baseTurn: 'BASE', recvAt: r.recvAt, now: r.now, p90Sec: 6, ...o });
+const REC = (...targets) => ({ decision: 'recall', for: FOR, recall: targets.map((t) => (typeof t === 'object' ? t : { q: 'about', target: `o:${t}` })), why: 'look' });
+const go = (r, o = {}) => recallLoop({ chat: r.chat, runQueries: r.runQueries, baseTurn: 'BASE', ...o });
 
-console.log('recall -> set');
-{ const r = rig([{ a: REC() }, { a: SET }]); const o = await go(r);
-  ok(o.answer?.decision === 'set' && o.calls.length === 2 && o.searches === 1, `2 calls, 1 search (${o.calls.length}, ${o.searches})`);
-  ok(!('recall' in o.answer) && !('prefetch' in o.answer), 'answer to the mod has no recall/prefetch');
-  ok(r.seen[1].turn.includes('검색 결과:') && r.seen[1].turn.includes('남은 검색: 1번'), 'second call carries the results and the searches left'); }
+console.log('it searches as many times and as many queries as asked');
+{ const r = rig([{ a: REC(1, 2, 3, 4, 5) }, { a: REC(6) }, { a: REC(7) }, { a: REC(8) }, { a: REC(9) }, { a: REC(10) }, { a: { ...SET, prefetch: [1, 2, 3, 4].map((n) => ({ q: 'about', target: `o:${n}` })) } }]), o = await go(r);
+  ok(o.answer?.decision === 'set' && o.searches === 6 && r.runs[0].length === 5 && o.end === 'answer', `6 searches, 5 queries in one (${o.searches}, ${r.runs[0].length})`);
+  ok(o.prefetch.length === 4 && !('prefetch' in o.answer) && !('recall' in o.answer), 'the reservation is carried apart, all of it');
+  ok(r.seen[6].turn.startsWith('BASE') && r.seen[6].turn.includes('R(o:1)') && r.seen[6].turn.includes('R(o:10)') && !r.seen[6].followUp.includes('R(o:9)') && r.seen[6].followUp.includes('R(o:10)'), 'the whole turn holds every result, the follow-up only the new one'); }
 
-console.log('recall -> recall -> set');
-{ const r = rig([{ a: REC() }, { a: REC() }, { a: SET }]); const o = await go(r);
-  ok(o.answer?.decision === 'set' && o.calls.length === 3 && o.searches === 2, `3 calls, 2 searches (${o.calls.length}, ${o.searches})`);
-  ok(r.seen[2].turn.includes('(1/2)') && r.seen[2].turn.includes('(2/2)'), 'both searches shown in the last call'); }
+console.log('the same queries again end the search');
+{ const r = rig([{ a: REC(1, 2) }, { a: REC(2) }, { a: REC({ target: 'o:1', q: 'about', page: 2 }) }, { a: REC(1) }, { a: REC(2, 1) }, { a: SET }]), o = await go(r);
+  ok(o.answer?.decision === 'set' && o.end === 'repeat' && r.runs.length === 2, `another page is another query; two rounds of nothing new are the end (${o.end}, runs ${r.runs.length})`);
+  ok(/이 질의의 결과는 위에 있다/.test(r.seen[2].followUp) && /^같은 질의가 이어져/.test(r.seen[5].followUp), 'told once, then asked to answer');
+  const m = rig([{ a: REC(1) }, { a: REC(1) }, { a: REC(1, 2) }, { a: REC(2) }, { a: SET }]), om = await go(m);
+  ok(om.end === 'answer' && JSON.stringify(m.runs.map((q) => q.map((x) => x.target))) === '[["o:1"],["o:2"]]' && m.seen[3].followUp.includes('이미 위에 있음: {"q":"about","target":"o:1"}'), 'a new query beside an old one: only the new one runs, and the count starts again');
+  const p = rig([{ a: REC(1) }]), op = await go(p);
+  ok(op.error === 'parse' && op.calls.length === 4 && !/["]/.test(op.detail), `a recall in the last call is a parse error in plain words (${op.detail})`); }
 
-console.log('over the cap -> "answer now" -> set; again recall -> parse');
-{ const r = rig([{ a: REC() }, { a: REC() }, { a: REC() }, { a: SET }]); const o = await go(r);
-  ok(o.answer?.decision === 'set' && o.calls.length === 4 && o.searches === 2 && r.runs.length === 2, `4 calls, the 3rd recall ran no queries (${o.calls.length}, runs ${r.runs.length})`);
-  ok(r.seen[3].turn.includes('검색은 더 할 수 없다') && r.seen[3].turn.includes(CAP_WORDS), 'the extra call says no more searches');
-  const r2 = rig([{ a: REC() }, { a: REC() }, { a: REC() }, { a: REC() }]); const o2 = await go(r2);
-  ok(o2.error === 'parse' && o2.capHit && o2.detail.includes(CAP_WORDS) && !/["]/.test(o2.detail), `then recall again -> parse, plain detail (${o2.detail})`);
-  ok(o2.calls.length === 4 && r2.runs.length === 2, 'no new loop: 4 calls, 2 searches');
-  const r3 = rig([{ a: REC() }, { a: SET }]); const o3 = await go(r3, { noSearch: true });
-  ok(o3.answer?.decision === 'set' && r3.runs.length === 0 && o3.calls.length === 2, "the mod's retry after the cap: 0 searches (asked to answer now)"); }
+console.log('what fits in the conversation');
+{ const used = (n) => ({ input: n, output: 0 }), r = rig([{ a: REC(1, 2), usage: used(171000) }, { a: REC(2), usage: used(100000) }, { a: SET }], { size: 6000 }), o = await go(r);
+  ok(r.seen[1].followUp.includes('R(o:1)') && r.seen[1].followUp.includes('(남은 자리가 모자라 싣지 않음: {"q":"about","target":"o:2"}. 더 좁게 물으면 실린다)') && r.seen[2].followUp.includes('R(o:2)') && o.end === 'answer', 'a query that did not fit is named, and asked again it is put in');
+  const f = rig([{ a: REC(1), usage: used(179000) }, { a: REC(2), usage: used(179100) }, { a: SET }], { size: 6000 }), of = await go(f);
+  ok(of.answer?.decision === 'set' && of.end === 'context' && f.seen[1].followUp.includes('"o:1"') && f.runs.length === 2 && f.seen[2].followUp.includes('싣지 못한 질의: {"q":"about","target":"o:2"}.'), 'nothing fitted: told to ask more narrowly; nothing again: the last call');
+  const g = rig([{ a: REC(1), usage: used(179000) }, { a: REC(2), usage: used(100000) }, { a: REC(1), usage: used(179000) }, { a: SET }], { size: 6000 }), og = await go(g);
+  ok(og.end === 'answer' && g.runs.length === 3, 'one that fitted in between: the count starts again');
+  const u = rig([{ a: REC(1), usage: {} }, { a: REC(2), usage: {} }, { a: SET }], { size: 6000 }), ou = await go(u, { held: { tokens: 170000, chars: 9000 } });
+  ok(ou.end === 'context', 'a reply without a usage: the tokens held before and the characters since are counted'); }
 
-console.log('30 s window, too little time');
-{ const r = rig([{ a: REC(), secs: 31 }, { a: SET }]); const o = await go(r);
-  ok(r.runs.length === 0 && o.answer?.decision === 'set', 'first answer after 31 s: no search, asked to answer now');
-  ok(r.seen[1].turn.includes('오래되어'), 'the reason is said');
-  const r2 = rig([{ a: REC(), secs: 5 }, { a: SET }], { start: 0, recvAt: -95000 }); const o2 = await go(r2, { searchWindowMs: 200000 });
-  ok(r2.runs.length === 0 && r2.seen[1].turn.includes('남은 시간이 모자라'), 'little time left: no search');
-  ok(o2.answer?.decision === 'set', 'and still an answer'); }
+console.log('a closed connection stops it; no memory: no search');
+{ let gone = false;
+  const r = rig([{ a: REC(1) }, { a: SET }]), o = await go({ ...r, chat: async (...a) => { const x = await r.chat(...a); gone = true; return x; } }, { aborted: () => gone });
+  ok(o.error === 'aborted' && o.end === 'aborted' && r.seen.length === 1 && r.runs.length === 0, 'closed after the first call: no search, no second call');
+  let after = false;
+  const q = rig([{ a: REC(1) }, { a: SET }]), oq = await go({ ...q, runQueries: (...a) => { after = true; return q.runQueries(...a); } }, { aborted: () => after });
+  ok(oq.error === 'aborted' && oq.rounds[0].sent === false && oq.rounds[0].failRefs[0].id === 77, 'closed after a search: its results count as not delivered');
+  const s = rig([{ a: REC(1) }, { a: REC(1) }]), os = await go(s, { noSearch: true, noSearchWhy: '이번에는 기억을 읽을 수 없다' });
+  ok(os.error === 'parse' && s.runs.length === 0 && s.seen.length === 2 && os.detail.includes('이번에는 기억을 읽을 수 없다'), `no memory: asked once more to answer, then its own reason (${os.detail})`); }
 
-console.log('per-call limits, a long check before the first call');
-{ const r = rig([{ a: REC(), secs: 10 }, { a: SET }]); await go(r, { p90Sec: 10 });
-  ok(r.seen[0].timeoutSec === 90, `first call: min(90, 120 - room) = 90 (${r.seen[0].timeoutSec})`);
-  ok(r.seen[1].timeoutSec <= 120 - 10 - 3 && r.seen[1].timeoutSec >= 80, `second call gets the time left (${r.seen[1].timeoutSec})`);
-  const late = rig([{ a: SET }], { start: 0, recvAt: -50000 }); await go(late, { p90Sec: 10 });
-  ok(late.seen[0].timeoutSec === 120 - 50 - 20, `45-50 s of checks first: the first call gets ${late.seen[0].timeoutSec} s (deadline from the request)`);
-  const none = rig([{ a: SET }], { start: 0, recvAt: -115000 }); const o = await go(none);
-  ok(o.error === 'timeout' && none.seen.length === 0 && o.deadlineHit, 'under 8 s left: no call, timeout'); }
+console.log('odd replies, the reservation store, the usage of a decision');
+{ const e = rig([{ a: { ...REC(), recall: [] } }, { a: SET }]), oe = await go(e);
+  ok(e.runs.length === 1 && oe.answer?.decision === 'set', 'an empty recall gets the words that say how to ask');
+  const bad = await go(rig([{ a: 'no json here' }]));
+  ok(bad.answer === null && !bad.error && bad.end === 'error', 'no JSON: answer null (the bridge reports parse)');
+  const u = usageSum((await go(rig([{ a: REC(1) }, { a: SET }]))).calls);
+  ok(u.input === 2000 && u.output === 20, 'usageSum adds the calls');
+  let t = 0; const st = new PrefetchStore(30 * 60000, () => t), five = [1, 2, 3, 4, 5].map((n) => ({ q: 'about', target: `o:${n}` }));
+  st.put('w/claude', five);
+  const p1 = st.take('w/claude');
+  ok(p1.queries.length === 5 && !st.take('w/claude'), 'all of it, used once');
+  st.giveBack('w/claude', p1); ok(st.take('w/claude') === p1, 'given back when the request ended before any CLI call');
+  st.put('w/claude', five); t += 31 * 60000; ok(st.take('w/claude') === null, 'dropped after 30 min'); }
 
-console.log('제련 겹침 커밋 B: a slow member\'s first call is not cut for a search it has no time for (design 6장)');
-{ const g = rig([{ a: SET }]); const o = await go(g, { p90Sec: 73 });
-  ok(g.seen[0].timeoutSec === 90 && g.seen[0].turn.includes('남은 시간이 모자라 검색은 더 할 수 없다.') && o.answer?.decision === 'set',
-    `p90 73, deadline 120: the first call gets min(maxCallSec 90, 120 - 3) = ${g.seen[0].timeoutSec} s, marked the last (no search) — was 120 - 3 - 83 = 37 s`);
-  const g2 = rig([{ a: SET }]); await go(g2, { p90Sec: 73, maxCallSec: 120 });
-  ok(g2.seen[0].timeoutSec >= 100, `with a per-call cap of 120 the first call gets ${g2.seen[0].timeoutSec} s (≥ 100)`);
-  const g3 = rig([{ a: REC() }]); const o3 = await go(g3, { p90Sec: 73 });
-  ok(o3.error === 'parse' && g3.seen.length === 1 && o3.searches === 0, 'a recall in that last call is a parse error (no search, no second call)');
-  const f = rig([{ a: REC(), secs: 10 }, { a: SET }]); const of = await go(f, { p90Sec: 10 });
-  ok(f.seen[0].timeoutSec === 90 && !f.seen[0].turn.includes('남은 시간이 모자라') && of.searches === 1, 'p90 10: as before (90 s, the search allowed)'); }
-
-console.log('slow CLI: the deadline holds');
-{ // every combination: checks before the first call 0..110 s, answers at 10..150% of the limit, p90 1..40 s
-  let worst = 0, under8 = 0, runs = 0;
-  for (const pre of [0, 20, 45, 80, 110]) for (const frac of [0.1, 0.5, 0.99, 1.5]) for (const p90 of [1, 10, 40]) {
-    const script = [0, 1, 2, 3].map(() => ({ a: REC(), secs: 0 }));
-    const r = rig(script, { start: 0, recvAt: -pre * 1000 });
-    const chat = (turn, s) => { script[r.seen.length] = { a: r.seen.length < 3 ? REC() : SET, secs: s * frac }; return r.chat(turn, s); };
-    await recallLoop({ chat, runQueries: r.runQueries, baseTurn: 'B', recvAt: r.recvAt, now: r.now, p90Sec: p90 });
-    worst = Math.max(worst, r.now() - r.recvAt); under8 += r.seen.filter((c) => c.timeoutSec < 8).length; runs++;
-  }
-  ok(worst <= 120000, `${runs} combinations: the decision always ends within 120 s (latest ${(worst / 1000).toFixed(1)} s, review 14)`);
-  ok(under8 === 0, 'no call under 8 s in any of them'); }
-
-console.log('usage per call, the real reason in the parse detail, the first turn says the searches');
-{ const r = rig([{ a: REC() }, { a: SET }]); const o = await go(r);
-  ok(o.calls.every((c) => c.usage && c.usage.input > 0) && o.calls.length === 2, 'each call keeps its usage (review 3)');
-  const { usageSum } = await import('../recall-loop.mjs');
-  const u = usageSum(o.calls); ok(u.input === o.calls[0].usage.input + o.calls[1].usage.input && u.output === 20, `usageSum adds the calls (${JSON.stringify(u)})`);
-  const w = rig([{ a: REC(), secs: 31 }, { a: REC() }]); const ow = await go(w);
-  ok(ow.error === 'parse' && /오래되어/.test(ow.detail) && !ow.capHit, `after the 30 s window the detail says so, no cap (review 11): ${ow.detail}`);
-  const n = rig([{ a: REC() }, { a: REC() }]); const on = await go(n, { noSearch: true, noSearchWhy: '기억을 읽을 수 없어' });
-  ok(on.error === 'parse' && /기억을 읽을 수 없어/.test(on.detail) && !on.capHit && n.runs.length === 0, `no memory: its own reason, no cap (${on.detail})`);
-  const { reportTurn } = await import('../recall-loop.mjs');
-  ok(reportTurn({ report_id: 1, goal_rev: 2, report: {} }, { searchNote: '이번 판단의 검색: 최대 1번' }).includes('최대 1번'), 'the first turn can say the searches of this decision (review 12)');
+console.log('reportTurn');
+{
   // plan-cache (검수 1 F4): the report-number line exactly once — first by default, next to last with numberLast
   const b = { report_id: 7, goal_rev: 3, report: { wake: { trigger: 'x' } } }, num = '보고 번호 7, 목표 수정 번호 3.';
   const t0 = reportTurn(b, { searchNote: 'n' }), t1 = reportTurn(b, { searchNote: 'n', lead: '## 이번 보고에 맞춰 붙인 부분\nL', numberLast: true });
@@ -126,68 +103,10 @@ console.log('usage per call, the real reason in the parse detail, the first turn
   ok(T({ how }, { searchNote: 'n' }) === oldTurn({ wake: { trigger: 'plan_done' }, state: { body: { tidy_ask: { how } } } }, 'n') && T({ how, gear: [] }, { searchNote: 'n' }).endsWith(FORL), 'tidy_ask with neither bag / soon nor gear: nothing added either');
   ok(!tb.slice(0, -GEARL.length).includes('이번 보고에 tidy_ask가 있으니'), 'the line once, only at the end'); }
 
-console.log('bad queries, 4 queries, recall with goal, empty recall, no for');
-{ const r = rig([{ a: { decision: 'recall', for: FOR, recall: [] } }, { a: SET }]); const o = await go(r);
-  ok(r.runs.length === 1 && o.searches === 1, 'empty recall counts as a search (usage shown in the result)');
-  const r4 = rig([{ a: REC(4) }, { a: SET }]); await go(r4);
-  ok(r4.runs[0].length === 4, 'the 4 queries go to runQueries (it runs 3 and says so)');
-  const rg = rig([{ a: { ...REC(), goal: { do: 'explore' } } }, { a: SET }]); const og = await go(rg);
-  ok(rg.runs.length === 1 && og.answer?.decision === 'set', 'recall with a goal: the recall goes first');
-  const nf = rig([{ a: { decision: 'set', goal: { do: 'explore' } } }]); const on = await go(nf);
-  ok(on.answer && !on.answer.for, 'an answer without for passes through (the mod rejects it)');
-  const bad = rig([{ a: 'no json here' }]); const ob = await go(bad);
-  ok(ob.answer === null && !ob.error, 'no JSON: answer null (the bridge reports parse)'); }
-
-console.log('prefetch');
-{ const r = rig([{ a: { ...SET, prefetch: [{ q: 'near', place: 'here' }, { q: 'a' }, { q: 'b' }, { q: 'c' }] } }]); const o = await go(r);
-  ok(o.prefetch?.length === 3 && !('prefetch' in o.answer), 'prefetch carried apart, 3 at most, not in the answer');
-  let t = 0; const st = new PrefetchStore(30 * 60000, () => t);
-  st.put('w/claude', o.prefetch);
-  const p1 = st.take('w/claude'); const p2 = st.take('w/claude');
-  ok(p1 && !p2, 'used once: the second request does not get it again (R2-1)');
-  st.giveBack('w/claude', p1); ok(st.take('w/claude') === p1, 'given back when the request ended before any CLI call');
-  st.put('w/claude', o.prefetch); t += 31 * 60000; ok(st.take('w/claude') === null, 'dropped after 30 min'); }
-
-console.log('abort, two members');
-{ let gone = false;
-  const r = rig([{ a: REC(), secs: 5 }, { a: SET }]);
-  const chat = async (turn, s) => { const x = await r.chat(turn, s); gone = true; return x; };
-  const o = await recallLoop({ chat, runQueries: r.runQueries, baseTurn: 'B', recvAt: 0, now: r.now, aborted: () => gone });
-  ok(o.error === 'aborted' && r.seen.length === 1 && r.runs.length === 0, 'closed after the first call: stops, no search, no second call');
-  const A = rig([{ a: REC(), secs: 5 }, { a: SET }]), B = rig([{ a: REC(), secs: 5 }, { a: SET }]);
-  let goneA = false;
-  const [oa, ob] = await Promise.all([
-    recallLoop({ chat: async (t, s) => { const x = await A.chat(t, s); goneA = true; return x; }, runQueries: A.runQueries, baseTurn: 'A', recvAt: 0, now: A.now, aborted: () => goneA }),
-    recallLoop({ chat: B.chat, runQueries: B.runQueries, baseTurn: 'B', recvAt: 0, now: B.now, aborted: () => false }),
-  ]);
-  ok(oa.error === 'aborted' && ob.answer?.decision === 'set', 'two members: one closes, the other finishes'); }
 
 console.log('summary for the mod');
 { const s = recallSummary([{ log: [{ q: 'about', target: 'o:3050', hits: 3 }, { q: 'game', target: 'say "error": x', hits: 0, err: 'target' }] }], true);
   ok(!/["\\]/.test(s) && !/\berror\b|\banswer\b/i.test(s) && s.startsWith('미리 찾음'), `no quotes/keys (${s})`); }
-
-console.log('compose');
-{ const t = composeTurn('B', [{ request: [{ q: 'about' }], result: 'R' }], { searchesLeft: 1, budget: 2 });
-  ok(t.startsWith('B') && t.includes('(1/2)') && t.includes('남은 검색: 1번'), 'the turn keeps the base and adds the search'); }
-
-console.log('round sent flag and failRefs');
-{ const rSent = rig([{ a: REC(), secs: 5 }, { a: SET, secs: 5 }]);
-  const oSent = await recallLoop({
-    chat: rSent.chat,
-    runQueries: (qs) => ({ ...rSent.runQueries(qs), failRefs: [{ id: 77 }] }),
-    baseTurn: 'B', recvAt: 0, now: rSent.now,
-  });
-  ok(oSent.rounds.length === 1 && oSent.rounds[0].sent === true && oSent.rounds[0].failRefs[0]?.id === 77,
-    'completed recall round marks sent=true and keeps failRefs');
-  let afterQuery = false;
-  const rUnsent = rig([{ a: REC(), secs: 5 }, { a: SET, secs: 5 }]);
-  const oUnsent = await recallLoop({
-    chat: rUnsent.chat,
-    runQueries: (qs) => { afterQuery = true; return { ...rUnsent.runQueries(qs), failRefs: [{ id: 88 }] }; },
-    baseTurn: 'B', recvAt: 0, now: rUnsent.now, aborted: () => afterQuery,
-  });
-  ok(oUnsent.error === 'aborted' && oUnsent.rounds.length === 1 && oUnsent.rounds[0].sent === false && oUnsent.rounds[0].failRefs[0]?.id === 88,
-    'aborted before next chat call keeps round.sent=false so unsent failRefs are excluded'); }
 
 console.log('firstJson: multi-JSON self-correction and edge cases');
 {
@@ -282,6 +201,12 @@ console.log('firstJson: multi-JSON self-correction and edge cases');
   const umq = firstJson(unmatchedMidQuote);
   ok(umq?.decision === 'set' && umq.goal?.do === 'home',
     'unmatched double quote between two JSON objects still extracts the later decision JSON');
+}
+
+{ // a lookup without pages (records 1..9 of 10,000 characters) gives a page's worth however much room there is, and says where to go on
+  const parts = Array.from({ length: 9 }, (_, i) => `e:${i + 1} `.padEnd(10000, '.')), stop = (n) => `(이어 보기는 "e:${n + 1}~9")`;
+  const [cut] = fitRoom([{ name: '"e:1~9"', text: parts.join('\n'), parts, stop }]), [small] = fitRoom([{ name: '"e:1~9"', text: parts.join('\n'), parts, stop }], 12000);
+  ok(cut.sent && cut.text.length <= PAGE_CHARS && cut.text.endsWith('(이어 보기는 "e:3~9")') && small.sent && small.text.endsWith('(이어 보기는 "e:2~9")'), 'a lookup without pages: at most one page, then the range to go on with', `${cut.text.length}`);
 }
 
 console.log(fails ? `${fails}/${checks} FAILED` : `ALL ${checks} CHECKS OK`);

@@ -233,7 +233,7 @@ public static class RecWriterTests
                 "RW7e. a built report is held until the writer has its barrier; Tick sends it before it looks for the answer");
             Program.Check(planner.Contains("SentLine = sentLine,") && planner.Contains("SentBody = report,") && planner.Contains("{d.SentLine} heldMs={heldSeconds * 1000f:F1}: {d.SentBody}")
                 && planner.Contains("RECWRITE: report #{rid} goes without record writes that failed before it ({f})"),
-                "RW7g. 구현 2: the 'report sent' line of a held report is written when it goes (heldMs; replay.mjs reads it as before); failed writes before it are said");
+                "RW7g. 구현 2: the 'report sent' line of a held report is written when it goes (heldMs); failed writes before it are said");
             string blocked = NewDir("exp-blocked-state");
             Directory.CreateDirectory(Path.Combine(blocked, "exp_state.json"));
             var recorder = new ExpRecorder(blocked, "w1", "claude") { Writer = new AIRecordWriter(true) { RetryDelaysMs = Array.Empty<int>() } };
@@ -454,14 +454,14 @@ public static class RecWriterTests
             string slow = AIBuildLap.SentExtra(586.2, 12.5, 1, 0, 0, top), fast = AIBuildLap.SentExtra(18.6, -1, 0, 0, 0, top);
             Program.Check(slow.StartsWith(" cpuMs=12.5 gc=1/0/0 top=rp.craft") && fast == " cpuMs=? gc=0/0/0" && slow.IndexOfAny(new[] { ':', '{', '}' }) < 0,
                 $"RW15b. the sent line gets cpuMs and gc always, the 3 largest parts from 50 ms; no ':' or braces: '{slow}' / '{fast}'");
-            // the line as AIPlanner writes it (held and not), read with replay.mjs's pattern
+            // the line as AIPlanner writes it (held and not), read with the pattern of a log reader
             var re = new Regex(@"@(\w+) PLANNER: report #(\d+) sent trigger=(\w+) rev=(\d+) reportChars=\d+[^:{]*: (\{.*\})\s*$");
             string report = "{\"trigger\":\"back_up\",\"x\":{\"y\":\"a: b\"}}";
             string l1 = $"[AIPlayerSpike] t=438.6 @Gemini PLANNER: report #6 sent trigger=back_up rev=9 reportChars={report.Length} buildMs=586.2{slow}: {report}";
             string l2 = $"[AIPlayerSpike] t=438.6 @Gemini PLANNER: report #7 sent trigger=periodic rev=9 reportChars={report.Length} buildMs=18.6{fast} heldMs=3.1: {report}";
             var m1 = re.Match(l1); var m2 = re.Match(l2);
             Program.Check(m1.Success && m1.Groups[5].Value == report && m1.Groups[1].Value == "Gemini" && m2.Success && m2.Groups[5].Value == report,
-                "RW15c. replay.mjs's pattern still reads the member, the number and the whole report from both lines");
+                "RW15c. a log reader's pattern reads the member, the number and the whole report from both lines");
             // the HITCH line with the new fields, read with frame-hitch/hitch.mjs's pattern
             var hre = new Regex(@"HITCH frame ([\d.]+)ms: mod ([\d.]+)ms, outside the mod ([\d.]+)ms; GC gen0\+(\d+) gen1\+(\d+) gen2\+(\d+); log (\d+) lines (\d+) chars(?:; (\d+) more)?.*? \| sections: (.*?) \| AIs: (.*?)(?: \| notes: (.*?))?(?: \| unity dt [\d.]+ms)?$");
             string h = "[AIPlayerSpike] t=438.6 HITCH frame 600.1ms: mod 590.0ms, outside the mod 10.1ms; GC gen0+1 gen1+0 gen2+0; log 3 lines 900 chars; 2 more hitch(es) since the last line; main thread cpu 31.2ms; page faults +5120 | sections: ai:Gemini 590.0, planner.report 586.2 | AIs: Gemini: decision none, prep none, planner on the way | notes: x | unity dt 8.3ms";

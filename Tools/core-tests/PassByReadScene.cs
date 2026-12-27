@@ -73,6 +73,7 @@ namespace PassByReadScene
         private struct PassByTrack { public int LastFrame; public float2 PrevPos; public float2 CurPos; }
         private static readonly Dictionary<(int idx, int ver), PassByTrack> _passByTrack = new Dictionary<(int, int), PassByTrack>();
         private static readonly List<AICombatBoss.PassBySegment> _passBySegScratch = new List<AICombatBoss.PassBySegment>(16);
+        private static readonly List<(Entity seg, float3 pos, bool isHead)> _snakeSegScratch = new List<(Entity, float3, bool)>(16);
         private static readonly Dictionary<string, PassByMemory> _passByMem = new Dictionary<string, PassByMemory>(StringComparer.Ordinal);
         private static string AgentKey() => "ai";
         private static void EnsureWorldState() { }

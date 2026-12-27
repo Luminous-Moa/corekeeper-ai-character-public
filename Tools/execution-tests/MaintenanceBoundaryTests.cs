@@ -261,6 +261,32 @@ public static class MaintenanceBoundaryTests
                 && report.Contains("1개 수리 완료") && report.Contains("main 0/1") && report.Contains(block.Words),
                 "maintenance keeps prior repairs and separates chest access from station access — " + report);
         }
+        // 14. The chest errand for a reinforcement's material is maintenance work while it runs; a take of another item is not.
+        foreach (bool own in new[] { true, false })
+        {
+            Harness.Reset();
+            AIGoals.SetGoal(w, p, GoalKind.Maintenance, ObjectID.CopperSword, "구리 검", 1, "llm:m#18", null, -1, 4, "reinforce");
+            if (own) AIMaintenance.FetchItems.Add(ObjectID.CopperBar);
+            AIBody.Current = new InventorySkill(new AIInventoryMove { mode = "errand_take", key = "inventory:errand_take:1", errandItem = ObjectID.CopperBar }) { Status = SkillStatus.Running };
+            var errandCont = new AICandidate { value = "1", kind = "continue", key = AIBody.Current.Key };
+            AIBrain.RunCompletePrepForTest(w, p, 150f, MakePrep(new List<AICandidate> { errandCont }, new AIBrain.MaintBuildBox(), 150f));
+            bool kept = AIBrain.MaintLastDecisionForTest.Kind == MaintPickKind.Action && AIBrain.MaintLastDecisionForTest.Rule == "M-진행중계속";
+            AIBody.Current = null;
+            check(kept == own, $"maintenance keeps its own material errand running (own={own}, kept={kept})");
+        }
+
+        // 15. A block for others' share in the bag asks for its deposit first; only when none can start the step ends blocked.
+        foreach (bool deposits in new[] { true, false })
+        {
+            Harness.Reset();
+            AIGoals.SetGoal(w, p, GoalKind.Maintenance, ObjectID.CopperSword, "구리 검", 1, "llm:m#19", null, -1, 4, "reinforce");
+            AIPlanner.DepositFirstRecheckResult = deposits;
+            var owedBox = new AIBrain.MaintBuildBox { BlockedNow = true, BlockedKind = StepWhy.ShareShort, BlockedWhy = "가방의 CopperBar 3개는 남의 몫" };
+            AIBrain.RunCompletePrepForTest(w, p, 160f, MakePrep(new List<AICandidate>(), owedBox, 160f));
+            AIBrain.RunMaintenanceApplyForTest(w, p, 160.1f);
+            bool stillSet = AIGoals.Goal.IsReal && AIGoals.Goal.mode == "reinforce";
+            check(AIPlanner.DepositFirstRecheckCalls == 1 && stillSet == deposits, $"maintenance deposits others' share before it ends blocked (deposits={deposits}, goal kept={stillSet})");
+        }
         MaintenanceThreePointN6Tests(w, p, check);
     }
 

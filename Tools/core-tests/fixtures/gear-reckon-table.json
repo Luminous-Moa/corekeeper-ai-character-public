@@ -1,0 +1,42 @@
+{
+  "_about": "The gear formulas the mod and the bridge both have. core-tests GearReckonTests and Tools/ai-bridge/test/gear-calc.test.mjs read every row. The values are worked out by hand from the game's code, not taken from either side. Effect names and units are the summed effects: armor, move, armorByMove, armorPct, takenPct, dmg, phys, meleePct (1000 = 100 %; armor a number), lessBoss (100 = all).",
+  "armor": {
+    "_about": "EntityUtility.CalculateDamage: armor += round(armor x armorByMove/1000 x max(0, move/1000)) when armorByMove > 0; value = round(armor x (1 + armorPct/1000)).",
+    "rows": [
+      { "armor": 47, "armorByMove": 0, "move": 43, "armorPct": 0, "value": 47 },
+      { "armor": 40, "armorByMove": 0, "move": 0, "armorPct": 190, "value": 48 },
+      { "armor": 48, "armorByMove": 0, "move": 0, "armorPct": -150, "value": 41 },
+      { "armor": 47, "armorByMove": 500, "move": 107, "armorPct": 0, "value": 50 },
+      { "armor": 30, "armorByMove": 500, "move": -200, "armorPct": 40, "value": 31 }
+    ]
+  },
+  "taken": {
+    "_about": "EntityUtility.CalculateDamage, before the +-10 % spread: hit = the enemy's damage, armorValue = the value above, isBoss = the enemy is a boss. trunc(hit - 0.75 x min(hit, armorValue)), then takenPct, then lessBoss from a boss only.",
+    "rows": [
+      { "hit": 102, "armorValue": 47, "takenPct": 0, "lessBoss": 0, "isBoss": false, "value": 66 },
+      { "hit": 102, "armorValue": 0, "takenPct": 0, "lessBoss": 20, "isBoss": false, "value": 102 },
+      { "hit": 57, "armorValue": 91, "takenPct": 0, "lessBoss": 0, "isBoss": false, "value": 14 },
+      { "hit": 163, "armorValue": 61, "takenPct": 100, "lessBoss": 0, "isBoss": false, "value": 129 },
+      { "hit": 120, "armorValue": 40, "takenPct": 0, "lessBoss": 20, "isBoss": true, "value": 72 },
+      { "hit": 150, "armorValue": 52, "takenPct": -250, "lessBoss": 15, "isBoss": true, "value": 71 }
+    ]
+  },
+  "reinforced": {
+    "_about": "WeaponDamageCD.GetDamage(true): a reinforced weapon's damage, round(damage x 1.15f) in single precision, a half to the even number (30 -> 34.5 -> 34).",
+    "rows": [
+      { "damage": 30, "value": 34 },
+      { "damage": 166, "value": 191 },
+      { "damage": 57, "value": 66 },
+      { "damage": 23, "value": 26 }
+    ]
+  },
+  "swing": {
+    "_about": "EntityUtility.CalculateDamage: one melee hit, not a critical one, on an enemy that is no boss, before the enemy's own reduction; nothing added from mining or thorns. weapon = the weapon's damage. round(weapon x (1 + (dmg + phys + meleePct)/1000)).",
+    "rows": [
+      { "weapon": 100, "dmg": 0, "phys": 0, "meleePct": 0, "value": 100 },
+      { "weapon": 166, "dmg": 34, "phys": 0, "meleePct": 0, "value": 172 },
+      { "weapon": 241, "dmg": 50, "phys": 120, "meleePct": 13, "value": 285 },
+      { "weapon": 57, "dmg": -100, "phys": 0, "meleePct": 40, "value": 54 }
+    ]
+  }
+}

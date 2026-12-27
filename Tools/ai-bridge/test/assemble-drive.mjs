@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findGame, withTimeHelp } from '../memory.mjs';
+import { findGame, withQueryGuide } from '../memory.mjs';
 import { createPlan } from '../plan.mjs';
 import { createSelector } from '../select.mjs';
 import { makePlanBody, makeSideBundle } from './report-fixture.mjs';
@@ -28,7 +28,7 @@ export function liveWorld(root, game) {
   return root;
 }
 export const liveReports = () => JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'select-live-20261111.json'), 'utf8'));
-export const briefRawOf = () => withTimeHelp(fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8').replace(/\[\[index\]\]([\s\S]*?)\[\[\/index\]\]/g, '$1').replace(/\[\[noindex\]\]([\s\S]*?)\[\[\/noindex\]\]/g, ''), '- when ago_min:');
+export const briefRawOf = () => withQueryGuide(fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8'));
 
 // -> [{label, blocks, brief, turn}] in order (each run: its own plan, selector and memory folder)
 export async function drive() {
@@ -44,15 +44,15 @@ export async function drive() {
       let reportId = 12;
       const goalRev = 22;
       const side = blocks ? {
-        front: { on: () => true, newOn: () => false, run: async ({ report }) => ({ block: `memory front block (${report.wake?.trigger})`, log: {} }), skip: () => {} },
+        front: { on: () => true, run: async ({ report }) => ({ log: {}, place: () => ({ block: `memory front block (${report.wake?.trigger})`, failRefs: [] }) }), skip: () => {} },
         lastJoin: { on: () => true, maxGapHours: () => 6 },
         failRecheck: { on: () => true, takeCarried: (pk) => ({ text: `carried failures of ${pk}`, refs: [] }), run: async () => null },
         lasting: { usable: () => true, read: ({ member }) => ({ block: `lasting block of ${member}`, skipWords: null, log: { shown: true } }), take: () => null, shown: () => {}, apply: () => ({}) },
       } : {};
-      const plan = createPlan({ MEMBERS: { claude: { cli: 'claude', name: 'Claude' } }, cfg: { prefetchTtlMin: 30, aiPlayers: root, memoryIndex: true, recall: true, recallBudget: {} },
+      const plan = createPlan({ MEMBERS: { claude: { cli: 'claude', name: 'Claude' } }, cfg: { prefetchTtlMin: 30, aiPlayers: root, recall: true },
         call: async (m, brief, turn) => { seen.push({ brief, turn }); return { ok: true, text: JSON.stringify({ decision: 'set', for: { report: reportId, goal_rev: goalRev }, goal: { do: 'craft', item: 'CopperMiningPick', count: 1 }, ...(blocks ? { prefetch: [{ q: 'CopperOre' }] } : {}) }), ms: 5, detail: '', usage: { input: 1, output: 1 } }; },
         game, briefFor: () => briefRaw.split('{{name}}').join('Claude'), busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: () => {}, recallLog: () => {},
-        lat: { claude: [] }, p90Sec: () => 10, DEADLINE_SEC: 1e9, selector: createSelector({ game, briefRaw, cfg: {}, logsDir: null }), memTime: true, ...side });
+        selector: createSelector({ game, briefRaw, cfg: {}, logsDir: null }), memTime: true, ...side });
       for (const [label, rid, trigger] of SCENES) {
         const n = seen.length;
         const rep = structuredClone(LIVE[rid].report);

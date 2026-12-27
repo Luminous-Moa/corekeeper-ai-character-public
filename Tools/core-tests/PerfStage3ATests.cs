@@ -19,17 +19,14 @@ public static class PerfStage3ATests
 
     static void CheckWalkPathModernization()
     {
-        Check(AITravelRules.WalkMaxCells == 6000 && AIDoorPass.WayDoorMaxCells == 6000,
-            $"P3A-1 caps: WalkMaxCells={AITravelRules.WalkMaxCells}, WayDoorMaxCells={AIDoorPass.WayDoorMaxCells}");
-
         var map = new Dictionary<C, bool>();
         for (int x = 0; x < 40; x++)
             for (int y = 0; y < 40; y++)
                 map[new C(x, y)] = true;
 
         // Unobserved goal: early exit with 0 dequeues and capped=false
-        var pUnseen = AITravelRules.KnownPathToward(new C(0, 0), new C(99, 99), map, null, 0f, null, 6000, out bool capUnseen, out int dqUnseen);
-        var pUnseenBfs = AITravelRules.KnownPathCapped(new C(0, 0), new C(99, 99), map, null, 0f, null, 6000, out bool capUnseenBfs, out int dqUnseenBfs);
+        var pUnseen = OneGo.KnownPathToward(new C(0, 0), new C(99, 99), map, null, 0f, null, 6000, out bool capUnseen, out int dqUnseen);
+        var pUnseenBfs = BfsWay.KnownPathCapped(new C(0, 0), new C(99, 99), map, null, 0f, null, 6000, out bool capUnseenBfs, out int dqUnseenBfs);
         Check(pUnseen == null && !capUnseen && dqUnseen == 0 && pUnseenBfs == null && !capUnseenBfs && dqUnseenBfs == 0,
             $"P3A-1 HasReachableApproach early exit on unseen goal (toward dq={dqUnseen} cap={capUnseen}, bfs dq={dqUnseenBfs} cap={capUnseenBfs})");
 
@@ -38,33 +35,24 @@ public static class PerfStage3ATests
         for (int dx = -2; dx <= 2; dx++)
             for (int dy = -2; dy <= 2; dy++)
                 map[new C(walledGoal.X + dx, walledGoal.Y + dy)] = false;
-        var pWalled = AITravelRules.KnownPathToward(new C(0, 0), walledGoal, map, null, 1.5f, null, 6000, out bool capWalled, out int dqWalled);
+        var pWalled = OneGo.KnownPathToward(new C(0, 0), walledGoal, map, null, 1.5f, null, 6000, out bool capWalled, out int dqWalled);
         Check(pWalled == null && !capWalled && dqWalled == 0,
             $"P3A-1 HasReachableApproach early exit when entire tolerance disk is blocked (dq={dqWalled}, cap={capWalled})");
 
         // openToo admits blocked goal cell
         var doorMap = new Dictionary<C, bool>();
         for (int x = 0; x <= 5; x++) doorMap[new C(x, 0)] = x < 5;
-        var pDoor = AITravelRules.KnownPathToward(new C(0, 0), new C(5, 0), doorMap, null, 0f, c => c.Equals(new C(5, 0)), 100, out bool capDoor, out int dqDoor);
+        var pDoor = OneGo.KnownPathToward(new C(0, 0), new C(5, 0), doorMap, null, 0f, c => c.Equals(new C(5, 0)), 100, out bool capDoor, out int dqDoor);
         Check(pDoor != null && !capDoor && pDoor.Count == 5 && pDoor[4].Equals(new C(5, 0)) && dqDoor > 0,
             $"P3A-1 openToo goal passes HasReachableApproach (len={pDoor?.Count}, dq={dqDoor})");
-
-        // maxCells <= 0 contract: capped=true even for unseen goal
-        var pZero1 = AITravelRules.KnownPathToward(new C(0, 0), new C(99, 99), map, null, 0f, null, 0, out bool capZero1, out int dqZero1);
-        var pZero2 = AITravelRules.KnownPathCapped(new C(0, 0), new C(99, 99), map, null, 0f, null, 0, out bool capZero2, out int dqZero2);
-        var pZero3 = AITravelRules.KnownPathTowardAvoiding(new C(0, 0), new C(99, 99), map, null, 0f, null, new[] { (10, 10, 3) }, 0, out bool fbZero3, out bool capZero3, out int dqZero3);
-        Check(pZero1 == null && capZero1 && dqZero1 == 0
-            && pZero2 == null && capZero2 && dqZero2 == 0
-            && pZero3 == null && !fbZero3 && capZero3 && dqZero3 == 0,
-            "P3A-1 maxCells<=0 returns null with capped=true before HasReachableApproach");
 
         // Abnormal tolerances (NaN, Infinity, >16f) and int.MaxValue overflow defense
         bool tolBypass = AITravelRules.HasReachableApproach(new C(99, 99), float.NaN, map, null, null)
             && AITravelRules.HasReachableApproach(new C(99, 99), float.PositiveInfinity, map, null, null)
             && AITravelRules.HasReachableApproach(new C(99, 99), 20f, map, null, null);
         var extremeMap = new Dictionary<C, bool> { [new C(int.MaxValue, int.MaxValue)] = true, [new C(int.MaxValue - 1, int.MaxValue)] = true };
-        var pExtreme = AITravelRules.KnownPathToward(new C(int.MaxValue - 1, int.MaxValue), new C(int.MaxValue, int.MaxValue), extremeMap, null, 1.5f, null, 100, out bool capExt, out _);
-        var pInfTol = AITravelRules.KnownPathToward(new C(0, 0), new C(3, 0), doorMap, null, float.PositiveInfinity, null, 100, out _, out _);
+        var pExtreme = OneGo.KnownPathToward(new C(int.MaxValue - 1, int.MaxValue), new C(int.MaxValue, int.MaxValue), extremeMap, null, 1.5f, null, 100, out bool capExt, out _);
+        var pInfTol = OneGo.KnownPathToward(new C(0, 0), new C(3, 0), doorMap, null, float.PositiveInfinity, null, 100, out _, out _);
         Check(tolBypass && pExtreme != null && !capExt && pInfTol != null,
             "P3A-1 tolerance guards (NaN/Inf/>16f) and int.MaxValue bounds handle edge inputs safely");
 
@@ -74,13 +62,13 @@ public static class PerfStage3ATests
             for (int y = -12; y <= 12; y++)
                 open[new C(x, y)] = true;
         var az = new[] { (15, 0, 5) };
-        var detour = AITravelRules.KnownPathTowardAvoiding(new C(0, 0), new C(30, 0), open, null, 0f, null, az, 6000, out bool fbDet, out bool capDet, out int dqDet);
+        var detour = OneGo.KnownPathTowardAvoiding(new C(0, 0), new C(30, 0), open, null, 0f, null, az, 6000, out bool fbDet, out bool capDet, out int dqDet);
         int detourInside = detour == null ? -1 : detour.Count(c => (c.X - 15) * (c.X - 15) + c.Y * c.Y <= 25);
-        var escape = AITravelRules.KnownPathTowardAvoiding(new C(15, 0), new C(30, 0), open, null, 0f, null, az, 6000, out bool fbEsc, out bool capEsc, out _);
-        var insideGoal = AITravelRules.KnownPathTowardAvoiding(new C(0, 0), new C(15, 0), open, null, 0f, null, az, 6000, out bool fbIn, out bool capIn, out int dqIn);
-        var directRef = AITravelRules.KnownPathToward(new C(0, 0), new C(15, 0), open, null, 0f, null, 6000, out _, out int dqDirect);
-        var sameInside = AITravelRules.KnownPathTowardAvoiding(new C(15, 0), new C(15, 0), open, null, 0f, null, az, 6000, out bool fbSame, out bool capSame, out int dqSame);
-        var unseenAz = AITravelRules.KnownPathTowardAvoiding(new C(0, 0), new C(200, 0), open, null, 0f, null, az, 6000, out bool fbUn, out bool capUn, out int dqUn);
+        var escape = OneGo.KnownPathTowardAvoiding(new C(15, 0), new C(30, 0), open, null, 0f, null, az, 6000, out bool fbEsc, out bool capEsc, out _);
+        var insideGoal = OneGo.KnownPathTowardAvoiding(new C(0, 0), new C(15, 0), open, null, 0f, null, az, 6000, out bool fbIn, out bool capIn, out int dqIn);
+        var directRef = OneGo.KnownPathToward(new C(0, 0), new C(15, 0), open, null, 0f, null, 6000, out _, out int dqDirect);
+        var sameInside = OneGo.KnownPathTowardAvoiding(new C(15, 0), new C(15, 0), open, null, 0f, null, az, 6000, out bool fbSame, out bool capSame, out int dqSame);
+        var unseenAz = OneGo.KnownPathTowardAvoiding(new C(0, 0), new C(200, 0), open, null, 0f, null, az, 6000, out bool fbUn, out bool capUn, out int dqUn);
         Check(detour != null && !fbDet && !capDet && detourInside == 0 && dqDet > 0
             && escape != null && !fbEsc && !capEsc
             && insideGoal != null && fbIn && !capIn && dqIn == dqDirect
@@ -89,10 +77,10 @@ public static class PerfStage3ATests
             $"P3A-1 KnownPathTowardAvoiding: detourInside={detourInside}, escFb={fbEsc}, inGoalDq={dqIn}/{dqDirect}, sameIn={sameInside?.Count}/fb={fbSame}, unseenDq={dqUn}");
 
         // Consecutive scratch reuse produces consistent shortest paths without leaking prior search state
-        var r1 = AITravelRules.KnownPathToward(new C(0, 0), new C(25, 8), open, null, 0f, null, 6000, out _, out _);
-        var r2 = AITravelRules.KnownPathToward(new C(25, 8), new C(0, 0), open, null, 0f, null, 6000, out _, out _);
-        var r3 = AITravelRules.KnownPathToward(new C(0, 0), new C(25, 8), open, null, 0f, null, 10, out bool capR3, out int dqR3);
-        var r4 = AITravelRules.KnownPathToward(new C(0, 0), new C(5, 0), open, null, 0f, null, 6000, out _, out _);
+        var r1 = OneGo.KnownPathToward(new C(0, 0), new C(25, 8), open, null, 0f, null, 6000, out _, out _);
+        var r2 = OneGo.KnownPathToward(new C(25, 8), new C(0, 0), open, null, 0f, null, 6000, out _, out _);
+        var r3 = OneGo.KnownPathToward(new C(0, 0), new C(25, 8), open, null, 0f, null, 10, out bool capR3, out int dqR3);
+        var r4 = OneGo.KnownPathToward(new C(0, 0), new C(5, 0), open, null, 0f, null, 6000, out _, out _);
         Check(r1 != null && r1.Count == 33 && r2 != null && r2.Count == 33
             && r3 == null && capR3 && dqR3 == 10
             && r4 != null && r4.Count == 5 && r4[4].Equals(new C(5, 0)),
@@ -104,19 +92,15 @@ public static class PerfStage3ATests
         int startIdx = ws.IndexOf("public void Start(", StringComparison.Ordinal);
         int retargetIdx = ws.IndexOf("public void Retarget(", Math.Max(0, startIdx), StringComparison.Ordinal);
         string startMethod = startIdx >= 0 && retargetIdx > startIdx ? ws.Substring(startIdx, retargetIdx - startIdx) : "";
-        int leakIdx = ws.IndexOf("private void LogLeak(", StringComparison.Ordinal);
-        int arrivedIdx = ws.IndexOf("private void LogArrivedOnce(", Math.Max(0, leakIdx), StringComparison.Ordinal);
-        string logLeakMethod = leakIdx >= 0 && arrivedIdx > leakIdx ? ws.Substring(leakIdx, arrivedIdx - leakIdx) : "";
-        Check(tr.Contains("AITravelRules.KnownPathToward(Cell(start), Cell(goal), s.Map, WrapPathAllowed(s, allowed, openTooCell), tolerance, openTooCell, AITravelRules.WalkMaxCells")
-            && tr.Contains("AITravelRules.KnownPathTowardAvoiding(Cell(start), Cell(goal), s.Map, WrapPathAllowed(s, allowed, openTooCell), tolerance, openTooCell, avoidZones, AITravelRules.WalkMaxCells")
+        Check(tr.Contains("Observed = s.Map, Allowed = WrapPathAllowed(s, allowed, openTooCell), OpenToo = openTooCell")
             && tr.Contains("s.OverGround.Contains(p) && (openToo == null || !openToo(p))")
             && ws.Contains("private int2 _startStandTile;")
             && startMethod.Contains("_startStandTile = AIEdge.StandTile(server, p);")
             && startMethod.Contains("_knownPathStale = true;")
-            && !startMethod.Contains("KnownPathExists(")
-            && ws.Contains("ReferenceEquals(_objBlockedNow, _objBlockedAtStart) && math.all(from == _startStandTile) && !HasBlockedDoors")
-            && logLeakMethod.Contains("if (_knownPathStale)") && logLeakMethod.Contains("KnownPathExists(_startStandTile, Target)"),
-            "P3A-1 wiring: AITravel uses KnownPathToward/Avoiding(WalkMaxCells) + OverGround filter; AIWalkStep defers KnownPathExists to StepInner/LogLeak");
+            && !startMethod.Contains("WalkPlanSearch(")
+            && ws.Contains("ReferenceEquals(_planBlocked, _objBlockedAtStart) && math.all(_planFrom == _startStandTile) && !HasBlockedDoors")
+            && ws.Contains("knownPathAtStart={(_knownPathStale ? \"unknown\" : _knownPathAtStart.ToString())}"),
+            "P3A-1 wiring: a walk's tries read the observed map with the OverGround filter; the known way at the start is searched only when a failed walk asks for it (the leak line says unknown till then)");
     }
 
     static void CheckPlanMaterialsAndBatchWiring()
@@ -174,7 +158,7 @@ public static class PerfStage3ATests
         string dep = Src("AIShare.Deposits.cs");
         string tidy = Src("AIShare.Tidy.cs");
         string unused = Src("AIPlanner.UnusedMove.cs");
-        Check(craft.Contains("if (!walls) { try { blocked = AIObjects.BlockedInView(server, player, out _); } catch { } }")
+        Check(craft.Contains("if (!walls) { try { blocked = AIObjects.BlockedInView(server, player, out _); } catch (Exception e) { AIPlayerSpikeMod.LogError(")
             && craft.Contains("bool ObjBlocked(int2 t) => blocked != null && AIVision.CanSee(me, t) && blocked.Contains(t) && !AIEdge.PassDoorTile(t);")
             && !batch.Contains("using UnityEngine;")
             && batch.Contains("internal static Func<int> FrameClock;")

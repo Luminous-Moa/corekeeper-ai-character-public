@@ -51,15 +51,20 @@ public static class GoalContractTests
                 == c.GetProperty("key").GetString(), "experience key compatibility: " + c.GetProperty("key").GetString());
         }
         SleepUse(planner: File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIPlanner.cs")));
-        // look / sort_chest / hunt: wire names (23, 24, 25), read strictly, look / sort_chest where-only form (ChestPointTests)
+        // look / sort_chest / hunt / pickup: wire names (23, 24, 25, 26), read strictly, where-only form
         var lookGoal = Goal("{\"do\":\"look\",\"where\":\"chest:3,5\",\"slot\":\"abc\"}");
-        Program.Check((int)GoalKind.Look == 23 && (int)GoalKind.SortChest == 24 && (int)GoalKind.Hunt == 25
-            && wire.Length >= 3 && wire[wire.Length - 3] == "look" && wire[wire.Length - 2] == "sort_chest" && wire[wire.Length - 1] == "hunt"
+        var pickupOk = Goal("{\"do\":\"pickup\",\"where\":\"tile:4,5\"}");
+        var pickupOther = Goal("{\"do\":\"pickup\",\"where\":\"tile:4,5\",\"item\":\"Wood\"}");
+        var pickupCountIs = Goal("{\"do\":\"pickup\",\"where\":\"tile:4,5\",\"count_is\":\"total\"}");
+        Program.Check((int)GoalKind.Look == 23 && (int)GoalKind.SortChest == 24 && (int)GoalKind.Hunt == 25 && (int)GoalKind.Pickup == 26
+            && AIGoalKinds.TryWire("pickup", out var kPickup) && kPickup == GoalKind.Pickup && AIGoalKinds.Of(GoalKind.Pickup).HostWords.Count == 0
+            && wire.Length >= 4 && wire[wire.Length - 4] == "look" && wire[wire.Length - 3] == "sort_chest" && wire[wire.Length - 2] == "hunt" && wire[wire.Length - 1] == "pickup"
             && lookGoal.GoalWhere == "chest:3,5" && lookGoal.GoalSlot == -2 && lookGoal.GoalItem == null && lookGoal.GoalCount == -1
+            && pickupOk.GoalWhere == "tile:4,5" && !pickupOk.GoalOtherField && pickupOther.GoalOtherField && !pickupCountIs.GoalOtherField
             && AIChestPointRules.Form(Step("{\"do\":\"sort_chest\",\"where\":\"area:0,0,32\"}")) == null
             && AIChestPointRules.Form(Step("{\"do\":\"sort_chest\",\"where\":\"area:0,0,32\",\"count\":2}")) == AIChestPointRules.SortFormError
             && AIChestPointRules.Form(Step("{\"do\":\"look\",\"where\":\"chest:3,5\",\"slot\":\"abc\"}")) == AIChestPointRules.LookFormError,
-            "look / sort_chest / hunt: the last three wire names (23, 24, 25), fields read strictly (slot \"abc\" is not a slot left out), look/sort_chest where-only form");
+            "look / sort_chest / hunt / pickup: wire names (23..26), strict field reading, and shared WhereOnlyOtherField");
         // Preserve distinct boundary semantics in the production callers, not a new test-only validator.
         string planner = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIPlanner.cs"));
         string form = planner.Substring(planner.IndexOf("private static string StepForm"));
@@ -81,7 +86,7 @@ public static class GoalContractTests
         var sleep = AIGoalKinds.Of(GoalKind.Sleep); var use = AIGoalKinds.Of(GoalKind.Use);
         Program.Check((int)GoalKind.Sleep == 21 && (int)GoalKind.Use == 22 && (int)GoalKind.Grave == 20
             && sleep.ItemMode == GoalItemMode.None && sleep.PlannerMaxCount == 0 && sleep.Completion == GoalCompletion.Feature && sleep.Feature == GoalFeature.None && sleep.NeedsProgress && sleep.ExperienceItem == GoalExperienceItem.None && sleep.HostWords.Count == 0
-            && use.ItemMode == GoalItemMode.Required && use.PlannerMaxCount == 1 && use.Completion == GoalCompletion.Feature && use.Feature == GoalFeature.Inventory && use.NeedsProgress && use.ExperienceItem == GoalExperienceItem.Always && use.HostWords.Count == 0
+            && use.ItemMode == GoalItemMode.Required && use.PlannerMaxCount == int.MaxValue && use.Completion == GoalCompletion.Feature && use.Feature == GoalFeature.Inventory && use.NeedsProgress && use.ExperienceItem == GoalExperienceItem.Always && use.HostWords.Count == 0
             && AIGoalKinds.IsInventory(GoalKind.Use) && !AIGoalKinds.IsInventory(GoalKind.Sleep)
             && AIGoalKinds.TryWire("sleep", out var ks) && ks == GoalKind.Sleep && AIGoalKinds.TryWire("use", out var ku) && ku == GoalKind.Use,
             "sleep / use rows: after Grave (numbers kept), no host words, use is an inventory kind and sleep is not");
@@ -106,18 +111,19 @@ public static class GoalContractTests
             && gUseNullStr.GoalItem == AILifeGoalForm.InvalidSelector && gUseNullStr.GoalWhere == AILifeGoalForm.InvalidSelector,
             "sleep / use goal fields: item/where reject empty/\"null\" as InvalidSelector while allowing JSON null omission; slot/keep/count strict");
 
-        var ok = new[] { "{\"do\":\"use\",\"item\":\"HealingPotion\"}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"slot\":0,\"count\":1}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"slot\":null,\"where\":null,\"all\":null,\"slots\":null}" };
+        var ok = new[] { "{\"do\":\"use\",\"item\":\"HealingPotion\"}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"slot\":0,\"count\":1}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"count\":2}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"slot\":3,\"count\":5}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"slot\":null,\"where\":null,\"all\":null,\"slots\":null}" };
         var bad = new[] { "{\"do\":\"use\"}", "{\"do\":\"use\",\"item\":7}", "{\"do\":\"use\",\"item\":\"\"}", "{\"do\":\"use\",\"item\":\"null\"}",
             "{\"do\":\"use\",\"item\":\"HealingPotion\",\"where\":\"\"}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"where\":\"null\"}",
-            "{\"do\":\"use\",\"item\":\"HealingPotion\",\"count\":2}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"count\":0}",
             "{\"do\":\"use\",\"item\":\"HealingPotion\",\"slot\":-1}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"slot\":1.5}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"where\":\"chest:1,2\"}",
             "{\"do\":\"use\",\"item\":\"HealingPotion\",\"keep\":0}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"slots\":[3]}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"slots\":\"3\"}",
             "{\"do\":\"use\",\"item\":\"HealingPotion\",\"all\":false}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"all\":\"yes\"}" };
+        var badCount = new[] { "{\"do\":\"use\",\"item\":\"HealingPotion\",\"count\":0}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"count\":-1}" };
         var pFirstBad = AIPlanProtocol.Read("{\"ok\":true,\"answer\":{\"decision\":\"set\",\"plan\":[{\"do\":\"use\",\"item\":\"HealingPotion\",\"where\":\"\"},{\"do\":\"sleep\",\"item\":\"null\"}]}}").Answer.Plan;
         Program.Check(ok.All(j => AIInventoryGoalForm.Check(Step(j)) == null) && bad.All(j => AIInventoryGoalForm.Check(Step(j)) == AIInventoryGoalForm.UseFormError)
+            && badCount.All(j => AIInventoryGoalForm.Check(Step(j)) == AIInventoryGoalForm.UseCountError)
             && AIInventoryGoalForm.Check(pFirstBad[0]) == AIInventoryGoalForm.UseFormError
             && pFirstBad[1].Item == AILifeGoalForm.InvalidSelector,
-            $"use/sleep plan step form: empty/\"null\" forbidden fields rejected on standalone goal, first plan step, and later plan steps");
+            $"use/sleep plan step form: positive integer count accepted, non-positive count rejected, empty/\"null\" forbidden fields rejected on standalone goal, first plan step, and later plan steps");
 
         string form = planner.Substring(planner.IndexOf("private static string StepForm"));
         string check = planner.Substring(planner.IndexOf("private static string CheckGoal("));

@@ -7,7 +7,7 @@ import { openMemory, createMemoryOpener } from '../memctx.mjs';
 import { createMemoryOpener as createDecisionOpener } from '../memory.mjs';
 import { NEAR_SHOW, runQuery } from '../memquery.mjs';
 import * as graph from '../memgraph.mjs';
-import { querySystemAll } from '../front.mjs';
+import { FRONT_SYSTEM } from '../front.mjs';
 import { DbIndex } from '../memstore-db.mjs';
 import { actOf, asStore, kgCandidates, DEFAULT_KG } from '../memstore.mjs';
 import { outWord, runLine } from '../memrender.mjs';
@@ -170,7 +170,7 @@ try {
   assert(!defaultOpen({ ...call, includeReportView: false }).view.open.has('o:7'));
   assert(!called.store.known().view.open.has('o:7'));
   assert(!openMemory({ ...call, includeReportView: false }).view.open.has('o:7'));
-  for (const match of querySystemAll('one').matchAll(/"show"\s*:\s*(\[[^\]]*\])/g)) {
+  for (const match of FRONT_SYSTEM.matchAll(/"show"\s*:\s*(\[[^\]]*\])/g)) {
     assert(JSON.parse(match[1]).every(name => NEAR_SHOW.includes(name)));
   }
   // B7a (기억 SQLite design-v3 3.1): the LINKS sections read the store's lists — spatial(), heard(), base() — never the
@@ -211,7 +211,7 @@ try {
     line('c.3', 260, { plays: { b7a: 80 }, from_id: 'b7a', from: 'B', text: '내 말' }), line('c.4', 270, { plays: { b7a: 90 }, role: 'notice', notice_kind: 'game', text: '얻음' })].join('\n') + '\n');
   const heard = openMemory(b7a).store.heard();
   assert.deepEqual(heard.lines.map(l => [l.h.id, l.n, l.play]), [['c.1', 0, 70], ['c.3', 2, 80]]);
-  assert.deepEqual([heard.lastT, heard.extraCount, heard.extraFrom(), heard.lost()], [260, 1, 270, 0]);
+  assert.deepEqual([heard.lastT, heard.extraCount], [260, 1]);
   assert.deepEqual(heard.extra().map(l => [l.h.id, l.n, l.play]), [['c.4', 0, 90]]);
   graph.LINKS.heard = true;
   try { assert.deepEqual(openMemory(b7a).heard.list.map(x => x.h.id), ['c.1']); } finally { graph.LINKS.heard = false; }

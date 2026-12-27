@@ -100,6 +100,9 @@ public static class AIWayLayer
         internal static int ChestRank(int2 tile) => ChestRankForTest;
         internal static int ChestRankForTest;
         internal static AIWayMemory Of() { if (!ReferenceEquals(_who, AIAgent.Cur)) { _who = AIAgent.Cur; _mem = new AIWayMemory(); } return _mem; }
+        internal static bool InBase(float x, float y) => Of().InBase(x, y);
+        internal static bool Home(float x, float y) => Of().Home(x, y);
+        internal static void NoteFight(string member, float at, float x, float y) => Of().NoteFight(at, x, y);
         sealed class Knows : IWayNow
         {
             public float Now => UnityEngine.Time.realtimeSinceStartup; public long Unix => 1000000 + (long)Now;
@@ -192,6 +195,7 @@ public sealed class MaintenanceRequest
 {
     public string Mode = "", Where = "";
     public int SourceSlot = -1, InputSlot = -1;
+    public SlotPin Pin;
     public Entity Station;
     public int2 Tile;
     public ContainedObjectsBuffer BeforeItem;
@@ -249,6 +253,15 @@ public sealed class AIAgent
     public static AIAgent Cur = new AIAgent();
     public static AIAgent[] All = new AIAgent[0];
     public static AIAgent ById(string id) => Cur != null && Cur.Id == id ? Cur : Array.Find(All, a => a.Id == id);
+    public static AIAgent Find(string token)
+    {
+        if (string.IsNullOrWhiteSpace(token)) return null;
+        string t = token.Trim().ToLowerInvariant();
+        if (Cur != null && (t == Cur.Id.ToLowerInvariant() || t == Cur.Name.ToLowerInvariant())) return Cur;
+        foreach (var a in All)
+            if (a != null && (t == a.Id.ToLowerInvariant() || t == a.Name.ToLowerInvariant())) return a;
+        return null;
+    }
     public T Peek<T>(int slot) where T : class => Slots[slot] as T;
     public struct Scope : IDisposable
     {
@@ -282,6 +295,7 @@ public static class AIPlayerSpikeMod
     public static int ErrorCount;
     public static Action<string> OnLog;
     public static void Log(string message) { Harness.Trace.Add(message); OnLog?.Invoke(message); }
+    public static void LogInfo(string message) => Log(message);
     public static void Reply(string message, ChatKind kind = ChatKind.Status, string repeatKey = null)
     {
         if (kind == ChatKind.Error) { ErrorReplies++; LastErrorReply = message; }
@@ -295,6 +309,9 @@ public static class AIWorldSettings
 }
 public static class AIPlaceGoal
 {
+    public static Func<World, Entity, GoalTargetVerdict> EvaluateGotoTargetHook;
+    public static GoalTargetVerdict EvaluateGotoTarget(World server, Entity player)
+        => EvaluateGotoTargetHook != null ? EvaluateGotoTargetHook(server, player) : GoalTargetVerdict.Valid();
     internal static string Resolve(World server, Entity player, PlaceRef r, out PlaceTarget target)
     {
         target = r.HasTile ? new PlaceTarget { Center = new int2(r.X, r.Y), Label = "target" } : null;
@@ -319,13 +336,36 @@ public static class AIPlaceGoal
     public static string ApproachBlockFactForTest = "";
     internal static string ApproachBlockFact(World server, Entity player, int x, int y) => ApproachBlockFactForTest;
     public static bool PlacingDone;      // placed, its chest's contents still picked up
+    public static bool WaitingForBagTidy;
+    public static int PickupPickedCount() => 0;
+    internal static void FinishPickupShort(string why) { }
     public static Action OnEndContents;  // the script ended that
     internal static void EndContents(World server, string why) => OnEndContents?.Invoke();
 }
 public static class AIGoalFeatures
 {
     public static bool Done;
+    public static bool TargetLost;
+    public static string TargetLostWhy = "ore:TinOre@159,47 — 지금 보이는 칸에 그 광석이 없음";
+    public static StepWhy TargetLostKind = StepWhy.WrongWhere;
+    public static IReadOnlyList<string> TargetLostItems;
+    public static int TryEndTargetLostCalls;
     public static string StallNoteText = "no accessible facility";
+    public static bool TryEndTargetLost(World w, Entity p, GoalKind kind, float now, out string why, out StepWhy stepWhy, out IReadOnlyList<string> relatedItems)
+    {
+        TryEndTargetLostCalls++;
+        if (kind == GoalKind.Goto && TargetLost)
+        {
+            why = TargetLostWhy ?? "";
+            stepWhy = TargetLostKind;
+            relatedItems = TargetLostItems;
+            return true;
+        }
+        why = "";
+        stepWhy = StepWhy.None;
+        relatedItems = null;
+        return false;
+    }
     public static bool TryDone(World w, Entity p, GoalKind kind, out GoalCompletionFact fact, out string pendingNote)
     {
         fact = GoalCompletionFact.Empty;
@@ -450,6 +490,11 @@ public static partial class AIInventory
     public static bool OwnsGoal(AIGoal goal) => goal != null && (AIGoalKinds.IsInventory(goal.kind)
         || goal.kind == GoalKind.Store && (goal.item != ObjectID.None || goal.count > 0 || goal.keep >= 0 || goal.slot >= 0 || !string.IsNullOrEmpty(goal.where)));
     public static void GoalSet(World world, Entity player, AIGoal goal) { Observed = false; MovedForTake = 0; LastResultText = ""; }
+    internal static void CarryUseProgress(AIGoal goal, int done)
+    {
+        if (goal != null && goal.kind == GoalKind.Use && done > 0)
+            MovedForTake = Math.Max(MovedForTake, done);
+    }
     public static string LastResultText = "";
     public static bool GoalDone(World world, Entity player, out string note)
     {
@@ -466,6 +511,8 @@ public static partial class AIInventory
     { target = Entity.Null; pos = default; name = ""; live = false; dist = -1f; return null; }
     public static readonly Dictionary<(Entity, int), ContainedObjectsBuffer> TestSlots = new Dictionary<(Entity, int), ContainedObjectsBuffer>();
     internal static bool Read(World world, Entity entity, int slot, out ContainedObjectsBuffer value) => TestSlots.TryGetValue((entity, slot), out value);
+    internal static void WatchSlots(World world, Entity player) { }
+    internal static InventoryStamp Stamp(ContainedObjectsBuffer x) => new InventoryStamp((int)x.objectID, x.variation, 0, x.amount, 0, false);
     internal static bool Identity(ContainedObjectsBuffer a, ContainedObjectsBuffer b) => a.objectID == b.objectID && a.variation == b.variation;
     internal static string Text(ContainedObjectsBuffer x) => x.objectID.ToString();
     public static Func<AIGoal, int> MovedForGoalFn;
@@ -650,6 +697,11 @@ public static partial class AIInventoryMenu
     internal static AICandidate IdleStoreRow(World world, Entity player, AIObservation obs, ObjectID item, int want, string where, string currentKey, out ChestBlock block, int slot = -1)
     {
         block = ChestBlock.FromErrand(ErrandFailKind.WalkBlocked, "deposit route unavailable");
+        return null;
+    }
+    internal static AICandidate IdleTakeRow(World world, Entity player, AIObservation obs, ObjectID item, int want, string where, string currentKey, out ChestBlock block, int slot = -1, int variation = -1, int dur = -1)
+    {
+        block = ChestBlock.FromErrand(ErrandFailKind.WalkBlocked, "take route unavailable");
         return null;
     }
     public static int2? NextPreferredChest;
@@ -845,7 +897,7 @@ public static partial class AIBrain
     { hp = 100; maxHp = 100; hotLeft = 0f; hasHealFood = false; }
     internal static bool HasActiveDangerAtLive(World server, Entity player, float x, float y, float now) => false;
     private static void NoteDangerWaitReport(string rule, int spotId, float now) { }
-    private static void StopSkillForDangerWait(World server, Entity player, float now) { }
+    private static List<int2> RunningPlannedRoute(World server, Entity player, AIObservation o, AISkill cur) => null;
     public static bool Verbose;
     public static AIGoal Goal => AIGoals.Goal;
     public static void SetCombatForTest(bool on) => _inCombat = on;
@@ -917,6 +969,8 @@ public static partial class AIBrain
     internal static void MarkDestApproachExhaustedForTest() { if (TryGetActiveDestApproach(out var st)) AIDestApproachRules.MarkExhausted(st); }
     internal static DestApproachState ActiveDestApproachForTest() => TryGetActiveDestApproach(out var st) ? st : null;
     internal static DestApproachState DestApproachStateForTest() => GetDestApproachState();
+    internal static bool HasUnguardedRangedHazardAt(World server, Entity player, float2 checkPos, float now, out string why) { why = ""; return false; }
+    internal static bool HasUnguardedRangedHazardOnPath(World server, Entity player, float2 fromPos, float2 toPos, List<int2> route, float now, out string why) { why = ""; return false; }
     internal static CraftPick LastCraftDecisionForTest => CsRun.Decision;
     internal static void QueueAndApplyCraftDecisionForTest(World server, Entity player, float now, CraftPick decision, AICandidate pick = null)
     {
@@ -1166,7 +1220,7 @@ public sealed class BagTidySkill : ProbeSkill
         FinishImmediatelyInStart = ThrowInStart = ThrowInTick = ThrowInCleanup = false;
     }
 }
-public sealed class BreakSkill : ProbeSkill { public BreakSkill() : base("break") { } public bool GraveRecoveryPending; }
+public sealed class BreakSkill : ProbeSkill { public BreakSkill() : base("break") { } public bool IsGrave; public bool GraveRecoveryPending; }
 public sealed class TakeSkill : ProbeSkill { public TakeSkill(string key = "take") : base(key) { } }
 public static partial class AITestSwitches
 {
@@ -1182,6 +1236,7 @@ public static class Harness
     public static readonly Entity Player = new Entity();
     public static void Reset()
     {
+        UnityEngine.Time.frameCount++;   // a scene starts in a frame of its own (one member's report is built in a frame)
         if (AIAgent.Cur != null) AIBrain.CancelPendingChoices("fixture reset");
         AIAgent.Cur = new AIAgent(); AIBody.Current = null; AIBody.Stops = 0; AIBody.KeepTailStops = 0; AIBody.Bag.Clear(); AIInventory.MovedForTake = 0;
         AIBody.SlotObjects.Clear();
@@ -1236,11 +1291,11 @@ public static class Harness
         AICook.CookNoteForTest = "";
         AICook.CookLeftForTest = 0f;
         AISmelt.ApproachBlockFactForTest = "";
-        AIPlaceGoal.ApproachBlockFactForTest = ""; AIPlaceGoal.PlacingDone = false; AIPlaceGoal.OnEndContents = null;
+        AIPlaceGoal.ApproachBlockFactForTest = ""; AIPlaceGoal.PlacingDone = false; AIPlaceGoal.OnEndContents = null; AIPlaceGoal.EvaluateGotoTargetHook = null;
         AICombatChoices.On = false;
         AIPlanner.ResetTransport();
         AIGathering.LimitBlock = null;
-        AIGoalFeatures.Done = false; AIGoalFeatures.StallNoteText = "no accessible facility"; AISmelt.Unused = null; Trace.Clear(); UnityEngine.Time.realtimeSinceStartup = 0;
+        AIGoalFeatures.Done = false; AIGoalFeatures.TargetLost = false; AIGoalFeatures.TargetLostWhy = "ore:TinOre@159,47 — 지금 보이는 칸에 그 광석이 없음"; AIGoalFeatures.TargetLostKind = StepWhy.WrongWhere; AIGoalFeatures.TargetLostItems = null; AIGoalFeatures.TryEndTargetLostCalls = 0; AIGoalFeatures.StallNoteText = "no accessible facility"; AISmelt.Unused = null; Trace.Clear(); UnityEngine.Time.realtimeSinceStartup = 0;
         AILife.ResetForTest(); AIPlaceGoal.NoChoiceTextValue = ""; AIPlaceGoal.NoChoiceValue = PlaceNoChoiceFact.Empty;
         AIInventoryMenu.ResetForTest();
         PugDatabase.ResetForTest();
@@ -1521,6 +1576,14 @@ public static class AIBossHunt
     public static List<AICandidate> Candidates(World server, Entity player, AIObservation o, string curKey) => new List<AICandidate>();
     public static bool GoalDone(World server, Entity player, out string note) { note = null; return false; }
     public static string StallNote(World server, Entity player) => "";
+}
+public static class AICombatBossRead
+{
+    public static bool HasActiveCombatBossNear(World server, float3 mePos) => false;
+}
+public static class AIContinuousHazard
+{
+    public static bool IsPointInHazard(World server, float2 pos, object tr = null, bool useNonCombatRadius = true, bool checkWallOcclusion = true) => false;
 }
 // the tool facts of a blocked step (AIToolFacts.cs reads the game data): fixed words here
 internal static class AIToolFacts

@@ -9,20 +9,31 @@ import { fileURLToPath } from 'node:url';
 import {
   createSurfaceMultiturn,
   buildSurfaceSystemBrief,
+  stripSurfaceLastingAuthoring,
   canonicalizeReportState,
   diffReportState,
   applyStateDelta,
   renderStateDeltaSection,
   settlePendingDecision,
+  MOVE_GOAL_DOS,
+  updateMoveTrack,
+  renderSurfaceStrategyBlock,
 } from '../surface-multiturn.mjs';
+import { createLasting } from '../lasting.mjs';
+import { createRoleCheck } from '../role-check.mjs';
 import { splitBrief } from '../select-brief.mjs';
 import { createPlan } from '../plan.mjs';
-import { createSelector } from '../select.mjs';
-import { createStrategy, tileToCellKey, allowedObjectsOf, freezeStrategyInput } from '../strategy.mjs';
-import { withTimeHelp, findGame } from '../memory.mjs';
+import { createSelector, readSideBundle } from '../select.mjs';
+import { readStock } from '../stock.mjs';
+import { createStrategy, tileToCellKey, allowedObjectsOf, freezeStrategyInput, renderStrategyBlock } from '../strategy.mjs';
+import { withQueryGuide, findGame } from '../memory.mjs';
 import { createItemNames } from '../item-names.mjs';
+import { assemble } from '../assemble.mjs';
 import { resolveCliDir, resolveRuntimeCliDir } from '../llm/home.mjs';
+import { readGoalFacts } from '../goalfacts.mjs';
+import { createSceneRecord } from '../scene-record.mjs';
 import { collectBridgeFiles } from '../../release/pack.mjs';
+import { goalFrom } from './goal-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BRIDGE_DIR = path.resolve(HERE, '..');
@@ -30,12 +41,7 @@ const REPORTS_1223_DIR = 'C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2
 const WORLD_ID = 'e9c5e193243d3aa937c9c0b8864e2083';
 
 const briefTpl = fs.readFileSync(path.join(BRIDGE_DIR, 'brief.md'), 'utf8');
-const resolveBriefRaw = (withIndex = true) => {
-  const t = briefTpl
-    .replace(/\[\[index\]\]([\s\S]*?)\[\[\/index\]\]/g, withIndex ? '$1' : '')
-    .replace(/\[\[noindex\]\]([\s\S]*?)\[\[\/noindex\]\]/g, withIndex ? '' : '$1');
-  return withTimeHelp(t, '- when ago_min:');
-};
+const briefRaw = withQueryGuide(briefTpl);
 
 function makeTmpEnv() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-surf-mt-'));
@@ -49,7 +55,7 @@ function makeTmpEnv() {
 }
 
 test('ON fixed system prompt puts full brief + slim + nobrief + multiturn guide with constant hash', () => {
-  const raw = resolveBriefRaw(true);
+  const raw = briefRaw;
   const split = splitBrief(raw);
   const sys1 = buildSurfaceSystemBrief(split, { name: 'Claude', sw: { cut: true, facts: true } });
   const sys2 = buildSurfaceSystemBrief(split, { name: 'Claude', sw: { cut: true, facts: true } });
@@ -122,7 +128,7 @@ test('12-23 117 real reports: Turn 1 + cumulative state deltas === exact current
 test('clean full reset on Opus major goal change (s1 -> s2) and maxContextTokens compaction, while same-goal rev (s1:1 -> s1:2) keeps session', () => {
   const env = makeTmpEnv();
   try {
-    const raw = resolveBriefRaw(false);
+    const raw = briefRaw;
     const cfg = { surfaceMultiturn: { on: true, members: ['claude'], maxContextTokens: 80000 } };
     const table = { characters: { claude: { way: 'claude-cli', model: 'claude-sonnet-5-5', effort: 'low' } } };
     const surface = createSurfaceMultiturn({ root: env.aiPlayers, logsDir: env.logsDir, home: env.home, cfg, table, briefRaw: raw });
@@ -188,16 +194,14 @@ test('clean full reset on Opus major goal change (s1 -> s2) and maxContextTokens
 test('createPlan integration: OFF byte-invariance, silent stale drop settlement, recall same-session followUp, and resume recovery', async () => {
   const env = makeTmpEnv();
   try {
-    const raw = resolveBriefRaw(false);
+    const raw = briefRaw;
     const MEMBERS = { claude: { cli: 'claude', way: 'claude-cli', name: 'Claude' } };
     const table = { characters: { claude: { way: 'claude-cli', model: 'claude-sonnet-5-5', effort: 'low' } } };
     const preflight = { check: async () => ({ found: true, login: true, subscriptionOk: true }) };
     const briefFor = (id) => raw.split('{{name}}').join(MEMBERS[id].name);
     const baseCfg = {
       aiPlayers: env.aiPlayers,
-      memoryIndex: false,
       recall: true,
-      recallBudget: { claude: 2 },
       prefetchTtlMin: 30,
       promptSelect: true,
       selectCut: true,
@@ -245,21 +249,26 @@ test('createPlan integration: OFF byte-invariance, silent stale drop settlement,
     const selectorPure = createSelector({ game: null, briefRaw: raw, cfg: baseCfg, logsDir: env.logsDir, multiMember: true });
     const planPure = createPlan({
       MEMBERS, cfg: baseCfg,
-      call: async (m, sys, turn, sec, o) => { callsPure.push({ sys, turn, o }); return { ok: true, text: trickyReplyText, ms: 10, model: 'claude-sonnet-5-5', usage: { input: 100, output: 20 } }; },
+      call: async (m, sys, turn, o) => { callsPure.push({ sys, turn, o }); return { ok: true, text: trickyReplyText, ms: 10, model: 'claude-sonnet-5-5', usage: { input: 100, output: 20 } }; },
       game: null, briefFor, busy: new Set(), preflight, log: (x) => logsPure.push(x), recallLog: () => {},
-      lat: { claude: [] }, p90Sec: () => 10, DEADLINE_SEC: 120, selector: selectorPure,
+      selector: selectorPure,
     });
 
     const callsWiredOff = [];
     const logsWiredOff = [];
     const selectorWired = createSelector({ game: null, briefRaw: raw, cfg: baseCfg, logsDir: env.logsDir, multiMember: true });
-    const surfaceOff = createSurfaceMultiturn({ root: env.aiPlayers, logsDir: env.logsDir, home: env.home, cfg: baseCfg, table, briefRaw: raw });
-    const strategyOff = createStrategy({ root: env.aiPlayers, logsDir: env.logsDir, home: env.home, cfg: baseCfg, table, llmCall: async () => ({ ok: false }) });
+    const offCfg = { ...baseCfg, surfaceMultiturn: { on: false }, upperStrategy: { on: false } };
+    const surfaceDefault = createSurfaceMultiturn({ root: env.aiPlayers, logsDir: env.logsDir, home: env.home, cfg: baseCfg, table, briefRaw: raw });
+    assert.equal(surfaceDefault.on('claude'), true, 'surfaceMultiturn is enabled by default when omitted from config');
+    const surfaceFalse = createSurfaceMultiturn({ root: env.aiPlayers, logsDir: env.logsDir, home: env.home, cfg: { ...baseCfg, surfaceMultiturn: false }, table, briefRaw: raw });
+    assert.equal(surfaceFalse.on('claude'), false, 'surfaceMultiturn: false disables it');
+    const surfaceOff = createSurfaceMultiturn({ root: env.aiPlayers, logsDir: env.logsDir, home: env.home, cfg: offCfg, table, briefRaw: raw });
+    const strategyOff = createStrategy({ root: env.aiPlayers, logsDir: env.logsDir, home: env.home, cfg: offCfg, table, llmCall: async () => ({ ok: false }) });
     const planWiredOff = createPlan({
       MEMBERS, cfg: baseCfg,
-      call: async (m, sys, turn, sec, o) => { callsWiredOff.push({ sys, turn, o }); return { ok: true, text: trickyReplyText, ms: 10, model: 'claude-sonnet-5-5', usage: { input: 100, output: 20 } }; },
+      call: async (m, sys, turn, o) => { callsWiredOff.push({ sys, turn, o }); return { ok: true, text: trickyReplyText, ms: 10, model: 'claude-sonnet-5-5', usage: { input: 100, output: 20 } }; },
       game: null, briefFor, busy: new Set(), preflight, log: (x) => logsWiredOff.push(x), recallLog: () => {},
-      lat: { claude: [] }, p90Sec: () => 10, DEADLINE_SEC: 120, selector: selectorWired, strategy: strategyOff, surface: surfaceOff,
+      selector: selectorWired, strategy: strategyOff, surface: surfaceOff,
     });
 
     const rPure = await planPure(sampleReport(1));
@@ -278,7 +287,7 @@ test('createPlan integration: OFF byte-invariance, silent stale drop settlement,
 
     const planOn = createPlan({
       MEMBERS, cfg: onCfg,
-      call: async (m, sys, turn, sec, o) => {
+      call: async (m, sys, turn, o) => {
         capturedCalls.push({ step, sysHash: crypto.createHash('sha256').update(sys).digest('hex').slice(0, 8), turn, session: structuredClone(o?.session || null) });
         step++;
         if (step === 1) {
@@ -325,7 +334,6 @@ test('createPlan integration: OFF byte-invariance, silent stale drop settlement,
         };
       },
       game: null, briefFor, busy: new Set(), preflight, log: (x) => capturedLogs.push(x), recallLog: () => {},
-      lat: { claude: [] }, p90Sec: () => 10, DEADLINE_SEC: 120,
       selector: createSelector({ game: null, briefRaw: raw, cfg: onCfg, logsDir: env.logsDir, multiMember: true }),
       surface: surfaceOn,
     });
@@ -348,7 +356,7 @@ test('createPlan integration: OFF byte-invariance, silent stale drop settlement,
     // Round 2 of Turn 2 must use compact followUp (not duplicate Turn 2 delta header) and keep sess-100!
     assert.equal(capturedCalls[2].session.resumeId, 'sess-100');
     assert.ok(!capturedCalls[2].turn.includes('증분 턴 2'), 'recall follow-up in stateful session must not duplicate baseTurn');
-    assert.ok(capturedCalls[2].turn.includes('너의 검색 요청 (1/2)') || capturedCalls[2].turn.includes('검색은 더 할 수 없다'));
+    assert.ok(capturedCalls[2].turn.startsWith('너의 검색 요청: [') && capturedCalls[2].turn.includes('recall로 이어 찾고'));
     // Verify incremental cost subtraction (0.185 - 0.15 = 0.035)
     assert.equal(capturedLogs[1].surface.delta_cost_usd, 0.035);
     assert.equal(capturedLogs[1].usage.cost_usd, 0.035);
@@ -434,7 +442,7 @@ test('Review fixes: outpost chest summary & scope shrink, omitted maintain/promo
     const basePrev = canonicalizeReportState({
       state: {
         work: {},
-        body: { me: { hp: '190/190' }, maintain_options: ['[수리] 철 곡괭이 내구 20/100'] },
+        body: { me: { hp: '190/190' }, maintain_options: ['[수리] 철 곡괭이 내구 20/100'], reinforce_options: ['IronAxe[슬롯 6] 내구도 320/350→700'] },
         world: {
           places: ['station:Anvil@2,1 모루 (2,1), 3칸', 'ore:CopperOre@40,40 구리 광석, 40칸', '(구리 광석 외 5개 생략)'],
           team: {
@@ -469,12 +477,13 @@ test('Review fixes: outpost chest summary & scope shrink, omitted maintain/promo
     assert.ok(!r1.includes('전초기지 tile:100,0'), `unchanged outpost chest summary must not churn across read-seconds:\n${r1}`);
     assert.ok(r1.includes('IronBar: 15 → 합계 미포함'), `shrunk chest scope must not claim item became 0:\n${r1}`);
     assert.ok(r1.includes('이번 보고에서는 정비 선택지 표 생략'), `omitted maintain_options must not claim cleared:\n${r1}`);
+    assert.ok(r1.includes('- state.body.reinforce_options: 이번 보고에서는 강화 목록 생략('), `omitted reinforce_options must not claim cleared:\n${r1}`);
     assert.ok(r1.includes('공용 기지 시설·상자(team.base)로 편입된 장소: station:Anvil@2,1'), `base-promoted place must not claim destroyed:\n${r1}`);
     assert.ok(r1.includes('사라진 장소(places): ore:CopperOre@40,40: 없어짐(해제됨)'), `CopperOre must not be treated as capped by IronOre summary:\n${r1}`);
     assert.deepStrictEqual(applyStateDelta(basePrev.canonical, d1), baseCurr.canonical);
 
     // 2. Uncut Turn 1 report.state even when state.world.places > 2,500 chars, plus rejoin/restart/aux-fail/strategy-off rotations
-    const raw = resolveBriefRaw(false);
+    const raw = briefRaw;
     const cfg = { surfaceMultiturn: { on: true, members: ['claude'] } };
     const table = { characters: { claude: { way: 'claude-cli', model: 'claude-sonnet-5-5', effort: 'low' } } };
     const surface1 = createSurfaceMultiturn({ root: env.aiPlayers, logsDir: env.logsDir, home: env.home, cfg, table, briefRaw: raw });
@@ -530,10 +539,9 @@ test('Review fixes: outpost chest summary & scope shrink, omitted maintain/promo
     const MEMBERS = { claude: { cli: 'claude', way: 'claude-cli', name: 'Claude' } };
     const preflight = { check: async () => ({ found: true, login: true, subscriptionOk: true }) };
     const planOff = createPlan({
-      MEMBERS, cfg: { aiPlayers: env.aiPlayers, memoryIndex: false, recall: false },
+      MEMBERS, cfg: { aiPlayers: env.aiPlayers, recall: false },
       call: async () => ({ ok: true, text: 'JSON 생성 실패: recall_keep 형식을 확인할 수 없습니다', ms: 5, model: 'claude-sonnet-5-5', usage: { input: 10, output: 5 } }),
       game: null, briefFor: () => 'brief', busy: new Set(), preflight, log: () => {}, recallLog: () => {},
-      lat: { claude: [] }, p90Sec: () => 5, DEADLINE_SEC: 120,
     });
     const rBroken = await planOff(mkBigBody(1, 'periodic'));
     assert.equal(rBroken.out.error, 'parse');
@@ -650,6 +658,579 @@ test('Review fixes: outpost chest summary & scope shrink, omitted maintain/promo
       const pRun2 = surfUuid.prepareTurn({ body: bRun2, member: 'claude', memberName: 'Claude', way: 'claude-cli', nowSec: 3100, joinSess: 'j-run2', sessionEndId: 2 });
       assert.notEqual(pRun1.sessionTag, pRun2.sessionTag, 'restarted game at report_id=1 must get a fresh UUID sessionTag');
     }
+
+    // 7. Stage 2: Codex CLI (`codex-cli`), OpenAI API (`openai-api`), & Gemini API (`gemini-api`) 4-member default activation, multi-turn resume, and resume error recovery
+    {
+      fs.mkdirSync(path.join(env.aiPlayers, WORLD_ID, 'gpt'), { recursive: true });
+      fs.mkdirSync(path.join(env.aiPlayers, WORLD_ID, 'gemini'), { recursive: true });
+      fs.mkdirSync(path.join(env.aiPlayers, WORLD_ID, 'grok'), { recursive: true });
+      const multiTable = {
+        characters: {
+          claude: { way: 'claude-cli', model: 'claude-sonnet-5-5', effort: 'low' },
+          gpt: { way: 'codex-cli', model: 'gpt-6.1-terra', effort: 'low' },
+          gemini: { way: 'gemini-api', model: 'gemini-4-helium', effort: 'low' },
+          grok: { way: 'openai-api', model: 'gpt-6.1-terra', effort: 'low' },
+        },
+      };
+      const surfAll = createSurfaceMultiturn({
+        root: env.aiPlayers, logsDir: env.logsDir, home: env.home,
+        cfg: { surfaceMultiturn: { on: true } }, table: multiTable, briefRaw: raw,
+      });
+      for (const m of ['claude', 'gpt', 'gemini', 'grok']) {
+        assert.equal(surfAll.on(m), true, `surfaceMultiturn default members must include ${m}`);
+      }
+
+      // 7a. codex-cli E2E via createPlan: Turn 1 persistent session -> Turn 2 delta resume -> Turn 3 resume failure auto-recovery
+      const MEMBERS_CODEX = {
+        gpt: { cli: 'codex', way: 'codex-cli', name: 'ChatGPT' },
+        grok: { cli: 'openai-api', way: 'openai-api', name: 'Grok' },
+        gemini: { cli: 'gemini-api', way: 'gemini-api', name: 'Gemini' },
+      };
+      const codexCalls = [];
+      let codexStep = 0;
+      let grokStep = 0;
+      let geminiStep = 0;
+      const planCodex = createPlan({
+        MEMBERS: MEMBERS_CODEX,
+        cfg: { aiPlayers: env.aiPlayers, recall: true, prefetchTtlMin: 30, surfaceMultiturn: { on: true } },
+        call: async (m, sys, turn, o) => {
+          codexCalls.push({ m, turn, session: structuredClone(o?.session || null) });
+          if (m === 'gpt') {
+            codexStep++;
+            if (codexStep === 1) {
+              return { ok: true, session_id: 'codex-surf-1', text: JSON.stringify({ decision: 'hold', for: { report: 1, goal_rev: 1 } }), ms: 12, model: 'gpt-6.1-terra', usage: { input: 42000, cached: 36000, cache_write: null, output: 60, reasoning: 10 } };
+            }
+            if (codexStep === 2) {
+              return { ok: true, session_id: 'codex-surf-1', text: JSON.stringify({ decision: 'hold', for: { report: 2, goal_rev: 2 } }), ms: 10, model: 'gpt-6.1-terra', usage: { input: 43100, cached: 41900, cache_write: null, output: 55, reasoning: 8 } };
+            }
+            if (codexStep === 3) {
+              return { ok: false, error: 'server', detail: 'session rollout not found', text: '', ms: 5, usage: null };
+            }
+            return { ok: true, session_id: 'codex-surf-2', text: JSON.stringify({ decision: 'hold', for: { report: 3, goal_rev: 3 } }), ms: 14, model: 'gpt-6.1-terra', usage: { input: 42200, cached: 36000, cache_write: null, output: 50, reasoning: 6 } };
+          }
+          if (m === 'gemini') {
+            geminiStep++;
+            const ansText = JSON.stringify({ decision: 'hold', for: { report: geminiStep, goal_rev: geminiStep } });
+            return {
+              ok: true,
+              text: ansText,
+              raw_parts: [{ text: `thought-${geminiStep}`, thought: true }, { text: ansText, thoughtSignature: `surf-sig-${geminiStep}` }],
+              ms: 10, model: 'gemini-4-helium',
+              usage: { input: 40000 + geminiStep * 500, cached: 38000, cache_write: 0, output: 55, reasoning: 5 },
+            };
+          }
+          // grok (openai-api): accumulates session.messages across turns
+          grokStep++;
+          return { ok: true, text: JSON.stringify({ decision: 'hold', for: { report: grokStep, goal_rev: grokStep } }), ms: 10, model: 'gpt-6.1-terra', usage: { input: 40000 + grokStep * 500, cached: 38000, cache_write: 500, output: 50, reasoning: 5 } };
+        },
+        game: null,
+        briefFor: (id) => raw.split('{{name}}').join(MEMBERS_CODEX[id].name),
+        busy: new Set(),
+        preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true }) },
+        log: () => {}, recallLog: () => {},
+        surface: surfAll,
+      });
+
+      const mkMBody = (member, id) => ({
+        member, world: WORLD_ID, report_id: id, goal_rev: id,
+        report: {
+          wake: { trigger: id === 1 ? 'auto_on' : 'periodic', slim: true },
+          timeline: id > 1 ? [{ kind: 'my_decision', report: id - 1, ago_s: 10, decision: 'hold', what: 'hold' }] : [],
+          state: { work: { goal_now: { text: '없음', by: 'none' } }, body: { me: { hp: '190/190', tile: '0,0', bag: { Wood: id } } }, world: {} },
+          recent: { chat: [] },
+        },
+      });
+
+      assert.equal((await planCodex(mkMBody('gpt', 1))).out.ok, true);
+      assert.equal(codexCalls[0].session.resumeId, '');
+      assert.equal((await planCodex(mkMBody('gpt', 2))).out.ok, true);
+      assert.equal(codexCalls[1].session.resumeId, 'codex-surf-1');
+      assert.ok(codexCalls[1].turn.includes('증분 턴 2'));
+      // Turn 3 fails on codex-surf-1 and auto-recovers with clean Turn 1 baseline on codex-surf-2
+      assert.equal((await planCodex(mkMBody('gpt', 3))).out.ok, true);
+      assert.equal(codexCalls[2].session.resumeId, 'codex-surf-1');
+      assert.equal(codexCalls[3].session.resumeId, '');
+      assert.ok(codexCalls[3].turn.includes('세션 기준 보고'));
+
+      // 7b. openai-api & gemini-api E2E via createPlan: accumulate api_messages across turns and build delta Turn 2
+      assert.equal((await planCodex(mkMBody('grok', 1))).out.ok, true);
+      assert.equal(codexCalls[4].session.messages.length, 0);
+      assert.equal((await planCodex(mkMBody('grok', 2))).out.ok, true);
+      assert.equal(codexCalls[5].session.messages.length, 2);
+      assert.equal(codexCalls[5].session.messages[0].role, 'user');
+      assert.equal(codexCalls[5].session.messages[1].role, 'assistant');
+
+      assert.equal((await planCodex(mkMBody('gemini', 1))).out.ok, true);
+      assert.equal(codexCalls[6].session.messages.length, 0);
+      assert.ok(codexCalls[6].turn.includes('세션 기준 보고'));
+      assert.equal((await planCodex(mkMBody('gemini', 2))).out.ok, true);
+      assert.equal(codexCalls[7].session.messages.length, 2);
+      assert.equal(codexCalls[7].session.messages[0].role, 'user');
+      assert.equal(codexCalls[7].session.messages[1].role, 'assistant');
+      assert.deepStrictEqual(codexCalls[7].session.messages[1].parts, [
+        { text: 'thought-1', thought: true },
+        { text: JSON.stringify({ decision: 'hold', for: { report: 1, goal_rev: 1 } }), thoughtSignature: 'surf-sig-1' },
+      ]);
+      assert.ok(codexCalls[7].turn.includes('증분 턴 2'));
+
+      // 7c. Review fixes: openai-api & gemini-api keep session across >5m idle (28m guard), and members: [] disables all
+      let fakeSurfNow = 1_000_000;
+      const surfApiTtl = createSurfaceMultiturn({
+        root: env.aiPlayers, logsDir: env.logsDir, home: env.home,
+        cfg: { surfaceMultiturn: { on: true } }, table: multiTable, briefRaw: raw,
+        now: () => fakeSurfNow,
+      });
+      const pApi1 = surfApiTtl.prepareTurn({ body: mkMBody('grok', 10), member: 'grok', memberName: 'Grok', way: 'openai-api', nowSec: 1000 });
+      surfApiTtl.finishTurn(pApi1, { ok: true, accepted: true, answer: { decision: 'hold' }, apiMessages: [{ role: 'user', content: 'u1' }, { role: 'assistant', content: 'a1' }], lastCallUsage: { input: 20000, output: 40 }, report: mkMBody('grok', 10) });
+      const pGem1 = surfApiTtl.prepareTurn({ body: mkMBody('gemini', 10), member: 'gemini', memberName: 'Gemini', way: 'gemini-api', nowSec: 1000 });
+      surfApiTtl.finishTurn(pGem1, { ok: true, accepted: true, answer: { decision: 'hold' }, apiMessages: [{ role: 'user', content: 'u1' }, { role: 'assistant', content: 'a1' }], lastCallUsage: { input: 20000, output: 40 }, report: mkMBody('gemini', 10) });
+      fakeSurfNow += 10 * 60 * 1000; // 10m idle (< 28m guard, > 4m45s)
+      const pApi2 = surfApiTtl.prepareTurn({ body: mkMBody('grok', 11), member: 'grok', memberName: 'Grok', way: 'openai-api', nowSec: 1600 });
+      assert.equal(pApi2.isDelta, true, 'openai-api surface session must stay alive at 10m idle within its 30m explicit cache TTL');
+      const pGem2 = surfApiTtl.prepareTurn({ body: mkMBody('gemini', 11), member: 'gemini', memberName: 'Gemini', way: 'gemini-api', nowSec: 1600 });
+      assert.equal(pGem2.isDelta, true, 'gemini-api surface session must stay alive at 10m idle within its 28m guard');
+
+      const surfEmpty = createSurfaceMultiturn({
+        root: env.aiPlayers, logsDir: env.logsDir, home: env.home,
+        cfg: { surfaceMultiturn: { on: true, members: [] } }, table: multiTable, briefRaw: raw,
+      });
+      assert.equal(surfEmpty.on('claude'), false);
+      assert.equal(surfEmpty.on('gpt'), false);
+
+      // 8. Policy 4: system prompt tail (`direction` + `standing`), legacy `## 오래 가는 것` stripped, Turn 1 head `[심층 생각]`,
+      //    Turn 2 zero-repeat, `sys_hash_changed` rotation on Opus role edit, and createPlan skips roleCheck & surface lasting.apply
+      const tailA = '## 공동 방향과 맡은 역할·약속\n\n아래 공동 방향과 맡은 역할·약속은 심층 생각이 호스트와의 대화를 바탕으로 관리하며, 목표가 바뀌거나 재접속해도 계속 유지된다.\n- 공동 방향: 코어를 베이스로 발전시키기\n- 맡은 역할·약속: 기지 농사 챙기기';
+      const tailB = tailA.replace('기지 농사 챙기기', '기지 농사 챙기기 / 보스는 호스트와 함께 잡기');
+      const stratA1 = {
+        active: true, briefId: 's1', briefRev: 1, version: 's1:1', systemTail: tailA,
+        block: renderStrategyBlock({ id: 's1', based_on_report: 28, at_text: '12/25 00:30', goal: '밭 돌보기' }),
+      };
+      const stratA2 = {
+        ...stratA1, briefRev: 2, version: 's1:2',
+        block: renderStrategyBlock({ id: 's1', based_on_report: 35, at_text: '12/25 00:36', goal: '밭 돌보기 및 비료 확인' }),
+      };
+      const stratB2 = { ...stratA2, systemTail: tailB };
+
+      const p4World = 'e'.repeat(32);
+      fs.mkdirSync(path.join(env.aiPlayers, p4World, 'claude'), { recursive: true });
+      const mkP4Body = (id) => ({
+        member: 'claude', world: p4World, report_id: id, goal_rev: id,
+        report: {
+          wake: { trigger: id === 1 ? 'auto_on' : 'periodic', slim: true },
+          timeline: [],
+          state: { work: { goal_now: { text: '없음', by: 'none' } }, body: { me: { hp: '200/200', tile: '0,0', bag: { Wood: id } } }, world: {} },
+          recent: { chat: [] },
+        },
+      });
+
+      const surfP4 = createSurfaceMultiturn({
+        root: env.aiPlayers, logsDir: env.logsDir, home: env.home,
+        cfg: { surfaceMultiturn: { on: true } }, table: multiTable, briefRaw: raw,
+      });
+
+      // Turn 1: system strips legacy lasting authoring and ends with tailA; Turn 1 puts `심층 생각` at index 0 before report JSON!
+      const t1 = surfP4.prepareTurn({ body: mkP4Body(1), member: 'claude', memberName: 'Claude', way: 'claude-cli', nowSec: 2000, stratIn: stratA1, lasting: '오래 가는 것 (접속이 끝나도 남는다):\nproject: 옛 목표', joinSess: 'jp4', sessionEndId: 1 });
+      assert.ok(!t1.system.includes('## 오래 가는 것 (direction·standing·project)'), 'legacy lasting section must be stripped when upper strategy is active');
+      assert.ok(!t1.system.includes('큰 방향이면 direction,'), 'inline direction authoring hint must be stripped when upper strategy is active');
+      assert.ok(t1.system.trimEnd().endsWith('- 맡은 역할·약속: 기지 농사 챙기기'), 'system prompt must end with Opus-managed direction & standing tail');
+      assert.equal(t1.turn.indexOf('심층 생각 (s1 · 보고 #28 시점 상태 기준 · 12/25 00:30 정리):'), 0, 'Turn 1 must place [심층 생각] with based_on_report right at the very head');
+      assert.ok(t1.turn.includes('이 정리 이후 이미 끝나거나 바뀐 단계·부탁은 현재 보고의 timeline·state 사실이 최신이다.'), 'Turn 1 must include timeline/state freshness notice');
+      assert.ok(t1.turn.indexOf('심층 생각 (s1') < t1.turn.indexOf('[보고 시각:'), '[심층 생각] precedes [보고 시각:] and report JSON');
+      assert.ok(!t1.turn.includes('오래 가는 것 (접속이 끝나도 남는다)'), 'Turn 1 must omit separate lasting block when upper strategy is active');
+      surfP4.finishTurn(t1, { ok: true, accepted: true, answer: { decision: 'hold' }, cliSessionId: 'p4-sess-1', lastCallUsage: { input: 40000, output: 60 }, report: mkP4Body(1) });
+
+      // Turn 2 (unchanged s1:1 & unchanged tailA): same sysHash, delta turn, zero repeat of `심층 생각`!
+      const t2 = surfP4.prepareTurn({ body: mkP4Body(2), member: 'claude', memberName: 'Claude', way: 'claude-cli', nowSec: 2060, stratIn: stratA1, lasting: '오래 가는 것', joinSess: 'jp4', sessionEndId: 1 });
+      assert.equal(t2.isDelta, true);
+      assert.equal(t2.sysHash, t1.sysHash);
+      assert.ok(!t2.turn.includes('심층 생각'), 'unchanged delta turn must not repeat [심층 생각] already cached at Turn 1 head');
+      assert.ok(!t2.turn.includes('오래 가는 것'), 'delta turn must omit separate lasting block');
+      surfP4.finishTurn(t2, { ok: true, accepted: true, answer: { decision: 'hold' }, cliSessionId: 'p4-sess-1', lastCallUsage: { input: 41000, output: 60 }, report: mkP4Body(2) });
+
+      // Turn 3 (keep_goal: true revision s1:2, tailA unchanged): keeps session, injects `[방금 심층 생각이 새로 정리됨]` once
+      const t3 = surfP4.prepareTurn({ body: mkP4Body(3), member: 'claude', memberName: 'Claude', way: 'claude-cli', nowSec: 2120, stratIn: stratA2, joinSess: 'jp4', sessionEndId: 1 });
+      assert.equal(t3.isDelta, true);
+      assert.equal(t3.sysHash, t1.sysHash);
+      assert.equal(t3.resumeId, 'p4-sess-1');
+      assert.ok(t3.turn.includes('[방금 심층 생각이 새로 정리됨]\n심층 생각 (s1 · 보고 #35 시점 상태 기준 · 12/25 00:36 정리):'), 'same-goal revision must deliver updated strategy block with based_on_report on delta turn');
+      assert.ok(t3.turn.includes('이 정리 이후 이미 끝나거나 바뀐 단계·부탁은 현재 보고의 timeline·state 사실이 최신이다.'), 'same-goal revision must include timeline/state freshness notice');
+      surfP4.finishTurn(t3, { ok: true, accepted: true, answer: { decision: 'hold' }, cliSessionId: 'p4-sess-1', lastCallUsage: { input: 42000, output: 60 }, report: mkP4Body(3) });
+
+      // Turn 4 (Opus edited standing -> tailB while keeping s1:2): sysHash changes -> rotates cleanly with `sys_hash_changed`!
+      const t4 = surfP4.prepareTurn({ body: mkP4Body(4), member: 'claude', memberName: 'Claude', way: 'claude-cli', nowSec: 2180, stratIn: stratB2, joinSess: 'jp4', sessionEndId: 1 });
+      assert.equal(t4.isDelta, false);
+      assert.equal(t4.rotateReason, 'sys_hash_changed');
+      assert.notEqual(t4.sysHash, t3.sysHash);
+      assert.ok(t4.system.includes('보스는 호스트와 함께 잡기'));
+
+      // createPlan integration: roleCheck is bypassed, surface cannot mutate lasting.json, and extra fields are stripped before mod envelope
+      const lastingInst = createLasting({ root: env.aiPlayers, logsDir: env.logsDir, names: { claude: 'Claude' }, on: () => true });
+      let roleCheckerCalls = 0;
+      const roleCheckInst = createRoleCheck({
+        lasting: lastingInst, logsDir: env.logsDir, cfg: { model: 'm', effort: 'low', timeoutSec: 5 },
+        call: async () => { roleCheckerCalls++; return { ok: true, text: '{"verdict":"불가능","others":"아무도","why":"test"}' }; },
+        on: () => true,
+      });
+      const stratStub = {
+        on: (m) => m === 'claude',
+        beforePlan: async () => stratB2,
+        afterPlan: () => {},
+        activeMemosFor: () => [],
+        deepReply: () => null,
+        keyLabel: (k) => k,
+      };
+      const planP4 = createPlan({
+        MEMBERS: { claude: { cli: 'claude', way: 'claude-cli', name: 'Claude' } },
+        cfg: { aiPlayers: env.aiPlayers, recall: false },
+        call: async () => ({
+          ok: true,
+          session_id: 'p4-live-1',
+          text: JSON.stringify({
+            decision: 'hold',
+            for: { report: 10, goal_rev: 10 },
+            standing: [{ text: '낚시 담당' }],
+            project: '표층이 몰래 적은 프로젝트',
+            strategy_align: 'update',
+          }),
+          ms: 10, model: 'claude-sonnet-5-5', usage: { input: 40000, output: 50 },
+        }),
+        game: null,
+        briefFor: () => raw.split('{{name}}').join('Claude'),
+        busy: new Set(),
+        preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true }) },
+        log: () => {}, recallLog: () => {},
+        lasting: lastingInst,
+        roleCheck: roleCheckInst,
+        strategy: stratStub,
+        surface: surfP4,
+      });
+      const resP4 = await planP4(mkP4Body(10));
+      assert.equal(resP4.out.ok, true);
+      assert.equal(roleCheckerCalls, 0, 'roleCheck must not run when Deep-Thought manages standing');
+      assert.equal(fs.existsSync(path.join(env.aiPlayers, p4World, 'lasting.json')), false, 'Surface reply must not write lasting.json when Deep-Thought is active');
+      assert.equal('standing' in resP4.out.answer, false, 'standing must still be stripped before sending answer to mod');
+      assert.equal('project' in resP4.out.answer, false, 'project must still be stripped before sending answer to mod');
+      assert.equal(resP4.out.raw.includes('"standing"'), false, 'standing stripped from out.raw too');
+      assert.equal(resP4.out.raw.includes('"project"'), false, 'project stripped from out.raw too');
+    }
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('createPlan: a continued conversation is counted once (the reservation fits)', async () => {
+  const env = makeTmpEnv();
+  try {
+    const dir = path.join(env.aiPlayers, WORLD_ID, 'claude'), nowT = Math.floor(Date.now() / 1000);
+    fs.writeFileSync(path.join(dir, 'events.jsonl'), Array.from({ length: 160 }, (_, i) => JSON.stringify({ id: i + 1, sess: 's', t: nowT - 1000 + i, play: 100 + i, world: WORLD_ID, char: 'claude', kind: 'goal_end', run: `s.g${i}`, ents: ['cell:0,0', 'area:Slime'], src: 'game',
+      d: { run: `s.g${i}`, key: 'explore', count: 0, outcome: 'completed', secs: 60, source: 'llm', play0: 100 + i, play1: 100 + i, t1: nowT - 1000 + i } })).join('\n') + '\n');
+    fs.writeFileSync(path.join(dir, 'exp_state.json'), JSON.stringify({ play: 600 }));
+    fs.writeFileSync(path.join(env.logsDir, 'surface-multiturn.on'), '');
+    const turns = [], rooms = [];
+    const near = { q: 'near', place: 'tile:0,0', radius: 32 };
+    const plan = createPlan({
+      MEMBERS: { claude: { cli: 'claude', way: 'claude-cli', name: 'Claude' } },
+      cfg: { aiPlayers: env.aiPlayers, recall: true, prefetchTtlMin: 30 },
+      call: async (m, sys, turn) => {
+        turns.push(turn);
+        const n = Number(/보고 번호 (\d+)/.exec(turn)[1]);
+        return { ok: true, session_id: 'live-1', text: JSON.stringify({ decision: 'hold', for: { report: n, goal_rev: 1 }, prefetch: [near] }), ms: 10, usage: { input: 114000, output: 50 } };
+      },
+      game: null, briefFor: () => 'B'.repeat(60000), busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true }) },
+      log: () => {}, recallLog: () => {},
+      front: { on: () => true, run: async () => ({ log: {}, place: (room) => { rooms.push(room); return { block: '', failRefs: [] }; } }) },
+      surface: createSurfaceMultiturn({ root: env.aiPlayers, logsDir: env.logsDir, home: env.home, briefRaw }),
+    });
+    const body = (n) => ({ world: WORLD_ID, member: 'claude', report_id: n, goal_rev: 1, report: { wake: { trigger: 'goal_done' }, timeline: [], recent: {}, state: { work: {}, body: {}, world: {} } } });
+    await plan(body(1));
+    await plan(body(2));
+    assert.ok(turns[1].includes('증분 턴 2') && turns[1].includes('목표 끝 160') && !turns[1].includes('싣지 않음'), 'the reserved query goes into the continued conversation');
+    assert.ok(rooms[1] > (180000 - 114050) / 0.9 - 5000, `only what this turn adds is taken off the room (${rooms[1]})`);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('an item\'s grade: beside its name in the bag slots and in one line of each base\'s chests, in the first report and in what changed', () => {
+  const env = makeTmpEnv();
+  try {
+    const node = (name, ko, rarity) => ({ name, ko, rarity, type: 'NonUsable' });
+    const nodes = { 'o:1': node('Wood', '나무', 0), 'o:2': node('GoldBar', '황금 주괴', 2), 'o:3': node('SoulNecklace', '영혼 메달리온', 3), 'o:4': node('SlimeBossCrystal', '글러치 눈', 4) };
+    const itemNames = createItemNames({ nodes, byName: new Map(Object.entries(nodes).map(([k, n]) => [n.name, k])) });
+    const surface = createSurfaceMultiturn({ root: env.aiPlayers, logsDir: env.logsDir, home: env.home, cfg: { surfaceMultiturn: { on: true, members: ['claude'] } }, table: {}, briefRaw });
+    let id = 0;
+    // chests: [base id, the items in it (null: not opened), no way to it]
+    const bodyOf = (chests, slots = []) => {
+      const ids = [...new Set(chests.map(([base]) => base))], label = (b) => (b === 'base' ? '본 기지' : `전초기지 ${b}`);
+      const sum = (b) => Object.assign({}, ...chests.filter(([base, items, noway]) => base === b && items && !noway).map(([, items]) => items));
+      return {
+        member: 'claude', world: WORLD_ID, report_id: ++id, goal_rev: 1,
+        stock: { v: 2, outside_lines: [], stations: [], scopes: { know: { label: '', items: {}, noway: [], unseen: [] }, ...Object.fromEntries(ids.map((b) => [`base:${b}`, { label: `${label(b)} 상자 합`, items: sum(b) }])) },
+          chests: chests.map(([base, items, noway = false], x) => ({ x, y: 0, base, opened: !!items, noway, ...(items ? { items } : {}) })) },
+        report: { wake: { trigger: 'periodic' }, timeline: [], recent: {}, state: {
+          work: {}, body: { inventory_actions: { bag_slots: slots.map(([slot, item]) => ({ slot, item, variation: 0, count: 1 })) } },
+          world: { team: { base: ids.map((b) => `${ids.length > 1 ? `[${label(b)}] ` : ''}공용 상자 2개(5초 전 읽음) · 남은 칸 30: ${label(b)} 상자 합(상자 2개) ${Object.entries(sum(b)).map(([it, n]) => `${it} ${n}`).join('·')}`) } },
+        } },
+      };
+    };
+    const say = (body) => {
+      const prep = surface.prepareTurn({ body, member: 'claude', memberName: 'Claude', way: 'claude-cli', itemNames, stock: readStock(body.stock) });
+      surface.finishTurn(prep, { ok: true, accepted: true, answer: { decision: 'hold' }, cliSessionId: 'g1', report: body });
+      return prep.turn;
+    };
+    const wood = Array.from({ length: 6 }, (_, i) => [10 + i, 'Wood']);
+    const line = '본 기지 상자의 전설·에픽 물건: ', plain = { GoldBar: 2, Wood: 5 }, soul = { SoulNecklace: 1, Wood: 5 }, both = { ...soul, SlimeBossCrystal: 1 };
+
+    const first = say(bodyOf([['base', plain], ['base', soul]], [...wood, [1, 'GoldBar']]));
+    assert.ok(first.includes('{"slot":1,"item":"황금 주괴","variation":0,"count":1,"grade":"희귀"}') && first.includes('{"slot":10,"item":"나무","variation":0,"count":1}'), first);
+    assert.ok(first.includes(`"${line}에픽 — 영혼 메달리온"]`), first);
+
+    const added = say(bodyOf([['base', both]], [...wood, [1, 'GoldBar'], [3, 'SlimeBossCrystal']]));
+    assert.ok(added.includes('[3] 글러치 눈×1 · 전설') && added.includes(`- ${line}전설 — 글러치 눈 / 에픽 — 영혼 메달리온\n`), added);
+
+    // what the base holds is the same: more of one, a way lost to its chest, an outpost come and gone
+    const same = (chests) => { const t = say(bodyOf(chests)); assert.ok(!t.includes(line), t); return t; };
+    assert.ok(same([['base', { ...both, SlimeBossCrystal: 3 }]]).includes('글러치 눈: 1 → 3 (+2)'));
+    same([['base', plain], ['base', both, true]]);
+    assert.ok(same([['base', both], ['tile:60,0', soul]]).includes('- 전초기지 tile:60,0 상자의 전설·에픽 물건: 에픽 — 영혼 메달리온'));
+    assert.ok(same([['base', both]]).includes('- 전초기지 tile:60,0 상자의 전설·에픽 물건: 지금 아는 상자 내용에는 없음'));
+    const unknown = bodyOf([['base', both]]); delete unknown.stock;
+    assert.ok(!say(unknown).includes('전설·에픽 물건'), 'nothing is said while the stock is not known');
+
+    const gone = say(bodyOf([['base', plain], ['base', null]]));
+    assert.ok(gone.includes(`- ${line}지금 아는 상자 내용에는 없음`), gone);
+    same([['base', plain]]);
+    assert.ok(say(bodyOf([['base', plain]], [...wood, [2, 'SoulNecklace']])).includes('"item":"영혼 메달리온","variation":0,"count":1,"grade":"에픽"'), 'the whole list sent again has the grade');
+
+    // the one-shot turn has the line though the selection folded the items away, of a chest with no way too
+    const body = bodyOf([['base', plain], ['base', { SlimeBossCrystal: 1 }, true]]), folded = structuredClone(body.report), side = readSideBundle(body, body.report);
+    folded.state.world.team.base = ['공용 상자 2개(5초 전 읽음) · 남은 칸 30: 총 2종 — 상세는 recall로 조회'];
+    const selector = { on: () => true, select: () => ({ report: folded, facts: '', side }) };
+    assert.ok(assemble({ selector, body, brief: 'B', itemNames }).turn.includes(`총 2종 — 상세는 recall로 조회","${line}전설 — 글러치 눈"]`));
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('move_track: 6 movement goals on periodic/action_replan, prior-report start, base relocation recalculation, one-shot<->multiturn handoff, and scene-record assemble parity', async () => {
+  const env = makeTmpEnv();
+  try {
+    // 1. Direct unit check across all 6 movement goals vs non-movement goals, triggers, and main base relocation
+    assert.deepEqual([...MOVE_GOAL_DOS], ['explore', 'goto', 'follow', 'hunt', 'recover_grave', 'home']);
+    for (const doName of MOVE_GOAL_DOS) {
+      const r = updateMoveTrack(null, {
+        report: { wake: { trigger: 'periodic' }, state: { body: { me: { tile: '10,0' } }, world: { base: { where: '코어 구역 귀환 지점 (0,0), 기본값' } } } },
+        goal: { known: true, now: { do: doName } },
+        goalRev: 1,
+        joinSess: 'j1',
+        sessionEndId: 0,
+      });
+      assert.ok(r.line.includes('- 이동 경로 관측(기준: 코어 (0,0)): 목표 시작 동(90°) 10칸 (10,0)'), `${doName} periodic emits line`);
+    }
+    const rGather = updateMoveTrack(null, {
+      report: { wake: { trigger: 'periodic' }, state: { body: { me: { tile: '10,0' } }, world: {} } },
+      goal: { known: true, now: { do: 'gather', item: 'Wood' } },
+      goalRev: 1,
+    });
+    assert.equal(rGather.line, '', 'non-movement goal emits 0 chars');
+    const rGoalDone = updateMoveTrack(null, {
+      report: { wake: { trigger: 'goal_done' }, state: { body: { me: { tile: '10,0' } }, world: {} } },
+      goal: { known: true, now: { do: 'explore' } },
+      goalRev: 1,
+    });
+    assert.equal(rGoalDone.line, '', 'non-periodic/action_replan trigger emits 0 chars while tracking');
+
+    // Base relocation mid-goal (/ai base 여기 moving main base from (0,0) to (50,0)): max is recalculated under the new base so start (50칸) >= max!
+    const tBase0 = updateMoveTrack(null, {
+      report: { wake: { trigger: 'periodic' }, state: { body: { me: { tile: '0,0' } }, world: { base: { where: '본 기지 (0,0), 호스트가 정함' } } } },
+      goal: { known: true, now: { do: 'explore' } },
+      goalRev: 5,
+    });
+    const tBase1 = updateMoveTrack(tBase0.nextTrack, {
+      report: { wake: { trigger: 'periodic' }, state: { body: { me: { tile: '10,0' } }, world: { base: { where: '본 기지 (0,0), 호스트가 정함' } } } },
+      goal: { known: true, now: { do: 'explore' } },
+      goalRev: 5,
+    });
+    const tBaseMoved = updateMoveTrack(tBase1.nextTrack, {
+      report: { wake: { trigger: 'periodic' }, state: { body: { me: { tile: '20,0' } }, world: { base: { where: '본 기지 (50,0), 호스트가 정함' } } } },
+      goal: { known: true, now: { do: 'explore' } },
+      goalRev: 5,
+    });
+    assert.deepEqual(tBaseMoved.nextTrack.active.max, [0, 0], 'after base moves to (50,0), start (0,0) at 50 tiles becomes max over (10,0)/(20,0)');
+    assert.ok(tBaseMoved.line.includes('목표 시작 서(270°) 50칸 (0,0) → 최대 도달 서(270°) 50칸 (0,0) → 현재 서(270°) 30칸 (20,0)'), tBaseMoved.line);
+
+    // 2. Multiturn session: prior report coordinate becomes start on new goal_rev, max & return delta, prev_canonical unpolluted,
+    //    preserved across maxTurns rotation AND failed finishTurn, and reset + re-seeded on join_sess / session_end_id change
+    const surface = createSurfaceMultiturn({
+      root: env.aiPlayers, logsDir: env.logsDir, home: env.home,
+      cfg: { surfaceMultiturn: { on: true, members: ['claude'], maxTurns: 2 } },
+      table: {}, briefRaw,
+    });
+    const baseWhere = '본 기지 (-40,10), 호스트가 정함';
+    const mkBody = (id, rev, trig, tile, goalFacts) => ({
+      member: 'claude', world: WORLD_ID, report_id: id, goal_rev: rev,
+      goal_facts: goalFacts,
+      report: {
+        wake: { trigger: trig },
+        timeline: [],
+        recent: {},
+        state: { work: {}, body: { me: { hp: '200/200', hunger: 90, tile } }, world: { base: { where: baseWhere } } },
+      },
+    });
+    const gfGather = goalFrom({}, { now: { do: 'gather', item: 'Wood', count: 10, mode: '', slot: -1 } });
+    const gfExplore = goalFrom({}, { now: { do: 'explore', item: '', count: 0, mode: '', slot: -1 } });
+    const prepWithGoal = (id, rev, trig, tile, gf, joinSess = 'j1', sessionEndId = 0) => {
+      const body = mkBody(id, rev, trig, tile, gf);
+      return surface.prepareTurn({ body, goal: readGoalFacts(gf), member: 'claude', memberName: 'Claude', way: 'claude-cli', joinSess, sessionEndId });
+    };
+
+    // Turn 1: non-movement gather at (-28,23) seeds last_xy
+    const p1 = prepWithGoal(1, 1, 'goal_done', '-28,23', gfGather);
+    surface.finishTurn(p1, { ok: true, accepted: true, answer: { decision: 'set', goal: { do: 'explore' } }, cliSessionId: 'mt-1', report: p1 });
+    assert.ok(!p1.turn.includes('이동 경로 관측'));
+
+    // Turn 2: explore (goal_rev: 2) reaches (65,105) on periodic -> start is prior same-join coordinate (-28,23)!
+    const p2 = prepWithGoal(2, 2, 'periodic', '65,105', gfExplore);
+    surface.finishTurn(p2, { ok: true, accepted: true, answer: { decision: 'keep' }, cliSessionId: 'mt-1', report: { report_id: 2, goal_rev: 2 } });
+    assert.ok(p2.turn.includes('- 이동 경로 관측(기준: 본 기지 (-40,10)): 목표 시작 북동(43°) 18칸 (-28,23) → 최대 도달 북동(48°) 142칸 (65,105) → 현재 북동(48°) 142칸 (65,105) (직전 보고보다 기준점에서 124칸 멀어짐, 위치 변위 124칸)'), p2.turn);
+
+    // Verify prev_canonical in surface-session.json is completely free of move_track text
+    const sFile = path.join(env.aiPlayers, WORLD_ID, 'claude', 'surface-session.json');
+    const savedSess2 = JSON.parse(fs.readFileSync(sFile, 'utf8'));
+    assert.ok(!JSON.stringify(savedSess2.prev_canonical).includes('이동 경로 관측'));
+
+    // Turn 3: maxTurns=2 causes rotation to fresh Turn 1, AND finishTurn fails (ok: false) at (-4,47) on action_replan -> start (-28,23) & max (65,105) survive both!
+    const p3 = prepWithGoal(3, 2, 'action_replan', '-4,47', gfExplore);
+    assert.equal(p3.rotateReason, 'max_turns');
+    assert.ok(p3.turn.includes('- 이동 경로 관측(기준: 본 기지 (-40,10)): 목표 시작 북동(43°) 18칸 (-28,23) → 최대 도달 북동(48°) 142칸 (65,105) → 현재 북동(44°) 52칸 (-4,47) (직전 보고보다 기준점 쪽으로 90칸 가까워짐, 위치 변위 90칸)'), p3.turn);
+    surface.finishTurn(p3, { ok: false, accepted: false, answer: null, report: { report_id: 3, goal_rev: 2 } });
+
+    // Turn 4: after failed turn, move_track still survived on disk!
+    const p4 = prepWithGoal(4, 2, 'periodic', '-4,47', gfExplore);
+    assert.ok(p4.turn.includes('목표 시작 북동(43°) 18칸 (-28,23) → 최대 도달 북동(48°) 142칸 (65,105)'), p4.turn);
+    surface.finishTurn(p4, { ok: true, accepted: true, answer: { decision: 'keep' }, cliSessionId: 'mt-2', report: { report_id: 4, goal_rev: 2 } });
+
+    // Turn 5: same-sess session_end_id boundary (0 -> 9) resets old start/max and immediately re-seeds at current tile (0,20)!
+    const p5 = prepWithGoal(5, 2, 'periodic', '0,20', gfExplore, 'j1', 9);
+    assert.ok(p5.turn.includes('목표 시작 동(76°) 41칸 (0,20) → 최대 도달 동(76°) 41칸 (0,20) → 현재 동(76°) 41칸 (0,20) (직전 보고와 기준점 거리 같음, 위치 변위 0칸)'), p5.turn);
+
+    // 3. createPlan integration: one-shot assemble/sceneRecord parity AND one-shot -> multiturn handoff!
+    const seenTurns = [];
+    const sceneRecord = createSceneRecord({ logsDir: env.logsDir, cfg: { sceneRecord: true }, here: BRIDGE_DIR, warn: () => {} });
+    const surfForPlan = createSurfaceMultiturn({
+      root: env.aiPlayers, logsDir: env.logsDir, home: env.home,
+      cfg: { surfaceMultiturn: { on: true, members: ['claude'] } },
+      table: {}, briefRaw,
+    });
+    const offMarker = path.join(env.logsDir, 'surface-multiturn.off');
+    fs.writeFileSync(offMarker, '');
+    const planWithSurf = createPlan({
+      MEMBERS: { claude: { cli: 'claude', way: 'claude-cli', name: 'Claude' } },
+      cfg: { aiPlayers: env.aiPlayers, recall: false, prefetchTtlMin: 30 },
+      call: async (_m, _sys, turn) => {
+        seenTurns.push(turn);
+        const rid = Number(/보고 번호 (\d+)/.exec(turn)?.[1] || 1);
+        const rev = Number(/목표 수정 번호 (\d+)/.exec(turn)?.[1] || 1);
+        return { ok: true, session_id: 'ho-1', text: JSON.stringify({ decision: 'keep', for: { report: rid, goal_rev: rev } }), ms: 5, usage: { input: 500, output: 20 } };
+      },
+      game: null, briefFor: () => briefRaw, busy: new Set(),
+      preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true }) },
+      log: () => {}, recallLog: () => {},
+      surface: surfForPlan,
+      sceneRecord,
+    });
+    // Run reports 10 & 11 in one-shot mode (`surface-multiturn.off`)
+    await planWithSurf(mkBody(10, 10, 'goal_done', '-28,23', gfGather));
+    await planWithSurf(mkBody(11, 11, 'periodic', '65,105', gfExplore));
+    await new Promise((r) => setTimeout(r, 30)); // let async scene-record write finish
+    assert.ok(!seenTurns[0].includes('이동 경로 관측'));
+    const expectedLine = '- 이동 경로 관측(기준: 본 기지 (-40,10)): 목표 시작 북동(43°) 18칸 (-28,23) → 최대 도달 북동(48°) 142칸 (65,105) → 현재 북동(48°) 142칸 (65,105) (직전 보고보다 기준점에서 124칸 멀어짐, 위치 변위 124칸)';
+    assert.ok(seenTurns[1].includes(expectedLine), seenTurns[1]);
+
+    // Verify scene-record captured resultChain so assemble() rebuilds sc.out.turn byte-for-byte!
+    const sceneFiles = fs.readdirSync(path.join(env.logsDir, 'scenes')).filter((f) => f.includes('-r11.json'));
+    assert.equal(sceneFiles.length, 1);
+    const sc11 = JSON.parse(fs.readFileSync(path.join(env.logsDir, 'scenes', sceneFiles[0]), 'utf8'));
+    assert.ok(sc11.blocks.resultChain.includes(expectedLine));
+    const rebuilt11 = assemble(
+      { selector: null, body: { report_id: sc11.report_id, goal_rev: sc11.goal_rev, report: sc11.body.report }, brief: briefRaw, searchNote: sc11.blocks.searchNote, lasting: sc11.blocks.lasting, resultChain: sc11.blocks.resultChain, blocks: sc11.blocks },
+      { pk: `${WORLD_ID}/claude`, report: sc11.body.report, name: 'Claude', nowSec: sc11.select_in.nowSec },
+    );
+    assert.equal(rebuilt11.turn, sc11.out.turn, 'rebuilt turn via assemble(resultChain) matches recorded one-shot turn byte-for-byte');
+
+    // Remove surface-multiturn.off -> re-enabling multiturn inherits one-shot start (-28,23) and max (65,105)!
+    fs.rmSync(offMarker, { force: true });
+    await planWithSurf(mkBody(12, 11, 'action_replan', '-4,47', gfExplore));
+    assert.ok(seenTurns[2].includes('목표 시작 북동(43°) 18칸 (-28,23) → 최대 도달 북동(48°) 142칸 (65,105) → 현재 북동(44°) 52칸 (-4,47) (직전 보고보다 기준점 쪽으로 90칸 가까워짐, 위치 변위 90칸)'), seenTurns[2]);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('pausedLine: appended only on multiturn Turn 1 with invariant sysHash & stratVersion, omitted on Turn 2+ and one-shot', async () => {
+  const env = makeTmpEnv();
+  try {
+    const surface = createSurfaceMultiturn({
+      root: env.aiPlayers, logsDir: env.logsDir, home: env.home,
+      cfg: { surfaceMultiturn: { on: true, members: ['claude'] } },
+      table: {}, briefRaw,
+    });
+    const stratBase = {
+      active: true,
+      briefId: 's1',
+      briefRev: 1,
+      version: 's1:1',
+      systemTail: '## 공동 방향과 맡은 역할·약속\n- 공동 방향: 기본\n- 맡은 역할·약속: 없음',
+      block: '심층 생각 (s1 · 보고 #1 시점 상태 기준):\n- 지금 방향: 기지 정비',
+      pausedLine: '',
+      omitProject: true,
+      omitLasting: true,
+    };
+    const stratWithPaused = {
+      ...stratBase,
+      pausedLine: '- 보류해 둔 일(참고): [p1] 탐험(동쪽) → 기지 상자에 보관 (호스트 부탁 우선 처리)',
+    };
+
+    assert.equal(renderSurfaceStrategyBlock(stratWithPaused, { isFirstTurn: true }), `${stratBase.block}\n${stratWithPaused.pausedLine}`);
+    assert.equal(renderSurfaceStrategyBlock(stratWithPaused, { isFirstTurn: false, prevStratVersion: 's1:1' }), '');
+    assert.ok(!renderSurfaceStrategyBlock({ ...stratWithPaused, version: 's1:2' }, { isFirstTurn: false, prevStratVersion: 's1:1' }).includes('보류해 둔 일(참고)'));
+
+    const mkBody = (id) => ({
+      member: 'claude', world: WORLD_ID, report_id: id, goal_rev: 1,
+      report: { wake: { trigger: 'periodic' }, timeline: [], recent: {}, state: { work: {}, body: { me: { tile: '0,0' } }, world: {} } },
+    });
+    const pWithout = surface.prepareTurn({ body: mkBody(1), member: 'claude', memberName: 'Claude', way: 'claude-cli', stratIn: stratBase });
+    const pTurn1 = surface.prepareTurn({ body: mkBody(1), member: 'claude', memberName: 'Claude', way: 'claude-cli', stratIn: stratWithPaused });
+    assert.equal(pTurn1.sysHash, pWithout.sysHash, 'sysHash stays 100% invariant');
+    assert.ok(pTurn1.turn.includes('- 보류해 둔 일(참고): [p1] 탐험(동쪽) → 기지 상자에 보관 (호스트 부탁 우선 처리)'));
+    assert.ok(!pWithout.turn.includes('보류해 둔 일(참고)'));
+    surface.finishTurn(pTurn1, { ok: true, accepted: true, answer: { decision: 'keep' }, cliSessionId: 'p-sess-1', report: { report_id: 1, goal_rev: 1 } });
+
+    const pTurn2 = surface.prepareTurn({ body: mkBody(2), member: 'claude', memberName: 'Claude', way: 'claude-cli', stratIn: stratWithPaused });
+    assert.equal(pTurn2.isDelta, true);
+    assert.ok(!pTurn2.turn.includes('보류해 둔 일(참고)'), 'Turn 2 delta omits pausedLine');
+
+    // One-shot mode (surfaceMultiturn: false) does not inject pausedLine
+    const oneShotSeen = [];
+    const planOneShot = createPlan({
+      MEMBERS: { claude: { cli: 'claude', way: 'claude-cli', name: 'Claude' } },
+      cfg: { aiPlayers: env.aiPlayers, recall: false, prefetchTtlMin: 30, surfaceMultiturn: false },
+      call: async (_m, _sys, turn) => {
+        oneShotSeen.push(turn);
+        return { ok: true, text: JSON.stringify({ decision: 'keep', for: { report: 1, goal_rev: 1 } }), ms: 5, usage: { input: 500, output: 20 } };
+      },
+      game: null, briefFor: () => briefRaw, busy: new Set(),
+      preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true }) },
+      log: () => {}, recallLog: () => {},
+      strategy: {
+        on: () => true,
+        beforePlan: async () => stratWithPaused,
+        afterPlan: () => {},
+        deepReply: () => ({ on: true, gear: [] }),
+      },
+    });
+    await planOneShot(mkBody(1));
+    assert.ok(oneShotSeen[0].includes('심층 생각 (s1') && !oneShotSeen[0].includes('보류해 둔 일(참고)'));
   } finally {
     env.cleanup();
   }

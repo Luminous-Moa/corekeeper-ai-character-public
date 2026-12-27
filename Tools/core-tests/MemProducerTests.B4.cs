@@ -8,7 +8,7 @@ using System.Linq;
 
 public static partial class MemProducerTests
 {
-    static partial void RunB4Impl() { MarkRows(); StationRows(); B4PreChecks(); ObserveBatchTime(); }
+    static partial void RunB4Impl() { MarkRows(); RunOfLooks(); StationRows(); B4PreChecks(); ObserveBatchTime(); }
 
     private static AIMemMarks.Item It(int x, int y, string state, string what = null, int whatId = 0, int ts = -1)
         => new AIMemMarks.Item { X = x, Y = y, State = state, What = what, WhatId = whatId, Tileset = ts };
@@ -47,6 +47,32 @@ public static partial class MemProducerTests
             $"MDB-P8 a tile the database did not have: seen = present [{Mark(db, "ore", 3, 3)}], gone = gone [{Mark(db, "ore", 9, 9)}]; water; a plot dug then forgotten [{Mark(db, "farm", 6, 6)}]");
         C(N(db, "SELECT COUNT(*) FROM tile_marks") == 6 && N(db, "SELECT COUNT(*) FROM tile_marks m JOIN events e ON e.event_id = m.change_event WHERE e.kind LIKE 'tiles_%' AND e.member_id = m.member_id") == 6,
             "MDB-P8 one row per (member, mark, tile); each change names its tiles event");
+    }
+
+    // MDB-P8b: a chest opened, read again, placed or gone and an ore new or gone carry the goal run open then; a chest and ores only in
+    // view do not. An ore whose wall cannot be damaged, and one a teammate saw go, are events of their own, of no run, that say why; their
+    // marks end as any gone one's
+    private static void RunOfLooks()
+    {
+        string db = NewDb(); var w = W(db, sync: true); var f = new AIMemFeed(w, "claude");
+        f.ExpEvent(1, "s", 90, 1, "goal_start", "s.1", null, "game", "{}");
+        f.GoalRun("start", "s.1", "gather:CopperOre", "gather", "CopperOre", null, "llm", "llm", 4);
+        var none = new KeyValuePair<string, int>[0];
+        f.Chest("e.1:7:1", "Chest", 1100, 10, 20, "presence", "in_view", true, 100, run: "");
+        f.Chest("e.1:7:1", "Chest", 1100, 10, 20, "contents", "opened", true, 101, 18, 18, none, new int[0], "s.1");
+        f.Chest(null, "Chest", 1100, 10, 20, "absence", "in_view", true, 102, run: "s.1");
+        f.Marks("ore", new[] { It(1, 2, "present", "CopperOre", 2000, 5), It(2, 2, "present", "CopperOre", 2000, 5), It(3, 2, "present", "CopperOre", 2000, 5) }, 103, "s.1");
+        f.Marks("ore", new[] { It(1, 2, "seen", "CopperOre", 2000, 5) }, 104, "s.1");
+        f.Marks("ore", new[] { It(1, 2, "gone", "CopperOre", 2000) }, 105, "s.1");
+        f.Marks("ore", new[] { It(2, 2, "gone", "CopperOre", 2000) }, 105, why: "immune");
+        f.Marks("ore", new[] { It(3, 2, "gone", "CopperOre", 2000) }, 105, why: "shared");
+        w.Stop(2000);
+        string looks = Join(Rows(db, "SELECT kind, COALESCE(run_id, '-') FROM events WHERE source = 'mem' ORDER BY event_id"));
+        C(w.Rejected == 0 && looks == "chest_seen,- | chest_opened,s.1 | chest_gone,s.1 | tiles_changed,s.1 | tiles_seen,- | tiles_changed,s.1 | tiles_changed,- | tiles_changed,-",
+            $"MDB-P8b the looks and changes of a goal run name it, the ones in passing, an ore in a wall that cannot be damaged and one a teammate saw go do not [{looks}]");
+        C(Join(Rows(db, "SELECT payload_json FROM events WHERE kind = 'tiles_changed' AND run_id IS NULL ORDER BY event_id")) == "{\"mark\":\"ore\",\"why\":\"immune\",\"changes\":[[2,2,\"gone\",\"CopperOre\"]],\"seen\":0} | {\"mark\":\"ore\",\"why\":\"shared\",\"changes\":[[3,2,\"gone\",\"CopperOre\"]],\"seen\":0}"
+          && Mark(db, "ore", 1, 2) == "gone,CopperOre,5,103,105,104,0" && Mark(db, "ore", 2, 2) == "gone,CopperOre,5,103,105,103,0" && Mark(db, "ore", 3, 2) == "gone,CopperOre,5,103,105,103,0",
+            $"MDB-P8b their events say why, their marks end as a dug one's does [{Mark(db, "ore", 1, 2)}] [{Mark(db, "ore", 2, 2)}] [{Mark(db, "ore", 3, 2)}]");
     }
 
     private static string StationRows(string db) => Join(Rows(db, "SELECT o.aspect, o.via, o.identity, o.x, o.y, e.source_id FROM observations o JOIN entities e ON e.entity_id = o.entity_id WHERE e.kind = 'station' ORDER BY o.observation_id"));

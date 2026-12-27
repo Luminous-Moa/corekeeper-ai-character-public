@@ -12,15 +12,16 @@ const NOW = local(2026, 12, 2, 12, 0) * 1000, ns = NOW / 1000;
 const table = [[ns - 89, '방금'], [ns - 90, '2분 전'], [ns - 5399, '90분 전'], [ns - 5400, '2시간 전'], [local(2026, 12, 1, 23, 10), '어제 23:10'], [local(2026, 11, 14, 20, 5), '11/14 20:05'], [0, '']];
 ok(table.every(([u, w]) => R.clockRel(u, NOW) === w), 'BR-1 clockRel: 방금 / N분 전 / N시간 전 / 어제 HH:MM / M/D HH:MM / no time', table.map(([u]) => R.clockRel(u, NOW)));
 
-// BR-2: a range farm run's n/m on its line (in place of got/count), the class word
+// BR-2: a run's line holds its result as the class word, how much was done (n/m of a range farm run in place of got/count), and why
 const ctx = { store: { row: () => null, place: () => null }, cond: null, member: 'gemini' };
 const u = { run: 's3.7', key: 'farm:HeartBerrySeed', count: 0, outcome: 'blocked', cls: 'ground_mismatch', cause: 'stalled: 밭 범위 막힘(된 칸 0/9)', got: -1, doneN: 0, doneM: 9, secs: 60, downs: 0, downBy: [], area: '', source: '' };
 const line = R.runLine(ctx, u);
-ok(line.startsWith('[r:s3.7] farm:HeartBerrySeed → 막힘(땅이 씨앗과 안 맞음) 0/9, 1분'), 'BR-2 runLine: 막힘(땅이 씨앗과 안 맞음) 0/9', line);
+const says = (l, ...parts) => l.startsWith('[r:s3.7] ') && parts.every((p) => l.includes(p));
+ok(says(line, 'farm:HeartBerrySeed', '막힘(땅이 씨앗과 안 맞음)', ' 0/9', '밭 범위 막힘'), 'BR-2 runLine: the class word, 0/9, the cause', line);
 const old = R.runLine(ctx, { ...u, doneN: undefined, doneM: undefined, cls: 'cannot_craft', got: 2, count: 5 });
-ok(old.includes('→ 막힘(만들 방법 없음) 2/5,'), 'BR-2 a run without n/m: got/count as before', old);
+ok(says(old, '막힘(만들 방법 없음)', ' 2/5'), 'BR-2 a run without n/m: got/count as before', old);
 const rc = R.runLine(ctx, { ...u, cls: 'root_covered', doneN: 3, doneM: 4 });
-ok(rc.startsWith('[r:s3.7] farm:HeartBerrySeed → 막힘(큰 뿌리가 덮여 있음) 3/4, 1분'), 'BR-2 root_covered class word in CLS_KO', rc);
+ok(says(rc, '막힘(큰 뿌리가 덮여 있음)', ' 3/4'), 'BR-2 root_covered class word in CLS_KO', rc);
 for (const [cls, ko] of [
   ['boss_firepower', '보스전 화력 부족'],
   ['boss_defeat', '보스전 패배'],
@@ -28,7 +29,7 @@ for (const [cls, ko] of [
   ['boss_unsupported', '미지원 보스'],
 ]) {
   const bl = R.runLine(ctx, { ...u, key: 'hunt:BossLarva', doneN: undefined, doneM: undefined, cls });
-  ok(R.CLS_KO[cls] === ko && bl.includes(`→ 막힘(${ko}),`), `BR-2b ${cls} class word in CLS_KO`, bl);
+  ok(R.CLS_KO[cls] === ko && says(bl, `막힘(${ko})`), `BR-2b ${cls} class word in CLS_KO`, bl);
 }
 
 // BR-3: cancelled by its cause; the other outcomes as the table

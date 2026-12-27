@@ -9,7 +9,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { LIST_FILE, DEFAULTS, systemText, turnText, parseVerdicts, normVerdict, normOthers, verdictLine, reaskText, outcomes, createRoleCheck } from '../role-check.mjs';
 import { createLasting, freshStanding, blockText, readState, applyFields, shapeFields } from '../lasting.mjs';
-import { lastCallSec } from '../recall-loop.mjs';
 
 let fails = 0, checks = 0;
 const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`  [FAIL] ${what}${extra ? `\n         ${String(extra).slice(0, 900)}` : ''}`); } else console.log(`  [OK] ${what}`); };
@@ -26,10 +25,10 @@ console.log('1. the checker\'s texts');
   ok(sys.includes('- 기지 설계(구역·자리·캘 곳) {다른 쪽이 함: 별도 LLM 호출이 정함}') && sys.includes('- 놓인 물건 옮기기(재배치)') && /- 농사\(자기 밭/.test(sys) && sys.includes('- 낚시 {아무도 안 함') && sys.includes('"others": "다른 쪽" | "아무도" | ""'), 'the list names base design as done elsewhere, fishing as done by nobody, farming as 가능; the answer has others');
   const posCan = sys.indexOf('[가능]'), posPart = sys.indexOf('[일부]'), posNo = sys.indexOf('[불가능]');
   const canBlock = sys.slice(posCan, posPart), partBlock = sys.slice(posPart, posNo), noBlock = sys.slice(posNo);
-  ok(sys.includes('sleep(침대에서 자기)') && sys.includes('use(가방 물건 한 번 직접 쓰기)') && sys.includes('hunt(보스 사냥)')
+  ok(sys.includes('sleep(침대에서 자기)') && sys.includes('use(가방 물건 직접 쓰기, count 선택)') && sys.includes('hunt(보스 사냥)')
     && sys.includes('가능한 범위 안에서 자연스럽게 표현한 약속·역할')
     && sys.includes('세부 예외나 미지원 대상을 따로 덧붙이지 않았더라도 가능에 해당하며')
-    && canBlock.includes('- 침대에서 자기·쉬기(sleep:') && canBlock.includes('- 지정한 소모품·음식·물약·악기 한 번 쓰기(use:')
+    && canBlock.includes('- 침대에서 자기·쉬기(sleep:') && canBlock.includes('- 지정한 소모품·음식·물약·악기 쓰기(use:')
     && canBlock.includes('- 보스 잡기(초반 지원 보스 8종:') && canBlock.includes('고름') && !partBlock.includes('- 보스 잡기')
     && canBlock.includes('일상적인 보스 사냥 약속은 예외 대상을 따로 적지 않아도 가능')
     && canBlock.includes('미지원 보스를 직접 지목하거나 모든 보스를 예외 없이 잡겠다고 맡는 경우는 제외')
@@ -93,11 +92,6 @@ console.log('3. the words to the member and what the kept answer did');
   ok(outcomes([{ text: 'a', verdict: '가능' }, part], A('a', '농사를 맡는다'), true).join() === 'ok,reworded' && outcomes([{ text: 'a', verdict: '가능' }, part], A('a'), true).join() === 'ok,removed', 'a 가능 item beside it keeps its own line');
 }
 
-console.log('4. the time for one more call (recall-loop.mjs lastCallSec)');
-{
-  ok(lastCallSec(100) === 90 && lastCallSec(50) === 47 && lastCallSec(11) === 8 && lastCallSec(10.9) === 0 && lastCallSec(-5) === 0, 'min(90, left - 3), floored; under 8 s: none');
-}
-
 console.log('5. lasting.mjs\'s part: what an answer would add, the check kept on an item, the block');
 {
   const W = 'a'.repeat(32), root = path.join(TMP, 'p5');
@@ -135,15 +129,15 @@ function world(name) {
 const FIRST = { decision: 'keep', order: 'follow', say: '@Luminous 기지 설계는 제가 맡을게요', standing: [{ order_id: 3, kind: 'role', text: '기지 설계를 맡는다' }] };
 const MODEL = 'claude-sonnet-5-5';
 // a decision as plan.mjs runs it: the loop's result, the check, the fields applied, done
-async function decide({ root, first = FIRST, verdict, second, clock = { t: 1000000 }, firstMs = 5000, checkMs = 2000, secondMs = 6000, p90 = 10, checker, aborted = () => false, on = () => true, rep = report(), logs = null, call, cfg = { model: MODEL, effort: 'low' } }) {
+async function decide({ root, first = FIRST, verdict, second, clock = { t: 1000000 }, firstMs = 5000, checkMs = 2000, secondMs = 6000, checker, aborted = () => false, on = () => true, rep = report(), logs = null, call, cfg = { model: MODEL, effort: 'low' } }) {
   const lasting = createLasting({ root, names: { gemini: 'Gemini' }, now: () => clock.t });
   const seen = { checker: [], chat: [] };
   const fakeCheck = checker || (async (system, turn, ms, o) => { seen.checker.push({ system, turn, ms, o }); clock.t += checkMs; return { ok: true, ms: checkMs, text: typeof verdict === 'string' ? verdict : JSON.stringify(verdict) }; });
   const rc = createRoleCheck({ on, call: call === undefined ? fakeCheck : call, lasting, logsDir: logs, cfg, now: () => clock.t });
-  const recvAt = clock.t; clock.t += firstMs;
-  const loop = { rounds: [], calls: [{ ms: firstMs, ok: true, timeoutSec: 90, chars: 10, usage: null }], searches: 0, capHit: false, deadlineHit: false, answer: JSON.parse(JSON.stringify(first)), prefetch: null, last: { ok: true, text: JSON.stringify(first), ms: firstMs } };
-  const chat = async (turn, sec) => { seen.chat.push({ turn, sec }); clock.t += secondMs; return typeof second === 'function' ? second(turn, sec) : { ok: true, ms: secondMs, text: JSON.stringify(second), usage: { input: 1 } }; };
-  const role = rc.on() ? await rc.run({ loop, chat, baseTurn: 'BASE TURN', budget: 2, recvAt, deadlineMs: 120000, p90Sec: p90, aborted, member: 'gemini', name: 'Gemini', world: W, report: rep, reportId: 7, hostName: 'Luminous' }) : null;
+  clock.t += firstMs;
+  const loop = { rounds: [], calls: [{ ms: firstMs, ok: true, chars: 10, usage: null }], searches: 0, answer: JSON.parse(JSON.stringify(first)), prefetch: null, last: { ok: true, text: JSON.stringify(first), ms: firstMs } };
+  const chat = async (turn) => { seen.chat.push({ turn }); clock.t += secondMs; return typeof second === 'function' ? second(turn) : { ok: true, ms: secondMs, text: JSON.stringify(second), usage: { input: 1 } }; };
+  const role = rc.on() ? await rc.run({ loop, chat, baseTurn: 'BASE TURN', aborted, member: 'gemini', name: 'Gemini', world: W, report: rep, reportId: 7, hostName: 'Luminous' }) : null;
   let applied = null;
   if (!loop.error && loop.answer) { const fields = lasting.take(loop.answer); if (fields) applied = lasting.apply({ world: W, member: 'gemini', fields, report: rep, reportId: 7, hostName: 'Luminous', nowSec: clock.t / 1000 }); }
   const log = role ? role.done(applied, !loop.error && !!loop.answer) : undefined;
@@ -167,7 +161,7 @@ console.log('7. 불가능: asked again, the second answer is the decision\'s ans
   const root = world('p7'), logs = path.join(TMP, 'logs7'); fs.mkdirSync(logs);
   const second = { decision: 'keep', order: 'answered', say: '@Luminous 기지 설계는 따로 정해져서 제가 맡을 수는 없어요', prefetch: [{ q: 'about', target: 'x' }] };
   const d = await decide({ root, verdict: NO, second, logs });
-  ok(d.seen.chat.length === 1 && d.seen.chat[0].sec === 90 && d.loop.calls.length === 2 && d.loop.calls[1].role_reask === true && d.loop.calls[1].ok && d.loop.calls[1].timeoutSec === 90, 'the member is asked once more with the time that is left (a last call)', JSON.stringify(d.loop.calls));
+  ok(d.seen.chat.length === 1 && d.loop.calls.length === 2 && d.loop.calls[1].role_reask === true && d.loop.calls[1].ok, 'the member is asked once more', JSON.stringify(d.loop.calls));
   const t = d.seen.chat[0].turn;
   ok(t.startsWith('BASE TURN\n\n너의 앞선 답: {') && t.includes('"say":"@Luminous 기지 설계는 제가 맡을게요"') && t.includes(`- "기지 설계를 맡는다"(Luminous의 말 "${HOST}"): 불가능. 까닭: 기지 설계는 별도 LLM 호출이 정한다 → 이 일은 맡지 못한다는 것을 say로 Luminous에게 알린다.`), 'the turn: the first turn, the first answer, the verdict', t);
   ok(d.loop.answer.say === second.say && !('prefetch' in d.loop.answer) && d.loop.prefetch.length === 1 && d.loop.last.text === JSON.stringify(second), 'loop.answer / last / prefetch are the second answer\'s');
@@ -193,22 +187,17 @@ console.log('8. 일부: reworded in the second answer; kept with the same words:
   ok(k.log.outcome.join() === 'kept' && k.log.reasked && !k.log.next_turn && b.includes('(역할 검수: 일부 — 할 수 있는 부분: 농사(자기 밭 일구기·심기·거두기))') && !b.includes('지난 답에 적은 standing의 역할 검수 결과'), 'kept; the block\'s line carries the part; no verdict line (the member saw it)', b);
 }
 
-console.log('9. no time for one more call: the first answer stays, the verdict goes into the next turn');
+console.log('9. a slow decision is checked and asked again all the same; a failed re-ask: the verdict goes into the next turn');
 {
-  const d = await decide({ root: world('p9'), verdict: NO, firstMs: 105000, second: { decision: 'hold' } });   // 13 s left after the check: a last call would be 10 s, under the member's p90 20
-  ok(d.seen.checker.length === 1 && d.seen.checker[0].ms === 12000 && d.seen.chat.length === 1 && d.seen.chat[0].sec === 10 && d.log.reasked === true, 'a last call as long as the member\'s p90 (10 s) is taken', JSON.stringify(d.log));
-  const p = await decide({ root: world('p9p'), verdict: NO, firstMs: 105000, p90: 20, second: { decision: 'hold' } });   // the same 10 s, p90 20
-  ok(p.seen.checker.length === 1 && p.seen.chat.length === 0 && p.loop.calls.length === 1 && p.loop.answer.say === FIRST.say && p.log.not_asked === 'no_time' && p.log.reasked === false, 'a last call shorter than the member\'s p90: checked, not asked again, the first answer stays', JSON.stringify(p.log));
+  const d = await decide({ root: world('p9'), verdict: NO, firstMs: 600000, second: { decision: 'hold' } });
+  ok(d.seen.checker.length === 1 && d.seen.checker[0].ms === 12000 && d.seen.chat.length === 1 && d.log.reasked === true, 'ten minutes into the decision: the checker keeps its 12 s, the member is asked once more', JSON.stringify(d.log));
+  const p = await decide({ root: world('p9p'), verdict: NO, second: () => ({ ok: false, ms: 100, text: '', detail: 'cli down' }) });
   ok(p.state.members.gemini.standing[0].check.verdict === '불가능' && p.log.outcome.join() === 'as_first' && p.log.next_turn === true, 'the role is kept as written, with the check on it');
   const b = p.next();
   ok(b.includes('(역할 검수: 불가능 — 기지 설계는 별도 LLM 호출이 정한다)') && b.split('\n').at(-1) === `지난 답에 적은 standing의 역할 검수 결과(적은 대로 남아 있다): "기지 설계를 맡는다"(Luminous의 말 "${HOST}"): 불가능. 까닭: 기지 설계는 별도 LLM 호출이 정한다 → 이 일은 맡지 못한다는 것을 say로 Luminous에게 알린다.`, 'the next turn\'s block: the tag on the line and the verdict line', b);
   p.lasting.shown(`${W}/gemini`);
   const b2 = p.next();
   ok(!b2.includes('지난 답에 적은 standing의 역할 검수 결과') && b2.includes('(역할 검수: 불가능'), 'once a turn carried it the verdict line is gone; the tag stays');
-  const n = await decide({ root: world('p9n'), verdict: NO, firstMs: 115000 });   // 5 s left: under 3 s for the checker after the margin
-  ok(n.seen.checker.length === 0 && n.log.not_asked === 'no_time_check' && n.log.verdicts.join() === '' + [null] && n.state.members.gemini.standing.length === 1 && !('check' in n.state.members.gemini.standing[0]) && !n.next().includes('역할 검수'), 'no time even for the checker: not checked, the role kept as written', JSON.stringify(n.log));
-  const s = await decide({ root: world('p9s'), verdict: NO, firstMs: 110000, second: { decision: 'hold' } });   // 10 s left: the checker gets 7 s
-  ok(s.seen.checker[0].ms === 7000, 'the checker\'s limit is cut to the time left less the margin', String(s.seen.checker[0]?.ms));
 }
 
 console.log('10. the checker fails: the first answer as it is');
@@ -221,7 +210,7 @@ console.log('10. the checker fails: the first answer as it is');
   ok(t.role.log.error === 'boom' && t.state.members.gemini.standing.length === 1 && t.loop.answer.say === FIRST.say, 'a checker that throws never stops the decision');
   const missing = createRoleCheck({ call: async () => ({ ok: true, text: '{}' }), cfg: { model: MODEL, effort: 'low' }, lasting: createLasting({ root: world('p10d') }), listFile: path.join(TMP, 'none.md') });
   const loop = { rounds: [], calls: [], answer: JSON.parse(JSON.stringify(FIRST)) };
-  const h = await missing.run({ loop, chat: async () => ({ ok: false }), baseTurn: '', recvAt: Date.now(), deadlineMs: 120000, member: 'gemini', world: W, report: report() });
+  const h = await missing.run({ loop, chat: async () => ({ ok: false }), baseTurn: '', member: 'gemini', world: W, report: report() });
   ok(h && /^list: /.test(h.log.check_error) && loop.answer.say === FIRST.say, 'the list file missing: not checked, the first answer stays');
 }
 

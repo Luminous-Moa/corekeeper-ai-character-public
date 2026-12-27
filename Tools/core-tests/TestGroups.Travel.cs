@@ -41,6 +41,7 @@ internal static partial class TestGroups
         ("WE", WalkEndTests.Run),   // 이동 재구축 단계 2: the walk's stop or end as one value (Core/AIWalkEnd.cs) and what it is made of
         ("MV", MoveRunTests.Run),   // 이동탐험 커밋 4: the move area's own rules for the exploration step (Core/AIMoveRun.cs) — MV the rules, MVH the halt table, the registry and the wiring
         ("MVG", MoveGotoTests.Run),   // 이동탐험 커밋 5: goto · home · the grave (Core/AIMoveRun.cs) — the destination walk, toward it with no known way, the dig choices of those steps, the base edge way closed again behind (바꿈 1), one bag sort after the grave (바꿈 2), 2-8 deferral (자리만)
+        ("WM-D", DangerMemoryTests.Run),   // the one door of the places in danger: none inside the main base (Core/AIWayMemory.Danger.cs)
         ("WM-F", FightSpotTests.Run),   // the places fled as the failure memory's Fled records and their gate (Core/AIWayMemory.Fled.cs), the many fights' foes (Core/AIFightFoes.cs)
         ("MVW", MoveWayTests.Run),   // 이동 재구축 단계 3a: the move rules on the member's failure memory — a dead end per way out, the named destination, the leave-outs said, ground given up, the blind digs, time from the handling look
         ("MVL1", MoveLive1Tests.Run),   // 이동탐험 실기 1 결함 (fix-live1.md): D3 the walk back passed over for the next walk to new ground, D4 the way back out of a dead end — the live scenes

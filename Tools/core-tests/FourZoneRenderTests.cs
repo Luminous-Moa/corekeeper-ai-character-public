@@ -21,6 +21,7 @@ public static class FourZoneRenderTests
         DownMergeDownGoalAndZeroIdFallback();
         ReplacementSuppressionAndCountChanged();
         WorkObservationsPlanStoppedAndHostOrders();
+        ReinforceOptionsBesideMaintainOptions();
         SideFactsV6V2V5StockV2AndDualWiring();
         StepEndFinalizedMergeFalsePlanHeldK3AndAcceptedBy();
         FiveItemHaveNowAndRecentFirstParity();
@@ -667,6 +668,27 @@ public static class FourZoneRenderTests
                 && !world1.GetProperty("host").TryGetProperty("distance", out _),
                 "FZ1-M2-15 host_orders merges open + previous closed latest with 1-time note; host.in_world==false omits distance");
         }
+    }
+
+    private static void ReinforceOptionsBesideMaintainOptions()
+    {
+        string Body(List<ReinforcePieceFact> pieces)
+        {
+            var gear = new ReportGearFacts { ReinforceOptions = pieces };
+            gear.MaintainOptions.ShowFull = true;
+            gear.MaintainOptions.Cases.Add(new GearCaseFact { ItemId = "CopperMiningPick", PlaceKind = "hand", Slot = 0, Amount = 0, Max = 90, RepairScrap = 3 });
+            var r = AIReportFourZone.Render(new FourZoneInput
+            {
+                Trigger = "periodic", Unix = 1000, NowT = 10f,
+                Goal = new GoalFacts { NowT = 10f, Unix = 1000, By = "none" },
+                Gear = gear, World = new ReportWorldFacts { Unix = 1000 }, Stock = new ReportStockFacts { AsOfUnix = 1000 }, Esc = Esc,
+            });
+            using var doc = JsonDocument.Parse(r.ReportJson);
+            return string.Join(",", doc.RootElement.GetProperty("state").GetProperty("body").EnumerateObject().Select(p => p.Name));
+        }
+        string with = Body(new List<ReinforcePieceFact> { new ReinforcePieceFact { ItemId = "IronAxe", Slot = 6, Amount = 350, Max = 350 } });
+        Check(with.Contains("maintain_options,reinforce_options") && !Body(new List<ReinforcePieceFact>()).Contains("reinforce_options") && !Body(null).Contains("reinforce_options"),
+            "FZ1-RF state.body.reinforce_options comes after maintain_options, and only with a piece to reinforce: " + with);
     }
 
     private static void SideFactsV6V2V5StockV2AndDualWiring()

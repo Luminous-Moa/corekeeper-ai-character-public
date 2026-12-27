@@ -97,5 +97,14 @@ public static class CandidateTileTests
         AIAvoidRules.Apply(rows, z, 20f, 20f, false);
         Program.Check(own && !rows[0].removed && rows[0].note == "",
             $"CT5 the avoid rule reads a candidate's place only when it has one: the row takes the candidate's own hasTile ({own}); a row with no place at (0,0) is not judged ({!rows[0].removed && rows[0].note == ""})");
+
+        // E9-1: AvoidZones grants headedGrave when GoalKind.Follow has a live visible follow target.
+        bool followMateWired = loop.Contains("bool followMateInView = Goal.kind == GoalKind.Follow && _buildingJob != null")
+            && loop.Contains("_buildingJob.FollowHost.Known")
+            && loop.Contains("_buildingJob.FollowHost.Visible")
+            && loop.Contains("_buildingJob.FollowHost.Alive")
+            && loop.Contains("AIPlanner.IsMyEscortGrave(c.tile.x, c.tile.y) || followMateInView");
+        Program.Check(followMateWired,
+            $"CT5-E9 followMateInView headedGrave wiring (Known && Visible && Alive): wired={followMateWired}");
     }
 }

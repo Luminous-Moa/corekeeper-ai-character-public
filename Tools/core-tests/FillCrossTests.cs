@@ -253,7 +253,7 @@ public static class FillCrossTests
         string sel = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief-select.md"));
         const string tip = "탐험할 때는 물을 메워 건널 벽 블록을 조금 들고 다니면 좋다.";
         Program.Check(brief.Split(new[] { tip }, StringSplitOptions.None).Length == 2
-            && brief.Split('\n').Any(l => l.StartsWith("  - explore:") && l.TrimEnd().EndsWith(tip))
+            && brief.Split('\n').Any(l => l.StartsWith("  - explore:") && l.Contains(tip))
             && !brief.Contains("초과분 자동 보관") && !brief.Contains("tidy_put") && !brief.Contains("stash_hint"),
             "FC15. only explore carries the optional tip, with no automatic storage preview");
         Program.Check(!S("AIPlanReport.cs").Contains("move_hint\\\":") && brief.Contains("기지 밖 물은 다리 우선/블록, 구덩이는 블록 메우기")

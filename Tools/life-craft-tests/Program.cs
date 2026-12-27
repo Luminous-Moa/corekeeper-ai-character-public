@@ -11,7 +11,7 @@ partial class Program {
   bag[0]=Item(ObjectID.Wood,20);world.EntityManager.PutBuffer(player,bag);
   var inventories=new DynamicBuffer<InventoryBuffer>();inventories.Add(new(){startIndex=0,size=40});world.EntityManager.PutBuffer(player,inventories);
   world.EntityManager.Put(player,new LocalTransform());world.EntityManager.Put(player,new CraftingCD{outputSlotIndex=50});world.EntityManager.PutBuffer(player,new DynamicBuffer<CanCraftObjectsBuffer>());
-  world.EntityManager.PutBuffer(player,new DynamicBuffer<UIActionBuffer>());world.EntityManager.Put(new(){Index=90},new Unity.NetCode.NetworkTime());world.EntityManager.Put(new(){Index=91},new PugDatabase.DatabaseBankCD{databaseBankBlob=new object()});
+  world.EntityManager.PutBuffer(player,new DynamicBuffer<UIActionBuffer>());world.EntityManager.Put(new(){Index=90},new Unity.NetCode.NetworkTime());world.EntityManager.Put(new(){Index=91},new PugDatabase.DatabaseBankCD{databaseBankBlob=default});
   PugDatabase.Data[(int)ObjectID.Torch]=new(){isStackable=true,initialAmount=2,requiredObjectsToCraft=new(){Values=new[]{new ObjectWithAmount{objectID=ObjectID.Wood,amount=1}}}};
   for(int i=2;i<=3;i++){var station=new Entity{Index=i,Version=7};world.EntityManager.Put(station,new ObjectDataCD{objectID=ObjectID.WoodenWorkBench});world.EntityManager.Put(station,new LocalTransform{Position=new(i-1,0,0)});world.EntityManager.Put(station,new CraftingCD());var recipes=new DynamicBuffer<CanCraftObjectsBuffer>();recipes.Add(new(){objectID=ObjectID.Torch,amount=1});world.EntityManager.PutBuffer(station,recipes);}
   return(world,player,bag);

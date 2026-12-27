@@ -128,13 +128,12 @@ namespace FollowScene
         public readonly DigFillWalk DigFill = new DigFillWalk();
         public bool ChildMiningFill;
         public bool TestHoldsDoor;
+        public bool TestSearching;
+        public override bool Searching => TestSearching;
         public bool NoExplosive;
-        public bool NoNewDig { get; private set; }
         public bool WalkOnly;
         public int TestWallsMined;
         public int TestCrossFilled;
-
-        public void HaltNewDig(Unity.Entities.World server) { NoNewDig = true; }
 
         public bool IsFastWalk { get; }
         public override bool IsWalkSkill => true;
@@ -310,7 +309,6 @@ namespace FollowScene
             TestW3b6_ProductionMemoryClassificationAndRetry();
             TestR7_RecheckSkipsSameBlockedAim();
             TestN6_RealPickupAndGotoCallersRejectBlocked();
-            TestFarNoDigStartAnd49To51Abort();
             TestW5a_WalkOnlyForBodyGuardsFollowChild();
             TestLethalFledDangerStopsFollowImmediately();
         }
@@ -747,126 +745,6 @@ namespace FollowScene
                 $"W3B-4/N6. Actual AIActions pickup and /ai goto callers reject blocked tile ({!pickupStarted}, {!gotoStarted})");
         }
 
-        // Beyond 50 tiles: FastWalk is allowed, TunnelSkill (!IsFastWalk) never starts and ends with dedicated FarNoDig reason + NoPath;
-        // moving from 49 to 51 tiles while TunnelSkill is running aborts the dig child immediately with FarNoDig reason + NoPath.
-        static void TestFarNoDigStartAnd49To51Abort()
-        {
-            // Subcase A: host at 60 tiles -> FastWalk tries once, fails -> StartTunnelStep aborts with 0 TunnelSkill starts and dedicated wording (no "4초간").
-            ResetScene(new float3(0, 0, 0), new float3(60, 0, 0));
-            OpenBox(-2, -2, 62, 2);
-            TunnelSkill.OnFastTick = (c, t) => { c.SetFailed("길 없음", SkillEnd.NoPath, WalkFailWords.Of("", "길 없음", null, null, "", NavFail.NoWay)); return BodyInput.Idle; };
-            var fFar = StartFollow(0f, offScreen: true);
-            StepTick(fFar, 0f);   // FastWalk starts and fails -> TryTunnel
-            StepTick(fFar, 0.1f); // StartTunnelStep sees >50 tiles -> immediate FinishFarNoDig, 0 TunnelSkill starts
-            bool farBlocked = TunnelSkill.FastStartCount == 1
-                && TunnelSkill.TunnelStartCount == 0
-                && fFar.Status == SkillStatus.Failed
-                && fFar.End == SkillEnd.NoPath
-                && fFar.Reason.Contains("칸 밖에 있어 벽을 파지 않음")
-                && !fFar.Reason.Contains("4초간")
-                && fFar.Walk != null && fFar.Walk.Owns(fFar.Reason);
-
-            // Subcase B: host at 60 tiles with open path -> FastWalk keeps running (open-path walking allowed).
-            ResetScene(new float3(0, 0, 0), new float3(60, 0, 0));
-            OpenBox(-2, -2, 62, 2);
-            TunnelSkill.OnFastTick = (c, t) => BodyInput.Idle;
-            var fOpen = StartFollow(0f, offScreen: true);
-            StepTick(fOpen, 0f);
-            StepTick(fOpen, 1.0f);
-            bool farFastAllowed = TunnelSkill.FastStartCount == 1 && TunnelSkill.TunnelStartCount == 0 && fOpen.Status == SkillStatus.Running;
-
-            // Subcase C: host starts at 49 tiles -> TunnelSkill starts, then host moves to 51 tiles -> running TunnelSkill aborted immediately.
-            ResetScene(new float3(0, 0, 0), new float3(49, 0, 0));
-            OpenBox(-2, -2, 55, 2);
-            TunnelSkill.OnFastStart = c => false;
-            TunnelSkill.OnTunnelStart = c => true;
-            TunnelSkill.OnTunnelTick = (c, t) => BodyInput.Idle;
-            var fCross = StartFollow(0f, offScreen: true);
-            StepTick(fCross, 0f); // FastStart fails -> TryTunnel -> TunnelSkill starts at 49 tiles
-            bool startedAt49 = TunnelSkill.TunnelStartCount == 1 && fCross.Status == SkillStatus.Running;
-            World.EntityManager.SetPos(Host, new float3(51, 0, 0));
-            StepTick(fCross, 0.2f); // 49 -> 51 tiles -> immediate abort!
-            bool abortedAt51 = fCross.Status == SkillStatus.Failed
-                && fCross.End == SkillEnd.NoPath
-                && fCross.Reason.Contains("칸 밖에 있어 벽을 파지 않음")
-                && !fCross.Reason.Contains("4초간")
-                && fCross.Walk != null && fCross.Walk.Owns(fCross.Reason);
-
-            // Subcase D: Holding == true (FillPendingDug) on 49 -> 51 transition -> 0 new wall hits, refill completes cleanly, then FarNoDig terminates.
-            ResetScene(new float3(0, 0, 0), new float3(49, 0, 0));
-            OpenBox(-2, -2, 55, 2);
-            TunnelSkill.OnFastStart = c => false;
-            TunnelSkill.OnTunnelStart = c =>
-            {
-                c.DigFill.FillOn = true;
-                c.DigFill.FillMode = true;
-                c.DigFill.Dug.Add(new DigFillCell { X = 1, Y = 0, Placed = true });
-                return true;
-            };
-            int newWallHitsAfter51 = 0;
-            bool refillCompleted = false;
-            int ticksAfter51 = 0;
-            TunnelSkill.OnTunnelTick = (c, t) =>
-            {
-                if (t >= 0.2f)
-                {
-                    ticksAfter51++;
-                    if (!c.NoNewDig) newWallHitsAfter51++;
-                    else if (c.DigFill.Dug.Count > 0)
-                    {
-                        c.DigFill.Dug.Clear();
-                        refillCompleted = true;
-                        c.Status = SkillStatus.Done;
-                    }
-                }
-                return BodyInput.Idle;
-            };
-            var fHoldFill = StartFollow(0f, offScreen: true);
-            StepTick(fHoldFill, 0f); // Tunnel starts at 49 with dug cell waiting refill (Holding == true)
-            bool holdInit = TunnelSkill.LastCreated != null && TunnelSkill.LastCreated.FillPendingDug && !TunnelSkill.LastCreated.NoNewDig;
-            World.EntityManager.SetPos(Host, new float3(51, 0, 0));
-            StepTick(fHoldFill, 0.2f); // 49 -> 51 while Holding: HaltNewDig blocks new wall hits and drains refill, then ends FarNoDig
-            bool holdFillOk = holdInit && ticksAfter51 == 1 && newWallHitsAfter51 == 0 && refillCompleted
-                && fHoldFill.Status == SkillStatus.Failed
-                && fHoldFill.End == SkillEnd.NoPath
-                && fHoldFill.Reason.Contains("칸 밖에 있어 벽을 파지 않음")
-                && !fHoldFill.Reason.Contains("4초간")
-                && fHoldFill.Walk != null && fHoldFill.Walk.Owns(fHoldFill.Reason);
-
-            // Subcase E: Holding == true where dug cell remains open (handed to debt on Cleanup) when child finishes under NoNewDig.
-            ResetScene(new float3(0, 0, 0), new float3(49, 0, 0));
-            OpenBox(-2, -2, 55, 2);
-            TunnelSkill.OnFastStart = c => false;
-            TunnelSkill.OnTunnelStart = c =>
-            {
-                c.DigFill.FillOn = true;
-                c.DigFill.FillMode = true;
-                c.DigFill.Dug.Add(new DigFillCell { X = 0, Y = 0, Placed = true });
-                return true;
-            };
-            int wallHitsE = 0;
-            TunnelSkill.OnTunnelTick = (c, t) =>
-            {
-                if (t >= 0.2f)
-                {
-                    if (!c.NoNewDig) wallHitsE++;
-                    else c.Status = SkillStatus.Done; // body standing on dug cell -> finishes so Cleanup hands cell to debt
-                }
-                return BodyInput.Idle;
-            };
-            var fHoldDebt = StartFollow(0f, offScreen: true);
-            StepTick(fHoldDebt, 0f);
-            World.EntityManager.SetPos(Host, new float3(51, 0, 0));
-            StepTick(fHoldDebt, 0.2f);
-            bool holdDebtOk = wallHitsE == 0
-                && fHoldDebt.Status == SkillStatus.Failed
-                && fHoldDebt.End == SkillEnd.NoPath
-                && fHoldDebt.Reason.Contains("칸 밖에 있어 벽을 파지 않음");
-
-            Program.Check(farBlocked && farFastAllowed && startedAt49 && abortedAt51 && holdFillOk && holdDebtOk,
-                $"FollowTick FarNoDig: >50 blocks dig ({farBlocked}), >50 allows FastWalk ({farFastAllowed}), 49->51 aborts running dig ({startedAt49}->{abortedAt51}), holding refill 0-hit ({holdFillOk}), holding debt handoff ({holdDebtOk})");
-        }
-
         // Delta-1 N3/C1: FollowSkill aborts an existing non-WalkOnly tunnel child before ticking on the first body tick under DestApproachWalkOnlyForBody,
         // inherits WalkOnly=true for newly started tunnels, and keeps running when DestApproachWalkOnlyForBody=false (even if DestApproachWalkOnly=true).
         static void TestW5a_WalkOnlyForBodyGuardsFollowChild()
@@ -917,7 +795,7 @@ namespace FollowScene
                 $"W5a-N3/C1. FollowSkill DestApproachWalkOnlyForBody guard (nonWo={nonWoStarted} abortZeroTick={abortedZeroTicks} inheritWo={newTunnelWalkOnly} bodyFalseAllowed={bodyFalseAllowed})");
         }
 
-        // FollowSkill.Tick immediately ends with Done when the followed target enters a lethal fled zone (unless Holding).
+        // FollowSkill.Tick does not stop merely because the followed target enters a past Fled zone.
         static void TestLethalFledDangerStopsFollowImmediately()
         {
             ResetScene(new float3(0, 0, 0), new float3(25, 0, 0));
@@ -931,21 +809,14 @@ namespace FollowScene
             StepTick(f, 10.5f); // target at (25,0), safe -> stays Running
             bool safeRunning = f.Status == SkillStatus.Running;
 
-            // Target moves into (12,0) inside 8f of Unwinnable spot (10,0) while door is held -> keeps Running until hold ends.
+            // Target moves into (12,0) inside past Unwinnable spot (10,0) -> follow continues without stopping.
             World.EntityManager.SetPos(Host, new float3(12, 0, 0));
-            TunnelSkill.LastCreated.TestHoldsDoor = true;
             StepTick(f, 11.0f);
-            bool heldWhileDoor = f.Status == SkillStatus.Running;
-
-            // Door hold clears -> stops immediately with Done so AIMoveRun enters safe wait on next tick without WayLost.
-            TunnelSkill.LastCreated.TestHoldsDoor = false;
-            StepTick(f, 11.2f);
-            bool stoppedDone = f.Status == SkillStatus.Done
-                && f.Reason != null && f.Reason.StartsWith("안전 거리 유지:", StringComparison.Ordinal);
+            bool continuesInFled = f.Status == SkillStatus.Running;
 
             AIWayLayer.Memory.Current = null;
-            Program.Check(safeRunning && heldWhileDoor && stoppedDone,
-                $"FollowTick lethal danger stop: safeRun={safeRunning} heldDoor={heldWhileDoor} stoppedDone={stoppedDone}");
+            Program.Check(safeRunning && continuesInFled,
+                $"FollowTick past-fled exempt: safeRun={safeRunning} continuesInFled={continuesInFled}");
         }
     }
 }

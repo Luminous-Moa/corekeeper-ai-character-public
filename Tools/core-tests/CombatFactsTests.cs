@@ -265,7 +265,7 @@ public static class CombatFactsTests
         string obsBody = MethodBody(br, "private static CombatObserved CombatScriptObserve(");
         string lvBody = MethodBody(br, "private static CombatObserved CombatScriptLeave(");
         string stepBody = MethodBody(br, "private static bool CombatScriptStep(");
-        Program.Check(obsBody.Contains("AICombatRules.NoteGuardEngage(server, player, now, run.St, run.Held, run.Ep);")
+        Program.Check(obsBody.Contains("AICombatRules.NoteGuardEngage(server, player, now, run.St, run.Held, run.Ep, guardEval.Rule);")
             && InOrder(lvBody, "if (taking)", "if (!st.EngageNoted || st.EndedByEscape)", "AICombatRules.NoteLeaveEngage(server, player, now, st, held, leaveRule, boss, why, run.Ep);", "st.LeaveRule = leaveRule;")
             && MethodBody(rl, "public static void NoteGuardEngage(").Contains("CloseOpenEngage(st, sense, ep);")
             && MethodBody(rl, "public static void NoteLeaveEngage(").Contains("CloseOpenEngage(st, sense, ep);")
@@ -509,7 +509,7 @@ public static class CombatFactsTests
             // flag; Leave runs away when it can, fights on for a health leave that cannot flee, else lets go; the engage hands
             // flee / fleeHealth to the hook
             string sk = Src("AICombatScriptSkill.cs"), ru = Src("AICombatRules.cs");
-            Program.Check(sk.Contains("if (AICombatDecide.Acts(call, P)) return Leave(server, player, sense, target, \"이탈 규칙 — \" + call.Why + \" (규칙 \" + call.Rule + \")\", now, call.Health, false, call.Unwinnable, call.UnwinnableFoe);")
+            Program.Check(sk.Contains("if (AICombatDecide.Acts(call, P)) return Leave(server, player, sense, target, \"이탈 규칙 — \" + call.Why + \" (규칙 \" + call.Rule + \")\", now, call.Health, false, call.Unwinnable, call.UnwinnableFoe, noDamage: call.Rule == \"no-damage\");")
                 && sk.Contains("_st.FleeOrder = true; _st.FleeHealth = health; _st.FleeWhy = why ?? \"\";")
                 && sk.Contains("if ((health || _st.LeaveTaken || _st.BossFlee || _st.Category == CombatFightCategory.Jump || !_st.HasArm) && _st.CannotFlee(now)) return CannotFleeAnswer(why, now);")   // P1a (3.5.1-4): the answer table (with a melee weapon: fights on, as before)
                 && ru.Contains("flee = acts && !ef.CannotFlee && !call.NoFlee; fleeHealth = call.Health;"),
@@ -649,7 +649,7 @@ public static class CombatFactsTests
         Program.Check(InOrder(MethodBody(StripComments(skill), "private bool GuardOnlyStep("),
             "_st.BossFlee = true;", "_st.LeaveRule = \"boss:leave\";", "Leave("),
             "wiring: a boss joining guard duty sets the flight and records its reason before Leave");
-        Program.Check(skill.Contains("private BodyInput Leave(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, string why, float now, bool health = false, bool fightOn = false, bool unwinnable = false, string unwinnableFoe = \"\")") && skill.Contains("if (AICombatDecide.Acts(call, P)) return Leave(") && !skill.Contains("AICombatBody.InterimRule") && hook.Contains("AICombatRules.NoteOutcome(st, taken,"),
+        Program.Check(skill.Contains("private BodyInput Leave(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, string why, float now, bool health = false, bool fightOn = false, bool unwinnable = false, string unwinnableFoe = \"\", bool noDamage = false, bool stuck = false, bool bossRetreat = false)") && skill.Contains("if (AICombatDecide.Acts(call, P)) return Leave(") && !skill.Contains("AICombatBody.InterimRule") && hook.Contains("AICombatRules.NoteOutcome(st, taken,"),
             "wiring: one place lets a fight go during it (Leave — 2a-2: it runs away there, or lets go when it cannot flee); the outcome is noted at the round line");
         var callers = new List<string>();
         foreach (var f in System.IO.Directory.GetFiles(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts"), "*.cs", System.IO.SearchOption.AllDirectories))

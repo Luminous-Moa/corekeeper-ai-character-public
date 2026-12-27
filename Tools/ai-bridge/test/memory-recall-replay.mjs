@@ -1,5 +1,6 @@
 // Offline comparison of 7b, 9a and both K1 captures. No bridge server, API client or model invocation.
 // node Tools/ai-bridge/test/memory-recall-replay.mjs --stage base --tree <archive-or-worktree> --design <design-v2> --out <replay>
+// The tree is one whose front asks its queries in one call (createFront({ call })), as the captures were made.
 // Repeat with --stage a1|a2|b|write --against <prior stage>. --tree can also point at Tools/. Set KG_DATA for K1.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

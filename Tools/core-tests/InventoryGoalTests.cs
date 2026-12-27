@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Text.Json;
 
 public static class InventoryGoalTests
 {
@@ -21,5 +23,19 @@ public static class InventoryGoalTests
         Program.Check(legacy.GoalKeep == -1 && legacy.GoalSlot == -1 && legacy.GoalCount == -1, "legacy generic store carries no new selection or count constraint");
         Program.Check(AIInventoryGoalForm.CountFor(GoalKind.Take, -1) == 1 && AIInventoryGoalForm.CountFor(GoalKind.Give, -1) == 1, "an omitted transfer count becomes one before both world validation and goal creation");
         Program.Check(AIInventoryGoalForm.CountFor(GoalKind.Store, -1) == 0 && AIInventoryGoalForm.CountFor(GoalKind.Take, 0) == 0, "an omitted store keeps all-item meaning while explicit invalid zero transfers are not repaired");
+
+        // equip's gear set: the same cases as the bridge (protocol.test.mjs)
+        using var data = JsonDocument.Parse(File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "test", "fixtures", "equip-set-contract.json")));
+        foreach (var row in data.RootElement.GetProperty("cases").EnumerateArray())
+        {
+            string raw = row.GetProperty("goal").GetRawText();
+            var a = AIPlanProtocol.Read("{\"answer\":{\"goal\":" + raw + ",\"plan\":[" + raw + "]}}").Answer;
+            var step = a.Plan[0];
+            Program.Check(step.GearSet == a.GoalGearSet && step.GearSetInvalid == a.GoalGearSetInvalid
+                && ((AIInventoryGoalForm.GearSetForm(step) ?? AIInventoryGoalForm.Check(step)) == null) == row.GetProperty("valid").GetBoolean(), "equip set (goal & plan[]): " + row.GetProperty("name").GetString());
+        }
+        var spaced = AIPlanProtocol.Read("{\"answer\":{\"plan\":[{\"do\":\"equip\",\"set\":\" 전투용 \"},{\"do\":\"equip\",\"set\":\"평소용\"}]}}").Answer.Plan;
+        Program.Check(spaced[0].GearSet == "전투용" && !AIPlanDropped.Alike(spaced[0], spaced[1]) && AIPlanDropped.Alike(spaced[0], spaced[0].Copy()), "a set's name is taken without the spaces around it; steps wearing different sets are different steps");
+        Program.Check(AIGoalKinds.ExperienceKey(GoalKind.Equip, "None", false) == "equip" && AIGoalKinds.ExperienceKey(GoalKind.Equip, "CopperHelm", true) == "equip:CopperHelm", "wearing a whole set has the verb alone as its experience key");
     }
 }

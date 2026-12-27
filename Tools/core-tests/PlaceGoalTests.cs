@@ -319,8 +319,60 @@ public static class PlaceGoalTests
         Program.Check(capL.Count == 2 && dropped == 1, $"12a. a list within its chars ({capL.Count}, {dropped} dropped)");
         var grs = new List<(string where, List<string> items)> { ("손", new List<string> { "A", "B" }), ("CopperWorkbench", new List<string> { "C", "D" }) };
         int cmore = 1;
-        var capG = AIPlaces.CapGroups(grs, x => new string('y', 40), 110, ref cmore);
+        var capG = AIPlaces.CapGroups(grs, (_, x) => new string('y', 40), 110, ref cmore);
         int kept = 0; foreach (var gg in capG) kept += gg.items.Count;
         Program.Check(kept == 2 && cmore == 3, $"12b. craft groups within their chars ({kept} kept, more {cmore})");
+
+        // Goto target evaluation: arrival-first, stands/boss fallback, lookup error preservation, and definite loss.
+        AIPlaces.Parse("ore:TinOre@10,20", out var rOre, out _);
+        var gt1 = AIPlaces.EvaluateGotoTarget(true, null, rOre, false, "ore:TinOre@10,20 — 지금 보이는 칸에 그 광석이 없음", true, true,
+            false, float.MaxValue, 0, 0, "", false, true, 0.9f, float.MaxValue, AIPlaces.DefaultArriveRadius("ore", 2f, 0.7f), AIPlaces.FallbackTargetLabel(rOre));
+        Program.Check(gt1.Status == GoalTargetStatus.Arrived && gt1.Detail == "광석 TinOre (10,20) 도착(0.9칸)",
+            $"PG-GT1. arrival within radius beats ore disappearance ({gt1.Status}, '{gt1.Detail}')");
+
+        AIPlaces.Parse("station:Furnace@2,1", out var rSt, out _);
+        float stArriveR = AIPlaces.DefaultArriveRadius("station", 2f, 0.7f);
+        var gt2Arr = AIPlaces.EvaluateGotoTarget(true, null, rSt, false, "station:Furnace@2,1 — 동료가 기지에서 그 시설이 없음을 확인함", true, true,
+            false, float.MaxValue, 0, 0, "", false, true, 2.4f, 0.5f, stArriveR, AIPlaces.FallbackTargetLabel(rSt));
+        var gt2Lost = AIPlaces.EvaluateGotoTarget(true, null, rSt, false, "station:Furnace@2,1 — 동료가 기지에서 그 시설이 없음을 확인함", true, true,
+            false, float.MaxValue, 0, 0, "", false, true, 2.4f, 1.5f, stArriveR, AIPlaces.FallbackTargetLabel(rSt));
+        Program.Check(gt2Arr.Status == GoalTargetStatus.Arrived
+            && gt2Lost.Status == GoalTargetStatus.Lost && gt2Lost.Why == StepWhy.WrongWhere && gt2Lost.RelatedItem == "Furnace",
+            $"PG-GT2. last stand tile arrival vs definite loss ({gt2Arr.Status} / {gt2Lost.Status}/{gt2Lost.Why}/{gt2Lost.RelatedItem})");
+
+        AIPlaces.Parse("boss:BossGlurch@100,20", out var rBoss, out _);
+        float bossArriveR = AIPlaces.DefaultArriveRadius("boss", 2f, 0.7f);
+        var gt3Arr = AIPlaces.EvaluateGotoTarget(true, null, rBoss, false, "boss gone", true, true,
+            false, float.MaxValue, 0, 0, "", false, true, 9.5f, float.MaxValue, bossArriveR, "보스 BossGlurch (108,22)");
+        var gt3Lost = AIPlaces.EvaluateGotoTarget(true, null, rBoss, false, "boss gone", true, true,
+            false, float.MaxValue, 0, 0, "", false, true, 12.0f, float.MaxValue, bossArriveR, "보스 BossGlurch (108,22)");
+        Program.Check(gt3Arr.Status == GoalTargetStatus.Arrived && gt3Arr.Detail == "보스 BossGlurch (108,22) 도착(9.5칸)"
+            && gt3Lost.Status == GoalTargetStatus.Lost && gt3Lost.Why == StepWhy.WrongWhere && gt3Lost.RelatedItem == "BossGlurch",
+            $"PG-GT3. boss last-center arrival radius 10f vs lost ({gt3Arr.Status} '{gt3Arr.Detail}' / {gt3Lost.Status})");
+
+        var gt4 = AIPlaces.EvaluateGotoTarget(true, null, rOre, false, "매핑 조회 실패", false, true,
+            false, float.MaxValue, 0, 0, "", false, true, 12.0f, float.MaxValue, 1.5f, AIPlaces.FallbackTargetLabel(rOre));
+        Program.Check(gt4.Status == GoalTargetStatus.Valid,
+            $"PG-GT4. transient lookup failure (definiteLoss=false) stays Valid ({gt4.Status})");
+
+        AIPlaces.Parse("farm", out var rFarm, out _);
+        var gt5NoPos = AIPlaces.EvaluateGotoTarget(true, null, rFarm, false, "no farm", true, true,
+            false, float.MaxValue, 0, 0, "", false, false, float.MaxValue, float.MaxValue, 2f, "farm");
+        var gt5Unparsed = AIPlaces.EvaluateGotoTarget(false, "bad where", null, false, null, true, false,
+            false, float.MaxValue, 0, 0, "", false, false, float.MaxValue, float.MaxValue, 1.5f, "");
+        var gt5BadItem = AIPlaces.EvaluateGotoTarget(true, null, rOre, false, "bad item", true, false,
+            false, float.MaxValue, 0, 0, "", false, true, 0.5f, float.MaxValue, 1.5f, AIPlaces.FallbackTargetLabel(rOre));
+        Program.Check(gt5NoPos.Status == GoalTargetStatus.Lost && gt5NoPos.RelatedItem == ""
+            && gt5Unparsed.Status == GoalTargetStatus.Lost && gt5Unparsed.Detail == "bad where"
+            && gt5BadItem.Status == GoalTargetStatus.Lost && gt5BadItem.RelatedItem == "",
+            $"PG-GT5. no fallback / parse failure / invalid item all return Lost ({gt5NoPos.Status}/{gt5Unparsed.Status}/{gt5BadItem.Status})");
+
+        var gt6Valid = AIPlaces.EvaluateGotoTarget(true, null, rOre, true, null, true, true,
+            false, 14.0f, 10, 20, "광석 TinOre (10,20)", false, true, 14.0f, float.MaxValue, 1.5f, "");
+        var gt6Arr = AIPlaces.EvaluateGotoTarget(true, null, rOre, true, null, true, true,
+            true, 1.1f, 10, 20, "광석 TinOre (10,20)", false, true, 1.1f, float.MaxValue, 1.5f, "");
+        Program.Check(gt6Valid.Status == GoalTargetStatus.Valid && gt6Valid.HasCenter && gt6Valid.CenterX == 10 && gt6Valid.CenterY == 20 && gt6Valid.Label == "광석 TinOre (10,20)"
+            && gt6Arr.Status == GoalTargetStatus.Arrived && gt6Arr.Detail == "광석 TinOre (10,20) 도착(1.1칸)",
+            $"PG-GT6. resolved unarrived carries center/label and resolved arrived finishes ({gt6Valid.Status}/{gt6Valid.HasCenter} / {gt6Arr.Status} '{gt6Arr.Detail}')");
     }
 }

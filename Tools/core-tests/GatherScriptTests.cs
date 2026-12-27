@@ -228,9 +228,6 @@ public static class GatherScriptTests
         one[0].FightDist = 2f; st.Decide(one, F(1f, hp: 20), P);
         one[0].FightDist = -1f; st.Decide(one, F(10f, hp: 60), P);
         Program.Check(st.Excluded("mine:3,0", 11f) && st.ExcludedText(11f).Contains("실패"), "live 3: a target left out for its own failure stays out when the danger state ends: " + st.ExcludedText(11f));
-        string gsrc = Src("AIBrain.GatherScript.cs");
-        Program.Check(gsrc.Contains("if (now - run.FightAt < 15f && AICombatChoices.AllKilledAt < run.FightAt - 1f) r.FightDist ="),
-            "live 3 wiring: a fight that ended on '모두 처치' (every foe of it seen dead) leaves no fight place (C2 #22 ended so)");
     }
 
     // 실기 3 (live-result-3.md 고칠 것 1): B3 t=689~750 — the exits (-45,124) (-46,123) (-46,124) (-45,123) of three small spaces
@@ -758,8 +755,8 @@ public static class GatherScriptTests
         Program.Check(st.WastedSeconds == 0f, "live 1: 12 s outside the script (a fight or another step) are not counted as wasted: " + st.WastedSeconds);
         string gsrc = Src("AIBrain.GatherScript.cs"), gat = Src("AIBrain.Candidates.Gather.cs");
         Program.Check(gsrc.Contains("if (run.St != null) run.St.Away();") && gsrc.Contains("run.IdleSince = -1f;   // 실기 1") && gsrc.Contains("if (run.GoalRev == AIGoals.GoalRevision && now - run.LastStats >= 60f)")
-            && gsrc.Contains("&& c.exploreEntrance) r.Entrance = true;") && gsrc.Contains("if (now - run.FightAt < 15f && AICombatChoices.AllKilledAt < run.FightAt - 1f) r.FightDist ="),
-            "live 1 wiring: away time, the first pick's stood, one stats line at a goal change, the way-in mark, the fight place");
+            && gsrc.Contains("&& c.exploreEntrance) r.Entrance = true;"),
+            "live 1 wiring: away time, the first pick's stood, one stats line at a goal change, the way-in mark");
         Program.Check(gat.Contains("int moreAttempts = AIBrain.GatherScriptInCharge ? DirectGoalOres * 2 : 0;") && gat.Contains("attempts < DirectGoalOres * 2 + moreAttempts && !(AIBrain.GatherScriptInCharge && AIWayLayer.Memory.PlanNoneOut(r.p, alsoTrip: true)))")
             && gat.Contains("var says = AIWayLayer.Memory.PlanResult(r.p, p, k, ref pwhy);") && gat.Contains("AIWayLayer.Memory.Planned(r.p, says, pwhy, k);") && !gat.Contains("Memory.FoundWay(") && !gsrc.Contains("DeadOre"),
             "live 1 wiring (B1): under the script more remembered goal ores get a direct route try and one without a way from about here is not tried again (the member's failure memory: PlanNone, noted by what the plan said — a pocket's first leg too; only a whole way lets it go); ordinary builds keep their usual number of tries");

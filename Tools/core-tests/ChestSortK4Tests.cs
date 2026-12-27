@@ -150,6 +150,20 @@ public static class ChestSortK4Tests
         var t6 = Synced(tb, big.FindAll(c => c.Key != first && c.Key != second), all, line, out bool ch6);
         Check(ch6 && t6.Get(first) == null && t6.Rank(second, ChestGroup.Mineral) == 1 && t6.Rank(third, ChestGroup.Mineral) == 2 && t6.Seen.Contains(second),
             $"2-7 the first chest settled as gone, the second held for the ledger: ranked before the third (ranks {t6.Rank(second, ChestGroup.Mineral)}, {t6.Rank(third, ChestGroup.Mineral)})");
+        // an overflow chest broken by an enemy and placed again: its role stays while the ledger holds it; standing again with nothing in it, a spare —
+        // not with something in it, nor right after it got its role
+        string Again(long at, bool filled)
+        {
+            var bs = ChestSortTests.Base18(); var tt = Sync(null, bs).Table; string o = K(-1, -3); AIChestSort.TakeSpare(tt, o, ChestGroup.Mineral, 700);
+            var stood = new HashSet<string>(); foreach (var c in bs) stood.Add(c.Key); stood.Remove(o); var gap = new HashSet<string> { o };
+            tt = AIChestRoles.Sync(tt, bs.FindAll(c => c.Key != o), true, (x, y) => -1, G, St, at, k => stood.Contains(k), k => stood.Contains(k) || gap.Contains(k)).Table;
+            string gone = tt.Label(o); stood.Add(o);
+            var back = bs.Find(c => c.Key == o); back.Items.Clear(); back.Free = back.Slots; if (filled) { back.Items["CopperOre"] = 5; back.Free--; }
+            tt = AIChestRoles.Sync(tt, bs, true, (x, y) => -1, G, St, at, k => stood.Contains(k), k => stood.Contains(k)).Table;
+            return gone + " " + tt.Label(o);
+        }
+        string emptied = Again(2000, false), full = Again(2000, true), soon = Again(900, false);
+        Check(emptied == "[광물3] 여분" && full == "[광물3] [광물3]" && soon == "[광물3] [광물3]", $"an overflow chest broken and placed again empty is a spare ({emptied}); with something in it ({full}) or within 5 min of its role ({soon}) as it was");
     }
 
     // 검수 review-k34 B4 (probe P4)

@@ -355,7 +355,9 @@
       "cells": 1,
       "path": "normal",
       "korean": true,
-      "what": "last_answer_rejected 글에 검색 상한 말(CAP_WORDS)이 있는지로 이번 판단의 검색 허용을 정함"
+      "what": "last_answer_rejected 글에 검색 상한 말(CAP_WORDS)이 있는지로 이번 판단의 검색 허용을 정함",
+      "absent": true,
+      "why": "검색 횟수의 상한이 없어 그 말을 읽지 않음"
     },
     {
       "id": "R18",
@@ -1684,7 +1686,7 @@
       "call": {
         "file": "Assets/AIPlayerSpike/Scripts/AIPlanner.Unused.cs",
         "anchors": [
-          "asked.Asked(reportId, new GearLines { Asked = draft.Asked, Sig = draft.Sig }, now);"
+          "asked.Asked(reportId, new GearLines { Asked = draft.Asked, Sig = draft.Sig, Short = draft.Short }, now);"
         ]
       },
       "what": "장비 질문 조각 번호와 서명을 이번 보고에 고정"

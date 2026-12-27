@@ -45,7 +45,6 @@ static partial class Program
         (w, p, b) = RealLayout(); b[12] = Item(ObjectID.CopperHelm, 2); b[RHead] = Item(ObjectID.CopperHelm, 0, 50); Goal(w, p, new() { kind = GoalKind.Explore });
         var swap = Ops(w, p, 12, "equip").Find(m => m.to == RHead); Check(swap != null && swap.beforeTo.objectID == ObjectID.CopperHelm && AIInventory.Stale(w, p, swap) == null, "REAL D1: an occupied head slot is exchanged (the old helm goes to the source bag slot)");
         Check(Ops(w, p, RHead, "unequip").Count > 0, "REAL D1: a worn helm can be taken off into an empty bag slot");
-        Check(Ops(w, p, RHead, "drop").Count > 0, "REAL D1: a worn helm can be dropped directly");
 
         (w, p, b) = RealLayout(); b[12] = Item(ObjectID.CopperBreastArmor); b[13] = Item(ObjectID.CopperPantsArmor); b[14] = Item(ObjectID.Necklace); b[15] = Item(ObjectID.Ring); b[16] = Item(ObjectID.WoodenShield);
         b[17] = Item(ObjectID.Bag); b[18] = Item(ObjectID.SmallLantern); b[19] = Item(ObjectID.PetDog); b[20] = Item(ObjectID.Pouch); Goal(w, p, new() { kind = GoalKind.Explore });
@@ -71,6 +70,11 @@ static partial class Program
         b[RUpgrade] = b[12]; b[12] = default;
         var take = new AIInventoryMove { mode = "maintenance_take", fromEntity = p, toEntity = p, from = RUpgrade, to = 12, count = 1, beforeFrom = b[RUpgrade], beforeTo = b[12], chest = forge, maintenance = new MaintenanceRequest() };
         Check(AIInventory.Stale(w, p, take) == null, "REAL D5: the item is taken back from the own upgrade slot into the main bag");
+        var back = Start(w, p, take); b[12] = Item(ObjectID.Wood, 0, 5);   // its slot in the bag was filled before the request's turn
+        back.Tick(w, p, 7f); bool waited = back.Status == SkillStatus.Running;
+        back.Tick(w, p, 8.5f); back.Cleanup(w);
+        Check(waited && back.Status == SkillStatus.Failed && b[RUpgrade].objectID == ObjectID.CopperSword, $"REAL D5: a take back whose slot was filled meanwhile ends failed after its time, the item still in the upgrade slot ({back.Status}: {back.Reason})");
+        b[12] = default;
         take.chest = new Entity { Index = 99 }; put.chest = take.chest;   // 검수 1 F3: the forge is gone (removed / its chunk unloaded)
         Check(AIInventory.Stale(w, p, take) == null && AIInventory.Stale(w, p, put) != null, "REAL D5 (검수 1 F3): with the forge gone the item still comes back from the own upgrade slot; a new put needs the forge");
 

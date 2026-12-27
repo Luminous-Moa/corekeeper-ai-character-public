@@ -241,8 +241,8 @@ public static class UnusedTidyMaintainTests
 
     static void Wiring()
     {
-        string us = BagTidyTests.Src("AIShare.Unused.cs");
-        Check(us.Contains("left = AIUnusedGear.FilterPlanStepsForUse(left, plan.KindOf);"),
-            "wiring: AIShare.Unused filters code-inserted tidy steps before calling PlanUseOf");
+        string us = BagTidyTests.Src("AIPlanner.Unused.cs");
+        Check(us.Contains("return AIUnusedGear.FilterPlanStepsForUse(left, plan.KindOf);") && BagTidyTests.Src("AIShare.Unused.cs").Contains("var left = AIPlanner.GearStepsLeft(false);"),
+            "wiring: the steps left (AIPlanner.GearStepsLeft) are filtered of code-inserted tidy steps before calling PlanUseOf");
     }
 }

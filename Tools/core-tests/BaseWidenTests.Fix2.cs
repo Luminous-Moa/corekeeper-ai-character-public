@@ -88,7 +88,7 @@ public static partial class BaseWidenTests
         string run = NoComments(Src("AIBaseWidenRun.cs")), plan = BasePlanSources.Commands, core = NoComments(Src("Core/AIBaseWiden.cs"));
         string owns = Body(run, "public static bool Owns(World server, Entity player, float now)"), hw = Body(run, "internal static bool HostWork()");
         Program.Check(owns.Contains("bool host = HostWork();") && owns.Contains("Busy = running || moving, Host = host,") && owns.Contains("bool waitOk = !ws.Resting(Me, unix) && !host &&")
-                      && hw.Contains("if (real && GoalSource.IsHost(g.source)) return true;") && hw.Contains("return AIBaseWiden.HostWorkOf(real, g?.source, p.Plan.Active, p.Plan.Source, p.Orders, Time.realtimeSinceStartup, AnsweredSeq(p));")
+                      && hw.Contains("if (real && GoalSource.IsHost(g.source)) return true;") && hw.Contains("return AIBaseWiden.HostWorkOf(real, g?.source, p.Plan.Active, p.Plan.Source, p.Orders, Time.realtimeSinceStartup, AnsweredSeq(p), p.Delivery != null);")
                       && core.Contains("!m.Busy && !m.Host && !m.Limit && m.Pick > minReduction") && NoComments(Src("Core/AIBaseWidenDoor.cs")).Contains("!m.Busy && !m.Host && !m.Limit && (s == null"),
             "BASEWIDENFIX2 wired: each member's own look reads the host's work (its /ai goal, or a goal / plan carrying a followed host instruction) into the pick and the door_wait gate");
         Program.Check(Regex.Matches(run, @"if \(who == null\) NoPick\([^;]*\); else (ws|AIBasePlan\.Widen)\.NoPickForget\(d\.Id\);").Count == 2 && core.Contains("s.DropPrev(member);")
@@ -96,22 +96,22 @@ public static partial class BaseWidenTests
             "BASEWIDENFIX2 wired: a pick made clears the nobody-picked memory (하2); the stop drops the worker before (중 1); widen seal in any case (하4)");
     }
 
-    // 보강 1 (HEAD): an instruction received (받음, its answer not in yet) is the host's work — only for the answer's stale limit (180 s)
+    // 보강 1 (HEAD): an instruction received (받음, its answer not in yet) is the host's work — while a report of the member is on its way, else for 180 s
     static void Fix2Asked()
     {
         var o = new AIHostOrders();
         bool empty = AIBaseWiden.HostAsked(o, 100f) || AIBaseWiden.HostAsked(null, 100f);
         var got = new HostOrder { Id = 1, Text = "구리 10개 캐 줘", At = 100f, State = "받음" };
         o.Add(got, null);
-        bool now = AIBaseWiden.HostAsked(o, 101f), late = AIBaseWiden.HostAsked(o, 100f + AIPlanRules.PauseMaxSeconds - 1f), over = AIBaseWiden.HostAsked(o, 100f + AIPlanRules.PauseMaxSeconds);
+        bool now = AIBaseWiden.HostAsked(o, 101f), late = AIBaseWiden.HostAsked(o, 100f + AIPlanRules.PauseMaxSeconds - 1f), over = AIBaseWiden.HostAsked(o, 100f + AIPlanRules.PauseMaxSeconds), waits = AIBaseWiden.HostAsked(o, 1000f, 0, true);
         AIHostOrders.Change(got, "따름", "", "followed", null);
-        bool followed = AIBaseWiden.HostAsked(o, 101f);   // carried by a goal / plan from here on (Carried — HostWork's other lines)
+        bool followed = AIBaseWiden.HostAsked(o, 101f, 0, true);   // carried by a goal / plan from here on (Carried — HostWork's other lines)
         var o2 = new AIHostOrders(); var a2 = new HostOrder { Id = 2, Text = "기다려", At = 100f, State = "받음" }; o2.Add(a2, null); AIHostOrders.Change(a2, "답함", "", "talk", null);
         var o3 = new AIHostOrders(); var a3 = new HostOrder { Id = 3, Text = "나중에 문 만들어", At = 100f, State = "받음" }; o3.Add(a3, null); AIHostOrders.Change(a3, "미룸", "", "later", null);
-        Program.Check(!empty && now && late && !over && !followed && !AIBaseWiden.HostAsked(o2, 101f) && !AIBaseWiden.HostAsked(o3, 101f) && AIPlanRules.PauseMaxSeconds == 180f,
-            "BASEWIDENFIX2 보강 1: an instruction received and not answered (받음) is the host's work for 180 s (the answer's stale limit; the bridge call times out at 150 s), then never again; answered (답함), put off (미룸) or followed (then its goal / plan carries it) — not this check");
+        Program.Check(!empty && now && late && !over && waits && !followed && !AIBaseWiden.HostAsked(o2, 101f) && !AIBaseWiden.HostAsked(o3, 101f) && AIPlanRules.PauseMaxSeconds == 180f,
+            "BASEWIDENFIX2 보강 1: an instruction received and not answered (받음) is the host's work while a report of the member is on its way, with none for 180 s, then never again; answered (답함), put off (미룸) or followed (then its goal / plan carries it) — not this check");
         string hw = Body(NoComments(Src("AIBaseWidenRun.cs")), "internal static bool HostWork()");
-        Program.Check(hw.Contains("p.Orders, Time.realtimeSinceStartup, AnsweredSeq(p))") && NoComments(Src("AIPlanner.cs")).Contains("At = now, State = \"받음\"") && NoComments(Src("AIPlanner.cs")).Contains("float now = Time.realtimeSinceStartup;"),
+        Program.Check(hw.Contains("p.Orders, Time.realtimeSinceStartup, AnsweredSeq(p), p.Delivery != null)") && NoComments(Src("AIPlanner.cs")).Contains("At = now, State = \"받음\"") && NoComments(Src("AIPlanner.cs")).Contains("float now = Time.realtimeSinceStartup;"),
             "BASEWIDENFIX2 보강 1 wired: HostWork counts a received instruction on the realtime clock its At was taken on");
     }
 

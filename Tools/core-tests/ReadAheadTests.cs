@@ -238,8 +238,8 @@ public static class ReadAheadTests
             File.WriteAllText(p, "{BAD", utf8);
             var a3 = AIReadAhead<Parsed>.Start(w, "world", p, Parse);
             bool t3 = a3.TryTake(w, 10000, out _, out _);
-            Program.Check(!t1 && why1.Contains(".old") && !t2 && why2.Contains("read failed") && t3 && a3.Present && a3.Value == null && a3.Error is FormatException && a3.Seq == 0,
-                $"RA6. only a .old: the old way ('{why1}', its WaitPath puts it back); a read error: the old way ('{why2}'); a parse error is kept for the first use (the old read logged it the same way)");
+            Program.Check(t1 && why1 == null && a1.Present && a1.Value.Text == "{}" && a1.Source == p + ".old" && !t2 && why2.Contains("read failed") && t3 && a3.Present && a3.Value == null && a3.Error is FormatException && a3.Seq == 0,
+                $"RA6. only a .old: read from it; a read error: not taken ('{why2}'); a parse error is kept for the first use (the old read logged it the same way)");
             w.Stop(2000);
         }
 
@@ -275,7 +275,7 @@ public static class ReadAheadTests
         }
 
         // ---------------------------------------------------------------- RA8 hitchport 검수 L1: no timeout, no main-thread reread
-        // AITravel.TakeWaitMs is -1 (as AIExperience.FightTakeWaitMs, C13 검수 1): the first Ensure waits for a running read ahead
+        // AITravel.TakeWaitMs is -1: a first Ensure that comes before the join settled the read waits for a running read ahead
         // until it ends and takes it — "did not end" never sends it the old way (a second whole read on the main thread).
         // The value is AITravel.cs's own (read from the source), run through the same TryTake with a read held past
         // WaitDone's 1 s slice.
@@ -298,7 +298,51 @@ public static class ReadAheadTests
             // the old way after a wait is left only for the read ahead's own reasons (no "did not end" branch in Load)
             bool noCapLine = !tr.Contains("TakeWaitMs = 10000") && tr.Contains("ahead.TryTake(AIRecords.Writer, TakeWaitMs, out waited, out why)");
             Program.Check(takeWait == -1 && took && why == null && waited >= 1100 && a.Value != null && a.Value.Text == text && noCapLine,
-                $"RA8. 검수 L1: AITravel.TakeWaitMs = {(m.Success ? takeWait.ToString() : "not found")} (-1, as FightTakeWaitMs): the first Ensure waits for a read ahead held 1.2 s until it ends ({waited:F0} ms) and takes it (took {took}, why '{why}') — no timeout, no second read on the main thread");
+                $"RA8. 검수 L1: AITravel.TakeWaitMs = {(m.Success ? takeWait.ToString() : "not found")} (-1): the first Ensure waits for a read ahead held 1.2 s until it ends ({waited:F0} ms) and takes it (took {took}, why '{why}') — no timeout, no second read on the main thread");
+            w.Stop(2000);
+        }
+
+        // ---------------------------------------------------------------- RA11 a join's reads: read again in the background, never waited for
+        {
+            string d = NewDir("settle"), p = Path.Combine(d, "travel-memory.json");
+            File.WriteAllText(p, "{\"a\":1}", utf8);
+            var w = new AIRecordWriter(false);
+            double worst = 0; int asked = 0; var said = new List<string>(); var askMs = new List<double>();
+            bool Settle(ref AIReadAhead<Parsed> a) { long t = Stopwatch.GetTimestamp(); bool ok = AIReadAhead<Parsed>.Settle(ref a, w, out string why); askMs.Add((Stopwatch.GetTimestamp() - t) * 1000.0 / Stopwatch.Frequency); worst = Math.Max(worst, askMs[askMs.Count - 1]); asked++; if (why != null) said.Add(why); return ok; }
+            void Until(ref AIReadAhead<Parsed> a) { for (int i = 0; i < 4000 && !Settle(ref a); i++) Thread.Sleep(2); }
+            // a disk that holds the read: not settled, the main thread goes on
+            var hold = new ManualResetEventSlim(false);
+            AIReadAheadFiles.ReadText slow = (string q, out long b) => { hold.Wait(20000); return AIReadAheadFiles.Disk(q, out b); };
+            var a1 = AIReadAhead<Parsed>.Start(w, "world", p, Parse, 5000, null, slow);
+            bool early = false; for (int i = 0; i < 50; i++) { early |= Settle(ref a1); Thread.Sleep(2); }
+            // a wait would be in every ask of a held read; one slow ask is the machine's (the median of the held asks tells them apart)
+            askMs.Sort(); double heldMedian = askMs[askMs.Count / 2];
+            hold.Set(); Until(ref a1);
+            bool slowOk = !early && a1.TryTake(w, 0, out double waited, out _) && waited == 0 && a1.Value.Text == "{\"a\":1}";
+            // a post after the start: read again, the new content
+            var a2 = AIReadAhead<Parsed>.Start(w, "world", p, Parse); a2.WaitDone(5000);
+            w.Replace(p, "{\"a\":2}"); Until(ref a2);
+            bool postOk = a2.TryTake(w, 0, out _, out _) && a2.Value.Text == "{\"a\":2}" && said.Count == 1 && said[0] == "written since the read ahead";
+            // the writer still busy past the read's wait: again until it is done
+            said.Clear(); var gate = new ManualResetEventSlim(false); w.BeforeWrite = (q, t) => gate.Wait(20000); w.Replace(p, "{\"a\":3}");
+            var a3 = AIReadAhead<Parsed>.Start(w, "world", p, Parse, 30);
+            for (int i = 0; i < 80; i++) { early |= Settle(ref a3); Thread.Sleep(2); }
+            gate.Set(); Until(ref a3);
+            bool busyOk = !early && a3.TryTake(w, 0, out _, out _) && a3.Value.Text == "{\"a\":3}" && said.Count > 0 && said[0].Contains("ran out");
+            // a read that fails: once more; then it is given up, with its error, and not read a third time
+            int reads = 0; int main4 = Thread.CurrentThread.ManagedThreadId, onMain4 = 0;
+            AIReadAheadFiles.ReadText fails = (string q, out long b) => { Interlocked.Increment(ref reads); if (Thread.CurrentThread.ManagedThreadId == main4) onMain4++; throw new IOException("sharing violation"); };
+            var a4 = AIReadAhead<Parsed>.Start(w, "world", p, Parse, 5000, null, fails); Until(ref a4);
+            bool failOk = a4.GaveUp && a4.Error is IOException && reads == 2 && onMain4 == 0 && !a4.TryTake(w, 0, out _, out _);
+            AIReadAheadFiles.ReadText once = (string q, out long b) => { if (Interlocked.Increment(ref reads) == 3) throw new IOException("sharing violation"); return AIReadAheadFiles.Disk(q, out b); };
+            var a5 = AIReadAhead<Parsed>.Start(w, "world", p, Parse, 5000, null, once); Until(ref a5);
+            bool onceOk = !a5.GaveUp && a5.TryTake(w, 0, out _, out _) && a5.Value.Text == "{\"a\":3}";
+            AIReadAhead<Parsed> none = null;
+            Program.Check(slowOk && postOk && busyOk && failOk && onceOk && Settle(ref none) && heldMedian < 1,
+                $"RA11. a join's read is asked for, never waited for (50 asks of a held read, median {heldMedian:F3} ms; {asked} asks in all, the longest {worst:F2} ms): read again after a post and after a busy writer; a failed one once more, then given up ({slowOk} {postOk} {busyOk} {failOk} {onceOk})");
+            string mod = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIPlayerSpikeMod.cs"));
+            Program.Check(mod.Contains("if (now - _stageSince >= 5f && JoinReadsReady(now))") && new[] { "AITravel.ReadAheadSettled(", "AIExperience.ReadAheadSettled(", "AIBase.BasesSettled(", "AIPlanner.ReadAheadSettled(" }.All(mod.Contains),
+                "RA12. wiring: every member acts only once all it reads at its join is settled");
             w.Stop(2000);
         }
 
@@ -374,7 +418,7 @@ public static class ReadAheadTests
             Program.Check(!goalsWritten["whole"] && goalsWritten["badline"] && goalsWritten["missing-run"] && !goalsWritten["nostate-cut"], "RA10c. goals.jsonl is written again only when a run was repaired (not for a rebuilt state)");
             Program.Check(closed["open"] == "1/True/True" && closed["bak"] == "1/True/True" && closed["whole"] == "0/False/True", $"RA10e. a run a session left open is closed once as unknown, from exp_state.json or its .bak ({closed["open"]} / {closed["bak"]})");
             string exp = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIExperience.cs"));
-            Program.Check(exp.Contains("ahead.TryTake(AIRecords.Writer, -1, out waited, out why)") && exp.Contains("r.Load(ahead.Value, stale);") && exp.Contains("else { r.Load(stale);") && exp.Contains("if (s.rec != null && s.world == w) return;   // held"),
+            Program.Check(exp.Contains("ahead.TryTake(AIRecords.Writer, -1, out waited, out why)") && exp.Contains("r.Load(ahead.Value, stale);") && exp.Contains("else { r.Load(stale);") && exp.Contains("if (s.rec != null && s.world == w) return;   // held") && exp.Contains("else if (ahead != null && ahead.GaveUp) throw new System.IO.IOException(why, ahead.Error);"),
                 "RA10d. wiring: Rec takes the read ahead of its world, else Load reads the files; none is started while the record is held");
         }
     }

@@ -60,10 +60,25 @@ public static class FollowScriptTests
             Dist = (float)Math.Sqrt(tx * tx + ty * ty),
         };
 
+    static MoveRunRow DestRow(int tx, int ty, int steps = 10, int walls = 0)
+        => new MoveRunRow
+        {
+            Kind = "dig",
+            Key = $"dig:{tx},{ty}",
+            ExKey = $"dig:{tx},{ty}",
+            X = tx,
+            Y = ty,
+            Dest = true,
+            Progress = true,
+            DestSteps = steps,
+            DestWalls = walls,
+            Dist = (float)Math.Sqrt(tx * tx + ty * ty),
+        };
+
     static MoveRunFacts Facts(float now, float x, float y, bool hostKnown = true, bool hostVisible = false,
         bool hostAlive = true, bool hostNear = false, float hx = 20f, float hy = 0f,
         string hostKey = "follow:2", string hostLabel = "Luminous", string runningKey = "",
-        bool runningHostWatch = false, bool runningIsDig = false, int seen = 100)
+        bool runningHostWatch = false, int seen = 100)
         => new MoveRunFacts
         {
             Step = GoalKind.Follow,
@@ -75,6 +90,10 @@ public static class FollowScriptTests
             Hunger = 80,
             SeenCells = seen,
             RunningKey = runningKey,
+            HasDest = hostKnown && !hostNear,
+            DestX = hx,
+            DestY = hy,
+            DestLabel = hostLabel,
             HostKnown = hostKnown,
             HostVisible = hostVisible,
             HostAlive = hostAlive,
@@ -84,7 +103,6 @@ public static class FollowScriptTests
             HostX = hx,
             HostY = hy,
             RunningHostWatch = runningHostWatch,
-            RunningIsDig = runningIsDig,
         };
 
     static List<MoveRow> Rows(params MoveRow[] r) => new List<MoveRow>(r);
@@ -101,15 +119,17 @@ public static class FollowScriptTests
     public static void Run()
     {
         RegistryAndFollowDigs();
-        FarNoDigPathsAndTail();
+        SharedDestApproachAndTail();
         FiniteReplanAndVisibleGuard();
         HostIdentityAndWaitKey();
         HostDirectedDigAndOrder();
         ProgressAndCounterexample78();
         GraveAndWiringAst();
+        MovingFollowDestResetsAndTransitions();
         CoopFollowDangerAndHostStill();
         CoopMultiHumanHostStill();
         LeaderBossHuntFollowStand();
+        PeerGraveWaitRules();
     }
 
     static void RegistryAndFollowDigs()
@@ -119,91 +139,74 @@ public static class FollowScriptTests
             && !MoveRunState.IsDest(GoalKind.Follow)
             && MoveRunState.StepWord(GoalKind.Follow) == "따라가기";
 
-        bool digsOpen = MoveStepRules.FollowDigs(true, GoalKind.Follow, true, false, false, 30f, 50f, false, false, false, false)
-            && MoveStepRules.FollowDigs(true, GoalKind.Follow, true, false, false, 50f, 50f, false, false, false, false)
-            && MoveStepRules.FollowDigs(true, GoalKind.Follow, true, false, false, 30f, 50f, false, true, true, true);
-        bool digsClosed = !MoveStepRules.FollowDigs(false, GoalKind.Follow, true, false, false, 30f, 50f, false, false, false, false)
-            && !MoveStepRules.FollowDigs(true, GoalKind.Explore, true, false, false, 30f, 50f, false, false, false, false)
-            && !MoveStepRules.FollowDigs(true, GoalKind.Follow, false, false, false, 30f, 50f, false, false, false, false)
-            && !MoveStepRules.FollowDigs(true, GoalKind.Follow, true, true, false, 10f, 50f, false, false, false, false)
-            && !MoveStepRules.FollowDigs(true, GoalKind.Follow, true, false, true, 2f, 50f, false, false, false, false)
-            && !MoveStepRules.FollowDigs(true, GoalKind.Follow, true, false, false, 50.1f, 50f, false, false, false, false)
-            && !MoveStepRules.FollowDigs(true, GoalKind.Follow, true, false, false, 30f, 50f, true, false, false, false)
-            && !MoveStepRules.FollowDigs(true, GoalKind.Follow, true, false, false, 30f, 50f, false, true, false, false)
-            && !MoveStepRules.FollowDigs(true, GoalKind.Follow, true, false, false, 30f, 50f, false, false, true, false);
+        bool digsOpen = MoveStepRules.FollowDigs(true, GoalKind.Follow, true, false, false, false, false, false, false)
+            && MoveStepRules.FollowDigs(true, GoalKind.Follow, true, false, false, true, true, true, true);
+        bool digsClosed = !MoveStepRules.FollowDigs(false, GoalKind.Follow, true, false, false, false, false, false, false)
+            && !MoveStepRules.FollowDigs(true, GoalKind.Explore, true, false, false, false, false, false, false)
+            && !MoveStepRules.FollowDigs(true, GoalKind.Follow, false, false, false, false, false, false, false)
+            && !MoveStepRules.FollowDigs(true, GoalKind.Follow, true, true, false, false, false, false, false)
+            && !MoveStepRules.FollowDigs(true, GoalKind.Follow, true, false, true, false, false, false, false)
+            && !MoveStepRules.FollowDigs(true, GoalKind.Follow, true, false, false, true, false, false, false)
+            && !MoveStepRules.FollowDigs(true, GoalKind.Follow, true, false, false, false, true, false, false)
+            && !MoveStepRules.FollowDigs(true, GoalKind.Follow, true, false, false, false, false, true, false);
 
         Program.Check(regOk && digsOpen && digsClosed,
             $"FLW-1 registry & FollowDigs boundary: reg={regOk} open={digsOpen} closed={digsClosed}");
     }
 
-    static void FarNoDigPathsAndTail()
+    static void SharedDestApproachAndTail()
     {
-        // Path 3: D16 PathBlocker selected at <=50 tiles, skipped at >50 tiles; running CatFollowBlock aborted on 49 -> 51 transition.
-        var st3 = new MoveRunState(101);
-        var rNear = Rows(BlockerRow("mine:4,0"), Ctl("wait"));
-        var pNear = st3.Decide(rNear, Facts(0f, 0f, 0f, hostVisible: false, hx: 49f, hy: 0f), P);
-        bool pickedBlockAt49 = pNear.Rule == "M-따라가기막힘뚫기" && KeyOf(rNear, pNear) == "mine:4,0";
+        // Far (80 tiles) off-screen follow picks shared Dest row via M-목적지로.
+        var stDest = new MoveRunState(101);
+        var rDest = Rows(DestRow(80, 0, steps: 20, walls: 2), Ctl("wait"));
+        var pDest = stDest.Decide(rDest, Facts(0f, 0f, 0f, hostVisible: false, hx: 80f, hy: 0f), P);
+        bool pickedDest80 = pDest.Rule == "M-목적지로" && KeyOf(rDest, pDest) == "dig:80,0" && !pDest.Replan;
 
-        var rCross = Rows(Ctl("continue", "mine:4,0"), Ctl("stop_action", "control:stop:1"), Ctl("wait"));
-        var pCross = st3.Decide(rCross, Facts(3f, 0f, 0f, hostVisible: false, hx: 51f, hy: 0f, runningKey: "mine:4,0"), P);
-        bool abortedBlockAt51 = pCross.Rule == "M-탐색멈춤" && KeyOf(rCross, pCross) == "control:stop:1";
+        // Dest row exceeding BreakMaxWalls (4) yields to an in-fence new exit first (DestStateKind.Held).
+        var stHeld = new MoveRunState(102);
+        var rHeld = Rows(DestRow(80, 0, steps: 25, walls: 6), ExitRow(8, 0, 10, 18, 0, isNew: true), Ctl("wait"));
+        var pHeld = stHeld.Decide(rHeld, Facts(0f, 0f, 0f, hostVisible: false, hx: 80f, hy: 0f), P);
+        bool heldForExit = pHeld.Rule == "M-목적지쪽탐험" && pHeld.DestState != null && pHeld.DestState.Kind == DestStateKind.Held;
 
-        var st3b = new MoveRunState(102);
-        var rFar = Rows(BlockerRow("mine:4,0"), DigRow(6, 0, AIExploreJudge.DigNew), DigRow(8, 0, 0, blind: true), Ctl("wait"));
-        var pFar = st3b.Decide(rFar, Facts(0f, 0f, 0f, hostVisible: false, hx: 60f, hy: 0f), P);
-        bool farBlocksD16AndDig = pFar.Rule == "M-기다림" && pFar.FollowFarNoDig && pFar.Nothing && pFar.Replan
-            && pFar.ReplanReason.StartsWith("따라가기:", StringComparison.Ordinal) && pFar.ReplanReason.Contains("50칸 초과 파기 생략");
+        // Without Dest row at 80 tiles: uses 16-tile fence, allows >50-tile digs and fence fallback.
+        var stDig = new MoveRunState(103);
+        var rDig80 = Rows(DigRow(6, 0, AIExploreJudge.DigNew), Ctl("wait"));
+        var pDig80 = stDig.Decide(rDig80, Facts(0f, 0f, 0f, hostVisible: false, hx: 80f, hy: 0f), P);
+        bool dig80Allowed = pDig80.Rule == "M-목적지쪽파기" && KeyOf(rDig80, pDig80) == "dig:6,0" && !pDig80.Replan;
 
-        // Path 4: running CatExplore dig (owned and unowned) aborted when host moves 49 -> 51 tiles.
-        var st4 = new MoveRunState(103);
-        var rDigStart = Rows(DigRow(6, 0, AIExploreJudge.DigNew), Ctl("wait"));
-        var pDigStart = st4.Decide(rDigStart, Facts(0f, 0f, 0f, hostVisible: false, hx: 49f, hy: 0f), P);
-        bool startedDig49 = pDigStart.Rule == "M-호스트쪽파기" && KeyOf(rDigStart, pDigStart) == "dig:6,0";
-        var rDigCross = Rows(Ctl("continue", "dig:6,0"), Ctl("stop_action", "control:stop:2"), Ctl("wait"));
-        var pDigCross = st4.Decide(rDigCross, Facts(3f, 0f, 0f, hostVisible: false, hx: 51f, hy: 0f, runningKey: "dig:6,0", runningIsDig: true), P);
-        bool abortedOwnDig51 = pDigCross.Rule == "M-탐색멈춤" && KeyOf(rDigCross, pDigCross) == "control:stop:2";
+        var stFence = new MoveRunState(104);
+        // Host at (80,0), body at (0,0) -> nearest=80, fence limit=96. Exit (-30,0) has dist=110 (>96, fenced); exit (10,0) is in fence.
+        var rFence = Rows(ExitRow(-30, 0, 8, -30, 0, isNew: true), ExitRow(10, 0, 14, 15, 0, isNew: true), Ctl("wait"));
+        var pFence = stFence.Decide(rFence, Facts(0f, 0f, 0f, hostVisible: false, hx: 80f, hy: 0f), P);
+        bool fencePrefersIn = pFence.Rule == "M-목적지쪽탐험" && KeyOf(rFence, pFence) == "travel:area:1:10,0";
 
-        var st4Unowned = new MoveRunState(104);
-        var pUnownedDig51 = st4Unowned.Decide(rDigCross, Facts(0f, 0f, 0f, hostVisible: false, hx: 55f, hy: 0f, runningKey: "dig:6,0", runningIsDig: true), P);
-        bool abortedUnownedDig51 = pUnownedDig51.Rule == "M-탐색멈춤" && KeyOf(rDigCross, pUnownedDig51) == "control:stop:2";
+        // When only an outside-fence exit exists, fence fallback picks it.
+        var stFb = new MoveRunState(105);
+        var rFb = Rows(ExitRow(-30, 0, 8, -30, 0, isNew: true), Ctl("wait"));
+        var pFb = stFb.Decide(rFb, Facts(0f, 0f, 0f, hostVisible: false, hx: 80f, hy: 0f), P);
+        bool fenceFallbackOk = pFb.Rule == "M-목적지쪽탐험" && KeyOf(rFb, pFb) == "travel:area:1:-30,0";
 
-        // Open walking exit is allowed at >50 tiles without FollowFarNoDig.
-        var stWalk = new MoveRunState(105);
-        var rWalkFar = Rows(ExitRow(8, 0, 10, 18, 0, isNew: true), DigRow(4, 0, AIExploreJudge.DigNew), Ctl("wait"));
-        var pWalkFar = stWalk.Decide(rWalkFar, Facts(0f, 0f, 0f, hostVisible: false, hx: 60f, hy: 0f), P);
-        bool farWalkAllowed = pWalkFar.Rule == "M-호스트쪽탐험" && !pWalkFar.FollowFarNoDig && !pWalkFar.Replan;
+        // Beyond 50 tiles: PathBlocker and blind digs are allowed without 50-tile cutoff.
+        var stBlk60 = new MoveRunState(106);
+        var rBlk60 = Rows(BlockerRow("mine:4,0"), Ctl("wait"));
+        var pBlk60 = stBlk60.Decide(rBlk60, Facts(0f, 0f, 0f, hostVisible: false, hx: 60f, hy: 0f), P);
+        bool blk60Allowed = pBlk60.Rule == "M-따라가기막힘뚫기" && KeyOf(rBlk60, pBlk60) == "mine:4,0";
 
-        // Tail check: when ExploreStep returns null (KnownExitPicks exhausted) yet a known exit remains walkable,
-        // M-기다리며걸음 is picked without setting FollowFarNoDig / Nothing / Replan.
-        var stTail = new MoveRunState(106);
+        var stBlind80 = new MoveRunState(107);
+        var rBlind80 = Rows(DigRow(8, 0, 0, blind: true), Ctl("wait"));
+        var pBlind80 = stBlind80.Decide(rBlind80, Facts(0f, 0f, 0f, hostVisible: false, hx: 80f, hy: 0f), P);
+        bool blind80Allowed = pBlind80.Rule == "M-못본곳파기" && KeyOf(rBlind80, pBlind80) == "dig:8,0";
+
+        // Exhausted KnownExitPicks with walkable known exit still uses M-기다리며걸음 without Nothing/Replan.
+        var stTail = new MoveRunState(108);
         stTail.KnownExitPicks = P.KnownExitTries;
-        var rTailKnown = Rows(ExitRow(8, 0, 10, 0, 0, isNew: false), DigRow(4, 0, AIExploreJudge.DigNew), Ctl("wait"));
-        var pTailKnown = stTail.Decide(rTailKnown, Facts(0f, 0f, 0f, hostVisible: false, hx: 60f, hy: 0f), P);
-        bool tailWalkNoContradict = pTailKnown.Rule == "M-기다리며걸음"
-            && KeyOf(rTailKnown, pTailKnown) == rTailKnown[0].Key
-            && !pTailKnown.FollowFarNoDig && !pTailKnown.Nothing && !pTailKnown.Replan;
+        var rTail = Rows(ExitRow(8, 0, 10, 0, 0, isNew: false), Ctl("wait"));
+        var pTail = stTail.Decide(rTail, Facts(0f, 0f, 0f, hostVisible: false, hx: 60f, hy: 0f), P);
+        bool tailKnownOk = pTail.Rule == "M-기다리며걸음" && KeyOf(rTail, pTail) == rTail[0].Key
+            && !pTail.Nothing && !pTail.Replan && string.IsNullOrEmpty(pTail.ReplanReason);
 
-        // Within 50 tiles (30 tiles): when KnownExitPicks is exhausted yet a known exit remains walkable,
-        // M-기다리며걸음 is picked with Nothing=false and Replan=false (no contradictory blocked report).
-        var stTail30 = new MoveRunState(108);
-        stTail30.KnownExitPicks = P.KnownExitTries;
-        var rTail30 = Rows(ExitRow(8, 0, 10, 0, 0, isNew: false), Ctl("wait"));
-        var pTail30 = stTail30.Decide(rTail30, Facts(0f, 0f, 0f, hostVisible: false, hx: 30f, hy: 0f), P);
-        bool tail30NoContradict = pTail30.Rule == "M-기다리며걸음"
-            && KeyOf(rTail30, pTail30) == rTail30[0].Key
-            && !pTail30.FollowFarNoDig && !pTail30.Nothing && !pTail30.Replan && string.IsNullOrEmpty(pTail30.ReplanReason);
-
-        // Contrast: when no walkable exit remains at >50 tiles (even if FollowHost is FollowFail-deferred), falls to M-기다림 with FollowFarNoDig=true and Replan=true.
-        var stTailStand = new MoveRunState(107);
-        var rF = Rows(FollowRow("follow:2", dist: 60f), Ctl("wait"));
-        stTailStand.Decide(rF, Facts(0f, 0f, 0f, hostVisible: false, hx: 60f, hy: 0f), P);
-        stTailStand.NoteEnd(new WalkEnd { RunKey = "follow:2", Reason = "Luminous이(가) 60칸 밖에 있어 벽을 파지 않음", End = SkillEnd.NoPath }, 1, 1f, P);
-        var pTailStand = stTailStand.Decide(rF, Facts(2f, 0f, 0f, hostVisible: false, hx: 60f, hy: 0f), P);
-        bool tailStandReports = pTailStand.Rule == "M-기다림" && pTailStand.FollowFarNoDig && pTailStand.Nothing && pTailStand.Replan;
-
-        Program.Check(pickedBlockAt49 && abortedBlockAt51 && farBlocksD16AndDig && startedDig49 && abortedOwnDig51 && abortedUnownedDig51
-            && farWalkAllowed && tailWalkNoContradict && tail30NoContradict && tailStandReports,
-            $"FLW-2 >50 tiles 4-path no-dig & tail: block49={pickedBlockAt49} block51Abort={abortedBlockAt51} farNoDig={farBlocksD16AndDig} dig49={startedDig49} ownDig51={abortedOwnDig51} unownedDig51={abortedUnownedDig51} farWalk={farWalkAllowed} tailKnown={tailWalkNoContradict} tail30={tail30NoContradict} tailStand={tailStandReports}");
+        Program.Check(pickedDest80 && heldForExit && dig80Allowed && fencePrefersIn && fenceFallbackOk && blk60Allowed && blind80Allowed && tailKnownOk,
+            $"FLW-2 shared dest approach & tail: dest80={pickedDest80} held={heldForExit} dig80={dig80Allowed} fence={fencePrefersIn} fb={fenceFallbackOk} blk60={blk60Allowed} blind80={blind80Allowed} tailKnown={tailKnownOk}");
     }
 
     static void FiniteReplanAndVisibleGuard()
@@ -232,29 +235,51 @@ public static class FollowScriptTests
         bool finDown = CheckFinite240s("down",
             t => Facts(t, 0f, 0f, hostKnown: false, hostVisible: true, hostAlive: false, hostKey: "follow:2", hostLabel: "Luminous"),
             () => Rows(Ctl("wait")));
-        bool finFarNoDig = CheckFinite240s("far_nodig",
-            t => Facts(t, 0f, 0f, hostKnown: true, hostVisible: false, hx: 60f, hy: 0f),
-            () => Rows(DigRow(4, 0, AIExploreJudge.DigNew), Ctl("wait")));
 
-        // Visible host 2-fail guard: after 2 failures, Rule 7 stays blocked even after 15s FollowFail expires,
-        // and reports only once over 240s+; host moving >= 3 tiles or CatFollowBlock done releases it.
+        // 80-tile no_way: finite 1 report over 240s+ and never records permanent WayReason.NoPath on a moving target tile.
+        var memNoWay = new AIWayMemory();
+        var stNoWay = new MoveRunState(2011) { Way = memNoWay };
+        MoveRunFacts NoWayFacts(float t)
+        {
+            var fn = Facts(t, 0f, 0f, hostKnown: true, hostVisible: false, hx: 80f, hy: 0f);
+            fn.Way = memNoWay;
+            fn.DestJudged = true;
+            return fn;
+        }
+        var pnw1 = stNoWay.Decide(Rows(Ctl("wait")), NoWayFacts(10f), P);
+        stNoWay.MarkFollowReported(pnw1.FollowReportKey);
+        var pnw260 = stNoWay.Decide(Rows(Ctl("wait")), NoWayFacts(260f), P);
+        bool finNoWay = pnw1.Replan && pnw1.FollowReportKey == "follow:2|no_way" && !pnw1.NoPathJudged
+            && !pnw260.Replan && memNoWay.Facts(WayPlace.Tile(80, 0), new WayMemoryTests.Me { T = 260f }).Count == 0;
+
+        // Visible host 2-fail guard: after 1st failure waits 15s; after 2nd failure falls through to shared dest (ExitRow/DestRow)
+        // when available, and reports visible_blocked once over 240s+ when no fallback candidate exists.
+        var stVisFb = new MoveRunState(2020);
+        var rVisFb = Rows(FollowRow("follow:2", dist: 10f), ExitRow(5, 0, 6, 12, 0, isNew: true), Ctl("wait"));
+        var pvf1 = stVisFb.Decide(rVisFb, Facts(0f, 0f, 0f, hostVisible: true, hx: 10f, hy: 0f), P);
+        stVisFb.NoteEnd(new WalkEnd { RunKey = "follow:2", Reason = "길 막힘", End = SkillEnd.NoPath }, 1, 4f, P);
+        var pvfRest = stVisFb.Decide(rVisFb, Facts(6f, 0f, 0f, hostVisible: true, hx: 10f, hy: 0f), P);
+        bool firstRestWaits = pvf1.Rule == "M-호스트따라가기" && pvfRest.Rule == "M-기다림" && !pvfRest.Nothing && !pvfRest.Replan;
+        var pvf2 = stVisFb.Decide(rVisFb, Facts(20f, 0f, 0f, hostVisible: true, hx: 10f, hy: 0f), P);
+        stVisFb.NoteEnd(new WalkEnd { RunKey = "follow:2", Reason = "길 막힘", End = SkillEnd.NoPath }, 1, 24f, P);
+        var pvfFallback = stVisFb.Decide(rVisFb, Facts(45f, 0f, 0f, hostVisible: true, hx: 10f, hy: 0f), P);
+        var pvfDest = stVisFb.Decide(Rows(FollowRow("follow:2", dist: 10f), DestRow(10, 0, steps: 12, walls: 1), Ctl("wait")),
+            Facts(46f, 0f, 0f, hostVisible: true, hx: 10f, hy: 0f), P);
+        bool visFallsToSharedDest = pvf2.Rule == "M-호스트따라가기"
+            && pvfFallback.Rule == "M-목적지쪽탐험" && !pvfFallback.Replan
+            && pvfDest.Rule == "M-목적지로" && !pvfDest.Replan;
+
         var stVis = new MoveRunState(202);
-        var rVis = Rows(FollowRow("follow:2", dist: 10f), ExitRow(5, 0, 6, 12, 0, isNew: true), Ctl("wait"));
-        var pv1 = stVis.Decide(rVis, Facts(0f, 0f, 0f, hostVisible: true, hx: 10f, hy: 0f), P);
+        var rVisNoFb = Rows(FollowRow("follow:2", dist: 10f), Ctl("wait"));
+        stVis.Decide(rVisNoFb, Facts(0f, 0f, 0f, hostVisible: true, hx: 10f, hy: 0f), P);
         stVis.NoteEnd(new WalkEnd { RunKey = "follow:2", Reason = "길 막힘", End = SkillEnd.NoPath }, 1, 4f, P);
-        // During 1st rest (t=6): waits without entering explore and without reporting yet.
-        var pvRest = stVis.Decide(rVis, Facts(6f, 0f, 0f, hostVisible: true, hx: 10f, hy: 0f), P);
-        bool firstRestWaits = pv1.Rule == "M-호스트따라가기" && pvRest.Rule == "M-기다림" && !pvRest.Nothing && !pvRest.Replan;
-        // After 15s rest (t=20): 2nd try, then fails again -> _followVisibleFails == 2.
-        var pv2 = stVis.Decide(rVis, Facts(20f, 0f, 0f, hostVisible: true, hx: 10f, hy: 0f), P);
+        stVis.Decide(rVisNoFb, Facts(20f, 0f, 0f, hostVisible: true, hx: 10f, hy: 0f), P);
         stVis.NoteEnd(new WalkEnd { RunKey = "follow:2", Reason = "길 막힘", End = SkillEnd.NoPath }, 1, 24f, P);
-        // After 2nd rest expires (t=45): Rule 7 must NOT retry! Reports once, and stays silent at t=170 and t=300.
-        var pvBlocked1 = stVis.Decide(rVis, Facts(45f, 0f, 0f, hostVisible: true, hx: 10f, hy: 0f), P);
+        var pvBlocked1 = stVis.Decide(rVisNoFb, Facts(45f, 0f, 0f, hostVisible: true, hx: 10f, hy: 0f), P);
         stVis.MarkFollowReported(pvBlocked1.FollowReportKey);
-        var pvBlocked170 = stVis.Decide(rVis, Facts(170f, 0f, 0f, hostVisible: true, hx: 10f, hy: 0f), P);
-        var pvBlocked300 = stVis.Decide(rVis, Facts(300f, 0f, 0f, hostVisible: true, hx: 10f, hy: 0f), P);
-        bool visBlocked240 = pv2.Rule == "M-호스트따라가기"
-            && pvBlocked1.Rule == "M-기다림" && pvBlocked1.Nothing && pvBlocked1.Replan && pvBlocked1.ReplanReason.Contains("화면의 호스트")
+        var pvBlocked170 = stVis.Decide(rVisNoFb, Facts(170f, 0f, 0f, hostVisible: true, hx: 10f, hy: 0f), P);
+        var pvBlocked300 = stVis.Decide(rVisNoFb, Facts(300f, 0f, 0f, hostVisible: true, hx: 10f, hy: 0f), P);
+        bool visBlocked240 = pvBlocked1.Rule == "M-기다림" && pvBlocked1.Nothing && pvBlocked1.Replan && pvBlocked1.ReplanReason.Contains("화면의 호스트")
             && pvBlocked170.Rule == "M-기다림" && !pvBlocked170.Replan
             && pvBlocked300.Rule == "M-기다림" && !pvBlocked300.Replan;
         // Host moves >= 3 tiles (10,0 -> 13.5,0) -> releases visible guard AND WayLost (45s memory) and resumes FollowHost immediately.
@@ -303,8 +328,8 @@ public static class FollowScriptTests
         var pPreMoved = stPreWL.Decide(rPreWL, Facts(2f, 0f, 0f, hostVisible: true, hx: 13.5f, hy: 0f), P);
         bool preWayLostMoveOk = pPre0.Rule == "M-기다림" && pPreMoved.Rule == "M-호스트따라가기";
 
-        Program.Check(finUnknown && finDown && finFarNoDig && firstRestWaits && visBlocked240 && hostMoveReleases && enemyPreserved && blockDoneReleases && preWayLostMoveOk,
-            $"FLW-3 finite replan 240s+ & visible guard: unk={finUnknown} down={finDown} far={finFarNoDig} rest1={firstRestWaits} vis240={visBlocked240} moveRel={hostMoveReleases} enemyKeep={enemyPreserved} blkDone={blockDoneReleases} preWLMove={preWayLostMoveOk}");
+        Program.Check(finUnknown && finDown && finNoWay && firstRestWaits && visFallsToSharedDest && visBlocked240 && hostMoveReleases && enemyPreserved && blockDoneReleases && preWayLostMoveOk,
+            $"FLW-3 finite replan 240s+ & visible guard: unk={finUnknown} down={finDown} noWay={finNoWay} rest1={firstRestWaits} visFb={visFallsToSharedDest} vis240={visBlocked240} moveRel={hostMoveReleases} enemyKeep={enemyPreserved} blkDone={blockDoneReleases} preWLMove={preWayLostMoveOk}");
     }
 
     static void HostIdentityAndWaitKey()
@@ -376,47 +401,47 @@ public static class FollowScriptTests
         bool judgeOrderOk = pickedDefault.Count == 2 && pickedDefault[0].Target.X == -5
             && pickedToward.Count == 2 && pickedToward[0].Target.X == 12;
 
-        // MoveRunState selects M-호스트쪽파기 for the host-directed observed dig.
+        // MoveRunState uses shared dest rules for follow observed digs (M-목적지쪽파기, DestDigOrder=false -> first/cheapest in-fence dig).
         var stDir = new MoveRunState(401);
-        var rDir = Rows(DigRow(-5, 0, AIExploreJudge.DigNew), DigRow(12, 0, AIExploreJudge.DigNew), Ctl("wait"));
+        var rDir = Rows(DigRow(4, 0, AIExploreJudge.DigNew), DigRow(12, 0, AIExploreJudge.DigNew), Ctl("wait"));
         var pDir = stDir.Decide(rDir, Facts(0f, 0f, 0f, hostVisible: false, hx: 20f, hy: 0f), P);
-        bool pickHostDig = pDir.Rule == "M-호스트쪽파기" && KeyOf(rDir, pDir) == "dig:12,0";
+        bool pickHostDig = pDir.Rule == "M-목적지쪽파기" && KeyOf(rDir, pDir) == "dig:4,0";
 
-        // Mixed observed digNew vs closer blind dig: observed digNew MUST win over blind.
+        // Mixed observed digNew vs closer blind dig: observed digNew beats blind when both are in fence.
         var stMix1 = new MoveRunState(402);
-        var rMix1 = Rows(DigRow(18, 0, 0, blind: true), DigRow(10, 0, AIExploreJudge.DigNew, blind: false), Ctl("wait"));
+        var rMix1 = Rows(DigRow(18, 0, 0, blind: true, estSec: 5f), DigRow(10, 0, AIExploreJudge.DigNew, blind: false, estSec: 3f), Ctl("wait"));
         var pMix1 = stMix1.Decide(rMix1, Facts(0f, 0f, 0f, hostVisible: false, hx: 20f, hy: 0f), P);
-        bool digNewBeatsBlind = pMix1.Rule == "M-호스트쪽파기" && KeyOf(rMix1, pMix1) == "dig:10,0";
+        bool digNewBeatsBlind = pMix1.Rule == "M-목적지쪽파기" && KeyOf(rMix1, pMix1) == "dig:10,0";
 
-        // Mixed observed digOut vs closer blind dig (no digNew): observed digOut MUST win over blind.
+        // Mixed observed digOut vs blind dig under fence fallback (DestDigOrder=true): observed digOut wins over blind.
         var stMix2 = new MoveRunState(403);
-        var rMix2 = Rows(DigRow(18, 0, 0, blind: true), DigRow(10, 0, AIExploreJudge.DigOut, blind: false), Ctl("wait"));
+        var rMix2 = Rows(DigRow(-25, 0, 0, blind: true), DigRow(-22, 0, AIExploreJudge.DigOut, blind: false), Ctl("wait"));
         var pMix2 = stMix2.Decide(rMix2, Facts(0f, 0f, 0f, hostVisible: false, hx: 20f, hy: 0f), P);
-        bool digOutBeatsBlind = pMix2.Rule == "M-호스트쪽파기" && KeyOf(rMix2, pMix2) == "dig:10,0";
+        bool digOutBeatsBlind = pMix2.Rule == "M-목적지쪽파기" && KeyOf(rMix2, pMix2) == "dig:-22,0";
 
-        // Blind only: picks nearer blind dig as M-못본곳파기.
+        // Blind only: 16-tile fence excludes (-20,0) (dist 40 > 36) and picks in-fence (15,0) as M-못본곳파기.
         var stBlind = new MoveRunState(404);
-        var rBlind = Rows(DigRow(-10, 0, 0, blind: true), DigRow(15, 0, 0, blind: true), Ctl("wait"));
+        var rBlind = Rows(DigRow(-20, 0, 0, blind: true), DigRow(15, 0, 0, blind: true), Ctl("wait"));
         var pBlind = stBlind.Decide(rBlind, Facts(0f, 0f, 0f, hostVisible: false, hx: 20f, hy: 0f), P);
         bool blindNearer = pBlind.Rule == "M-못본곳파기" && KeyOf(rBlind, pBlind) == "dig:15,0";
 
-        // EndNote SideNone & NavFail(2x) must NOT set PreferDig when Follow has visible host or >50-tile host.
-        bool EndNoteBlocksPreferDig(bool visible, float hx)
+        // EndNote SideNone & NavFail(2x): blocked for visible host, allowed for 60-tile off-screen host.
+        bool EndNoteSetsPreferDig(bool visible, float hx)
         {
             var stE = new MoveRunState(405);
             var rE = Rows(ExitRow(5, 0, 6, 12, 0, isNew: true), Ctl("wait"));
-            stE.Decide(rE, Facts(0f, 0f, 0f, hostVisible: false, hx: 30f, hy: 0f), P); // commits travel:area:1:5,0
+            stE.Decide(rE, Facts(0f, 0f, 0f, hostVisible: false, hx: 30f, hy: 0f), P);
             stE.Take(new WalkEnd { Status = WalkEndStatus.Halted, Halt = MoveHalt.SideNone, HaltId = "h1", RunKey = "travel:area:1:5,0", At = (0, 0), Time = 1f }, 1f, P);
             stE.Take(new WalkEnd { Status = WalkEndStatus.Halted, Halt = MoveHalt.NavFail, HaltId = "h2", RunKey = "travel:area:1:5,0", At = (0, 0), Time = 2f }, 2f, P);
             stE.Take(new WalkEnd { Status = WalkEndStatus.Halted, Halt = MoveHalt.NavFail, HaltId = "h3", RunKey = "travel:area:1:5,0", At = (0, 0), Time = 3f }, 3f, P);
             stE.Decide(Rows(Ctl("wait")), Facts(4f, 0f, 0f, hostVisible: visible, hx: hx, hy: 0f), P);
-            return !stE.PreferDig;
+            return stE.PreferDig;
         }
-        bool noPreferDigVis = EndNoteBlocksPreferDig(true, 10f);
-        bool noPreferDigFar = EndNoteBlocksPreferDig(false, 60f);
+        bool noPreferDigVis = !EndNoteSetsPreferDig(true, 10f);
+        bool preferDigFarOk = EndNoteSetsPreferDig(false, 60f);
 
-        Program.Check(judgeOrderOk && pickHostDig && digNewBeatsBlind && digOutBeatsBlind && blindNearer && noPreferDigVis && noPreferDigFar,
-            $"FLW-5 host-directed dig & priority: judge={judgeOrderOk} hostDig={pickHostDig} new>blind={digNewBeatsBlind} out>blind={digOutBeatsBlind} blind={blindNearer} noPrefVis={noPreferDigVis} noPrefFar={noPreferDigFar}");
+        Program.Check(judgeOrderOk && pickHostDig && digNewBeatsBlind && digOutBeatsBlind && blindNearer && noPreferDigVis && preferDigFarOk,
+            $"FLW-5 shared dest dig & priority: judge={judgeOrderOk} hostDig={pickHostDig} new>blind={digNewBeatsBlind} out>blind={digOutBeatsBlind} blind={blindNearer} noPrefVis={noPreferDigVis} prefFar={preferDigFarOk}");
     }
 
     static void ProgressAndCounterexample78()
@@ -585,12 +610,7 @@ public static class FollowScriptTests
 
         var tunnelTree = RoslynRules.Parse("AITunnelSkill.cs");
         string tunnelText = tunnelTree.ToFullString();
-        var tunnelNextStep = RoslynRules.FindMethod(tunnelTree, "NextStep");
-        bool tunnelGuardsOk = tunnelText.Contains("public override bool IsDigTunnel => !IsFastWalk && !WalkOnly;")
-            && tunnelText.Contains("public void HaltNewDig(")
-            && RoslynRules.OrderOk(tunnelNextStep,
-                n => n.ToFullString().IndexOf("if (NoNewDig)", StringComparison.Ordinal),
-                n => n.ToFullString().IndexOf("new MineSkill(", StringComparison.Ordinal));
+        bool tunnelGuardsOk = tunnelText.Contains("public override bool IsDigTunnel => !IsFastWalk && !WalkOnly;");
 
         var choicesMemTree = RoslynRules.Parse(Path.Combine("Core", "AIWayMemory.Choices.cs"));
         var choiceKindMethod = RoslynRules.FindMethod(choicesMemTree, "ChoiceKindOf");
@@ -634,6 +654,91 @@ public static class FollowScriptTests
             $"FLW-7 grave & wiring AST: grave={graveAndNoOre} ended={scriptEnd} safe={pickSafeSnapshot} host={singleSourceHost} blocker={directBlockerMatch} tunnel={tunnelGuardsOk} chWait={choicesWaitKey} apply={applyMarksReport} cancel={cancelOnChange} hwKey={hostWatchKey} memWait={memWaitPrefix} sup={suppressFollowAfterBuild}");
     }
 
+    static void MovingFollowDestResetsAndTransitions()
+    {
+        // 1) Moving target 8-tile tolerance: <8 tiles keeps M-가던길계속 & NearLine, >=8 tiles switches to new M-목적지로.
+        var stShift = new MoveRunState(701);
+        stShift.Decide(Rows(DestRow(40, 0), Ctl("wait")), Facts(0f, 0f, 0f, hostVisible: false, hx: 40f, hy: 0f), P);
+        float near0 = stShift.NearLine;
+        var pSmall = stShift.Decide(Rows(Ctl("continue", "dig:40,0"), DestRow(45, 0), Ctl("wait")),
+            Facts(5f, 0f, 0f, hostVisible: false, hx: 45f, hy: 0f, runningKey: "dig:40,0"), P);
+        bool keepSmallShift = pSmall.Rule == "M-가던길계속" && Math.Abs(stShift.NearLine - near0) < 0.01f;
+        var pBig = stShift.Decide(Rows(Ctl("continue", "dig:40,0"), DestRow(49, 0), Ctl("wait")),
+            Facts(10f, 0f, 0f, hostVisible: false, hx: 49f, hy: 0f, runningKey: "dig:40,0"), P);
+        bool switchBigShift = pBig.Rule == "M-목적지로" && pBig.Index >= 0 && stShift.CommitKey == "dig:49,0";
+
+        // 1b) Moving target shifts >=8 tiles with NO new DestRow available -> drops M-가던길계속 and falls back to exploration toward new dest.
+        var stShiftNoDest = new MoveRunState(7011);
+        stShiftNoDest.Decide(Rows(DestRow(40, 0), Ctl("wait")), Facts(0f, 0f, 0f, hostVisible: false, hx: 40f, hy: 0f), P);
+        var rNoDest = Rows(Ctl("continue", "dig:40,0"), ExitRow(10, 0, 8, 20, 0, isNew: true), Ctl("wait"));
+        var pShiftNoDest = stShiftNoDest.Decide(rNoDest,
+            Facts(10f, 0f, 0f, hostVisible: false, hx: 60f, hy: 0f, runningKey: "dig:40,0"), P);
+        bool shiftNoDestFallback = pShiftNoDest.Rule == "M-목적지쪽탐험" && KeyOf(rNoDest, pShiftNoDest) == "travel:area:1:10,0";
+
+        // 1c) Visible follow that started CatDest while FollowHost is resting keeps M-가던길계속 even when WalkTo skips recreating the running dig row.
+        var stVisKeep = new MoveRunState(7012);
+        stVisKeep.Decide(Rows(FollowRow("follow:2", dist: 12f), Ctl("wait")), Facts(0f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f), P);
+        stVisKeep.NoteEnd(new WalkEnd { RunKey = "follow:2", Reason = "길 없음", End = SkillEnd.NoPath }, 1, 1f, P);
+        var pVisStartDest = stVisKeep.Decide(Rows(FollowRow("follow:2", dist: 12f), DestRow(12, 0), Ctl("wait")),
+            Facts(2f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f), P);
+        var pVisContDest = stVisKeep.Decide(Rows(Ctl("continue", "dig:12,0"), FollowRow("follow:2", dist: 12f), Ctl("wait")),
+            Facts(6f, 2f, 0f, hostVisible: true, hx: 12f, hy: 0f, runningKey: "dig:12,0"), P);
+        bool visKeepsRunningDest = pVisStartDest.Rule == "M-목적지로"
+            && (pVisContDest.Rule == "M-가던길계속" || pVisContDest.Rule == "M-최소유지");
+
+        // 2) Baseline reset on >=8-tile shift (20 -> 80 -> 40 tiles): no false stall over 30s while closing from 80 to 40.
+        var stReset = new MoveRunState(702);
+        stReset.Decide(Rows(DestRow(80, 0), Ctl("wait")), Facts(0f, 0f, 0f, hostVisible: false, hx: 80f, hy: 0f), P);
+        // Approach to 20 tiles away (x=60, host=80)
+        stReset.Decide(Rows(Ctl("continue", "dig:80,0"), Ctl("wait")), Facts(5f, 60f, 0f, hostVisible: false, hx: 80f, hy: 0f, runningKey: "dig:80,0"), P);
+        // Host jumps 60 tiles away to x=140 (now 80 tiles away)
+        var pJump = stReset.Decide(Rows(Ctl("continue", "dig:80,0"), DestRow(140, 0), Ctl("wait")),
+            Facts(10f, 60f, 0f, hostVisible: false, hx: 140f, hy: 0f, runningKey: "dig:80,0"), P);
+        // AI advances 60 -> 100 over 30s (dist 80 -> 40, still > previous 20!): reset baselines prevent false stall.
+        bool noFalseStall = pJump.Rule == "M-목적지로";
+        for (int step = 1; step <= 4; step++)
+        {
+            float t = 10f + step * 8f;
+            float ax = 60f + step * 10f;
+            var pk = stReset.Decide(Rows(Ctl("continue", "dig:140,0"), Ctl("wait")),
+                Facts(t, ax, 0f, hostVisible: false, hx: 140f, hy: 0f, runningKey: "dig:140,0"), P);
+            if (stReset.StallSteps != 0 || pk.Replan) noFalseStall = false;
+        }
+
+        // 3) Off-screen FollowSkill must NOT be continued via M-따라가기계속 or M-하던일유지.
+        var stOff = new MoveRunState(703);
+        var rOffStop = Rows(Ctl("continue", "follow:2"), Ctl("stop_action", "control:stop:1"), Ctl("wait"));
+        var pOffStop = stOff.Decide(rOffStop, Facts(0f, 0f, 0f, hostVisible: false, hx: 40f, hy: 0f, hostKey: "follow:2", runningKey: "follow:2"), P);
+        var rOffDest = Rows(Ctl("continue", "follow:2"), DestRow(40, 0), Ctl("stop_action", "control:stop:1"), Ctl("wait"));
+        var pOffDest = new MoveRunState(704).Decide(rOffDest, Facts(0f, 0f, 0f, hostVisible: false, hx: 40f, hy: 0f, hostKey: "follow:2", runningKey: "follow:2"), P);
+        bool offScreenStopsFollow = pOffStop.Rule == "M-탐색멈춤" && KeyOf(rOffStop, pOffStop) == "control:stop:1"
+            && pOffDest.Rule == "M-목적지로" && KeyOf(rOffDest, pOffDest) == "dig:40,0";
+
+        // 4) Folding tail M-기다리며걸음 uses KnownExitNearest when dest && HasDest.
+        var stNearest = new MoveRunState(705);
+        stNearest.KnownExitPicks = P.KnownExitTries;
+        var rNearExits = Rows(ExitRow(-10, 0, 6, 0, 0, isNew: false), ExitRow(10, 0, 6, 0, 0, isNew: false), Ctl("wait"));
+        var pNearest = stNearest.Decide(rNearExits, Facts(0f, 0f, 0f, hostVisible: false, hx: 60f, hy: 0f), P);
+        bool tailNearestOk = pNearest.Rule == "M-기다리며걸음" && KeyOf(rNearExits, pNearest) == "travel:area:1:10,0";
+
+        // 5) FollowMoveReleaseTiles=3f does not release off-screen CatDest defer, and entering view switches to M-호스트따라가기 / M-호스트곁대기.
+        var stIso = new MoveRunState(706);
+        stIso.Decide(Rows(DestRow(40, 0), Ctl("wait")), Facts(0f, 0f, 0f, hostVisible: false, hx: 40f, hy: 0f), P);
+        stIso.NoteEnd(new WalkEnd { RunKey = "dig:40,0", Reason = "길 실패", End = SkillEnd.NoPath }, 1, 2f, P);
+        // Host moves 4 tiles while still off-screen -> CatDest defer on dig:40,0 stays intact.
+        stIso.Decide(Rows(DestRow(40, 0), Ctl("wait")), Facts(3f, 0f, 0f, hostVisible: false, hx: 44f, hy: 0f), P);
+        bool destDeferKept = stIso.Excluded("dig:40,0", 3f);
+        // Host enters view -> switches immediately to M-호스트따라가기, then near -> M-호스트곁대기.
+        var pEnterVis = stIso.Decide(Rows(FollowRow("follow:2", dist: 10f), DestRow(44, 0), Ctl("wait")),
+            Facts(4f, 34f, 0f, hostVisible: true, hx: 44f, hy: 0f), P);
+        var pEnterNear = stIso.Decide(Rows(HostWaitRow("wait:host:2"), Ctl("wait")),
+            Facts(5f, 42f, 0f, hostVisible: true, hostNear: true, hx: 44f, hy: 0f), P);
+        bool viewTransitionOk = pEnterVis.Rule == "M-호스트따라가기" && pEnterNear.Rule == "M-호스트곁대기";
+
+        Program.Check(keepSmallShift && switchBigShift && shiftNoDestFallback && visKeepsRunningDest && noFalseStall && offScreenStopsFollow && tailNearestOk && destDeferKept && viewTransitionOk,
+            $"FLW-8 moving dest resets & transitions: small={keepSmallShift} big={switchBigShift} shiftNoDest={shiftNoDestFallback} visKeepDest={visKeepsRunningDest} noStall={noFalseStall} offStop={offScreenStopsFollow} nearest={tailNearestOk} deferIso={destDeferKept} viewTrans={viewTransitionOk}");
+    }
+
     static void CoopFollowDangerAndHostStill()
     {
         // 1) AIGoalText for GoalKind.Follow with empty vs teammate where
@@ -641,88 +746,79 @@ public static class FollowScriptTests
         var gMate = new GoalRefFact(GoalKind.Follow, "", false, "", 0, -1, -1, -1, -1, null, false, "Claude", "", "", false);
         bool goalTextOk = AIGoalText.Format(gHost) == "호스트 따라가기" && AIGoalText.Format(gMate) == "Claude 따라가기";
 
-        // 2) M-따라가기위험대기 before M-최소유지 / M-따라가기계속 / M-따라가기막힘뚫기계속 + hysteresis + spot clear/expire + 1-shot replan
+        // 2) Past Fled memory is exempt for GoalKind.Follow (both Unwinnable and Boss), while live InHotZone still guards follow
         var mem = new AIWayMemory();
-        var unwSpot = mem.NoteFlight(10f, 0f, CombatFleeCause.Unwinnable, 10f, FightSpotParams.Default);
+        mem.NoteFlight(10f, 0f, CombatFleeCause.Unwinnable, 10f, FightSpotParams.Default);
         var st = new MoveRunState(801) { Way = mem };
-        var rStart = Rows(FollowRow("follow:2", dist: 25f), Ctl("wait"));
-        var fSafe = Facts(10f, 0f, 0f, hostVisible: true, hx: 25f, hy: 0f);
-        fSafe.Way = mem;
-        var pStart = st.Decide(rStart, fSafe, P);
+        var rStart = Rows(FollowRow("follow:2", dist: 12f), Ctl("wait"));
+        var fPastFled = Facts(11f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f);
+        fPastFled.Way = mem;
+        var pPastFled = st.Decide(rStart, fPastFled, P);
 
-        // At t=11 (inside MinHoldSeconds=4s), target enters (12,0) inside 8f of Unwinnable spot (10,0) while AI at (0,0) is 10f > 8f outside
-        var rRun = Rows(Ctl("continue", "follow:2"), Ctl("stop_action", "control:stop:1"), FollowRow("follow:2", dist: 12f), Ctl("wait"));
-        var fEnter = Facts(11f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f, runningKey: "follow:2");
-        fEnter.Way = mem;
-        var pStopFollow = st.Decide(rRun, fEnter, P);
-        string spotReportKey = pStopFollow.FollowReportKey;
-        st.MarkFollowReported(spotReportKey);
-
-        // Consecutive tick inside spot: waits with Replan=false (1-shot keyed by spot identity)
-        var rWait = Rows(FollowRow("follow:2", dist: 12f), Ctl("wait"));
-        var fStay = Facts(13f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f);
-        fStay.Way = mem;
-        var pStay = st.Decide(rWait, fStay, P);
-
-        // Hysteresis: target at (20,0) is 10f from (10,0) (<= 8 + 3.5 = 11.5) -> stays waiting; at (22,0) is 12f (> 11.5) -> resumes!
-        var fHystHold = Facts(15f, 0f, 0f, hostVisible: true, hx: 20f, hy: 0f);
-        fHystHold.Way = mem;
-        var pHystHold = st.Decide(Rows(FollowRow("follow:2", dist: 20f), Ctl("wait")), fHystHold, P);
-
-        var fHystResume = Facts(17f, 0f, 0f, hostVisible: true, hx: 22f, hy: 0f);
-        fHystResume.Way = mem;
-        var pHystResume = st.Decide(Rows(FollowRow("follow:2", dist: 22f), Ctl("wait")), fHystResume, P);
-
-        // Deferral expiry (DeferUntil = 130f) resumes even when target is still at (12,0)
-        var fReenter = Facts(20f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f);
-        fReenter.Way = mem;
-        var pReenter = st.Decide(rWait, fReenter, P);
-        var fExpired = Facts(131f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f);
-        fExpired.Way = mem;
-        var pExpired = st.Decide(rWait, fExpired, P);
-
-        bool unwAndHystOk = pStart.Rule == "M-호스트따라가기"
-            && pStopFollow.Rule == "M-따라가기위험대기" && KeyOf(rRun, pStopFollow) == "control:stop:1"
-            && pStopFollow.FollowDangerWait && pStopFollow.FollowDangerSpotId == unwSpot.Id
-            && pStopFollow.Replan && spotReportKey == $"follow:2|danger_spot:{unwSpot.Id}"
-            && pStay.Rule == "M-따라가기위험대기" && !pStay.Replan
-            && pHystHold.Rule == "M-따라가기위험대기" && pHystHold.FollowDangerWait && !pHystHold.Replan
-            && pHystResume.Rule == "M-호스트따라가기" && !pHystResume.FollowDangerWait
-            && pReenter.Rule == "M-따라가기위험대기"
-            && pExpired.Rule == "M-호스트따라가기";
-
-        // Boss fled spot interrupts CatFollowBlock (beating M-따라가기막힘뚫기계속) and ClearBossFledNear resumes
         var memBoss = new AIWayMemory();
+        memBoss.NoteFlight(10f, 0f, CombatFleeCause.Boss, 11f, FightSpotParams.Default);
         var stBlk = new MoveRunState(802) { Way = memBoss };
+        var rBlkRun = Rows(Ctl("continue", "mine:4,0"), Ctl("stop_action", "control:stop:2"), FollowRow("follow:2", dist: 12f), Ctl("wait"));
         var fBlk0 = Facts(10f, 0f, 0f, hostVisible: false, hx: 12f, hy: 0f);
         fBlk0.Way = memBoss;
         var pBlkStart = stBlk.Decide(Rows(BlockerRow("mine:4,0"), Ctl("wait")), fBlk0, P);
-        memBoss.NoteFlight(10f, 0f, CombatFleeCause.Boss, 11f, FightSpotParams.Default);
-        var rBlkRun = Rows(Ctl("continue", "mine:4,0"), Ctl("stop_action", "control:stop:2"), FollowRow("follow:2", dist: 12f), Ctl("wait"));
-        var fBlkDanger = Facts(12f, 0f, 0f, hostVisible: false, hx: 12f, hy: 0f, runningKey: "mine:4,0");
-        fBlkDanger.Way = memBoss;
-        var pBlkStop = stBlk.Decide(rBlkRun, fBlkDanger, P);
-        memBoss.ClearBossFledNear(10f, 0f, 4f, 15f);
-        var fBlkCleared = Facts(16f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f);
-        fBlkCleared.Way = memBoss;
-        var pBlkResume = stBlk.Decide(Rows(FollowRow("follow:2", dist: 12f), Ctl("wait")), fBlkCleared, P);
-        bool bossAndBlockOk = pBlkStart.Rule == "M-따라가기막힘뚫기"
-            && pBlkStop.Rule == "M-따라가기위험대기" && KeyOf(rBlkRun, pBlkStop) == "control:stop:2" && pBlkStop.Replan
-            && pBlkResume.Rule == "M-호스트따라가기";
+        var fBlkCont = Facts(12f, 0f, 0f, hostVisible: false, hx: 12f, hy: 0f, runningKey: "mine:4,0");
+        fBlkCont.Way = memBoss;
+        var pBlkCont = stBlk.Decide(rBlkRun, fBlkCont, P);
 
-        // 3) OneHitEnemy blocks per-tick without 60s defer and resumes immediately when cleared
-        var stOneHit = new MoveRunState(803);
+        // Live InHotZone (unguarded ranged line of fire) still blocks follow via SpotOut (both FollowHost and off-screen DestRow)
+        var hotFollowRow = FollowRow("follow:2", dist: 12f);
+        hotFollowRow.InHotZone = true;
+        hotFollowRow.HotZoneWhy = "원거리 적 사선";
+        var pHotLine = new MoveRunState(807).Decide(Rows(hotFollowRow, Ctl("wait")), Facts(15f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f), P);
+        var hotDestRow = DestRow(40, 0, steps: 15, walls: 0);
+        hotDestRow.InHotZone = true;
+        hotDestRow.HotZoneWhy = "원거리 적 사선";
+        var pHotDest = new MoveRunState(8071).Decide(Rows(hotDestRow, ExitRow(10, 0, 8, 20, 0, isNew: true), Ctl("wait")),
+            Facts(15f, 0f, 0f, hostVisible: false, hx: 40f, hy: 0f), P);
+
+        bool pastFledExemptOk = pPastFled.Rule == "M-호스트따라가기" && !pPastFled.FollowDangerWait && !pPastFled.Replan
+            && pBlkStart.Rule == "M-따라가기막힘뚫기" && pBlkCont.Rule == "M-따라가기막힘뚫기계속" && !pBlkCont.Replan
+            && pHotLine.Rule == "M-따라가기위험대기"
+            && pHotDest.Rule == MoveRunState.RuleDangerWait && !pHotDest.Replan;
+
+        // 3) Live OneHitEnemy waits quietly (Replan=false, preserves Way.HasSay unconsumed, suppresses HostAfkNotify) and resumes immediately when cleared
+        var memSay = new AIWayMemory();
+        memSay.NoteFlight(50f, 50f, CombatFleeCause.Health, 1f, FightSpotParams.Default);
+        memSay.NoteFlight(50f, 50f, CombatFleeCause.Health, 5f, FightSpotParams.Default);
+        bool hadSayBefore = memSay.HasSay;
+        var stOneHit = new MoveRunState(803) { Way = memSay };
         var rOneHit = Rows(new MoveRunRow { Kind = "follow", Key = "follow:2", ExKey = "follow:2", FollowHost = true, Progress = true, Dist = 12f, EnemyDist = 2f, OneHitEnemy = true }, Ctl("wait"));
-        var pOh1 = stOneHit.Decide(rOneHit, Facts(10f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f), P);
-        stOneHit.MarkFollowReported(pOh1.FollowReportKey);
-        var pOh2 = stOneHit.Decide(rOneHit, Facts(11f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f), P);
+        var fOh1 = Facts(10f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f);
+        fOh1.Way = memSay;
+        fOh1.HostStillSince = 0f; fOh1.HostStillSeconds = 200f;
+        var pOh1 = stOneHit.Decide(rOneHit, fOh1, P);
+        bool sayPreserved = hadSayBefore && memSay.HasSay;
+        var fOh2 = Facts(11f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f);
+        fOh2.Way = memSay;
+        var pOh2 = stOneHit.Decide(rOneHit, fOh2, P);
         var rSafeNow = Rows(FollowRow("follow:2", dist: 12f), Ctl("wait"));
-        var pOhClear = stOneHit.Decide(rSafeNow, Facts(12f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f), P);
-        bool oneHitOk = pOh1.Rule == "M-따라가기위험대기" && pOh1.FollowDangerSpotId == -1
-            && pOh1.Replan && pOh1.FollowReportKey == "follow:2|danger_onehit"
+        var fOhClear = Facts(12f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f);
+        fOhClear.Way = memSay;
+        var pOhClear = stOneHit.Decide(rSafeNow, fOhClear, P);
+        // Ranged hazard + live OneHitEnemy together also sets FollowDangerWait=true and preserves Way.HasSay
+        var memBoth = new AIWayMemory();
+        memBoth.NoteFlight(50f, 50f, CombatFleeCause.Health, 1f, FightSpotParams.Default);
+        memBoth.NoteFlight(50f, 50f, CombatFleeCause.Health, 5f, FightSpotParams.Default);
+        var fBoth = Facts(10f, 0f, 0f, hostVisible: true, hx: 12f, hy: 0f);
+        fBoth.Way = memBoth;
+        fBoth.FollowTargetRangedHazard = true;
+        fBoth.FollowTargetRangedWhy = "원거리 적 사선";
+        fBoth.FollowTargetOneHitEnemy = true;
+        var pBoth = new MoveRunState(808) { Way = memBoth }.Decide(rSafeNow, fBoth, P);
+        bool bothQuietOk = pBoth.Rule == "M-따라가기위험대기" && pBoth.FollowDangerWait && !pBoth.Replan && memBoth.HasSay;
+
+        bool oneHitOk = pOh1.Rule == "M-따라가기위험대기" && pOh1.FollowDangerWait
+            && !pOh1.Replan && !pOh1.HostAfkNotify && sayPreserved
             && pOh2.Rule == "M-따라가기위험대기" && !pOh2.Replan
             && !stOneHit.Excluded("follow:2", 12f)
-            && pOhClear.Rule == "M-호스트따라가기";
+            && pOhClear.Rule == "M-호스트따라가기" && !pOhClear.FollowDangerWait
+            && bothQuietOk;
 
         // 4) HostStillTracker: 1s sampling, < 30s omitted, >= 30s reported, 1.5-tile move & Reset clear
         var tracker = new HostStillTracker();
@@ -766,8 +862,8 @@ public static class FollowScriptTests
             && pAfk220.Rule == "M-호스트곁대기" && !pAfk220.HostAfkNotify && !pAfk220.Replan
             && pAiMate.Rule == "M-호스트곁대기" && !pAiMate.HostAfkNotify && !pAiMate.Replan;
 
-        Program.Check(goalTextOk && unwAndHystOk && bossAndBlockOk && oneHitOk && trackerOk && afkOk,
-            $"FLW-8 follow where, M-따라가기위험대기 & HostStillTracker: text={goalTextOk} unwHyst={unwAndHystOk} bossBlk={bossAndBlockOk} oneHit={oneHitOk} tracker={trackerOk} afk={afkOk}");
+        Program.Check(goalTextOk && pastFledExemptOk && oneHitOk && trackerOk && afkOk,
+            $"FLW-8 follow where, past-fled exemption, quiet OneHit wait & HostStillTracker: text={goalTextOk} pastExempt={pastFledExemptOk} oneHit={oneHitOk} tracker={trackerOk} afk={afkOk}");
     }
 
     static void CoopMultiHumanHostStill()
@@ -983,5 +1079,76 @@ public static class FollowScriptTests
             && pFb0.Rule == "M-보스동행자리이동" && KeyOf(rFb, pFb0) == "dig:212,0"
             && pFb1.Rule == "M-보스동행자리이동" && KeyOf(rFb, pFb1) == "dig:188,0",
             $"FLW-11 hot-zone boss escape priority & backup BossStand fallback: esc={pHotEsc.Rule} cont={pHotCont.Rule} arrived={pHotArrived.Rule} fb0={KeyOf(rFb, pFb0)} fb1={KeyOf(rFb, pFb1)}");
+    }
+
+    static void PeerGraveWaitRules()
+    {
+        var destRow = new MoveRunRow { Kind = "dig", Key = "dig:30,0", ExKey = "dig:30,0", Dest = true, Progress = true, X = 30f, Y = 0f, Dist = 30f, Way = AIWayRules.FromKnown(30, default, 0f, 0, 0f, 0f) };
+        var rMove = Rows(destRow, Ctl("wait"));
+        var rRun = Rows(Ctl("continue", "dig:30,0"), Ctl("stop_action", "control:stop:1"), destRow, Ctl("wait"));
+
+        MoveRunFacts GotoFacts(float now, bool peerBusy = false, string peerLabel = "Bob",
+            string runningKey = "", bool selfOpening = false, bool oneHitNear = false, int hp = 100, bool watchStalled = false)
+            => new MoveRunFacts
+            {
+                Step = GoalKind.Goto,
+                HasDest = true,
+                DestX = 30f,
+                DestY = 0f,
+                DestLabel = "목적지",
+                Now = now,
+                X = 0f,
+                Y = 0f,
+                Hp = hp,
+                MaxHp = 100,
+                Hunger = 80,
+                SeenCells = 100,
+                RunningKey = runningKey,
+                PeerGraveBusy = peerBusy,
+                PeerGraveLabel = peerLabel,
+                SelfOpeningOwnGrave = selfOpening,
+                OneHitNear = oneHitNear,
+                WatchStalled = watchStalled,
+            };
+
+        // 1) Leader stops for peer opening own grave, preserves commit & StallSteps == 0 across wait, resumes on completion
+        var st = new MoveRunState(950);
+        var p0 = st.Decide(rMove, GotoFacts(0f), P);
+        var pStop = st.Decide(rRun, GotoFacts(2f, peerBusy: true, runningKey: "dig:30,0"), P);
+        var pWait16 = st.Decide(rMove, GotoFacts(16f, peerBusy: true, watchStalled: true), P);
+        bool stallZero = st.StallSteps == 0 && !st.Excluded("dig:30,0", 16f);
+        var pDoneResume = st.Decide(rMove, GotoFacts(17f, peerBusy: false), P);
+
+        // 2) Single 18s chain cap + 60s cooldown across peer switches
+        var stCap = new MoveRunState(951);
+        var c0 = stCap.Decide(rMove, GotoFacts(100f, peerBusy: true), P);
+        var cSwitch = stCap.Decide(rMove, GotoFacts(110f, peerBusy: true, peerLabel: "Carol"), P);
+        var cExpired = stCap.Decide(rMove, GotoFacts(118f, peerBusy: true, peerLabel: "Carol"), P);
+        var cCoolSame = stCap.Decide(rMove, GotoFacts(120f, peerBusy: true, peerLabel: "Carol"), P);
+        var cCoolOther = stCap.Decide(rMove, GotoFacts(120f, peerBusy: true, peerLabel: "Dave"), P);
+        var cAfterCool = stCap.Decide(rMove, GotoFacts(179f, peerBusy: true, peerLabel: "Carol"), P);
+
+        // 3) Immediate release / no-trigger on Careful, OneHitNear, R1 retreat, or SelfOpeningOwnGrave
+        var stSafe = new MoveRunState(952);
+        var sCareful = stSafe.Decide(rMove, GotoFacts(10f, peerBusy: true, hp: 20), P);
+        var sOneHit = new MoveRunState(953).Decide(rMove, GotoFacts(10f, peerBusy: true, oneHitNear: true), P);
+        var sSelf = new MoveRunState(954).Decide(rMove, GotoFacts(10f, peerBusy: true, selfOpening: true), P);
+        var retreatRow = new MoveRunRow { Kind = "retreat", Key = "retreat:1", ExKey = "retreat:1" };
+        var fR1 = GotoFacts(10f, peerBusy: true, oneHitNear: true);
+        fR1.EnemyDist = 2f;
+        var sR1 = new MoveRunState(955).Decide(Rows(retreatRow, destRow, Ctl("wait")), fR1, P);
+
+        Program.Check(
+            p0.Rule == "M-목적지로"
+            && pStop.Rule == "M-동행무덤대기" && pStop.PeerGraveWait && KeyOf(rRun, pStop) == "control:stop:1"
+            && pWait16.Rule == "M-동행무덤대기" && pWait16.PeerGraveWait && stallZero
+            && pDoneResume.Rule == "M-목적지로" && !pDoneResume.PeerGraveWait
+            && c0.Rule == "M-동행무덤대기" && cSwitch.Rule == "M-동행무덤대기"
+            && cExpired.Rule == "M-목적지로" && !cExpired.PeerGraveWait
+            && cCoolSame.Rule == "M-목적지로" && cCoolOther.Rule == "M-목적지로"
+            && cAfterCool.Rule == "M-동행무덤대기" && cAfterCool.PeerGraveWait
+            && sCareful.Rule != "M-동행무덤대기" && sOneHit.Rule != "M-동행무덤대기"
+            && sSelf.Rule != "M-동행무덤대기" && sR1.Rule.StartsWith("R1", StringComparison.Ordinal),
+            $"FLW-12 leader M-동행무덤대기: stop={pStop.Rule} wait16={pWait16.Rule} stallZero={stallZero} resume={pDoneResume.Rule} chainExp={cExpired.Rule} coolSame={cCoolSame.Rule} coolOther={cCoolOther.Rule} afterCool={cAfterCool.Rule} careful={sCareful.Rule} oneHit={sOneHit.Rule} self={sSelf.Rule} r1={sR1.Rule}");
     }
 }

@@ -149,7 +149,7 @@ public static class ReportBriefMoveTests
             && !rep.Contains("ReportTail"),
             "RB18. the 4-zone report renders the captured maintenance facts");
         string line = Line(brief, "  - goal_status / maintenance / execution"), maintLine = Line(brief, "  - maintain:");
-        Program.Check(line.Contains("pending은 재입장 미복원") && maintLine.Contains("mode는 repair(수리)/upgrade(1단계 강화)/recover(내가 투입한 pending 회수)/salvage(분해:") && !line.Contains("지원 범위 문구"),
+        Program.Check(line.Contains("재입장하면 pending은 미복원, 업그레이드 칸에 남은 장비만 실리며 어디서든 recover로 꺼냄") && maintLine.Contains("mode는 repair(수리)/reinforce(강화: 내구도를 최대의 2배로 올림, 최대를 넘는 동안 무기 피해·장비 효과 +15%)/upgrade(업그레이드: 레벨 +1)/recover(내 업그레이드 칸에 든 장비를 가방으로 꺼냄)/salvage(분해:") && !line.Contains("지원 범위 문구"),
             "RB19. the brief's maintenance line says what maintenance supports");
     }
 

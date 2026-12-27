@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { withQueryGuide } from '../memory.mjs';
 import { findGame } from '../memgraph.mjs';
 import * as kg from '../../knowledge/kg.mjs';
 import { createSelector } from '../select.mjs';
@@ -17,7 +18,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 let fails = 0, checks = 0;
 const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`  [FAIL] ${what}${extra ? `\n         ${extra}` : ''}`); } else console.log(`  [OK] ${what}`); };
 const briefTpl = fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8');
-const briefRaw = briefTpl.replace(/\[\[index\]\]([\s\S]*?)\[\[\/index\]\]/g, '$1').replace(/\[\[noindex\]\]([\s\S]*?)\[\[\/noindex\]\]/g, '');
+const briefRaw = withQueryGuide(briefTpl);
 const table = loadTable();
 const { game } = findGame();
 
@@ -199,22 +200,22 @@ console.log('B. brief sections');
   const S = splitBrief(briefRaw);
   const per = mk(null, { wake: { trigger: 'periodic' } });
   const withIdx = composeBrief(S, { report: per, name: 'Gemini', recall: true }), noIdx = composeBrief(S, { report: per, name: 'Gemini', recall: false });
-  ok(withIdx.sections.includes('b.recall') && withIdx.brief.includes('## 기억 찾아보기') && noIdx.sections.includes('b.recall') && noIdx.brief === withIdx.brief, 'plan-cache: the recall section is fixed — in the system prompt of every call, with or without the index and the "최대 N번" line in the turn');
+  ok(withIdx.sections.includes('b.recall') && withIdx.brief.includes('## 기억 찾아보기') && noIdx.sections.includes('b.recall') && noIdx.brief === withIdx.brief, 'plan-cache: the recall section is fixed — in the system prompt of every call, whether or not the decision may recall');
   { const map = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'brief-sections.json'), 'utf8')); map.chunks.find((c) => c.id === 'b.recall').fixed = false;
     const S1 = splitBrief(briefRaw, map), w1 = composeBrief(S1, { report: per, name: 'Gemini', recall: true }), n1 = composeBrief(S1, { report: per, name: 'Gemini', recall: false });
-    ok(w1.varying.includes('## 기억 찾아보기') && !w1.brief.includes('## 기억 찾아보기') && n1.dropped.includes('b.recall'), 'with its fixed flag taken away the recall section goes with the index again: carried when it is in the turn, dropped only when it is not'); }
-  // plan.mjs tells the selector whether the turn has them
+    ok(w1.varying.includes('## 기억 찾아보기') && !w1.brief.includes('## 기억 찾아보기') && n1.dropped.includes('b.recall'), 'with its fixed flag taken away the recall section goes with the recall: carried when the decision may, dropped when it may not'); }
+  // plan.mjs tells the selector whether the decision may recall
   const T = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-review-')), W = 'b'.repeat(32), dir = path.join(T, W, 'gemini');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'events.jsonl'), JSON.stringify({ id: 1, sess: 's', t: 1, play: 100, world: W, char: 'gemini', kind: 'down', run: null, ents: ['enemy:Caveling', 'cell:-5,7', 'area:Slime'], src: 'game', d: { cause: 'x (-70.2,120.4) y', enemies: ['Caveling'], c: { hp: 100, tlv: 1, wlv: 1, alv: 0 } } }) + '\n');
   const { createPlan } = await import('../plan.mjs');
   const got = [], turns = [];
   const stub = { on: () => true, note: () => {}, select: (a) => { got.push(a); return { report: a.report, brief: null, facts: '', log: { on: true } }; } };
-  const mkPlan = (recall) => createPlan({ MEMBERS: { gemini: { cli: 'codex', name: 'Gemini' } }, cfg: { prefetchTtlMin: 30, aiPlayers: T, memoryIndex: recall, recall, recallBudget: {} }, call: async (m, b, turn) => { turns.push(turn); return { ok: true, text: '{"decision":"hold"}', ms: 1, detail: '' }; }, game: null,
-    briefFor: () => 'BRIEF', busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: () => {}, recallLog: () => {}, lat: { gemini: [] }, p90Sec: () => 10, DEADLINE_SEC: 120, selector: stub });
+  const mkPlan = (recall) => createPlan({ MEMBERS: { gemini: { cli: 'codex', name: 'Gemini' } }, cfg: { prefetchTtlMin: 30, aiPlayers: T, recall }, call: async (m, b, turn) => { turns.push(turn); return { ok: true, text: '{"decision":"hold"}', ms: 1, detail: '' }; }, game: null,
+    briefFor: () => 'BRIEF', busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: () => {}, recallLog: () => {}, selector: stub });
   await mkPlan(true)({ member: 'gemini', world: W, report_id: 1, goal_rev: 1, report: per });
   await mkPlan(false)({ member: 'gemini', world: W, report_id: 2, goal_rev: 1, report: per });
-  ok(got[0]?.recall === true && turns[0].includes('memory_index') && turns[0].includes('최대 2번') && got[1]?.recall === false && !turns[1].includes('memory_index'), 'plan.mjs: recall is true exactly when the turn carries the index or allows a search');
+  ok(got[0]?.recall === true && !turns[0].includes('쓸 수 없다') && got[1]?.recall === false && turns[1].includes('쓸 수 없다'), 'plan.mjs: recall is true exactly when the decision may search');
   fs.rmSync(T, { recursive: true, force: true });
   ok(!fs.readFileSync(path.join(HERE, '..', 'select.mjs'), 'utf8').includes("decision === 'recall'"), 'the dead "recall answer" memory is gone (a recall never reaches note())');
   { const mapM = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'brief-sections.json'), 'utf8')); mapM.chunks.find((c) => c.id === 'b.do.maintain').fixed = false;
@@ -309,8 +310,7 @@ console.log('E. switches');
   else {
     const baseDir = path.join(B, 'Tools', 'ai-bridge');
     const basePlan = (await import(pathToFileURL(path.join(baseDir, 'plan.mjs')).href)).createPlan;
-    const mode = (t) => t.replace(/\[\[index\]\]([\s\S]*?)\[\[\/index\]\]/g, '$1').replace(/\[\[noindex\]\]([\s\S]*?)\[\[\/noindex\]\]/g, '');
-    const briefOf = (dir) => { const t = fs.readFileSync(path.join(dir, 'brief.md'), 'utf8'); return () => mode(t).split('{{name}}').join('Gemini'); };   // bridge.mjs briefFor
+    const briefOf = (dir) => { const t = fs.readFileSync(path.join(dir, 'brief.md'), 'utf8'); return () => withQueryGuide(t).split('{{name}}').join('Gemini'); };   // bridge.mjs briefFor
     const W = 'c'.repeat(32), dir = path.join(T, 'AIPlayers', W, 'gemini');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'events.jsonl'), JSON.stringify({ id: 1, sess: 's', t: 1, play: 100, world: W, char: 'gemini', kind: 'down', run: null, ents: ['enemy:Caveling', 'cell:-5,7', 'area:Slime'], src: 'game', d: { cause: 'x (-70.2,120.4) y', enemies: ['Caveling'], c: { hp: 100, tlv: 1, wlv: 1, alv: 0 } } }) + '\n');
@@ -319,28 +319,26 @@ console.log('E. switches');
     const sent = async (create, briefFor, extra) => {
       const seen = [];
       const fake = async (m, brief, turn) => { seen.push({ brief, turn }); return { ok: true, text: '{"decision":"hold","why":"w"}', ms: 1, detail: '' }; };
-      const plan = create({ MEMBERS: { gemini: { cli: 'codex', name: 'Gemini' } }, cfg: { prefetchTtlMin: 30, aiPlayers: path.join(T, 'AIPlayers'), memoryIndex: true, recall: true, recallBudget: {} }, SEATS: {}, VIA_CLI: {}, call: fake, FAKE_CHAT: fake, adapters: null, game: null,
-        briefFor, busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: () => {}, recallLog: () => {}, lat: { gemini: [] }, p90Sec: () => 10, DEADLINE_SEC: 120, ...extra });
+      const plan = create({ MEMBERS: { gemini: { cli: 'codex', name: 'Gemini' } }, cfg: { prefetchTtlMin: 30, aiPlayers: path.join(T, 'AIPlayers'), recall: true, recallBudget: {} }, SEATS: {}, VIA_CLI: {}, call: fake, FAKE_CHAT: fake, adapters: null, game: null,
+        briefFor, busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: () => {}, recallLog: () => {}, lat: { gemini: [] }, p90Sec: () => 10, DEADLINE_SEC: 120, ANSWER_BY_SEC: 120, ...extra });
       const outs = [];
       for (const [i, r] of [noTile(rep), noTile(rep2), [1, 2]].entries()) outs.push(JSON.stringify((await plan({ member: 'gemini', world: W, report_id: 10 + i, goal_rev: 1, report: r, ...(Array.isArray(r) ? {} : { vitals_facts: vitalsFrom(r) }) })).out).replace(/"ms":\d+/g, '"ms":0'));
       return { seen, outs };
     };
     const here = briefOf(path.join(HERE, '..'));
     const base = await sent(basePlan, here, {});
-    // the memory index's tool level reads '캐는 도구 Lv' now where the base commit's said '곡괭이 Lv': that wording is
-    // taken as the same — the base's turn reworded, its char counts grown by 2 a place (one call a report)
-    const grown = base.seen.map((x) => x.turn.split('곡괭이 Lv').length - 1);
-    for (const x of base.seen) x.turn = x.turn.split('곡괭이 Lv').join('캐는 도구 Lv');
-    base.outs = base.outs.map((o, i) => o.replace(/"(prompt_chars|turn_chars|index_chars)":(\d+)/g, (m, k, n) => `"${k}":${+n + 2 * grown[i]}`));
+    // said now: the time of the report; not said now: a count of searches
+    const now = (t) => t.replace(/^\[보고 시각: [^\]\n]+\]\n\n/, '');
+    for (const x of base.seen) x.turn = x.turn.replace('\n\n이번 판단의 기억 찾아보기(recall): 최대 2번.', '');
     ok(base.seen[0].brief === here() && base.seen[0].turn.includes(JSON.stringify(noTile(rep))), 'what the base commit\'s code sends is the whole brief.md and the whole report');
-    ok(base.seen.length === 3 && base.seen[0].turn.includes('memory_index') && base.seen[0].brief.startsWith('\uFEFF너는 Gemini다.'), 'the base commit\'s plan.mjs ran (3 calls, with the memory index)');
+    ok(base.seen.length === 3 && base.seen[0].brief.startsWith('\uFEFF너는 Gemini다.'), 'the base commit\'s plan.mjs ran (3 calls)');
     for (const [how, s] of [['promptSelect:false', off3[2]], ['prompt-select.off', off3[3]], ['the three config keys false', off3[0]], ['the three mark files', off3[1]]]) {
       const cur = await sent(createPlan, here, { selector: s });
       const expectBrief = (i) => i < 2 ? stripSoloCoop(base.seen[i].brief, i === 0 ? rep : rep2) : base.seen[i].brief;
-      ok(cur.seen.every((x, i) => x.brief === expectBrief(i) && x.turn === base.seen[i].turn && (i >= 2 || !x.brief.includes('coop'))), `${how}: solo strips coop from whole brief while keeping turn bytes identical to base`);
+      ok(cur.seen.every((x, i) => x.brief === expectBrief(i) && now(x.turn) === base.seen[i].turn && (i >= 2 || !x.brief.includes('coop'))), `${how}: solo strips coop from whole brief while keeping turn bytes identical to base`);
     }
     const on = await sent(createPlan, here, { selector: sel({}) });
-    ok(on.seen[0].turn !== base.seen[0].turn && on.seen[0].brief.includes('## 기억 찾아보기') && on.seen[1].brief.includes('## 기억 찾아보기') && on.seen[2].turn === base.seen[2].turn && on.seen[2].brief === base.seen[2].brief, 'on: selected; the recall section is there with the index in both calls; a report that is an array is sent as before');
+    ok(on.seen[0].turn !== base.seen[0].turn && on.seen[0].brief.includes('## 기억 찾아보기') && on.seen[1].brief.includes('## 기억 찾아보기') && now(on.seen[2].turn) === base.seen[2].turn && on.seen[2].brief === base.seen[2].brief, 'on: selected; the recall section is there in both calls; a report that is an array is sent as before');
     const throwing = { ...sel({}), note: () => { throw new Error('note failed'); } };
     const th = await sent(createPlan, here, { selector: throwing });
     ok(th.outs.length === 3 && th.outs.every((o) => JSON.parse(o).ok === true), 'an exception in note() does not fail the decision');
@@ -479,14 +477,14 @@ if (game) {
 // ---------------------------------------------------------------- H. the live run of 2026-11-11 (실기 결과 live-result.md)
 console.log('H. live run');
 {
-  // r2·r11·r49·r52: equip / hold answered with a slot and no item. The mod needs the item (AIInventoryGoalForm.Check
+  // r2·r11·r49·r52: equip / hold answered with a slot and no item. The mod needs the item, or an equip's gear set (AIInventoryGoalForm.Check
   // "품목을 지정해야 함", AIInventory.CheckGoal "물품 지정 필요"), so the answer form stays refused and the brief says so.
   const { shape } = await import('../protocol.mjs');
-  ok(shape({ decision: 'set', goal: { do: 'equip', slot: 3, where: 'Helm' } }) === 'equip needs item' && shape({ decision: 'set', plan: [{ do: 'hold', slot: 11 }, { do: 'follow' }] }) === 'plan[0]: hold needs item', 'the live answers {"do":"equip","slot":3,"where":"Helm"} and {"do":"hold","slot":11} are refused: item is required');
+  ok(shape({ decision: 'set', goal: { do: 'equip', slot: 3, where: 'Helm' } }) === 'equip needs item or set' && shape({ decision: 'set', plan: [{ do: 'hold', slot: 11 }, { do: 'follow' }] }) === 'plan[0]: hold needs item', 'the live answers {"do":"equip","slot":3,"where":"Helm"} and {"do":"hold","slot":11} are refused: item (equip: or set) is required');
   ok(shape({ decision: 'set', goal: { do: 'hold', item: 'CopperMiningPick', slot: 11 } }) === null && shape({ decision: 'set', goal: { do: 'equip', item: 'MushroomHelm', slot: 3 } }) === null && shape({ decision: 'set', goal: { do: 'unequip', slot: 3 } }) === null, 'item with a slot is taken (unequip alone may name the worn slot only)');
   const raw = briefRaw.replace(/^﻿/, '').split(/\r?\n/);
   const inv = raw.find((l) => l.startsWith('- 가방·장비 목표는')) || '', fld = raw.find((l) => l.startsWith('- state.body.inventory_actions:')) || '';
-  ok(/equip·hold·take·drop·give·use는 item\(보고·기억에 나온 이름 그대로, 띄어쓰기·괄호 포함\)이 꼭 있어야 한다/.test(inv) && /item 없이 되는 것은 unequip과 store뿐이다/.test(inv) && /착용 슬롯 번호는 unequip 및 maintain 활성 착용 장비에서만/.test(inv) && inv.includes('{"do": "hold", "item": "CopperMiningPick", "slot": 11}') && !/특정 개별 물건의 관측된 출발 슬롯이며/.test(inv), 'brief.md, the bag·gear rule: item is required, slot only adds which one, with one example');
+  ok(/equip은 item이나 set, hold·take·drop·give·use는 item\(보고·기억에 나온 이름 그대로, 띄어쓰기·괄호 포함\)이 꼭 있어야 한다/.test(inv) && /item 없이 되는 것은 unequip과 store, equip set뿐이다/.test(inv) && /착용 슬롯 번호는 unequip 및 maintain 활성 착용 장비에서만/.test(inv) && inv.includes('{"do": "hold", "item": "CopperMiningPick", "slot": 11}') && !/특정 개별 물건의 관측된 출발 슬롯이며/.test(inv), 'brief.md, the bag·gear rule: item is required, slot only adds which one, with one example');
   ok(!/특정 물건은 slot으로 지정한다/.test(fld) && /item\(품목 이름\)에 그 물건의 slot을 덧붙인다/.test(fld), 'brief.md, inventory_actions: a slot is added to the item, it does not name the thing alone');
   const sel = fs.readFileSync(path.join(HERE, '..', 'brief-select.md'), 'utf8');
   ok(/- 가방·장비\(equip·unequip·hold·drop·give\): .*item 이름\(slot만으로는 안 됨/.test(sel), 'the fixed goal.do list says it too (the rule section is not carried in every call)');
@@ -545,15 +543,9 @@ if (game) {
   ok(G4 && G4.reports.join() === '12' && G4.rs.map((u) => `${u.key}:${u.outcome}`).join() === 'craft:CopperMiningPick:completed,give:CopperMiningPick:replaced', 'r14: order #4 is the order event of report 12, and its goals are that answer\'s craft (completed) and give (replaced) — not the same words\' order #3 (reports 6·9)', JSON.stringify(G4 && [G4.reports, G4.rs.map((u) => u.key)]));
   const { idx, ...fields } = memOf(liveIdx);
   const stored = { ...fields, store: new FileStore(idx) };
-  const { queryParts, queryTurn, situationParts } = await import('../front.mjs');
-  const hostParts = queryParts(memOf(liveIdx), 'Gemini', 'hello'), canonical = queryParts(stored, 'Gemini', 'hello');
-  ok(hostParts.turn === canonical.turn && hostParts.system === canonical.system && hostParts.turn.includes('\n\n캐릭터: Gemini')
-    && queryTurn(memOf(liveIdx), 'hello') === queryParts(stored, '', 'hello').turn, 'r14: a manual index-only context gives the original speech turn');
-  ok(JSON.stringify(situationParts(memOf(liveIdx), 'Gemini', r14(), { goalFacts: goalFactsOf(r14()), eventsFacts: eventsFrom(r14()) })) === JSON.stringify(situationParts(stored, 'Gemini', r14(), { goalFacts: goalFactsOf(r14()), eventsFacts: eventsFrom(r14()) })),
-    'r14: a manual index-only context also builds the situation prompt');
   const R14 = run(r14(), memOf(liveIdx));
   const WANT = '지시 4의 구리 곡괭이(CopperMiningPick) ×1 — 기억 기록: 이 지시를 따름으로 바꾼 답(보고 #12)이 세운 목표 "craft CopperMiningPick 1 station:CopperWorkbench@-44,16 → give CopperMiningPick 1 Luminous"의 결과 — '
-    + '방금 [r:live1111.721] craft:CopperMiningPick×1 → 완료 1/1, 0분, Slime, llm · 그때 캐는 도구 Lv1; 방금 [r:live1111.723] give:CopperMiningPick×1 → 다른 목표로 바뀜, 0분, Slime, llm · 그때 캐는 도구 Lv1'
+    + '방금 [r:live1111.721] craft:CopperMiningPick×1 → 완료 1/1, 0분, Slime, llm · 그때 캐는 도구 Lv1; 방금 [r:live1111.723] give:CopperMiningPick×1 (상대 Luminous) → 다른 목표로 바뀜 — 새 목표(llm: drop:CopperMiningPick), 0분, Slime, llm · 그때 캐는 도구 Lv1'
     + ' · 그 뒤에 끝난 이 품목의 다른 목표 — 방금 [r:live1111.726] drop:CopperMiningPick×1 → 완료, 0분, Slime, llm · 그때 캐는 도구 Lv1 · 가방에 지금 0개 · 만드는 법은 이번 입력에 싣지 않음';
   ok(R14.facts.length === 1 && R14.facts[0] === WANT, 'r14 with the graph: no recipe line; same-report drop step_end suppresses duplicate observation tail in facts', R14.facts.join('\n'));
   const r14Past = r14();
@@ -571,8 +563,8 @@ if (game) {
     fs.writeFileSync(path.join(dir, 'exp_state.json'), JSON.stringify({ play: PLAY }));
     fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ ...known, tiles: [], dropSrc: [], dropItem: [] }));
     const seen = [], logs = [];
-    const plan = createPlan({ MEMBERS: { gemini: { cli: 'codex', name: 'Gemini' } }, cfg: { prefetchTtlMin: 30, aiPlayers: T, memoryIndex: true, recall: true, recallBudget: {} }, call: async (m, brief, turn) => { seen.push(turn); return { ok: true, text: '{"decision":"hold","why":"w"}', ms: 1, detail: '' }; }, game,
-      briefFor: () => 'brief', busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: (o) => logs.push(o), recallLog: () => {}, lat: { gemini: [] }, p90Sec: () => 10, DEADLINE_SEC: 1e9 /* the fixture's NOW is not this machine's clock */, selector: createSelector({ game, briefRaw }) });
+    const plan = createPlan({ MEMBERS: { gemini: { cli: 'codex', name: 'Gemini' } }, cfg: { prefetchTtlMin: 30, aiPlayers: T, recall: true }, call: async (m, brief, turn) => { seen.push(turn); return { ok: true, text: '{"decision":"hold","why":"w"}', ms: 1, detail: '' }; }, game,
+      briefFor: () => 'brief', busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: (o) => logs.push(o), recallLog: () => {}, selector: createSelector({ game, briefRaw }) });
     const rep14 = r14();
     await plan({ member: 'gemini', world: Wd, report_id: 14, goal_rev: 22, report: rep14, goal_facts: goalFactsOf(rep14), events_facts: eventsFrom(rep14) }, NOW * 1000);
     ok(seen.length === 1 && seen[0].includes('- 지시 4의 구리 곡괭이 ×1 — 기억 기록: 이 지시를 따름으로 바꾼 답(보고 #12)이 세운 목표') && !RECIPE.test(seen[0]) && !seen[0].includes('구리 곡괭이 ×1 만들기(지시 4; 가방에 지금 0개)') && logs[0]?.select?.order_graph?.found === 1, 'plan(): the turn that goes to the CLI carries the graph line (the memory context and the arrival time reach the search); the log says the order was found', JSON.stringify(logs[0]?.select?.order_graph));

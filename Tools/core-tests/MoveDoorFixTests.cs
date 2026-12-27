@@ -38,7 +38,7 @@ public static class MoveDoorFixTests
         public Func<C, bool> Allowed(bool doors) { var now = Now; return c => { var t = (c.X, c.Y); return AIDoorPass.WalkTile(Known(t), now.Contains(t), Own.Contains(t), doors, true, t == Target, Obj.Contains(t)); }; }
         public Func<C, bool> OpenToo { get { var now = Now; return c => { var t = (c.X, c.Y); return AIDoorPass.DoorOpenToo(true, now.Contains(t), Own.Contains(t)); }; } }
         public List<(int x, int y)> Path(bool doors, (int x, int y) to, float tol)
-            => AITravelRules.KnownPathToward(new C(At.x, At.y), new C(to.x, to.y), Map, Allowed(doors), tol, doors ? OpenToo : null, AIDoorPass.WayDoorMaxCells, out _, out _)?.Select(c => (c.X, c.Y)).ToList();
+            => OneGo.KnownPathToward(new C(At.x, At.y), new C(to.x, to.y), Map, Allowed(doors), tol, doors ? OpenToo : null, int.MaxValue, out _, out _)?.Select(c => (c.X, c.Y)).ToList();
     }
     static Scene Ring(int x0, int y0, int x1, int y1, (int x, int y) door, string kind, (int x, int y) at, (int x, int y) target, float tol = 0f)
     {
@@ -158,7 +158,7 @@ public static class MoveDoorFixTests
                 var bad = new HashSet<C>(); for (int i = 0; i < 6; i++) bad.Add(new C(rnd.Next(14), rnd.Next(14)));
                 var st = new C(rnd.Next(14), rnd.Next(14)); var go = new C(rnd.Next(14), rnd.Next(14)); float tol = rnd.Next(3) * 0.75f;
                 Func<C, bool> al = c => !bad.Contains(c);
-                var p0 = OldKnownPath(st, go, map, al, tol); var p1 = AITravelRules.KnownPath(st, go, map, al, tol); var p2 = AITravelRules.KnownPath(st, go, map, al, tol, null);
+                var p0 = OldKnownPath(st, go, map, al, tol); var p1 = BfsWay.KnownPath(st, go, map, al, tol); var p2 = BfsWay.KnownPath(st, go, map, al, tol, null);
                 n++; if (p0 != null) found++;
                 if (Same(p0, p1) && Same(p0, p2)) same++;
             }
@@ -176,19 +176,18 @@ public static class MoveDoorFixTests
                 "MDF1 review-1 R3: StaleSegDoor — by the door walked to (≤ 1.6) with no door there: the door marked used; not with the door there, far off, without doors passable or a door goal, nor in a door step");
         }
         // review-2 N2: a far target past a near door — Gemini (0,0) in open known ground west of a long wall (x = 10, y -130..130) with a
-        // team door (10,0) 10 tiles off, the target (120,0) 120 tiles off east in open known ground. The BFS spreads both ways and stops
-        // at the ceiling; the search toward the target (KnownPathToward) finds the door's way within it
+        // team door (10,0) 10 tiles off, the target (120,0) 120 tiles off east in open known ground. The BFS spreads both ways; the
+        // search toward the target finds the door's way in far fewer cells
         {
             var s = new Scene { At = (0, 0), Target = (120, 0), Tol = 0f };
             for (int x = -130; x <= 140; x++) for (int y = -130; y <= 130; y++) s.Map[new C(x, y)] = x != 10;
             s.Team.Add((10, 0)); s.Obj.Add((10, 0)); s.Present.Add((10, 0));
-            var bfs = AITravelRules.KnownPathCapped(new C(0, 0), new C(120, 0), s.Map, s.Allowed(true), 0f, s.OpenToo, AIDoorPass.WayDoorMaxCells, out bool bfsCap, out int bfsCells);
-            var way = AITravelRules.KnownPathToward(new C(0, 0), new C(120, 0), s.Map, s.Allowed(true), 0f, s.OpenToo, AIDoorPass.WayDoorMaxCells, out bool cap, out int cells);
-            var bfsAll = AITravelRules.KnownPathCapped(new C(0, 0), new C(120, 0), s.Map, s.Allowed(true), 0f, s.OpenToo, int.MaxValue, out _, out _);
+            var way = OneGo.KnownPathToward(new C(0, 0), new C(120, 0), s.Map, s.Allowed(true), 0f, s.OpenToo, int.MaxValue, out _, out int cells);
+            var bfsAll = BfsWay.KnownPathCapped(new C(0, 0), new C(120, 0), s.Map, s.Allowed(true), 0f, s.OpenToo, int.MaxValue, out _, out int bfsCells);
             FarCells = cells;
             bool wd = AIDoorPass.WayDoor(way?.Select(c => (c.X, c.Y)).ToList(), s.Now.Contains, t => !s.Known(t) || s.Obj.Contains(t), null, out var wdoor);
-            Check(bfs == null && bfsCap && way != null && !cap && cells < AIDoorPass.WayDoorMaxCells && way.Count == bfsAll.Count && wd && wdoor == (10, 0),
-                $"MDF1 review-2 N2: door 10 tiles off, target 120 tiles off — the BFS stops at the {AIDoorPass.WayDoorMaxCells}-cell cap ({bfsCells} cells), the search toward the target finds the door's way ({way?.Count} tiles, as short as the full BFS's) in {cells} cells; the way door (10,0) is taken");
+            Check(way != null && cells * 4 < bfsCells && way.Count == bfsAll.Count && wd && wdoor == (10, 0),
+                $"MDF1 review-2 N2: door 10 tiles off, target 120 tiles off — the BFS takes {bfsCells} cells, the search toward the target finds the door's way ({way?.Count} tiles, as short as the full BFS's) in {cells} cells; the way door (10,0) is taken");
         }
         // KnownPathToward finds a way exactly when KnownPath does, as short (random maps, tolerances)
         {
@@ -198,8 +197,8 @@ public static class MoveDoorFixTests
                 var map = new Dictionary<C, bool>();
                 for (int x = 0; x < 14; x++) for (int y = 0; y < 14; y++) if (rnd.NextDouble() < 0.92) map[new C(x, y)] = rnd.NextDouble() < 0.72;
                 var st = new C(rnd.Next(14), rnd.Next(14)); var go = new C(rnd.Next(14), rnd.Next(14)); float tol = rnd.Next(3) * 0.75f;
-                var p0 = AITravelRules.KnownPath(st, go, map, null, tol);
-                var p1 = AITravelRules.KnownPathToward(st, go, map, null, tol, null, int.MaxValue, out _, out _);
+                var p0 = BfsWay.KnownPath(st, go, map, null, tol);
+                var p1 = OneGo.KnownPathToward(st, go, map, null, tol, null, int.MaxValue, out _, out _);
                 n++; if (p0 != null) found++;
                 if (p0 == null ? p1 == null : p1 != null && p1.Count == p0.Count && (p1.Count == 0 || AITravelRules.Approach(p1[p1.Count - 1], go, tol, map, null))) same++;
             }
@@ -214,22 +213,22 @@ public static class MoveDoorFixTests
             Func<(int x, int y), bool> passPerCell = t => { calls++; return false; };   // PassDoorTile asked per cell (the members' States, the book)
             // before (44700050): no gate, no cap, PassDoorTile per neighbour in `allowed` and `openToo`
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var p0 = AITravelRules.KnownPathCapped(new C(10, 10), new C(goal.Item1, goal.Item2), map, c => { var t = (c.X, c.Y); return AIDoorPass.WalkTile(true, passPerCell(t), false, true, true, t == goal, false); }, 0f,
+            var p0 = BfsWay.KnownPathCapped(new C(10, 10), new C(goal.Item1, goal.Item2), map, c => { var t = (c.X, c.Y); return AIDoorPass.WalkTile(true, passPerCell(t), false, true, true, t == goal, false); }, 0f,
                 c => AIDoorPass.DoorOpenToo(true, passPerCell((c.X, c.Y)), false), int.MaxValue, out bool cap0, out int cells0);
             double ms0 = sw.Elapsed.TotalMilliseconds;
             // after, no closed passable door there now: WaySearchWanted says no — no search
             var none = new HashSet<(int x, int y)>();
             bool want1 = AIDoorPass.WaySearchWanted(none, t => true, null);
-            // after, one closed passable door present (somewhere else): the set, the cap
+            // after, one closed passable door present (somewhere else): the set; every reachable cell is looked at
             var doors = new HashSet<(int x, int y)> { (50, 50) }; map[new C(50, 50)] = false;
             bool want2 = AIDoorPass.WaySearchWanted(doors, t => true, null);
-            AITravelRules.KnownPathToward(new C(10, 10), new C(12, 10), map, null, 0f, null, 100, out _, out _);   // warm the search up (its first call is a JIT compile)
+            OneGo.KnownPathToward(new C(10, 10), new C(12, 10), map, null, 0f, null, 100, out _, out _);   // warm the search up (its first call is a JIT compile)
             sw.Restart();
-            var p2 = AITravelRules.KnownPathToward(new C(10, 10), new C(goal.Item1, goal.Item2), map, c => { var t = (c.X, c.Y); return AIDoorPass.WalkTile(true, doors.Contains(t), false, true, true, t == goal, false); }, 0f,
-                c => AIDoorPass.DoorOpenToo(true, doors.Contains((c.X, c.Y)), false), AIDoorPass.WayDoorMaxCells, out bool cap2, out int cells2);
+            var p2 = OneGo.KnownPathToward(new C(10, 10), new C(goal.Item1, goal.Item2), map, c => { var t = (c.X, c.Y); return AIDoorPass.WalkTile(true, doors.Contains(t), false, true, true, t == goal, false); }, 0f,
+                c => AIDoorPass.DoorOpenToo(true, doors.Contains((c.X, c.Y)), false), int.MaxValue, out bool cap2, out int cells2);
             double ms2 = sw.Elapsed.TotalMilliseconds;
-            Bench = $"before: {cells0} cells, {calls} PassDoorTile asks, {ms0:F1} ms; after: no closed door near — no search (0 cells); a closed door near — {cells2} cells (capped {cap2}), 0 PassDoorTile asks, {ms2:F1} ms";
-            Check(p0 == null && !cap0 && cells0 > 80000 && calls > cells0 && !want1 && want2 && p2 == null && cap2 && cells2 == AIDoorPass.WayDoorMaxCells,
+            Bench = $"before: {cells0} cells, {calls} PassDoorTile asks, {ms0:F1} ms; after: no closed door near — no search (0 cells); a closed door near — {cells2} cells, 0 PassDoorTile asks, {ms2:F1} ms";
+            Check(p0 == null && !cap0 && cells0 > 80000 && calls > cells0 && !want1 && want2 && p2 == null && !cap2 && cells2 == cells0,
                 "MDF1 review-1 R2 cost of one failing walk — " + Bench);
         }
         // the wiring (the walk is a game class: source)
@@ -237,25 +236,26 @@ public static class MoveDoorFixTests
         string navFlat = System.Text.RegularExpressions.Regex.Replace(nav, @"\s+", " ");
         Check(nav.Contains("var next = AIDoorPass.NoPathNext(doorNear, _doorsPassable, DoorsCapped, _shortHopTried, shortNear, _knownPathAtStart, _padHop, padExit, doorAhead);")
             && nav.Contains("if (AIDoorPass.WayDoorWanted(next, _doorsPassable, DoorsCapped, _wayDoorTried))")
-            && navFlat.Contains("_wayDoorTried = true; if (WayDoorToward(server, pos, at, out var wd)) { _doorsPassable = true; _segGoal = wd; _noPathRetry = true;")
+            && navFlat.Contains("_wayDoorTried = true; var doors = WayDoorSearch(server, player, pos, at, out var toDoor); if (doors != null) return Ask(\"walk.door\", doors, at, Target, () =>")
+            && navFlat.Contains("if (!door.HasValue) return NoWayDoor(); int2 wd = door.Value; _doorsPassable = true; _segGoal = wd; _noPathRetry = true;")
             && nav.Contains("switch (next)") && nav.Contains("_doorStep = null;") && nav.Contains("_wayDoorTried = false;") && nav.Contains("_doorsPassed++;"),
             "MDF1 AIWalkStep.NoPathRetry: after NoPathNext, the way door once per walk leg (reset at a walk's start and past each door up to AIDoorPass.MaxDoorsPerWalk) — then the door step as the near own door");
-        Check(nav.Contains("TakeDoorsNow(server, pos);\n        var used = new HashSet<(int x, int y)>();")
+        Check(nav.Contains("TakeDoorsNow(server, player, pos);\n        var used = new HashSet<(int x, int y)>();")
             && nav.Contains("if (!AIDoorPass.WaySearchWanted(now, blocked, used))")
             && nav.Contains("Func<int2, bool> allowedDoors = n => AIDoorPass.WalkTile(AITravel.KnownWalkable(n), _doorsNow.Contains(n), _ownDoorsNow.Contains(n), true, true, math.all(n == Target), _objBlockedNow.Contains(n));")
-            && nav.Contains("var way = AITravel.KnownPathToward(at, Target, allowedDoors, Tolerance, DoorOpenToo, AIDoorPass.WayDoorMaxCells, out bool capped, out int cells);")
-            && nav.Contains("if (!AIDoorPass.WayDoor(ts, t => _doorsNow.Contains(new int2(t.x, t.y)), blocked, used, out var wd)) return false;")
+            && nav.Contains("return new WalkPlanSearch(AITravel.WalkTryOf(at, Target, allowedDoors, Tolerance, DoorOpenToo));")
+            && nav.Contains("return AIDoorPass.WayDoor(ts, t => _doorsNow.Contains(new int2(t.x, t.y)), blocked, used, out var wd) ? new int2(wd.x, wd.y) : (int2?)null;")
             && nav.Contains("private bool DoorOpenToo(int2 n) => AIDoorPass.DoorOpenToo(true, _doorsNow.Contains(n), _ownDoorsNow.Contains(n));")
             && nav.Contains("win = AIDoorFacts.InWindowLastByTile(server, AIBody.TileOf(pos), AIDoorPass.WayDoorRange);")
             && nav.Contains("foreach (var t in AIDoorPass.DoorsNow(present, p => AIEdge.PassDoorTile(new int2(p.x, p.y))))")
-            && nav.Contains("if (_doorsPassable) TakeDoorsNow(server, pos);")
-            && nav.Contains("_path = AITravel.KnownPath(from, _segGoal ?? Target, allowed, _segGoal.HasValue ? 0f : Tolerance, _doorsPassable ? (Func<int2, bool>)DoorOpenToo : null, edgeAllowed);")
-            && System.Text.RegularExpressions.Regex.Matches(Between(nav, "private bool WayDoorToward(", "private void InvalidatePath("), @"PassDoorTile\(").Count == 0,
-            "MDF1 AIWalkStep: the way door search reads the doors present now within WayDoorRange (one set, no PassDoorTile per cell), runs only with a closed one there, is capped at WayDoorMaxCells; the A* with doors passable reads the same set");
+            && nav.Contains("if (_doorsPassable) TakeDoorsNow(server, player, pos);")
+            && nav.Contains("AITravel.WalkTryOf(from, _planGoal, allowed, tol, openToo, _planZones, edgeAllowed)")
+            && System.Text.RegularExpressions.Regex.Matches(Between(nav, "private WalkPlanSearch WayDoorSearch(", "private void InvalidatePath("), @"PassDoorTile\(").Count == 0,
+            "MDF1 AIWalkStep: the way door search reads the doors present now within WayDoorRange (one set, no PassDoorTile per cell), runs only with a closed one there; the A* with doors passable reads the same set");
         Check(nav.Contains("if (_doorsPassable && _segGoal.HasValue && _doorStep == null && math.distance(pos.xz, (float2)_segGoal.Value) <= AIDoorPass.DoorBeside")
             && nav.Contains("AIDoorPass.StaleSegDoor(_doorsPassable, true, false, math.distance(pos.xz, (float2)_segGoal.Value), AIEdge.DoorAt(server, _segGoal.Value, pos) != null))")
-            && navFlat.Contains("_doorsUsed.Add(gone); _doorsPassable = false; _segGoal = null; _path = null;")
-            && nav.IndexOf("AIDoorPass.StaleSegDoor(", StringComparison.Ordinal) < nav.IndexOf("if (_doorsPassable && TryStartDoorStep(server, pos))", StringComparison.Ordinal),
+            && navFlat.Contains("_doorsUsed.Add(gone); _doorsPassable = false; _segGoal = null; ClearPath();")
+            && nav.IndexOf("AIDoorPass.StaleSegDoor(", StringComparison.Ordinal) < nav.IndexOf("if (_doorsPassable && TryStartDoorStep(server, player, pos))", StringComparison.Ordinal),
             "MDF1 AIWalkStep: by the door it walks to, with no door there now: that door marked used, the next try (before the door step)");
         // the walk's own `allowed` is unchanged and is the formula of AIDoorPass.WalkTile (doors = _doorsPassable, knownOk = !_knownOnly || KnownAtStart)
         Check(navFlat.Contains("Func<int2, bool> allowed = n => (AITravel.KnownWalkable(n) || _doorsPassable && AIEdge.PassDoorTile(n) && !AIEdge.IsWalkDoorTile(n)) && (!_knownOnly || KnownAtStart(n)) && (math.all(n == Target) || (_doorsPassable && AIEdge.PassDoorTile(n)) || !_objBlockedNow.Contains(n));")

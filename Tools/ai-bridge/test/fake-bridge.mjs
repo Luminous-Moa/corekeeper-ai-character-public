@@ -6,7 +6,8 @@
 //
 //   node test/fake-bridge.mjs --seq test/fake-seq/l0.json [--port 8331] [--log <requests.jsonl>]
 //        Step i answers the i-th POST /v1/plan; after the last step the last one repeats. In a step's body the strings
-//        "{{report_id}}" / "{{goal_rev}}" become the request's numbers. GET /v1/health answers {ok:true, fake:true}.
+//        "{{report_id}}" / "{{goal_rev}}" become the request's numbers. A step's "delay_ms" holds its answer back that long.
+//        GET /v1/health answers {ok:true, fake:true}.
 //        Every request is logged (time, step, member, report_id, goal_rev, trigger, last_answer_rejected) to --log
 //        (default: logs-fake/requests-<time>.jsonl next to this file) and to the console.
 //   node test/fake-bridge.mjs --bodies <dir> [--seq <file>] [--port 8331]
@@ -40,7 +41,7 @@ export function render(step, req) {
 
 export const KEEP_STEP = { name: 'keep (--bodies without --seq)', status: 200, body: { ok: true, member: 'claude', cli: 'fake', model: null, effort: null, ms: 5, report_id: '{{report_id}}', goal_rev: '{{goal_rev}}',
   answer: { decision: 'keep', for: { report: '{{report_id}}', goal_rev: '{{goal_rev}}' }, why: 'fake bridge keep' }, raw: '', error: null, detail: null, prompt_chars: 0, turn_chars: 0, answer_chars: 0,
-  usage: null, usage_last: null, stderr_api_override: false, calls: 1, searches: 0, index_chars: 0, prefetch_used: false, recall_summary: '' } };
+  usage: null, usage_last: null, stderr_api_override: false, calls: 1, searches: 0, prefetch_used: false, recall_summary: '' } };
 
 export const keyedSeq = (steps) => steps.some((s) => s.member != null || s.trigger != null);
 // keyed table: the step of this request (nth: its count among the requests of that member and trigger, this one counted) or null (keep)
@@ -88,6 +89,7 @@ export function startFake({ steps, port = 8331, logFile, quiet = false, bodiesDi
         fs.appendFileSync(logFile, JSON.stringify(entry) + '\n');
         if (bodiesDir) fs.writeFileSync(path.join(bodiesDir, `${body.member}-r${body.report_id}-${i}.json`.replace(/[^A-Za-z0-9.-]+/g, '_')), rawBuf);
         if (!quiet) console.log(`fake-bridge: #${i} step ${k + 1} (${step.status}) member=${body.member} report=${body.report_id} rev=${body.goal_rev} trigger=${entry.trigger}`);
+        if (step.delay_ms > 0) await new Promise((r) => setTimeout(r, step.delay_ms));
         return send(step.status, render(step, body));
       }
       send(404, JSON.stringify({ ok: false, error: 'not found' }));

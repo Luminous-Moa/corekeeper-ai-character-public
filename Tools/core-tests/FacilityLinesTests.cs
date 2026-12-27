@@ -33,7 +33,7 @@ public static class FacilityLinesTests
     }
     static FacilityDrop Drop(string item, float x, float y, int n = 1) => new FacilityDrop { Item = item, X = x, Y = y, Count = n };
 
-    public static void Run() { Rows(); Drops(); Blocked(); Placing(); Back(); Contents(); PickUp(); WayToDrop(); Press(); Ground(); Answer(); Wiring(); }
+    public static void Run() { Rows(); Drops(); Blocked(); Placing(); Back(); Contents(); SpillsAndTidy(); PickUp(); WayToDrop(); Press(); Ground(); Answer(); Wiring(); }
 
     static void Rows()
     {
@@ -171,6 +171,186 @@ public static class FacilityLinesTests
             got = AIFacilityLines.ContentsOf(book, ground, PutBack(i, 0, "Wood"), taken.Contains); own &= got.Count == 1 && got[0] == ground[i]; taken.UnionWith(got);
         }
         Check(own, "L5 six chests a plan puts back one by one: each step has its own chest's contents, also what an earlier step left lying");
+    }
+
+    static void SpillsAndTidy()
+    {
+        // Lines(f) merges Gone + Spills by N, handles BaseAt==null ("기지 밖"), !SpillSure, and LastWhy="ended"
+        var book = new AIPlacedObjects();
+        var f = Facts(book);
+        Line(book, 2, Anvil, 16, -4, FacilityGone.Wait, "enemy:CavelingBrute", 60);
+        var s1 = new FacilitySpill { N = 1, X = 4, Y = 5, Item = Chest, At = Noon - 30, Items = new Dictionary<string, int> { { "Wood", 3 }, { "Torch", 2 } } };
+        var s3 = new FacilitySpill { N = 3, X = 50, Y = 50, Item = Chest, At = Noon - 20, Items = new Dictionary<string, int> { { "CopperOre", 5 } }, LastWhy = FacilityGone.Ended, LastBy = "Bob" };
+        book.Spills.Add(s1); book.Spills.Add(s3);
+        f.Ground = new List<FacilityDrop> { Drop("Wood", 4.2f, 5f, 3), Drop("Torch", 4f, 5.4f, 2), Drop("CopperOre", 50f, 50f, 5) };
+        f.SpillSure = (x, y) => x == 4 && y == 5;
+        var rows = AIFacilityLines.Lines(f);
+        s1.LastWhy = FacilityGone.Ended; s1.LastBy = "Alice";
+        string knownEnded = AIFacilityLines.SpillLine(f, s1, new List<FacilityDrop> { Drop("Wood", 4.2f, 5f, 3) });
+        Check(rows != null && rows.Count == 3
+            && rows[0].StartsWith("f1 InventoryChest 내용물 — 본 기지 tile:4,5 상자는 다시 섰으나 안에 있던 것 중 2종이 둘레 바닥에 남음(Torch 2·Wood 3). 줍기를 맡은 멤버: 없음.")
+            && rows[1].StartsWith("f2 IronAnvil")
+            && rows[2].StartsWith("f3 InventoryChest 내용물 — 기지 밖 tile:50,50 상자는 다시 섰으나 안에 있던 것(CopperOre 5)의 바닥 잔존 여부는 아직 확인 못 함. 이전 Bob의 줍기 계획이 끝남. 줍기를 맡은 멤버: 없음.")
+            && knownEnded.EndsWith("이전 Alice의 줍기 계획이 끝났으나 바닥에 아직 남음. 줍기를 맡은 멤버: 없음."),
+            $"SPILL Lines merges Gone+Spills by N, supports 기지 밖 and !SpillSure ({string.Join(" || ", rows ?? new List<string>())})");
+
+        // Shared attribution: unrecovered Gone wins over Spill, ExcludeDrop excludes drops, two adjacent Spills never double-count
+        var b2 = new AIPlacedObjects();
+        Line(b2, 1, Chest, 5, 5, FacilityGone.Wait, "none", 60).Items = new Dictionary<string, int> { { "Wood", 2 } };
+        var spA = new FacilitySpill { N = 2, X = 5, Y = 5, Item = Chest, Items = new Dictionary<string, int> { { "Wood", 2 }, { "Torch", 1 } } };
+        var spB = new FacilitySpill { N = 3, X = 7, Y = 5, Item = Chest, Items = new Dictionary<string, int> { { "Torch", 1 } } };
+        b2.Spills.Add(spA); b2.Spills.Add(spB);
+        var dWood = Drop("Wood", 5f, 5f, 1);
+        var dTorch = Drop("Torch", 6.2f, 5f, 1);
+        var dGrave = Drop("Torch", 5f, 5f, 1);
+        var attr = AIFacilityLines.AttributeSpillDrops(b2, new List<FacilityDrop> { dWood, dTorch, dGrave }, d => ReferenceEquals(d, dGrave));
+        Check(attr[2].Count == 0 && attr[3].Count == 1 && ReferenceEquals(attr[3][0], dTorch),
+            "SPILL AttributeSpillDrops gives ties to unrecovered Gone, applies exclude, and attributes overlapping drop to one spill");
+
+        // SpillDropsInRange limits pickup drops to GroundTiles of requested (x, y) including overlapping 5..8 tile spills
+        var bRange = new AIPlacedObjects();
+        bRange.Spills.Add(new FacilitySpill { N = 1, X = 0, Y = 0, Item = Chest, Items = new Dictionary<string, int> { { "Wood", 1 } } });
+        bRange.Spills.Add(new FacilitySpill { N = 2, X = 4, Y = 0, Item = Chest, Items = new Dictionary<string, int> { { "Torch", 2 } } });
+        bRange.Spills.Add(new FacilitySpill { N = 3, X = 6, Y = 0, Item = Chest, Items = new Dictionary<string, int> { { "CopperOre", 1 } } });
+        bRange.Spills.Add(new FacilitySpill { N = 4, X = 3, Y = 0, Item = Chest, Items = new Dictionary<string, int> { { "TinOre", 1 } }, ClaimBy = "Bob", ClaimSrc = "llm:B#1" });
+        var dInNear = Drop("Torch", 2f, 0f, 1);
+        var dOutFar = Drop("Torch", 7f, 0f, 1);
+        var dOverlap6 = Drop("CopperOre", 3f, 0f, 1);
+        var dOtherClaim = Drop("TinOre", 2f, 0f, 1);
+        var inRange = AIFacilityLines.SpillDropsInRange(bRange, new List<FacilityDrop> { dInNear, dOutFar, dOverlap6, dOtherClaim }, 0, 0, "Alice");
+        Check(inRange.Count == 2 && inRange.Contains(dInNear) && inRange.Contains(dOverlap6) && !inRange.Contains(dOutFar) && !inRange.Contains(dOtherClaim),
+            $"SPILL SpillDropsInRange keeps only drops within GroundTiles of target across unclaimed/self-claimed spills ({inRange.Count})");
+
+        // PickupOf, AssignSpills, ClaimSpills, and Answer(forget) on spills
+        var pk = AIFacilityLines.PickupOf(new PlanStep("pickup", null, -1, "tile:5,5"));
+        var pkBad = AIFacilityLines.PickupOf(new PlanStep("pickup", null, -1, "base"));
+        var claimEv = AIFacilityLines.ClaimSpills(b2, "Alice", "llm:A#1", new List<FacilityPickup> { pk }, f.BaseOf);
+        string forgetOther = AIFacilityLines.Answer(b2, 2, "Bob", null, null, f.BaseOf, out var eOther);
+        string forgetSelfPlan = AIFacilityLines.Answer(b2, 2, "Alice", null, new List<FacilityPickup> { pk }, f.BaseOf, out var eSelf);
+        string forgetOk = AIFacilityLines.Answer(b2, 2, "Alice", null, new List<FacilityPickup>(), f.BaseOf, out var eOk);
+        Check(pk != null && pk.X == 5 && pk.Y == 5 && pkBad == null
+            && claimEv.Count == 1 && claimEv[0].Kind == FacilityChange.SpillClaim && spA.ClaimBy == "Alice"
+            && forgetOther == "gone f2: Alice의 계획에 줍기가 있음" && eOther == null
+            && forgetSelfPlan == "gone f2: 네 계획에 이 잔존 내용물 줍기가 있어 지우지 않음" && eSelf == null
+            && forgetOk == null && eOk != null && eOk.Kind == FacilityChange.SpillForgot && !b2.Spills.Contains(spA),
+            "SPILL PickupOf / ClaimSpills / Answer(forget) obey claim and active-plan rules");
+
+        // FacilityPile + PlacePlanScene: 1-time auto bag tidy wait does not call EndContents from CandidatesNow, resumes after tidy or times out at 6s
+        var w = new PlacePlanScene.World(); var p = new PlacePlanScene.Entity { Index = 1 }; var obs = new PlacePlanScene.AIObservation();
+        PlacePlanScene.SceneReset.All();
+        PlacePlanScene.AIBrain.Goal = new PlacePlanScene.AIGoal { kind = GoalKind.Place, item = PlacePlanScene.ObjectID.Chest, count = 1, where = "tile:1,0", whereExplicit = true };
+        PlacePlanScene.AIPlaceGoal.CurrentTarget = new PlacePlanScene.AIPlaceGoal.PlaceTarget { Ref = new PlaceRef { Kind = "tile", X = 1, Y = 0 }, Label = "(1,0)", Center = new Unity.Mathematics.int2(1, 0), ExactTile = true };
+        PlacePlanScene.AIPlaceGoal.S.Start = 90f;
+        PlacePlanScene.AIPlaceGoal.S.Placed.Add((PlacePlanScene.ObjectID.Chest, 100f, new Unity.Mathematics.int2(1, 0)));
+        var woodDrop = Drop("Wood", 3, 0);
+        PlacePlanScene.AIFacilityBook.Lying.Add(woodDrop);
+        PlacePlanScene.AIBrain.Plans[new Unity.Mathematics.int2(3, 0)] = new PlacePlanScene.TunnelPlan(3);
+        PlacePlanScene.AIPlaceGoal.RunNoteChestBack(PlacePlanScene.ObjectID.Chest, PutBack(3, 0, "Wood"), new List<FacilityDrop> { woodDrop });
+        PlacePlanScene.AIBody.NoRoomFor.Add(PlacePlanScene.ObjectID.Wood);
+        PlacePlanScene.AIBrain.AutoBagTidyPendingNow = true;
+        PlacePlanScene.Time.realtimeSinceStartup = 100f;
+        bool waitGoing = !PlacePlanScene.AIPlaceGoal.GoalDone(w, p, out _);
+        var waitCands = PlacePlanScene.AIPlaceGoal.RunCandidatesNow(w, p, obs);
+        bool stillWaiting = PlacePlanScene.AIPlaceGoal.S.Contents.WaitingTidy && PlacePlanScene.AIPlaceGoal.S.Contents.On && PlacePlanScene.AIFacilityBook.SyncSpillCalls == 0;
+        // Tidy finishes and frees space -> resumes pickup with shifted clock
+        PlacePlanScene.AIBrain.AutoBagTidyPendingNow = false;
+        PlacePlanScene.AIBody.NoRoomFor.Clear();
+        PlacePlanScene.Time.realtimeSinceStartup = 102f;
+        bool resumedGoing = !PlacePlanScene.AIPlaceGoal.GoalDone(w, p, out _);
+        var resumedCands = PlacePlanScene.AIPlaceGoal.RunCandidatesNow(w, p, obs);
+        bool resumedOk = !PlacePlanScene.AIPlaceGoal.S.Contents.WaitingTidy && PlacePlanScene.AIPlaceGoal.S.Contents.TidyWaited && resumedCands.Count == 1 && resumedCands[0].key == "dig:3,0";
+        Check(waitGoing && waitCands.Count == 0 && stillWaiting && resumedGoing && resumedOk,
+            "SPILL TidyWait holds ContentsGoing without ending in CandidatesNow and resumes after auto bag tidy frees space");
+
+        // Tidy wait 6s timeout ends with bag full and syncs spills
+        PlacePlanScene.SceneReset.All();
+        PlacePlanScene.AIBrain.Goal = new PlacePlanScene.AIGoal { kind = GoalKind.Place, item = PlacePlanScene.ObjectID.Chest, count = 1, where = "tile:1,0", whereExplicit = true };
+        PlacePlanScene.AIPlaceGoal.CurrentTarget = new PlacePlanScene.AIPlaceGoal.PlaceTarget { Ref = new PlaceRef { Kind = "tile", X = 1, Y = 0 }, Label = "(1,0)", Center = new Unity.Mathematics.int2(1, 0), ExactTile = true };
+        PlacePlanScene.AIPlaceGoal.S.Start = 90f;
+        PlacePlanScene.AIPlaceGoal.S.Placed.Add((PlacePlanScene.ObjectID.Chest, 100f, new Unity.Mathematics.int2(1, 0)));
+        PlacePlanScene.AIFacilityBook.Lying.Add(woodDrop);
+        PlacePlanScene.AIPlaceGoal.RunNoteChestBack(PlacePlanScene.ObjectID.Chest, PutBack(3, 0, "Wood"), new List<FacilityDrop> { woodDrop });
+        PlacePlanScene.AIBody.NoRoomFor.Add(PlacePlanScene.ObjectID.Wood);
+        PlacePlanScene.AIBrain.AutoBagTidyPendingNow = true;
+        PlacePlanScene.Time.realtimeSinceStartup = 100f;
+        bool t0 = !PlacePlanScene.AIPlaceGoal.GoalDone(w, p, out _);
+        PlacePlanScene.Time.realtimeSinceStartup = 106.1f;
+        bool tTimeout = PlacePlanScene.AIPlaceGoal.GoalDone(w, p, out _);
+        Check(t0 && tTimeout && PlacePlanScene.AIFacilityBook.SyncSpillCalls == 1,
+            "SPILL TidyWait ends after 6s timeout and invokes SyncSpillsAfterContents");
+
+        // Running auto bag tidy waits beyond 6s (7s+) without timing out and resumes after completion
+        PlacePlanScene.SceneReset.All();
+        PlacePlanScene.AIBrain.Goal = new PlacePlanScene.AIGoal { kind = GoalKind.Place, item = PlacePlanScene.ObjectID.Chest, count = 1, where = "tile:1,0", whereExplicit = true };
+        PlacePlanScene.AIPlaceGoal.CurrentTarget = new PlacePlanScene.AIPlaceGoal.PlaceTarget { Ref = new PlaceRef { Kind = "tile", X = 1, Y = 0 }, Label = "(1,0)", Center = new Unity.Mathematics.int2(1, 0), ExactTile = true };
+        PlacePlanScene.AIPlaceGoal.S.Start = 90f;
+        PlacePlanScene.AIPlaceGoal.S.Placed.Add((PlacePlanScene.ObjectID.Chest, 100f, new Unity.Mathematics.int2(1, 0)));
+        PlacePlanScene.AIFacilityBook.Lying.Add(woodDrop);
+        PlacePlanScene.AIBrain.Plans[new Unity.Mathematics.int2(3, 0)] = new PlacePlanScene.TunnelPlan(3);
+        PlacePlanScene.AIPlaceGoal.RunNoteChestBack(PlacePlanScene.ObjectID.Chest, PutBack(3, 0, "Wood"), new List<FacilityDrop> { woodDrop });
+        PlacePlanScene.AIBody.NoRoomFor.Add(PlacePlanScene.ObjectID.Wood);
+        PlacePlanScene.AIBrain.AutoBagTidyRunning = true;
+        PlacePlanScene.Time.realtimeSinceStartup = 100f;
+        bool runStart = !PlacePlanScene.AIPlaceGoal.GoalDone(w, p, out _);
+        PlacePlanScene.Time.realtimeSinceStartup = 107.5f;
+        bool runStillWaiting = !PlacePlanScene.AIPlaceGoal.GoalDone(w, p, out _) && PlacePlanScene.AIPlaceGoal.S.Contents.WaitingTidy && PlacePlanScene.AIFacilityBook.SyncSpillCalls == 0;
+        PlacePlanScene.AIBrain.AutoBagTidyRunning = false;
+        PlacePlanScene.AIBody.NoRoomFor.Clear();
+        PlacePlanScene.Time.realtimeSinceStartup = 108f;
+        bool runResumed = !PlacePlanScene.AIPlaceGoal.GoalDone(w, p, out _) && !PlacePlanScene.AIPlaceGoal.S.Contents.WaitingTidy && PlacePlanScene.AIPlaceGoal.S.Contents.TidyWaited;
+        Check(runStart && runStillWaiting && runResumed,
+            "SPILL TidyWait pauses timer indefinitely while auto bag tidy is running (7s+) and resumes cleanly");
+
+        // First ContentsGoing with 0 alive drops still runs End(), SyncSpillsAfterContents, and ChestBack
+        PlacePlanScene.SceneReset.All();
+        PlacePlanScene.AIBrain.Goal = new PlacePlanScene.AIGoal { kind = GoalKind.Place, item = PlacePlanScene.ObjectID.Chest, count = 1, where = "tile:1,0", whereExplicit = true };
+        PlacePlanScene.AIPlaceGoal.CurrentTarget = new PlacePlanScene.AIPlaceGoal.PlaceTarget { Ref = new PlaceRef { Kind = "tile", X = 1, Y = 0 }, Label = "(1,0)", Center = new Unity.Mathematics.int2(1, 0), ExactTile = true };
+        PlacePlanScene.AIPlaceGoal.S.Start = 90f;
+        PlacePlanScene.AIPlaceGoal.S.Placed.Add((PlacePlanScene.ObjectID.Chest, 100f, new Unity.Mathematics.int2(1, 0)));
+        PlacePlanScene.AIPlaceGoal.RunNoteChestBack(PlacePlanScene.ObjectID.Chest, PutBack(3, 0, "Wood"), new List<FacilityDrop>());
+        bool firstEmptyDone = PlacePlanScene.AIPlaceGoal.GoalDone(w, p, out string firstEmptyText);
+        Check(firstEmptyDone && PlacePlanScene.AIPlaceGoal.S.Contents.Over && PlacePlanScene.AIFacilityBook.SyncSpillCalls == 1 && firstEmptyText.EndsWith(" · 1 chest(s), 0 left"),
+            $"SPILL first ContentsGoing with 0 drops finishes, syncs spills, and attaches ChestBack ({firstEmptyText})");
+
+        // First ContentsGoing with full bag and no tidy wait still runs End(), SyncSpillsAfterContents, and ChestBack
+        PlacePlanScene.SceneReset.All();
+        PlacePlanScene.AIBrain.Goal = new PlacePlanScene.AIGoal { kind = GoalKind.Place, item = PlacePlanScene.ObjectID.Chest, count = 1, where = "tile:1,0", whereExplicit = true };
+        PlacePlanScene.AIPlaceGoal.CurrentTarget = new PlacePlanScene.AIPlaceGoal.PlaceTarget { Ref = new PlaceRef { Kind = "tile", X = 1, Y = 0 }, Label = "(1,0)", Center = new Unity.Mathematics.int2(1, 0), ExactTile = true };
+        PlacePlanScene.AIPlaceGoal.S.Start = 90f;
+        PlacePlanScene.AIPlaceGoal.S.Placed.Add((PlacePlanScene.ObjectID.Chest, 100f, new Unity.Mathematics.int2(1, 0)));
+        PlacePlanScene.AIFacilityBook.Lying.Add(woodDrop);
+        PlacePlanScene.AIPlaceGoal.RunNoteChestBack(PlacePlanScene.ObjectID.Chest, PutBack(3, 0, "Wood"), new List<FacilityDrop> { woodDrop });
+        PlacePlanScene.AIBody.NoRoomFor.Add(PlacePlanScene.ObjectID.Wood);
+        bool firstFullDone = PlacePlanScene.AIPlaceGoal.GoalDone(w, p, out string firstFullText);
+        Check(firstFullDone && PlacePlanScene.AIPlaceGoal.S.Contents.Over && PlacePlanScene.AIFacilityBook.SyncSpillCalls == 1 && firstFullText.EndsWith(" · 1 chest(s), 1 left"),
+            $"SPILL first ContentsGoing with full bag and no tidy finishes, syncs spills, and attaches ChestBack ({firstFullText})");
+
+        // Replaced drop entity on floor refreshes c.Drops and enters WaitTidy instead of ending as empty
+        PlacePlanScene.SceneReset.All();
+        PlacePlanScene.AIBrain.Goal = new PlacePlanScene.AIGoal { kind = GoalKind.Place, item = PlacePlanScene.ObjectID.Chest, count = 1, where = "tile:1,0", whereExplicit = true };
+        PlacePlanScene.AIPlaceGoal.CurrentTarget = new PlacePlanScene.AIPlaceGoal.PlaceTarget { Ref = new PlaceRef { Kind = "tile", X = 1, Y = 0 }, Label = "(1,0)", Center = new Unity.Mathematics.int2(1, 0), ExactTile = true };
+        PlacePlanScene.AIPlaceGoal.S.Start = 90f;
+        PlacePlanScene.AIPlaceGoal.S.Placed.Add((PlacePlanScene.ObjectID.Chest, 100f, new Unity.Mathematics.int2(1, 0)));
+        var staleDrop = Drop("Wood", 3, 0);
+        var freshDrop = Drop("Wood", 3, 0);
+        PlacePlanScene.AIFacilityBook.Lying.Add(freshDrop);
+        PlacePlanScene.AIBrain.Plans[new Unity.Mathematics.int2(3, 0)] = new PlacePlanScene.TunnelPlan(3);
+        PlacePlanScene.AIPlaceGoal.RunNoteChestBack(PlacePlanScene.ObjectID.Chest, PutBack(3, 0, "Wood"), new List<FacilityDrop> { staleDrop });
+        PlacePlanScene.AIBody.NoRoomFor.Add(PlacePlanScene.ObjectID.Wood);
+        PlacePlanScene.AIBrain.AutoBagTidyPendingNow = true;
+        PlacePlanScene.Time.realtimeSinceStartup = 100f;
+        bool bounceWaiting = !PlacePlanScene.AIPlaceGoal.GoalDone(w, p, out _)
+            && PlacePlanScene.AIPlaceGoal.S.Contents.WaitingTidy
+            && PlacePlanScene.AIPlaceGoal.S.Contents.Drops.Contains(freshDrop)
+            && !PlacePlanScene.AIPlaceGoal.S.Contents.Drops.Contains(staleDrop);
+        PlacePlanScene.AIBrain.AutoBagTidyPendingNow = false;
+        PlacePlanScene.AIBody.NoRoomFor.Clear();
+        PlacePlanScene.Time.realtimeSinceStartup = 101f;
+        bool bounceResumed = !PlacePlanScene.AIPlaceGoal.GoalDone(w, p, out _);
+        var bounceCands = PlacePlanScene.AIPlaceGoal.RunCandidatesNow(w, p, obs);
+        Check(bounceWaiting && bounceResumed && bounceCands.Count == 1 && bounceCands[0].key == "dig:3,0",
+            "SPILL ContentsGoing refreshes live drops when tracked entity dies and waits for tidy before resuming");
+        PlacePlanScene.SceneReset.All();
     }
 
     // L5: a place goal that put a chest back, run by its own GoalDone and CandidatesNow
@@ -334,7 +514,7 @@ public static class FacilityLinesTests
         int apply = planner.IndexOf("private static void Apply(World server", StringComparison.Ordinal), dropped = planner.IndexOf("if (reject != null || act == StaleAction.Drop", apply, StringComparison.Ordinal), gone = planner.IndexOf("ApplyGone(an, a.decision == \"set\" && act == StaleAction.Apply && !refusedAll ? cut > 0 ? steps.GetRange(0, cut) : steps : null);", apply, StringComparison.Ordinal), set = planner.IndexOf("S.Plan.Set(src, steps);", apply, StringComparison.Ordinal), claim = planner.IndexOf("FacilityClaim(src);", apply, StringComparison.Ordinal);
         Check(dropped > apply && gone > dropped && set > gone && claim > set && Regex.Matches(planner, @"\bFacilityClaim\(").Count == 1, "4-2 · 2-5 wiring: gone is applied whatever the decision, not of a dropped answer, before the plan is set; the claims once it is set");
         Check(planner.Contains("if (cut == 0) cutWhy = AIStepResult.WithFacility(FacilityFact(steps[0].Do, steps[0].Item, steps[0].Where, steps[0].Mode), cutWhy);") && result.Contains("if (r.Outcome == \"blocked\") r.Facility = FacilityFact(x.GoalDo, x.Ended?.Item,"), "2-8 wiring: the fact with the refusal of an answer's first step and with every blocked result");
-        Check(Regex.Matches(book, @"\bReadGround\(server, ").Count == 2 && book.Contains("ReadGround = tiles => ReadGround(server, tiles)") && book.Contains("var ground = ReadGround(server, chests.ConvertAll(e => (e.X, e.Y)));") && book.Contains("if (f.Book.Gone.Count > 0) Drops.AddRange(f.Ground);") && book.Contains("f.Ground = Drops.FindAll(d => Alive(server, d, out _));"), "the ground is read once a look, while there are lines, and shared, less what lies there no more; besides that only for what is said of the chests a goal put back");
+        Check(book.Contains("ReadGround = tiles => ReadGround(server, tiles)") && book.Contains("var ground = ReadGround(server, chests.ConvertAll(e => (e.X, e.Y)));") && book.Contains("if (f.Book.Gone.Count > 0 || f.Book.Spills.Count > 0) Drops.AddRange(f.Ground);") && book.Contains("f.Ground = Drops.FindAll(d => Alive(server, d, out _));"), "the ground is read once a look, while there are lines or open spills, and shared, less what lies there no more");
         Check(places.Contains("if (have <= 0) { if (!GoDrop(server, player, curKey, g.item, t, res)) s.LastWhy") && places.Contains("if (noRoom != null) return noRoom;") && Src("AIPlanner.Materials.cs").Contains("w.Ground = FacilityGround;") && Src("AIPlanner.PlanShort.cs").Contains("w.Ground = FacilityGround;")
               && Src("AIActions.cs").Contains("[\"dropwait\"] = new AIAction { Make = c => new WaitSkill(c.waitSeconds) { Key = c.key } }") && Src("AIBrain.CraftScript.cs").Contains("k == \"dropwait\") && c.progress) return CraftRole.StationWalk;"), "T18 wiring: the check, the step and the plan's material walks see the same drops");
         string place = Src("AIPlace.cs"); int raise = place.IndexOf("_before = Math.Max(_before, have);", StringComparison.Ordinal);
@@ -346,7 +526,9 @@ public static class FacilityLinesTests
         Check(book.Contains("return placed = AIEdge.PlacedOn(server, tiles);") && !book.Contains("AIEdge.PlacedAt("), "A2-8 wiring: what stands on the lines' tiles is read once a report");
         Check(places.Contains("if (went >= 0) s.Went = (drops[went].drop, drops[went].line);") && places.Contains("s.Contents = null; s.ChestBack = \"\"; s.Went = default;") && places.Contains("!AIFacilityBook.Alive(server, went.drop, out _) ? went.line.N : 0;") && book.Contains("me, AIPlaceGoal.Picked(server, item), "),
             "Q1 wiring: the drop the goal went for is kept with its line, and its line goes with the placing once it lies there no more");
-        Check(book.Contains("AIFacilityLines.ContentsOf(book, f.Ground, back, d => d is Drop o && PutBack.Contains(o.E));") && book.Contains("foreach (var d in its) PutBack.Add(((Drop)d).E);") && book.Contains("PutBack.Clear();"), "L5 wiring: a drop given out as one chest's contents is no other chest's");
+        Check(book.Contains("AIFacilityLines.AttributedGroundForCandidate(book, f.Ground, back.X, back.Y, back.Items, d => (d is Drop o && PutBack.Contains(o.E)) || IsExcludedGroundDrop(server, d));") && book.Contains("foreach (var d in its) PutBack.Add(((Drop)d).E);") && book.Contains("PutBack.Clear();"), "L5 wiring: a drop given out as one chest's contents uses shared attribution and is no other chest's");
+        Check(book.Contains("AIInventory.Quantity(buf[i]) > 0") && !book.Contains("buf[i].amount > 0") && !book.Contains("SpillContextTiles") && !Src("Core/AIPlanProtocol.cs").Contains("ChestPointOtherField"),
+            "SPILL wiring: Alive reuses AIInventory.Quantity, redundant SpillContextTiles and ChestPointOtherField are absent");
         Check(places.Contains("if (AIFacilityBook.PutsBack(g.item, t.Center) >= Math.Max(1, s.ShareCount0)) return null;") && places.IndexOf("if (AIFacilityBook.PutsBack(", StringComparison.Ordinal) < places.IndexOf("AIShareBoard.PlaceCheck(kind", StringComparison.Ordinal) && book.Contains("g.State == FacilityGone.Wait && g.ClaimBy == me && g.Item == name && AIBaseStockReader.BaseOf(g.X, g.Y) == id).Count;"),
             "2-2 wiring: a facility the member's plan puts back is none the base got new since its report: the one its step before put back does not take its place");
         Check(side.Contains("need.Itself = true; need.Item = p.Item; need.Base = p.Base;") && side.Contains("if (p.Exact) { need.Named = true; need.X = p.X; need.Y = p.Y; }"), "L3 wiring: a place step needs its own item, on the tile its where names or in the base it places in");

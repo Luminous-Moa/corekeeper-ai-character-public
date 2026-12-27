@@ -40,9 +40,9 @@ public static class FarDestTests
             Func<int, int, bool> standable = (x, y) => known.ContainsKey(new Cell(x, y)) && !Core(x, y);
             Func<Cell, bool> Allowed(Cell target) => n => known.ContainsKey(n) && (n.Equals(target) || !Core(n.X, n.Y));
             var me = (x: 30, y: 4);
-            var oldWay = AITravelRules.KnownPath(new Cell(10, 4), new Cell(end.x, end.y), known, Allowed(new Cell(end.x, end.y)), 0.5f);
+            var oldWay = BfsWay.KnownPath(new Cell(10, 4), new Cell(end.x, end.y), known, Allowed(new Cell(end.x, end.y)), 0.5f);
             var at = AIFarDest.SegmentEnd(end, me, standable, out bool moved);
-            var newWay = AITravelRules.KnownPath(new Cell(10, 4), new Cell(at.x, at.y), known, Allowed(new Cell(at.x, at.y)), AIFarDest.SegmentTolerance(true));
+            var newWay = BfsWay.KnownPath(new Cell(10, 4), new Cell(at.x, at.y), known, Allowed(new Cell(at.x, at.y)), AIFarDest.SegmentTolerance(true));
             int cheb = Math.Max(Math.Abs(at.x - end.x), Math.Abs(at.y - end.y));
             Program.Check(end == (2, 6) && oldWay == null && moved && at == (3, 4) && cheb <= AIFarDest.Radius && !Core(at.x, at.y) && newWay != null,
                 $"FDS2. B4: the 30th route tile {end} is a core tile, the walk there has no way ({oldWay == null}); in range it ends at {at} ({cheb} tiles off, outside the core) and that walk has a way ({newWay?.Count} tiles)");

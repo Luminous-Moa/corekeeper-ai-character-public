@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { findGame, createMemoryOpener, memoryIndex } from '../memory.mjs';
+import { findGame, createMemoryOpener, clockAbs, withQueryGuide } from '../memory.mjs';
 import { viewForCall } from '../select-retrieve.mjs';
 import { cutReport, BIG_CHARS } from '../select-report.mjs';
 import { createSelector } from '../select.mjs';
@@ -32,12 +32,12 @@ const { game } = findGame();
 if (!game) { console.log('assemble: needs the game graph (KG_DATA)'); process.exit(2); }
 const itemNames = createItemNames(game);
 const sections = JSON.parse(fs.readFileSync(path.join(HERE, '../brief-sections.json'), 'utf8'));
-const split = splitBrief(fs.readFileSync(path.join(HERE, '../brief.md'), 'utf8'), sections);
+const split = splitBrief(withQueryGuide(fs.readFileSync(path.join(HERE, '../brief.md'), 'utf8')), sections);
 const maintenance = itemNames.translateText(split.chunks.find((c) => c.id === 'b.do.maintain')?.text || '', { protectQuotes: false });
 ok(maintenance.includes('폐품 조각+재료') && !maintenance.includes('폐품 조각와'), 'salvage names the scrap and returned materials');
-ok(split.ok && split.whole.split('\n').length === 165 && split.chunks.length === 83
+ok(split.ok && split.whole.split('\n').length === 168 && split.chunks.length === 85
   && split.chunks.every(({ id, raw }, i) => raw.startsWith(sections.chunks[i].start)
-    && raw.split('\n').length === (id === 'b.lasting' ? 7 : sections.chunks[i].lines)), 'brief: 165 lines, all 83 chunk starts and lengths');
+    && raw.split('\n').length === (id === 'b.lasting' ? 7 : sections.chunks[i].lines)), 'brief: 168 lines, all 85 chunk starts and lengths');
 { // the row of the base facilities gone goes with the reports that have them, never in the fixed part
   const of = (world) => composeBrief(split, { report: { wake: { trigger: 'periodic' }, state: { world } }, name: 'Claude' }), head = '- state.world.base_gone(있을 때):';
   const some = of({ base_gone: ['f1 Furnace'] }), none = of({ base_gone: [] });
@@ -45,8 +45,8 @@ ok(split.ok && split.whole.split('\n').length === 165 && split.chunks.length ===
 
 // ---- 1. the decisions against the 4-zone golden hashes on assemble-drive.mjs
 const GOLDEN = {
-  'host_said/none': '1d4da6b8fba167ef', 'goal_done/none': 'db2c0debe905ea6a', 'back_up/none': '4d2bfc8598b3ea6e', 'periodic/none': '5598243001816478',
-  'host_said/all': '7499a0eac16e68e6', 'goal_done/all': '9f0ed20dc6e29852', 'back_up/all': '94bed147b2dbc99a', 'periodic/all': 'c3db36e93be8cd2d',
+  'host_said/none': '6736749ccc854e60', 'goal_done/none': '1e7cf539e2a5acaa', 'back_up/none': '5b42b8ed6ae3d0cf', 'periodic/none': '483222e9e70696d5',
+  'host_said/all': '71f652bf623e5c09', 'goal_done/all': '390b5f08b2e5a056', 'back_up/all': '82efb99fe72e58d1', 'periodic/all': '954ada67e236677b',
 };
 const hash = (x) => crypto.createHash('sha256').update(`${x.brief}\n===== TURN =====\n${x.turn}`).digest('hex').slice(0, 16);
 const hashText = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
@@ -68,10 +68,14 @@ ok(/만피여도 실제 회복 효과와 가방 보유량, 현재 기지 상자�
   && !rules.includes('한 품목으로 필요한 만큼') && !rules.includes('별도 take 단계로'),
   'selected brief gives recovery supply facts and legend without prescriptive step procedures');
 ok(/예약 결과\(prefetched\)와 최근 게임 조회도 이미 확인.*"how".*새로 본 제작대.*다른 용도.*묶음 중 새 대상/.test(rules)
-  && /set\/keep\/hold\/ask 답에 "prefetch".*질의 ≤3.*한 번.*3번.*이번에 보인 ID만.*"recall_keep":\["g1"\].*다음부터 3번/.test(rules),
+  && /set\/keep\/hold\/ask 답에 "prefetch".*\[질의\]를 넣으면.*한 번.*3번.*이번에 보인 ID만.*"recall_keep":\["g1"\].*다음부터 3번/.test(rules),
   'selected brief counts prior answers, allows new questions and distinguishes reservation from extension');
-ok(/progress\[\].*위치\(at\).*거리\(dist\).*현재 실행 행동\(now\).*다음 계획\(next: \[\] 없음·생략 미확인, more\).*summary:true 요약 행은 진행 상세 미확인.*need\(현재 접속 동료 AI 수 이내\).*start\(id, open escort에서 요청자 본인만 출발 확정.*notify\(id·note, active에서 상대 호출 알림.*동행 방식은 하나로 고정되지 않으므로/s.test(split.chunks.find((c) => c.id === 'b.f.coop')?.text || ''),
-  'b.f.coop describes neutral progress[], next/summary semantics, dynamic need, open/active notify rules, and flexible coordination');
+{
+  const coopChunk = split.chunks.find((c) => c.id === 'b.f.coop')?.text || '';
+  ok(/progress\[\].*위치\(at\).*거리\(dist\).*현재 실행 행동\(now\).*다음 계획\(next: \[\] 없음·생략 미확인, more\).*summary:true 요약 행은 진행 상세 미확인.*need\(현재 접속 동료 AI 수 이내\).*생략 시 escort는 전원·help는 1.*accept\(id, open 및 정원 남은 active escort에서 수락\(escort는 첫 수락 즉시 시작\).*notify\(id·note, active에서 상대 호출 알림.*hold로 대기 중인 상대에게도 깨움 알림.*부활·동행 파트너 무덤 회수.*동행 방식은 하나로 고정되지 않으므로/s.test(coopChunk)
+    && !coopChunk.includes('start('),
+    'b.f.coop describes neutral progress[], next/summary semantics, immediate escort start/mid-join, dynamic need, wake/notify rules, and no retired start op');
+}
 for (const x of D) {
   const k = `${x.label}/${x.blocks ? 'all' : 'none'}`;
   const got = hash(x);
@@ -84,18 +88,18 @@ for (const x of D) {
 }
 { const t = D.find((x) => x.label === 'goal_done' && x.blocks).turn;
   ok(t.includes('세운 목표 "craft 구리 곡괭이 1 station:구리 작업대@-44,16'), 'the quoted plan in memory uses display names');
-  const at = ['prefetched (지난 판단', 'memory front block (goal_done)', `carried failures of ${W}/claude`, '이번 판단의 기억 찾아보기', 'lasting block of claude'].map((s) => t.indexOf(s));
-  ok(at.every((i, k) => i > 0 && (k === 0 || i > at[k - 1])), `the blocks in the turn, in order: prefetch, front, carried failures, search note, lasting (${at.join(',')})`); }
+  const at = ['prefetched (지난 판단', 'memory front block (goal_done)', `carried failures of ${W}/claude`, 'lasting block of claude'].map((s) => t.indexOf(s));
+  ok(at.every((i, k) => i > 0 && (k === 0 || i > at[k - 1])), `the blocks in the turn, in order: prefetch, front, carried failures, lasting (${at.join(',')})`); }
 
 // ---- 2. independent reference assembly
-function ref({ selector, body, briefOf, pk, report, ctx, name, index, noSearch, recvAt, blocks, searchNote, lastingBlock }) {
+function ref({ selector, body, briefOf, pk, report, ctx, name, noSearch, recvAt, blocks, searchNote, lastingBlock }) {
   let brief = briefOf(), prefetched = '';
   if (blocks.pf) prefetched = blocks.pf;
   if (blocks.front) prefetched = prefetched ? `${prefetched}\n\n${blocks.front}` : blocks.front;
   let sel = null, selErr = '', turnBody = body, facts = '', lead = '', numberLast = false;
   if (selector?.on()) {
     try {
-      sel = selector.select({ pk, report, view: ctx?.view || null, name, hostName: ctx?.store.meta().hostName || '', prefetched: !!prefetched, recall: !!index || !noSearch, mem: ctx, nowSec: recvAt / 1000, stock: body.stock, goalFacts: body.goal_facts, eventsFacts: body.events_facts, gearFacts: body.gear_facts, vitalsFacts: body.vitals_facts, worldFacts: body.world_facts, obsFacts: body.obs_facts });
+      sel = selector.select({ pk, report, view: ctx?.view || null, name, hostName: ctx?.store.meta().hostName || '', prefetched: !!prefetched, recall: !noSearch, mem: ctx, nowSec: recvAt / 1000, stock: body.stock, goalFacts: body.goal_facts, eventsFacts: body.events_facts, gearFacts: body.gear_facts, vitalsFacts: body.vitals_facts, worldFacts: body.world_facts, obsFacts: body.obs_facts });
       turnBody = { ...body, report: sel.report }; facts = sel.facts;
       if (sel.brief) brief = sel.brief;
       if (sel.split) { lead = sel.varying || ''; numberLast = true; }
@@ -105,7 +109,7 @@ function ref({ selector, body, briefOf, pk, report, ctx, name, index, noSearch, 
   if (blocks.recentGame) prefetched = prefetched ? `${prefetched}\n\n${blocks.recentGame}` : blocks.recentGame;
   if (blocks.lastjoin) prefetched = prefetched ? `${prefetched}\n\n${blocks.lastjoin}` : blocks.lastjoin;
   const carried = blocks.failCarried; if (carried) prefetched = prefetched ? `${prefetched}\n\n${carried}` : carried;
-  const baseTurn = reportTurn(turnBody, { index, prefetched, searchNote, facts, lead, numberLast, lasting: lastingBlock });
+  const baseTurn = reportTurn(turnBody, { time: ctx ? clockAbs(recvAt / 1000, true) : '', prefetched, searchNote, facts, lead, numberLast, lasting: lastingBlock });
   return { brief, turn: baseTurn, prefetched, sel, selErr, turnBody, facts };
 }
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'assemble-test-'));
@@ -113,12 +117,12 @@ const root = liveWorld(path.join(T, 'AIPlayers'), game);
 const LIVE = liveReports(), briefRaw = briefRawOf(), whole = briefRaw.split('{{name}}').join('Claude');
 {
   const body = { report_id: 1, goal_rev: 2, report: { state: { world: { host: { name: 'CopperOre' } }, body: { me: { bag: { Wood: 2 } } } } } };
-  const a = assemble({ body, itemNames, brief: whole, blocks: { front: 'n:Wood' }, index: 'p:CopperOre Wood',
+  const a = assemble({ body, itemNames, brief: whole, blocks: { front: 'p:CopperOre Wood' },
     searchNote: 'find CopperBar', resultChain: 'g:gather:Wood', lasting: 'lasting Wood' });
   ok(a.brief.includes('"n:구리 광석"') && a.brief.includes('폐품 조각+재료 30~49% 회수') && a.turn.includes('"나무":2')
-    && a.turn.includes('g:gather:나무\n\np:CopperOre 나무\n\nn:나무\n\nfind 구리 주괴\n\nlasting Wood'),
+    && a.turn.includes('g:gather:나무\n\np:CopperOre 나무\n\nfind 구리 주괴\n\nlasting Wood'),
     'the brief ignores player collisions, the turn localizes facts and memory and preserves lasting');
-  ok(a.turnBody === body && body.report.state.body.me.bag.Wood === 2 && a.facts === 'g:gather:Wood' && a.prefetched === 'n:Wood',
+  ok(a.turnBody === body && body.report.state.body.me.bag.Wood === 2 && a.facts === 'g:gather:Wood' && a.prefetched === 'p:CopperOre Wood',
     'observation still receives the original report, facts and prefetched blocks');
 }
 const openMemory = createMemoryOpener(viewForCall);
@@ -147,15 +151,15 @@ for (const [label, rid, trigger] of SCENES) {
   const body = makePlanBody({ member: 'claude', world: W, report_id: +rid.slice(1), goal_rev: 22, report, sides: makeSideBundle(report, {}, { include: ['goal_facts', 'events_facts'] }) });
   const ctx = openMemory({ root, world: W, member: 'claude', game, report, goalFacts: body.goal_facts, eventsFacts: body.events_facts, recvAt: NOW * 1000, joinEnd: false, includeReportView: true, reportId: body.report_id });
   ctx.memTime = true;
-  const index = memoryIndex(ctx), pk = `${W}/claude`;
+  const pk = `${W}/claude`;
   for (const [cl, cfg] of CFGS) {
     for (const blocks of SUBSETS) for (const lastingBlock of ['', 'lasting block']) for (const noSearch of [false, true]) {
-      const searchNote = noSearch ? '이번 판단에는 기억 찾아보기(recall)를 쓸 수 없다(x).' : '이번 판단의 기억 찾아보기(recall): 최대 2번.';
+      const searchNote = noSearch ? '이번 판단에는 기억 찾아보기(recall)를 쓸 수 없다(x).' : '';
       const s1 = createSelector({ game, briefRaw, cfg, logsDir: null }), s2 = createSelector({ game, briefRaw, cfg, logsDir: null });
       for (const s of [s1, s2]) s.note(pk, { goal: { do: 'craft' } });
-      const o = ref({ selector: s1, body, briefOf: () => whole, pk, report, ctx, name: 'Claude', index, noSearch, recvAt: NOW * 1000, blocks, searchNote, lastingBlock });
-      const a = assemble({ selector: s2, body, brief: whole, index, searchNote, lasting: lastingBlock, blocks },
-        { pk, report, view: ctx.view || null, name: 'Claude', hostName: ctx.store.meta().hostName || '', recall: !!index || !noSearch, mem: ctx, nowSec: NOW, stock: body.stock, goalFacts: body.goal_facts, eventsFacts: body.events_facts });
+      const o = ref({ selector: s1, body, briefOf: () => whole, pk, report, ctx, name: 'Claude', noSearch, recvAt: NOW * 1000, blocks, searchNote, lastingBlock });
+      const a = assemble({ selector: s2, body, brief: whole, searchNote, lasting: lastingBlock, blocks },
+        { pk, report, view: ctx.view || null, name: 'Claude', hostName: ctx.store.meta().hostName || '', recall: !noSearch, mem: ctx, nowSec: NOW, stock: body.stock, goalFacts: body.goal_facts, eventsFacts: body.events_facts });
       n++; if (!sameOut(a, o) || a.error || !bagRules(a.brief)) bad.push(`${label} ${cl} ${Object.keys(blocks).join('+') || '-'} ${lastingBlock ? 'lasting' : ''} ${noSearch ? 'nosearch' : ''}`);
     }
   }
@@ -169,9 +173,9 @@ ok(!bad.length && n === SCENES.length * CFGS.length * SUBSETS.length * 4, `assem
 { const report = LIVE.r14.report, body = { report_id: 14, goal_rev: 22, report };
   const boom = { on: () => true, select: () => { throw new Error('boom in select'); } };
   const blocks = { pf: 'pf', recentGame: 'rg', lastjoin: 'lj' };
-  const a = assemble({ selector: boom, body, brief: whole, index: 'idx', searchNote: 'note', lasting: 'L', blocks }, { report });
-  const o = ref({ selector: boom, body, briefOf: () => whole, pk: '', report, ctx: null, name: 'Claude', index: 'idx', noSearch: true, recvAt: NOW * 1000, blocks, searchNote: 'note', lastingBlock: 'L' });
-  ok(a.sel === null && a.brief === stripSoloCoop(whole, report) && !a.brief.includes('coop') && a.turn === reportTurn(body, { index: 'idx', prefetched: 'pf\n\nrg\n\nlj', searchNote: 'note', lasting: 'L' }) && a.turnBody === body && a.facts === '',
+  const a = assemble({ selector: boom, body, brief: whole, searchNote: 'note', lasting: 'L', blocks }, { report });
+  const o = ref({ selector: boom, body, briefOf: () => whole, pk: '', report, ctx: null, name: 'Claude', noSearch: true, recvAt: NOW * 1000, blocks, searchNote: 'note', lastingBlock: 'L' });
+  ok(a.sel === null && a.brief === stripSoloCoop(whole, report) && !a.brief.includes('coop') && a.turn === reportTurn(body, { prefetched: 'pf\n\nrg\n\nlj', searchNote: 'note', lasting: 'L' }) && a.turnBody === body && a.facts === '',
     'a selection that throws: sel null, whole brief minus coop for solo, the report as it is in the turn');
   const aMulti = assemble({ selector: null, body, brief: whole }, { report, multiMember: true });
   ok(aMulti.brief === whole && aMulti.brief.includes('- state.world.team.coop'),
@@ -189,12 +193,12 @@ ok(!bad.length && n === SCENES.length * CFGS.length * SUBSETS.length * 4, `assem
   let calls = 0; const spy = { ...t, asm: { assemble: (o, si) => { calls++; return t.asm.assemble(o, si); } } };
   const report = structuredClone(LIVE.r12.report);
   const sc = { world: W, member: 'claude', name: 'Claude', report_id: 12, goal_rev: 22, recvAt: NOW * 1000, mem_state: null,
-    select_in: { on: true, switches: { cut: true, facts: true, brief: true }, memoryIndex: true, memTime: true, joinEnd: false, view0: null, hostName: '', lastKinds: ['craft'], prefetchedFlag: true, recall: true, nowSec: NOW },
-    blocks: { index: 'index', pf: 'pf block', front: '', failCarried: 'carried', searchNote: 'note', lasting: 'lasting' }, body: { report } };
+    select_in: { on: true, switches: { cut: true, facts: true, brief: true }, memTime: true, joinEnd: false, view0: null, hostName: '', lastKinds: ['craft'], prefetchedFlag: true, recall: true, nowSec: NOW },
+    blocks: { pf: 'pf block', front: '', failCarried: 'carried', searchNote: 'note', lasting: 'lasting' }, body: { report } };
   const r1 = await rebuildScene(spy, T, 'x', sc);
   const directSel = createSelector({ game: null, briefRaw, cfg: { promptSelect: true, selectCut: true, selectFacts: true, selectBrief: true }, logsDir: null });
   directSel.note(`${W}/claude`, { plan: [{ do: 'craft' }] });
-  const d1 = assemble({ selector: directSel, body: { report_id: 12, goal_rev: 22, report }, brief: whole, index: 'index', searchNote: 'note', lasting: 'lasting', blocks: { pf: 'pf block', front: '', lastjoin: '', failCarried: 'carried' } },
+  const d1 = assemble({ selector: directSel, body: { report_id: 12, goal_rev: 22, report }, brief: whole, searchNote: 'note', lasting: 'lasting', blocks: { pf: 'pf block', front: '', lastjoin: '', failCarried: 'carried' } },
     { pk: `${W}/claude`, report, view: null, name: 'Claude', hostName: '', recall: true, mem: null, nowSec: NOW, stock: undefined, goalFacts: undefined });
   ok(calls === 1 && r1.brief === d1.brief && r1.turn === d1.turn && JSON.stringify(r1.chunks) === JSON.stringify(d1.sel?.log?.varying_ids || d1.sel?.log?.sections || null) && r1.turn.includes('pf block\n\ncarried'), `rebuildScene goes through assemble once and matches direct assemble (${r1.turn.length} chars)`);
   let threw = false; try { await rebuildScene({ ...t, asm: null }, T, 'x', sc); } catch { threw = true; }
@@ -204,7 +208,7 @@ ok(!bad.length && n === SCENES.length * CFGS.length * SUBSETS.length * 4, `assem
     'new scene rebuilds recent answers after front, old scenes remain unchanged');
   const off = { ...sc, select_in: { ...sc.select_in, on: false } };
   const r2 = await rebuildScene(spy, T, 'x', off);
-  const d2 = assemble({ selector: null, body: { report_id: 12, goal_rev: 22, report }, brief: whole, index: 'index', searchNote: 'note', lasting: 'lasting', blocks: { pf: 'pf block', front: '', lastjoin: '', failCarried: 'carried' } },
+  const d2 = assemble({ selector: null, body: { report_id: 12, goal_rev: 22, report }, brief: whole, searchNote: 'note', lasting: 'lasting', blocks: { pf: 'pf block', front: '', lastjoin: '', failCarried: 'carried' } },
     { pk: `${W}/claude`, report, view: null, name: 'Claude', hostName: '', recall: true, mem: null, nowSec: NOW, stock: undefined, goalFacts: undefined });
   ok(calls === 2 && r2.brief === d2.brief && r2.turn === d2.turn && r2.chunks === null, 'and with the selection off'); }
 
@@ -242,7 +246,7 @@ ok(!bad.length && n === SCENES.length * CFGS.length * SUBSETS.length * 4, `assem
     report.timeline = [{ kind: 'step_end', ago_s: 0, step: sc.stopped.at, outcome: sc.outcome, basis: sc.basis }];
     report.state.work.plan = { stopped: sc.stopped };
     const body = { member: 'claude', world: W, report_id: 91, goal_rev: 23, report, goal_facts: goalFrom(report), events_facts: eventsFrom(report) };
-    const a = assemble({ selector: sel, body, brief: whole, index: '', searchNote: '', lasting: '', blocks: {} },
+    const a = assemble({ selector: sel, body, brief: whole, searchNote: '', lasting: '', blocks: {} },
       { pk: `${W}/claude`, report, view: null, name: 'Claude', hostName: 'Luminous', recall: true, mem: null, nowSec: NOW, goalFacts: body.goal_facts, eventsFacts: body.events_facts });
     ok(a.sel?.split === true && a.sel.log.varying_ids.includes('b.r.stalled')
       && a.turn.includes('- goal_stalled는 목표가 막혔거나 실행 결과를 확인하지 못해 끝났다는 뜻이다. timeline step_end에서 결과·까닭')

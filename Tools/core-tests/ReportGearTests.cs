@@ -90,6 +90,11 @@ public static class ReportGearTests
         };
         Check(AIReportGear.RenderPending(f.Maintenance.Pending) == "진행 중 정비(upgrade, station:UpgradeForge@2,1, 원래 슬롯 12): 투입 양쪽 확인, 레벨 변화 미확인, 가방 회수 미확인, 요청 처리 대기 중. 대기 중",
             "RG3-0 RenderPending game-facing format");
+        string name = AIMaintenanceFacts.LeftoverName("CopperMiningPick", 3), left = $"네 업그레이드 칸에 {name}이(가) 남아 있음 — 어디서든 maintain recover로 가방에 꺼낼 수 있고, 꺼내기 전에는 다른 장비를 업그레이드할 수 없음";
+        f.Maintenance.Pending = new MaintenanceSlotFact { Mode = "recover", ItemId = "CopperMiningPick", PutConfirmed = true, Leftover = name };
+        bool shown = name == "CopperMiningPick(레벨 3)" && AIReportGear.MaintenanceOngoingText(f) == left;
+        f.Maintenance.Pending.Observation = "처리 미확인";
+        Check(shown && AIReportGear.MaintenanceOngoingText(f) == left + ". 처리 미확인", "RG3-0 gear left in the own upgrade slot is one line of its own: " + AIReportGear.MaintenanceOngoingText(f));
 
         Check(AIReportGear.FirstRepairField(f, Esc) == AIFirstRepairRules.Json(new FirstRepairPick { Form = 'b', Field = AIFirstRepairRules.Field, Text = AIFirstRepairRules.TextFb }, Esc),
             "RG3-0 first_repair_station Fb matches AIFirstRepairRules");
@@ -428,9 +433,10 @@ public static class ReportGearTests
     static void Rg3_6()
     {
         Check(AIReportGear.ShortageHint("repair", true) == "상자 꺼내기·장비 분해(maintain salvage)로 폐품 조각 확보 필요"
+              && AIReportGear.ShortageHint("reinforce", true) == AIReportGear.ShortageHint("repair", true) && AIReportGear.ShortageHint("reinforce", false) == "상자 꺼내기/준비 필요"
               && AIReportGear.ShortageHint("upgrade", true) == "상자 꺼내기/준비 필요"
               && AIReportGear.ShortageHint("repair", false) == "상자 꺼내기/준비 필요",
-            "RG3-6 ShortageHint adds maintain salvage hint only on repair ScrapPart shortage");
+            "RG3-6 ShortageHint adds maintain salvage hint only on a repair / reinforce ScrapPart shortage");
         var mt = RoslynRules.Parse("AIMaintenance.cs");
         var mr = RoslynRules.Parse("AIMaintenance.Results.cs");
         var mf = RoslynRules.Parse("AIMaintenance.Facts.cs");
@@ -529,7 +535,7 @@ public static class ReportGearTests
         f.Shortage = new MaintenanceShortageFact
         {
             Unix = 1794320000, GoalRev = 4, Mode = "repair", TargetItemId = "CopperMiningPick", TargetSlot = 0, Where = "station:SalvageAndRepairStation@-80,33",
-            Items = new List<ShortageItemFact> { new ShortageItemFact { ItemId = "ScrapPart", Need = 5, Have = 2, Lack = 3 } }
+            Items = new List<ShortageItemFact> { new ShortageItemFact { ItemId = "ScrapPart", Need = 5, Have = 2, Lack = 3, Bag = 4 } }
         };
         f.Inventory.HasDamagedGear = true;
         string json = AIReportGear.BridgeJson(f, Esc);
@@ -546,7 +552,7 @@ public static class ReportGearTests
               && doc.GetProperty("repair_station").GetProperty("known").GetBoolean()
               && shortage.GetProperty("item").GetString() == "ScrapPart"
               && shortage.GetProperty("need").GetInt32() == 5 && shortage.GetProperty("have").GetInt32() == 2
-              && shortage.GetProperty("lack").GetInt32() == 3,
+              && shortage.GetProperty("lack").GetInt32() == 3 && shortage.GetProperty("bag").GetInt32() == 4 && f.Shortage.Clone().Items[0].Bag == 4,
             "RG3-8 BridgeJson parses cleanly with all v:2 fields including has_damaged_gear");
         Check(AIReportGear.BridgeJson(null, Esc) == "{\"v\":0}", "RG3-8 BridgeJson null -> v:0");
 

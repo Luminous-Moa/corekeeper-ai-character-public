@@ -311,6 +311,9 @@ public static class BaseCraftTests
         var badTmp = AIWorldBaseLoad.Load(P, Io()); bool badTmpOk = badTmp != null && badTmp.MainBase().x == 5 && saves == 0;
         disk.Clear(); disk[P + ".bad"] = "{ broken"; saves = 0;
         var onlyBad = AIWorldBaseLoad.Load(P, Io()); bool onlyBadOk = onlyBad != null && onlyBad.MainBase().x == 0 && saves == 1;
+        disk.Clear(); disk[P + ".old"] = good.Write(); saves = 0;   // a save cut between its two moves
+        var old = AIWorldBaseLoad.Load(P, Io());
+        Program.Check(old != null && old.MainBase().x == 5 && old.Outposts.Count == 1 && saves == 0, "BC 2 S4: bases.json left only as .old: the main base and the outpost read from it, not a first fill from the members (which knows no outposts)");
         disk.Clear(); saves = 0;
         var first = AIWorldBaseLoad.Load(P, Io()); bool firstOk = first != null && first.MainBase().x == -81 && saves == 1;
         // 기준판 합본 확인 B1: a member folder mid-replace (no memory.json, a whole .tmp or .old) is read from that file; a file

@@ -59,6 +59,12 @@ public static class PlanProtocolTests
         var none = AIPlanProtocol.Read("{\"ok\":true,\"answer\":{\"decision\":\"keep\",\"valuable\":[1]}}").Answer;
         Program.Check(v?.Valuable != null && v.Valuable.Count == 2 && v.Valuable["CopperOre"] == false && v.Valuable["TinOre"] && none?.Valuable == null,
             "plan answer reads boolean valuable-kind changes only");
+        // the deep thought's angle for exploring: the value, null, none, no "deep"
+        int? Angle(string deep) => AIPlanProtocol.Read("{\"ok\":true" + deep + "}").Deep?.Angle;
+        var set = AIPlanProtocol.Read("{\"ok\":true,\"deep\":{\"on\":false,\"explore_angle\":{\"v\":90,\"at\":1798178400123}}}").Deep;
+        Program.Check(set.Angle == 90 && set.AngleAt == 1798178400123L && Angle(",\"deep\":{\"on\":true,\"explore_angle\":{\"v\":0,\"at\":1}}") == 0 && Angle(",\"deep\":{\"on\":true,\"explore_angle\":{\"v\":null,\"at\":1}}") == null
+            && Angle(",\"deep\":{\"on\":true}") == null && Angle(",\"deep\":{\"on\":true,\"explore_angle\":{\"v\":360,\"at\":1}}") == null && Angle(",\"deep\":{\"on\":true,\"explore_angle\":{\"v\":\"90\",\"at\":1}}") == null
+            && AIPlanProtocol.Read("{\"ok\":true}").Deep == null, "deep.explore_angle: 0-359, also while the deep thought is not ready; null, none or another value is no angle; without \"deep\" nothing is said");
         // 기억 SQLite B10: memdb_note read (top level only); a key the reader does not know is dropped, the rest read as before
         var mn = AIPlanProtocol.Read("{\"ok\":true,\"error\":null,\"answer\":{\"decision\":\"hold\",\"memdb_note\":\"in the answer\"},\"memdb_future\":{\"x\":[1,2]},\"memdb_note\":\"[기억] Claude: 기억 DB 읽기 돌아옴\",\"recall_summary\":\"about o:3050(1)\"}");
         var mn0 = AIPlanProtocol.Read("{\"ok\":true,\"error\":null,\"answer\":{\"decision\":\"hold\"},\"recall_summary\":\"\"}");

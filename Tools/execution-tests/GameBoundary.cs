@@ -48,6 +48,8 @@ public static partial class AIBase
     // the chest a look goal just opened (the report's line): what the craft rules noted
     public static int2 LookedTile; public static long LookedUnix;
     internal static void NoteLooked(int2 tile, long unix) { LookedTile = tile; LookedUnix = unix; }
+    public static int ButtonChestNotes;
+    public static void NoteButtonChests(World server, Entity player, Entity station) { ButtonChestNotes++; }
     public static bool TestBasesLoaded = true;
     public static AIWorldBaseSet TestBaseSet = new AIWorldBaseSet();
     private static int _mainMoveVersion;
@@ -65,6 +67,7 @@ public static partial class AIBase
         _states.Clear();
         LookedTile = default;
         LookedUnix = 0;
+        ButtonChestNotes = 0;
         TestBasesLoaded = true;
         TestBaseSet = new AIWorldBaseSet();
         _mainMoveVersion = 0;
@@ -100,6 +103,11 @@ public sealed class InventorySkill : StubWorkSkill
     public AIInventoryMove Move;
     public bool IsSalvageTake => Move != null && Move.salvageTake;
     public bool DirectUse => Move != null && Move.mode == "use" && Move.goal != null && Move.goal.kind == GoalKind.Use;
+    public bool DirectUseScanItem;
+    public bool DirectUseEarlyDone;
+    public int UncommittedUseWork => DirectUse ? Math.Max(0, ConfirmedWork - _useCommittedWork) : 0;
+    internal bool DirectUseMatchesGoal(AIGoal g) => DirectUse && g != null && ReferenceEquals(Move?.goal, g);
+    private int _useCommittedWork;
     public bool PreSendSightLost;
     public bool UseInputSent;
     public int ConfirmedWork;
@@ -122,6 +130,11 @@ public sealed class InventorySkill : StubWorkSkill
         Move.goal = g;
         if (ErrandGoal != null) ErrandGoal = g;
     }
+    internal void RebindDirectUseGoal(AIGoal g)
+    {
+        if (!DirectUse || g == null || g.kind != GoalKind.Use) return;
+        Move.goal = g;
+    }
     // a failed end: recorded for the chest as the product's ErrandEnd does, except the sort's time limit under a sort_chest goal
     public void FailErrandForTest(string reason, ErrandFailKind kind = ErrandFailKind.Other, bool unseen = false)
     {
@@ -143,8 +156,10 @@ public sealed class InventorySkill : StubWorkSkill
     {
         UseInputSent = true;
         ConfirmedWork = amount;
+        _useCommittedWork = Math.Max(0, amount);
         CompletedCalls++;
         if (isFood) AteCalls++;
+        if (amount > 0) AIInventory.MovedForTake += amount;
         AIInventory.Observed = true;
         AIInventory.LastResultText = reason ?? "";
         Status = SkillStatus.Done;
@@ -238,6 +253,7 @@ public static partial class AIMaintenance   // maintenance boundary + verbatim e
         public bool TakeArrivedSeen;
         public int HeldBeforeTake;
         public string OwnTakeDone;
+        public string Leftover;
         public bool Upgraded;
         public bool Posted;
         public int PostedRev = -1;
@@ -247,6 +263,9 @@ public static partial class AIMaintenance   // maintenance boundary + verbatim e
         public string Lost;
         public bool LostFresh;
         public string AutoNote = "";
+        public JudgedEntry Mark;
+        public readonly Dictionary<ObjectID, int> NearBefore = new Dictionary<ObjectID, int>();
+        public bool DrewNear => NearBefore.Count > 0;
         internal void SetObservation(string obs) { Observation = obs ?? ""; RetainRunId = 0; }
         internal void RetainSalvageInput() { Posted = false; PostedKind = "put"; }
     }
@@ -303,6 +322,7 @@ public static partial class AIMaintenance   // maintenance boundary + verbatim e
     private static void RebindForge(World world, Pending p) { }
     private static void RebindSalvage(World world, Pending p, Entity found = default(Entity)) { RebindSalvageCalls++; }
     private static int HeldCount(World world, Entity player, ContainedObjectsBuffer item) => 0;
+    private static void ObserveLeftover(World world, Entity player, State s) { }
     private static void ObserveUpgrade(World world, Entity player, Pending p) { }
     private static void ObserveLoss(World world, Entity player, Pending p) { }
     private static string SettleReturn(World world, Entity player, State s, Pending p, out bool got, int runId = 0) { got = false; return ""; }
@@ -360,8 +380,20 @@ public static partial class AIMaintenance   // maintenance boundary + verbatim e
 
     public static string CheckGoal(World world, Entity player, ObjectID item, int slot, string mode, string where, int[] slots = null, bool all = false, string from = null) => null;
     public static int[] RemainingRepairSlots() => null;
+    public static readonly HashSet<ObjectID> FetchItems = new HashSet<ObjectID>();
+    internal static bool IsFetchItem(ObjectID item) => item == ObjectID.ScrapPart || FetchItems.Contains(item);
+    private static string Report(World world, Entity player) => "";
+    // The slot as the game's durability and mode rules judge it, from AIInventory.TestSlots.
+    private static RepairSlotProbe ProbeRepairSlot(World world, Entity player, int slot, string mode)
+    {
+        if (!AIInventory.Read(world, player, slot, out var x)) return new RepairSlotProbe { ReadFailed = true };
+        bool full = x.amount >= AIMaintenanceRules.TargetAmount(mode, x.maxDurability);
+        return new RepairSlotProbe { ItemId = x.objectID.ToString(), Variation = x.variation, Eligible = !full, AlreadyFull = full };
+    }
+    private static List<MaintSlotRank> QueueRanks(World world, Entity player, string mode, out bool readFailed) { readFailed = false; return new List<MaintSlotRank>(); }
     public static string GoalWhere(World world, Entity player, string mode, string where) => where;
-    public static void PinSalvage(World world, Entity player, AIGoal g) { }
+    public static void PinSalvage(World world, Entity player, AIGoal g, List<SlotPin> pins = null) { }
+    internal static bool Waiting(World world, Entity player) => false;
     public static bool SalvageUnconfirmedResult;
     public static bool SalvageUnconfirmed(World world, Entity player, AIGoal g, out string fact) { fact = SalvageUnconfirmedResult ? "unconfirmed" : null; return SalvageUnconfirmedResult; }
     public static bool GoalDoneResult;
@@ -371,7 +403,7 @@ public static partial class AIMaintenance   // maintenance boundary + verbatim e
     public static string PartialDoneSummaryResult = "";
     public static string AlternativeStationNoteResult = "";
     public static int OnGoalSetCalls, OnGoalEndedCalls;
-    public static void OnGoalSet(World world, Entity player, AIGoal g) { OnGoalSetCalls++; }
+    public static void OnGoalSet(World world, Entity player, AIGoal g, List<SlotPin> pins = null) { OnGoalSetCalls++; }
     public static void OnGoalEnded() { OnGoalEndedCalls++; }
     public static string PartialDoneSummary() => PartialDoneSummaryResult;
     public static string AlternativeStationNote(World world, Entity player, string mode, string excludeWhere) => AlternativeStationNoteResult;
@@ -477,7 +509,7 @@ public static partial class AIMaintenance   // maintenance boundary + verbatim e
         RebindSalvageCalls = 0; ResumesItResult = false;
         PendingOptionsSig = null; CommittedSigs.Clear();
         SalvageUnconfirmedResult = false; GoalDoneResult = false; GoalDoneFactResult = null;
-        GoalDoneHook = null; ConfirmedRepairCountResult = 0; PartialDoneSummaryResult = ""; AlternativeStationNoteResult = ""; ConfirmSalvageDoneResult = true; OnGoalSetCalls = 0; OnGoalEndedCalls = 0;
+        FetchItems.Clear(); GoalDoneHook = null; ConfirmedRepairCountResult = 0; PartialDoneSummaryResult = ""; AlternativeStationNoteResult = ""; ConfirmSalvageDoneResult = true; OnGoalSetCalls = 0; OnGoalEndedCalls = 0;
     }
 }
 public static class AIFirstRepair   // backed by real Core/AIFirstRepairRules.FirstRepairState (stage 8a H9)

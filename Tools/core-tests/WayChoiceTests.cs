@@ -252,7 +252,8 @@ public static class WayChoiceTests
             ("farm-harvest", "farm", "farm:harvest:attack:n2:8,9;8,10", "harvest", "", "", true, 8, 9, "수확 (8,9)"),
             ("maintain-repair", "maintain", "maintain:repair:1.1:s12:WoodSword:2.1:i0:max100:one", "repair", "WoodSword", "", true, -81, 33, "수리 WoodSword (-81,33)"),
             ("maintain-salvage", "maintain", "maintain:salvage:1.1:s12:WoodSword:2.1:i0:one", "salvage", "WoodSword", "", true, -81, 33, "분해 WoodSword (-81,33)"),
-            ("maintain-upgrade", "maintain", "maintain:upgrade:1.1:s12:WoodSword:2.1:i0:level1>2:one", "upgrade", "WoodSword", "", true, -81, 33, "강화 WoodSword (-81,33)"),
+            ("maintain-reinforce", "maintain", "maintain:reinforce:1.1:s12:WoodSword:2.1:i-1:max200:one", "reinforce", "WoodSword", "", true, -81, 33, "강화 WoodSword (-81,33)"),
+            ("maintain-upgrade", "maintain", "maintain:upgrade:1.1:s12:WoodSword:2.1:i0:level1>2:one", "upgrade", "WoodSword", "", true, -81, 33, "업그레이드 WoodSword (-81,33)"),
             ("maintain-recover", "maintain", "maintain:recover:1.1:p3:WoodSword:2.1:i0:level1>2:one", "recover", "WoodSword", "", true, -81, 33, "정비 회수 WoodSword (-81,33)"),
             ("maintain-salvage-return", "maintain", "maintain:salvage_return:1.1:p3", "salvage_return", "WoodSword", "", true, -81, 33, "분해대 회수 WoodSword (-81,33)"),
             ("inv-equip", "inventory", "inventory:equip:10:40", "equip", "CopperSword", "", false, 0, 0, "장착 CopperSword"),
@@ -269,7 +270,6 @@ public static class WayChoiceTests
             ("inv-quickstack-nearby", "inventory", "inventory:quickstack_nearby:0.0:0", "quickstack_nearby", "", "", false, 0, 0, "근처 상자 빠른 쌓기"),
             ("inv-sort-chest", "inventory", "inventory:sort_chest:42.1:0", "sort_chest", "", "", false, 0, 0, "열린 상자 정렬"),
             ("inv-quickstack-chest", "inventory", "inventory:quickstack_chest:42.1:0", "quickstack_chest", "", "", false, 0, 0, "열린 상자 빠른 쌓기"),
-            ("inv-preset-2", "inventory", "inventory:preset:0.0:1", "preset", "", "", false, 0, 0, "프리셋 2 전환"),
             ("inv-errand-take", "inventory", "inventory:errand_take:5,2:102:-1:-1:1", "errand_take", "CopperOre", "", false, 0, 0, "상자 꺼내기 CopperOre (5,2)"),
             ("inv-errand-store", "inventory", "inventory:errand_store:5,2:102:0:10:4", "errand_store", "CopperOre", "", false, 0, 0, "상자 보관 CopperOre (5,2)"),
             ("inv-errand-equip", "inventory", "inventory:errand_equip:5,2:105:-1:-1:1", "errand_equip", "CopperSword", "", false, 0, 0, "상자 장착 CopperSword (5,2)"),
@@ -318,7 +318,7 @@ public static class WayChoiceTests
             foreach (var mo in modes) if (AIChoiceHead.Verb(kind, mo) == fallback) unmappedModes.Add($"{kind}:{mo}");
         }
         CheckModes("farm", "농사", new[] { "hoe", "water", "plant", "harvest", "fill" });
-        CheckModes("maintain", "정비", new[] { "repair", "salvage", "upgrade", "recover", "salvage_return" });
+        CheckModes("maintain", "정비", new[] { "repair", "reinforce", "salvage", "upgrade", "recover", "salvage_return" });
         CheckModes("smelt", "가공", new[] { "put", "take", "clear" });
         CheckModes("cook", "요리", new[] { "put", "fill", "take", "clear", "clearout" });
         CheckModes("attack", "공격", new[] { "secondary", "summon" });

@@ -9,7 +9,6 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 import { findGame } from '../memory.mjs';
 import { stateOf, STATES, wants, maintainGoal, currentShortages, salvageable, hostKnowledge, retrieve, viewForCall, loadTable } from '../select-retrieve.mjs';
 import { dropRules, splitBrief, composeBrief } from '../select-brief.mjs';
-import { fallbackQueries, codeQueries } from '../front.mjs';
 import { createSelector } from '../select.mjs';
 import { briefRawOf } from './assemble-drive.mjs';
 import { gearFacts as GF, goalFacts as GL } from './report-fixture.mjs';
@@ -41,6 +40,9 @@ const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`
     && g.maintenance.hasSalvage && g.shortages.list[0].lack === 3 && g.firstRepair.shown
     && gNull.known && gNull.hasDamagedGear === null,
     'readGearFacts reads all v2 fields cleanly including has_damaged_gear bool|null');
+  const deep = { at: 1, next: 2, applied: 0, new: [], bag: { line: '', items: [] } };
+  ok(readGearFacts(GF({ deep })).deep === deep && g.deep === null && readGearFacts(GF({ deep: 'x' })).deep === null && readGearFacts(null).deep === null,
+    'the deep thought\'s gear list is handed on as sent; none, a bad one or no gear facts → null');
 
   for (const [label, val, prefix] of [
     ['missing', undefined, 'body.gear_facts missing'],
@@ -153,6 +155,17 @@ const briefRaw = briefRawOf();
     'hostKnowledge modList reads gf.maintainOptions.shown with no maintain_options text fallback');
 }
 
+// 5a. a reinforcement's two lacking materials
+{
+  const goal = GL({ now: { do: 'maintain', item: 'CopperSword', count: 1, mode: 'reinforce', slot: 4 } });
+  const short = (mode) => GF({ shortages: { mode, item: 'CopperSword', slot: 4, list: [{ item: 'ScrapPart', need: 2, have: 0, lack: 2 }, { item: 'CopperBar', need: 3, have: 1, lack: 2 }] } });
+  const r = { state: { body: { me: { bag: { CopperBar: 1 } } } } };
+  const cs = currentShortages(game, r, goal, short('reinforce'));
+  ok(cs.goal?.mode === 'reinforce' && cs.goal.slot === '4' && cs.list.map((x) => `${x.name} ${x.lack}`).join() === 'ScrapPart 2,CopperBar 2',
+    'a reinforce goal carries both lacking materials', JSON.stringify(cs));
+  ok(currentShortages(game, r, goal, short('repair')).list.length === 0, 'the shortage of a repair is not the reinforcement\'s');
+}
+
 // 5. maintainGoal (now.slot & last), currentShortages (gf.shortages), salvageable (gf.brokenSlots)
 {
   const r = {
@@ -186,6 +199,13 @@ const briefRaw = briefRawOf();
   const csNone = currentShortages(game, r, glNow, null);
   ok(cs.list.length === 1 && cs.list[0].name === 'ScrapPart' && cs.list[0].lack === 4 && cs.list[0].bagNow === 1 && csNone.list.length === 0,
     'currentShortages reads gear_facts.shortages with no text regex fallback');
+  {
+    const now = (bag, fact) => currentShortages(game, { state: { body: { me: { bag: { ScrapPart: bag } } } } }, glNow, GF({ shortages: { mode: 'repair', item: 'CopperMiningPick', slot: 14, list: [{ item: 'ScrapPart', ...fact }] } })).list.length;
+    ok(now(3, { need: 3, have: 0, lack: 3, bag: 3 }) === 1, 'a bag that holds only what is kept for others still lacks');
+    ok(now(6, { need: 3, have: 0, lack: 3, bag: 3 }) === 0 && now(5, { need: 3, have: 0, lack: 3, bag: 3 }) === 1 && now(2, { need: 3, have: 2, lack: 1, bag: 1 }) === 0,
+      'what came into the bag since the judgement fills the lack');
+    ok(now(5, { need: 5, have: 1, lack: 4 }) === 0 && now(4, { need: 5, have: 1, lack: 4 }) === 1, 'a fact without the bag count is judged by the bag as before');
+  }
   const salv = salvageable(game, r, glNow, gfShort);
   ok(salv.map((s) => s.slot).join(',') === '4,5',
     `salvageable sorts by gear_facts.broken_bag_slots (slot 4 before slot 5 despite text) and excludes target slot 14: ${salv.map((s) => s.slot).join(',')}`);
@@ -256,29 +276,6 @@ const briefRaw = briefRawOf();
   ok(!dropRules(base, { gearFacts: { v: 99 }, goalFacts: GL() }).has('b.do.maintain')
     && !dropRules(base, { gearFacts: GF(), goalFacts: { v: 99 } }).has('b.do.maintain'),
     'mismatched gear_facts or goal_facts version keeps b.do.maintain conservatively');
-}
-
-// 7. front.mjs value switches
-{
-  const rGear = { wake: { trigger: 'gear_worn' }, timeline: [{ kind: 'gear_alert', ago_s: 1, text: 'WoodMiningPick[슬롯 0] 0% 부서짐' }], state: { work: {}, body: { me: { hand: 'WoodSword — 닳음' } }, world: {} }, recent: {} };
-  const fqKnown = fallbackQueries(rGear, { gearFacts: GF({ alert: { has: true, trigger: 'gear_worn', items: ['CopperMiningPick'] } }) });
-  const fqHand = fallbackQueries(rGear, { gearFacts: GF({ hand: { item: 'IronMiningPick', slot: 0, wear: 'worn', broken: false, worn: true } }) });
-  const fqUnknown = fallbackQueries(rGear, { gearFacts: null });
-  ok(fqKnown.some((q) => q.q === 'game' && q.target === 'CopperMiningPick')
-    && fqHand.some((q) => q.q === 'game' && q.target === 'IronMiningPick')
-    && !fqUnknown.some((q) => q.q === 'game'),
-    'front.fallbackQueries reads gear_facts alert.items[0] || hand.item with no text fallback');
-
-  const rReplan = { wake: { trigger: 'action_replan' }, timeline: [{ kind: 'gear_alert', ago_s: 1, text: 'x' }], state: { work: { plan: { now: 'gather CopperOre 5' } }, body: { me: { hand: 'CopperMiningPick — 닳음' } }, world: {} }, recent: {} };
-  const cqWorn = codeQueries(rReplan, { game, gearFacts: GF({ hand: { item: 'CopperMiningPick', slot: 0, wear: 'worn', broken: false, worn: true } }) });
-  const cqAlert = codeQueries(rReplan, { game, gearFacts: GF({ alert: { has: true, trigger: 'gear_broken', items: ['CopperMiningPick'] } }) });
-  const cqOk = codeQueries(rReplan, { game, gearFacts: GF() });
-  const cqUnknown = codeQueries(rReplan, { game, gearFacts: null });
-  ok(cqWorn.some((q) => q.target === 'SalvageAndRepairStation')
-    && cqAlert.some((q) => q.target === 'SalvageAndRepairStation')
-    && !cqOk.some((q) => q.target === 'SalvageAndRepairStation')
-    && !cqUnknown.some((q) => q.target === 'SalvageAndRepairStation'),
-    'front.codeQueries reads gear_facts hand.worn || hand.broken || alert.has with no text fallback');
 }
 
 // 8. select.mjs logs gear_facts_warning

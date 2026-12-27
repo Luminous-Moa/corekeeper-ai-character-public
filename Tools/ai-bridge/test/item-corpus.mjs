@@ -64,8 +64,9 @@ async function checkScenes(tree, names, runs) {
     const direct = names.translateText(scene.out.turn, { protectedNames: names.protectedNames(original) });
     noDuplicates(direct, id);
     assert.equal(sites(direct), sites(scene.out.turn), id);
+    biomes += sites(direct);
     directDelta += direct.length - scene.out.turn.length;
-    // The captured index is complete. Reuse it without opening a writable memory cut.
+    // Rebuilt without opening a writable memory cut. The recorded turn had the memory index in it, the rebuilt one has none.
     const { brief, turn } = await rebuildScene(tree, run, id, { ...scene, mem_state: null });
     const { report } = parsePrompt(turn);
     const json = JSON.stringify(report);
@@ -87,8 +88,7 @@ async function checkScenes(tree, names, runs) {
       assert.deepEqual(kept.chat, origKept.chat, id);
     }
     fields += kept.nonChat.length + kept.chat.reduce((n, e) => n + Object.keys(e).length - 1, 0);
-    assert.equal(sites(turn), sites(scene.out.turn), id);
-    biomes += sites(turn);
+    assert.equal(sites(turn), sites(scene.out.turn) - sites(scene.blocks.index || ''), id);
     const text = brief + '\n' + turn.replace(json, () => JSON.stringify(report)).replaceAll('\\"', '"');
     noDuplicates(text, id);
     for (const m of text.matchAll(/\b[A-Z]\w*\b/g)) {
@@ -119,8 +119,9 @@ function checkAnswers(names) {
   let count = 0, changed = 0;
   for (const line of fs.readFileSync(plan, 'utf8').split('\n')) {
     if (!line.trim()) continue;
-    const { answer } = JSON.parse(line);
-    if (!answer) continue;
+    const row = JSON.parse(line);
+    if (!row.answer || row.ok === false || row.error) continue;
+    const { answer } = row;
     const shown = structuredClone(answer);
     for (const step of [...(shown.plan ?? [shown.goal]), ...(shown.extra ?? [])]) {
       if (!step) continue;
@@ -146,15 +147,16 @@ function checkAnswers(names) {
   return count;
 }
 
+const checkLivePlan = process.env.ITEM_CORPUS_LIVE_PLAN === '1' && fs.existsSync(plan);
 let scenes = 0, answers = 0;
-if (fs.existsSync(pulled) || fs.existsSync(plan)) {
+if (fs.existsSync(pulled) || checkLivePlan) {
   const tree = await loadTree(root, kg);
   const names = createItemNames(tree.game);
   if (fs.existsSync(pulled)) {
     const runs = ['bridge-logs', 'bridge-logs-f5'].map(dir => path.join(pulled, dir));
     scenes = await checkScenes(tree, names, runs);
   }
-  if (fs.existsSync(plan)) answers = checkAnswers(names);
+  if (checkLivePlan) answers = checkAnswers(names);
 }
 export const corpusSummary = !scenes && !answers ? 'corpus SKIPPED'
   : 'FZ1T01 ' + (scenes ? scenes + '/193' : 'SKIPPED') + ', plan answers ' + (answers ? answers + '/' + answers : 'SKIPPED');

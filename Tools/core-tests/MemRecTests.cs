@@ -33,7 +33,7 @@ public static class MemRecTests
             "MR3b. AIVitals.Down reads the conditions and the enemies at the down itself");
         Program.Check(exp.Contains("if (info?.SeenNow != null) enemies = new List<string>(info.SeenNow);")
             && exp.Contains("r.Down(enemies, cause, info?.Cond ?? Cond(server, player), info?.By,")
-            && exp.Contains("info?.Goal, info != null ? AIDownCause.DoingAtDown(info.Skill, info.Last) : null, info?.Last);"),
+            && exp.Contains("info?.Goal, info != null ? AIDownCause.DoingAtDown(info.Skill, info.Last) : null, info?.Last, PeopleNear(server, player));"),
             "MR3c. AIExperience.OnDown writes the down's own enemies and conditions (its own reading only when AIVitals had none) and R1's goal/doing/last");
         // R5: the whole say
         Program.Check(planner.Contains("AIExperience.ChatSaid(say, _reqTrigger, S._ansAbout);") && !planner.Contains("AIExperience.ChatSaid(t, ")
@@ -71,9 +71,10 @@ public static class MemRecTests
         Program.Check(exp.Contains("\\\"text\\\":{ExpJson.S(ExpRun.Cap(text))},")
             && exp.Contains("\\\"why\\\":{ExpJson.S(ExpRun.Cap(why))},\\\"say\\\":{ExpJson.S(ExpRun.Cap(say))},\\\"reason\\\":{ExpJson.S(ExpRun.Cap(reason))}"),
             "MR6b. chat me and plan_result say / why / reason go through the cap");
-        Program.Check(exp.Contains("r.Event(\"back_up\", r.Open?.run, null, \"game\", $\"{{\\\"hp\\\":{hp}{TileOnly()}}}\");")
-            && exp.Contains("\\\"count\\\":{kv.Value}{TileOnly()}}}\");") && exp.Contains("private static string TileOnly() => Place(new List<string>());"),
-            "MR4a. back_up and item_first carry the tile (no new keys)");
+        Program.Check(exp.Contains("r.Event(\"back_up\", r.Open?.run, null, \"game\", $\"{{\\\"hp\\\":{hp}{Here()}}}\");")
+            && exp.Contains("\\\"count\\\":{kv.Value}{Here()}}}\");") && exp.Contains("private static string Here() => Place(new List<string>());")
+            && exp.Contains("spot: Here());"),
+            "MR4a. back_up, item_first and a goal's start carry the tile and the people near (no new keys)");
         OrderSnapshots();
     }
 

@@ -286,13 +286,13 @@ public static class TelemetryRound2Tests
         // 3B: CombatScriptState QueueRangeRecHit / ClaimRangeRecHit / FlushPendingRangeRecHits
         var st = new CombatScriptState(2);
         st.BeginFight(3, 10f);
-        st.QueueRangeRecHit(101, 500, 12.0f);
-        st.QueueRangeRecHit(101, 500, 12.0f);   // duplicate ignored
-        st.QueueRangeRecHit(202, 505, 12.5f);   // untracked second shooter
-        bool staleNotClaimed = !st.ClaimRangeRecHit(101, 15.0f, out _);   // later shot must not steal an older untracked hit
-        bool claimed = st.ClaimRangeRecHit(101, 11.95f, out long claimedTick) && claimedTick == 500;
-        bool claimAgain = st.ClaimRangeRecHit(101, 11.95f, out _);
-        st.QueueRangeRecHit(101, 500, 12.0f);   // already in RangeRecTicks: ignored
+        st.QueueRangeRecHit(101, 500, 12.0f, 0f, 0f);
+        st.QueueRangeRecHit(101, 500, 12.0f, 0f, 0f);   // duplicate ignored
+        st.QueueRangeRecHit(202, 505, 12.5f, 0f, 0f);   // untracked second shooter
+        bool staleNotClaimed = !st.ClaimRangeRecHit(101, 15.0f, out _, out _, out _, out _);   // later shot must not steal an older untracked hit
+        bool claimed = st.ClaimRangeRecHit(101, 11.95f, out long claimedTick, out _, out _, out _) && claimedTick == 500;
+        bool claimAgain = st.ClaimRangeRecHit(101, 11.95f, out _, out _, out _, out _);
+        st.QueueRangeRecHit(101, 500, 12.0f, 0f, 0f);   // already in RangeRecTicks: ignored
         st.RangeShots = 1;
         st.RangeHits = 1;                // tracked shot accounted via RangeEndLine
         int flushed = st.FlushPendingRangeRecHits();
@@ -308,8 +308,8 @@ public static class TelemetryRound2Tests
         // 3B multi-shooter double-count guard: tracking shooter A while shooter B lands one hit -> rangeHits=1; both A and B hit -> rangeHits=2
         var stOne = new CombatScriptState(5);
         stOne.BeginFight(10, 10f);
-        stOne.QueueRangeRecHit(55562, 700, 12.0f);   // shooter B hit while tracking shooter A (44101)
-        bool aClaimed = stOne.ClaimRangeRecHit(44101, 11.5f, out _);
+        stOne.QueueRangeRecHit(55562, 700, 12.0f, 0f, 0f);   // shooter B hit while tracking shooter A (44101)
+        bool aClaimed = stOne.ClaimRangeRecHit(44101, 11.5f, out _, out _, out _, out _);
         bool aHeuristic = AICombatRange.ShotHit(76, true, 0.30f, 0.20f, false, false, 13, 20, out _, confirmedShooter: aClaimed, otherAttacker: true);
         stOne.RangeShots = 1;
         if (aHeuristic) stOne.RangeHits++;
@@ -317,9 +317,9 @@ public static class TelemetryRound2Tests
 
         var stTwo = new CombatScriptState(6);
         stTwo.BeginFight(11, 10f);
-        stTwo.QueueRangeRecHit(44101, 710, 12.0f);   // shooter A hit (claimed by tracked shot)
-        stTwo.QueueRangeRecHit(55562, 715, 12.5f);   // shooter B hit (untracked, flushed at end)
-        bool a2Claimed = stTwo.ClaimRangeRecHit(44101, 11.5f, out _);
+        stTwo.QueueRangeRecHit(44101, 710, 12.0f, 0f, 0f);   // shooter A hit (claimed by tracked shot)
+        stTwo.QueueRangeRecHit(55562, 715, 12.5f, 0f, 0f);   // shooter B hit (untracked, flushed at end)
+        bool a2Claimed = stTwo.ClaimRangeRecHit(44101, 11.5f, out _, out _, out _, out _);
         bool a2Hit = AICombatRange.ShotHit(76, true, 0.30f, 0.20f, false, false, 13, 20, out _, confirmedShooter: a2Claimed, otherAttacker: false);
         stTwo.RangeShots = 1;
         if (a2Hit) stTwo.RangeHits++;

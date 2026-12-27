@@ -104,7 +104,7 @@ public static class PerfStage1Tests
               && ws.Contains("AITravel.CaptureSeenMark(out _seenGenAtStart, out _seenSeqAtStart);")
               && ws.Contains("private bool KnownAtStart(int2 t) => AITravel.WasKnownAt(_seenGenAtStart, _seenSeqAtStart, t);")
               && !ws.Contains("SnapshotKnown")
-              && ws.Contains("_knownPathAtStart = KnownPathExists("),
+              && ws.Contains("_knownPathAtStart = known.Path != null;"),
             "P1-1 AIWalkStep wiring: _seenGenAtStart starts at -1, CaptureSeenMark/WasKnownAt wired, _knownPathAtStart preserved");
     }
 
@@ -200,16 +200,11 @@ public static class PerfStage1Tests
         int uWriteAt = uSave.IndexOf("string text = target.Write();", StringComparison.Ordinal);
         int uDirtyAt = uWriteAt > 0 ? uSave.IndexOf("u.Dirty = false;", uWriteAt, StringComparison.Ordinal) : -1;
         int uRepAt = uSave.IndexOf("AIRecords.Writer.Replace(", StringComparison.Ordinal);
-        int uWaitAt = uLoad.IndexOf("AIRecords.WaitPath(", StringComparison.Ordinal);
-        int uNotWaitedAt = uLoad.IndexOf("if (!waited)", StringComparison.Ordinal);
-        int uTmpAt = uLoad.IndexOf(".tmp", StringComparison.Ordinal);
         Check(!uSave.Contains("WriteAllText")
               && uDirtyAt > uWriteAt && uRepAt > uDirtyAt
               && uSave.Contains("ReferenceEquals(u.J, target)")
-              && uLoad.Contains("bool waited = AIRecords.WaitPath(path,")
-              && uWaitAt > 0 && uNotWaitedAt > uWaitAt && uTmpAt > uNotWaitedAt
-              && uLoad.Contains("AICharLoad.LooksWhole(tmpText)"),
-            "P1-4 AIPlanner.Unused: async Replace, Dirty=false after Write and before Replace, stale onFail guard, WaitPath before .tmp");
+              && uLoad.Contains("if (!taken && _unusedAhead != null) return null;") && uLoad.Contains("u.RetryMs = UnusedNowMs + 5000;"),
+            "P1-4 AIPlanner.Unused: async Replace, Dirty=false after Write and before Replace, stale onFail guard; a read still on its way is not waited for, a failed one tried again later");
 
         string cs = NoComments(Src("AIShare.ChestSort.cs"));
         string rSave = Body(cs, "private static void SaveRoles()");
@@ -239,9 +234,6 @@ public static class PerfStage1Tests
         int fPathAt = fSave.IndexOf("FindToldPath(w)", StringComparison.Ordinal);
         int fClearAt = fSave.IndexOf("_findToldDirtyWorlds.Remove(w);", StringComparison.Ordinal);
         int fRepAt = fSave.IndexOf("AIRecords.Writer.Replace(", StringComparison.Ordinal);
-        int fWaitAt = fLoad.IndexOf("AIRecords.WaitPath(p,", StringComparison.Ordinal);
-        int fNotWaitedAt = fLoad.IndexOf("if (!waited)", StringComparison.Ordinal);
-        int fTmpAt = fLoad.IndexOf(".tmp", StringComparison.Ordinal);
         Check(!pl.Contains("_findToldGate")
               && !fSave.Contains("WriteAllText")
               && fSave.Contains("if (string.IsNullOrEmpty(w) || t == null) return;")
@@ -249,10 +241,10 @@ public static class PerfStage1Tests
               && fTryAt > 0 && fPathAt > fTryAt && fClearAt > fTryAt && fRepAt > fClearAt
               && fLoad.Contains("if (string.IsNullOrEmpty(w))")
               && fLoad.Contains("_findToldLoadRetryMs[w] =")
-              && fWaitAt > 0 && fNotWaitedAt > fWaitAt && fTmpAt > fNotWaitedAt
+              && fLoad.Contains("if (!taken && _findToldAhead != null) return AIFindTold.Parse(null);") && !fLoad.Contains("WaitPath") && !fLoad.Contains("ReadAllText")
               && fTick.Contains("if (_findToldDirtyWorlds.Count > 0)")
               && fTick.Contains("foreach (string dw in _findToldDirtyWorlds)"),
-            "P1-4 AIPlanner FindTold: per-world dirty/retry tracking, no _findToldGate, FindToldPath inside try, unloaded-store guard, WaitPath retry, and TickFinds per-world retry");
+            "P1-4 AIPlanner FindTold: per-world dirty/retry tracking, no _findToldGate, FindToldPath inside try, unloaded-store guard, no main-thread read, and TickFinds per-world retry");
 
         string mod = NoComments(Src("AIPlayerSpikeMod.cs"));
         string dispAll = Body(mod, "internal static void DisposeAll(");
@@ -269,10 +261,10 @@ public static class PerfStage1Tests
         int jobsIdx = bpReset.IndexOf("s.Jobs.Clear();", StringComparison.Ordinal);
         int namedIdx = bpReset.IndexOf("s.Named.Clear();", StringComparison.Ordinal);
         Check(jobsIdx > 0 && namedIdx > jobsIdx
-              && bpReset.IndexOf("t.Job.Abandon();", StringComparison.Ordinal) > 0
-              && bpReset.IndexOf("t.Job.Abandon();", StringComparison.Ordinal) < jobsIdx
-              && bpReset.IndexOf("t.Job.Abandon();", jobsIdx, StringComparison.Ordinal) > jobsIdx
-              && bpReset.IndexOf("t.Job.Abandon();", jobsIdx, StringComparison.Ordinal) < namedIdx,
+              && bpReset.IndexOf("t.Abandon();", StringComparison.Ordinal) > 0
+              && bpReset.IndexOf("t.Abandon();", StringComparison.Ordinal) < jobsIdx
+              && bpReset.IndexOf("t.Abandon();", jobsIdx, StringComparison.Ordinal) > jobsIdx
+              && bpReset.IndexOf("t.Abandon();", jobsIdx, StringComparison.Ordinal) < namedIdx,
             "P1-3 AIBodyPlans.Reset abandons both s.Jobs and s.Named pooled jobs before clearing");
 
         string smelt = NoComments(Src("AIShare.SmeltOrder.cs"));

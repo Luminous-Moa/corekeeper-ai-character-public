@@ -172,11 +172,11 @@ public static class PerfStage3BTests
             sampleFinds.Done(new[] { (2203, -189, 19) }, 1797735392);
             File.WriteAllText(fp, sampleFinds.ToJson(), Encoding.UTF8);
             var fSlot = AIReadAhead<AIFindTold>.StartWork(writer, "w1", fp,
-                () => AIFindTold.Parse(AIReadAheadFiles.ReadPrimaryOrTmp(fp, AIFindTold.FileName, AICharLoad.LooksWhole, null)), run: act => act());
+                () => AIFindTold.Parse(AIReadAheadFiles.ReadPrimaryOrTmp(fp, AICharLoad.LooksWhole)), run: act => act());
             // World and path mismatch must reject without consuming the handle
-            bool rejectWorld = !AIReadAheadFiles.TryTakeFor(ref fSlot, writer, "w2", fp, 0, out _) && fSlot != null;
-            bool rejectPath = !AIReadAheadFiles.TryTakeFor(ref fSlot, writer, "w1", fp + ".other", 0, out _) && fSlot != null;
-            bool takeMatch = AIReadAheadFiles.TryTakeFor(ref fSlot, writer, "w1", fp, 0, out var fv)
+            bool rejectWorld = !AIReadAheadFiles.TryTakeFor(ref fSlot, writer, "w2", fp, out _, out _) && fSlot != null;
+            bool rejectPath = !AIReadAheadFiles.TryTakeFor(ref fSlot, writer, "w1", fp + ".other", out _, out _) && fSlot != null;
+            bool takeMatch = AIReadAheadFiles.TryTakeFor(ref fSlot, writer, "w1", fp, out var fv, out _)
                 && fSlot == null && fv != null && fv.Count == 1 && fv.Told(2203, new Unity.Mathematics.int2(-189, 19));
             Program.Check(rejectWorld && rejectPath && takeMatch,
                 "P3B-5a: AIReadAheadFiles.TryTakeFor rejects world/path mismatch, consumes once, and loads finds-told.json non-blocking");
@@ -185,17 +185,17 @@ public static class PerfStage3BTests
             File.Delete(fp);
             File.WriteAllText(fp + ".tmp", sampleFinds.ToJson(), Encoding.UTF8);
             var fTmp = AIReadAhead<AIFindTold>.StartWork(writer, "w1", fp,
-                () => AIFindTold.Parse(AIReadAheadFiles.ReadPrimaryOrTmp(fp, AIFindTold.FileName, AICharLoad.LooksWhole, null)), run: act => act());
-            Program.Check(AIReadAheadFiles.TryTakeFor(ref fTmp, writer, "w1", fp, 0, out var ftv) && ftv != null && ftv.Told(2203, new Unity.Mathematics.int2(-189, 19)),
+                () => AIFindTold.Parse(AIReadAheadFiles.ReadPrimaryOrTmp(fp, AICharLoad.LooksWhole)), run: act => act());
+            Program.Check(AIReadAheadFiles.TryTakeFor(ref fTmp, writer, "w1", fp, out var ftv, out _) && ftv != null && ftv.Told(2203, new Unity.Mathematics.int2(-189, 19)),
                 "P3B-5b: AIReadAheadFiles.ReadPrimaryOrTmp recovers whole finds-told.json.tmp when primary missing");
 
-            // 3. .old only -> TryTakeFor returns false so main thread runs WaitPath .old put-back
+            // 3. .old only: read from it
             File.Delete(fp + ".tmp");
             File.WriteAllText(fp + ".old", sampleFinds.ToJson(), Encoding.UTF8);
             var fOld = AIReadAhead<AIFindTold>.StartWork(writer, "w1", fp,
-                () => AIFindTold.Parse(AIReadAheadFiles.ReadPrimaryOrTmp(fp, AIFindTold.FileName, AICharLoad.LooksWhole, null)), run: act => act());
-            Program.Check(!AIReadAheadFiles.TryTakeFor(ref fOld, writer, "w1", fp, 0, out _) && fOld == null,
-                "P3B-5c: finds-told.json .old-only returns false and clears slot for main-thread WaitPath recovery");
+                () => AIFindTold.Parse(AIReadAheadFiles.ReadPrimaryOrTmp(fp, AICharLoad.LooksWhole)), run: act => act());
+            Program.Check(AIReadAheadFiles.TryTakeFor(ref fOld, writer, "w1", fp, out var fov, out _) && fOld == null && fov != null && fov.ToJson() == sampleFinds.ToJson(),
+                "P3B-5c: finds-told.json left only as .old is read from it");
 
             // 4. Non-empty unused-gear.json verified by identifiable entry + .tmp recovery + foreign format null (MemoryOnly)
             string up = Path.Combine(root, GearJudged.FileName);
@@ -204,43 +204,46 @@ public static class PerfStage3BTests
             gj.Answer(piece, Judge.Unused, 50, "Claude", 1797735392);
             File.WriteAllText(up, gj.Write(), Encoding.UTF8);
             var uSlot = AIReadAhead<GearJudged>.StartWork(writer, "w1", up,
-                () => GearJudged.Parse(AIReadAheadFiles.ReadPrimaryOrTmp(up, GearJudged.FileName, AICharLoad.LooksWhole, "")), run: act => act());
-            Program.Check(AIReadAheadFiles.TryTakeFor(ref uSlot, writer, "w1", up, 0, out var uv)
+                () => GearJudged.Parse(AIReadAheadFiles.ReadPrimaryOrTmp(up, AICharLoad.LooksWhole, "")), run: act => act());
+            Program.Check(AIReadAheadFiles.TryTakeFor(ref uSlot, writer, "w1", up, out var uv, out _)
                 && uv != null && uv.Count == 1 && uv.Get(piece.Key)?.Value == Judge.Unused,
                 "P3B-5d: AIReadAhead<GearJudged> loads non-empty unused-gear.json and preserves judged entry");
 
             File.Delete(up);
             File.WriteAllText(up + ".tmp", gj.Write(), Encoding.UTF8);
             var uTmp = AIReadAhead<GearJudged>.StartWork(writer, "w1", up,
-                () => GearJudged.Parse(AIReadAheadFiles.ReadPrimaryOrTmp(up, GearJudged.FileName, AICharLoad.LooksWhole, "")), run: act => act());
-            Program.Check(AIReadAheadFiles.TryTakeFor(ref uTmp, writer, "w1", up, 0, out var utv)
+                () => GearJudged.Parse(AIReadAheadFiles.ReadPrimaryOrTmp(up, AICharLoad.LooksWhole, "")), run: act => act());
+            Program.Check(AIReadAheadFiles.TryTakeFor(ref uTmp, writer, "w1", up, out var utv, out _)
                 && utv != null && utv.Count == 1 && utv.Get(piece.Key)?.Value == Judge.Unused,
                 "P3B-5d2: AIReadAhead<GearJudged> recovers whole unused-gear.json.tmp when primary missing");
 
             File.Delete(up + ".tmp");
             File.WriteAllText(up, "{not-valid-gear-ledger", Encoding.UTF8);
             var uBad = AIReadAhead<GearJudged>.StartWork(writer, "w1", up,
-                () => GearJudged.Parse(AIReadAheadFiles.ReadPrimaryOrTmp(up, GearJudged.FileName, AICharLoad.LooksWhole, "")), run: act => act());
-            Program.Check(AIReadAheadFiles.TryTakeFor(ref uBad, writer, "w1", up, 0, out var ubv) && ubv == null,
+                () => GearJudged.Parse(AIReadAheadFiles.ReadPrimaryOrTmp(up, AICharLoad.LooksWhole, "")), run: act => act());
+            Program.Check(AIReadAheadFiles.TryTakeFor(ref uBad, writer, "w1", up, out var ubv, out _) && ubv == null,
                 "P3B-5e: AIReadAhead<GearJudged> returns TryTakeFor=true with null value on foreign format (MemoryOnly)");
 
-            // 5. .old only for unused-gear.json -> TryTakeFor false
+            // 5. .old only for unused-gear.json
             File.Delete(up);
             File.WriteAllText(up + ".old", gj.Write(), Encoding.UTF8);
             var uOld = AIReadAhead<GearJudged>.StartWork(writer, "w1", up,
-                () => GearJudged.Parse(AIReadAheadFiles.ReadPrimaryOrTmp(up, GearJudged.FileName, AICharLoad.LooksWhole, "")), run: act => act());
-            Program.Check(!AIReadAheadFiles.TryTakeFor(ref uOld, writer, "w1", up, 0, out _) && uOld == null,
-                "P3B-5f: unused-gear.json .old-only falls back to main-thread WaitPath");
+                () => GearJudged.Parse(AIReadAheadFiles.ReadPrimaryOrTmp(up, AICharLoad.LooksWhole, "")), run: act => act());
+            Program.Check(AIReadAheadFiles.TryTakeFor(ref uOld, writer, "w1", up, out var uov, out _) && uOld == null && uov != null && uov.Count == 1,
+                "P3B-5f: unused-gear.json left only as .old is read from it");
 
-            // 6. Unfinished work with TryTakeFor(0) returns false immediately without blocking
+            // 6. Unfinished work: false at once, and it stays to be taken later
             Action deferred = null;
             var uPending = AIReadAhead<GearJudged>.StartWork(writer, "w1", up,
-                () => GearJudged.Parse(AIReadAheadFiles.ReadPrimaryOrTmp(up, GearJudged.FileName, AICharLoad.LooksWhole, "")), run: act => deferred = act);
+                () => GearJudged.Parse(AIReadAheadFiles.ReadPrimaryOrTmp(up, AICharLoad.LooksWhole, "")), run: act => deferred = act);
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            bool tookPending = AIReadAheadFiles.TryTakeFor(ref uPending, writer, "w1", up, 0, out _);
+            bool tookPending = AIReadAheadFiles.TryTakeFor(ref uPending, writer, "w1", up, out _, out _);
             sw.Stop();
-            Program.Check(!tookPending && uPending == null && sw.Elapsed.TotalMilliseconds < 100.0 && deferred != null,
-                $"P3B-5g: unfinished AIReadAhead TryTakeFor(0) returns false immediately without blocking (elapsedMs={sw.Elapsed.TotalMilliseconds:F2})");
+            Program.Check(!tookPending && uPending != null && sw.Elapsed.TotalMilliseconds < 100.0 && deferred != null,
+                $"P3B-5g: an unfinished read is not waited for and stays ({sw.Elapsed.TotalMilliseconds:F2} ms)");
+            var uFail = AIReadAhead<GearJudged>.StartWork(writer, "w1", up, () => throw new IOException("sharing violation"), run: act => act());
+            bool first = AIReadAheadFiles.TryTakeFor(ref uFail, writer, "w1", up, out _, out _), again = AIReadAheadFiles.TryTakeFor(ref uFail, writer, "w1", up, out var none, out var failed);
+            Program.Check(!first && again && uFail == null && none == null && failed is IOException, "P3B-5g2: a read that fails is read once more in the background, then given with what stopped it");
         }
         finally
         {
@@ -282,8 +285,7 @@ public static class PerfStage3BTests
         string pl = Src("AIPlanner.cs"), unused = Src("AIPlanner.Unused.cs");
         Program.Check(pl.Contains("AIReadAheadFiles.ReadPrimaryOrTmp(") && pl.Contains("AIReadAheadFiles.TryTakeFor(ref _findToldAhead")
             && unused.Contains("AIReadAheadFiles.ReadPrimaryOrTmp(") && unused.Contains("AIReadAheadFiles.TryTakeFor(ref _unusedAhead")
-            && unused.Contains("AITestSwitches.ChestSortActiveFromFiles()")
-            && unused.Contains("AIShare.UnusedGuards(server, player, slot.Facts.Me, slot.Facts.Pieces)"),
-            "P3B-4/5i: product loaders share AIReadAheadFiles helpers, UnusedReadAhead checks ChestSortActiveFromFiles, and Settle reuse recomputes UnusedGuards");
+            && pl.Contains("if (AITestSwitches.ChestSortActiveFromFiles()) UnusedReadAhead(w);") && !unused.Contains("AIRecords.WaitPath(") && !unused.Contains("ReadAllText("),
+            "P3B-4/5i: product loaders share AIReadAheadFiles helpers, none is read on the main thread, the join reads the gear ledger only with the chest sort on");
     }
 }

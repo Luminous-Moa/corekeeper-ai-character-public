@@ -28,13 +28,13 @@ public static partial class UnusedTests
             "FIX2 중-1 the step's start: the four the same → put; a better piece came into slot 7 (12 → 100), another item, nothing, the hand, a plan's piece → not put");
         // ... and the mark is settled by the H4 rule: the 100% swapped into slot 7, the marked 12% now in slot 3 → the mark follows to 3 (하-5 too)
         var j = new GearJudged(); j.Answer(Bag("CopperMiningPick", 7, 12), Judge.Unused, 60, "Grok", t0);
-        var ev = j.Look(new List<GearPiece> { better, Bag("CopperMiningPick", 3, 12) }, "Grok", false, null, t0 + 1);
-        Check(j.Get(GearJudged.BagKey("Grok", 3, "CopperMiningPick", 0))?.Value == Judge.Unused && j.Get(mv.Key) == null && ev.Count == 0,
+        var ev = j.Look(new List<GearPiece> { better, Bag("CopperMiningPick", 3, 12) }, "Grok", null, t0 + 1);
+        Check(j.Get(GearJudged.BagKey("Grok", 3, "CopperMiningPick", 0))?.Value == Judge.Unused && j.Get(mv.Key)?.Value == Judge.Asked && ev.Count == 0,
             "FIX2 하-5 HEAD H4: the hotbar swapped a better piece into the marked slot — the mark follows the marked piece to slot 3 (not cleared)");
         j = new GearJudged(); j.Answer(Bag("CopperMiningPick", 7, 12), Judge.Unused, 60, "Grok", t0);
         var hand3 = Bag("CopperMiningPick", 3, 12); hand3.Guard = true;
-        ev = j.Look(new List<GearPiece> { better, hand3 }, "Grok", false, null, t0 + 1);
-        Check(j.Count == 0 && ev.Count == 1 && ev[0].Contains("표시 지움 — 다른 조각"), "FIX2 하-5: the marked piece only in the hand (a guard) → not followed, the mark goes as before");
+        ev = j.Look(new List<GearPiece> { better, hand3 }, "Grok", null, t0 + 1);
+        Check(j.Get(mv.Key)?.Value == Judge.Asked && j.Get(hand3.Key)?.Value == Judge.Asked && ev.Count == 1 && ev[0].Contains("표시 지움 — 다른 조각"), "FIX2 하-5: the marked piece only in the hand (a guard) → not followed, the mark goes");
         // ---- 중-2 an 안씀 step: its [안 씀] full now → not put (never re-picked); a 나눔 step may go to another gear chest
         var (rows, t) = Base(); var share = new GearMove { Key = GearJudged.BagKey("Grok", 8, "CopperMiningPick", 0), Item = "CopperMiningPick", Slot = 8, Dur = 100, Max = 100, Value = Judge.Share, To = "chest:-5,-1" };
         bool roomNow = AIUnusedMove.RoomAt(rows, K(5, 3)); rows.Find(c => c.X == 5 && c.Y == 3).Free = 0; bool roomFull = AIUnusedMove.RoomAt(rows, K(5, 3));
@@ -46,8 +46,8 @@ public static partial class UnusedTests
         // ---- 하-1 a bag / chest not read: the marks are left (looked at again next time)
         j = new GearJudged(); j.Answer(Bag("CopperMiningPick", 7, 12), Judge.Unused, 60, "Grok", t0);
         var cm = P("CopperPickaxe", "MiningPick", 40, GearAt.Chest, "", 2, 12, 100, K(-5, -1), -5, -1); j.Answer(cm, Judge.Unused, 40, "Grok", t0);
-        ev = j.Look(new List<GearPiece>(), "Grok", true, null, t0 + 1, new HashSet<string> { "Grok", K(-5, -1) });
-        var ev2 = j.Look(new List<GearPiece>(), "Grok", true, null, t0 + 2);
+        ev = j.Look(new List<GearPiece>(), "Grok", null, t0 + 1, new HashSet<string> { "Grok" });
+        var ev2 = j.Look(new List<GearPiece>(), "Grok", new[] { K(-5, -1) }, t0 + 2);
         Check(ev.Count == 0 && ev2.Count == 2 && j.Count == 0, "FIX2 하-1: my bag and the chest not read → both marks left, no event; read and gone → both go (2 events)");
     }
 
@@ -58,7 +58,7 @@ public static partial class UnusedTests
             && mv.Contains("keepWhere = !AIUnusedMove.Repick(mv);") && mv.Contains("var why = read ? AIUnusedMove.StepCheck(mv, now, room) : AIUnusedMove.StepWhy.Gone;")
             && mv.Contains("if (mv.Value == Judge.Share && !string.IsNullOrEmpty(st.Where)) mv.To = st.Where;"),
             "FIX2 wiring 중-1 · 중-2: a tidy step's start asks UnusedStepGate (StepCheck) before CodeStoreRecheck; an 안씀 step is never re-picked; a 나눔 step done says where it went");
-        Check(un.Contains("j.LookNotes(f.Pieces, f.Me, true, unusedChests, unix, f.NotRead);") && mv.Contains("j.LookNotes(f.Pieces, f.Me, false, null, unix, f.NotRead);") && facts.Contains("unread.Add(AIPlaces.ObjectId(\"chest\"")
+        Check(un.Contains("j.LookNotes(f.LedgerPieces(), f.Me, f.ChestsRead, unix, f.Unread, unusedChests);") && un.Contains("&& f.Judgeable(p) && j.Due(") && un.Contains("f?.Pieces.FindAll(f.Judgeable)") && mv.Contains("j.LookNotes(f.LedgerPieces(), f.Me, f.ChestsRead, UnusedUnix, f.Unread);") && facts.Contains("if (roles != null) f.ChestsRead.Add(key);")
             && mv.Contains("if (!UnusedHasMarks(j, me)) return none;"),
             "FIX2 wiring 하-1 (what was not read is left) · 하-2 (no mark → nothing to move)");
     }

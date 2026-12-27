@@ -32,7 +32,7 @@ export function norm(r) {
     known: r.known && { input: r.known.input, seen: [...r.known.seen], held: [...r.known.held], viewNote: r.known.viewNote },
     points: r.points, pointTimes: entries(r.pointTimes), goneAt: entries(r.goneAt),
     spatial: sp && { ...Object.fromEntries(Object.entries(sp).map(([k, v]) => [k, v instanceof Set ? [...v].sort() : v])), exitAt: [...sp.exits.at], cellAt: entries(sp.cellAt), changeAt: entries(sp.changeAt) },
-    heard: h && { lines: h.lines.map((l) => [l.h, l.n, l.play]), lastT: h.lastT, extraCount: h.extraCount, extra: h.extra().map((l) => [l.h, l.n, l.play]), extraFrom: h.extraFrom(), lost: h.lost(), notices: h.notices() },
+    heard: h && { lines: h.lines.map((l) => [l.h, l.n, l.play]), lastT: h.lastT, extraCount: h.extraCount, extra: h.extra().map((l) => [l.h, l.n, l.play]), notices: h.notices() },
     preLine: r.preLine, talkPending: r.talkPending, nearby: entries(r.nearby),
   }, noNamed);
 }
@@ -135,7 +135,7 @@ ON CONFLICT(member_id, coord_sys, cell_size, cx, cy, state) DO UPDATE SET last_e
 export function chatSplitSame(memstore, lines, orders = 5) {
   const { chatTake, chatClass, chatApply } = memstore;
   const st = () => ({ offset: 0, lines: [], extra: [], ids: new Set() });
-  const ser = (c) => JSON.stringify({ lines: c.lines, extra: c.extra, lost: c.extraLost || 0, ids: [...c.ids] });
+  const ser = (c) => JSON.stringify({ lines: c.lines, extra: c.extra, ids: [...c.ids] });
   let rnd = 7; const next = () => (rnd = (rnd * 1103515245 + 12345) % 2147483648) / 2147483648;
   for (let k = 0; k < orders; k++) {
     const ls = k === 0 ? lines : [...lines].sort(() => next() - 0.5);

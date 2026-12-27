@@ -43,5 +43,15 @@ static partial class Program
             && !AIMaintenanceRules.WhereMatches("station:UpgradeForge@1,1", "station:UpgradeForge@-46,16") && AIMaintenanceRules.WhereMatches("", "station:UpgradeForge@-46,16") && AIMaintenanceRules.WhereMatches("station:UpgradeForge@1,1", ""),
             "검수1 M1: the one where rule (kind-only goal where = any station of that kind; a full where = that station)");
 
+        // a reinforcement of several pieces counts each of them by itself
+        const string bench = "station:SalvageAndRepairStation@1,1";
+        foreach (var goal in new[] { new AIGoal { kind = GoalKind.Maintenance, mode = "reinforce", all = true, count = 1 }, new AIGoal { kind = GoalKind.Maintenance, mode = "reinforce", slots = new[] { 6, 12 }, count = 1 } })
+        {
+            Setup(); AIGoals.GoalRevision++; AIGoals.Goal = goal;
+            LifeSelection Piece(string item, int slot) => AILife.Resolve(new LifeSelection { Branch = "maintenance", Mode = "reinforce", Item = item, Slot = slot, Where = bench });
+            var first = Piece("CopperSword", 6);
+            Check(first.MatchesGoal && RecordLike(9, first.Copy()) && AILife.RequestSatisfied(Piece("CopperSword", 6)) && !AILife.RequestSatisfied(Piece("CopperHelm", 12)),
+                $"강화 묶음 ({(goal.all ? "all" : "slots")}): the first piece done leaves the second one open");
+        }
     }
 }

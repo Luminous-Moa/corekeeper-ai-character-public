@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { replayNowSec, replaySelectInput } from '../select-replay.mjs';
 import { sceneOf } from '../scene-record.mjs';
 import { createSelector, asOfSec } from '../select.mjs';
+import { withQueryGuide } from '../memory.mjs';
 import { findGame } from '../memgraph.mjs';
 import * as kg from '../../knowledge/kg.mjs';
 import { gearFacts, vitalsFacts, worldFacts, obsFacts, makeOrderReport, makeSideBundle } from './report-fixture.mjs';
@@ -22,7 +23,7 @@ const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`
 const { game } = findGame();
 if (!game) { console.log('ALL 0 CHECKS OK — WARNING: SKIPPED (no KG data: set KG_DATA)'); process.exit(0); }
 const briefTpl = fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8');
-const briefRaw = briefTpl.replace(/\[\[index\]\]([\s\S]*?)\[\[\/index\]\]/g, '$1').replace(/\[\[noindex\]\]([\s\S]*?)\[\[\/noindex\]\]/g, '');
+const briefRaw = withQueryGuide(briefTpl);
 const id = (n) => +game.byName.get(n).slice(2);
 const view = kg.openView(game, { seenId: ['WoodenWorkBench', 'Wood', 'CopperOre'].map(id), heldId: [] });
 
@@ -102,8 +103,8 @@ console.log('2. replaySelectInput and CLI on legacy vs modern calls');
   const knownPath = path.join(T, 'known.json');
   fs.writeFileSync(knownPath, JSON.stringify({ seenId: ['WoodenWorkBench', 'Wood', 'CopperOre'].map(id), heldId: [] }));
   fs.writeFileSync(callsPath, [
-    JSON.stringify({ id: 'legacy1', member: 'Gemini', report_id: 1, rev: 1, report, index: '' }),
-    JSON.stringify({ id: 'modern1', member: 'Gemini', report_id: 2, rev: 1, report, index: '', report_unix: 1700000123, ...sides }),
+    JSON.stringify({ id: 'legacy1', member: 'Gemini', report_id: 1, rev: 1, report }),
+    JSON.stringify({ id: 'modern1', member: 'Gemini', report_id: 2, rev: 1, report, report_unix: 1700000123, ...sides }),
   ].join('\n') + '\n');
   execFileSync(process.execPath, [
     path.join(HERE, '..', 'select-replay.mjs'),
@@ -130,9 +131,8 @@ console.log('2. replaySelectInput and CLI on legacy vs modern calls');
     ctx: null,
     joinEnd: false,
     memTime: true,
-    memoryIndex: true,
     select: { on: true, error: undefined, switches: { cut: true, facts: true, brief: true }, recall: true, canRecall: false, hostName: '', log: null },
-    blocks: { index: 'idx', pf: '', front: '', lastjoin: '', failCarried: '', searchNote: '', lasting: '', resultChain: '' },
+    blocks: { pf: '', front: '', lastjoin: '', failCarried: '', searchNote: '', lasting: '', resultChain: '' },
     out: { brief: 'b', turn: 't', sys_hash: 'h' },
   }, { commit: null });
   const scLegacy = sceneOf({
@@ -143,9 +143,8 @@ console.log('2. replaySelectInput and CLI on legacy vs modern calls');
     ctx: null,
     joinEnd: false,
     memTime: true,
-    memoryIndex: true,
     select: { on: true, error: undefined, switches: { cut: true, facts: true, brief: true }, recall: true, hostName: '', log: null },
-    blocks: { index: 'idx', pf: '', front: '', lastjoin: '', failCarried: '', searchNote: '', lasting: '', resultChain: '' },
+    blocks: { pf: '', front: '', lastjoin: '', failCarried: '', searchNote: '', lasting: '', resultChain: '' },
     out: { brief: 'b', turn: 't', sys_hash: 'h' },
   }, { commit: null });
   const replayFromScene = replaySelectInput(scRecorded, { view, name: 'Gemini', nowFallback: 1700000001 });

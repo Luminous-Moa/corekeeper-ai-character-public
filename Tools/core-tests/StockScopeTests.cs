@@ -100,12 +100,12 @@ public static class StockScopeTests
         RunSnapForReportScene();
     }
 
-    // Executes real AIChestStock.Now, BuildKnow, and SnapForReport to verify cache reuse, dynamic know updates, and ChestRolesVer invalidation.
+    // Executes real AIChestStock.Now, BuildKnow, and SnapForReport to verify cache reuse, dynamic know updates, boss reward refresh, and ChestRolesVer invalidation.
     static void RunSnapForReportScene()
     {
         string nowSrc = RoslynScene.Method("AIChestStock.cs", "AIChestStock", "Now", 0);
         string buildKnowSrc = RoslynScene.Method("AIChestStock.cs", "AIChestStock", "BuildKnow", 4);
-        string snapSrc = RoslynScene.Method("AIChestStock.cs", "AIChestStock", "SnapForReport", 4);
+        string snapSrc = RoslynScene.Method("AIChestStock.cs", "AIChestStock", "SnapForReport", 5);
         string driver = @"
 using System;
 using System.Collections.Generic;
@@ -113,6 +113,7 @@ using Unity.Mathematics;
 
 namespace SnapReportSceneNS
 {
+    public sealed class World { }
     public enum ObjectID { InventoryChest = 1, Wood = 2 }
     public static class Time { public static float realtimeSinceStartup = 10f; }
     public sealed class AIAgent { public static AIAgent Cur = new AIAgent(); public string Name = ""Claude""; }
@@ -123,6 +124,11 @@ namespace SnapReportSceneNS
     }
     public static class AIBaseArea { public static object ShareNow = new object(); }
     public static class AIBaseStockReader { public static readonly BaseStockState State = new BaseStockState(); }
+    public static class AIBagLedger
+    {
+        public static bool BossRewardAt50;
+        public static bool HasBossRewardAt(World server, int x, int y) => BossRewardAt50 && x == 50 && y == 0;
+    }
     public static class AIChestWay
     {
         public static int Ver;
@@ -186,16 +192,18 @@ namespace SnapReportSceneNS
             AIShare.ChestRolesVer = 1;
             AIShare.RoleCalls = 0;
             AIShare.NextRole = ChestRoleFact.Group(ChestGroup.Mineral);
+            AIBagLedger.BossRewardAt50 = true;
 
-            var s1 = AIChestStock.SnapForReport(new HashSet<int2>(), new HashSet<int2>(), false, default);
+            var s1 = AIChestStock.SnapForReport(null, new HashSet<int2>(), new HashSet<int2>(), false, default);
             int callsAfterFirst = AIShare.RoleCalls;
-            var s2 = AIChestStock.SnapForReport(new HashSet<int2> { new int2(50, 0) }, new HashSet<int2>(), false, default);
-            var s3 = AIChestStock.SnapForReport(new HashSet<int2>(), new HashSet<int2>(), false, default);
+            var s2 = AIChestStock.SnapForReport(null, new HashSet<int2> { new int2(50, 0) }, new HashSet<int2>(), false, default);
+            AIBagLedger.BossRewardAt50 = false;
+            var s3 = AIChestStock.SnapForReport(null, new HashSet<int2>(), new HashSet<int2>(), false, default);
             int callsOnCacheHits = AIShare.RoleCalls;
 
             AIShare.NextRole = ChestRoleFact.Group(ChestGroup.Block);
             AIShare.ChestRolesVer = 2;
-            var s4 = AIChestStock.SnapForReport(new HashSet<int2>(), new HashSet<int2>(), true, new int2(50, 0));
+            var s4 = AIChestStock.SnapForReport(null, new HashSet<int2>(), new HashSet<int2>(), true, new int2(50, 0));
 
             int KnowWood(AIChestStock.ReportSnap s) => s.Parts.Find(p => p.Scope == AIStockScope.KnowKey)?.Count(""Wood"") ?? -1;
             bool ok = !AIChestStock.CacheHasKnow()
@@ -203,8 +211,9 @@ namespace SnapReportSceneNS
                 && callsAfterFirst == 2 && callsOnCacheHits == 2
                 && KnowWood(s1) == 4 && KnowWood(s2) == 10 && KnowWood(s3) == 4 && KnowWood(s4) == 10
                 && s1.Chests[0].Role.Text == ""[광물]"" && s4.Chests[0].Role.Text == ""[블록]""
-                && !s1.Chests[1].InView && s2.Chests[1].InView && !s3.Chests[1].InView && s4.Chests[1].JustLooked;
-            detail = $""calls={callsAfterFirst}/{callsOnCacheHits}/{AIShare.RoleCalls} wood={KnowWood(s1)}/{KnowWood(s2)}/{KnowWood(s3)}/{KnowWood(s4)} role={s1.Chests[0].Role.Text}->{s4.Chests[0].Role.Text}"";
+                && !s1.Chests[1].InView && s2.Chests[1].InView && !s3.Chests[1].InView && s4.Chests[1].JustLooked
+                && !s1.Chests[0].BossReward && s1.Chests[1].BossReward && s2.Chests[1].BossReward && !s3.Chests[1].BossReward;
+            detail = $""calls={callsAfterFirst}/{callsOnCacheHits}/{AIShare.RoleCalls} wood={KnowWood(s1)}/{KnowWood(s2)}/{KnowWood(s3)}/{KnowWood(s4)} role={s1.Chests[0].Role.Text}->{s4.Chests[0].Role.Text} boss={s1.Chests[1].BossReward}/{s3.Chests[1].BossReward}"";
             return ok;
         }
     }

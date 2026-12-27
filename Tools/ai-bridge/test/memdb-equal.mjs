@@ -9,7 +9,7 @@
 //             memPoints, meals
 //   bytes     design v1 9.1's query set Q(a)-(h) (about every key, goal every key, near tiles / base / core / area at radii,
 //             when windows and kinds, follow, game view sample, find words, logged queries), the memory_index, runQueries
-//             batches (sections on / off), the front block path (LINKS off: the old cap), prefetch (freezeQueries), the
+//             batches, prefetch (freezeQueries), the
 //             select-retrieve fact lines
 // Each difference is kept with its first differing line; a known kind (design v2 4.4 C1-C5) is classified, never hidden.
 import { execFileSync } from 'node:child_process';
@@ -17,11 +17,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { buildCoreTests } from './core-build.mjs';
 import { LINKS, heardNearHold } from '../memderive.mjs';
-import { contextOf, createMemoryOpener, freezeQueries, memoryIndex, runQueries } from '../memory.mjs';
+import { contextOf, createMemoryOpener, freezeQueries, memoryIndex, runQueries, withHealth } from '../memory.mjs';
 import { runQuery } from '../memquery.mjs';
 import { DbStore, readDb } from '../memstore-db.mjs';
 import { g4 } from '../memsql-read.mjs';
-import * as F from '../front.mjs';
 import * as R from '../select-retrieve.mjs';
 import { lastJoinHint } from '../lastjoin.mjs';
 
@@ -72,7 +71,8 @@ export function loggedQueries(files) {
     let text = ''; try { text = fs.readFileSync(f, 'utf8'); } catch { continue; }
     for (const l of text.split('\n')) {
       let r; try { r = JSON.parse(l); } catch { continue; }
-      const qs = [...(Array.isArray(r.queries) ? r.queries : []), ...(r.rounds || []).flatMap((x) => x.request || [])].filter((q) => q && typeof q === 'object' && q.q);
+      // (a round of front.jsonl: queries, one left out for room as {q: the query, sent: false}; of recall.jsonl: request)
+      const qs = [...(Array.isArray(r.queries) ? r.queries : []), ...(r.rounds || []).flatMap((x) => [...[].concat(x.request || []), ...(Array.isArray(x.queries) ? x.queries.map((y) => (y?.sent === false ? y.q : y)) : [])])].filter((q) => q && typeof q === 'object' && q.q);
       const k = `${r.world}/${r.member}`;
       if (!logged.has(k)) logged.set(k, []);
       for (const q of qs) { const s = JSON.stringify(q); if (!logged.get(k).some((x) => JSON.stringify(x) === s)) logged.get(k).push(q); }
@@ -117,7 +117,7 @@ function contract(s) {
   out.meals = ser(s.meals());
   out.base = ser(s.base());
   // B11 (design 2.1-2.3): spatial field by field (the file's array index i is not part of the contract; the cells sorted),
-  // heard as the lines (h whole, n, play), lastT, the notices (extra, extraFrom, lost)
+  // heard as the lines (h whole, n, play), lastT, the notices (extra)
   const sp = s.spatial();
   const strip = (l) => (l || []).map(({ i, ...p }) => p);
   if (sp) for (const k of ['stations', 'ores', 'chests', 'farm', 'water', 'exits', 'avoid', 'finds', 'noDamage']) out[`spatial.${k}`] = ser(strip(sp[k]));
@@ -126,17 +126,10 @@ function contract(s) {
   if (hd && !hd.lines.length && !hd.extraCount) hd = null;   // nothing heard: as no file (heardOf gives null for both)
   const hl = (l) => ser(l.map(({ h, n, play }) => { const { _named, ...x } = h; return { h: x, n, play }; }));
   out.heard = hd ? `${hl(hd.lines)}\nlastT ${hd.lastT} extraCount>0 ${hd.extraCount > 0}` : 'null';
-  out['heard.extra'] = hd ? `${hl(hd.extra())}\nfrom ${hd.extraFrom()} lost ${hd.lost()}` : 'null';
+  out['heard.extra'] = hd ? hl(hd.extra()) : 'null';
   return out;
 }
 
-function frontBlock(ctx, qs) {
-  const res = runQueries(ctx, qs, { maxQ: qs.length, sections: false });
-  const { head, parts } = F.splitParts(res.text), kinds = qs.map((q) => q.q);
-  const room = F.INJECT_MAX - F.blockOf(qs, '', true, undefined).length;
-  const capped = F.capParts(head, parts, room, kinds, true);
-  return `${F.blockOf(qs, capped.text, true, undefined)}\n${ser(res.log)}`;
-}
 // select-retrieve's fact lines (review 중요-2: not a sample of 6): every host instruction in the record, and a made-up one
 // naming each kind the character holds or held (all of them) and up to RETRIEVE_SEEN of the kinds it only saw — what the
 // view's seen and held sets decide ("만드는 법은 아직 모름" / "만드는 레시피 없음(게임 자료)", a creature's facts) shows here
@@ -184,11 +177,15 @@ function retrieveOne(ctx, game, table, text) {
 // joinEnd (review 사소-1): also the bridge's default (lastJoinOrders on: the join-end records are rows) — the store contract,
 // the memory_index, the last-join hint (lastjoin.mjs) and every query again with the switch on
 // ---------------------------------------------------------------- E7 (B11 design 4.1-4.3, design-v3 5.2-5.3): LINKS on
-// The DbStore's new families (곁 · 이어짐: no file counterpart, design-v3 5.2-4) are taken out before the comparison.
-const NEW_FAM = /^\[(곁|이어짐) · .*\]$/;
+// What only the database keeps is taken out before the comparison: the people near (곁 · 이어짐 · 곁에서 한 일, and a person's
+// last time, which counts them), when and in which attempt an exit's result came, when a tile was first seen.
+const NEW_FAM = /^\[(곁|이어짐) · .*\]$|^\[곁에서 한 일/;
+const dbOnly = (l) => (/^p:.*: 부탁받은 일 /.test(l) ? l.replace(/ · 곁에서 한 일 \d+/, '').replace(/ · 마지막 .*?(?= · |$)/, '') : l)
+  .replace(/·곁에서 한 일/, '').replace(/(번 감), (?:때 모름|결과 난 때 \d+\/\d+ \d\d:\d\d(?:, r:\S+ 중)?)/, '$1')
+  .replace(/본 적 있음\([^)]*\)/, '본 적 있음').replace(/(둘레 칸 가운데 본 [\d,]+)\([^)]*\)/, '$1');
 export function stripNew(t) {
   const out = []; let drop = false;
-  for (const l of String(t).split('\n')) { if (NEW_FAM.test(l)) { drop = true; continue; } if (drop && l.startsWith('- ')) continue; drop = false; out.push(l); }
+  for (const l of String(t).split('\n').map(dbOnly)) { if (NEW_FAM.test(l)) { drop = true; continue; } if (drop && (l.startsWith('- ') || l === '  (기록 없음)')) continue; drop = false; out.push(l); }
   return out.join('\n');
 }
 // the allowed differences (B11 design 4.3, HEAD decision 3 + the H2 / H3 one): H1 a chest's contents from another instance on
@@ -226,14 +223,6 @@ export function classifyLinks(a, b, heardOk = () => false) {
 export const FIND_QUERIES = [{ q: 'near' }, { q: 'near', show: ['find'] }, { q: 'near', place: 'tile:45,-35', radius: 8 }, { q: 'near', place: 'core', radius: 64, show: ['find'] },
   { q: 'about', target: 'o:5501' }, { q: 'about', target: 'o:2203' }, { q: 'about', target: 'o:5606' }, { q: 'about', target: 'o:5616' },
   { q: 'find', text: '거대 버섯' }, { q: 'find', text: '버섯' }, { q: 'find', text: '금광석' }, { q: 'find', text: '호박' }, { q: 'find', text: '막힌 길' }, { q: 'find', text: '막다른' }];
-function frontBlockLinks(ctx, qs) {
-  const res = runQueries(ctx, qs, { maxQ: qs.length });
-  const { head, parts } = F.splitParts(res.text), kinds = qs.map((q) => q.q);
-  const room = F.INJECT_MAX - F.blockOf(qs, '', true, undefined).length;
-  const capped = F.capParts(head, parts.map((p, i) => F.capEntries(p, kinds[i], F.COUNT_N?.[kinds[i]] ?? 8).text), room, kinds, true);
-  return `${F.blockOf(qs, capped.text, true, undefined)}\n${ser(res.log.map(({ chars, ...o }) => o))}`;
-}
-
 export function compareWorld({ root, world, dbFile, game, logged = new Map(), log = () => {}, joinEnd = true, links = false }) {
   const saved = { ...LINKS };
   LINKS.spatial = LINKS.text = LINKS.heard = false;
@@ -249,11 +238,12 @@ export function compareWorld({ root, world, dbFile, game, logged = new Map(), lo
       const fileCtx = createMemoryOpener(null)({ root, world, member, game, tile, recvAt: 1 });
       const r = readDb({ file: dbFile, world, member, game });
       if (!r.ok) { res.diffs.push({ tag: `${tag0} read`, kind: 'read', line: `${r.why} ${r.detail || ''}` }); res.total++; continue; }
-      const dbCtx = contextOf(new DbStore(r, fileCtx.store.state), { world, member, game, tile }, (c) => c, false);
+      const dbCtx = withHealth(contextOf(new DbStore(r, fileCtx.store.state), { world, member, game, tile }, (c) => c, false));
       dbCtx.recvAt = 1;
       res.relDiff += r.cache.index.relDiff;
       if (r.cache.index.relDiff) log(`  ${tag0}: relations differ on ${r.cache.index.relDiff} row(s): ${ser(r.cache.index.relDiffs.slice(0, 2))}`);
       const cmp = (tag, part, a, b) => {
+        if (part !== 'contract') { a = stripNew(a); b = stripNew(b); }
         res.total++; res.byPart[part] = (res.byPart[part] || 0) + 1;
         if (a === b) { res.same++; return; }
         const la = String(a).split('\n'), lb = String(b).split('\n'), i = la.findIndex((l, k) => l !== lb[k]);
@@ -270,11 +260,8 @@ export function compareWorld({ root, world, dbFile, game, logged = new Map(), lo
       for (const q of qs) cmp(JSON.stringify(q), 'query', run(fileCtx, q), run(dbCtx, q));
       for (let i = 0; i < qs.length; i += 3) {
         const chunk = qs.slice(i, i + 3);
-        for (const sections of [true, false]) {
-          const rq = (c) => { const x = runQueries(c, chunk, { maxQ: chunk.length, ...(sections ? {} : { sections: false }) }); return `${x.text}\n${ser(x.log)}`; };
-          cmp(`batch@${i} sections=${sections}`, 'batch', rq(fileCtx), rq(dbCtx));
-        }
-        cmp(`batch@${i} front`, 'front', frontBlock(fileCtx, chunk), frontBlock(dbCtx, chunk));
+        const rq = (c) => { const x = runQueries(c, chunk); return `${x.text}\n${ser(x.log.map(({ chars, ...o }) => o))}`; };
+        cmp(`batch@${i}`, 'batch', rq(fileCtx), rq(dbCtx));
         const pre = (c) => runQueries(c, freezeQueries(chunk, { tile: c.tile, play: c.play })).text;
         cmp(`batch@${i} prefetch`, 'prefetch', pre(fileCtx), pre(dbCtx));
       }
@@ -293,7 +280,7 @@ export function compareWorld({ root, world, dbFile, game, logged = new Map(), lo
         const rj = readDb({ file: dbFile, world, member, game, joinEnd: true });
         if (!rj.ok) cmp('joinEnd read', 'joinEnd', 'ok', rj.why);
         else {
-          const dj = contextOf(new DbStore(rj, fj.store.state), { world, member, game, tile }, (c) => c, false);
+          const dj = withHealth(contextOf(new DbStore(rj, fj.store.state), { world, member, game, tile }, (c) => c, false));
           jeRows = dj.store.rows().length;
           const a = contract(fj.store), b = contract(dj.store);
           for (const k of Object.keys(a)) cmp(`joinEnd contract ${k}`, 'joinEnd', a[k], b[k]);
@@ -313,7 +300,7 @@ export function compareWorld({ root, world, dbFile, game, logged = new Map(), lo
             const rl = readDb({ file: dbFile, world, member, game, joinEnd: je });
             if (!rl.ok) { cmp(`links je=${je} read`, 'links', 'ok', rl.why); continue; }
             if (rl.preLine) cmp(`links je=${je} pre_line`, 'links', 0, rl.preLine);
-            const dl = contextOf(new DbStore(rl, fl.store.state), { world, member, game, tile }, (c) => c, true);
+            const dl = withHealth(contextOf(new DbStore(rl, fl.store.state), { world, member, game, tile }, (c) => c, true));
             dl.recvAt = 1;
             // H6 only for a line said in a gap of this member's time line (review 중요-1)
             const tOf = new Map();
@@ -323,7 +310,8 @@ export function compareWorld({ root, world, dbFile, game, logged = new Map(), lo
             const cmpL = (tag, a, b) => {
               res.total++; res.byPart.links = (res.byPart.links || 0) + 1;
               // design 2.4 grep: no old line (the file path's) is a 곁 / 이어짐 header — taking the new families out never touches an old line
-              if (String(a).split('\n').some((l) => NEW_FAM.test(l))) { res.diffs.push({ tag: `${tag0} links je=${je} ${tag}`, part: 'links', kind: 'defect', line: 0, file: 'a 곁 / 이어짐 header in the file path', db: '' }); return; }
+              if (String(a).split('\n').some((l) => /^\[(곁|이어짐) · .*\]$/.test(l))) { res.diffs.push({ tag: `${tag0} links je=${je} ${tag}`, part: 'links', kind: 'defect', line: 0, file: 'a 곁 / 이어짐 header in the file path', db: '' }); return; }
+              a = stripNew(a);
               const bb = stripNew(b);
               if (a === bb) { res.same++; return; }
               const la = String(a).split('\n'), lb = bb.split('\n'), i = la.findIndex((l, k) => l !== lb[k]);
@@ -337,15 +325,14 @@ export function compareWorld({ root, world, dbFile, game, logged = new Map(), lo
             for (let i = 0; i < ql.length; i += 3) {
               const chunk = ql.slice(i, i + 3);
               // (the log's chars count the new families too: left out of this comparison, design-v3 5.2-4)
-              const rq = (c) => { const x = runQueries(c, chunk, { maxQ: chunk.length }); return `${x.text}\n${ser(x.log.map(({ chars, ...o }) => o))}`; };
+              const rq = (c) => { const x = runQueries(c, chunk); return `${x.text}\n${ser(x.log.map(({ chars, ...o }) => o))}`; };
               cmpL(`batch@${i}`, rq(fl), rq(dl));
-              cmpL(`batch@${i} front`, frontBlockLinks(fl, chunk), frontBlockLinks(dl, chunk));
               const pre = (c) => runQueries(c, freezeQueries(chunk, { tile: c.tile, play: c.play })).text;
               cmpL(`batch@${i} prefetch`, pre(fl), pre(dl));
             }
             for (const t of rts) cmpL(`retrieve "${t}"`, retrieveOne(fl, game, table, t).text, retrieveOne(dl, game, table, t).text);
             // the heard contract with the switches as the bridge has them (heardOf's list: the same rows, order, play)
-            const hs = (c) => (c.heard ? ser(c.heard.list.map((x) => ({ id: x.h.id, play: x.play, toMe: x.toMe, n: x.n }))) + `\nnow ${c.heard.now} extra ${c.heard.extra().length} lost ${c.heard.lost()}` : 'null');
+            const hs = (c) => (c.heard ? ser(c.heard.list.map((x) => ({ id: x.h.id, play: x.play, toMe: x.toMe, n: x.n }))) + `\nextra ${c.heard.extra().length}` : 'null');
             cmpL('heardOf', hs(fl), hs(dl));
             // B13 live G4: the shadow comparison itself on the next decision of the same bridge — every query above ran on this
             // member's FileStore and its per-file caches (travel-memory.json's exit records: a query that marked them made the
@@ -385,26 +372,27 @@ export function makeWorld(root, world, game, { clean = false } = {}) {
   const c = (o = {}) => ({ hp: 100, tlv: 1, wlv: 1, alv: 0, wpn: 'CopperSword', tool: 'WoodMiningPick', ...o });
   const s1 = [
     { id: 1, sess: 's1', t: T0, play: 0, kind: 'session_start', d: { goal_runs: 0, play: 0, repaired: '' } },
-    { id: 2, sess: 's1', t: T0 + 10, play: 10, kind: 'goal_start', run: 's1.1', ents: ['item:CopperOre', 'cell:0,0', 'area:Slime'], d: { key: 'gather:CopperOre', count: 5, source: 'llm', c: c({ cell: '0,0', area: 'Slime' }) } },
-    { id: 3, sess: 's1', t: T0 + 20, play: 20, kind: 'fight', run: 's1.1', ents: ['enemy:Slime', 'cell:1,0', 'area:Slime'], d: { secs: 5, enemies: { Slime: 2 }, with: ['Luminous(호스트)', 'Gemini'], downs: 0, damage: 12, end_hp: 80, max_hp: 100, c: c() } },
-    { id: 4, sess: 's1', t: T0 + 30, play: 30, kind: 'down', run: 's1.1', ents: ['enemy:Caveling', 'cell:-5,7'], d: { cause: 'Caveling의 공격 (-70.5,120.5)', enemies: ['Caveling'], by: [{ kind: 'enemy', name: 'Caveling', dmg: 30, n: 2, src: 'melee' }], goal: 'gather CopperOre', doing: 'mine', last: 'goto', c: c({ hp: 0 }) } },
+    { id: 2, sess: 's1', t: T0 + 10, play: 10, kind: 'goal_start', run: 's1.1', ents: ['item:CopperOre', 'cell:0,0', 'area:Slime'], d: { key: 'gather:CopperOre', count: 5, source: 'llm', tile: [3, 9], with: ['Gemini(AI)', 'Luminous(호스트)'], c: c({ cell: '0,0', area: 'Slime' }) } },
+    { id: 3, sess: 's1', t: T0 + 20, play: 20, kind: 'fight', run: 's1.1', ents: ['enemy:Slime', 'cell:1,0', 'area:Slime'], d: { secs: 5, enemies: { Slime: 2 }, with: ['Luminous(호스트)', 'Gemini(AI)'], downs: 0, damage: 12, end_hp: 80, max_hp: 100, c: c() } },
+    { id: 4, sess: 's1', t: T0 + 30, play: 30, kind: 'down', run: 's1.1', ents: ['enemy:Caveling', 'cell:-5,7', 'down:s1.4'], d: { with: ['Gemini(AI)'], cause: 'Caveling의 공격 (-70.5,120.5)', enemies: ['Caveling'], by: [{ kind: 'enemy', name: 'Caveling', dmg: 30, n: 2, src: 'melee' }], goal: 'gather CopperOre', doing: 'mine', last: 'goto', c: c({ hp: 0 }) } },
     { id: 5, sess: 's1', t: T0 + 110, play: 110, kind: 'goal_end', run: 's1.1', ents: ['item:CopperOre'], d: { run: 's1.1', key: 'gather:CopperOre', item: 'CopperOre', outcome: 'done', cls: 'ok', got: 5, count: 5, secs: 100, downs: 1, down_by: ['Caveling'], area: 'Slime', source: 'llm', c0: c({ cell: '0,0' }), c1: { hp: -1, tlv: -1 }, tile: [3, 4], play0: 10, play1: 110, t0: T0 + 10, t1: T0 + 110 } },
     { id: 6, sess: 's1', t: T0 + 120, play: 120, kind: 'chat', ents: ['player:Luminous', 'cell:0,1'], d: { from: 'Luminous', role: 'host', text: '@Claude 구리 주괴 좀 만들어 줘, 철광석이랑 나무도', to: ['claude'], all: false, trigger: 'host_said', host: 'Luminous', about: [`o:${id('CopperBar')}`, 'n:CopperBar', 'area:슬라임', 'p:Gemini', 'n:구리 주괴', 'o:99999', 'area:Nowhere', 'p:Luminous', 'x:what', 7, ''] } },
     { id: 7, sess: 's1', t: T0 + 121, play: 121, kind: 'order', ents: ['player:Luminous'], d: { id: 3, text: '철광석 찾아봐', was: '', now: '열림', why: '', host: 'Luminous', about: [`o:${id('IronOre')}`, 'area:Desert'] } },
     { id: 8, sess: 's1', t: T0 + 125, play: 125, kind: 'plan_result', ents: ['cell:0,1', 'area:Slime'], d: { result: 'accepted', decision: 'set', goal: 'gather Wood 4 → craft WoodMiningPick 1 → goto tile:5,5 → Store CopperBar', why: '나무로 곡괭이를 만들고 구리 주괴는 나중에', say: '횃불도 만들게', reason: '', about: ['n:Wood', 'area:Slime'] } },
     { id: 9, sess: 's1', t: T0 + 130, play: 130, kind: 'problem', d: { text: '횃불이 없어 어두워', say: '나무 곡괭이 먼저' } },
-    { id: 10, sess: 's1', t: T0 + 140, play: 140, kind: 'eat', ents: ['cell:0,0'], d: { item: 'Mushroom', n: 1, add: 5, hunger: 50, var: 0, tile: [2, 2] } },
+    { id: 10, sess: 's1', t: T0 + 140, play: 140, kind: 'eat', ents: ['cell:0,0'], d: { item: 'Mushroom', n: 1, add: 5, hunger: 50, var: 0, tile: [2, 2], with: ['Luminous(호스트)'] } },
     { id: 11, sess: 's1', t: T0 + 150, play: 150, kind: 'eat', d: { item: 'Mushroom', n: 2, add: 5, hunger: 60, var: 1 } },
     { id: 12, sess: 's1', t: T0 + 400, play: 400, kind: 'eat', d: { foods: [{ item: 'GiantMushroom', n: 2, add: 9 }, { bad: 1 }], play0: 380, secs: 20, hunger: 70 } },
-    { id: 13, sess: 's1', t: T0 + 410, play: 410, kind: 'goal_start', run: 's1.2', ents: ['item:TinOre'], d: { key: 'gather:TinOre', count: 3, source: 'host' } },
+    { id: 13, sess: 's1', t: T0 + 410, play: 410, kind: 'goal_start', run: 's1.2', ents: ['item:TinOre'], d: { key: 'gather:TinOre', count: 3, source: 'host', tile: [130, 131], with: [] } },
     { id: 14, sess: 's1', t: T0 + 420, play: 420, kind: 'item_first', run: 's1.2', d: { item: 'TinOre' } },
     { id: 15, sess: 's1', t: T0 + 425, play: 425, kind: 'goal_continue', run: 's1.2', ents: ['cell:8,8'], d: { key: 'gather:TinOre', count: 4 } },
-    { id: 16, sess: 's1', t: T0 + 430, play: 430, kind: 'avoid_set', d: { at: 'tile:20,20', r: 6, why: '브루트', set: T0 + 430, tile: [20, 20], zones: 1 } },
+    { id: 16, sess: 's1', t: T0 + 430, play: 430, kind: 'avoid_set', d: { at: 'tile:20,20', r: 6, why: '브루트', set: T0 + 430, tile: [20, 20], me: [18, 19], with: [], zones: 1 } },
     { id: 17, sess: 's1', t: T0 + 440, play: 440, kind: 'avoid_clear', d: { at: 'core', held_s: 30, r: 4, why: '', was: { r: 4, why: '코어' }, zones: 0 } },
-    { id: 18, sess: 's1', t: T0 + 450, play: 450, kind: 'base_set', ents: ['player:Luminous'], d: { by: 'host', host: 'Luminous', which: 'main', with: ['Gemini'], tile: [1, 1] } },
+    { id: 18, sess: 's1', t: T0 + 450, play: 450, kind: 'base_set', ents: ['player:Luminous'], d: { by: 'host', host: 'Luminous', which: 'main', with: ['Gemini(AI)'], tile: [1, 1] } },
     { id: 19, sess: 's1', t: T0 + 460, play: 460, kind: 'area_enter', ents: ['area:Desert', 'cell:10,10'], d: { first: true, with: [] } },
-    { id: 20, sess: 's1', t: T0 + 470, play: 470, kind: 'boss_seen', run: 's1.2', d: { boss: 'Slime', with: ['Luminous(호스트)'] } },
-    { id: 21, sess: 's1', t: T0 + 475, play: 475, kind: 'fight', ents: ['label', 'enemy:Slime', 'cell:x,1', 'cell:2'], d: { secs: 1, enemies: { Slime: 1 }, with: [], downs: 0 } },
+    { id: 20, sess: 's1', t: T0 + 470, play: 470, kind: 'boss_seen', run: 's1.2', ents: ['enemy:Slime', 'boss:ab12cd34.1:77:2', 'cell:8,8'], d: { boss: 'Slime', first: true, hp: 90, max: 100, tile: [140, 141], me: [135, 140], foe: 'ab12cd34.1:77:2', with: ['Luminous(호스트)'] } },
+    // (settled later than it was seen: d.at puts it before the boss_seen above)
+    { id: 21, sess: 's1', t: T0 + 475, play: 475, kind: 'fight', ents: ['label', 'enemy:Slime', 'cell:x,1', 'cell:2'], d: { secs: 1, enemies: { Slime: 1 }, with: [], downs: 0, at: { t: T0 + 465, play: 465 } } },
     { id: 22, sess: 's1', t: T0 + 480, play: 480, kind: 'order', ents: ['player:Luminous'], d: { id: 3, text: '철광석 찾아봐', was: '열림', now: '접속끝', trigger: 'session_end', note: '못 끝냄', ago_s: 300 } },
     { id: 23, sess: 's1', t: T0 + 481, play: 481, kind: 'session_end', d: { reason: 'leave', closed: 1, orders: [3], last_report: 9 } },
   ];

@@ -22,7 +22,7 @@ public static partial class MemProducerTests
 
     public static void Run()
     {
-        Nearby(); NearbyOnce(); ExitRows(); ExitClasses(); PlacedRows(); B3PreChecks();
+        Nearby(); NearbyOnce(); EventPeople(); ItemSources(); ExitRows(); ExitClasses(); PlacedRows(); B3PreChecks();
         RunB4();
         RunFinds();   // 희귀 자연 채집물 (MemProducerTests.Finds.cs)
     }
@@ -93,6 +93,44 @@ JOIN entities en ON en.entity_id = ee.entity_id WHERE g.run_id = ? ORDER BY ee.o
         C(N(db, "SELECT COUNT(*) FROM event_entities WHERE role LIKE 'nearby%'") == 1 && N(db, "SELECT COUNT(*) FROM events WHERE kind = 'goal_end'") == 1
           && N(db, "SELECT COUNT(*) FROM goal_runs WHERE run_id = 's.never'") == 0 && N(db, "SELECT COUNT(*) FROM events WHERE kind = 'tick'") == 1,
             $"MDB-P2 the resent end: one goal_end, one nearby row; the end of a run never started: no run, no row; the batch after committed ({N(db, "SELECT COUNT(*) FROM event_entities WHERE role LIKE 'nearby%'")} nearby rows)");
+        w.Stop(2000);
+    }
+
+    // MDB-P3: the people an experience event says were there (d.with) are its nearby / nearby_host roles after its other rows, in the
+    // order written, on the player_name every record shares; a name without its tail, an empty list and a goal_end's summary give
+    // none; the same event sent twice has one set; a boss's mark is a mention
+    private static void EventPeople()
+    {
+        string db = NewDb(); var w = W(db);
+        var f = new AIMemFeed(w, "claude");
+        void Seen(AIMemFeed to) => to.ExpEvent(10, "s", 1000, 10, "boss_seen", null, new[] { "enemy:SlimeBoss", "boss:ab12cd34.1:77:2", "cell:0,0", "area:Slime" }, "game", "{\"boss\":\"SlimeBoss\",\"tile\":[3,4],\"with\":[\"Gemini(AI)\",\"Luminous(호스트)\"]}");
+        Seen(f); Seen(f);
+        Seen(new AIMemFeed(w, "gemini"));
+        f.ExpEvent(11, "s", 1001, 11, "goal_start", "s.11", null, "game", "{\"with\":[]}");
+        f.ExpEvent(12, "s", 1002, 12, "area_enter", null, null, "game", "{\"with\":[\"Gemini\"]}");
+        bool flushed = w.Flush(5000);
+        var rows = Rows(db, @"SELECT ee.ord, en.kind, en.source_id, ee.role FROM events e JOIN event_entities ee ON ee.event_id = e.event_id JOIN entities en ON en.entity_id = ee.entity_id
+WHERE e.member_id = 'claude' AND e.kind = 'boss_seen' AND (ee.role LIKE 'nearby%' OR ee.role = 'mention') ORDER BY ee.ord");
+        C(flushed && w.Rejected == 0 && Join(rows) == "1,boss,ab12cd34.1:77:2,mention | 4,player_name,Gemini,nearby | 5,player_name,Luminous,nearby_host",
+            $"MDB-P3 the people of an event are its nearby roles, one set for an event sent twice [{Join(rows)}]");
+        C(N(db, "SELECT COUNT(*) FROM event_entities WHERE role LIKE 'nearby%'") == 4 && N(db, "SELECT COUNT(*) FROM entities WHERE kind = 'player_name'") == 2 && N(db, "SELECT COUNT(*) FROM entities WHERE kind = 'boss'") == 1,
+            "MDB-P3 the other member's event has its own rows on the same names and the same boss mark; an empty list and a name without its tail give none");
+        w.Stop(2000);
+    }
+
+    // MDB-P3b: where an item came from (item_from): the source is a kind of thing beside the item, a boss's kill a mention too; made by
+    // hand names nothing but the item
+    private static void ItemSources()
+    {
+        string db = NewDb(); var w = W(db); var f = new AIMemFeed(w, "claude");
+        var made = new AIItemSource { K = AIItemSource.Make, Name = AIItemSource.Hand, Tile = new[] { 3, 4 } };
+        var boss = new AIItemSource { K = AIItemSource.Boss, Name = "SlimeBoss", Via = AIItemSource.Chest, Foe = "ab12cd34.1:77:2", Tile = new[] { 5, 6 } };
+        f.ExpEvent(1, "s", 1000, 1, "item_from", null, made.Ents("Torch"), "game", $"{{\"item\":\"Torch\",\"count\":4,\"src\":{made.Json()},\"tile\":[3,4]}}");
+        f.ExpEvent(2, "s", 1001, 2, "item_from", null, boss.Ents("SlimeSword"), "game", $"{{\"item\":\"SlimeSword\",\"count\":1,\"src\":{boss.Json()},\"tile\":[5,6],\"foe\":\"{boss.Foe}\"}}");
+        bool flushed = w.Flush(5000);
+        string rows = Join(Rows(db, "SELECT e.source_event_id, ee.role, en.source_id FROM events e JOIN event_entities ee ON ee.event_id = e.event_id JOIN entities en ON en.entity_id = ee.entity_id ORDER BY e.event_id, ee.ord"));
+        C(flushed && w.Rejected == 0 && rows == "1,object,Torch | 2,object,SlimeSword | 2,enemy,SlimeBoss | 2,mention,ab12cd34.1:77:2" && N(db, "SELECT COUNT(*) FROM entities WHERE source_id = 'hand'") == 0,
+            $"MDB-P3b an item's source is a thing of its event, made by hand none [{rows}]");
         w.Stop(2000);
     }
 

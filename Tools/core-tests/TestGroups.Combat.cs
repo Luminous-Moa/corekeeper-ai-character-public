@@ -34,8 +34,11 @@ internal static partial class TestGroups
         ("CMY", CombatManyTests.Run),   // 여러 마리 원거리 ⑥r 2026-11-26 (design 3.1판 7절): the category and the shift, the escape with others, Core/AICombatMany.cs, the CSM many model, the wiring
         ("CMT", CombatCommitTests.Run),   // 전투 스크립트 2d-1a 2026-11-19: the charge body (좌우 회피 against MushroomBrute) — design-2d.md 개정 2 4.10   // 전투 스크립트 2c-p 2026-11-15: the fight category (16.2), the hand-back answers (8.3: hold and re-take, flee on no progress, fight on, the hold body), downBy= (11.3)
         ("CCO", CombatCloseoutTests.Run),   // 전투 스크립트 마감(P-049) 회귀·배선 시험 (C1~C5)
+        ("BNF", BaseNoFleeTests.Run),       // 본 기지 안 비보스 도주 금지·맨손 전투·래치 단위 시험 (P-161)
         ("COHF", CombatOneHitFleeTests.Run), // 전투 한방컷·도주정책 개선(D1~D4) 단위·배선 시험
         ("CBH", CombatBehaviorTests.Run),    // 전투 행동판단 8묶음 + 0ad1b 통합 단위·배선 시험
+        ("CB2", CombatBundle2Tests.Run),     // 전투 안전·비전투 회피 단위·장면 시험
+        ("CB3", CombatBundle3Tests.Run),     // 전투 3묶음(C3·C4+B-1·C15·R1·C16-③·C16-②) 단위·경계 전이 시험
         ("GB", GuardBreachTests.Run),       // 전투 길 뚫고 돕기 Pure + 배선 시험 (C2~C4)
         ("GF", GuardFightTests.Run),        // 동료 돕기 한 전투의 표적·교체·실패·조용함·승격·끝을 여러 프레임으로 (실제 코드)
         ("TD", TellDodgeTests.Run),         // 예고된 공격(근접·착지·돌진)을 읽는 한 곳과 그것으로 고르는 비킴 (실제 코드)

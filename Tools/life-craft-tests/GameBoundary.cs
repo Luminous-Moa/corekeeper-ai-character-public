@@ -19,9 +19,10 @@ public static class AIShare
     public static bool HeldByOthers(string item) => false;
     public static bool MustDepositBeforeUse(string item, int need, int bag) => false;
     public static int NearShared(string item, int sx, int sy, int near) => 0;
-    public static void NoteGaveAway(World world, Entity player, ObjectID item, int n, string receiver) { }
-    public static void NoteStored(World world, Entity chest, ObjectID item, int n, int fromSlot = -1, int variation = 0) { }
-    public static void NoteTaken(World world, Entity chest, ObjectID item, int n, bool skipUnusedMark = false, int toSlot = -1) { }
+    public static void NoteGaveAway(World world, Entity player, ObjectID item, int n, string receiver, int fromSlot = -1, int variation = 0) { }
+    public static void NoteStored(World world, Entity chest, ObjectID item, int n, int fromSlot = -1, int variation = 0, int chestSlot = -1) { }
+    internal static string SalvageKeptAt(World world, Entity chest, int chestSlot, ObjectID item, int variation, GearFacts matched) => null;
+    public static void NoteTaken(World world, Entity chest, ObjectID item, int n, bool skipUnusedMark = false, int toSlot = -1, int chestSlot = -1, int variation = 0) { }
     internal static ChestRoleTable UnusedMainRoles(World server, out string mainId) { mainId = null; return null; }
     public static int OwedCount(string item) => 0;
     internal static bool PickupDoneShort(string item, string chest, int want, int moved, out string note) { note = null; return false; }
@@ -95,6 +96,7 @@ public static partial class AIGearState
     public static readonly Dictionary<ObjectID, int> TestMaxDurability = new Dictionary<ObjectID, int>();
     public static int MaxDurability(ContainedObjectsBuffer x) => TestMaxDurability.TryGetValue(x.objectID, out int m) ? m : 0;
 }
+public static class AIFood { public static bool ShouldStopUseOnFullHunger(World server, Entity player, ObjectID id, int variation, int consumedSoFar, int goalCount) => false; }
 public static class AIExperience {
     public static readonly System.Collections.Generic.List<string> Confirmations = new System.Collections.Generic.List<string>();
     public static string OpenRunId = "";

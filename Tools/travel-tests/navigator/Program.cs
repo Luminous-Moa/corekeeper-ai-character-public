@@ -20,6 +20,8 @@ public static class Program
         AIBrain.Observations.Clear();
         AITileReader.Open.Clear();
         AIObjects.Blocked.Clear();
+        AIObjects.Bodies = null;
+        AIBodyPlans.Reset();
         AIEdge.Reset();
         AIBody.ResetDoorHarness();
         AIBody.Position = new float3(0, 0, 0);
@@ -581,8 +583,136 @@ public static class Program
             $"W3B-3c: AIFastWalkRunner real AIWalkStep allowBlockedTarget(false={blockedFalse}/true={blockedTrue}) and withNavTail(false={noTailOk}/true={withTailOk})");
     }
 
+    // A room of 100 x 100 cut by a wall along y = 50, open only at its far left: from (90,45) to (90,55) is 10 tiles straight, 190 to walk.
+    static void Hall(string id)
+    {
+        Reset(id);
+        AIVision.Half = 120;
+        for (int x = 0; x < 100; x++) for (int y = 0; y < 100; y++) if (y != 50 || x == 0) AITileReader.Open.Add(T(x, y));
+        AIBody.Position = new float3(90, 0, 45);
+        AITravel.ObserveView(world, player, true);
+    }
+    // One frame: the path worker, then the walk and its body.
+    static WalkStatus Go(AIWalkStep nav, ref float t, out BodyInput bi, float dt = .05f)
+    {
+        t += dt; Time.realtimeSinceStartup = t;
+        AIBodyPlans.Frame();
+        var st = nav.Step(world, player, t, out bi);
+        if (st == WalkStatus.Moving && math.lengthsq(bi.move) > 1e-4f) { var m = math.normalize(bi.move) * AIBody.WalkSpeed * dt; AIBody.Position += new float3(m.x, 0, m.y); }
+        return st;
+    }
+    static WalkStatus Until(AIWalkStep nav, ref float t, Func<bool> stop, int frames = 4000)
+    {
+        var st = WalkStatus.Moving;
+        for (int i = 0; i < frames && st == WalkStatus.Moving && !stop(); i++) st = Go(nav, ref t, out _);
+        return st;
+    }
+
+    static void SearchOverFrames()
+    {
+        // a far way: the walk stands while it is searched, says so, lets no time pass, then walks it
+        Hall("far"); AIBodyPlans.SpotCells = 32; AIBodyPlans.FrameCells = 25;
+        var nav = new AIWalkStep(); float t = 0; nav.Start(world, player, T(90, 55), .5f, t);
+        int waited = 0; bool still = true; var st = WalkStatus.Moving; BodyInput bi;
+        do { st = Go(nav, ref t, out bi); if (nav.Searching) { waited++; still &= math.lengthsq(bi.move) == 0; } } while (st == WalkStatus.Moving && nav.Searching);
+        float found = t; bool moving = st == WalkStatus.Moving && nav.PathTiles != null && nav.PathTiles.Count == 190 && nav.StuckCount == 0;
+        st = Until(nav, ref t, () => false);
+        Check(waited > 100 && still && moving && st == WalkStatus.Arrived && nav.StuckCount == 0, $"a way of 190 tiles searched over {waited} frames ({found:F0} s): the body stands meanwhile, no stall is counted, then it walks there ({st})");
+
+        // no way: said only once every tile the walk can reach was looked at
+        Hall("none"); AITileReader.Open.Remove(T(0, 50)); AIBodyPlans.SpotCells = 32; AIBodyPlans.FrameCells = 500;
+        AIAgent.Cur = new AIAgent("none2"); AITravel.ObserveView(world, player, true);
+        nav = new AIWalkStep(); t = 0; nav.Start(world, player, T(90, 55), .5f, t); int n = 0;
+        do { st = Go(nav, ref t, out _); n++; } while (st == WalkStatus.Moving && n < 500);
+        Check(st == WalkStatus.Failed && n >= 10 && nav.FailCode == SkillEnd.NoPath && AIBodyPlans.Running == 0, $"no way is said after the whole side was searched ({n} frames): {nav.FailReason}");
+
+        // the target moves on every frame of the search, then stands: the walk still sets out, and ends at the last target with no further word
+        Hall("moving"); AIBodyPlans.SpotCells = 32; AIBodyPlans.FrameCells = 100;
+        nav = new AIWalkStep(); t = 0; nav.Start(world, player, T(90, 55), .5f, t); int set = -1; n = 0;
+        for (; n < 400 && set < 0; n++) { nav.Retarget(world, T(90 - n % 9, 55), t); st = Go(nav, ref t, out bi); if (math.lengthsq(bi.move) > 0) set = n; }
+        nav.Retarget(world, T(70, 60), t);
+        st = Until(nav, ref t, () => false);
+        Check(set > 0 && st == WalkStatus.Arrived && AIBody.TileOf(AIBody.Position).Equals(T(70, 60)), $"a target moving every frame: the walk sets out after {set} frames and arrives at the last one ({AIBody.TileOf(AIBody.Position)})");
+
+        // a new target while walking: on along the old path until the new way is found
+        Hall("walking"); nav = new AIWalkStep(); t = 0; nav.Start(world, player, T(20, 45), .5f, t);
+        Until(nav, ref t, () => AIBody.Position.x < 80);
+        AIBodyPlans.SpotCells = 32; AIBodyPlans.FrameCells = 60; nav.Retarget(world, T(90, 55), t);
+        bool stood = false; int on = 0; float x0 = AIBody.Position.x;
+        while (AIBodyPlans.Running > 0 || on == 0) { Go(nav, ref t, out bi); on++; stood |= nav.Searching || math.lengthsq(bi.move) == 0; if (on > 400) break; }
+        float walked = x0 - AIBody.Position.x; st = Until(nav, ref t, () => false);
+        Check(!stood && on > 10 && walked > 2 && st == WalkStatus.Arrived && nav.StuckCount == 0 && AIBody.TileOf(AIBody.Position).Equals(T(90, 55)), $"re-aimed on the way: {walked:F0} tiles further along the old path over the {on} frames of the search, then on the new way to its end");
+
+        // pushed off while the way is searched: the found way is joined from where the body is, not searched again
+        Hall("pushed"); AIBodyPlans.SpotCells = 32; AIBodyPlans.FrameCells = 100;
+        nav = new AIWalkStep(); t = 0; nav.Start(world, player, T(90, 55), .5f, t);
+        for (int i = 0; i < 20; i++) { Go(nav, ref t, out _); AIBody.Position += new float3(.2f, 0, -.3f); }
+        bool searching = nav.Searching; st = Until(nav, ref t, () => !nav.Searching); int begun = AIBodyPlans.Begun; bool ok = st == WalkStatus.Moving;
+        st = Until(nav, ref t, () => false);
+        Check(searching && ok && begun <= 3 && st == WalkStatus.Arrived, $"pushed 7 tiles off during the search: one search and the joining ({begun} begun), then there ({st})");
+
+        // the target keeps moving where no way leads: the walk still ends as no way, though every tick re-aims it (with a door near as well)
+        foreach (bool door in new[] { false, true })
+        {
+            Hall(door ? "beyond-door" : "beyond"); AITileReader.Open.Remove(T(0, 50)); AIAgent.Cur = new AIAgent(door ? "beyond2" : "beyond1"); AITravel.ObserveView(world, player, true);
+            if (door) { AIEdge.Doors[T(80, 45)] = new AIEdge.Door { id = ObjectID.None, kind = DoorKind.Manual, variation = 2 }; AIEdge.WalkDoors.Add(T(80, 45)); AIObjects.Blocked.Add(T(80, 45)); }
+            nav = new AIWalkStep(); t = 0; nav.Start(world, player, T(85, 45), .5f, t); Until(nav, ref t, () => AIBody.Position.x < 87);   // on the way already
+            AIBodyPlans.SpotCells = 32; AIBodyPlans.FrameCells = 60; st = WalkStatus.Moving;
+            for (n = 0; n < 4000 && st == WalkStatus.Moving; n++) { nav.Retarget(world, T(60 + n % 30, 60), t); st = Go(nav, ref t, out _); }
+            Check(st == WalkStatus.Failed && nav.FailCode == SkillEnd.NoPath && AIBodyPlans.Running == 0, $"a target moving where no way leads{(door ? ", a closed door near" : "")}: no way after {n} frames ({st})");
+        }
+
+        // a near door walled in on every side, a far one that leads on: the far one is found over frames and gone through
+        Reset("two-doors"); AIVision.Half = 40;
+        for (int x = 0; x <= 20; x++) for (int y = 0; y <= 20; y++) if (x != 10 && math.abs(x - 7) + math.abs(y - 3) != 1) AITileReader.Open.Add(T(x, y));
+        foreach (var d in new[] { T(7, 3), T(10, 18) }) { AIEdge.Doors[d] = new AIEdge.Door { id = ObjectID.None, kind = DoorKind.Manual, variation = 2 }; AIEdge.WalkDoors.Add(d); AIEdge.MyDoorTiles.Add(d); AIObjects.Blocked.Add(d); AITileReader.Open.Add(d); }
+        AIBody.Position = new float3(5, 0, 3); AITravel.ObserveView(world, player, true); AIBodyPlans.SpotCells = 8; AIBodyPlans.FrameCells = 20;
+        nav = new AIWalkStep(); t = 0; nav.Start(world, player, T(18, 3), .5f, t); bool near2 = false; st = WalkStatus.Moving;
+        for (n = 0; n < 3000 && st == WalkStatus.Moving && !near2; n++) { st = Go(nav, ref t, out _); near2 = math.distance(AIBody.Position.xz, new float2(9, 18)) < 1.6f; }
+        Check(near2 && st == WalkStatus.Moving, $"two doors, only the far one leads on: the walk goes to it ({AIBody.TileOf(AIBody.Position)}, {st} {nav.FailReason})");
+
+        // the old path ends before the new way is found: the body waits there with no stall counted and the search is not begun again
+        Hall("ended"); nav = new AIWalkStep(); t = 0; nav.Start(world, player, T(86, 45), .5f, t); Until(nav, ref t, () => AIBody.Position.x < 88);
+        AIBodyPlans.SpotCells = 32; AIBodyPlans.FrameCells = 20; int before = AIBodyPlans.Begun; nav.Retarget(world, T(90, 55), t); int waits = 0;
+        for (n = 0; n < 2000 && (n == 0 || AIBodyPlans.Running > 0); n++) { Go(nav, ref t, out _); if (nav.Searching) waits++; }
+        int more = AIBodyPlans.Begun - before; int stucks = nav.StuckCount; st = Until(nav, ref t, () => false);
+        Check(waits > 60 && more <= 2 && stucks == 0 && st == WalkStatus.Arrived, $"the old path ended {waits} frames ({waits * .05f:F0} s) before the new way was found: waited there ({more} searches, {stucks} stalls), then there ({st})");
+
+        // the body goes on moving while it is being joined to the found path
+        Hall("drifting"); AIBodyPlans.SpotCells = 1; AIBodyPlans.FrameCells = 400;
+        nav = new AIWalkStep(); t = 0; nav.Start(world, player, T(90, 55), .5f, t); bool gap = false;
+        for (n = 0; n < 200 && (nav.PathTiles == null || n < 5); n++) { Go(nav, ref t, out _); if (n < 60) { AIBody.Position += new float3(-.25f, 0, 0); if (n > 40) AIBodyPlans.FrameCells = 12; } }
+        if (nav.PathTiles != null && nav.PathTiles.Count > 0) { var at = AIBody.TileOf(AIBody.Position); var p0 = nav.PathTiles[0]; gap = math.abs(at.x - p0.x) + math.abs(at.y - p0.y) > 2; }
+        st = Until(nav, ref t, () => false);
+        Check(!gap && st == WalkStatus.Arrived && nav.StuckCount == 0, $"a body drifting while it is joined to the path: the path begins where it is ({st})");
+
+        // stopped or started again during a search: nothing is left running
+        Hall("stopped"); AIBodyPlans.SpotCells = 32; AIBodyPlans.FrameCells = 25;
+        nav = new AIWalkStep(); t = 0; nav.Start(world, player, T(90, 55), .5f, t); Go(nav, ref t, out _); int r1 = AIBodyPlans.Running; nav.Stop(); int r2 = AIBodyPlans.Running;
+        nav.Start(world, player, T(90, 55), .5f, t); Go(nav, ref t, out _); nav.Start(world, player, T(85, 45), .5f, t); int r3 = AIBodyPlans.Running; st = Until(nav, ref t, () => false);
+        Check(r1 == 1 && r2 == 0 && r3 == 0 && !nav.Searching && st == WalkStatus.Arrived, $"a search goes with its walk ({r1} → stopped {r2}, started again {r3})");
+
+        // a body on the next tile: round it by the side that leads on, asked over frames; in a lane one tile wide it is waited for, then failed
+        foreach (bool lane in new[] { false, true })
+        {
+            Reset(lane ? "lane" : "body"); for (int x = 0; x <= 12; x++) for (int y = lane ? 0 : -3; y <= (lane ? 0 : 3); y++) AITileReader.Open.Add(T(x, y));
+            AIBodyPlans.SpotCells = 1; AIBodyPlans.FrameCells = 3; Unity.Entities.EntityQuery.Physics = true;
+            nav = new AIWalkStep(); t = 0; nav.Start(world, player, T(10, 0), .5f, t);
+            AIObjects.Bodies = p => p.Equals(T(4, 0)); bool sidestep = false; n = 0; st = WalkStatus.Moving;
+            for (; n < 3000 && st == WalkStatus.Moving; n++)
+            {
+                var was = AIBody.Position; st = Go(nav, ref t, out _);
+                if (AIBody.TileOf(AIBody.Position).Equals(T(4, 0))) AIBody.Position = was;   // the body does not let us through
+                sidestep |= math.abs(AIBody.Position.z) > .6f;
+            }
+            Unity.Entities.EntityQuery.Physics = false;
+            Check(lane ? st == WalkStatus.Failed && !sidestep : st == WalkStatus.Arrived && sidestep, $"a body in the way, {(lane ? "a lane one tile wide: waited for, then failed" : "open ground: sidestepped")} ({st}: {nav.FailReason})");
+        }
+    }
+
     public static void Main()
     {
+        SearchOverFrames();
         RunObject("store", 1.6f);
         RunObject("take", 1.6f);
         RunObject("break", 1.2f);
@@ -607,7 +737,8 @@ public static class Program
         AITileReader.Open.UnionWith(new[] { T(0, 0), T(1, 0), T(1, 1), T(2, 1), T(2, 2) });
         AIObjects.Blocked.Add(T(2, 2));
         AITravel.ObserveView(world, player, true);
-        var route = AITravel.KnownPath(T(0, 0), T(2, 2), null, 1.6f);
+        var diagonal = new WalkPlanSearch(AITravel.WalkTryOf(T(0, 0), T(2, 2), null, 1.6f)); diagonal.Step(int.MaxValue);
+        var route = diagonal.Path?.ConvertAll(AITravel.Tile);
         Check(route != null && route[route.Count - 1].Equals(T(2, 1)), "blocked diagonal approach selects real adjacent open face");
 
         Reset("area-exits");

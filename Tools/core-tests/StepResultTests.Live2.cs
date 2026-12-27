@@ -106,8 +106,9 @@ public static partial class StepResultTests
         var places = RoslynRules.Parse("AIPlaces.cs");
         var checkGoto = RoslynRules.FindMethod(places, "CheckGoto");
         var goalDone = RoslynRules.FindMethod(places, "GoalDone");
+        var evalGoto = RoslynRules.FindMethod(places, "EvaluateGotoTarget");
         Check(RoslynRules.HasCall(checkGoto, "Arrived") && RoslynRules.HasCall(checkGoto, "AIStepRefusal.MetWords")
-            && RoslynRules.HasCall(goalDone, "Arrived"),
+            && RoslynRules.HasCall(goalDone, "EvaluateGotoTarget") && RoslynRules.HasCall(evalGoto, "Arrived"),
             "SR-M3 goto: met and the goto goal's done are the same Arrived — done at once");
     }
 

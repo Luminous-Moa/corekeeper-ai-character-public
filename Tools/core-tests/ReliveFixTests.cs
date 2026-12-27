@@ -90,7 +90,7 @@ public static class ReliveFixTests
 
         string body = Src("AIBody.cs"), cmd = Src("AIBody.Commands.cs"), report = Src("Core/AIReportFourZone.cs");
         Program.Check(body.Contains("for (int i = AIInventory.MainStart(server, player); i < AIInventory.MainEnd(server, player); i++)")
-            && body.Contains("if (AIInventory.IsGear(server, player, i) || AIInventory.IsPouch(server, player, i)) continue;"),
+            && body.Contains("if (AIInventory.Can(server, player, i, SlotAct.Wear) || AIInventory.IsPouch(server, player, i)) continue;"),
             "N8. MainCounts reads the store / take slots (MainStart..MainEnd); OutsideMain leaves out worn gear and pouches (said elsewhere)");
         // 치트모드-전투보완 5 (2026-11-10): the give code moved from AIBody.Commands.cs to AITestGear.cs (same loop over the
         // main inventory, same words; it returns at the first empty slot instead of the put flag)
@@ -142,11 +142,14 @@ public static class ReliveFixTests
         string cand = Src("AIBrain.Candidates.cs"), agents = Src("AIAgents.cs"), act = Src("AIActions.cs");
         Program.Check(cand.Contains("if (Goal.kind == GoalKind.Follow && _followHost.Known && !_followHost.Visible")
             && cand.Contains("&& AITeammates.Target(server, player, Goal.where, out Entity te, out float3 tp, out string tn, out bool _, out bool live, out float seenAt))")
-            && cand.Contains("progress = true, offScreen = true, lastKnown = live ? (float3?)null : tp });"),
-            "N2. wiring: a follow goal whose target (host or teammate) is not on screen gets the option toward the target (a goal step)");
+            && cand.Contains("AIPlaceGoal.WalkTo(server, player, curKey, ht, tn, \"따라가려고\", lFollow)"),
+            "N2. wiring: a follow goal whose target (host or teammate) is not on screen gets the shared destination walk option toward the target");
         int n2 = cand.IndexOf("if (Goal.kind == GoalKind.Follow && _followHost.Known && !_followHost.Visible", System.StringComparison.Ordinal);
-        Program.Check(n2 > 0 && cand.IndexOf("AIWayLayer.Choices.WayLost(k)", n2, System.StringComparison.Ordinal) > n2 && cand.IndexOf("S._pathBlockerGoal = \"따라가기\";", n2, System.StringComparison.Ordinal) > n2,
-            "N2. a failed way to the off-screen target gives the same D16 blocked-cell facts as the visible one");
+        Program.Check(n2 > 0
+            && cand.IndexOf("PreparePlan(server, player, ht)", n2, System.StringComparison.Ordinal) > n2
+            && cand.IndexOf("_followHost.DestWhy = walkWhy ?? \"\";", n2, System.StringComparison.Ordinal) > n2
+            && cand.Contains("AIWayLayer.Choices.WayLost(k)") && cand.Contains("S._pathBlockerGoal = \"따라가기\";"),
+            "N2. off-screen follow prepares the shared destination plan and visible blocked follow keeps D16 blocker facts");
         Program.Check(agents.Contains("else if (!_offScreen && now - _lastSeen > 3f && !Holding)")
             && agents.Contains("AIFollowFar.AimTile((hostTile.x, hostTile.y), (mt.x, mt.y), standable)")
             && agents.Contains("Carry(c, \"걷기 실패: \")")

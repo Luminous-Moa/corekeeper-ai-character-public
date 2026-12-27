@@ -649,7 +649,7 @@ public static partial class StepResultTests
         var sbt = RoslynRules.Parse("AIShare.BagTidy.cs");
         var si = RoslynRules.Parse("AIPlanner.StationIntent.cs");
         var so = RoslynRules.Parse("AIPlanner.SmeltOverlap.cs");
-        var un = RoslynRules.Parse("AIShare.Unused.cs");
+        var un = RoslynRules.Parse("AIPlanner.Unused.cs");
         var route = RoslynRules.Parse("Core/AIStoreRoute.cs");
         var door = RoslynRules.Parse("AIBaseWidenDoorRun.cs");
         var widen = RoslynRules.Parse("AIBaseWidenRun.cs");
@@ -1030,5 +1030,26 @@ public static partial class StepResultTests
         }
         string before = PlaceShort(0, "tile:1,1"), after = PlaceShort(1, "tile:1,1"), shape = PlaceShort(1, "rect:1,1,3,1");
         Program.Check(before.Contains("InventoryChest") && after == "" && shape.Contains("InventoryChest"), $"2-4 plan short of a place step: none for the one it put down; a shape is counted by its tiles as before ({before} / {after} / {shape})");
+
+        var gotoLostIn = new StepEndIn
+        {
+            Path = StepPath.ExecBlocked,
+            Why = StepWhy.WrongWhere,
+            GoalDo = "goto",
+            Step = "goto ore:TinOre@159,47",
+            Detail = "ore:TinOre@159,47 — 지금 보이는 칸에 그 광석이 없음",
+            InPlan = true,
+            PlanAt = 1,
+            PlanOf = 2,
+            RelatedItems = new List<string> { "TinOre" },
+        };
+        var gotoLost = AIStepResult.Decide(gotoLostIn);
+        var gotoBook = new ExpBook();
+        gotoBook.Add(new ExpRun { run = "g1", key = "goto", kind = "goto", outcome = gotoLost.Outcome, cls = gotoLost.Cls, cause = gotoLost.What, play0 = 980, play1 = 1000, secs = 20, source = "llm:a#1" });
+        int gotoBlocks = ExpReport.BlocksSinceDone(gotoBook.ByKey["goto"]).Count;
+        Check(gotoLost.Outcome == "blocked" && gotoLost.Cls == "wrong_where" && !gotoLost.MoveBlocked
+            && gotoLost.Trigger == "goal_stalled" && gotoLost.Holds
+            && AIStepResult.PlaceBoundCls(gotoLost.Cls) && gotoBlocks == 0,
+            $"SR-GOTO-LOST. goto target loss settles as blocked/wrong_where without MoveBlocked and is excluded from BlocksSinceDone (outcome={gotoLost.Outcome}, cls={gotoLost.Cls}, move={gotoLost.MoveBlocked}, trigger={gotoLost.Trigger}, holds={gotoLost.Holds}, blocks={gotoBlocks})");
     }
 }

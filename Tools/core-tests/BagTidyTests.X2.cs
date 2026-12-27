@@ -7,7 +7,7 @@ public static partial class BagTidyTests
 {
     static readonly IdleWorkParams IP = IdleWorkParams.Default;
     static IdleWorkState IdleOn() { var st = new IdleWorkState(); st.Start("계획 3/5단계에서 막힘", 0f); return st; }
-    static string Body(string src, string head)
+    internal static string Body(string src, string head)
     {
         int a = src.IndexOf(head, StringComparison.Ordinal); if (a < 0) return "";
         int b = src.IndexOf("\n    }\n", a, StringComparison.Ordinal); return b < 0 ? src.Substring(a) : src.Substring(a, b - a);

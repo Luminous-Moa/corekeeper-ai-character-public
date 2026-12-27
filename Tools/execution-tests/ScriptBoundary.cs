@@ -5,6 +5,18 @@ using Unity.Entities;
 using Unity.Mathematics;
 using UnityEngine;
 
+// a member with no gear set
+public static class AIGearSets
+{
+    internal static bool Filling => false;
+    internal static bool PickOnly(PlanStep st) => false;
+    internal static bool CanReady(World server, Entity player, string name) => false;
+    internal static void PlanReceived(string source) { }
+    internal static void FillNow(World server, Entity player, float now) { }
+    internal static bool PickWaits(AIGoal g) => false;
+    internal static void NoteHand(World server, Entity player, AIGoal g) { }
+    internal static IdleUnusedPick ChestTake(World server, Entity player, float now) => null;
+}
 public static class AIDigFillDebtBook
 {
     internal static bool EnsureWorld(string world, float now) => world == AIPlayerSpikeMod.WorldId;

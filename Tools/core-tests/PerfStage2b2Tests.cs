@@ -376,15 +376,16 @@ public static class PerfStage2b2Tests
             var gatherParts = new List<string>();
             if (c.Gather != null) for (int i = 0; i < c.Gather.Count; i++) gatherParts.Add($"\"{EscLocal(c.Gather[i])}\"");
             var craftParts = new List<string>();
+            var craftShortParts = new List<string>();
             if (c.CraftGroups != null)
             {
                 for (int gi = 0; gi < c.CraftGroups.Count; gi++)
                 {
                     var g = c.CraftGroups[gi];
                     if (g == null) continue;
-                    var itemParts = new List<string>();
-                    if (g.Items != null)
+                    if (g.Items != null && g.Items.Count > 0)
                     {
+                        var itemParts = new List<string>();
                         for (int ii = 0; ii < g.Items.Count; ii++)
                         {
                             var ln = g.Items[ii];
@@ -397,8 +398,14 @@ public static class PerfStage2b2Tests
                             }
                             itemParts.Add($"\"{EscLocal(txt)}\"");
                         }
+                        craftParts.Add($"\"{EscLocal(g.Where)}\":[{string.Join(",", itemParts)}]");
                     }
-                    craftParts.Add($"\"{EscLocal(g.Where)}\":[{string.Join(",", itemParts)}]");
+                    if (g.ShortItems != null && g.ShortItems.Count > 0)
+                    {
+                        var sp = new List<string>();
+                        for (int si = 0; si < g.ShortItems.Count; si++) sp.Add($"\"{EscLocal(g.ShortItems[si])}\"");
+                        craftShortParts.Add($"\"{EscLocal(g.Where)}\":[{string.Join(",", sp)}]");
+                    }
                 }
             }
             var placeParts = new List<string>();
@@ -411,10 +418,13 @@ public static class PerfStage2b2Tests
 
             var sb = new StringBuilder("{");
             if (gatherParts.Count > 0) sb.Append($"\"{AIGoalKinds.Of(GoalKind.Gather).WireName}\":[{string.Join(",", gatherParts)}],");
-            sb.Append($"\"{AIGoalKinds.Of(GoalKind.Explore).WireName}\":true,");
+            sb.Append($"\"{AIGoalKinds.Of(GoalKind.Explore).WireName}\":{(c.CanExplore ? "true" : "false")},");
+            if (!c.CanExplore && !string.IsNullOrEmpty(c.ExploreNote)) sb.Append($"\"explore_note\":\"{EscLocal(c.ExploreNote)}\",");
             sb.Append($"\"{AIGoalKinds.Of(GoalKind.Follow).WireName}\":true,");
             sb.Append($"\"{AIGoalKinds.Of(GoalKind.Goto).WireName}\":true,");
             sb.Append($"\"{AIGoalKinds.Of(GoalKind.Craft).WireName}\":{{{string.Join(",", craftParts)}}},");
+            if (craftShortParts.Count > 0) sb.Append($"\"craft_short\":{{{string.Join(",", craftShortParts)}}},");
+            if (!string.IsNullOrEmpty(c.CraftScope)) sb.Append($"\"craft_scope\":\"{EscLocal(c.CraftScope)}\",");
             if (c.CraftMore > 0) sb.Append($"\"craft_more\":{c.CraftMore},");
             sb.Append($"\"{AIGoalKinds.Of(GoalKind.Place).WireName}\":[{string.Join(",", placeParts)}],");
             if (c.PlaceMore > 0) sb.Append($"\"place_more\":{c.PlaceMore},");
@@ -500,7 +510,7 @@ public static class PerfStage2b2Tests
             Esc = AIReportStock.Esc,
         };
         var renderedStd = AIReportFourZone.Render(chatInput);
-        string expectedFullReport = "{\"wake\":{\"trigger\":\"chat\"},\"timeline\":[{\"kind\":\"chat\",\"id\":3,\"ago_s\":2,\"who\":\"Host\",\"text\":\"널이름\",\"host\":true},{\"kind\":\"chat\",\"id\":4,\"ago_s\":1,\"who\":\"Host\",\"text\":\"둘다\",\"to\":\"Alice,Bob\",\"host\":true},{\"kind\":\"chat\",\"id\":5,\"ago_s\":0,\"who\":\"Claude\",\"text\":\"하나\",\"to\":\"Alice\",\"is_me\":true}],\"state\":{\"work\":{\"goal_now\":{\"text\":\"구리 \\\"광석\\\" 캐기\",\"by\":\"llm\",\"for_s\":200,\"mode\":\"gather\",\"second\":\"\",\"count\":10,\"max_count\":null,\"max_order\":null}},\"body\":{\"me\":{\"hp\":\"0/0\",\"hunger\":0,\"hand\":\"맨손\",\"core_dist\":0,\"tile\":\"0,0\",\"bag\":{},\"enemies_in_view\":0,\"gear\":\"장비 상태를 읽지 못함\"},\"hunger_note\":\"알 수 없음.\",\"inventory_actions\":{\"bag_slots\":[],\"equipment\":\"\",\"chest_ids\":[],\"operations\":[\"equip\",\"unequip\",\"hold\",\"store\",\"take\",\"drop\",\"give\",\"use\",\"look\",\"sort_chest\"]},\"lock\":\"잠근 품목 없음\"},\"world\":{\"base\":{\"where\":\"(0,0), Host가 정함\",\"distance\":5},\"chests\":[\"InventoryChest (2,1) 0칸: 안을 아직 못 봄\",\"InventoryChest (3,1) 0칸: 안을 아직 못 봄\"],\"team\":{\"members\":[{\"name\":\"Alice\",\"goal\":\"광물 캐기\",\"now\":\"이동 중\",\"where\":\"동쪽 동굴\"}],\"base\":[],\"shared\":[]},\"cook\":{\"pots\":\"없음\",\"ingredients\":\"없음\"},\"farm\":{\"plots\":0,\"in_view\":0,\"empty\":0,\"growing\":0,\"dry\":0,\"ripe\":0,\"next_ripe_s\":-1,\"seeds\":\"없음\",\"seeds_in_chests\":0,\"hoe\":\"None\",\"water_can\":\"None\",\"water_known\":0},\"can_do\":{\"gather\":[\"CopperOre\",\"Wood\\\"A B\",\"\"],\"explore\":true,\"follow\":true,\"goto\":true,\"craft\":{\"hand\":[\"\",\": 재료 정보 없음\",\"Torch\\\"1: 재료 정보 없음\",\"Pickaxe\\\\2: Wood A 10/4, CopperBar 0/2\"],\"Workbench@1,2\":[]},\"craft_more\":3,\"place\":[\"Torch\\\"X:5\",\"Chest:1\"],\"place_more\":2,\"stations_in_view\":[\"Workbench\",\"Anvil 1\"],\"store\":true,\"home\":false,\"farm\":true,\"cook\":true,\"smelt\":{},\"hunt\":[\"Slime\",\"Larva\\\"1\"],\"recover_grave\":false,\"sleep\":true},\"places\":[\"base 본 기지 , 0칸\"],\"memory\":\"본 땅 0칸, 기억한 광석 0곳, 기억한 제작대 0곳\",\"host\":{\"in_world\":true,\"distance\":0}}},\"recent\":{\"chat\":[{\"id\":1,\"ago_s\":10,\"who\":\"Host\",\"text\":\"모두 모여\",\"to\":\"모두\",\"host\":true},{\"id\":2,\"ago_s\":5,\"who\":\"Host\",\"text\":\"빈이름\",\"host\":true}]}}";
+        string expectedFullReport = "{\"wake\":{\"trigger\":\"chat\"},\"timeline\":[{\"kind\":\"chat\",\"id\":3,\"ago_s\":2,\"who\":\"Host\",\"text\":\"널이름\",\"host\":true},{\"kind\":\"chat\",\"id\":4,\"ago_s\":1,\"who\":\"Host\",\"text\":\"둘다\",\"to\":\"Alice,Bob\",\"host\":true},{\"kind\":\"chat\",\"id\":5,\"ago_s\":0,\"who\":\"Claude\",\"text\":\"하나\",\"to\":\"Alice\",\"is_me\":true}],\"state\":{\"work\":{\"goal_now\":{\"text\":\"구리 \\\"광석\\\" 캐기\",\"by\":\"llm\",\"for_s\":200,\"mode\":\"gather\",\"second\":\"\",\"count\":10,\"max_count\":null,\"max_order\":null}},\"body\":{\"me\":{\"hp\":\"0/0\",\"hunger\":0,\"hand\":\"맨손\",\"core_dist\":0,\"tile\":\"0,0\",\"bag\":{},\"enemies_in_view\":0,\"gear\":\"장비 상태를 읽지 못함\"},\"hunger_note\":\"알 수 없음.\",\"inventory_actions\":{\"bag_slots\":[],\"equipment\":\"\",\"chest_ids\":[],\"operations\":[\"equip\",\"unequip\",\"hold\",\"store\",\"take\",\"drop\",\"give\",\"use\",\"look\",\"sort_chest\"]},\"lock\":\"잠근 품목 없음\"},\"world\":{\"base\":{\"where\":\"(0,0), Host가 정함\",\"distance\":5},\"chests\":[\"InventoryChest (2,1) 0칸: 안을 아직 못 봄\",\"InventoryChest (3,1) 0칸: 안을 아직 못 봄\"],\"team\":{\"members\":[{\"name\":\"Alice\",\"goal\":\"광물 캐기\",\"now\":\"이동 중\",\"where\":\"동쪽 동굴\"}],\"base\":[],\"shared\":[]},\"cook\":{\"pots\":\"없음\",\"ingredients\":\"없음\"},\"farm\":{\"plots\":0,\"in_view\":0,\"empty\":0,\"growing\":0,\"dry\":0,\"ripe\":0,\"next_ripe_s\":-1,\"seeds\":\"없음\",\"seeds_in_chests\":0,\"hoe\":\"None\",\"water_can\":\"None\",\"water_known\":0},\"can_do\":{\"gather\":[\"CopperOre\",\"Wood\\\"A B\",\"\"],\"explore\":true,\"follow\":true,\"goto\":true,\"craft\":{\"hand\":[\"\",\": 재료 정보 없음\",\"Torch\\\"1: 재료 정보 없음\",\"Pickaxe\\\\2: Wood A 10/4, CopperBar 0/2\"]},\"craft_more\":3,\"place\":[\"Torch\\\"X:5\",\"Chest:1\"],\"place_more\":2,\"stations_in_view\":[\"Workbench\",\"Anvil 1\"],\"store\":true,\"home\":false,\"farm\":true,\"cook\":true,\"smelt\":{},\"hunt\":[\"Slime\",\"Larva\\\"1\"],\"recover_grave\":false,\"sleep\":true},\"places\":[\"base 본 기지 , 0칸\"],\"memory\":\"본 땅 0칸, 기억한 광석 0곳, 기억한 제작대 0곳\",\"host\":{\"in_world\":true,\"distance\":0}}},\"recent\":{\"chat\":[{\"id\":1,\"ago_s\":10,\"who\":\"Host\",\"text\":\"모두 모여\",\"to\":\"모두\",\"host\":true},{\"id\":2,\"ago_s\":5,\"who\":\"Host\",\"text\":\"빈이름\",\"host\":true}]}}";
         string expectedTeamJson = "\"team\":{\"members\":[{\"name\":\"Alice\",\"goal\":\"광물 캐기\",\"now\":\"이동 중\",\"where\":\"동쪽 동굴\"}],\"base\":[],\"shared\":[]}";
         string expectedBaseFields = "\"base\":{\"where\":\"(0,0), Host가 정함\",\"distance\":5},\"chests\":[\"InventoryChest (2,1) 0칸: 안을 아직 못 봄\",\"InventoryChest (3,1) 0칸: 안을 아직 못 봄\"]";
         var exp = renderedStd.Exposure;
@@ -517,7 +527,7 @@ public static class PerfStage2b2Tests
 
         chatInput.Esc = s => "[" + s + "]";
         var renderedCustom = AIReportFourZone.Render(chatInput);
-        string expectedCustomReport = "{\"wake\":{\"trigger\":\"[chat]\"},\"timeline\":[{\"kind\":\"chat\",\"id\":3,\"ago_s\":2,\"who\":\"[Host]\",\"text\":\"[널이름]\",\"host\":true},{\"kind\":\"chat\",\"id\":4,\"ago_s\":1,\"who\":\"[Host]\",\"text\":\"[둘다]\",\"to\":\"[Alice,Bob]\",\"host\":true},{\"kind\":\"chat\",\"id\":5,\"ago_s\":0,\"who\":\"[Claude]\",\"text\":\"[하나]\",\"to\":\"[Alice]\",\"is_me\":true}],\"state\":{\"work\":{\"goal_now\":{\"text\":\"[구리 \"광석\" 캐기]\",\"by\":\"[llm]\",\"for_s\":200,\"mode\":\"[gather]\",\"second\":\"[]\",\"count\":10,\"max_count\":null,\"max_order\":null}},\"body\":{\"me\":{\"hp\":\"0/0\",\"hunger\":0,\"hand\":\"[맨손]\",\"core_dist\":0,\"tile\":\"0,0\",\"bag\":{},\"enemies_in_view\":0,\"gear\":\"[장비 상태를 읽지 못함]\"},\"hunger_note\":\"[알 수 없음.]\",\"inventory_actions\":{\"bag_slots\":[],\"equipment\":\"[]\",\"chest_ids\":[],\"operations\":[\"equip\",\"unequip\",\"hold\",\"store\",\"take\",\"drop\",\"give\",\"use\",\"look\",\"sort_chest\"]},\"lock\":\"[잠근 품목 없음]\"},\"world\":{\"base\":{\"where\":\"[(0,0), Host가 정함]\",\"distance\":5},\"chests\":[\"[InventoryChest (2,1) 0칸: 안을 아직 못 봄]\",\"[InventoryChest (3,1) 0칸: 안을 아직 못 봄]\"],\"team\":{\"members\":[{\"name\":\"[Alice]\",\"goal\":\"[광물 캐기]\",\"now\":\"[이동 중]\",\"where\":\"[동쪽 동굴]\"}],\"base\":[],\"shared\":[]},\"cook\":{\"pots\":\"[없음]\",\"ingredients\":\"[없음]\"},\"farm\":{\"plots\":0,\"in_view\":0,\"empty\":0,\"growing\":0,\"dry\":0,\"ripe\":0,\"next_ripe_s\":-1,\"seeds\":\"[없음]\",\"seeds_in_chests\":0,\"hoe\":\"[None]\",\"water_can\":\"[None]\",\"water_known\":0},\"can_do\":{\"gather\":[\"[CopperOre]\",\"[Wood\"A\nB]\",\"[]\"],\"explore\":true,\"follow\":true,\"goto\":true,\"craft\":{\"[hand]\":[\"[]\",\"[: 재료 정보 없음]\",\"[Torch\"1: 재료 정보 없음]\",\"[Pickaxe\\2: Wood\nA 10/4, CopperBar 0/2]\"],\"[Workbench@1,2]\":[]},\"craft_more\":3,\"place\":[\"[Torch\"X:5]\",\"[Chest:1]\"],\"place_more\":2,\"stations_in_view\":[\"[Workbench]\",\"[Anvil\t1]\"],\"store\":true,\"home\":false,\"farm\":true,\"cook\":true,\"smelt\":{},\"hunt\":[\"[Slime]\",\"[Larva\"1]\"],\"recover_grave\":false,\"sleep\":true},\"places\":[\"[base 본 기지 , 0칸]\"],\"memory\":\"[본 땅 0칸, 기억한 광석 0곳, 기억한 제작대 0곳]\",\"host\":{\"in_world\":true,\"distance\":0}}},\"recent\":{\"chat\":[{\"id\":1,\"ago_s\":10,\"who\":\"[Host]\",\"text\":\"[모두 모여]\",\"to\":\"[모두]\",\"host\":true},{\"id\":2,\"ago_s\":5,\"who\":\"[Host]\",\"text\":\"[빈이름]\",\"host\":true}]}}";
+        string expectedCustomReport = "{\"wake\":{\"trigger\":\"[chat]\"},\"timeline\":[{\"kind\":\"chat\",\"id\":3,\"ago_s\":2,\"who\":\"[Host]\",\"text\":\"[널이름]\",\"host\":true},{\"kind\":\"chat\",\"id\":4,\"ago_s\":1,\"who\":\"[Host]\",\"text\":\"[둘다]\",\"to\":\"[Alice,Bob]\",\"host\":true},{\"kind\":\"chat\",\"id\":5,\"ago_s\":0,\"who\":\"[Claude]\",\"text\":\"[하나]\",\"to\":\"[Alice]\",\"is_me\":true}],\"state\":{\"work\":{\"goal_now\":{\"text\":\"[구리 \"광석\" 캐기]\",\"by\":\"[llm]\",\"for_s\":200,\"mode\":\"[gather]\",\"second\":\"[]\",\"count\":10,\"max_count\":null,\"max_order\":null}},\"body\":{\"me\":{\"hp\":\"0/0\",\"hunger\":0,\"hand\":\"[맨손]\",\"core_dist\":0,\"tile\":\"0,0\",\"bag\":{},\"enemies_in_view\":0,\"gear\":\"[장비 상태를 읽지 못함]\"},\"hunger_note\":\"[알 수 없음.]\",\"inventory_actions\":{\"bag_slots\":[],\"equipment\":\"[]\",\"chest_ids\":[],\"operations\":[\"equip\",\"unequip\",\"hold\",\"store\",\"take\",\"drop\",\"give\",\"use\",\"look\",\"sort_chest\"]},\"lock\":\"[잠근 품목 없음]\"},\"world\":{\"base\":{\"where\":\"[(0,0), Host가 정함]\",\"distance\":5},\"chests\":[\"[InventoryChest (2,1) 0칸: 안을 아직 못 봄]\",\"[InventoryChest (3,1) 0칸: 안을 아직 못 봄]\"],\"team\":{\"members\":[{\"name\":\"[Alice]\",\"goal\":\"[광물 캐기]\",\"now\":\"[이동 중]\",\"where\":\"[동쪽 동굴]\"}],\"base\":[],\"shared\":[]},\"cook\":{\"pots\":\"[없음]\",\"ingredients\":\"[없음]\"},\"farm\":{\"plots\":0,\"in_view\":0,\"empty\":0,\"growing\":0,\"dry\":0,\"ripe\":0,\"next_ripe_s\":-1,\"seeds\":\"[없음]\",\"seeds_in_chests\":0,\"hoe\":\"[None]\",\"water_can\":\"[None]\",\"water_known\":0},\"can_do\":{\"gather\":[\"[CopperOre]\",\"[Wood\"A\nB]\",\"[]\"],\"explore\":true,\"follow\":true,\"goto\":true,\"craft\":{\"[hand]\":[\"[]\",\"[: 재료 정보 없음]\",\"[Torch\"1: 재료 정보 없음]\",\"[Pickaxe\\2: Wood\nA 10/4, CopperBar 0/2]\"]},\"craft_more\":3,\"place\":[\"[Torch\"X:5]\",\"[Chest:1]\"],\"place_more\":2,\"stations_in_view\":[\"[Workbench]\",\"[Anvil\t1]\"],\"store\":true,\"home\":false,\"farm\":true,\"cook\":true,\"smelt\":{},\"hunt\":[\"[Slime]\",\"[Larva\"1]\"],\"recover_grave\":false,\"sleep\":true},\"places\":[\"[base 본 기지 , 0칸]\"],\"memory\":\"[본 땅 0칸, 기억한 광석 0곳, 기억한 제작대 0곳]\",\"host\":{\"in_world\":true,\"distance\":0}}},\"recent\":{\"chat\":[{\"id\":1,\"ago_s\":10,\"who\":\"[Host]\",\"text\":\"[모두 모여]\",\"to\":\"[모두]\",\"host\":true},{\"id\":2,\"ago_s\":5,\"who\":\"[Host]\",\"text\":\"[빈이름]\",\"host\":true}]}}";
         Check(renderedCustom.ReportJson == expectedCustomReport,
             "S2B2-4: AIReportFourZone.Render with custom esc matches base-commit ReportJson byte-for-byte");
     }

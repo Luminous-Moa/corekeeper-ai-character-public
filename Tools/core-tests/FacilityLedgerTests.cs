@@ -114,7 +114,7 @@ public static class FacilityLedgerTests
     // these alone: with the last of a kind gone the base stock table does not trust the first two reads
     static World Alone(params (int x, int y, string item)[] stand) => new World(stand).Ready();
 
-    public static void Run() { Confirm(); Together(); Host(); Risen(); Struck(); PutBack(); Order(); Close(); PutDownAgain(); Settle(); Placing(); Claims(); Lower(); FirstLook(); Gaps(); Moves(); File(); Wiring(); }
+    public static void Run() { Confirm(); Together(); Host(); Risen(); Struck(); PutBack(); Order(); Close(); PutDownAgain(); Settle(); Placing(); Claims(); Lower(); FirstLook(); Gaps(); Moves(); File(); Spills(); Wiring(); }
 
     // T1 · T2: moved, one of two moved, 2 s and two looks
     static void Confirm()
@@ -678,6 +678,115 @@ public static class FacilityLedgerTests
         Check(gone.Count == 1 && gone[0] == (2, 2) && fr.At(1, 1) != null, "the base design's read drops only the rows it may");
         Check(AIFacilityLedger.ParseKey("chest:InventoryChest@-4,7", out string item, out int x, out int y) && item == Chest && x == -4 && y == 7 && !AIFacilityLedger.ParseKey("tile:1,2", out _, out _, out _) && !AIFacilityLedger.ParseKey(null, out _, out _, out _),
             "a chest key read back as its item and tile");
+    }
+
+    static void Spills()
+    {
+        // Member recovery (same tile / moved tile / fast back==true) opens spill when ground drops exist; empty fast back emits nothing
+        var w = At((1, 1, Chest));
+        w.Break(1, 1, Chest, "enemy:CavelingBrute"); w.Ground.Add((1, 1, "Wood")); w.Look(); w.Look();
+        var pf = w.Facts(); pf.PlaceSrc = "llm:Gemini#1";
+        w.Stand.Add((1, 1, Chest));
+        w.Events = w.Rules.Placed(pf, 1, 1, Chest, "Gemini", 0, false, () => w.Stand, () => w.Book.Note(1, 1, Chest, "Gemini", AIPlacedObjects.Ai, w.Now / 1000, 0, new[] { (0, 0) }));
+        Check(w.Book.Spills.Count == 1 && w.Book.Spills[0].X == 1 && w.Book.Spills[0].Y == 1
+            && w.Book.Spills[0].ClaimBy == "Gemini" && w.Book.Spills[0].ClaimSrc == "llm:Gemini#1"
+            && w.Events.Exists(e => e.Kind == FacilityChange.SpillOpened && e.N == w.Book.Spills[0].N && !e.Opened && !e.Taken),
+            "SPILL member same-tile recovery opens claimed spill");
+
+        // Moved recovery when old tile is unloaded (!SpillSure) preserves spill until loaded & confirmed empty for 2 looks / 2s
+        w = At((1, 1, Chest));
+        w.Break(1, 1, Chest, "enemy:CavelingBrute"); w.Look(); w.Look();
+        w.Sure = (x, y) => x != 1;
+        string mv = w.Place(5, 5, Chest);
+        Check(mv.Contains("spillopened") && w.Book.Spills.Count == 1 && w.Book.Spills[0].X == 1 && w.Book.Spills[0].Y == 1,
+            "SPILL unloaded recovery opens spill to preserve unknown ground state");
+        // 1 empty look when loaded -> unloaded resets _spillEmpty -> 1 empty look again must not close -> 2nd consecutive empty look closes
+        w.Sure = (x, y) => true;
+        w.Settled = false;   // SettleSpills does not require whole-base Settled
+        string e1 = w.Look(2000);
+        w.Sure = (x, y) => x != 1;
+        string eUnloaded = w.Look(2000);
+        w.Sure = (x, y) => true;
+        string e2 = w.Look(2000);
+        string e3 = w.Look(2000);
+        Check(!e1.Contains("spillcleared") && !eUnloaded.Contains("spillcleared") && !e2.Contains("spillcleared") && e3.Contains("spillcleared") && w.Book.Spills.Count == 0,
+            $"SPILL SettleSpills ignores base Settled, resets counter when unloaded, closes on 2 consecutive loaded empty looks ({e1}/{e2}/{e3})");
+
+        // Fast back == true recovery opens spill when ground has drops; host PutDown in Watch opens unclaimed spill
+        w = At((1, 1, Chest));
+        w.Break(1, 1, Chest, "enemy:CavelingBrute"); w.Ground.Add((1, 1, "Wood"));
+        string fast = w.Place(1, 1, Chest);
+        Check(fast.Contains("spillopened") && w.Book.Spills.Count == 1 && w.Book.Spills[0].ClaimBy == "Gemini",
+            $"SPILL fast same-tile recovery before gone confirmation opens spill ({fast})");
+
+        w = At((1, 1, Chest));
+        w.Break(1, 1, Chest, "enemy:CavelingBrute"); w.Ground.Add((1, 1, "Wood")); w.Stand.Add((1, 1, Chest));
+        string hostBack = w.Look();
+        Check(hostBack.Contains("spillopened") && w.Book.Spills.Count == 1 && w.Book.Spills[0].ClaimBy == "",
+            $"SPILL host PutDown in Watch opens unclaimed spill ({hostBack})");
+
+        // DropOutside does not delete open Spills even when BaseAt == null
+        w.Bases.Clear();
+        w.Bases.Add(new ShareBase(Main, true, 60, 0));
+        w.Look();
+        Check(w.Book.Spills.Count == 1, "SPILL DropOutside never deletes open spills when base moves away");
+
+        // Merge at same (X, Y) preserves another member's claim and updates claim only when unclaimed or same member
+        w = At((1, 1, Chest));
+        w.Break(1, 1, Chest, "enemy:CavelingBrute"); w.Ground.Add((1, 1, "Wood")); w.Look(); w.Look();
+        w.Book.Spills.Add(new FacilitySpill { N = w.Book.NextId(), X = 1, Y = 1, Item = Chest, Items = new Dictionary<string, int> { { "Torch", 2 } }, ClaimBy = "Alice", ClaimSrc = "llm:Alice#3" });
+        w.Place(1, 1, Chest);
+        Check(w.Book.Spills.Count == 1 && w.Book.Spills[0].ClaimBy == "Alice" && w.Book.Spills[0].ClaimSrc == "llm:Alice#3"
+            && w.Book.Spills[0].Items.ContainsKey("Wood") && w.Book.Spills[0].Items.ContainsKey("Torch"),
+            "SPILL merge preserves another member's claim while uniting items");
+
+        // ReleaseSpills uses ActiveSource/ActivePickups/ActiveContentsTiles (held plan releases immediately with LastWhy="ended")
+        w = At((1, 1, Chest));
+        w.Ground.Add((1, 1, "Wood"));
+        var sp = new FacilitySpill { N = w.Book.NextId(), X = 1, Y = 1, Item = Chest, Items = new Dictionary<string, int> { { "Wood", 4 } }, ClaimBy = "Gemini", ClaimSrc = "llm:G#1" };
+        w.Book.Spills.Add(sp);
+        w.Plans["Gemini"] = new FacilityPlan { Source = "llm:G#1", ActiveSource = "llm:G#1", ActivePickups = new List<FacilityPickup> { new FacilityPickup { X = 1, Y = 1 } } };
+        w.Look();
+        bool keptActive = sp.ClaimBy == "Gemini";
+        w.Plans["Gemini"] = new FacilityPlan { Source = "llm:G#1", ActiveSource = "", ActivePickups = new List<FacilityPickup>() };   // held plan
+        string rel = w.Look();
+        Check(keptActive && rel.Contains("spillunclaim") && sp.ClaimBy == "" && sp.LastWhy == FacilityGone.Ended && sp.LastBy == "Gemini",
+            $"SPILL ReleaseSpills keeps active pickup claim and releases held plan claim with LastWhy=ended ({rel})");
+
+        // OldSlot ignores all Spill* events
+        foreach (var kind in new[] { FacilityChange.SpillOpened, FacilityChange.SpillCleared, FacilityChange.SpillForgot, FacilityChange.SpillClaim, FacilityChange.SpillUnclaim })
+            Check(AIFacilityLedger.OldSlot(w.Book, new FacilityEvent { Kind = kind, N = 1, X = 1, Y = 1, Item = Chest }, out _) == FacilitySlotAct.None,
+                $"SPILL OldSlot returns None for {kind}");
+
+        // Loaded tile (TileSure=true) with SpillSure=false and 0 ground drops must not open a spill
+        w = At((1, 1, Chest));
+        w.Break(1, 1, Chest, "enemy:CavelingBrute"); w.Look(); w.Look();
+        var loadedFacts = w.Facts();
+        loadedFacts.SpillSure = (x, y) => false;
+        loadedFacts.TileSure = (x, y) => true;
+        w.Stand.Add((1, 1, Chest));
+        w.Events = w.Rules.Placed(loadedFacts, 1, 1, Chest, "Gemini", 0, false, () => w.Stand, () => w.Book.Note(1, 1, Chest, "Gemini", AIPlacedObjects.Ai, w.Now / 1000, 0, new[] { (0, 0) }));
+        Check(w.Book.Spills.Count == 0 && !w.Events.Exists(e => e.Kind == FacilityChange.SpillOpened),
+            "SPILL TileSure=true && SpillSure=false && ground=0 does not open spill");
+
+        // Break -> no Look -> Place on another tile (EmptyRow) preserves DeathAt items/members and LastItems fallback
+        w = At((1, 1, Chest));
+        w.Gemini["Wood"] = 2;
+        w.Break(1, 1, Chest, "enemy:CavelingBrute"); w.Ground.Add((1, 1, "Wood"));
+        string movedDeath = w.Place(6, 6, Chest);
+        var movedEv = w.Events.Find(e => e.Kind == FacilityChange.Moved);
+        Check(movedDeath.Contains("spillopened") && movedEv != null && movedEv.Items != null && movedEv.Items["Wood"] == 4
+            && movedEv.BagThen != null && movedEv.BagThen["Wood"] == 2
+            && w.Book.Spills.Count == 1 && w.Book.Spills[0].X == 1 && w.Book.Spills[0].Y == 1,
+            $"SPILL Break -> no Look -> Place elsewhere preserves DeathAt items/members and opens spill ({movedDeath})");
+
+        w = At((1, 1, Chest));
+        w.Break(1, 1, Chest); w.Ground.Add((1, 1, "IronHelm"));
+        string movedLast = w.Place(6, 6, Chest);
+        var movedLastEv = w.Events.Find(e => e.Kind == FacilityChange.Moved);
+        Check(movedLast.Contains("spillopened") && movedLastEv != null && movedLastEv.Items != null && movedLastEv.Items["IronHelm"] == 1
+            && w.Book.Spills.Count == 1 && w.Book.Spills[0].X == 1 && w.Book.Spills[0].Y == 1,
+            $"SPILL Break (unseen) -> no Look -> Place elsewhere falls back to LastItems and opens spill ({movedLast})");
     }
 
     static string Src(string rel) => Regex.Replace(System.IO.File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", rel)).Replace("\r\n", "\n"), @"//[^\n]*", "");

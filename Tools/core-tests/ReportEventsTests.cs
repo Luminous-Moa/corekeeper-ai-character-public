@@ -1407,7 +1407,7 @@ public static class ReportEventsTests
               && Render(EventRecord.StorageGearMoveDeferred(new GearMoveDeferredNote(GearDeferKind.ShareNoRoom, "CopperSword", 5)))
               == "gear: CopperSword 가방 칸 5 나눔 — 장비 상자 자리 없음, 가방에 둠"
               && Render(EventRecord.StorageUnusedNoRoom(2))
-              == "unused: 안 쓰는 장비 2개는 [안 씀] 상자에 빈칸이 없어 지금 상자에 그대로 있음"
+              == "unused: 안 쓰는 장비 2개는 [안 씀] 상자에 빈칸이 없어 지금 상자에 그대로 있음. 옮기지 않아도 maintain salvage from:\"unused\"가 [안 씀]의 것과 함께 분해함(분해 가능한 장비만)"
               && Render(EventRecord.StorageUnusedNoRoom(2, inBag: true))
               == "unused: 안 쓰는 장비 2개는 [안 씀] 상자에 빈칸이 없어 지금 가방에 그대로 있음"
               && Render(EventRecord.StorageGearStepSkipped("CopperSword", 3, AIUnusedMove.StepWhy.UnusedFull, true))
@@ -1807,8 +1807,8 @@ public static class ReportEventsTests
         // P-121: PlanStep.CopyOf copies every field (a field added to PlanStep and not to CopyOf fails here), the arrays and Of deep
         var src = new PlanStep("maintain", "CopperMiningPick", 3, "station:Anvil@1,0", keep: 2, slot: 4, mode: "repair", second: "Wood", maxCount: 9, maxOrder: 5)
         {
-            Slots = new[] { 3, 1 }, All = true, From = "unused", SlotsInvalid = true, AllInvalid = true, AllGiven = true, CountGiven = true, FromInvalid = true, CountIs = "more", OtherField = true,
-            MaxSeconds = 40, By = "craft-K3", FromAbove = true, ChestSkip = ChestSkipNote.Silent, StoreRoute = true, WhereByCode = true, Covered = 2, KeepLock = 1,
+            Slots = new[] { 3, 1 }, SlotPins = new List<SlotPin> { new SlotPin(3, "CopperSword", 1) }, All = true, GearSet = "전투용", GearSetInvalid = true, From = "unused", SlotsInvalid = true, AllInvalid = true, AllGiven = true, CountGiven = true, FromInvalid = true, CountIs = "more", OtherField = true,
+            MaxSeconds = 40, By = "craft-K3", FromAbove = true, ChestSkip = ChestSkipNote.Silent, StoreRoute = true, WhereByCode = true, Covered = 2, KeepLock = 1, UseDone = 1,
             Of = new PlanStep("take", "CopperBar", 6, "base:main") { Covered = 1 },
         };
         var copy = PlanStep.CopyOf(src);

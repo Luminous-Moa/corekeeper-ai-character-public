@@ -9,10 +9,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { parsePrompt, buildRefusal, builtOf, checksHashOf, sysHashOf } from './rebuild.mjs';
 import { createLlm } from '../ai-bridge/llm/index.mjs';
-import { makeTable, cliName, WAYS } from '../ai-bridge/llm/table.mjs';
+import { makeTable, cliName } from '../ai-bridge/llm/table.mjs';
 import { readSecrets } from '../ai-bridge/llm/secrets.mjs';
 import { bridgeHome, SETUP_DIR } from '../ai-bridge/llm/home.mjs';
-import { VIA_OK, BANNED } from './seat-policy.mjs';
+import { VIA_OK, ALLOWED_WAYS, BANNED } from './seat-policy.mjs';
 
 export { VIA_OK, BANNED };
 export const CAPS = { main: { claude: 44, gpt: 176 }, stage1: { claude: 9, gpt: 35 }, reask: { claude: 27, gpt: 132 } };
@@ -44,7 +44,7 @@ export function seatsOf(config, members) {
   const table = makeTable(config || {});
   return Object.fromEntries(members.map((m) => {
     const e = table.characters[m];
-    if (!e || !WAYS.includes(e.way)) throw new Error(`seat ${m}: way ${e?.way} not allowed`);
+    if (!e || !ALLOWED_WAYS.includes(e.way)) throw new Error(`seat ${m}: way ${e?.way} not allowed`);
     if (!e.model || BANNED.test(e.model)) throw new Error(`seat ${m}: model ${e?.model} not allowed (gemini / grok are never called)`);
     return [m, { via: wayVia(e.way), way: e.way, cli: cliName(e.way), model: e.model, effort: e.effort || null }];
   }));
@@ -61,7 +61,7 @@ export async function realChat({ seats, timeoutSec = 200, cliDir = SETUP_DIR, ho
   }
   const fn = (member, brief, turn) => {
     const s = seats[member];
-    if (!s || !VIA_OK.includes(s.via) || !WAYS.includes(s.way) || BANNED.test(s.model)) throw new Error(`refused: ${member} via ${s?.via} way ${s?.way} model ${s?.model}`);
+    if (!s || !VIA_OK.includes(s.via) || !ALLOWED_WAYS.includes(s.way) || BANNED.test(s.model)) throw new Error(`refused: ${member} via ${s?.via} way ${s?.way} model ${s?.model}`);
     return L.call({ tag: `blind-${member}`, way: s.way, model: s.model, effort: s.effort || 'low', system: brief, turn, timeoutMs: Math.round(timeoutSec * 1000) });
   };
   fn.versions = () => L.versions();

@@ -3,6 +3,7 @@
 // and C-plan free coordination (vanguard departure, proximity arrival, prep->move, combat quiet, active down).
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.Networking;
@@ -37,6 +38,9 @@ public static class CoopExecutionTests
         ScenarioDownActiveEscort(check);
         ScenarioHeldNearDiscarded(check);
         ScenarioEscortGraveLinkSafety(check);
+        ScenarioMidJoinOpenedKeptUntilFull(check);
+        ScenarioPartnerRevivedAllParticipants(check);
+        ScenarioChatWakeAfterRollbackAndReverify(check);
     }
 
     private static void HeldHelpChanges(Action<bool,string> check, bool invitation)
@@ -59,7 +63,7 @@ public static class CoopExecutionTests
         void Down(Unity.Entities.Entity e) { w.EntityManager.Healths[e] = 0; }
         try
         {
-            Time.realtimeSinceStartup = 1f;
+            Time.realtimeSinceStartup = 1f; Time.frameCount++;
             string id = invitation ? OpenHelp() : board.TryApply("gemini", "Gemini",
                 new CoopOpRequest { Op=CoopOpKind.Open, Kind=CoopKind.Help, What="목재 수집", Need=2 }, Online3(), 1f).RequestId;
             var accept = new CoopOpRequest { Op=CoopOpKind.Accept, RequestId=id };
@@ -71,7 +75,7 @@ public static class CoopExecutionTests
                 Down(claudeEnt);
             }
             AIRecords.Writer = writer;
-            Time.realtimeSinceStartup = 9f;
+            Time.realtimeSinceStartup = 9f; Time.frameCount++;
             AIPlanner.TickCoop(w,p,9f);
             AIPlanner.TickPending(w,p,9f);
             var d = s.Delivery;
@@ -88,7 +92,7 @@ public static class CoopExecutionTests
             else Down(gptEnt);
             gate.Set();
             check(writer.Flush(2000), "COOP held help writer released");
-            Time.realtimeSinceStartup = 9.2f;
+            Time.realtimeSinceStartup = 9.2f; Time.frameCount++;
             AIPlanner.TickHeldBranchForTest(9.2f);
             check(request?.InstanceSendCalls == 0 && request.Disposed && s.Delivery == null && UnityWebRequest.SendCalls == 0,
                 invitation ? "COOP-F2 stale invitation discarded" : "COOP-F4 one-partner body discarded");
@@ -104,7 +108,7 @@ public static class CoopExecutionTests
                     "COOP-F4 rebuilt report shows both down partners");
                 AIPlanner.FinishAnswerForTest(w,p,9.4f);
             }
-            Time.realtimeSinceStartup = 10f;
+            Time.realtimeSinceStartup = 10f; Time.frameCount++;
             AIPlanner.TickCoop(w,p,10f);
             AIPlanner.TickPending(w,p,10f);
             check(!AIPlanner.Pending && s.Delivery == null && !s.CoopAlert.HasPending
@@ -152,7 +156,7 @@ public static class CoopExecutionTests
             using (AIAgent.Enter(partner))
             {
                 AIPlanner.Auto = true;
-                Time.realtimeSinceStartup = 2f;
+                Time.realtimeSinceStartup = 2f; Time.frameCount++;
                 TestExecInputs.QueueJson(TestExecInputs.AnswerJson("set", 1, AIBrain.GoalRevision,
                     extraFields: "\"coop\":{\"op\":\"accept\",\"id\":\"" + id + "\"},\"goal\":{\"do\":\"goto\",\"where\":\"tile:50,-20\"}"));
                 AIPlanner.TickCoop(w, peerEnt, 2f);
@@ -160,11 +164,11 @@ public static class CoopExecutionTests
                 AIPlanner.FinishAnswerForTest(w, peerEnt, 2.2f);
             }
 
-            // Requester wakes once with "accepted", sees partner's goto tile:50,-20 + at/dist, starts escort + sets follow partner.
+            // Requester wakes once with "accepted" (already Active immediately on partner accept), sees partner's goto tile:50,-20 + at/dist, and sets follow partner.
             int sendsBefore = UnityWebRequest.SendCalls;
-            Time.realtimeSinceStartup = 3f;
+            Time.realtimeSinceStartup = 3f; Time.frameCount++;
             TestExecInputs.QueueJson(TestExecInputs.AnswerJson("set", 1, AIBrain.GoalRevision,
-                extraFields: "\"coop\":{\"op\":\"start\",\"id\":\"" + id + "\"},\"goal\":{\"do\":\"follow\",\"where\":\"ChatGPT\"}"));
+                extraFields: "\"goal\":{\"do\":\"follow\",\"where\":\"ChatGPT\"}"));
             AIPlanner.TickCoop(w, reqEnt, 3f);
             AIPlanner.TickPending(w, reqEnt, 3f);
             string reqJson = TestExecInputs.LastSentReportJson();
@@ -181,7 +185,7 @@ public static class CoopExecutionTests
             bool sawVanguard = hasNow && hasAt && hasDist && noOldFields;
 
             // Next ticks: partner is still going to tile:50,-20 -> 0 duplicate wakes on requester!
-            Time.realtimeSinceStartup = 4f;
+            Time.realtimeSinceStartup = 4f; Time.frameCount++;
             AIPlanner.TickCoop(w, reqEnt, 4f);
             AIPlanner.TickPending(w, reqEnt, 4f);
             bool noDupWake = UnityWebRequest.SendCalls == sendsBefore + 1
@@ -223,7 +227,6 @@ public static class CoopExecutionTests
                 Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "무덤 동행", Where = "tile:50,-20", Need = 1
             }, Online3(), 1f).RequestId;
             board.TryApply(partner.Id, partner.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = id }, Online3(), 2f);
-            board.TryApply(requester.Id, requester.Name, new CoopOpRequest { Op = CoopOpKind.Start, RequestId = id }, Online3(), 3f);
             board.DrainReadyAlerts(requester.Id, 4f);
             board.DrainReadyAlerts(partner.Id, 4f);
 
@@ -242,7 +245,7 @@ public static class CoopExecutionTests
 
             // Partner arrives within 5 tiles (<=8)
             w.EntityManager.Positions[peerEnt] = new float3(5, 0, 0);
-            Time.realtimeSinceStartup = 6f;
+            Time.realtimeSinceStartup = 6f; Time.frameCount++;
             TestExecInputs.QueueJson(TestExecInputs.AnswerJson("keep", 1, AIBrain.GoalRevision));
             AIPlanner.TickCoop(w, reqEnt, 6f);
             AIPlanner.TickPending(w, reqEnt, 6f);
@@ -252,6 +255,7 @@ public static class CoopExecutionTests
             AIPlanner.FinishAnswerForTest(w, reqEnt, 6.2f);
 
             // Follower partner itself gets 0 redundant near_arrival wake!
+            Time.frameCount++;
             int sendsBeforePeer = UnityWebRequest.SendCalls;
             using (AIAgent.Enter(partner))
             {
@@ -260,16 +264,16 @@ public static class CoopExecutionTests
             }
             bool peerSuppressed = UnityWebRequest.SendCalls == sendsBeforePeer;
 
-            // Drift to 11 tiles (inside hysteresis <=12) and back to 5 tiles -> 0 extra wakes
-            w.EntityManager.Positions[peerEnt] = new float3(11, 0, 0);
+            // Drift to 20 tiles (inside hysteresis <=28) and back to 5 tiles -> 0 extra wakes
+            w.EntityManager.Positions[peerEnt] = new float3(20, 0, 0);
             AIPlanner.TickCoop(w, reqEnt, 8f);
             w.EntityManager.Positions[peerEnt] = new float3(5, 0, 0);
             AIPlanner.TickCoop(w, reqEnt, 9f);
             AIPlanner.TickPending(w, reqEnt, 9f);
             bool hystHeld = UnityWebRequest.SendCalls == sendsAtSeed + 1;
 
-            // Leave >12 tiles (14 tiles) then return to 6 tiles -> 1 re-armed near_arrival wake
-            w.EntityManager.Positions[peerEnt] = new float3(14, 0, 0);
+            // Leave >28 tiles (30 tiles) then return to 6 tiles -> 1 re-armed near_arrival wake
+            w.EntityManager.Positions[peerEnt] = new float3(30, 0, 0);
             AIPlanner.TickCoop(w, reqEnt, 11f);
             w.EntityManager.Positions[peerEnt] = new float3(6, 0, 0);
             TestExecInputs.QueueJson(TestExecInputs.AnswerJson("keep", 2, AIBrain.GoalRevision));
@@ -313,7 +317,6 @@ public static class CoopExecutionTests
                 Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "동행", Where = "tile:50,-20", Need = 1
             }, Online3(), 1f).RequestId;
             board.TryApply(partner.Id, partner.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = id }, Online3(), 2f);
-            board.TryApply(requester.Id, requester.Name, new CoopOpRequest { Op = CoopOpKind.Start, RequestId = id }, Online3(), 3f);
             board.DrainReadyAlerts(requester.Id, 4f);
             AIPlanner.Auto = true;
             AIPlanner.Cur.HeldWatch = true;
@@ -323,7 +326,7 @@ public static class CoopExecutionTests
                 AIPlanner.Cur.HeldWatch = false;
                 AIGoals.Goal = new AIGoal { kind = GoalKind.Use, item = ObjectID.HealingPotion, source = "llm:gpt#1" };
             }
-            Time.realtimeSinceStartup = 4f;
+            Time.realtimeSinceStartup = 4f; Time.frameCount++;
             AIPlanner.TickCoop(w, reqEnt, 4f);
             AIPlanner.TickPending(w, reqEnt, 4f);
 
@@ -336,13 +339,13 @@ public static class CoopExecutionTests
                 obsBlockedPopulated = !AIGoals.PeekObs().Blocked.IsEmpty;
             }
             var movingObsView = AIPlanner.BuildCoopViews(w, requester.Id, 5f)[0].Progress[1];
-            Time.realtimeSinceStartup = 5f;
+            Time.realtimeSinceStartup = 5f; Time.frameCount++;
             AIPlanner.TickCoop(w, reqEnt, 5f);
             AIPlanner.TickPending(w, reqEnt, 5f);
 
             using (AIAgent.Enter(partner)) AIBrain.SetInCombatForTest(true);
             var combatView = AIPlanner.BuildCoopViews(w, requester.Id, 6f)[0].Progress[1];
-            Time.realtimeSinceStartup = 6f;
+            Time.realtimeSinceStartup = 6f; Time.frameCount++;
             AIPlanner.TickCoop(w, reqEnt, 6f);
             AIPlanner.TickPending(w, reqEnt, 6f);
             using (AIAgent.Enter(partner))
@@ -350,7 +353,7 @@ public static class CoopExecutionTests
                 AIBrain.SetInCombatForTest(false);
                 AIGoals.Goal = new AIGoal { kind = GoalKind.Home, source = "llm:gpt#1" };
             }
-            Time.realtimeSinceStartup = 7f;
+            Time.realtimeSinceStartup = 7f; Time.frameCount++;
             AIPlanner.TickCoop(w, reqEnt, 7f);
             AIPlanner.TickPending(w, reqEnt, 7f);
 
@@ -363,7 +366,7 @@ public static class CoopExecutionTests
                 AIGoals.Goal = new AIGoal();
             }
             var heldView = AIPlanner.BuildCoopViews(w, requester.Id, 8f)[0].Progress[1];
-            Time.realtimeSinceStartup = 8f;
+            Time.realtimeSinceStartup = 8f; Time.frameCount++;
             AIPlanner.TickCoop(w, reqEnt, 8f);
             AIPlanner.TickPending(w, reqEnt, 8f);
 
@@ -411,10 +414,6 @@ public static class CoopExecutionTests
             }, Online3(), 1f).RequestId;
             board.TryApply(partner.Id, partner.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = id }, Online3(), 2f);
             board.TryApply(partner2.Id, partner2.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = id }, Online3(), 2.2f);
-            board.TryApply(requester.Id, requester.Name, new CoopOpRequest
-            {
-                Op = CoopOpKind.Start, RequestId = id, ToIds = new List<string> { partner.Id, partner2.Id }
-            }, Online3(), 3f);
             board.DrainReadyAlerts(requester.Id, 4f);
             board.DrainReadyAlerts(partner.Id, 4f);
             board.DrainReadyAlerts(partner2.Id, 4f);
@@ -424,7 +423,7 @@ public static class CoopExecutionTests
             using (AIAgent.Enter(partner2)) AIPlanner.Auto = true;
 
             // 1) Requester sends notify via LLM answer -> partner wakes immediately with coop_update carrying the note.
-            Time.realtimeSinceStartup = 5f;
+            Time.realtimeSinceStartup = 5f; Time.frameCount++;
             TestExecInputs.QueueJson(TestExecInputs.AnswerJson("keep", 1, AIBrain.GoalRevision,
                 say: "@ChatGPT 북쪽으로 우회하자!",
                 extraFields: "\"coop\":{\"op\":\"notify\",\"id\":\"" + id + "\",\"note\":\"북쪽으로 우회하자\",\"to\":\"ChatGPT\"}"));
@@ -434,7 +433,7 @@ public static class CoopExecutionTests
             string peerReportJson = "";
             using (AIAgent.Enter(partner))
             {
-                Time.realtimeSinceStartup = 6f;
+                Time.realtimeSinceStartup = 6f; Time.frameCount++;
                 TestExecInputs.QueueJson(TestExecInputs.AnswerJson("keep", 1, AIBrain.GoalRevision));
                 AIPlanner.TickCoop(w, peerEnt, 6f);
                 AIPlanner.TickPending(w, peerEnt, 6f);
@@ -466,6 +465,7 @@ public static class CoopExecutionTests
             using (AIAgent.Enter(partner))
             {
                 AIBrain.SetInCombatForTest(false);
+                Time.frameCount++;
                 int sendsBefore = UnityWebRequest.SendCalls;
                 AIPlanner.TickCoop(w, peerEnt, 8f);
                 AIPlanner.TickPending(w, peerEnt, 8f);
@@ -534,12 +534,11 @@ public static class CoopExecutionTests
                 Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "보스 동행", Where = "tile:50,-20", Need = 1
             }, Online3(), 1f).RequestId;
             board.TryApply(partner.Id, partner.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = id }, Online3(), 2f);
-            board.TryApply(requester.Id, requester.Name, new CoopOpRequest { Op = CoopOpKind.Start, RequestId = id }, Online3(), 3f);
             board.DrainReadyAlerts(requester.Id, 4f);
             AIPlanner.Auto = true;
             AIPlanner.Cur.HeldWatch = true;
             using (AIAgent.Enter(partner)) AIPlanner.Cur.HeldWatch = true;
-            Time.realtimeSinceStartup = 4f;
+            Time.realtimeSinceStartup = 4f; Time.frameCount++;
             AIPlanner.TickCoop(w, reqEnt, 4f);
 
             // Partner goes down: OnCoopDown wakes requester's tick immediately without cancelling escort.
@@ -594,28 +593,27 @@ public static class CoopExecutionTests
                 Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "동행", Need = 1
             }, Online3(), 1f).RequestId;
             board.TryApply(partner.Id, partner.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = id }, Online3(), 2f);
-            board.TryApply(requester.Id, requester.Name, new CoopOpRequest { Op = CoopOpKind.Start, RequestId = id }, Online3(), 3f);
             board.DrainReadyAlerts(requester.Id, 4f);
             AIPlanner.Auto = true;
             AIPlanner.Cur.HeldWatch = true;
             using (AIAgent.Enter(partner)) AIPlanner.Cur.HeldWatch = true;
-            Time.realtimeSinceStartup = 4f;
+            Time.realtimeSinceStartup = 4f; Time.frameCount++;
             AIPlanner.TickCoop(w, reqEnt, 4f);
 
             AIRecords.Writer = writer;
             w.EntityManager.Positions[peerEnt] = new float3(5, 0, 0);
-            Time.realtimeSinceStartup = 5f;
+            Time.realtimeSinceStartup = 5f; Time.frameCount++;
             AIPlanner.TickCoop(w, reqEnt, 5f);
             AIPlanner.TickPending(w, reqEnt, 5f);
             var held = AIPlanner.Cur.Delivery;
             var req = held?.Req;
             bool heldOk = held?.Held == true && held.CoopShown?.Notices?.Exists(n => n.Kind == "near_arrival") == true;
 
-            // Partner moves far (>12) while held -> barrier release discards stale near_arrival with 0 sends.
-            w.EntityManager.Positions[peerEnt] = new float3(20, 0, 0);
+            // Partner moves far (>28) while held -> barrier release discards stale near_arrival with 0 sends.
+            w.EntityManager.Positions[peerEnt] = new float3(30, 0, 0);
             gate.Set();
             check(writer.Flush(2000), "COOP-C-EX5 writer released");
-            Time.realtimeSinceStartup = 5.2f;
+            Time.realtimeSinceStartup = 5.2f; Time.frameCount++;
             AIPlanner.TickHeldBranchForTest(5.2f);
             bool discarded = heldOk && req?.InstanceSendCalls == 0 && req.Disposed
                 && AIPlanner.Cur.Delivery == null && UnityWebRequest.SendCalls == 0 && !AIPlanner.Pending;
@@ -656,7 +654,6 @@ public static class CoopExecutionTests
                 Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "보스방 동행", Where = "tile:200,50", Need = 1
             }, Online3(), 1f).RequestId;
             board.TryApply(partner.Id, partner.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = bossId }, Online3(), 2f);
-            board.TryApply(requester.Id, requester.Name, new CoopOpRequest { Op = CoopOpKind.Start, RequestId = bossId }, Online3(), 3f);
             TestExecInputs.QueueJson(TestExecInputs.AnswerJson("set", 1, AIBrain.GoalRevision,
                 extraFields: "\"goal\":{\"do\":\"recover_grave\",\"where\":\"tile:10,10\"}"));
             AIPlanner.ReportForTest(w, reqEnt, "periodic");
@@ -665,22 +662,22 @@ public static class CoopExecutionTests
             bool bossUnlinked = bossReq != null && !bossReq.HasGraveLink;
             board.TryApply(requester.Id, requester.Name, new CoopOpRequest { Op = CoopOpKind.Cancel, RequestId = bossId }, Online3(), 5f);
 
-            // 2) Unspecified escort opened while already running recover_grave -> keep+start links grave (10,10)!
+            // 2) Unspecified escort opened while already running recover_grave -> keep+notify links grave (10,10)!
             string graveId = board.TryApply(requester.Id, requester.Name, new CoopOpRequest
             {
                 Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "무덤 회수 동행", Need = 1
             }, Online3(), 40f).RequestId;
             board.TryApply(partner.Id, partner.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = graveId }, Online3(), 41f);
             TestExecInputs.QueueJson(TestExecInputs.AnswerJson("keep", 2, AIBrain.GoalRevision,
-                extraFields: "\"coop\":{\"op\":\"start\",\"id\":\"" + graveId + "\"}"));
+                extraFields: "\"coop\":{\"op\":\"notify\",\"id\":\"" + graveId + "\",\"note\":\"출발하자\"}"));
             AIPlanner.ReportForTest(w, reqEnt, AIPlanner.CoopTrigger);
             AIPlanner.FinishAnswerForTest(w, reqEnt, 42f);
             var graveReq = board.FindRequest(graveId);
-            bool keepStartLinked = graveReq != null && graveReq.State == CoopState.Active
+            bool keepLinked = graveReq != null && graveReq.State == CoopState.Active
                 && graveReq.HasGraveLink && graveReq.GraveX == 10 && graveReq.GraveY == 10;
 
-            check(bossUnlinked && keepStartLinked,
-                $"COOP-C1 grave link safety: bossUnlinked={bossUnlinked} keepStartLinked={keepStartLinked}");
+            check(bossUnlinked && keepLinked,
+                $"COOP-C1 grave link safety: bossUnlinked={bossUnlinked} keepLinked={keepLinked}");
         }
         finally
         {
@@ -698,7 +695,7 @@ public static class CoopExecutionTests
         // 1) 409 busy -> AlertsSettled(taken: false) calls CoopAlert.Lost() and restores pending alert
         Harness.Reset();
         AIPlanner.Auto = true;
-        Time.realtimeSinceStartup = 10f;
+        Time.realtimeSinceStartup = 10f; Time.frameCount++;
         string invitation = OpenHelp();
         TestExecInputs.QueueError(UnityWebRequest.Result.ProtocolError, 409, "Conflict", "{\"error\":\"busy\"}");
         AIPlanner.ReportForTest(w, p, AIPlanner.CoopTrigger);
@@ -713,7 +710,7 @@ public static class CoopExecutionTests
         // 2) 200 keep -> AlertsSettled(taken: true) calls CoopAlert.Answered() and clears queue
         Harness.Reset();
         AIPlanner.Auto = true;
-        Time.realtimeSinceStartup = 20f;
+        Time.realtimeSinceStartup = 20f; Time.frameCount++;
         OpenHelp();
         TestExecInputs.QueueJson(TestExecInputs.AnswerJson("keep", 1, AIBrain.GoalRevision));
         AIPlanner.ReportForTest(w, p, AIPlanner.CoopTrigger);
@@ -724,7 +721,7 @@ public static class CoopExecutionTests
         Harness.Reset();
         AIPlanner.Auto = true;
         AIPlanner.CoopOnlineForTest = Online3();
-        Time.realtimeSinceStartup = 30f;
+        Time.realtimeSinceStartup = 30f; Time.frameCount++;
         var board = AIPlanner.CoopBoardForTests;
         var openRes = board.TryApply("claude", "Claude", new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Help, What = "구리 1개", Item = "CopperOre", Count = 1 }, Online3(), 30f);
         board.TryApply("gemini", "Gemini", new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = openRes.RequestId }, Online3(), 31f);
@@ -753,7 +750,7 @@ public static class CoopExecutionTests
         // 1) Watching == false drops coop_update pending trigger without sending HTTP (alert stays in CoopAlert)
         Harness.Reset();
         AIPlanner.Auto = false;
-        Time.realtimeSinceStartup = 10f;
+        Time.realtimeSinceStartup = 10f; Time.frameCount++;
         OpenHelp();
         AIPlanner.SetPendingTriggerForTest(AIPlanner.CoopTrigger);
         AIPlanner.RetryAtForTest = 10f;
@@ -766,7 +763,7 @@ public static class CoopExecutionTests
         Harness.Reset();
         AIPlanner.Auto = true;
         AIBrain.SetInCombatForTest(true);
-        Time.realtimeSinceStartup = 20f;
+        Time.realtimeSinceStartup = 20f; Time.frameCount++;
         OpenHelp();
         AIPlanner.SetPendingTriggerForTest(AIPlanner.CoopTrigger);
         AIPlanner.RetryAtForTest = 20f;
@@ -778,7 +775,7 @@ public static class CoopExecutionTests
 
         // 3) Once combat ends and now >= retryAt, coop_update sends cleanly
         AIBrain.SetInCombatForTest(false);
-        Time.realtimeSinceStartup = 22f;
+        Time.realtimeSinceStartup = 22f; Time.frameCount++;
         TestExecInputs.QueueJson(TestExecInputs.AnswerJson("keep", 1, AIBrain.GoalRevision));
         AIPlanner.TickPending(w, p, 22f);
         bool sentAfterCombat = UnityWebRequest.SendCalls == 1 && AIPlanner.PendingTriggerForTest == null;
@@ -801,44 +798,40 @@ public static class CoopExecutionTests
         var p = Harness.Player;
 
         // 1) A refused accept: the goal given with it starts at once (idle, and in place of a running goal), and the refusal is an
-        // alert to the member itself; the same accept again is not told
-        bool Refused(bool busy, string goalJson, GoalKind kind, bool start)
+        // alert to the member itself (not duplicated into RejectedForTest); the same accept again is not told
+        bool Refused(bool busy, string goalJson, GoalKind kind)
         {
             Harness.Reset();
             AIPlanner.Auto = true;
             AIPlanner.CoopOnlineForTest = Online3();
-            Time.realtimeSinceStartup = 10f;
+            Time.realtimeSinceStartup = 10f; Time.frameCount++;
             if (busy) AIGoals.SetGoal(w, p, GoalKind.Explore, ObjectID.None, "", 1, "llm:gemini#0");
             var board = AIPlanner.CoopBoardForTests;
-            string by = start ? "gemini" : "claude";
-            var req = board.TryApply(by, by, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "무덤 동행", Where = "tile:50,-20", Need = 1 }, Online3(), 10f);
-            if (!start)
-            {
-                board.TryApply("gpt", "ChatGPT", new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = req.RequestId }, Online3(), 11f);
-                board.TryApply("claude", "Claude", new CoopOpRequest { Op = CoopOpKind.Start, RequestId = req.RequestId }, Online3(), 11.5f);
-            }
+            var req = board.TryApply("claude", "Claude", new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "무덤 동행", Where = "tile:50,-20", Need = 1 }, Online3(), 10f);
+            board.TryApply("gpt", "ChatGPT", new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = req.RequestId }, Online3(), 11f);
             board.DrainReadyAlerts("gemini", 11.5f);
             TestExecInputs.QueueJson(TestExecInputs.AnswerJson("set", 1, AIBrain.GoalRevision,
-                extraFields: "\"coop\":{\"op\":\"" + (start ? "start" : "accept") + "\",\"id\":\"" + req.RequestId + "\"},\"goal\":" + goalJson));
+                extraFields: "\"coop\":{\"op\":\"accept\",\"id\":\"" + req.RequestId + "\"},\"goal\":" + goalJson));
             AIPlanner.ReportForTest(w, p, "periodic");
             AIPlanner.FinishAnswerForTest(w, p, 12f);
             var told = board.DrainReadyAlerts("gemini", 12f);
             bool once = told.Count == 1 && told[0].EventKind == "refused" && told[0].RequestId == req.RequestId
-                && !board.TellRefused("gemini", "Gemini", start ? CoopOpKind.Start : CoopOpKind.Accept, req.RequestId, "x", 13f);
-            return once && AIGoals.Goal.IsReal && AIGoals.Goal.kind == kind && AIPlanner.PendingTriggerForTest != "retry"
+                && !board.TellRefused("gemini", "Gemini", CoopOpKind.Accept, req.RequestId, "x", 13f);
+            bool noDupReject = AIPlanner.RejectedForTest == null || !AIPlanner.RejectedForTest.Contains("정원");
+            return once && noDupReject && AIGoals.Goal.IsReal && AIGoals.Goal.kind == kind && AIPlanner.PendingTriggerForTest != "retry"
                 && !board.FindRequest(req.RequestId).IsPartner("gemini");
         }
         const string gotoJson = "{\"do\":\"goto\",\"where\":\"tile:50,-20\"}";
-        bool acceptIdle = Refused(false, gotoJson, GoalKind.Goto, false);
-        bool acceptBusy = Refused(true, gotoJson, GoalKind.Goto, false);
-        bool acceptUnrelated = Refused(false, "{\"do\":\"explore\"}", GoalKind.Explore, false);
-        bool startBusy = Refused(true, gotoJson, GoalKind.Goto, true);
+        bool acceptIdle = Refused(false, gotoJson, GoalKind.Goto);
+        bool acceptBusy = Refused(true, gotoJson, GoalKind.Goto);
+        bool acceptUnrelated = Refused(false, "{\"do\":\"explore\"}", GoalKind.Explore);
 
-        // 4) Reverse rollback on BindPlanLimits refusal: accept(Help) rolled back, non-commit decline preserved, CoopAlert settled as answered
+        // 4) Reverse rollback on BindPlanLimits refusal: accept(Help) rolled back, non-commit decline preserved,
+        //    W59: RollbackCommitWhy is sent once as board "refused" alert and NOT duplicated into RejectedForTest.
         Harness.Reset();
         AIPlanner.Auto = true;
         AIPlanner.CoopOnlineForTest = Online3();
-        Time.realtimeSinceStartup = 10f;
+        Time.realtimeSinceStartup = 10f; Time.frameCount++;
         const string src = "llm:gemini#0";
         AIPlanner.Orders.Add(new HostOrder { Id = 1, Text = "구리 최대 10개", State = "따름", Source = src }, null);
         AIPlanner.Orders.Add(new HostOrder { Id = 2, Text = "나무도 모아줘", State = "따름", Source = src }, null);
@@ -850,6 +843,7 @@ public static class CoopExecutionTests
         var reqDecline = board4.TryApply("gpt", "ChatGPT", new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "동행" }, Online3(), 10f);
         board4.DrainReadyAlerts("claude", 10f);
         board4.DrainReadyAlerts("gpt", 10f);
+        board4.DrainReadyAlerts("gemini", 10f);
 
         TestExecInputs.QueueJson(TestExecInputs.AnswerJson("set", 1, AIBrain.GoalRevision,
             extraFields: "\"coop\":[{\"op\":\"decline\",\"id\":\"" + reqDecline.RequestId + "\",\"note\":\"바쁨\"},{\"op\":\"accept\",\"id\":\"" + reqAccept.RequestId + "\"}],"
@@ -859,14 +853,239 @@ public static class CoopExecutionTests
 
         var accReqAfter = board4.FindRequest(reqAccept.RequestId);
         var decReqAfter = board4.FindRequest(reqDecline.RequestId);
+        var rbRefused = board4.DrainReadyAlerts("gemini", 11f).FindAll(a => a.EventKind == "refused" && a.RequestId == reqAccept.RequestId);
         bool coopAlertSettledOnPartial = !AIPlanner.Cur.CoopAlert.HasPending && !AIPlanner.Cur.CoopAlert.HasInFlight;
+        bool w59NoDupRollback = rbRefused.Count == 1 && rbRefused[0].Text.Contains(AICoopApply.RollbackCommitWhy)
+            && (AIPlanner.RejectedForTest == null || !AIPlanner.RejectedForTest.Contains(AICoopApply.RollbackCommitWhy));
         bool reverseRollbackOk = accReqAfter != null && accReqAfter.State == CoopState.Open && !accReqAfter.IsPartner("gemini")
             && board4.DrainReadyAlerts("claude", 11f).Count == 0
             && decReqAfter != null && decReqAfter.IsDeclined("gemini")
-            && AIPlanner.RejectedForTest != null && AIPlanner.RejectedForTest.Contains(AICoopApply.RollbackCommitWhy)
+            && w59NoDupRollback
             && coopAlertSettledOnPartial;
 
-        check(acceptIdle && acceptBusy && acceptUnrelated && startBusy && reverseRollbackOk,
-            $"COOP-EX-3 a refused accept / start leaves the paired goal running and is told once; a refused plan takes its commitment back: idle={acceptIdle} busy={acceptBusy} unrelated={acceptUnrelated} start={startBusy} revBindRollback={reverseRollbackOk} partialCoopSettled={coopAlertSettledOnPartial}");
+        check(acceptIdle && acceptBusy && acceptUnrelated && reverseRollbackOk,
+            $"COOP-EX-3 refused accept single-channel & rollback: idle={acceptIdle} busy={acceptBusy} unrelated={acceptUnrelated} revBindRollback={reverseRollbackOk} w59={w59NoDupRollback} partialCoopSettled={coopAlertSettledOnPartial}");
+    }
+
+    // E7: After first accept immediately starts an escort (need=2), unresponded invited peer C keeps its "opened" alert
+    // while CanAcceptMore() is true, and discards it once capacity fills.
+    private static void ScenarioMidJoinOpenedKeptUntilFull(Action<bool, string> check)
+    {
+        Harness.Reset();
+        var old = AIAgent.All;
+        var requester = AIAgent.Cur; // gemini
+        var bob = new AIAgent { Id = "gpt", Name = "ChatGPT" };
+        var carol = new AIAgent { Id = "claude", Name = "Claude" };
+        var dave = new AIAgent { Id = "grok", Name = "Grok" };
+        AIAgent.All = new[] { requester, bob, carol, dave };
+        var online4 = new List<CoopMemberInfo>
+        {
+            new CoopMemberInfo(requester.Id, requester.Name),
+            new CoopMemberInfo(bob.Id, bob.Name),
+            new CoopMemberInfo(carol.Id, carol.Name),
+            new CoopMemberInfo(dave.Id, dave.Name),
+        };
+        var w = Harness.World;
+        var carolEnt = AIPlayerSpikeMod.ServerPlayerOf(carol);
+        var daveEnt = AIPlayerSpikeMod.ServerPlayerOf(dave);
+        try
+        {
+            AIPlanner.CoopOnlineForTest = online4;
+            var board = AIPlanner.CoopBoardForTests;
+            string id = board.TryApply(requester.Id, requester.Name, new CoopOpRequest
+            {
+                Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "2명 동행", Need = 2
+            }, online4, 1f).RequestId;
+            // Bob accepts -> Active immediately, 1 slot still open
+            board.TryApply(bob.Id, bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = id }, online4, 2f);
+
+            // Carol (unresponded) ticks while 1 slot remains -> "opened" alert is KEPT (not superseded)
+            bool carolKeptOpened;
+            using (AIAgent.Enter(carol))
+            {
+                AIPlanner.Auto = true;
+                AIPlanner.Cur.HeldWatch = true;
+                Time.realtimeSinceStartup = 3f; Time.frameCount++;
+                AIPlanner.TickCoop(w, carolEnt, 3f);
+                carolKeptOpened = AIPlanner.Cur.CoopAlert.HasPending
+                    && AIPlanner.Cur.CoopAlert.Pending.Any(e => e.EventKind == "opened" && e.RequestId == id);
+            }
+
+            // Carol mid-joins -> capacity now full (2/2)
+            board.TryApply(carol.Id, carol.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = id }, online4, 4f);
+
+            // Dave (still unresponded) ticks after full -> "opened" alert is superseded and discarded
+            bool daveDiscarded;
+            using (AIAgent.Enter(dave))
+            {
+                AIPlanner.Auto = true;
+                AIPlanner.Cur.HeldWatch = true;
+                Time.realtimeSinceStartup = 5f; Time.frameCount++;
+                AIPlanner.TickCoop(w, daveEnt, 5f);
+                daveDiscarded = !AIPlanner.Cur.CoopAlert.HasPending;
+            }
+
+            check(carolKeptOpened && daveDiscarded,
+                $"COOP-EX-4 mid-join opened alert lifecycle: keptWhileOpen={carolKeptOpened} discardedWhenFull={daveDiscarded}");
+        }
+        finally
+        {
+            AIAgent.All = old;
+            Harness.Reset();
+        }
+    }
+
+    // E8-2: Partner B goes down then revives -> BOTH requester A and other partner C receive "revived" alert & immediate wake.
+    private static void ScenarioPartnerRevivedAllParticipants(Action<bool, string> check)
+    {
+        Harness.Reset();
+        var old = AIAgent.All;
+        var requester = AIAgent.Cur; // gemini
+        var partnerB = new AIAgent { Id = "gpt", Name = "ChatGPT" };
+        var partnerC = new AIAgent { Id = "claude", Name = "Claude" };
+        AIAgent.All = new[] { requester, partnerB, partnerC };
+        var w = Harness.World;
+        var reqEnt = AIPlayerSpikeMod.ServerPlayerOf(requester);
+        var bEnt = AIPlayerSpikeMod.ServerPlayerOf(partnerB);
+        var cEnt = AIPlayerSpikeMod.ServerPlayerOf(partnerC);
+        w.EntityManager.Positions[reqEnt] = new float3(0, 0, 0);
+        w.EntityManager.Positions[bEnt] = new float3(20, 0, 0);
+        w.EntityManager.Positions[cEnt] = new float3(25, 0, 0);
+        try
+        {
+            AIPlanner.CoopOnlineForTest = Online3();
+            var board = AIPlanner.CoopBoardForTests;
+            string id = board.TryApply(requester.Id, requester.Name, new CoopOpRequest
+            {
+                Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "3인 동행"
+            }, Online3(), 1f).RequestId;
+            board.TryApply(partnerB.Id, partnerB.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = id }, Online3(), 2f);
+            board.TryApply(partnerC.Id, partnerC.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = id }, Online3(), 2.5f);
+            board.DrainReadyAlerts(requester.Id, 3f);
+            board.DrainReadyAlerts(partnerB.Id, 3f);
+            board.DrainReadyAlerts(partnerC.Id, 3f);
+
+            AIPlanner.Auto = true;
+            AIPlanner.Cur.HeldWatch = true;
+            using (AIAgent.Enter(partnerC)) { AIPlanner.Auto = true; AIPlanner.Cur.HeldWatch = true; }
+
+            // Partner B goes down then revives
+            w.EntityManager.Healths[bEnt] = 0;
+            AIPlanner.OnCoopDown(partnerB.Id, 5f);
+            w.EntityManager.Healths[bEnt] = 100;
+            AIPlanner.OnCoopRevived(partnerB.Id, 10f);
+
+            // Requester wakes with revived
+            Time.realtimeSinceStartup = 10f; Time.frameCount++;
+            AIPlanner.TickCoop(w, reqEnt, 10f);
+            bool reqHasRevived = AIPlanner.Cur.CoopAlert.Pending.Any(e => e.EventKind == "revived" && e.ActorId == partnerB.Id);
+
+            // Other partner C ALSO wakes with revived (not blocked by COOP-R4 progress privacy)
+            bool cHasRevived;
+            using (AIAgent.Enter(partnerC))
+            {
+                Time.realtimeSinceStartup = 10f; Time.frameCount++;
+                AIPlanner.TickCoop(w, cEnt, 10f);
+                cHasRevived = AIPlanner.Cur.CoopAlert.Pending.Any(e => e.EventKind == "revived" && e.ActorId == partnerB.Id);
+            }
+
+            check(reqHasRevived && cHasRevived,
+                $"COOP-EX-5 partner revived notifies requester and all partners: req={reqHasRevived} partnerC={cHasRevived}");
+        }
+        finally
+        {
+            w.EntityManager.Healths.Remove(bEnt);
+            w.EntityManager.Positions.Remove(reqEnt);
+            w.EntityManager.Positions.Remove(bEnt);
+            w.EntityManager.Positions.Remove(cEnt);
+            AIAgent.All = old;
+            Harness.Reset();
+        }
+    }
+
+    // E8-3: (a) BindPlanLimits rollback does NOT erase chat_wake for a pure-hold peer in another Active coop;
+    //       (b) if the peer leaves pure hold before send, SupersededCoopAlert discards the stale chat_wake.
+    private static void ScenarioChatWakeAfterRollbackAndReverify(Action<bool, string> check)
+    {
+        Harness.Reset();
+        var old = AIAgent.All;
+        var speaker = AIAgent.Cur; // gemini
+        var heldPeer = new AIAgent { Id = "gpt", Name = "ChatGPT" };
+        var otherReq = new AIAgent { Id = "claude", Name = "Claude" };
+        AIAgent.All = new[] { speaker, heldPeer, otherReq };
+        var w = Harness.World;
+        var spkEnt = AIPlayerSpikeMod.ServerPlayerOf(speaker);
+        var heldEnt = AIPlayerSpikeMod.ServerPlayerOf(heldPeer);
+        try
+        {
+            AIPlanner.Auto = true;
+            AIPlanner.CoopOnlineForTest = Online3();
+            Time.realtimeSinceStartup = 10f; Time.frameCount++;
+
+            var board = AIPlanner.CoopBoardForTests;
+            // Active escort between speaker and heldPeer (who is in pure hold)
+            string activeId = board.TryApply(heldPeer.Id, heldPeer.Name, new CoopOpRequest
+            {
+                Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "동행 대기"
+            }, Online3(), 1f).RequestId;
+            board.TryApply(speaker.Id, speaker.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = activeId }, Online3(), 2f);
+            board.DrainReadyAlerts(heldPeer.Id, 3f);
+            board.DrainReadyAlerts(speaker.Id, 3f);
+
+            using (AIAgent.Enter(heldPeer))
+            {
+                AIPlanner.Auto = true;
+                AIPlanner.Cur.HeldWatch = true;
+                AIGoals.Goal = new AIGoal();
+            }
+
+            // Open help from otherReq that speaker tries to accept alongside a BindPlanLimits-rejected set + say
+            string helpId = board.TryApply(otherReq.Id, otherReq.Name, new CoopOpRequest
+            {
+                Op = CoopOpKind.Open, Kind = CoopKind.Help, What = "구리 10개", Item = "CopperOre", Count = 10, Need = 1
+            }, Online3(), 5f).RequestId;
+            board.DrainReadyAlerts(speaker.Id, 5f);
+
+            const string src = "llm:gemini#0";
+            AIPlanner.Orders.Add(new HostOrder { Id = 1, Text = "구리 최대 10개", State = "따름", Source = src }, null);
+            AIPlanner.Orders.Add(new HostOrder { Id = 2, Text = "나무도 모아줘", State = "따름", Source = src }, null);
+            AIPlanner.Cur.Plan.Set(src, new List<PlanStep> { new PlanStep("explore", null, 1) });
+            AIGoals.SetGoal(w, spkEnt, GoalKind.Explore, ObjectID.None, "", 1, src);
+
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("set", 1, AIBrain.GoalRevision,
+                say: "잠깐만, 곧 갈게!",
+                extraFields: "\"coop\":{\"op\":\"accept\",\"id\":\"" + helpId + "\"},"
+                    + "\"plan\":[{\"do\":\"gather\",\"item\":\"CopperOre\",\"count\":10,\"max_count\":10}]"));
+            AIPlanner.ReportForTest(w, spkEnt, "periodic");
+            AIPlanner.FinishAnswerForTest(w, spkEnt, 10f);
+
+            // (a) helpId accept was rolled back, yet chat_wake for heldPeer in activeId SURVIVED!
+            bool helpRolledBack = board.FindRequest(helpId).State == CoopState.Open && !board.FindRequest(helpId).IsPartner(speaker.Id);
+            bool wakeSurvivedRollback;
+            using (AIAgent.Enter(heldPeer))
+            {
+                Time.realtimeSinceStartup = 10.5f; Time.frameCount++;
+                AIPlanner.TickCoop(w, heldEnt, 10.5f);
+                wakeSurvivedRollback = AIPlanner.Cur.CoopAlert.HasPending
+                    && AIPlanner.Cur.CoopAlert.Pending.Any(e => e.EventKind == "chat_wake" && e.RequestId == activeId
+                        && !e.Text.Contains("잠깐만"));
+                // (b) Running non-wait skill (e.g. goal-less BreakSkill) disqualifies pure hold -> SupersededCoopAlert discards stale chat_wake
+                AIBody.Current = new BreakSkill { Status = SkillStatus.Running, IsGrave = true };
+                AIPlanner.Cur._coopNextAt = 0f;
+                AIPlanner.TickCoop(w, heldEnt, 11f);
+                AIBody.Current = null;
+            }
+            bool supersededOnRunningSkill;
+            using (AIAgent.Enter(heldPeer))
+                supersededOnRunningSkill = !AIPlanner.Cur.CoopAlert.Pending.Any(e => e.EventKind == "chat_wake");
+
+            check(helpRolledBack && wakeSurvivedRollback && supersededOnRunningSkill,
+                $"COOP-EX-6 chat_wake rollback survival & reverify: rb={helpRolledBack} survived={wakeSurvivedRollback} superseded={supersededOnRunningSkill}");
+        }
+        finally
+        {
+            AIAgent.All = old;
+            Harness.Reset();
+        }
     }
 }

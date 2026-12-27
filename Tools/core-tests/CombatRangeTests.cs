@@ -438,7 +438,7 @@ public static class CombatRangeTests
         {
             string flc = Code(Src("AICombatScriptSkill.Flee.cs")), rgc = Code(Src("AICombatScriptSkill.Range.cs"));
             Program.Check(flc.Contains("bool jumpOrCharge = chargeDodge != \"\" || (target != null && (JumpKind(target) || CommitKind(target)));") && flc.Contains("jumpOrCharge ? -1f : MeleeIn(target), jumpOrCharge ? 0f : target != null ? target.Zone : 0f,")
-                && rgc.Contains("dropSeen = _rLastHp > 0 && hpNow >= 0 && hpNow < _rLastHp ? _rLastHp - hpNow : 0;") && rgc.Contains("_rHitGap = GapAt(now - P.VictimHitDelay);") && rgc.Contains("hitGap={(_rHitGap >= 0f ?"),
+                && rgc.Contains("dropSeen = _rLastHp > 0 && hpNow >= 0 && hpNow < _rLastHp ? _rLastHp - hpNow : 0;") && rgc.Contains("_rHitGap = RangeHitGap(confirmedRec, recAt, recMeX, recMeY, now);") && rgc.Contains("hitGap={(_rHitGap >= 0f ?"),
                 "CRT 검수 10 I5 · 결함 2 · 3 wiring: the flight sends no Slide / wait against a charge or a jump; a drop is seen between calls (not by this frame's hurt flag), the end line has the gap one hit delay before it");
         }
         // ---- 재실기 85b6ae6d 결함 3: the ranged walk with no ranged enemy in range (rn null) while a shot is dodged — EndStep picks it, the

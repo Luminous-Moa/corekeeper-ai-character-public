@@ -391,6 +391,7 @@ public static class MemoryOreScene
     enum ObjectID { None, TinOre, IronOre, CopperOre }
     static class AITravel { public const int ObservedCount = 120; public static byte MapWhy(int p) => p == 99 ? AIMapWhy.ImmuneWall : AIMapWhy.Wall; }
     static void Ensure() { }
+    static bool IsOreSharedGone(int p, (ObjectID ore, int tile) o) => false;
     static readonly List<int> _stations = new List<int> { 1 };
     static readonly Dictionary<int, (ObjectID ore, int tile)> _ores = new Dictionary<int, (ObjectID, int)>();
     public static MemoryFacts Run()
@@ -1071,7 +1072,7 @@ public static class MemoryOreScene
             && worldFacts.Contains("Source = s.info.look?.Copy()") && worldFacts.Contains("Avoid = PotUse.AvoidCopy(p.avoidUse),")
             && worldFacts.Contains("Direction = p.heading,") && worldFacts.Contains("Doing = MateDoing.CopyOf(p.seenDoing),")
             && smeltFacts.Contains("var un = Unsupported(server, k.id, item);") && smeltFacts.Contains("MaterialsSeen(server, player, k, mat, out int bag, out int chests, out var unseen);")
-            && !smeltFacts.Contains("ChestWord") && gather.Contains("lines[name] = new CraftRecipeLine {") && !gather.Contains("AICraft.MaterialsText(")
+            && !smeltFacts.Contains("ChestWord") && gather.Contains("lines[key] = new CraftRecipeLine {") && !gather.Contains("AICraft.MaterialsText(")
             && agents.Contains("sp.heading = CompassWords.Of(v.x, v.y);") && agents.Contains("sp.seenDoing = doing;") && !agents.Contains("쪽으로 걷는 중")
             && food.Contains("public FoodSourceLook look; public string how => look?.Text;") && !food.Contains("r.how ="),
             "9b-A18 11 producers hand on values (pot look and avoid copies, food source look, side and doing, unsupported reason, unseen chests, recipe lines)");
@@ -1878,11 +1879,12 @@ public static class MemoryOreScene
             && !AIReportWorld.IsGatherCandidate(new GatherFilterFacts { ObjectType = 1500, ObjectTypeName = "Critter" }),
             "PO-1. IsGatherCandidate filters non-gatherable items while keeping raw resources, natural blocks, seeds, and pet eggs");
 
-        // 2. Two-tier craft rendering in CanDoObject4Zone and CanDoField (ready/pinned items + compact ShortItems tail)
+        // 2. Structured craft / craft_short / craft_scope rendering in CanDoObject4Zone and CanDoField + CraftGroups readiness preference
         var w2 = new ReportWorldFacts
         {
             CanDo = new CanDoCoreFacts
             {
+                CraftScope = "기지 안(본 기지): 가방·본 기지 공용 상자 가용 몫",
                 CraftGroups = new List<CanDoCraftGroupFact>
                 {
                     new CanDoCraftGroupFact
@@ -1902,11 +1904,29 @@ public static class MemoryOreScene
         string j4 = AIReportWorld.CanDoObject4Zone(w2, canRecoverGrave: false, s => s);
         string jf = AIReportWorld.CanDoField(w2, canRecoverGrave: false, s => s);
         Program.Check(
-            j4.Contains("\"손\":[\"Torch: Wood 5/1\",\"재료 부족: WoodenWorkBench, WoodBridge\"]")
-            && j4.Contains("\"IronAnvil\":[\"재료 부족: IronHelm, IronBreastArmor\"]")
-            && jf.Contains("\"손\":[\"Torch: Wood 5/1\",\"재료 부족: WoodenWorkBench, WoodBridge\"]")
-            && jf.Contains("\"IronAnvil\":[\"재료 부족: IronHelm, IronBreastArmor\"]"),
-            "PO-2. CanDoObject4Zone and CanDoField render ready/pinned recipes with materials and short recipes as one compact name line: " + j4);
+            j4.Contains("\"craft\":{\"손\":[\"Torch: Wood 5/1\"]}")
+            && !j4.Contains("\"IronAnvil\":[\"재료 부족:")
+            && !j4.Contains("재료 부족:")
+            && j4.Contains("\"craft_short\":{\"손\":[\"WoodenWorkBench\",\"WoodBridge\"],\"IronAnvil\":[\"IronHelm\",\"IronBreastArmor\"]}")
+            && j4.Contains("\"craft_scope\":\"기지 안(본 기지): 가방·본 기지 공용 상자 가용 몫\"")
+            && jf.Contains("\"craft\":{\"손\":[\"Torch: Wood 5/1\"]}")
+            && jf.Contains("\"craft_short\":{\"손\":[\"WoodenWorkBench\",\"WoodBridge\"],\"IronAnvil\":[\"IronHelm\",\"IronBreastArmor\"]}")
+            && jf.Contains("\"craft_scope\":\"기지 안(본 기지): 가방·본 기지 공용 상자 가용 몫\""),
+            "PO-2. CanDoObject4Zone and CanDoField separate ready/pinned craft items from structured craft_short and emit craft_scope: " + j4);
+
+        var prefRows = new List<(string, string, int)>
+        {
+            ("손", "Torch", 0),
+            ("WoodenWorkBench", "Torch", 2),
+            ("손", "WoodBridge", 1),
+            ("WoodenWorkBench", "WoodBridge", 1),
+        };
+        var prefGroups = AIPlaces.CraftGroups(prefRows, 10, out _);
+        Program.Check(
+            prefGroups.Count == 2
+            && prefGroups[0].where == "손" && prefGroups[0].items.Count == 1 && prefGroups[0].items[0] == "WoodBridge"
+            && prefGroups[1].where == "WoodenWorkBench" && prefGroups[1].items.Count == 1 && prefGroups[1].items[0] == "Torch",
+            "PO-2b. AIPlaces.CraftGroups prefers the station with higher readiness (2 > 1 > 0) and preserves first order on ties");
 
         // 3. EquipTypeMismatch message and AIReportGather wiring (AIInventory.CheckGoal runtime cases live in life-inventory-tests)
         string eqMsg = AIInventoryGoalForm.EquipTypeMismatch("CopperMiningPick");
@@ -1916,5 +1936,33 @@ public static class MemoryOreScene
             && gatherSrc.Contains("F.Gather = FilterGatherItems(")
             && gatherSrc.Contains("group.ShortItems.Add(x)"),
             "PO-3. Equip tool mismatch points to hold and AIReportGather wires gather filter + 2-tier craft");
+
+        // 4. ExploreCanDoRules truth table, invalidation, and CanDoObject4Zone explore/explore_note rendering
+        Program.Check(
+            ExploreCanDoRules.Evaluate(walkOpen: true, canDig: false, noTargetStillValid: false, out string eNote1) && eNote1 == ""
+            && ExploreCanDoRules.Evaluate(walkOpen: false, canDig: true, noTargetStillValid: false, out string eNote2) && eNote2 == ""
+            && !ExploreCanDoRules.Evaluate(walkOpen: false, canDig: false, noTargetStillValid: false, out string eNote3) && eNote3 == ExploreCanDoRules.NoteNoWalkNoTool
+            && !ExploreCanDoRules.Evaluate(walkOpen: false, canDig: true, noTargetStillValid: true, out string eNote4) && eNote4 == ExploreCanDoRules.NoteRecentNoTarget
+            && !ExploreCanDoRules.Evaluate(walkOpen: true, canDig: true, noTargetStillValid: true, out string eNote5) && eNote5 == ExploreCanDoRules.NoteRecentNoTarget,
+            "PO-4a. ExploreCanDoRules evaluates walkOpen/canDig/noTargetStillValid combinations accurately");
+
+        Program.Check(
+            ExploreCanDoRules.IsRecentNoTargetValid(true, 10, 10, 5, 2, 20, 15, 10, 5, 2, 20)
+            && !ExploreCanDoRules.IsRecentNoTargetValid(false, 10, 10, 5, 2, 20, 10, 10, 5, 2, 20)
+            && !ExploreCanDoRules.IsRecentNoTargetValid(true, 10, 10, 5, 2, 20, 19, 10, 5, 2, 20)
+            && !ExploreCanDoRules.IsRecentNoTargetValid(true, 10, 10, 5, 2, 20, 10, 10, 6, 2, 20)
+            && !ExploreCanDoRules.IsRecentNoTargetValid(true, 10, 10, 5, 2, 20, 10, 10, 5, 3, 20)
+            && !ExploreCanDoRules.IsRecentNoTargetValid(true, 10, 10, 5, 2, 20, 10, 10, 5, 2, 25)
+            && !ExploreCanDoRules.IsRecentNoTargetValid(true, 10, 10, 5, 2, 20, 10, 10, 5, 2, 10),
+            "PO-4b. ExploreCanDoRules.IsRecentNoTargetValid invalidates on distance >8, mapRev/edgeVer change, or any mining damage change");
+
+        var wExpFalse = new ReportWorldFacts { CanDo = new CanDoCoreFacts { CanExplore = false, ExploreNote = ExploreCanDoRules.NoteNoWalkNoTool } };
+        var wExpTrue = new ReportWorldFacts { CanDo = new CanDoCoreFacts { CanExplore = true, ExploreNote = "ignored when true" } };
+        string jExpFalse = AIReportWorld.CanDoObject4Zone(wExpFalse, canRecoverGrave: false, AIReportStock.Esc);
+        string jExpTrue = AIReportWorld.CanDoObject4Zone(wExpTrue, canRecoverGrave: false, AIReportStock.Esc);
+        Program.Check(
+            jExpFalse.Contains("\"explore\":false,\"explore_note\":\"") && jExpFalse.Contains("벽을 팔 수도 없음")
+            && jExpTrue.Contains("\"explore\":true,") && !jExpTrue.Contains("\"explore_note\":"),
+            "PO-4c. CanDoObject4Zone emits explore:false + explore_note when false and omits explore_note when true");
     }
 }

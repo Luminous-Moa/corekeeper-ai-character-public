@@ -85,7 +85,7 @@ public static class MeleeFixTests
         // 경우는 거의 드물어."): no wall-breaker hold — the threat and end rules are the official 14608e24 ones
         string reachSrc = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIEdge.Reach.cs"));
         Program.Check(!reachSrc.Contains("WallBreakerHold") && !reachSrc.Contains("HoldWhy") && !reachSrc.Contains("heldOnly")
-            && reachSrc.Contains("if (dist > range && !keepingGuard) return null;")
+            && reachSrc.Contains("if (dist > range && !keepingGuard && !baseBypassRange) return null;")
             && !File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIEdge.cs")).Contains("heldOnly"),
             "MF12. no wall-breaker hold in the threat assessment (the official rule, F2 taken out)");
         // a foe after this AI 6.9 tiles behind a wall (no known way, no hit across): no threat, so the mode ends by the 3 s rule

@@ -369,6 +369,8 @@ namespace ApproachScene
         public static bool PrefabManual(World w, ObjectID id) => ManualSet.Contains(id);
         private static List<(ObjectID id, int need, int have)> Materials(World w, Entity p, ObjectID item, int calls)
             => MaterialsMap.TryGetValue(item, out var l) ? l : new List<(ObjectID, int, int)>();
+        private static List<(ObjectID id, int need, int have)> RememberedUnitMaterials(World w, Entity p, ObjectID item, int2 stationTile, ObjectID stationId)
+            => Materials(w, p, item, 1);
         private static string ShareDrawShortAt(int2 tile, List<(string item, int need, int bag, int chests)> counted) => ShareDrawShortMsg;
         public const float StationRange = 2.5f;
         public static Func<AIMemory.Station, List<int2>> StandTilesForFn;

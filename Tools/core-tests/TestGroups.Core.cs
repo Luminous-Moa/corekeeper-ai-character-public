@@ -22,6 +22,7 @@ internal static partial class TestGroups
     static readonly (string, Action)[] ExecutionAndPlacement =
     {
         ("HM", HomeMapTests.Run),
+        ("FE", FarExploreTests.Run),   // the far exploration's pure rules (Core/AIFarExplore.cs)
         ("HF", HomeFleeTests.Run),   // 모드성능 S3: the flight with the home map (ready / not ready: the leg toward it at once, the old search only when no leg / unreachable), the wiring
         ("WT", WindowTripTests.Run),   // 모드성능 S4·S5 (2026-11-24): the decision window's gate (AIWindowLeg), the trip rules (AITrip), the wiring
         ("FL", FarLegTests.Run),   // farleg (design-3-farleg (c), 2026-11-24): the front gate (AIWindowLeg.FrontJob: every settled tile closer, g + 3·h, Best + 16), the facts on the target's side, the words, the wiring (WT10~WT16)
@@ -36,6 +37,7 @@ internal static partial class TestGroups
         ("P2B1", PerfStage2b1Tests.Run),
         ("P2B2", PerfStage2b2Tests.Run),
         ("P3A", PerfStage3ATests.Run),
+        ("WS", WalkSearchTests.Run),
         ("P3B", PerfStage3BTests.Run),
         ("AL", AllocTests.Run),   // 할당줄이기 alloc1 (impl-5.md): the same results with less garbage per decision preparation
         ("R2", R2SplitTests.Run),   // 모드성능2 R2 (impl-7-r2.md): split points in the preparation's big blocks — without them the sources are 9dacf6f6's

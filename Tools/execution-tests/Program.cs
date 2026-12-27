@@ -308,6 +308,7 @@ public static class Program
         ObsBoundary7bTests.Run(Check);
         FarmBoundaryTests.Run(Check);
         MaintenanceBoundaryTests.Run(Check);
+        MaintTakeScene.MaintenanceTakeTests.Run(Check);
         Stage9aC1ExecutionTests.Run(Check);
         MemoryRecordingTests.Run(Check);
         WalkStage5aExecutionTests.Run(Check);

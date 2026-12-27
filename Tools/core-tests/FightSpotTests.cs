@@ -12,6 +12,7 @@ public static class FightSpotTests
 
     public static void Run()
     {
+        InMainBase();
         Spots(); Gate(); Foes(); Events(); Named(); Gather();
         UnwinnableFlee(); DigAndRoutes(); BlindFledZones();
     }
@@ -123,6 +124,40 @@ public static class FightSpotTests
     }
 
     // the chooser: a named walk is never held and writes no state (QuickUse++); a destination step's way only while the deferral runs (then the gate is the exploring's)
+    static void InMainBase()
+    {
+        bool InMain(float x, float y) => x < 20f;
+        CombatReleased Ran(float at, float x, float ends) => new CombatReleased { Member = "b", At = at, Why = CombatReleaseWhy.Escaped, Fled = true, X = ends, Y = 0f, FlightX = x, FlightY = 0f, FlightKind = CombatFleeCause.Health };
+        CombatReleased Fell(float at, float x) => new CombatReleased { Member = "b", At = at, Why = CombatReleaseWhy.Down, Fled = true, X = x, Y = 0f, FlightX = 40f, FlightY = 0f, FlightKind = CombatFleeCause.Health };
+        var F = FightSpotParams.Default; var m = new AIWayMemory { InMain = InMain };
+        for (int i = 0; i < 3; i++) m.NoteFled(Ran(10f + i, 8f, 40f), F);
+        m.NoteFled(Fell(14f, 5f), F);
+        Program.Check(m.FledSpots.Count == 0 && !m.HasSay, "WM-F a flight and a down inside the main base are not remembered, however often");
+        m.NoteFled(Ran(20f, 40f, 5f), F); m.NoteFled(Fell(21f, 60f), F);
+        Program.Check(m.FledSpots.Count == 2, "WM-F one that began outside is, wherever it ended");
+        m.NoteFled(new CombatReleased { Member = "b", At = 30f, Why = CombatReleaseWhy.AllKilled, X = 40f, Y = 0f }, F);
+        Program.Check(m.FledSpots.Count == 1, "WM-F a fight won still clears its spot");
+        Program.Check(NoProgressTests.Src("AIWayLayer.Memory.cs").Contains("new AIWayMemory { InMain = AIShare.InMainBase }"), "WM-F the mod asks the shared main base range");
+        Program.Check(NoProgressTests.Src("AIBrain.GatherScript.cs").Contains("|| !AIWayLayer.Memory.Home(t.tile.x, t.tile.y))) r.FightDist =")
+            && NoProgressTests.Src("AIBrain.StepScript.cs").Contains("cur is AIGatherSkill group && group.NowKey != \"\" ? group.NowKey : cur.Key")
+            && NoProgressTests.Src("AIBrain.MoveScript.cs").Contains("if (c.kind == \"grave\") { r.X = c.tile.x; r.Y = c.tile.y; }"),
+            "WM-F the rows ask by their real place: a target in the base near a fight outside, a group's member worked on now, a grave");
+
+        // a down just outside (24,0): its 8 tiles reach into the base (x < 20)
+        var e = new AIWayMemory { InMain = InMain }; e.NoteFled(Fell(100f, 24f), F);
+        bool Held(float me, float row, bool goesOn = false) => e.PeekDanger(me, 0f, row, 0f, true, 110f, F, out _, out _, null, goesOn);
+        Program.Check(e.FledSpots.Count == 1 && !Held(5f, 18f) && !Held(40f, 18f) && !Held(5f, 20f) && Held(5f, 26f) && Held(5f, 40f) && Held(5f, 18f, true),
+            "WM-F a spot outside holds no way to a place inside the main base; a way out, and an exit inside it, are held");
+        Program.Check(!e.HasActiveDangerAt(18f, 0f, true, 110f, F, out _, out _) && e.HasActiveDangerAt(22f, 0f, true, 110f, F, out _, out _), "WM-F a place inside the main base is no danger place");
+        var boss = new AIWayMemory { InMain = InMain }; boss.NoteFlight(24f, 0f, CombatFleeCause.Boss, 100f, F);
+        Program.Check(!boss.HasLethalFledNear(18f, 0f, 0f, 0f, 110f, F, 2f, false, out _, out _) && boss.HasLethalFledNear(22f, 0f, 0f, 0f, 110f, F, 2f, false, out _, out _),
+            "WM-F the host inside the main base is followed past a boss's spot outside");
+        var mine = new GatherRow { Kind = "mine", Key = "mine:18,0", ExKey = "mine:18,0", Progress = true, HasPos = true, X = 18, Y = 0, Dist = 13f };
+        var gw = new GatherRow { Kind = "wait", Key = "wait", ExKey = "wait" };
+        string Gather(AIWayMemory way) => new GatherScriptState(1).Decide(new List<GatherRow> { mine, gw }, new GatherFacts { Now = 110f, X = 5f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, Way = way }, new GatherScriptParams()).Why;
+        var free = new AIWayMemory(); free.NoteFled(Fell(100f, 24f), F);
+        Program.Check(!Gather(e).Contains("싸운 자리 근처라 뺀") && Gather(free).Contains("싸운 자리 근처라 뺀"), "WM-F gathering inside the main base is not held by a spot outside");
+    }
     static void Named()
     {
         var empty = new AIWayMemory();
@@ -230,8 +265,8 @@ public static class FightSpotTests
         var followRow = new MoveRunRow { Kind = "follow", Key = "follow:host", ExKey = "follow:host", X = 12, Y = 0, FollowHost = true, Progress = true };
         var fFollow = new MoveRunFacts { Step = GoalKind.Follow, HostKnown = true, HostKey = "follow:host", HostVisible = true, HostX = 12, HostY = 0, Now = 20f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 100, Way = m };
         var pickFollow = new MoveRunState(43).Decide(new List<MoveRow> { followRow, wait }, fFollow, P);
-        Program.Check(pickFollow.Index == 1 && pickFollow.Rule == "M-따라가기위험대기" && pickFollow.FollowDangerWait && pickFollow.Replan,
-            $"WM-F FollowHost waits at safe distance when host is inside deferred Unwinnable fled spot: idx={pickFollow.Index}, rule={pickFollow.Rule}, wait={pickFollow.FollowDangerWait}, replan={pickFollow.Replan}");
+        Program.Check(pickFollow.Index == 0 && pickFollow.Rule == "M-호스트따라가기" && !pickFollow.FollowDangerWait && !pickFollow.Replan,
+            $"WM-F FollowHost is exempt from past Unwinnable fled memory and proceeds into the zone: idx={pickFollow.Index}, rule={pickFollow.Rule}, wait={pickFollow.FollowDangerWait}, replan={pickFollow.Replan}");
 
         var fFollowSafe = new MoveRunFacts { Step = GoalKind.Follow, HostKnown = true, HostKey = "follow:host", HostVisible = true, HostX = 22, HostY = 0, Now = 20f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 100, Way = m };
         var followSafeRow = new MoveRunRow { Kind = "follow", Key = "follow:host", ExKey = "follow:host", X = 22, Y = 0, FollowHost = true, Progress = true };

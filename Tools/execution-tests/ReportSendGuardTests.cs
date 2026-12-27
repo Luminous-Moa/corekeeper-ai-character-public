@@ -167,6 +167,38 @@ public static class ReportSendGuardTests
         RunPlanPrefMoveGuard(check);
         RunFarmRootConfirm(check);
         RunAskedAgainLifecycle(check);
+        RunOneReportAFrame(check);
+    }
+
+    // A host line to every member: one report is built in a frame, the others' follow one a frame, none is lost
+    private static void RunOneReportAFrame(Action<bool, string> check)
+    {
+        Harness.Reset();
+        var w = Harness.World; var p = Harness.Player;
+        var agents = new[] { "claude", "gpt", "gemini", "grok" }.Select(id => new AIAgent { Id = id, Name = id }).ToArray();
+        var states = agents.Select(_ => new AIPlanner.State()).ToArray();
+        void For(int i, Action act) { using (AIAgent.Enter(agents[i])) { AIPlanner.Cur = states[i]; act(); } }
+        string Sent() { string s = ""; for (int i = 0; i < 4; i++) For(i, () => s += AIPlanner.HasInFlightForTest ? "1" : "0"); return s; }
+        for (int i = 0; i < 4; i++) QueueJson(AnswerJson("keep", 1, AIBrain.GoalRevision));
+        int calls = UnityWebRequest.SendCalls;
+        Time.frameCount++;
+        for (int i = 0; i < 4; i++) For(i, () => HostSpeaks("다들 모여줘", 50f));
+        bool waits = true;
+        for (int i = 1; i < 4; i++) For(i, () => waits &= AIPlanner.PendingTriggerForTest == "host_said" && AIPlanner.RetryAtForTest <= 50f && AIPlanner.Orders.OpenAll().Count == 1);
+        check(Sent() == "1000" && waits && UnityWebRequest.SendCalls == calls + 1, "one report a frame: a line to four builds the first member's report, the others' wait with the host's words kept");
+        For(2, () => AIPlanner.TickPending(w, p, 50f));
+        check(Sent() == "1000", "one report a frame: a tick later in the same frame takes no waiting report out");
+        string order = "";
+        for (int f = 0; f < 3; f++)
+        {
+            Time.frameCount++;
+            for (int i = 0; i < 4; i++) For(i, () => AIPlanner.TickPending(w, p, 50.01f + f * 0.01f));
+            order += Sent() + " ";
+        }
+        bool none = true, host = true;
+        for (int i = 0; i < 4; i++) For(i, () => { none &= AIPlanner.PendingTriggerForTest == null; host &= AIPlanner.Cur.Delivery?.Trigger == "host_said"; });
+        check(order == "1100 1110 1111 " && none && host && UnityWebRequest.SendCalls == calls + 4, $"one report a frame: the waiting ones go one a frame, each once ({order.Trim()})");
+        Harness.Reset();
     }
 
     private static void RunLimitRetry(Action<bool, string> check)
@@ -397,12 +429,13 @@ public static class ReportSendGuardTests
     {
         var w = Harness.World;
         var p = Harness.Player;
-        foreach (var (goal, kind, item, slot, text) in new[]
+        foreach (var (goal, kind, item, slot, count, text) in new[]
         {
-            ("{\"do\":\"sleep\"}", GoalKind.Sleep, ObjectID.None, -1, "침대에서 자기"),
-            ("{\"do\":\"use\",\"item\":\"HealingPotion\",\"slot\":3}", GoalKind.Use, ObjectID.HealingPotion, 3, "HealingPotion 사용 1회 · 슬롯 3"),
-            ("{\"do\":\"use\",\"item\":\"HealingPotion\",\"count\":1}", GoalKind.Use, ObjectID.HealingPotion, -1, "HealingPotion 사용 1회"),
-            ("{\"do\":\"use\",\"item\":\"HealingPotion\",\"slot\":0}", GoalKind.Use, ObjectID.HealingPotion, 0, "HealingPotion 사용 1회 · 슬롯 0"),
+            ("{\"do\":\"sleep\"}", GoalKind.Sleep, ObjectID.None, -1, 0, "침대에서 자기"),
+            ("{\"do\":\"use\",\"item\":\"HealingPotion\",\"slot\":3}", GoalKind.Use, ObjectID.HealingPotion, 3, 1, "HealingPotion 사용 1회 · 슬롯 3"),
+            ("{\"do\":\"use\",\"item\":\"HealingPotion\",\"count\":1}", GoalKind.Use, ObjectID.HealingPotion, -1, 1, "HealingPotion 사용 1회"),
+            ("{\"do\":\"use\",\"item\":\"HealingPotion\",\"count\":2}", GoalKind.Use, ObjectID.HealingPotion, -1, 2, "HealingPotion 사용 2회"),
+            ("{\"do\":\"use\",\"item\":\"HealingPotion\",\"slot\":0}", GoalKind.Use, ObjectID.HealingPotion, 0, 1, "HealingPotion 사용 1회 · 슬롯 0"),
         })
         {
             Harness.Reset();
@@ -411,7 +444,7 @@ public static class ReportSendGuardTests
             AIPlanner.ReportForTest(w, p, "periodic");
             AIPlanner.FinishAnswerForTest(w, p, 2f);
             var g = AIGoals.Goal;
-            check(AIPlanner.Applied == 1 && g.IsReal && g.kind == kind && g.item == item && g.slot == slot && g.count == (kind == GoalKind.Use ? 1 : 0)
+            check(AIPlanner.Applied == 1 && g.IsReal && g.kind == kind && g.item == item && g.slot == slot && g.count == count
                 && g.keep == -1 && g.where == "" && g.Text == text && string.IsNullOrEmpty(AIPlanner.RejectedForTest),
                 $"sleep / use receipt: {goal} is taken as {kind} (item {g.item}, slot {g.slot}, count {g.count}) and shown '{g.Text}'");
         }
@@ -424,7 +457,8 @@ public static class ReportSendGuardTests
             ("{\"do\":\"use\",\"item\":\"Potion9\"}", "모르는 품목 'Potion9'"),
             ("{\"do\":\"use\",\"item\":5}", AIInventoryGoalForm.UseFormError),
             ("{\"do\":\"use\",\"item\":\"HealingPotion\",\"slot\":-1}", AIInventoryGoalForm.UseFormError),
-            ("{\"do\":\"use\",\"item\":\"HealingPotion\",\"count\":2}", AIInventoryGoalForm.UseFormError),
+            ("{\"do\":\"use\",\"item\":\"HealingPotion\",\"count\":0}", AIInventoryGoalForm.UseCountError),
+            ("{\"do\":\"use\",\"item\":\"HealingPotion\",\"count\":-1}", AIInventoryGoalForm.UseCountError),
             ("{\"do\":\"use\",\"item\":\"HealingPotion\",\"where\":7}", AIInventoryGoalForm.UseFormError),
             ("{\"do\":\"use\",\"item\":\"HealingPotion\",\"slots\":[3]}", AIInventoryGoalForm.UseFormError),
             ("{\"do\":\"use\",\"item\":\"HealingPotion\",\"slots\":\"3\"}", AIInventoryGoalForm.UseFormError),
@@ -794,6 +828,60 @@ public static class ReportSendGuardTests
             check(h1 && h2 && AIGoals.Goal.IsReal && AIGoals.Goal.item == ObjectID.RootSeed && !AIPlanner.Cur.RootPlantConfirm.HasWarned,
                 "farm root confirm (9): alternating RootSeed -> CoralRootSeed -> RootSeed executes on turn 3 without re-ask loop");
         }
+
+        // (10) With gear the deep thought keeps in the same plan: each is asked about once, the gear first; the third answer runs
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            AIBasePlan.MainFarmPlanResult = MakePlan();
+            KeptGear();
+            const string plan = "\"plan\":[{\"do\":\"farm\",\"mode\":\"plant\",\"item\":\"RootSeed\",\"count\":2,\"where\":\"farm\"},{\"do\":\"drop\",\"item\":\"CopperSword\",\"count\":1}]";
+            QueueJson(AnswerJson("set", 1, AIBrain.GoalRevision, extraFields: plan));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIPlanner.FinishAnswerForTest(w, p, 11f);
+            bool gear = !AIGoals.Goal.IsReal && AIPlanner.RejectedForTest?.Contains("칸 4 CopperSword(g1)") == true && !AIPlanner.Cur.RootPlantConfirm.HasWarned && AIPlanner.PendingTriggerForTest == "retry";
+
+            QueueJson(AnswerJson("set", 2, AIBrain.GoalRevision, extraFields: plan));
+            AIPlanner.TickPending(w, p, 12f);
+            AIPlanner.FinishAnswerForTest(w, p, 13f);
+            bool seed = !AIGoals.Goal.IsReal && AIPlanner.RejectedForTest?.Contains("큰 뿌리가 번식") == true && AIPlanner.Cur.RootPlantConfirm.HasWarned;
+
+            QueueJson(AnswerJson("set", 3, AIBrain.GoalRevision, extraFields: plan));
+            AIPlanner.TickPending(w, p, 14f);
+            AIPlanner.FinishAnswerForTest(w, p, 15f);
+            check(gear && seed && AIGoals.Goal.IsReal && AIGoals.Goal.item == ObjectID.RootSeed && AIPlanner.Dropped == 2 && string.IsNullOrEmpty(AIPlanner.RejectedForTest),
+                "kept gear confirm (1): a plan with a root seed and kept gear is asked about each once, then runs");
+        }
+
+        // (11) An answer dropped as stale was not asked about its kept gear: the next one is
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            KeptGear();
+            const string goal = "\"goal\":{\"do\":\"drop\",\"item\":\"CopperSword\",\"count\":1}";
+            QueueJson(AnswerJson("set", 1, AIBrain.GoalRevision, extraFields: goal));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIVitals.Downs++;
+            AIPlanner.FinishAnswerForTest(w, p, 11f);
+            bool stale = !AIGoals.Goal.IsReal && AIPlanner.Dropped == 1 && AIPlanner.Cur.DeepAsked.Count == 0;
+
+            QueueJson(AnswerJson("set", 2, AIBrain.GoalRevision, extraFields: goal));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            AIPlanner.FinishAnswerForTest(w, p, 13f);
+            check(stale && !AIGoals.Goal.IsReal && AIPlanner.Cur.DeepAsked.Count == 1 && AIPlanner.RejectedForTest?.Contains("CopperSword(g1)") == true,
+                "kept gear confirm (2): a stale answer counts as not asked; the fresh one is held once");
+            AIPlanner.TestDeepKeepHook = null;
+        }
+
+        // one CopperSword in bag slot 4 the deep thought keeps, asked about by the real rule for every plan that drops one
+        void KeptGear()
+        {
+            var ledger = new GearJudged();
+            var sword = new GearPiece { Item = "CopperSword", Kind = "MeleeWeapon", At = GearAt.Bag, Owner = "Gemini", Slot = 4, Amount = 90, Max = 100 };
+            ledger.Look(new[] { sword }, "Gemini", null, 1);
+            ledger.DeepPiece(1, "CopperSword", Judge.Use, "모아 둔다", "Gemini", 2);
+            AIPlanner.TestDeepKeepHook = (steps, taken) => AIDeepGear.KeepAsk(steps.GetRange(0, taken).FindAll(s => s.Do == "drop").ConvertAll(s => sword.Key), ledger, AIPlanner.Cur.DeepAsked);
+        }
     }
 
     private static void RunPathTableP01ToP18(Action<bool, string> check)
@@ -866,7 +954,7 @@ public static class ReportSendGuardTests
                 "RSG-P01: 409 settles Lost (restores events/chat/alerts/farm/firstRepair/maint/expedition), queues trigger at now+5f, and resumes paused plan after dispatch (H4)");
         }
 
-        // RSG-P02: timeout -> Lost, 1st/2nd backoff (30s/60s) -> 3rd Down(300f)
+        // RSG-P02: the bridge's error "timeout" -> Lost, 1st/2nd backoff (30s/60s) -> 3rd Down(300f)
         {
             Harness.Reset();
             AIPlanner.Auto = true;
@@ -874,7 +962,7 @@ public static class ReportSendGuardTests
             AddHostChat("호스트 말 p02", 1f);
 
             Time.realtimeSinceStartup = 10f;
-            QueueError(UnityWebRequest.Result.ConnectionError, 0, "Request timeout");
+            QueueJson("{\"error\":\"timeout\",\"detail\":\"timeout: claude\"}");
             AIPlanner.ReportForTest(w, p, "goal_done");
             AIPlanner.FinishAnswerForTest(w, p, 10f);
             bool try1 = AIPlanner.TriesForTest == 1 && AIPlanner.Cur._down == null
@@ -883,7 +971,7 @@ public static class ReportSendGuardTests
                 && AIPlanner.EventsSnapshotForTest().Count == 1 && AIPlanner.Cur._chatSeen == 0;
 
             Time.realtimeSinceStartup = 40f;
-            QueueError(UnityWebRequest.Result.ConnectionError, 0, "Request timeout");
+            QueueJson("{\"error\":\"timeout\",\"detail\":\"timeout: claude\"}");
             AIPlanner.TickPending(w, p, 40f);
             AIPlanner.FinishAnswerForTest(w, p, 40f);
             bool try2 = AIPlanner.TriesForTest == 2 && AIPlanner.Cur._down == null
@@ -891,7 +979,7 @@ public static class ReportSendGuardTests
                 && AIPlanner.PendingTriggerForTest == "goal_done";
 
             Time.realtimeSinceStartup = 100f;
-            QueueError(UnityWebRequest.Result.ConnectionError, 0, "Request timeout");
+            QueueJson("{\"error\":\"timeout\",\"detail\":\"timeout: claude\"}");
             AIPlanner.TickPending(w, p, 100f);
             AIPlanner.FinishAnswerForTest(w, p, 100f);
             bool try3 = AIPlanner.TriesForTest == 0 && AIPlanner.Cur._down != null && AIPlanner.Cur._down.Contains("timeout")
@@ -903,7 +991,7 @@ public static class ReportSendGuardTests
                 "RSG-P02: timeout settles Lost with 30s/60s backoff on tries 1-2 and Down(300s) on try 3");
         }
 
-        // RSG-P03: connection failure (ConnectionError && code==0 && !timedOut) -> Lost, Down(120f)
+        // RSG-P03: connection failure (ConnectionError && code==0) -> Lost, Down(120f)
         {
             Harness.Reset();
             AIPlanner.Auto = true;
@@ -2527,9 +2615,9 @@ public static class ReportSendGuardTests
             AIPlanner.TickPending(w, p, 15f);
             bool p1Compete409 = RequestReportId(AIPlanner.LastRequestBody) == 2 && RequestTrigger(AIPlanner.LastRequestBody) == "host_said";
 
-            // 2) timeout
+            // 2) the bridge's error "timeout"
             Harness.Reset(); AIPlanner.Auto = true; Time.realtimeSinceStartup = 10f;
-            QueueError(UnityWebRequest.Result.ConnectionError, 0, "Request timeout");
+            QueueJson("{\"error\":\"timeout\",\"detail\":\"timeout: claude\"}");
             AIPlanner.ReportForTest(w, p, "host_said");
             AIPlanner.ReportForTest(w, p, "host_goal");
             AIPlanner.FinishAnswerForTest(w, p, 10f);
@@ -2538,7 +2626,7 @@ public static class ReportSendGuardTests
             AIPlanner.TickPending(w, p, 40f);
             bool p1CompeteTimeout = RequestReportId(AIPlanner.LastRequestBody) == 2 && RequestTrigger(AIPlanner.LastRequestBody) == "host_said";
 
-            // 3) connection failure (ConnectionError && code == 0 && !timedOut)
+            // 3) connection failure (ConnectionError && code == 0)
             Harness.Reset(); AIPlanner.Auto = true; Time.realtimeSinceStartup = 10f;
             QueueError(UnityWebRequest.Result.ConnectionError, 0, "Cannot connect to destination host");
             AIPlanner.ReportForTest(w, p, "host_said");

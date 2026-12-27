@@ -210,6 +210,7 @@ public sealed partial class AIWayMemory
  internal object _saySpot;
  public bool LastGate;
  static bool IsFarmTileReason(WayReason w) => false;
+ void DropDanger() { }
 }
 public readonly struct ChestWay
 {

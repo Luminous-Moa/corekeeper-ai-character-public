@@ -309,7 +309,7 @@ public static class MaintFacts7aTests
 
         var upg = MaintenanceResultFact.UpgradeOutcome(true, new[] { new MaintenanceMaterialDelta("TinBar", 8, 5, 3) }, repairBeforeLevel: true);
         string upgStr = AIMaintenanceFacts.RenderResult(upg);
-        const string expUpg = "정확한 레벨 변화와 main 가방 회수1 확인. TinBar 가방·파우치 8→5, 실제 감소 3, 요청 비용 3; 레벨 변화를 보기 전에 일반 수리를 게시해 그 재료 소비가 위 감소에 섞였을 수 있음";
+        const string expUpg = "정확한 레벨 변화와 main 가방 회수1 확인. TinBar 가방·파우치 8→5, 실제 감소 3, 요청 비용 3; 레벨 변화를 보기 전에 일반 수리나 강화를 게시해 그 재료 소비가 위 감소에 섞였을 수 있음";
         var salv = MaintenanceResultFact.SalvageOutcome(true, false, 0, true, true, false, wornPick, 4, 7, 3,
             new[] { new MaintenanceSalvagePartDelta("CopperBar", 1, 3, 2, 2) }, "");
         string salvStr = AIMaintenanceFacts.RenderResult(salv);

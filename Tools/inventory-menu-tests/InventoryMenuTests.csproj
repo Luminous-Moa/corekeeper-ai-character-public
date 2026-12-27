@@ -10,6 +10,7 @@
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventoryMenu.cs" Link="AIInventoryMenu.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventoryMenu.Approach.cs" Link="AIInventoryMenu.Approach.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventory.cs" Link="AIInventory.cs"/>
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventory.Slots.cs" Link="AIInventory.Slots.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventory.StockScope.cs" Link="AIInventory.StockScope.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventory.Unequip.cs" Link="AIInventory.Unequip.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventory.GiveSpot.cs" Link="AIInventory.GiveSpot.cs"/>

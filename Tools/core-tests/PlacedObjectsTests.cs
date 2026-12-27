@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 
 public static class PlacedObjectsTests
 {
-    public static void Run() { RoundTrip(); NearBase(); Forget(); ReadLeniently(); Store(); Wiring(); }
+    public static void Run() { RoundTrip(); Spills(); NearBase(); Forget(); ReadLeniently(); Store(); Wiring(); }
 
     static readonly (int x, int y)[] Bases = { (0, 0), (300, 40) };
 
@@ -31,6 +31,55 @@ public static class PlacedObjectsTests
             "PLACEDOBJ round trip: the shape of design 3.2, rows sorted by y then x; AIPlayers/<world>/placed-objects.json");
         var empty = new AIPlacedObjects().Write();
         Program.Check(empty == "{\"v\":1,\"objects\":[]}\n" && AIPlacedObjects.TryRead(empty, out var e0) == AIBasePlanSet.ReadResult.Ok && e0.Count == 0, "PLACEDOBJ round trip: an empty ledger");
+    }
+
+    static void Spills()
+    {
+        var b = new AIPlacedObjects();
+        b.Note(4, 5, "InventoryChest", "Alice", AIPlacedObjects.Ai, 1766700000, 0, Bases);
+        int id1 = b.NextId();
+        var s = new FacilitySpill
+        {
+            N = id1,
+            X = 4,
+            Y = 5,
+            Item = "InventoryChest",
+            At = 1766700010,
+            Items = new Dictionary<string, int> { { "CopperOre", 3 }, { "Torch", 2 } },
+            ClaimBy = "Alice",
+            ClaimSrc = "llm:Alice#9",
+            LastWhy = FacilityGone.Ended,
+            LastBy = "Bob",
+            Extra = new Dictionary<string, object> { { "custom", "keep" } },
+        };
+        b.Spills.Add(s);
+        b.Looked["main"] = new FacilityLooked { X = 0, Y = 0, Unix = 1766700000 };
+        string json = b.Write();
+        var res = AIPlacedObjects.TryRead(json, out var back);
+        Program.Check(id1 == 1 && res == AIBasePlanSet.ReadResult.Ok && back.Write() == json
+            && back.Spills.Count == 1 && back.Spills[0].N == 1 && back.Spills[0].X == 4 && back.Spills[0].Y == 5
+            && back.Spills[0].Item == "InventoryChest" && back.Spills[0].Items["CopperOre"] == 3 && back.Spills[0].Items["Torch"] == 2
+            && back.Spills[0].ClaimBy == "Alice" && back.Spills[0].ClaimSrc == "llm:Alice#9"
+            && back.Spills[0].LastWhy == "ended" && back.Spills[0].LastBy == "Bob" && back.Next == 2
+            && back.Looked.TryGetValue("main", out var lk) && lk.X == 0 && lk.Y == 0,
+            "PLACEDOBJ spills round trip: NextId starts at 1, spills serialize/deserialize with claim/last/Extra and looked object preserved");
+
+        // Legacy save without spills key loads with empty Spills; duplicate N across gone/spills dropped and Next adjusted
+        var legacyRes = AIPlacedObjects.TryRead("{\"v\":1,\"objects\":[],\"next\":5,\"looked\":{\"main\":{\"x\":0,\"y\":0,\"unix\":1}}}", out var legacy);
+        Program.Check(legacyRes == AIBasePlanSet.ReadResult.Ok && legacy.Spills.Count == 0 && legacy.Next == 5,
+            "PLACEDOBJ spills legacy save without spills key loads cleanly");
+
+        var warn = new List<string>();
+        string dup = "{\"v\":1,\"objects\":[],\"gone\":[{\"n\":7,\"x\":1,\"y\":1,\"item\":\"Furnace\",\"st\":\"wait\"}],\"spills\":[" +
+            "{\"n\":7,\"x\":2,\"y\":2,\"item\":\"InventoryChest\",\"at\":1,\"items\":{\"Wood\":1}}," +
+            "{\"n\":0,\"x\":2,\"y\":2,\"item\":\"InventoryChest\",\"at\":1,\"items\":{\"Wood\":1}}," +
+            "{\"n\":8,\"x\":2,\"y\":2,\"item\":\"InventoryChest\",\"at\":1,\"items\":{}}," +
+            "{\"n\":9,\"x\":3,\"y\":4,\"item\":\"InventoryChest\",\"at\":10,\"items\":{\"Wood\":2}}," +
+            "{\"n\":9,\"x\":5,\"y\":6,\"item\":\"InventoryChest\",\"at\":10,\"items\":{\"Wood\":2}}],\"next\":3}";
+        var dupRes = AIPlacedObjects.TryRead(dup, out var clean, warn);
+        Program.Check(dupRes == AIBasePlanSet.ReadResult.Ok && clean.Gone.Count == 1 && clean.Spills.Count == 1
+            && clean.Spills[0].N == 9 && clean.Next == 10 && warn.Count == 4,
+            $"PLACEDOBJ spills validation: duplicate N across gone/spills and malformed spills dropped ({warn.Count} warnings)");
     }
 
     static void NearBase()

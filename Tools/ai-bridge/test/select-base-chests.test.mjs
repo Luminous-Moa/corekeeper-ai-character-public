@@ -11,7 +11,7 @@ import { cutReport, BIG_CHARS } from '../select-report.mjs';
 import { retrieve, viewForCall, loadTable } from '../select-retrieve.mjs';
 import { assemble } from '../assemble.mjs';
 import { createItemNames } from '../item-names.mjs';
-import { findGame } from '../memory.mjs';
+import { findGame, withQueryGuide } from '../memory.mjs';
 import * as kg from '../../knowledge/kg.mjs';
 import { goalFacts, eventsFrom } from './report-fixture.mjs';
 
@@ -23,9 +23,7 @@ const ok = (c, what, extra = '') => {
   else console.log(`  [OK] ${what}`);
 };
 
-const briefRaw = fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8')
-  .replace(/\[\[index\]\]([\s\S]*?)\[\[\/index\]\]/g, '$1')
-  .replace(/\[\[noindex\]\]([\s\S]*?)\[\[\/noindex\]\]/g, '');
+const briefRaw = withQueryGuide(fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8'));
 const { game } = findGame();
 
 // Helper: build a structured v2 body.stock + report pair with base_lines

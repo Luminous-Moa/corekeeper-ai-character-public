@@ -43,6 +43,39 @@ public static class SleepUseExecutionTests
         TestSameAimHandoffClosingTail(check);
         TestRunningStopAndAcceptance(check);
         TestPlanStepCounts(check);
+        TestEarlyDoneFullHungerAdvancesPlan(check);
+    }
+
+    // Multi-count hunger food early completion settles as Succeeded and advances immediately to the next plan step.
+    private static void TestEarlyDoneFullHungerAdvancesPlan(Action<bool, string> check)
+    {
+        Harness.Reset();
+        AIPlanner.Auto = true;
+        var steps = new List<PlanStep>
+        {
+            new PlanStep("use", "HeartBerry", 10),
+            new PlanStep("home", null, 0),
+        };
+        AIPlanner.ApplyPlanForTest(Harness.World, Harness.Player, 1f, steps, new List<HostOrder>(), "llm:a#full-hunger");
+        AIInventory.ScriptUseRowHook = (_, __) => (UseCand(AIGoals.Goal), null);
+        LoadPickApplyDirect(1.1f);
+        var inv = AIBody.Current as InventorySkill;
+        bool started = inv != null && inv.DirectUse && AIGoals.Goal.kind == GoalKind.Use && AIGoals.Goal.count == 10;
+        inv.DirectUseEarlyDone = true;
+        inv.RecordConsumedForTest(3, "HeartBerry 3/10회 사용 후 중단(배고픔 100 도달)");
+        inv.UseInputSent = false;
+        AIBody.CompleteCurrentForTest(Harness.World, Harness.Player, 2f);
+        bool recorded = AIBody.Current == null && AIBrain.DirectEndForTest == DirectEndKind.Succeeded;
+        bool settled = AIGoals.CheckDone(Harness.World, Harness.Player, 2.1f);
+        bool completedOk = settled
+            && AIPlanner.LastEndForTest?.Outcome == "completed"
+            && AIPlanner.LastEndForTest?.What.Contains("3/10회 사용 후 중단(배고픔 100 도달)") == true
+            && AIPlanner.Cur.Plan.Active;
+        AIPlanner.TickNextStep(Harness.World, Harness.Player, 2.2f);
+        bool advancedHome = AIGoals.Goal.kind == GoalKind.Home && AIPlanner.Cur.Plan.Index == 1 && AIPlanner.EndReports == 0;
+        check(started && recorded && completedOk && advancedHome,
+            $"use count early done at full hunger settles Succeeded and advances to home: start={started}, rec={recorded}, ok={completedOk}, home={advancedHome}");
+        Harness.Reset();
     }
 
     // The count a plan step's start hands to the goal check and to the goal: step 1 of a set plan its own Count, a later
@@ -390,7 +423,7 @@ public static class SleepUseExecutionTests
         AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Use, ObjectID.HealingPotion, "HealingPotion", 1, "llm:a#43", null, -1, -1);
         int useRev1 = AIGoals.GoalRevision;
         bool useHandedOff = useRev1 == useRev0 + 1 && AIBody.Current == use && use.Run == useRun0
-            && use.ObservationGoalRevision == useRev1 && ReferenceEquals(use.Move.goal, origGoal)
+            && use.ObservationGoalRevision == useRev1 && ReferenceEquals(use.Move.goal, AIGoals.Goal)
             && !AIInventory.Observed && AIBody.StartSkillCalls == useStarts0;
         use.RecordConsumedForTest(1, "HealingPotion 사용 확인: 2→1");
         AIBody.CompleteCurrentForTest(Harness.World, Harness.Player, 2f);
@@ -491,11 +524,12 @@ public static class SleepUseExecutionTests
                 AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Use, ObjectID.HealingPotion, "HealingPotion", 1, "llm:a#61", null, -1, 3);
 
             int rev1 = AIGoals.GoalRevision;
+            var goal1 = AIGoals.Goal;
             bool postReReceive = rev1 == rev0 + 1
                 && !AIInventory.Observed && AIInventory.LastResultText == ""
                 && AIBody.TailRunning && AIBody.Current == inv && inv.Run == run0
                 && inv.ObservationGoalRevision == rev1
-                && ReferenceEquals(inv.Move.goal, origGoal)
+                && ReferenceEquals(inv.Move.goal, goal1)
                 && AIBody.StartSkillCalls == starts0
                 && inv.CompletedCalls == 1 && inv.AteCalls == 1;
 
@@ -518,7 +552,7 @@ public static class SleepUseExecutionTests
                 && AIPlanner.LastEndForTest?.GoalRev == rev1
                 && AIBody.StartSkillCalls == starts0
                 && inv.CompletedCalls == 1 && inv.AteCalls == 1
-                && ReferenceEquals(inv.Move.goal, origGoal);
+                && ReferenceEquals(inv.Move.goal, goal1);
 
             bool followUpOk = true;
             if (asPlan)

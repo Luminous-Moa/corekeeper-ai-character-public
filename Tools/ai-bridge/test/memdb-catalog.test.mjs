@@ -41,7 +41,7 @@ const finished = (p) => new Promise((r) => { let out = ''; p.stdout.on('data', (
 const until = async (f, ms = 30000) => { const t = Date.now(); while (Date.now() - t < ms) { if (f()) return true; await sleep(20); } return f(); };
 
 // the knowledge graph: WorkBench makes CopperSword from CopperBar x2 (x3 in version B) + Wood; Torch by hand from Wood;
-// SecretStation (never seen) makes GoldSword; Slime a monster with HP 180; tile 5:1 is TinOre
+// SecretStation (never seen) makes GoldSword; Slime a monster with HP 180 that heals 7% of it every 5 s; tile 5:1 is TinOre
 function graph(barsPerSword) {
   const n = (id, name, ko, x = {}) => [`o:${id}`, { id, name, ko, ...x }];
   return {
@@ -50,7 +50,7 @@ function graph(barsPerSword) {
       ['o:6000', { id: 6000, name: 'Player' }], n(100, 'Wood', '나무', { role: ['material'] }), n(101, 'CopperBar', '구리 주괴', { role: ['material'] }),
       n(105, 'TinOre', '주석 광석'), n(200, 'CopperSword', '구리 검', { role: ['weapon'] }), n(201, 'GoldSword', '금 검', { role: ['weapon'] }), n(300, 'Torch', '횃불'),
       n(900, 'WorkBench', '작업대', { type: 'PlaceablePrefab', role: ['placeable', 'station'] }), n(901, 'SecretStation', '비밀 작업대', { type: 'PlaceablePrefab', role: ['placeable', 'station'] }),
-      n(1100, 'Chest', '상자', { type: 'PlaceablePrefab', role: ['placeable'] }), n(1300, 'Slime', '슬라임', { type: 'Creature', role: ['creature'], hp: 180, facts: { behaviour: { maxHealth: 180 } } }),   // HP where the real graph has it (facts.behaviour.maxHealth -> the 체력 fact line)
+      n(1100, 'Chest', '상자', { type: 'PlaceablePrefab', role: ['placeable'] }), n(1300, 'Slime', '슬라임', { type: 'Creature', role: ['creature'], hp: 180, facts: { behaviour: { maxHealth: 180, healthRegenPercentPerFiveSec: 7 } } }),   // HP where the real graph has it (facts.behaviour.maxHealth -> the 체력 fact line)
       ['t:5:1', { name: '5:1' }],
     ]),
     edges: [
@@ -148,12 +148,12 @@ try {
   const slimeCand = mc.query({ member: 'claude', op: 'kind', target: '슬', now: { named: ['Slime'] } });
   const slimeNo = mc.query({ member: 'claude', op: 'kind', target: '슬라임' });
   const all = J([slimeNamed, slimeCraft, slimeCand, slimeNo].map((x) => ({ ...x, query_id: 0, scope: 0 })));
-  ok(slimeNamed.status === 'ok' && slimeNamed.items[0].facts.length === 0 && slimeNamed.items[0].seen === false && !all.includes('180') && !/"hp"|체력|HP/.test(all),
+  ok(slimeNamed.status === 'ok' && slimeNamed.items[0].facts.length === 0 && slimeNamed.items[0].seen === false && !all.includes('180') && !/"hp"|체력|HP|7%/.test(all),
     'a monster known by name alone: its name only — no HP (180) or other facts in kind, craft, candidates or the error answers');
   ok(slimeNo.status === 'not_known' && slimeCraft.reason === 'recipe_not_known', 'without the name in the report it is not known; with it, no recipe');
   const gptSlime = mc.query({ member: 'gpt', op: 'kind', target: 'Slime' });
-  ok(gptSlime.status === 'ok' && gptSlime.items[0].seen === true && gptSlime.items[0].facts.some((l) => l.includes('체력') && l.includes('180')),
-    `the control: gpt has seen the Slime, so its HP line is open to gpt (${J(gptSlime.items?.[0]?.facts)}) — the check above would see a leak`);
+  ok(gptSlime.status === 'ok' && gptSlime.items[0].seen === true && gptSlime.items[0].facts.some((l) => l.includes('체력') && l.includes('7%')),
+    `the control: gpt has seen the Slime, so its health facts are open to gpt (${J(gptSlime.items?.[0]?.facts)}) — the check above would see a leak`);
   const gptBar = mc.query({ member: 'gpt', op: 'craft', target: 'CopperSword' });
   ok(gptBar.status === 'not_known', 'gpt never saw the WorkBench: its recipe is not known to gpt (grants are per member)');
 

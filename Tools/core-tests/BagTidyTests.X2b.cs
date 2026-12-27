@@ -67,7 +67,7 @@ public static partial class BagTidyTests
             && ss.Contains("led.Stored.Remove(g); AIPlanner.AddEventRecord(EventRecord.StorageTidySpecialMissing(g), force: true);"),
             $"X2b-8 stored_special: the line ({sl.Length} chars, ≤ {AIBagTidy.StoredChars}), searched in every main-base chest by name (moved: the place changes), gone: dropped with an event");
         // 9. take is not blocked for these (2-8): CheckGoal's take reads no object type; the plan's material fill puts a take of any item
-        string inv = Src("AIInventory.cs"); int cg = inv.IndexOf("public static string CheckGoal(World world, Entity player, GoalKind kind, ObjectID item, int count, string where, int keep, int slot)", StringComparison.Ordinal);
+        string inv = Src("AIInventory.cs"); int cg = inv.IndexOf("public static string CheckGoal(World world, Entity player, GoalKind kind, ObjectID item, int count, string where, int keep, int slot, string gearSet = null)", StringComparison.Ordinal);
         int cgEnd = cg < 0 ? -1 : inv.IndexOf("if (kind == GoalKind.Drop || kind == GoalKind.Give)", cg, StringComparison.Ordinal);
         string take = cg > 0 && cgEnd > cg ? inv.Substring(cg, cgEnd - cg) : "";
         Check(take.Contains("if (kind == GoalKind.Take && (item == ObjectID.None || count <= 0)) return \"꺼낼 물품과 양수 개수 필요\";") && !take.Contains("objectType") && !take.Contains("Storable")

@@ -269,7 +269,7 @@ public static class UpperPlanTests
         }
     }
 
-    private enum TidyEnd { Confirmed, Blocked, Stopped, NoWay, NoRoom }
+    private enum TidyEnd { Confirmed, Blocked, Stopped, NoWay, NoRoom, Decided, RoleChanged }
 
     private static void FinalTidy(Action<bool, string> check)
     {
@@ -295,6 +295,32 @@ public static class UpperPlanTests
                 AIWayLayer.Memory.ChestRankForTest = 1;
                 check(!AIPlanner.UnusedStepGate(Harness.World, Harness.Player, row, out bool keep) && keep,
                     "pol.upper-ask-no-refuse: past ChestRank does not pre-defer the explicit tidy unused gear row at its start gate");
+                state._inAnswer = false;
+                return;
+            }
+            if (end == TidyEnd.Decided)
+            {
+                AIUnusedGearFacts.Bag = new GearFacts { Me = piece.Owner, Pieces = { piece } };
+                AIChestSortBase.UnusedChest = new SortChest { Key = row.Where, Opened = true, Free = 1 };
+                AIWayLayer.Memory.ChestRankForTest = 0;
+                ledger.DeepPiece(ledger.Get(piece.Key).N, piece.Item, Judge.Use, "", piece.Owner, 1);
+                check(AIPlanner.UnusedStepGate(Harness.World, Harness.Player, row, out bool keep) && keep && ledger.Get(piece.Key)?.Value == Judge.Use
+                    && AIPlanner.PendingEventRecordsForTest().Exists(e => e.Payload is GearStepSkippedPayload skipped && skipped.StepWhy == AIUnusedMove.StepWhy.Decided),
+                    "the deep thought keeps the piece after its tidy step was made: the step is passed over at its start gate");
+                state._inAnswer = false;
+                return;
+            }
+            if (end == TidyEnd.RoleChanged)
+            {
+                AIUnusedGearFacts.Bag = new GearFacts { Me = piece.Owner, Pieces = { piece } };
+                AIChestSortBase.UnusedChest = new SortChest { Key = row.Where, X = 1, Y = 2, Opened = true, Free = 1 };
+                var roles = AIShare.UnusedRoles = new ChestRoleTable { Assigned = true };
+                roles.Of(row.Where).R[ChestGroup.Gear] = 1;
+                bool goes = !AIPlanner.UnusedStepGate(Harness.World, Harness.Player, row, out _);
+                AIShare.UnusedRoles = AIChestRoles.SetUnused(roles, new List<SortChest> { AIChestSortBase.UnusedChest }, row.Where, true, 1);
+                check(goes && AIPlanner.UnusedStepGate(Harness.World, Harness.Player, row, out _) && ledger.Get(piece.Key)?.Value == mark
+                    && AIPlanner.PendingEventRecordsForTest().Exists(e => e.Payload is GearStepSkippedPayload skipped && skipped.StepWhy == AIUnusedMove.StepWhy.RoleChanged),
+                    "the chest of a 나눔 step became [안 씀] after the step was made: the step is passed over at its start gate, the mark stays");
                 state._inAnswer = false;
                 return;
             }
@@ -332,10 +358,10 @@ public static class UpperPlanTests
             var path = end == TidyEnd.Blocked ? StepPath.SoftFail : end == TidyEnd.Stopped ? StepPath.UpperStop : StepPath.Finished;
             check(!state.Plan.Active && AIPlanner.PendingTriggerForTest == "plan_done"
                 && result?.Path == path && result.Done == (moved ? 1 : 0)
-                && (moved ? ledger.Get(piece.Key) == null : ledger.Get(piece.Key)?.Value == mark)
+                && ledger.Get(piece.Key)?.Value == mark
                 && Harness.Trace.Contains("tidy-failed " + piece.Item) == (end == TidyEnd.Blocked)
                 && record == moved && tidy.Puts.ContainsKey(piece.Item) == moved,
-                $"BAG-F1/BAG-C3 final {mark} {end}: only confirmed movement records a put, removes the mark and emits GearMoved");
+                $"BAG-F1/BAG-C3 final {mark} {end}: only confirmed movement records a put and emits GearMoved; the mark itself moves with the confirmed store");
             bool endAsk = tidy.EndAsk;
             AIPlanner.BagTidyTestHasGear = hasGear;
             bool asked = AIPlanner.BagTidyGatherForTest("plan_done", 91);
@@ -343,6 +369,7 @@ public static class UpperPlanTests
                 && tidy.AskReport == (asked ? 91 : -1) && !AIPlanner.BagTidyGatherForTest("plan_done", 92),
                 $"BAG-C2 final tidy {end}, host={host}, candidates={hasGear}: one end question with its report number");
         }
+        bool unusedWas = ChestRoleTable.UnusedOn; ChestRoleTable.UnusedOn = true;
         try
         {
             Finish(TidyEnd.Confirmed);
@@ -353,9 +380,13 @@ public static class UpperPlanTests
             Finish(TidyEnd.Stopped);
             Finish(TidyEnd.NoWay);
             Finish(TidyEnd.NoRoom);
+            Finish(TidyEnd.Decided);
+            Finish(TidyEnd.RoleChanged, Judge.Share);
         }
         finally
         {
+            ChestRoleTable.UnusedOn = unusedWas;
+            AIShare.UnusedRoles = null;
             AIInventory.MovedForGoalFn = null;
             AIInventory.Observed = false;
             AIUnusedGearFacts.Bag = null;

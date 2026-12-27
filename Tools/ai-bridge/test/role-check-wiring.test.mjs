@@ -31,13 +31,13 @@ fs.writeFileSync(path.join(gdir, 'events.jsonl'), [
 ].join('\n') + '\n');
 fs.writeFileSync(path.join(gdir, 'exp_state.json'), JSON.stringify({ play: 600 }));
 fs.writeFileSync(path.join(gdir, 'known.json'), JSON.stringify({ seenId: [], heldId: [] }));
-fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({ aiPlayers: ROOT, kgData: KG, memSqlRead: 'off', promptSelect: false }));
+fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({ aiPlayers: ROOT, kgData: KG, memSqlRead: 'off', promptSelect: false, upperStrategy: false, surfaceMultiturn: false }));
 // the fake member CLI: every call is written down; the answers by report number, and by whether the turn is the re-ask
 fs.writeFileSync(path.join(T, 'fake.mjs'), `
 import fs from 'node:fs';
-export default async function (member, brief, turn, sec) {
+export default async function (member, brief, turn) {
   const rid = +(turn.match(/보고 번호 (\\d+)/) || [])[1], again = turn.includes('역할 검수 결과');
-  fs.appendFileSync(${JSON.stringify(path.join(T, 'calls.jsonl'))}, JSON.stringify({ member, rid, again, sec, turn }) + '\\n');
+  fs.appendFileSync(${JSON.stringify(path.join(T, 'calls.jsonl'))}, JSON.stringify({ member, rid, again, turn }) + '\\n');
   const FOR = { report: rid, goal_rev: 1 };
   const j = (o) => ({ ok: true, text: JSON.stringify({ for: FOR, ...o }), ms: 20, detail: '', usage: { input: 1, output: 1 } });
   const role = (text) => [{ order_id: 1, kind: 'role', text }];
@@ -128,7 +128,6 @@ console.log('2. 불가능: asked once more in the same decision, the second answ
   ok(a.out.ok && a.cs.length === 2 && a.cs[0].again === false && a.cs[1].again === true && a.checks.length === 1 && a.out.calls === 2, 'two member calls (the second the re-ask), one checker call', JSON.stringify(a.cs.map((c) => c.again)));
   const t2 = a.cs[1].turn;
   ok(t2.startsWith(a.cs[0].turn) && t2.includes('너의 앞선 답: {') && t2.includes('"say":"@Luminous 기지 설계는 제가 맡을게요"') && t2.includes(`- "기지 설계를 맡는다"(Luminous의 말 "${BASE}"): 불가능. 까닭: 별도 LLM 호출이 정한다 → 이 일은 맡지 못한다는 것을 say로 Luminous에게 알린다.`) && t2.includes('다시 쓴 답만 전해진다'), 'the re-ask turn: the first turn, the first answer, the verdict with the host\'s name and words', t2.slice(a.cs[0].turn.length));
-  ok(a.cs[1].sec > 60 && a.cs[1].sec <= 90, 'the re-ask has the time that is left', String(a.cs[1].sec));
   ok(a.out.answer.say === '@Luminous 기지 설계는 따로 정해져서 제가 맡을 수는 없어요' && a.out.answer.order === 'answered' && !('standing' in a.out.answer), 'the mod gets the second answer', JSON.stringify(a.out.answer));
   ok(state().members.gemini.standing.length === 1 && state().members.gemini.standing[0].text === '농사를 맡는다', 'nothing new is kept');
   const l = rc(20), p = pl(20);
@@ -186,7 +185,7 @@ await stop();
 console.log('7. roles.roleCheck table override reaches checker');
 {
   const cfg2 = path.join(T, 'config-role.json');
-  fs.writeFileSync(cfg2, JSON.stringify({ aiPlayers: ROOT, kgData: KG, memSqlRead: 'off', promptSelect: false, roles: { roleCheck: { way: 'openai-api', model: 'gpt-6.1-terra', effort: 'medium' } } }));
+  fs.writeFileSync(cfg2, JSON.stringify({ aiPlayers: ROOT, kgData: KG, memSqlRead: 'off', promptSelect: false, upperStrategy: false, surfaceMultiturn: false, roles: { roleCheck: { way: 'openai-api', model: 'gpt-6.1-terra', effort: 'medium' } } }));
   ok(await start({ AI_BRIDGE_CONFIG: cfg2 }) && /role check ON .*model gpt-6\.1-terra effort medium/.test(outText), 'roles.roleCheck override shown on start line', outText.split('\n').find((l) => l.includes('role check')) || '');
   const st2 = state(); st2.members.gemini.standing = st2.members.gemini.standing.filter((x) => x.text !== '놓인 작업대를 옮긴다'); fs.writeFileSync(FILE, JSON.stringify(st2));
   const a = await ask('gemini', 50, host(MOVE));

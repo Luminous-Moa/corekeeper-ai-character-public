@@ -58,6 +58,19 @@ foreach ($decl in @(
 {
     $maintProdPart += Get-Member $maintMainLines $decl 'AIMaintenance member'
 }
+# The goal's pin and its completion under names of their own: the step scenes keep the settable OnGoalSet and GoalDone of GameBoundary.cs.
+foreach ($name in @('void OnGoalSet', 'bool GoalDone'))
+{
+    $member = Get-Member $maintMainLines ('public static ' + $name + '\(') 'AIMaintenance goal member'
+    $maintProdPart += $member.Replace('public static ' + $name + '(', 'public static ' + $name.Replace(' ', ' Production') + '(')
+}
+foreach ($decl in @(
+    'internal static bool IsBatchSalvage\(',
+    'private static SalvageBatchPin PinAt\(',
+    'private static SalvageEnd EndedFor\('))
+{
+    $maintProdPart += Get-Member $maintSalvLines $decl 'AIMaintenance.Salvage goal member'
+}
 foreach ($decl in @(
     'private static bool SettleSalvage\(',
     'internal static bool CheckSalvageStationGone\(',
@@ -69,4 +82,17 @@ foreach ($decl in @(
     'private static MaintenanceStateSnapshot ReadMaintenanceState\('))
 {
     $maintProdPart += Get-Member $maintFactsLines $decl 'AIMaintenance.Facts member'
+}
+# The recovery skill and the move it asks for, compiled in the namespace of MaintenanceTakeTests.cs beside its own inventory and station boundary.
+$maintSkillLines = (Get-Content -LiteralPath (Join-Path $repoRoot 'Assets/AIPlayerSpike/Scripts/AIMaintenance.Skills.cs') -Raw -Encoding utf8) -split "`r?`n"
+$maintTakeSkill = Get-Member $maintSkillLines 'public sealed class MaintenanceSkill\b' 'AIMaintenance.Skills class' ''
+$maintTakePart = ''
+foreach ($decl in @(
+    'internal static AIInventoryMove Take\(',
+    'private static int RecoveryDestination\(',
+    'private static string RecoveryNoRoomText\(',
+    'private static bool RecoveryNoRoom\(',
+    'internal static bool Received\('))
+{
+    $maintTakePart += Get-Member $maintMainLines $decl 'AIMaintenance recovery member'
 }

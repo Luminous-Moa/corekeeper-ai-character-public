@@ -28,7 +28,6 @@
   "stderr_api_override": false,
   "calls": 1,
   "searches": 0,
-  "index_chars": 800,
   "prefetch_used": false,
   "memdb_note": "[기억] Claude: 기억 DB를 못 읽어 파일 기억으로 답함(기억 DB가 뒤처짐: 3개)",
   "recall_summary": "about o:3050(1)"

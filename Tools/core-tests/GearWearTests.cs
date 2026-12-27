@@ -16,7 +16,7 @@ public static class GearWearTests
         Program.Check(broken == "부서짐(내구도 0/최대 120) — 들고 쳐도 도구 효과 없음(캐기는 맨손 수준)", "GW1. a broken pick says 부서짐, 0 of max, and that hitting with it does nothing: " + broken);
         Program.Check(worn == "닳음(내구도 12/120, 10%) — 곧 부서짐", "GW2. a worn pick says 닳음, amount/max, percent and 곧 부서짐: " + worn);
         Program.Check(ok == "쓸 만함(내구도 70/120, 58%)", "GW3. a usable pick says 쓸 만함 with amount/max and percent: " + ok);
-        Program.Check(AIGearWear.StateText(120, 120) == "새것(내구도 120/120)" && AIGearWear.StateText(150, 120).StartsWith("보강됨(내구도 150/최대 120"), "GW4. full and reinforced (above max) have their own words");
+        Program.Check(AIGearWear.StateText(120, 120) == "새것(내구도 120/120)" && AIGearWear.StateText(150, 120).StartsWith("강화됨(내구도 150/최대 120, 강화분 30"), "GW4. full and reinforced (above max) have their own words");
         Program.Check(AIGearWear.StateText(1, 0) == null && AIGearWear.StateText(0, 0) == null && AIGearWear.Level(1, 0) == WearLevel.NoDurability,
             "GW5. an item without durability (a lantern's 1, a stack) gets no durability words at all");
         Program.Check(AIGearWear.StateText(0, 100, GearRole.Melee).Contains("무기 효과 없음") && AIGearWear.StateText(0, 50, GearRole.None).Contains("장비 효과 없음"),
@@ -160,6 +160,7 @@ public static class GearWearTests
         var repairAutoStep = new PlanStep("maintain", null, -1, mode: "repair");
         var salvageStep = new PlanStep("maintain", "CopperMiningPick", -1, slot: 6, mode: "salvage");
         var upgradeStep = new PlanStep("maintain", "CopperMiningPick", -1, slot: 6, mode: "upgrade");
+        var reinforceStep = new PlanStep("maintain", "CopperMiningPick", -1, slot: 6, mode: "reinforce");
         bool validForms = AIMaintenanceRules.Check(repairSlotsStep) == null
             && AIMaintenanceRules.Check(repairAllPickStep) == null
             && AIMaintenanceRules.Check(repairSlotStep) == null
@@ -184,9 +185,18 @@ public static class GearWearTests
             && AIGearWear.RepairPlanCovers(3, "WoodSword", false, false, -1, null, null, new[] { repairAutoStep }, 0, null, singleDamagedBag)
             && !AIGearWear.RepairPlanCovers(6, "CopperMiningPick", false, false, -1, null, null, new[] { repairAutoStep }, 0, null, twoDamagedDiffBag)
             && !AIGearWear.RepairPlanCovers(6, "CopperMiningPick", false, false, -1, null, null, new[] { salvageStep, upgradeStep }, 0, null, twoDamagedDiffBag)
+            && AIGearWear.RepairPlanCovers(6, "CopperMiningPick", false, false, -1, null, null, new[] { reinforceStep }, 0, null, twoDamagedDiffBag)
             && AIGearWear.RepairPlanCovers(3, "WoodSword", true, false, -1, null, null, null, 0, new[] { 3 }, twoDamagedDiffBag)
             && !AIGearWear.RepairPlanCovers(6, "CopperMiningPick", true, false, -1, null, null, null, 0, new[] { 3 }, twoDamagedDiffBag),
             "GW-WF5. RepairPlanCovers matches valid maintain repair steps with fromIndex, case-insensitive item, single-target uniqueness, active queue override, and ignores salvage/upgrade");
+
+        var reinforceAll = new[] { new PlanStep("maintain", null, -1, mode: "reinforce") { All = true } };
+        Program.Check(!AIGearWear.RepairPlanCovers(3, "WoodSword", false, false, -1, null, null, reinforceAll, 0, null, twoDamagedDiffBag)
+            && !AIGearWear.RepairPlanCovers(3, "WoodSword", true, true, -1, null, null, null, 0, null, twoDamagedDiffBag, goalReinforces: true)
+            && AIGearWear.RepairPlanCovers(6, "CopperMiningPick", true, true, -1, null, null, reinforceAll, 0, new[] { 6 }, twoDamagedDiffBag, goalReinforces: true)
+            && !AIGearWear.RepairPlanCovers(3, "WoodSword", true, true, -1, null, null, reinforceAll, 0, new[] { 6 }, twoDamagedDiffBag, goalReinforces: true)
+            && AIGearWear.RepairPlanCovers(3, "WoodSword", true, true, -1, null, null, null, 0, null, twoDamagedDiffBag),
+            "GW-WF5b. a reinforcement of all covers only the pieces of its running queue; a repair of all covers as before");
 
         // Multi-tick GearWatch recovery: suppressed broken sword wakes once if active repair plan is aborted/held (no permanent loss)
         var gwPlan = new GearWatch();
@@ -332,7 +342,7 @@ public static class GearWearTests
         Program.Check(!AIGearWear.Summary(good).Contains("방어구") && AIGearWear.Summary(bad).EndsWith(" / 방어구 1개 중 쓸 수 있는 것 1개 — 모두 닳아 곧 부서짐: CopperHelm[슬롯 40] 닳음(내구도 12/90, 13%) — 곧 부서짐")
             && AIGearWear.TroubleSummary(good) == "" && AIGearWear.TroubleSummary(bad).StartsWith("방어구 1개"),
             "GW42. me.gear says armor only when a worn piece is under 30% or broken: " + AIGearWear.Summary(bad));
-        Program.Check(state.Contains("if (s.name == \"head\" || s.name == \"chest\" || s.name == \"legs\") armor.Add(s.slot);") && state.Contains("var role = armor.Contains(i) ? (x.objectID == ObjectID.None ? GearRole.None : GearRole.Armor) : RoleOf(x);")
+        Program.Check(state.Contains("foreach (var s in AIInventory.SlotsFor(world, player, SlotAct.ArmorAlert)) armor.Add(s.slot);") && state.Contains("var role = armor.Contains(i) ? (x.objectID == ObjectID.None ? GearRole.None : GearRole.Armor) : RoleOf(x);")
             && state.Contains("if (AIHandCapabilities.IsMiningTool(t)) return GearRole.Pick;") && !state.Contains("return GearRole.Armor;"),
             "GW43. wiring: AIGearState.Read watches the worn head / chest / legs slots only (vanity, bag armor not); RoleOf (slot words) unchanged");
 

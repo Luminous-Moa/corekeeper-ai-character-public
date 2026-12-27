@@ -4,10 +4,10 @@
 
 ## 설치·실행
 
-- 설치·로그인·모델 표 설정·순정 확인은 `../ai-bridge-setup/INSTALL.md`와 `../ai-bridge-setup/setup.cmd`를 쓴다.
+- 설치·로그인·모델 표 설정은 `../ai-bridge-setup/INSTALL.md`와 `../ai-bridge-setup/setup.cmd`를 쓴다.
   - `setup.cmd init`: 전용 폴더(`%LOCALAPPDATA%\CoreKeeperAIBridge\`), 고정 판 CLI·SDK 설치
-  - `setup.cmd set <캐릭터|role:front|role:roleCheck> <방식> [모델] [강도]`: 연결 방식·모델·강도 표 수정
-  - `setup.cmd login claude` / `setup.cmd login codex` / `setup.cmd key anthropic|openai|celeris`: 사용자 창에서 로그인·키 저장
+  - `setup.cmd set <캐릭터|role:front|role:roleCheck|role:exploreDir> <방식> [모델] [강도]`: 연결 방식·모델·강도 표 수정. `role:exploreDir`(먼 탐험을 떠날 방향)에만 결정모델 방식 `gemini-decision`·`liquid-decision`도 쓸 수 있다
+  - `setup.cmd login claude` / `setup.cmd login codex` / `setup.cmd key anthropic|openai|gemini|celeris|liquid`: 사용자 창에서 로그인·키 저장
   - `setup.cmd status`: 표와 연결 상태 확인(비밀값 표시 없음)
 - 실행: `../ai-bridge-setup/start-bridge.cmd` (또는 `node bridge.mjs`).
 - 사용자 설정 파일 위치: `%LOCALAPPDATA%\CoreKeeperAIBridge\config.json` (`AI_BRIDGE_HOME` / `AI_BRIDGE_CONFIG`로 바꿀 수 있다). 기본 캐릭터·역할 표는 `llm/defaults.json`에 있다.
@@ -15,11 +15,30 @@
 - 게임 월드 채팅에서 `/ai kgdump`를 입력한 뒤 `setup.cmd kg-build`를 실행하면 `%LOCALAPPDATA%\CoreKeeperAIBridge\knowledge`에 게임 지식이 생긴다. `AI_BRIDGE_HOME`을 지정하면 그 아래의 `knowledge`를 쓴다.
 - 기본 로그·표시 파일 위치: `%LOCALAPPDATA%\CoreKeeperAIBridge\logs` (`AI_BRIDGE_HOME` 기준; `AI_BRIDGE_LOGS` 환경변수가 있으면 그 경로를 최우선으로 쓴다).
 
-## 기억 앞단의 검색어 생성
+## 기억 찾기
 
-`role:front`는 기본적으로 `claude-cli`에서 `claude-sonnet-5-5`를 `low`로 호출한다. 검색어 생성 제한 시간은 기본 8초다. `memFrontNew`를 사용할 때 `config.json`의 `memFrontQuerySec` 또는 환경변수 `MEM_FRONT_QUERY_SEC`로 3~30초 사이에서 정할 수 있다. 환경변수가 설정 파일보다 우선하고, 같은 곳에 새 이름과 이전 이름이 함께 있으면 새 이름을 쓴다.
+현장 판단(표층)은 보고에 없는 것을 `{"decision":"recall","recall":[질의, …]}`로 찾는다. 찾을 수 있는 것은 그 캐릭터가 겪은 일 전부와 본 범위의 게임 지식이고, 횟수와 질의 수에는 제한이 없다. 고리(`recall-loop.mjs`)가 끝나는 때는 답이 왔을 때, 이미 실은 질의만 두 번 이어 물었을 때, 결과가 모델 문맥에 두 번 이어 하나도 들지 않았을 때, 호출이 실패했을 때, 모드가 연결을 끊었을 때다. 답과 검색 호출에는 시간 제한이 없다. CLI 프로세스가 30분 동안 끝나지 않으면 멎은 것으로 보고 끝낸다(`llm/run.mjs`의 `HANG_MS`). 심층(`strategy.mjs`)의 `lookup`도 같은 조회를 쓴다.
 
-`<로그 폴더>/front.jsonl`에서 `query_gen_ms`는 검색어 생성 호출 시간, `query_ms`는 생성한 검색어로 기억과 게임 지식을 조회하고 결과를 정리한 시간이다. `query_gen_usage`는 생성 호출의 사용량이고 `reuse.queries`가 참이면 이전에 생성한 검색어 목록을 재사용했다. 이전 기록과 함께 분석할 때는 `test/front-log.mjs`의 `normalizeFrontLog()`로 각 행을 읽는다.
+- **질의 안내문**은 `memquery.mjs`의 `queryGuide()` 한 벌이다. `brief.md`와 `strategy-brief.md`의 `{{query_guide}}` 자리와 앞단의 시스템 글에 같은 글이 들어간다. 심층에만 있는 조회(`memos`, `m번호`, `s번호`, `e:번호`)는 `strategy-brief.md`에 적는다.
+- **결과의 크기**: 한 질의의 결과가 30,000자를 넘으면 줄을 버리지 않고 쪽으로 나눈다(`"page": 2`). 쪽이 없는 심층 조회도 30,000자까지 싣고 이어 물을 번호 범위를 적는다.
+- 겪은 적·장소·사람의 목록은 `{"q":"about"}`에 대상을 비우면 나온다. 판단에 미리 붙이지 않는다.
+
+## 기억 앞단 (`front.mjs`)
+
+호스트가 말한 보고에서만 돈다. Celeris 키가 있으면 판정(Celeris)이 기억이나 게임 지식이 필요 없는 말을 먼저 거른다. 키가 없으면 모든 말이 다음으로 간다. `role:front`(기본 `claude-cli`의 `claude-sonnet-5-5`, `low`)는 첫 답에서 찾아야 하는 말인지 정하고(`none`이면 거기서 끝), 찾아야 하면 같은 답에 질의를 적는다. 결과를 읽고 근거 줄의 번호와 풀이를 적어 마치며, 모자라면 이어 찾는다. 표층에는 풀이와 앞단이 고른 결과 줄(기록 그대로)이 `[먼저 찾은 기억]` 블록으로 간다. 표층은 그 뒤에도 스스로 찾는다.
+
+`<로그 폴더>/front.jsonl`은 판단마다 한 줄이다.
+
+| 칸 | 뜻 |
+|---|---|
+| `need`, `why`, `past`, `game` | 판정과 그 값 |
+| `end` | 끝난 까닭: `answer`(답), `none`(볼 것 없음), `repeat`·`context`(마지막 차례를 알린 뒤의 답), `error`(결과를 받은 뒤 멈춤. 마지막 질의의 결과를 그대로 싣는다), `failed`(결과를 하나도 받지 못함. 표층에 직접 찾으라는 한 줄만 간다), `aborted`(연결 끊김) |
+| `rounds[]` | 호출마다 질의(`queries`), 찾은 수(`hits`), 글자(`chars`), 조회 시간(`query_ms`), 호출 시간(`call_ms`), 토큰(`input`·`cached`·`cache_write`·`output`) |
+| `found` | 앞단의 풀이 |
+| `lines_n`, `lines_left`, `lines_bad` | 실은 근거 줄 수, 남은 자리가 모자라 싣지 못한 줄 수, 가리키는 줄이 없던 번호 수 |
+| `block_chars`, `total_ms` | 블록의 글자 수, 걸린 시간 |
+
+2026-12-25 전의 줄은 칸이 다르다. 옛 로그는 `test/front-log.mjs`의 `normalizeFrontLog()`로 읽는다. `plan.jsonl`의 `recall_end`는 표층 고리가 끝난 까닭이고, `recall.jsonl`에는 검색하거나 예약 결과를 쓴 판단만 남는다.
 
 ## 표시 파일 (`%LOCALAPPDATA%\CoreKeeperAIBridge\logs`, 또는 `AI_BRIDGE_LOGS`)
 

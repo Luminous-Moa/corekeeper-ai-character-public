@@ -90,7 +90,7 @@ public static class TidyTakenTests
     {
         var rest = new List<PlanStep> {
             new PlanStep("use", "mushroom", -1), new PlanStep("craft", "Soup", 1), new PlanStep("use", "Mushroom", 1),
-            new PlanStep("use", "Mushroom", 2), new PlanStep("use", "Potion", 1, slot: 4),
+            new PlanStep("use", "Mushroom", 2), new PlanStep("use", "Mushroom", 0), new PlanStep("use", "Potion", 1, slot: 4),
             new PlanStep("store", "Wood", 2), new PlanStep("store", null, -1)
         };
         var world = new PlanWorld();
@@ -104,13 +104,23 @@ public static class TidyTakenTests
         food.Lock = 1;
         var puts = AIShareRules.TidyPlan(new[] { food, needs.Row("Wood", ShareKind.Material, 7, 0, out _),
             needs.Row("Potion", ShareKind.Material, 4, 0, out _) }, null);
-        Program.Check(before == 3 && walk.LaterBagUse["Mushroom"] == 5 && puts.Count == 1 && puts[0].Put == 7
-            && puts[0].Keep == 9 && puts[0].KeepFrom(20) == 13 && puts[0].KeepFrom(12) == 9,
-            "TIDYT needs: two valid uses plus craft, take, lock, owed and carried amounts. Preserve slotted use and later store in full");
+        Program.Check(before == 3 && walk.LaterBagUse["Mushroom"] == 7 && puts.Count == 1 && puts[0].Put == 5
+            && puts[0].Keep == 11 && puts[0].KeepFrom(20) == 15 && puts[0].KeepFrom(12) == 11,
+            "TIDYT needs: valid uses (including multi-count, ignoring count=0) plus craft, take, lock, owed and carried amounts. Preserve slotted use and later store in full");
         var wall = new TidyItem { Item = "Dirt", Kind = ShareKind.Block, Bag = 250 };
         int tidy = AIShareRules.TidyPlan(new[] { wall }, null)[0].Put;
         wall.Lock = 200;
         Program.Check(tidy == 250 && AIShareRules.TidyPlan(new[] { wall }, null)[0].Put == 50, "TIDYT walls: all of them unless locked");
+
+        // Saturating addition guards LaterBagUse, PlanTaken, and PlanNeed against int overflow.
+        var bigWalk = new ShareWalk();
+        bigWalk.LaterBagUse["Mushroom"] = int.MaxValue - 1;
+        var bigUse = new List<PlanStep> { new PlanStep("use", "Mushroom", 10), new PlanStep("use", "Mushroom", int.MaxValue) };
+        TidyBagNeeds.ProtectLater(bigUse, bigWalk, s => s.Item, () => new string[0]);
+        var bigTaken = AIShareRules.PlanTaken(new List<PlanStep> { new PlanStep("take", "Wood", int.MaxValue), new PlanStep("take", "Wood", 5) });
+        int bigPlanNeed = AIShareRules.PlanNeed("Mushroom", int.MaxValue, new List<PlanStep> { new PlanStep("gather", "Mushroom", 10) }, 5);
+        Program.Check(bigWalk.LaterBagUse["Mushroom"] == int.MaxValue && bigTaken["Wood"] == int.MaxValue && bigPlanNeed == int.MaxValue,
+            "TIDYT overflow: ProtectLater, PlanTaken, and PlanNeed saturate at int.MaxValue instead of wrapping negative");
     }
 
     // a bare store in front of the step: what each bag item puts in

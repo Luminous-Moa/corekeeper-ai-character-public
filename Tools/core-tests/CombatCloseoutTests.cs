@@ -838,7 +838,7 @@ public static class CombatCloseoutTests
                 "CCO C2 wiring (AICombatRules): EvaluateGuardHelp, min-hold log, no eager SetCombatRecoveryWait inside Escape, RestNoHealthLeave removed");
 
             string reach = Code(Src("AIEdge.Reach.cs"));
-            Program.Check(reach.Contains("if (dist > range && !keepingGuard) return null;")
+            Program.Check(reach.Contains("if (dist > range && !keepingGuard && !baseBypassRange) return null;")
                 && reach.Contains("if (!AIBrain.CombatScriptIsGuarding(e))")
                 && reach.Contains("AICombatRules.EvaluateGuardHelp(server, player, e, id, pos, dist, reach, now, AIBrain.CombatScriptRecoveryWait, out var ev)")
                 && reach.Contains("EDGE guard-avoid"),
@@ -860,7 +860,7 @@ public static class CombatCloseoutTests
                 && brain.Contains("internal static void ReportCombatUpper(World server, Entity player, string text, bool immediate)")
                 && brain.Contains("AIPlanner.RequestReplan(server, player, ev, aboutGoal: false)")
                 && brain.Contains("AIPlanner.AddEventRecord(ev, force: true, preserveGoalRev: true)")
-                && brain.Contains("if (holding && !st.GuardOnly && (name == \"targetsMe\" || name == \"targetsMeOff\")) continue;")
+                && brain.Contains("if (holding && !st.GuardOnly && (name == \"targetsMeOff\" || (name == \"targetsMe\" && !newTargetsMe))) continue;")
                 && brain.Contains("guardOnly=1")
                 && brain.Contains("RecoveryFleeRepeats")
                 && brain.Contains("4대 이상 또는 95% 완충(강적) 전 재교전 보류")
@@ -882,7 +882,7 @@ public static class CombatCloseoutTests
                 && many.Contains("if (_st.GuardOnly && GuardOnlyStep(")
                 && many.Contains("return HandleGuardApproachFail(")
                 && many.Contains("EnsureEngageClock(now);")
-                && many.Contains("bool guardT = _st.GuardOnly && GuardHelpables(server, player, sense, now).Contains(f);") && many.Contains("NoTarget = _st.GuardOnly && f.E != AIBrain.CombatScriptHeld")
+                && many.Contains("bool guardT = _st.GuardOnly && GuardHelpables(server, player, sense, now).Contains(f);") && many.Contains("NoTarget = (_st.GuardOnly && f.E != AIBrain.CombatScriptHeld) || dodgeOnlySide")
                 && jump.Contains("if (_st.GuardOnly)") && jump.Contains("return HandleGuardApproachFail(")
                 && shoot.Contains("if (_st.GuardOnly) return EndGuardHelp(")
                 && !many.Contains("RestNoHealthLeave") && !many.Contains("CombatScriptFleeRestNow"),

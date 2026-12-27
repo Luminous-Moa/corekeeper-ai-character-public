@@ -399,7 +399,7 @@ const DRAFT = {
   ],
   slots: [], digs: [], moves: [], keep: false, why: 'fake-ok',
 };
-export default async function (member, system, turn, sec, opts = {}) {
+export default async function (member, system, turn, opts = {}) {
   const prefix = opts.turnPrefix || '';
   const all = prefix + '\\n' + turn;
   const cached = prefix && (turn.includes('[도구 결과') || turn.includes('[도구 오류')) ? prefix.length : 0;

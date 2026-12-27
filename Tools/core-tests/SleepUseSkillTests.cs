@@ -249,12 +249,53 @@ public static class SleepHarness
             && DirectStepRules.ClassifySleep(false, false) == DirectEndKind.Blocked
             && DirectStepRules.ClassifySleep(true, true) == DirectEndKind.Blocked
             && DirectStepRules.ClassifySleep(false, true) == DirectEndKind.Blocked;
-        bool useCls = DirectStepRules.ClassifyUse(true, false, 1, true) == DirectEndKind.Succeeded
-            && DirectStepRules.ClassifyUse(true, false, 0, true) == DirectEndKind.Unconfirmed
-            && DirectStepRules.ClassifyUse(false, true, 0, true) == DirectEndKind.Unconfirmed
-            && DirectStepRules.ClassifyUse(false, true, 0, false) == DirectEndKind.Blocked
-            && DirectStepRules.ClassifyUse(false, false, 0, true) == DirectEndKind.Blocked;
-        Program.Check(sleepCls && useCls, $"SU6 DirectStepRules classify: sleep={sleepCls}, use={useCls}");
+        bool multiUseCls = DirectStepRules.ClassifyUse(true, false, false, 3, 3, 3, false, false) == UseEndOutcome.Succeeded
+            && DirectStepRules.ClassifyUse(true, false, false, 2, 2, 5, false, false) == UseEndOutcome.Continue
+            && DirectStepRules.ClassifyUse(false, true, false, 2, 2, 5, true, false) == UseEndOutcome.Blocked
+            && DirectStepRules.ClassifyUse(false, true, false, 1, 1, 1, false, false) == UseEndOutcome.Succeeded
+            && DirectStepRules.ClassifyUse(true, false, false, 1, 1, 3, false, true) == UseEndOutcome.Blocked
+            && DirectStepRules.ClassifyUse(true, false, false, 1, 1, 1, false, true) == UseEndOutcome.Succeeded
+            && DirectStepRules.ClassifyUse(false, false, true, 1, 1, 3, false, true) == UseEndOutcome.Blocked
+            && DirectStepRules.ClassifyUse(true, false, false, 0, 0, 3, true, false) == UseEndOutcome.Unconfirmed
+            && DirectStepRules.ClassifyUse(false, false, true, 1, 1, 3, true, false) == UseEndOutcome.Unconfirmed
+            && DirectStepRules.ClassifyUse(false, false, true, 1, 1, 3, false, false, false) == UseEndOutcome.Preserve
+            && DirectStepRules.ClassifyUse(false, false, true, 0, 0, 1, false, false, true) == UseEndOutcome.Blocked
+            && DirectStepRules.ClassifyUse(false, false, true, 3, 3, 3, false, false, false) == UseEndOutcome.Succeeded;
+        var useStep = new PlanStep("use", "HeartBerry", 5);
+        var holdQ = new AIPlanQueue();
+        holdQ.Set("llm:use-hold", new[] { useStep, new PlanStep("home", null, -1) });
+        holdQ.Hold(new StepResult { Outcome = "blocked", What = "부분 소진", Done = 2 }, 10f);
+        bool restartDoneCarried = holdQ.IsHeld && holdQ.Held.Done == 2 && holdQ.RestartDone == 0 && useStep.UseDone == 0;
+        holdQ.ResumeHeld();
+        restartDoneCarried = restartDoneCarried && holdQ.RestartStep != null && holdQ.RestartDone == 2 && useStep.UseDone == 2;
+        holdQ.ClearRestart();
+        restartDoneCarried = restartDoneCarried && holdQ.RestartStep == null && holdQ.RestartDone == 0 && useStep.UseDone == 2;
+        holdQ.Hold(new StepResult { Outcome = "blocked", What = "부분 소진", Done = 3 }, 20f);
+        holdQ.ReleaseHeld("test");
+        restartDoneCarried = restartDoneCarried && !holdQ.IsHeld && holdQ.RestartDone == 0;
+        bool useReflexWiring = Src("AIBrain.CraftScript.cs").Contains("Goal.kind != GoalKind.Use && DirectStepRules.ShouldPreserveOnReflexYield");
+        Program.Check(sleepCls && multiUseCls && restartDoneCarried && useReflexWiring,
+            $"SU6 DirectStepRules classify & AIPlanQueue UseDone: sleep={sleepCls}, multiUse={multiUseCls}, restartDone={restartDoneCarried}, reflexWiring={useReflexWiring}");
+
+        // Early done on full hunger: pure rule and ClassifyUse earlyDone integration
+        bool fullHungerRule = DirectStepRules.ShouldStopUseOnFullHunger(10, 7, 15, 100, true, 120, 120, false, 0, 0)
+            && DirectStepRules.ShouldStopUseOnFullHunger(10, 1, 15, 100, false, 50, 120, false, 10, 100)
+            && !DirectStepRules.ShouldStopUseOnFullHunger(1, 1, 15, 100, false, 120, 120, false, 100, 100)
+            && !DirectStepRules.ShouldStopUseOnFullHunger(10, 0, 15, 100, false, 120, 120, false, 100, 100)
+            && !DirectStepRules.ShouldStopUseOnFullHunger(10, 2, 0, 100, true, 120, 120, false, 100, 100)
+            && !DirectStepRules.ShouldStopUseOnFullHunger(10, 2, 15, 99, false, 120, 120, false, 100, 100)
+            && !DirectStepRules.ShouldStopUseOnFullHunger(10, 2, 15, 100, true, 90, 120, false, 100, 100)
+            && !DirectStepRules.ShouldStopUseOnFullHunger(10, 2, 15, 100, false, 120, 120, true, 40, 100)
+            && DirectStepRules.ShouldStopUseOnFullHunger(10, 2, 15, 100, true, 120, 120, true, 100, 100);
+        bool earlyClassify = DirectStepRules.ClassifyUse(true, false, false, 7, 7, 10, false, false, false, earlyDone: true) == UseEndOutcome.Succeeded
+            && DirectStepRules.ClassifyUse(true, false, false, 0, 0, 10, false, false, false, earlyDone: true) == UseEndOutcome.Unconfirmed
+            && DirectStepRules.ClassifyUse(false, true, false, 3, 3, 10, false, false, false, earlyDone: true) == UseEndOutcome.Blocked
+            && DirectStepRules.ClassifyUse(false, false, true, 3, 3, 10, true, false, false, earlyDone: true) == UseEndOutcome.Unconfirmed
+            && DirectStepRules.ClassifyUse(false, false, true, 3, 3, 10, false, false, false, earlyDone: true) == UseEndOutcome.Succeeded
+            && DirectStepRules.ClassifyUse(false, false, true, 3, 3, 10, false, false, true, earlyDone: true) == UseEndOutcome.Succeeded
+            && DirectStepRules.ClassifyUse(false, false, true, 0, 0, 10, false, false, false, earlyDone: true) == UseEndOutcome.Preserve;
+        Program.Check(fullHungerRule && earlyClassify,
+            $"Full-hunger early use stop rule and ClassifyUse earlyDone: rule={fullHungerRule}, classify={earlyClassify}");
 
         var P = CraftScriptParams.Default;
         // Running direct skill: R1 danger wins over continue; when safe, continue wins even if !own (post-handoff); 0 rows waits without blocking

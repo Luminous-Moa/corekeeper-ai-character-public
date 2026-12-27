@@ -47,6 +47,10 @@ public static class CoopBoardTests
         SafeguardsExpiryAndMemberLeft();
         ProtocolCoopAndFollowWhere();
         RenderingTeamStockAndFourZone();
+        EscortImmediateStartMidJoinAndCanAcceptMore();
+        OpenIdleExpiryAndStartedAtActiveExpiry();
+        RefusalSingleChannelW59();
+        EscortPartnerGraveReviveAndChatWakeE8();
     }
 
     static void SevenOpsAndSingleSource()
@@ -100,31 +104,23 @@ public static class CoopBoardTests
             && bobResp.State == CoopPeerState.Propose && bobResp.Rounds == 2
             && board.DrainReadyAlerts(Bob.Id, 12f).Count == 1;
 
-        // accept on Escort: promotes Propose -> Ready and accepts fresh Ready; start before Ready rejected for non-ready
-        var startNotReady = board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Start, RequestId = "c1" }, online3, 13f);
-        var accBob = board.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = "c1", Note = "준비 끝" }, online3, 14f);
-        var accCarol = board.TryApply(Carol.Id, Carol.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = "c1" }, online3, 15f);
-        bool acceptEscortOk = !startNotReady.Ok && accBob.Ok && accCarol.Ok
-            && req.State == CoopState.Open
-            && req.Responses[Bob.Id].State == CoopPeerState.Ready
-            && req.Responses[Carol.Id].State == CoopPeerState.Ready
-            && req.Partners().Count == 0;
+        // accept on Escort: first accept promotes Propose -> Partner and starts Active immediately; second accept mid-joins
+        board.DrainReadyAlerts(Alice.Id, 15f);
+        board.DrainReadyAlerts(Bob.Id, 15f);
+        board.DrainReadyAlerts(Carol.Id, 15f);
+        var accBob = board.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = "c1", Note = "준비 끝" }, online3, 15f);
+        bool firstAcceptActive = accBob.Ok && req.State == CoopState.Active && Math.Abs(req.StartedAt - 15f) < 1e-3f
+            && req.Responses[Bob.Id].State == CoopPeerState.Partner
+            && req.Partners().Count == 1 && req.CanAcceptMore()
+            && board.DrainReadyAlerts(Alice.Id, 15f).Count == 1;
 
-        // start Escort: explicit offline peer fails; auto-select promotes both Ready peers to Partner -> Active
-        var startOffline = board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest
-        {
-            Op = CoopOpKind.Start,
-            RequestId = "c1",
-            ToIds = new List<string> { Dave.Id },
-        }, online3, 16f);
-        board.DrainReadyAlerts(Bob.Id, 16f);
-        board.DrainReadyAlerts(Carol.Id, 16f);
-        var startOk = board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Start, RequestId = "c1" }, online3, 16f);
-        var partnersAfterStart = req.Partners();
-        bool startedOk = !startOffline.Ok && startOk.Ok && req.State == CoopState.Active
-            && partnersAfterStart.Count == 2 && partnersAfterStart.Contains(Bob.Id) && partnersAfterStart.Contains(Carol.Id)
-            && board.DrainReadyAlerts(Bob.Id, 16f).Count == 1
-            && board.DrainReadyAlerts(Carol.Id, 16f).Count == 1;
+        var accCarol = board.TryApply(Carol.Id, Carol.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = "c1" }, online3, 16f);
+        var partnersAfterMidJoin = req.Partners();
+        bool midJoinOk = accCarol.Ok && req.State == CoopState.Active && !req.CanAcceptMore()
+            && req.Responses[Carol.Id].State == CoopPeerState.Partner
+            && partnersAfterMidJoin.Count == 2 && partnersAfterMidJoin.Contains(Bob.Id) && partnersAfterMidJoin.Contains(Carol.Id)
+            && board.DrainReadyAlerts(Alice.Id, 16f).Count == 1
+            && board.DrainReadyAlerts(Bob.Id, 16f).Count == 1;
 
         // One partner leaving when another remains keeps the escort active.
         board.DrainReadyAlerts(Alice.Id, 17f);
@@ -164,8 +160,8 @@ public static class CoopBoardTests
             && board.DrainReadyAlerts(Alice.Id, 103f).Count == 1
             && board.DrainReadyAlerts(Bob.Id, 103f).Count == 0;
 
-        Program.Check(openedOk && proposeOk && acceptEscortOk && startedOk && partialCancelOk && doneOk && soleCancelOk && reqCancelOk,
-            $"COOP-1 7 ops & Responses single source: open={openedOk} prop={proposeOk} accEsc={acceptEscortOk} start={startedOk} partCancel={partialCancelOk} done={doneOk} soleCancel={soleCancelOk} reqCancel={reqCancelOk}");
+        Program.Check(openedOk && proposeOk && firstAcceptActive && midJoinOk && partialCancelOk && doneOk && soleCancelOk && reqCancelOk,
+            $"COOP-1 7 ops & Responses single source: open={openedOk} prop={proposeOk} firstAct={firstAcceptActive} midJoin={midJoinOk} partCancel={partialCancelOk} done={doneOk} soleCancel={soleCancelOk} reqCancel={reqCancelOk}");
     }
 
     static void DeclineExclusionCooldownAndAllDeclined()
@@ -182,8 +178,7 @@ public static class CoopBoardTests
         var accAfterDec = board.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = open1.RequestId }, online3, 16f);
         var propAfterDec = board.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Propose, RequestId = open1.RequestId, Note = "다시" }, online3, 16f);
         var counterAfterDec = board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Propose, RequestId = open1.RequestId, ToIds = new List<string> { Bob.Id }, Note = "부탁" }, online3, 16f);
-        var startDeclined = board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Start, RequestId = open1.RequestId, ToIds = new List<string> { Bob.Id } }, online3, 16f);
-        bool permExcluded = decBob.Ok && !accAfterDec.Ok && !propAfterDec.Ok && !counterAfterDec.Ok && !startDeclined.Ok;
+        bool permExcluded = decBob.Ok && !accAfterDec.Ok && !propAfterDec.Ok && !counterAfterDec.Ok;
 
         // Carol also declines -> all invited online peers declined -> immediate Expired
         var decCarol = board.TryApply(Carol.Id, Carol.Name, new CoopOpRequest { Op = CoopOpKind.Decline, RequestId = open1.RequestId, Note = "나도 바빠" }, online3, 17f);
@@ -272,59 +267,48 @@ public static class CoopBoardTests
         var accAlice = board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = openHelp.RequestId }, online3, 11f);
         board.DrainReadyAlerts(Bob.Id, 11f);
 
-        // Carol loses the race: the refusal is told to her once, whatever came with the answer; nobody else is told
+        // Carol loses the race: the refusal is told to her once via coop_event (W59: not duplicated to onReject when told)
         var rejects = new List<string>();
+        var refusedLogs = new List<string>();
         void Apply(AICoopBoard bd, CoopMemberInfo who, string op, string id, string decision, float t)
             => AICoopApply.ApplyBatch(bd, who.Id, who.Name, new List<CoopInput> { new CoopInput { Op = op, Id = id } }, decision,
-                talkOnly: false, refusedAll: false, online3, t, ResolveAlias, s => s, null, () => 100, r => rejects.Add(r), null);
+                talkOnly: false, refusedAll: false, online3, t, ResolveAlias, s => s, null, () => 100, r => rejects.Add(r), null, r => refusedLogs.Add(r));
         Apply(board, Carol, "accept", openHelp.RequestId, "set", 12f);
         var told = board.DrainReadyAlerts(Carol.Id, 12f);
         bool lateToldOnce = accAlice.Ok && told.Count == 1 && told[0].EventKind == "refused" && told[0].RequestId == openHelp.RequestId
             && told[0].Text.Contains("모집이 마감된") && told[0].Text.Contains("더 신청할 수 없음")
+            && rejects.Count == 0 && refusedLogs.Count == 1
             && board.DrainReadyAlerts(Bob.Id, 12f).Count == 0 && !board.FindRequest(openHelp.RequestId).IsPartner(Carol.Id);
         Apply(board, Carol, "accept", openHelp.RequestId, "set", 13f);
         Apply(board, Carol, "ACCEPT", openHelp.RequestId.ToUpperInvariant(), "keep", 14f);
-        bool repeatSilent = board.DrainReadyAlerts(Carol.Id, 14f).Count == 0 && rejects.Count == 3;
+        bool repeatSilent = board.DrainReadyAlerts(Carol.Id, 14f).Count == 0 && rejects.Count == 2 && refusedLogs.Count == 1;
 
-        // what the member already holds is no news: a confirmed help partner, a started escort's partner and its requester
+        // Already a confirmed partner -> no refused alert; requester accepting own open request -> told once (stillOpen)
         Apply(board, Alice, "accept", openHelp.RequestId, "set", 14.5f);
-        var boardEsc = new AICoopBoard();
-        var escDup = boardEsc.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "무덤 동행" }, online3, 10f);
-        Apply(boardEsc, Bob, "start", escDup.RequestId, "set", 10.5f);   // nobody ready yet: told, and the request is still open
-        var early = boardEsc.DrainReadyAlerts(Bob.Id, 10.5f);
-        // the requester's accept in place of a start, and a start naming no teammate, are refusals too
-        var boardBad = new AICoopBoard();
-        var bad = boardBad.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "무덤 동행" }, online3, 10f);
-        Apply(boardBad, Bob, "accept", bad.RequestId, "set", 11f);
-        AICoopApply.ApplyBatch(boardBad, Bob.Id, Bob.Name, new List<CoopInput> { new CoopInput { Op = "start", Id = bad.RequestId, To = new List<string> { "없는이름" } } }, "set",
-            talkOnly: false, refusedAll: false, online3, 11f, s => null, s => s, null, () => 100, r => rejects.Add(r), null);
-        bool badTold = boardBad.DrainReadyAlerts(Bob.Id, 11f).FindAll(a => a.EventKind == "refused").Count == 2;
         bool helpHeldSilent = board.DrainReadyAlerts(Alice.Id, 14.6f).Count == 0;
-        Apply(board, Alice, "start", openHelp.RequestId, "set", 14.6f);   // a help request has no start, its partner's too
-        badTold &= board.DrainReadyAlerts(Alice.Id, 14.6f).Count == 1;
-        bool startTold = badTold && early.Count == 1 && early[0].EventKind == "refused" && early[0].Text.Contains("출발 확정") && !early[0].Text.Contains("더 신청할 수 없음");
+        var boardEsc = new AICoopBoard();
+        var escDup = boardEsc.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "무덤 동행", Need = 1 }, online3, 10f);
+        Apply(boardEsc, Bob, "accept", escDup.RequestId, "set", 10.5f);
+        var selfAcc = boardEsc.DrainReadyAlerts(Bob.Id, 10.5f);
+        bool selfAccToldOpen = selfAcc.Count == 1 && selfAcc[0].EventKind == "refused" && !selfAcc[0].Text.Contains("더 신청할 수 없음");
         boardEsc.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = escDup.RequestId }, online3, 11f);
-        boardEsc.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Start, RequestId = escDup.RequestId }, online3, 12f);
         boardEsc.DrainReadyAlerts(Alice.Id, 12f);
         boardEsc.DrainReadyAlerts(Bob.Id, 12f);
         Apply(boardEsc, Alice, "accept", escDup.RequestId, "set", 13f);
-        Apply(boardEsc, Bob, "start", escDup.RequestId, "set", 13f);
-        Apply(boardEsc, Alice, "start", escDup.RequestId, "set", 13f);   // its partner: the party is on its way
-        bool heldSilent = helpHeldSilent
-            && boardEsc.DrainReadyAlerts(Alice.Id, 13f).Count == 0 && boardEsc.DrainReadyAlerts(Bob.Id, 13f).Count == 0;
+        bool heldSilent = helpHeldSilent && boardEsc.DrainReadyAlerts(Alice.Id, 13f).Count == 0;
 
-        // another member and another request are told of their own; a request already pruned from the board too
+        // Another member blocked by full Need=1 escort + pruned request each told once
         Apply(boardEsc, Carol, "accept", escDup.RequestId, "set", 14f);
         var pReq = boardEsc.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Help, What = "구리 1개" }, online3, 15f);
         boardEsc.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Cancel, RequestId = pReq.RequestId }, online3, 16f);
-        boardEsc.DrainReadyAlerts(Carol.Id, 14f - 1f);
+        boardEsc.DrainReadyAlerts(Carol.Id, 13f);
         boardEsc.TickExpire(80f);
         Apply(boardEsc, Carol, "accept", pReq.RequestId, "set", 81f);
         var carolTold = boardEsc.DrainReadyAlerts(Carol.Id, 81f).FindAll(a => a.EventKind == "refused");
         bool perRequest = boardEsc.FindRequest(pReq.RequestId) == null && carolTold.Count == 2
             && carolTold[0].RequestId == escDup.RequestId && carolTold[1].RequestId == pReq.RequestId;
 
-        // a rollback of another commitment in the same answer keeps the refusal's news, still once
+        // Rollback of another commitment in the same answer keeps the refusal's news, still once
         var boardMix = new AICoopBoard();
         var m1 = boardMix.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Help, What = "나무" }, online3, 20f);
         var m2 = boardMix.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Help, What = "돌" }, online3, 20f);
@@ -332,9 +316,9 @@ public static class CoopBoardTests
         boardMix.DrainReadyAlerts(Carol.Id, 20.5f);
         var mixTxn = AICoopApply.ApplyBatch(boardMix, Carol.Id, Carol.Name,
             new List<CoopInput> { new CoopInput { Op = "accept", Id = m1.RequestId }, new CoopInput { Op = "accept", Id = m2.RequestId } }, "set",
-            talkOnly: false, refusedAll: false, online3, 21f, ResolveAlias, s => s, null, () => 100, r => rejects.Add(r), null);
+            talkOnly: false, refusedAll: false, online3, 21f, ResolveAlias, s => s, null, () => 100, r => rejects.Add(r), null, r => refusedLogs.Add(r));
         bool mixCommitted = boardMix.FindRequest(m1.RequestId).IsPartner(Carol.Id);
-        AICoopApply.RollbackCommit(boardMix, mixTxn, 21f, r => rejects.Add(r));
+        AICoopApply.RollbackCommit(boardMix, mixTxn, 21f, r => rejects.Add(r), r => refusedLogs.Add(r));
         var mixTold = boardMix.DrainReadyAlerts(Carol.Id, 21f);
         Apply(boardMix, Carol, "accept", m2.RequestId, "set", 22f);
         bool rollbackKeepsNews = mixCommitted && !boardMix.FindRequest(m1.RequestId).IsPartner(Carol.Id)
@@ -348,6 +332,7 @@ public static class CoopBoardTests
         board2.DrainReadyAlerts(Alice.Id, 20f);
         board2.DrainReadyAlerts(Bob.Id, 20f);
         var revRejects = new List<string>();
+        var revLogs = new List<string>();
         var mixedInputs = new List<CoopInput>
         {
             new CoopInput { Op = "accept", Id = h1.RequestId },
@@ -357,46 +342,48 @@ public static class CoopBoardTests
             board2, Carol.Id, Carol.Name, mixedInputs, "set",
             talkOnly: false, refusedAll: true, online3, 21f,
             ResolveAlias, s => s, null, () => 200,
-            r => revRejects.Add(r), null);
+            r => revRejects.Add(r), null, r => revLogs.Add(r));
         bool reverseCheckReasonOk = !board2.FindRequest(h1.RequestId).IsPartner(Carol.Id)
             && board2.FindRequest(h1.RequestId).State == CoopState.Open
             && board2.FindRequest(h2.RequestId).IsDeclined(Carol.Id)
-            && revRejects.Exists(x => x == AICoopApply.RollbackCommitWhy)
+            && revRejects.Count == 0 && revLogs.Exists(x => x == AICoopApply.RollbackCommitWhy)
             && board2.DrainReadyAlerts(Carol.Id, 21f).Exists(a => a.EventKind == "refused" && a.RequestId == h1.RequestId)
             && refusedTxn != null && refusedTxn.SnapBefore == null;
 
-        // Reverse rollback (BindPlanLimits RollbackCommit): start(Escort) + non-commit propose(Help) -> rollback restores Escort to Open & replays propose
+        // Reverse rollback (BindPlanLimits RollbackCommit): accept(Escort) + non-commit propose(Help) -> rollback restores Escort to Open & replays propose
         var board3 = new AICoopBoard();
         var esc = board3.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "무덤 동행" }, online3, 30f);
-        board3.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = esc.RequestId }, online3, 31f);
         var h3 = board3.TryApply(Carol.Id, Carol.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Help, What = "횃불" }, online3, 32f);
+        board3.DrainReadyAlerts(Alice.Id, 32f);
         board3.DrainReadyAlerts(Bob.Id, 32f);
         board3.DrainReadyAlerts(Carol.Id, 32f);
         var rbRejects = new List<string>();
+        var rbLogs = new List<string>();
         var txn = AICoopApply.ApplyBatch(
-            board3, Alice.Id, Alice.Name,
+            board3, Bob.Id, Bob.Name,
             new List<CoopInput>
             {
                 new CoopInput { Op = "propose", Id = h3.RequestId, Note = "무덤 다녀와서 줄게" },
-                new CoopInput { Op = "start", Id = esc.RequestId },
+                new CoopInput { Op = "accept", Id = esc.RequestId },
             },
             "set",
             talkOnly: false, refusedAll: false, online3, 33f,
             ResolveAlias, s => s, null, () => 300,
-            r => rbRejects.Add(r), null);
+            r => rbRejects.Add(r), null, r => rbLogs.Add(r));
         bool committedBeforeRollback = txn != null && txn.HasCommittedOp && txn.SnapBefore != null
             && board3.FindRequest(esc.RequestId).State == CoopState.Active;
-        AICoopApply.RollbackCommit(board3, txn, 33f, r => rbRejects.Add(r));
+        AICoopApply.RollbackCommit(board3, txn, 33f, r => rbRejects.Add(r), r => rbLogs.Add(r));
         var escAfter = board3.FindRequest(esc.RequestId);
         var h3After = board3.FindRequest(h3.RequestId);
         bool rollbackOk = committedBeforeRollback
             && escAfter.State == CoopState.Open && escAfter.Partners().Count == 0
-            && board3.DrainReadyAlerts(Bob.Id, 33f).Count == 0
-            && h3After.Responses.TryGetValue(Alice.Id, out var ap) && ap.State == CoopPeerState.Propose
-            && rbRejects.Exists(x => x == AICoopApply.RollbackCommitWhy);
+            && board3.DrainReadyAlerts(Alice.Id, 33f).Count == 0
+            && h3After.Responses.TryGetValue(Bob.Id, out var bp) && bp.State == CoopPeerState.Propose
+            && rbRejects.Count == 0 && rbLogs.Exists(x => x == AICoopApply.RollbackCommitWhy)
+            && board3.DrainReadyAlerts(Bob.Id, 33f).Exists(a => a.EventKind == "refused" && a.RequestId == esc.RequestId);
 
-        Program.Check(lateToldOnce && repeatSilent && startTold && heldSilent && perRequest && rollbackKeepsNews,
-            $"COOP-3 a refused accept / start is told to its member once a request: late={lateToldOnce} repeat={repeatSilent} start={startTold} held={heldSilent} perRequest={perRequest} rollback={rollbackKeepsNews}");
+        Program.Check(lateToldOnce && repeatSilent && selfAccToldOpen && heldSilent && perRequest && rollbackKeepsNews,
+            $"COOP-3 a refused accept is told to its member once a request: late={lateToldOnce} repeat={repeatSilent} selfAcc={selfAccToldOpen} held={heldSilent} perRequest={perRequest} rollback={rollbackKeepsNews}");
         Program.Check(reverseCheckReasonOk && rollbackOk,
             $"COOP-3 a commitment falls with its refused plan: revCheck={reverseCheckReasonOk} revRollback={rollbackOk}");
     }
@@ -466,7 +453,7 @@ public static class CoopBoardTests
             Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "혼자 테스트", Need = 1,
         }, Online(Alice), 1f);
 
-        // 5 online (4 peers): need=4 allowed (exceeds old fixed MaxNeed=3!), need=5 rejected
+        // 5 online (4 peers): need=4 allowed (exceeds old fixed MaxNeed=3!), need=5 rejected; all 4 accept -> Partner
         var need5 = board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest
         {
             Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "초과 모집", Need = 5,
@@ -477,36 +464,27 @@ public static class CoopBoardTests
         }, online5, 3f);
         foreach (var peer in new[] { Bob, Carol, Dave, eve })
             board.TryApply(peer.Id, peer.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = need4.RequestId }, online5, 4f);
-        var start4 = board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest
-        {
-            Op = CoopOpKind.Start, RequestId = need4.RequestId,
-            ToIds = new List<string> { Bob.Id, Carol.Id, Dave.Id, eve.Id },
-        }, online5, 5f);
         var req = board.FindRequest(need4.RequestId);
 
-        // Unselected peer cleared on Start cannot cancel or emit spurious peer_left; last partner leaving cancels Active
+        // Need=1 escort: first accept starts Active and fills capacity; second accept rejected; non-partner cancel rejected; last partner leaving cancels Active
         var board2 = new AICoopBoard();
         var online4 = Online(Alice, Bob, Carol, Dave);
         var r2 = board2.TryApply(Alice.Id, Alice.Name, new CoopOpRequest
         {
             Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "1인 선발", Need = 1,
         }, online4, 10f);
-        board2.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = r2.RequestId }, online4, 11f);
-        board2.TryApply(Carol.Id, Carol.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = r2.RequestId }, online4, 12f);
-        board2.TryApply(Alice.Id, Alice.Name, new CoopOpRequest
-        {
-            Op = CoopOpKind.Start, RequestId = r2.RequestId, ToIds = new List<string> { Bob.Id },
-        }, online4, 13f);
+        var bobJoin = board2.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = r2.RequestId }, online4, 11f);
+        var carolFull = board2.TryApply(Carol.Id, Carol.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = r2.RequestId }, online4, 12f);
         board2.DrainReadyAlerts(Alice.Id, 13f);
         var carolCancel = board2.TryApply(Carol.Id, Carol.Name, new CoopOpRequest { Op = CoopOpKind.Cancel, RequestId = r2.RequestId }, online4, 14f);
-        bool unselectedClean = !carolCancel.Ok && board2.DrainReadyAlerts(Alice.Id, 14f).Count == 0;
+        bool fullClean = bobJoin.Ok && !carolFull.Ok && !carolCancel.Ok && board2.DrainReadyAlerts(Alice.Id, 14f).Count == 0;
         board2.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Cancel, RequestId = r2.RequestId }, online4, 15f);
         bool lastPartnerCancels = board2.FindRequest(r2.RequestId).State == CoopState.Cancelled
             && board2.DrainReadyAlerts(Alice.Id, 15f).Count == 1;
 
-        Program.Check(!aloneOpen.Ok && !need5.Ok && need4.Ok && start4.Ok && req.Partners().Count == 4
-            && unselectedClean && lastPartnerCancels,
-            $"COOP-5 dynamic need & alone guards: alone={(!aloneOpen.Ok)} need5={(!need5.Ok)} need4={need4.Ok} start4={start4.Ok} unsel={unselectedClean} lastLeave={lastPartnerCancels}");
+        Program.Check(!aloneOpen.Ok && !need5.Ok && need4.Ok && req.State == CoopState.Active && req.Partners().Count == 4
+            && fullClean && lastPartnerCancels,
+            $"COOP-5 dynamic need & alone guards: alone={(!aloneOpen.Ok)} need5={(!need5.Ok)} need4={need4.Ok} partners={req.Partners().Count} fullClean={fullClean} lastLeave={lastPartnerCancels}");
     }
 
     static void ActiveNotifyOpRules()
@@ -519,12 +497,10 @@ public static class CoopBoardTests
         {
             Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "무덤 동행", Need = 2,
         }, online4, 10f);
-        board.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = escOpen.RequestId }, online4, 11f);
-        board.TryApply(Carol.Id, Carol.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = escOpen.RequestId }, online4, 11.5f);
-        board.DrainReadyAlerts(Alice.Id, 12f);
-        board.DrainReadyAlerts(Bob.Id, 12f);
-        board.DrainReadyAlerts(Carol.Id, 12f);
-        board.DrainReadyAlerts(Dave.Id, 12f);
+        board.DrainReadyAlerts(Alice.Id, 11f);
+        board.DrainReadyAlerts(Bob.Id, 11f);
+        board.DrainReadyAlerts(Carol.Id, 11f);
+        board.DrainReadyAlerts(Dave.Id, 11f);
 
         var openRejected = board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest
         {
@@ -532,11 +508,10 @@ public static class CoopBoardTests
         }, online4, 12f);
         bool openNoWake = !openRejected.Ok && !board.HasReadyAlerts(Bob.Id, 12f) && !board.HasReadyAlerts(Carol.Id, 12f);
 
-        // Start escort with Bob & Carol -> Active
-        board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest
-        {
-            Op = CoopOpKind.Start, RequestId = escOpen.RequestId, ToIds = new List<string> { Bob.Id, Carol.Id },
-        }, online4, 13f);
+        // Bob accepts (immediately Active) & Carol mid-joins -> both are Active partners
+        board.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = escOpen.RequestId }, online4, 12.5f);
+        board.TryApply(Carol.Id, Carol.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = escOpen.RequestId }, online4, 13f);
+        board.DrainReadyAlerts(Alice.Id, 13f);
         board.DrainReadyAlerts(Bob.Id, 13f);
         board.DrainReadyAlerts(Carol.Id, 13f);
 
@@ -624,15 +599,18 @@ public static class CoopBoardTests
         var bHold = tr.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meHold, Row(Bob.Id, Bob.Name, "hold", "hold", dist: 25, wait: "hold")) });
         bool noAutoProgressOrBlocked = b0.Count == 0 && bPrep.Count == 0 && bMove.Count == 0 && bHome.Count == 0 && bBlocked.Count == 0 && bHold.Count == 0;
 
-        // 2) Proximity hysteresis (<=8 enter, >12 re-arm), already-near seed = 0
+        // 2) Proximity hysteresis (<=8 enter, >28 re-arm), already-near seed = 0
         var bNear1 = tr.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meHold, Row(Bob.Id, Bob.Name, "hold", "hold", dist: 8, wait: "hold")) });
         bool nearEntered = bNear1.Count == 1 && bNear1.Notices[0].Kind == "near_arrival";
         CoopNoticeTracker.Accept(bNear1);
-        var bBand = tr.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meHold, Row(Bob.Id, Bob.Name, "hold", "hold", dist: 12, wait: "hold")) });
+        var bMid20 = tr.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meHold, Row(Bob.Id, Bob.Name, "hold", "hold", dist: 20, wait: "hold")) });
+        var bMidBack = tr.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meHold, Row(Bob.Id, Bob.Name, "hold", "hold", dist: 6, wait: "hold")) });
+        var bBand = tr.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meHold, Row(Bob.Id, Bob.Name, "hold", "hold", dist: 28, wait: "hold")) });
         var bReenterNoRearm = tr.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meHold, Row(Bob.Id, Bob.Name, "hold", "hold", dist: 6, wait: "hold")) });
-        var bExit = tr.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meHold, Row(Bob.Id, Bob.Name, "hold", "hold", dist: 13, wait: "hold")) });
+        var bExit = tr.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meHold, Row(Bob.Id, Bob.Name, "hold", "hold", dist: 29, wait: "hold")) });
         var bReenterRearmed = tr.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meHold, Row(Bob.Id, Bob.Name, "hold", "hold", dist: 7, wait: "hold")) });
-        bool hystOk = nearEntered && bBand.Count == 0 && bReenterNoRearm.Count == 0 && bExit.Count == 0
+        bool midBand20NoRearm = bMid20.Count == 0 && bMidBack.Count == 0;
+        bool hystOk = nearEntered && midBand20NoRearm && bBand.Count == 0 && bReenterNoRearm.Count == 0 && bExit.Count == 0
             && bReenterRearmed.Count == 1 && bReenterRearmed.Notices[0].Kind == "near_arrival";
 
         var trSeedNear = new CoopNoticeTracker();
@@ -641,20 +619,60 @@ public static class CoopBoardTests
         var sn1 = trSeedNear.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meHold, Row(Bob.Id, Bob.Name, "hold", "hold", dist: 5, wait: "hold")) });
         bool alreadyNearZero = sn0.Count == 0 && sn1.Count == 0;
 
-        // 3) Near-arrival suppressors:
-        //    (a) I follow peer -> peer <=8 near_arrival suppressed
-        var trSup = new CoopNoticeTracker();
-        var meFollowBob = Row(Alice.Id, Alice.Name, "follow", "follow ChatGPT", followingId: Bob.Id);
-        CoopNoticeTracker.Accept(trSup.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meFollowBob, Row(Bob.Id, Bob.Name, "hold", "hold", dist: 20, wait: "hold")) }));
-        var supNear = trSup.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meFollowBob, Row(Bob.Id, Bob.Name, "recover_grave", "recover_grave tile:50,-20", dist: 6)) });
-        bool followSupOk = supNear.Count == 0;
-
-        //    (b) I am moving goto/recover_grave AND peer follows me -> peer <=8 near_arrival suppressed
-        var trMoveSup = new CoopNoticeTracker();
-        var meMoving = Row(Alice.Id, Alice.Name, "recover_grave", "recover_grave tile:50,-20");
-        CoopNoticeTracker.Accept(trMoveSup.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meMoving, Row(Bob.Id, Bob.Name, "follow", "follow Claude", dist: 20, followingId: Alice.Id)) }));
-        var movePeerNear = trMoveSup.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meMoving, Row(Bob.Id, Bob.Name, "follow", "follow Claude", dist: 5, followingId: Alice.Id)) });
-        bool movingFollowerSupOk = movePeerNear.Count == 0;
+        // 3) Near-arrival suppressors & precise waiting checks:
+        bool CheckArrival(CoopProgressView meRow, CoopProgressView peerFar, CoopProgressView peerNear, int expectCount)
+        {
+            var t = new CoopNoticeTracker();
+            CoopNoticeTracker.Accept(t.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meRow, peerFar) }));
+            var res = t.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meRow, peerNear) });
+            return res.Count == expectCount && (expectCount == 0 || res.Notices[0].Kind == "near_arrival");
+        }
+        bool followSupOk = CheckArrival(
+            Row(Alice.Id, Alice.Name, "follow", "follow ChatGPT", followingId: Bob.Id),
+            Row(Bob.Id, Bob.Name, "hold", "hold", dist: 30, wait: "hold"),
+            Row(Bob.Id, Bob.Name, "recover_grave", "recover_grave tile:50,-20", dist: 6), 0);
+        bool movingFollowerSupOk = CheckArrival(
+            Row(Alice.Id, Alice.Name, "recover_grave", "recover_grave tile:50,-20"),
+            Row(Bob.Id, Bob.Name, "follow", "follow Claude", dist: 30, followingId: Alice.Id),
+            Row(Bob.Id, Bob.Name, "follow", "follow Claude", dist: 5, followingId: Alice.Id), 0);
+        bool selfHoldItemSup = CheckArrival(
+            Row(Alice.Id, Alice.Name, "hold", "hold Wood", wait: ""),
+            Row(Bob.Id, Bob.Name, "goto", "goto tile:1,1", dist: 30),
+            Row(Bob.Id, Bob.Name, "goto", "goto tile:1,1", dist: 5), 0);
+        bool selfHeldPlanSup = CheckArrival(
+            Row(Alice.Id, Alice.Name, "", "", wait: "held"),
+            Row(Bob.Id, Bob.Name, "goto", "goto tile:1,1", dist: 30),
+            Row(Bob.Id, Bob.Name, "goto", "goto tile:1,1", dist: 5), 0);
+        bool selfHoldWaitOk = CheckArrival(
+            Row(Alice.Id, Alice.Name, "hold", "hold", wait: "hold"),
+            Row(Bob.Id, Bob.Name, "goto", "goto tile:1,1", dist: 30),
+            Row(Bob.Id, Bob.Name, "goto", "goto tile:1,1", dist: 5), 1);
+        bool selfIdleOk = CheckArrival(
+            Row(Alice.Id, Alice.Name, "", "", wait: ""),
+            Row(Bob.Id, Bob.Name, "follow", "follow Claude", dist: 30, followingId: Alice.Id),
+            Row(Bob.Id, Bob.Name, "follow", "follow Claude", dist: 5, followingId: Alice.Id), 1);
+        bool selfWorkSup = true;
+        foreach (var v in new[] { "store", "farm", "craft", "maintain", "take", "cook" })
+            selfWorkSup &= CheckArrival(
+                Row(Alice.Id, Alice.Name, v, v),
+                Row(Bob.Id, Bob.Name, "goto", "goto tile:1,1", dist: 30),
+                Row(Bob.Id, Bob.Name, "goto", "goto tile:1,1", dist: 5), 0);
+        bool selfWaitStateSup = true;
+        foreach (var w in new[] { "combat", "paused", "blocked" })
+            selfWaitStateSup &= CheckArrival(
+                Row(Alice.Id, Alice.Name, "", "", wait: w),
+                Row(Bob.Id, Bob.Name, "goto", "goto tile:1,1", dist: 30),
+                Row(Bob.Id, Bob.Name, "goto", "goto tile:1,1", dist: 5), 0);
+        bool peerPrepSup = true;
+        foreach (var pv in new[] { "store", "take", "maintain", "craft", "cook", "farm" })
+        {
+            var tp = new CoopNoticeTracker();
+            CoopNoticeTracker.Accept(tp.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meHold, Row(Bob.Id, Bob.Name, pv, pv, dist: 30)) }));
+            var rEnter = tp.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meHold, Row(Bob.Id, Bob.Name, pv, pv, dist: 5)) });
+            // Switching peer verb to hold while still near (dist 5) must not fire because IsNear is already true.
+            var rSwitch = tp.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meHold, Row(Bob.Id, Bob.Name, "hold", "hold", dist: 5, wait: "hold")) });
+            peerPrepSup &= rEnter.Count == 0 && rSwitch.Count == 0;
+        }
 
         // 4) Open -> Active race: accepted delivered with dist=30, peer arrives while still open, then becomes active -> near_arrival fires!
         var trRace = new CoopNoticeTracker();
@@ -664,6 +682,17 @@ public static class CoopBoardTests
         var rActive = trRace.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meHold, Row(Bob.Id, Bob.Name, "goto", "goto tile:50,-20", dist: 5)) });
         bool openRaceOk = rOpenMove.Count == 0 && rActive.Count == 1 && rActive.Notices[0].Kind == "near_arrival";
 
+        // 4b) Stale Accept race: in-flight report built at dist=30 must NOT roll back IsNear=true set while peer prepped inside <=8 tiles.
+        var trStale = new CoopNoticeTracker();
+        var sFar = trStale.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meHold, Row(Bob.Id, Bob.Name, "goto", "goto tile:50,-20", dist: 30)) });
+        // Before sFar is accepted, peer enters <=8 tiles while prepping (maintain) -> IsNear flips true, Version increments, suppressed.
+        var sPrepIn = trStale.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meHold, Row(Bob.Id, Bob.Name, "maintain", "maintain repair", dist: 5)) });
+        // Stale sFar reply arrives now -> must not overwrite IsNear back to false.
+        CoopNoticeTracker.Accept(sFar);
+        // Peer switches to hold while still at dist=5 -> must NOT fire a spurious near_arrival.
+        var sHoldStillNear = trStale.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meHold, Row(Bob.Id, Bob.Name, "hold", "hold", dist: 5, wait: "hold")) });
+        bool staleAcceptProtected = sFar.Count == 0 && sPrepIn.Count == 0 && sHoldStillNear.Count == 0;
+
         // 5) Down notice fires once and clears when alive again
         var trDown = new CoopNoticeTracker();
         CoopNoticeTracker.Accept(trDown.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meHold, Row(Bob.Id, Bob.Name, "goto", "goto tile:50,-20", dist: 15)) }));
@@ -672,8 +701,10 @@ public static class CoopBoardTests
         var d2 = trDown.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meHold, Row(Bob.Id, Bob.Name, "", "", dist: 15, wait: "down", down: true)) });
         bool downOk = d1.Count == 1 && d1.Notices[0].Kind == "down" && d2.Count == 0;
 
-        Program.Check(noAutoProgressOrBlocked && hystOk && alreadyNearZero && followSupOk && movingFollowerSupOk && openRaceOk && downOk,
-            $"COOP-5b CoopNoticeTracker rules: noAuto={noAutoProgressOrBlocked} hyst={hystOk} nearSeed={alreadyNearZero} followSup={followSupOk} moveSup={movingFollowerSupOk} race={openRaceOk} down={downOk}");
+        Program.Check(noAutoProgressOrBlocked && hystOk && alreadyNearZero && followSupOk && movingFollowerSupOk
+            && selfHoldItemSup && selfHeldPlanSup && selfHoldWaitOk && selfIdleOk && selfWorkSup && selfWaitStateSup && peerPrepSup
+            && openRaceOk && staleAcceptProtected && downOk,
+            $"COOP-5b CoopNoticeTracker rules: noAuto={noAutoProgressOrBlocked} hyst={hystOk} nearSeed={alreadyNearZero} followSup={followSupOk} moveSup={movingFollowerSupOk} holdItem={selfHoldItemSup} heldPlan={selfHeldPlanSup} holdWait={selfHoldWaitOk} idle={selfIdleOk} work={selfWorkSup} waitSt={selfWaitStateSup} peerPrep={peerPrepSup} race={openRaceOk} staleAccept={staleAcceptProtected} down={downOk}");
     }
 
     static void CoalesceWindowVsImmediate()
@@ -702,13 +733,14 @@ public static class CoopBoardTests
         bool sharedWindowOk = !boardShare.HasReadyAlerts(Alice.Id, 13.4f)
             && boardShare.DrainReadyAlerts(Alice.Id, 13.5f).Count == 2;
 
-        // Multi-peer Escort accept -> 0s immediate; duplicate Ready accept rejected with 0 extra alerts
+        // Multi-peer Escort accept -> 0s immediate Active; duplicate Partner accept rejected with 0 extra alerts
         var board2 = new AICoopBoard();
         var r2 = board2.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "무덤" }, online3, 20f);
         board2.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = r2.RequestId }, online3, 21f);
-        bool escortAcceptImmediate = board2.DrainReadyAlerts(Alice.Id, 21f).Count == 1;
-        var dupReady = board2.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = r2.RequestId }, online3, 21.5f);
-        bool dupReadyNoWake = !dupReady.Ok && board2.DrainReadyAlerts(Alice.Id, 21.5f).Count == 0;
+        bool escortAcceptImmediate = board2.DrainReadyAlerts(Alice.Id, 21f).Count == 1
+            && board2.FindRequest(r2.RequestId).State == CoopState.Active;
+        var dupPartner = board2.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = r2.RequestId }, online3, 21.5f);
+        bool dupPartnerNoWake = !dupPartner.Ok && board2.DrainReadyAlerts(Alice.Id, 21.5f).Count == 0;
 
         // PlanInbox priority: coop_update is priority 1 and never overwrites goal_done / plan_done / retry
         var inbox = new PlanInbox();
@@ -728,15 +760,16 @@ public static class CoopBoardTests
         board3.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Propose, RequestId = r3.RequestId, Note = "잠시만" }, online3, 31f);
         bool oneToOneImmediate = board3.DrainReadyAlerts(Alice.Id, 31f).Count == 1;
 
-        // start / done / cancel are 0s immediate
+        // mid-join accept & done are 0s immediate
         board2.DrainReadyAlerts(Bob.Id, 22f);
-        board2.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Start, RequestId = r2.RequestId }, online3, 22f);
-        bool startImmediate = board2.DrainReadyAlerts(Bob.Id, 22f).Count == 1;
+        board2.DrainReadyAlerts(Carol.Id, 22f);
+        board2.TryApply(Carol.Id, Carol.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = r2.RequestId }, online3, 22f);
+        bool midJoinImmediate = board2.DrainReadyAlerts(Alice.Id, 22f).Count == 1 && board2.DrainReadyAlerts(Bob.Id, 22f).Count == 1;
         board2.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Done, RequestId = r2.RequestId }, online3, 23f);
-        bool doneImmediate = board2.DrainReadyAlerts(Bob.Id, 23f).Count == 1;
+        bool doneImmediate = board2.DrainReadyAlerts(Bob.Id, 23f).Count == 1 && board2.DrainReadyAlerts(Carol.Id, 23f).Count == 1;
 
-        Program.Check(allRespondedAdvances && sharedWindowOk && escortAcceptImmediate && dupReadyNoWake && inboxLowPrioOk && oneToOneImmediate && startImmediate && doneImmediate,
-            $"COOP-6 coalesce 3.5s vs 0s immediate: allResp={allRespondedAdvances} sharedWin={sharedWindowOk} escAcc={escortAcceptImmediate} dupReady={dupReadyNoWake} prio1={inboxLowPrioOk} oneToOne={oneToOneImmediate} start={startImmediate} done={doneImmediate}");
+        Program.Check(allRespondedAdvances && sharedWindowOk && escortAcceptImmediate && dupPartnerNoWake && inboxLowPrioOk && oneToOneImmediate && midJoinImmediate && doneImmediate,
+            $"COOP-6 coalesce 3.5s vs 0s immediate: allResp={allRespondedAdvances} sharedWin={sharedWindowOk} escAcc={escortAcceptImmediate} dupPartner={dupPartnerNoWake} prio1={inboxLowPrioOk} oneToOne={oneToOneImmediate} midJoin={midJoinImmediate} done={doneImmediate}");
     }
 
     static void WaitActorReplyAndTimeout()
@@ -755,7 +788,6 @@ public static class CoopBoardTests
             GraveY = -5,
         }, online2, 10f);
         board.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = openEsc.RequestId }, online2, 11f);
-        board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Start, RequestId = openEsc.RequestId }, online2, 12f);
         board.DrainReadyAlerts(Bob.Id, 12f);
 
         Program.Check(board.IsActiveEscortGrave(Alice.Id, 21, -4) && !board.IsActiveEscortGrave(Alice.Id, 40, -4) && !board.IsActiveEscortGrave(Bob.Id, 21, -4),
@@ -811,11 +843,10 @@ public static class CoopBoardTests
         var cAcc = board.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = r1.RequestId }, online3, 25f);
         var cProp = board.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Propose, RequestId = r1.RequestId, Note = "x" }, online3, 25f);
         var cDec = board.TryApply(Carol.Id, Carol.Name, new CoopOpRequest { Op = CoopOpKind.Decline, RequestId = r1.RequestId }, online3, 25f);
-        var cStart = board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Start, RequestId = r1.RequestId }, online3, 25f);
         var cDone = board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Done, RequestId = r1.RequestId }, online3, 25f);
         var cCancel = board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Cancel, RequestId = r1.RequestId }, online3, 25f);
         var cNotify = board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Notify, RequestId = r1.RequestId, Note = "닫힘" }, online3, 25f);
-        bool closedZeroWakes = !cAcc.Ok && !cProp.Ok && !cDec.Ok && !cStart.Ok && !cDone.Ok && !cCancel.Ok && !cNotify.Ok
+        bool closedZeroWakes = !cAcc.Ok && !cProp.Ok && !cDec.Ok && !cDone.Ok && !cCancel.Ok && !cNotify.Ok
             && !board.HasReadyAlerts(Alice.Id, 100f) && !board.HasReadyAlerts(Bob.Id, 100f) && !board.HasReadyAlerts(Carol.Id, 100f);
 
         // 30s post-close cooldown (closed at 20f -> blocked at 49.9f, allowed at 50f)
@@ -855,11 +886,11 @@ public static class CoopBoardTests
         bAct.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = eAct.RequestId }, online3, 10f);
         bAct.DrainReadyAlerts(Alice.Id, 20f);
         bAct.DrainReadyAlerts(Bob.Id, 20f);
-        bAct.TickExpire(599.9f);
+        bAct.TickExpire(609.9f);
         bool notYetAct = bAct.FindRequest(eAct.RequestId).State == CoopState.Active;
-        bAct.TickExpire(600f);
+        bAct.TickExpire(610f);
         bool activeExpired = notYetAct && bAct.FindRequest(eAct.RequestId).State == CoopState.Expired
-            && bAct.DrainReadyAlerts(Alice.Id, 600f).Count == 1 && bAct.DrainReadyAlerts(Bob.Id, 600f).Count == 1;
+            && bAct.DrainReadyAlerts(Alice.Id, 610f).Count == 1 && bAct.DrainReadyAlerts(Bob.Id, 610f).Count == 1;
 
         // 3) ID-based OnMemberLeft & Clear()
         var bLeft = new AICoopBoard();
@@ -904,7 +935,7 @@ public static class CoopBoardTests
         // 2-item array with string vs array `to`, plus 3rd overflow marked Invalid, plus plan follow.where
         var r2 = AIPlanProtocol.Read("{\"answer\":{\"decision\":\"set\",\"for\":{\"report\":2,\"goal_rev\":1},"
             + "\"plan\":[{\"do\":\"follow\",\"where\":\"ChatGPT\"}],"
-            + "\"coop\":[{\"op\":\"start\",\"id\":\"c1\",\"to\":[\"Claude\",\"Grok\"]},{\"op\":\"decline\",\"id\":\"c2\",\"note\":\"바쁨\"},{\"op\":\"done\",\"id\":\"c3\"}]}}");
+            + "\"coop\":[{\"op\":\"notify\",\"id\":\"c1\",\"note\":\"출발\",\"to\":[\"Claude\",\"Grok\"]},{\"op\":\"decline\",\"id\":\"c2\",\"note\":\"바쁨\"},{\"op\":\"done\",\"id\":\"c3\"}]}}");
         bool arrayOk = r2.Parsed && r2.Answer != null
             && r2.Answer.Plan != null && r2.Answer.Plan.Count == 1 && r2.Answer.Plan[0].Do == "follow" && r2.Answer.Plan[0].Where == "ChatGPT"
             && r2.Answer.Coop != null && r2.Answer.Coop.Count == 3
@@ -929,18 +960,15 @@ public static class CoopBoardTests
         var board = new AICoopBoard();
         var online = Online(Alice, Bob, Carol, Dave);
         string id = board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest
-            { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "탐험" }, online, 0f).RequestId;
-        foreach (var peer in new[] { Bob, Carol })
-            board.TryApply(peer.Id, peer.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = id }, online, 1f);
+            { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "탐험", Need = 1 }, online, 0f).RequestId;
+        board.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = id }, online, 1f);
         board.DrainReadyAlerts(Carol.Id, 2f);
-        bool ready = board.SnapshotFor(Bob.Id, 2f)[0].Role == "ready";
-        board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest
-            { Op = CoopOpKind.Start, RequestId = id, ToIds = new List<string> { Bob.Id } }, online, 3f);
-        var unselected = board.SnapshotFor(Carol.Id, 4f)[0];
+        var carolView = board.SnapshotFor(Carol.Id, 4f)[0];
         var observer = board.SnapshotFor(Dave.Id, 4f)[0];
-        bool roles = ready && board.SnapshotFor(Alice.Id, 4f)[0].Role == "requester"
-            && unselected.Role == "unselected" && observer.Role == "" && !board.HasReadyAlerts(Carol.Id, 4f)
-            && unselected.Progress.Count == 0 && observer.Progress.Count == 0;
+        bool roles = board.SnapshotFor(Bob.Id, 2f)[0].Role == "partner"
+            && board.SnapshotFor(Alice.Id, 4f)[0].Role == "requester"
+            && carolView.Role == "" && observer.Role == "" && !board.HasReadyAlerts(Carol.Id, 4f)
+            && carolView.Progress.Count == 0 && observer.Progress.Count == 0;
         for (int i = 0; i < 5; i++)
         {
             var extra = new CoopMemberInfo("extra" + i, "Helper" + i);
@@ -1073,5 +1101,313 @@ public static class CoopBoardTests
 
         Program.Check(teamOk && stockOk && fourZoneOk,
             $"COOP-10 rendering team/stock/fourZone: team={teamOk} stock={stockOk} fourZone={fourZoneOk}");
+    }
+
+    static void EscortImmediateStartMidJoinAndCanAcceptMore()
+    {
+        var board = new AICoopBoard();
+        var online4 = Online(Alice, Bob, Carol, Dave);
+
+        // Escort with omitted need -> Need=0 (unlimited online invited peers); first accept -> Active + StartedAt; Carol & Dave mid-join
+        var openUnlim = board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest
+        {
+            Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "전원 동행",
+        }, online4, 10f);
+        var reqUnlim = board.FindRequest(openUnlim.RequestId);
+        bool unlimOpenOk = openUnlim.Ok && reqUnlim.Need == 0 && reqUnlim.CanAcceptMore();
+        board.DrainReadyAlerts(Bob.Id, 10f);
+        board.DrainReadyAlerts(Carol.Id, 10f);
+        board.DrainReadyAlerts(Dave.Id, 10f);
+
+        var acc1 = board.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = reqUnlim.Id }, online4, 12f);
+        bool firstOk = acc1.Ok && reqUnlim.State == CoopState.Active && Math.Abs(reqUnlim.StartedAt - 12f) < 1e-3f
+            && reqUnlim.IsPartner(Bob.Id) && reqUnlim.CanAcceptMore()
+            && board.DrainReadyAlerts(Alice.Id, 12f).Count == 1;
+
+        var acc2 = board.TryApply(Carol.Id, Carol.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = reqUnlim.Id }, online4, 15f);
+        bool midJoin2Ok = acc2.Ok && reqUnlim.IsPartner(Carol.Id) && reqUnlim.CanAcceptMore()
+            && board.DrainReadyAlerts(Alice.Id, 15f).Count == 1
+            && board.DrainReadyAlerts(Bob.Id, 15f).Count == 1;
+
+        // Active decline remains rejected (Open-only contract)
+        var activeDec = board.TryApply(Dave.Id, Dave.Name, new CoopOpRequest { Op = CoopOpKind.Decline, RequestId = reqUnlim.Id, Note = "패스" }, online4, 16f);
+        bool activeDeclineRejected = !activeDec.Ok && !reqUnlim.IsDeclined(Dave.Id);
+
+        var acc3 = board.TryApply(Dave.Id, Dave.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = reqUnlim.Id }, online4, 17f);
+        bool midJoin3Ok = acc3.Ok && reqUnlim.Partners().Count == 3 && reqUnlim.CanAcceptMore();
+
+        // Explicit positive need=2 cap + CanAcceptMore across states + refusal 1x when full
+        var boardCap = new AICoopBoard();
+        var openCap = boardCap.TryApply(Alice.Id, Alice.Name, new CoopOpRequest
+        {
+            Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "2명 동행", Need = 2,
+        }, online4, 10f);
+        var reqCap = boardCap.FindRequest(openCap.RequestId);
+        bool capOpen = reqCap.CanAcceptMore();
+        boardCap.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = reqCap.Id }, online4, 11f);
+        bool capOneLeft = reqCap.State == CoopState.Active && reqCap.CanAcceptMore();
+        boardCap.TryApply(Carol.Id, Carol.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = reqCap.Id }, online4, 12f);
+        bool capFull = reqCap.State == CoopState.Active && !reqCap.CanAcceptMore();
+        var capRejects = new List<string>();
+        var capLogs = new List<string>();
+        AICoopApply.ApplyBatch(boardCap, Dave.Id, Dave.Name,
+            new List<CoopInput> { new CoopInput { Op = "accept", Id = reqCap.Id } }, "set",
+            talkOnly: false, refusedAll: false, online4, 13f, ResolveAlias, s => s, null, () => 1,
+            r => capRejects.Add(r), null, r => capLogs.Add(r));
+        var daveRefused = boardCap.DrainReadyAlerts(Dave.Id, 13f).FindAll(a => a.EventKind == "refused");
+        bool capRefusedOnce = daveRefused.Count == 1 && daveRefused[0].Text.Contains("더 신청할 수 없음")
+            && capRejects.Count == 0 && capLogs.Count == 1;
+
+        // Help CanAcceptMore + closed CanAcceptMore
+        var openHelp = boardCap.TryApply(Bob.Id, Bob.Name, new CoopOpRequest
+        {
+            Op = CoopOpKind.Open, Kind = CoopKind.Help, What = "도움", Need = 1,
+        }, online4, 20f);
+        var reqHelp = boardCap.FindRequest(openHelp.RequestId);
+        bool helpCanBefore = reqHelp.CanAcceptMore();
+        boardCap.TryApply(Carol.Id, Carol.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = reqHelp.Id }, online4, 21f);
+        bool helpCanAfter = !reqHelp.CanAcceptMore();
+        boardCap.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Done, RequestId = reqCap.Id }, online4, 22f);
+        bool closedCan = !reqCap.CanAcceptMore();
+
+        // Once recruitment closed (Need=2 filled), a partner cancelling does NOT reopen CanAcceptMore (Clone preserves RecruitmentClosed)
+        var capSnap = boardCap.CaptureSnapshot();
+        var boardCapClone = new AICoopBoard();
+        boardCapClone.RestoreSnapshot(capSnap);
+        var clonedCap = boardCapClone.FindRequest(reqCap.Id);
+        boardCapClone.TryApply(Carol.Id, Carol.Name, new CoopOpRequest { Op = CoopOpKind.Cancel, RequestId = reqCap.Id }, online4, 14f);
+        var lateAfterLeave = boardCapClone.TryApply(Dave.Id, Dave.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = reqCap.Id }, online4, 15f);
+        bool staysClosedAfterLeave = clonedCap.RecruitmentClosed && !clonedCap.CanAcceptMore() && !lateAfterLeave.Ok;
+
+        // Non-partner Propose peer leaving after escort became Active produces 0 spurious peer_left alerts
+        var bPropLeft = new AICoopBoard();
+        var rPropLeft = bPropLeft.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "조율 뒤 이탈" }, online4, 1f);
+        bPropLeft.TryApply(Carol.Id, Carol.Name, new CoopOpRequest { Op = CoopOpKind.Propose, RequestId = rPropLeft.RequestId, Note = "잠시만" }, online4, 2f);
+        bPropLeft.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = rPropLeft.RequestId }, online4, 3f);
+        bPropLeft.DrainReadyAlerts(Alice.Id, 3f);
+        bPropLeft.DrainReadyAlerts(Bob.Id, 3f);
+        var carolCancelNonPartner = bPropLeft.TryApply(Carol.Id, Carol.Name, new CoopOpRequest { Op = CoopOpKind.Cancel, RequestId = rPropLeft.RequestId }, online4, 4f);
+        bool noFalsePeerLeft = carolCancelNonPartner.Ok
+            && bPropLeft.FindRequest(rPropLeft.RequestId).Responses[Carol.Id].State == CoopPeerState.Left
+            && bPropLeft.DrainReadyAlerts(Alice.Id, 4f).Count == 0
+            && bPropLeft.DrainReadyAlerts(Bob.Id, 4f).Count == 0;
+
+        // Retired op:"start" is rejected safely with explicit reason
+        var startRej = new List<string>();
+        AICoopApply.ApplyBatch(boardCap, Alice.Id, Alice.Name,
+            new List<CoopInput> { new CoopInput { Op = "start", Id = reqCap.Id } }, "keep",
+            talkOnly: false, refusedAll: false, online4, 25f, ResolveAlias, s => s, null, () => 2,
+            r => startRej.Add(r), null);
+        bool retiredStartSafe = !AICoopBoard.TryParseOp("start", out _)
+            && startRej.Count == 1 && startRej[0].Contains("start는 폐지됨");
+
+        Program.Check(unlimOpenOk && firstOk && midJoin2Ok && activeDeclineRejected && midJoin3Ok
+            && capOpen && capOneLeft && capFull && capRefusedOnce && staysClosedAfterLeave && noFalsePeerLeft && helpCanBefore && helpCanAfter && closedCan && retiredStartSafe,
+            $"COOP-11 E7 escort immediate active/mid-join/CanAcceptMore/retired start: unlim={unlimOpenOk} first={firstOk} mid2={midJoin2Ok} actDec={activeDeclineRejected} mid3={midJoin3Ok} cap={capOpen && capOneLeft && capFull && capRefusedOnce} staysClosed={staysClosedAfterLeave} noFalseLeft={noFalsePeerLeft} help={helpCanBefore && helpCanAfter} retired={retiredStartSafe}");
+    }
+
+    static void OpenIdleExpiryAndStartedAtActiveExpiry()
+    {
+        var online4 = Online(Alice, Bob, Carol, Dave);
+
+        // 1) Open idle expiry with 0 responses -> "무응답 만료"
+        var b1 = new AICoopBoard();
+        var r1 = b1.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "무응답" }, online4, 0f);
+        b1.TickExpire(180f);
+        bool noRespReason = b1.FindRequest(r1.RequestId).CloseReason == "무응답 만료";
+
+        // 2) Open idle expiry with requester counter-propose ONLY (0 peer responses) -> still "무응답 만료"
+        var b2 = new AICoopBoard();
+        var r2 = b2.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "역제안만" }, online4, 0f);
+        b2.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Propose, RequestId = r2.RequestId, ToIds = new List<string> { Bob.Id }, Note = "먼저 제안" }, online4, 10f);
+        b2.TickExpire(190f);
+        bool reqCounterOnlyReason = !b2.FindRequest(r2.RequestId).HasAnyPeerResponse()
+            && b2.FindRequest(r2.RequestId).CloseReason == "무응답 만료";
+
+        // 3) Open idle expiry with partial Partner (Help need=2, 1 partner) -> "정원 미달 만료"
+        var b3 = new AICoopBoard();
+        var r3 = b3.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Help, What = "2명 필요", Need = 2 }, online4, 0f);
+        b3.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = r3.RequestId }, online4, 10f);
+        b3.TickExpire(190f);
+        bool underCapReason = b3.FindRequest(r3.RequestId).CloseReason == "정원 미달 만료";
+
+        // 4) Open idle expiry with peer Propose or Decline (0 partners) -> "조율 미완료 만료"
+        var b4 = new AICoopBoard();
+        var r4 = b4.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "조율 중" }, online4, 0f);
+        b4.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Propose, RequestId = r4.RequestId, Note = "잠시만" }, online4, 10f);
+        b4.TickExpire(190f);
+        bool negIncompleteReason = b4.FindRequest(r4.RequestId).CloseReason == "조율 미완료 만료";
+
+        // 4b) Requester counter-propose in Open followed by peer cancel marks PeerResponded=true -> "조율 미완료 만료"
+        var b4b = new AICoopBoard();
+        var r4b = b4b.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "역제안 취소" }, online4, 0f);
+        b4b.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Propose, RequestId = r4b.RequestId, ToIds = new List<string> { Bob.Id }, Note = "먼저 제안" }, online4, 5f);
+        b4b.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Cancel, RequestId = r4b.RequestId, Note = "안 할게" }, online4, 10f);
+        b4b.TickExpire(190f);
+        bool cancelAfterCounterReason = b4b.FindRequest(r4b.RequestId).HasAnyPeerResponse()
+            && b4b.FindRequest(r4b.RequestId).CloseReason == "조율 미완료 만료";
+
+        // 5) Active 10-min expiry based on StartedAt (not CreatedAt) + Clone() preserves StartedAt
+        var bAct = new AICoopBoard();
+        var rAct = bAct.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "늦은 시작" }, online4, 0f);
+        bAct.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = rAct.RequestId }, online4, 100f);
+        var snap = bAct.CaptureSnapshot();
+        var bClone = new AICoopBoard();
+        bClone.RestoreSnapshot(snap);
+        var clonedReq = bClone.FindRequest(rAct.RequestId);
+        bool cloneStartedOk = clonedReq != null && Math.Abs(clonedReq.StartedAt - 100f) < 1e-3f;
+        bClone.TickExpire(699.9f);
+        bool aliveAt699 = clonedReq.State == CoopState.Active;
+        bClone.TickExpire(700f);
+        bool expiredAt700 = clonedReq.State == CoopState.Expired && clonedReq.CloseReason == "진행 시간 만료";
+
+        Program.Check(noRespReason && reqCounterOnlyReason && underCapReason && negIncompleteReason && cancelAfterCounterReason && cloneStartedOk && aliveAt699 && expiredAt700,
+            $"COOP-12 E7 expiry reasons & StartedAt: noResp={noRespReason} reqOnly={reqCounterOnlyReason} underCap={underCapReason} negInc={negIncompleteReason} cancelAfterCounter={cancelAfterCounterReason} cloneStart={cloneStartedOk} alive699={aliveAt699} exp700={expiredAt700}");
+    }
+
+    static void RefusalSingleChannelW59()
+    {
+        var online3 = Online(Alice, Bob, Carol);
+
+        // Site 1: TryBuildOp failure on Invalid accept (told -> onRefusedLog only; repeat -> onReject only)
+        var b1 = new AICoopBoard();
+        var r1 = b1.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "동행" }, online3, 1f);
+        b1.DrainReadyAlerts(Bob.Id, 1f);
+        var rej1 = new List<string>();
+        var log1 = new List<string>();
+        AICoopApply.ApplyBatch(b1, Bob.Id, Bob.Name,
+            new List<CoopInput> { new CoopInput { Op = "accept", Id = r1.RequestId, Invalid = true, InvalidReason = "형식 오류" } }, "keep",
+            false, false, online3, 2f, ResolveAlias, s => s, null, () => 1, r => rej1.Add(r), null, r => log1.Add(r));
+        bool site1First = rej1.Count == 0 && log1.Count == 1 && b1.DrainReadyAlerts(Bob.Id, 2f).Count == 1;
+        AICoopApply.ApplyBatch(b1, Bob.Id, Bob.Name,
+            new List<CoopInput> { new CoopInput { Op = "accept", Id = r1.RequestId, Invalid = true, InvalidReason = "형식 오류" } }, "keep",
+            false, false, online3, 3f, ResolveAlias, s => s, null, () => 2, r => rej1.Add(r), null, r => log1.Add(r));
+        bool site1Repeat = rej1.Count == 1 && log1.Count == 1 && b1.DrainReadyAlerts(Bob.Id, 3f).Count == 0;
+
+        // Site 2 & 3 + RollbackCommit with 2 CommitOps where 1st was already refused earlier (TellRefused=false) and 2nd is fresh (TellRefused=true)
+        var bRb = new AICoopBoard();
+        var e1 = bRb.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "첫 동행" }, online3, 10f);
+        var e2 = bRb.TryApply(Carol.Id, Carol.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "둘째 동행" }, online3, 10f);
+        bRb.DrainReadyAlerts(Bob.Id, 10f);
+        // Pre-seed TellRefused for e1 so RollbackCommit gets told=false for e1 and told=true for e2
+        bRb.TellRefused(Bob.Id, Bob.Name, CoopOpKind.Accept, e1.RequestId, "이전 거절", 11f);
+        bRb.DrainReadyAlerts(Bob.Id, 11f);
+        var rbRej = new List<string>();
+        var rbLog = new List<string>();
+        var txn = AICoopApply.ApplyBatch(bRb, Bob.Id, Bob.Name,
+            new List<CoopInput> { new CoopInput { Op = "accept", Id = e1.RequestId }, new CoopInput { Op = "accept", Id = e2.RequestId } },
+            "set", false, false, online3, 12f, ResolveAlias, s => s, null, () => 3, r => rbRej.Add(r), null, r => rbLog.Add(r));
+        AICoopApply.RollbackCommit(bRb, txn, 12f, r => rbRej.Add(r), r => rbLog.Add(r));
+        var rbAlerts = bRb.DrainReadyAlerts(Bob.Id, 12f);
+        bool perItemRollbackOk = rbRej.Count == 1 && rbLog.Count == 1
+            && rbAlerts.Count == 1 && rbAlerts[0].RequestId == e2.RequestId;
+
+        // RollbackCommit NonCommitOps replay failure (accept + notify on same escort -> after accept rolls back, notify replay fails and notifies onReject)
+        var bReplay = new AICoopBoard();
+        var eRep = bReplay.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "동행" }, online3, 20f);
+        bReplay.DrainReadyAlerts(Bob.Id, 20f);
+        var repRej = new List<string>();
+        var repLog = new List<string>();
+        var repTxn = AICoopApply.ApplyBatch(bReplay, Bob.Id, Bob.Name,
+            new List<CoopInput>
+            {
+                new CoopInput { Op = "accept", Id = eRep.RequestId },
+                new CoopInput { Op = "notify", Id = eRep.RequestId, Note = "출발할게" },
+            },
+            "set", false, false, online3, 21f, ResolveAlias, s => s, null, () => 4, r => repRej.Add(r), null, r => repLog.Add(r));
+        AICoopApply.RollbackCommit(bReplay, repTxn, 21f, r => repRej.Add(r), r => repLog.Add(r));
+        bool nonCommitReplayRejectOk = repLog.Count == 1
+            && repRej.Count == 1 && repRej[0].StartsWith("coop Notify:", StringComparison.Ordinal);
+
+        Program.Check(site1First && site1Repeat && perItemRollbackOk && nonCommitReplayRejectOk,
+            $"COOP-13 W59 single-channel refusal: site1First={site1First} site1Rep={site1Repeat} perItemRb={perItemRollbackOk} replayRej={nonCommitReplayRejectOk}");
+    }
+
+    static void EscortPartnerGraveReviveAndChatWakeE8()
+    {
+        var online4 = Online(Alice, Bob, Carol, Dave);
+        var board = new AICoopBoard();
+        var esc = board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "동행" }, online4, 10f);
+        board.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = esc.RequestId }, online4, 11f);
+        board.TryApply(Carol.Id, Carol.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = esc.RequestId }, online4, 12f);
+        board.DrainReadyAlerts(Alice.Id, 12f);
+        board.DrainReadyAlerts(Bob.Id, 12f);
+        board.DrainReadyAlerts(Carol.Id, 12f);
+
+        // E8-1: Partner own grave opened keeps escort Active, notifies requester + other partner, dedups by graveKey, distinguishes new graveKey at same coords & confirmedOpened wording
+        var recips1 = new List<string>();
+        int comp1 = board.OnGraveOpened(Bob.Id, 30, 40, 15f, 100, Bob.Name, graveKey: "1001", confirmedOpened: true, notifiedRecipients: recips1);
+        var req = board.FindRequest(esc.RequestId);
+        var aliceG1 = board.DrainReadyAlerts(Alice.Id, 15f);
+        var carolG1 = board.DrainReadyAlerts(Carol.Id, 15f);
+        bool graveOpenedOk = comp1 == 0 && req.State == CoopState.Active
+            && recips1.Count == 2 && recips1.Contains(Alice.Id) && recips1.Contains(Carol.Id)
+            && aliceG1.Count == 1 && aliceG1[0].EventKind == "grave_opened" && aliceG1[0].Text.Contains("자기 무덤을 엶")
+            && carolG1.Count == 1 && carolG1[0].EventKind == "grave_opened"
+            && !board.HasReadyAlerts(Bob.Id, 15f);
+
+        // Same graveKey again (e.g. WatchGraves after AIGrave) -> idempotent 0 alerts
+        var recipsDup = new List<string>();
+        board.OnGraveOpened(Bob.Id, 30, 40, 16f, 101, Bob.Name, graveKey: "1001", confirmedOpened: false, notifiedRecipients: recipsDup);
+        bool graveDedupOk = recipsDup.Count == 0 && !board.HasReadyAlerts(Alice.Id, 16f) && !board.HasReadyAlerts(Carol.Id, 16f);
+
+        // New graveKey at same coords (confirmedOpened=false) -> fires with disappeared wording
+        var recipsNew = new List<string>();
+        board.OnGraveOpened(Bob.Id, 30, 40, 17f, 102, Bob.Name, graveKey: "1002", confirmedOpened: false, notifiedRecipients: recipsNew);
+        var aliceG2 = board.DrainReadyAlerts(Alice.Id, 17f);
+        board.DrainReadyAlerts(Carol.Id, 17f);
+        bool graveNewSameCoordsOk = recipsNew.Count == 2 && aliceG2.Count == 1 && aliceG2[0].Text.Contains("무덤이 사라진 것을 확인함");
+
+        // E8-2: Board-direct OnMemberDown -> OnMemberRevived notifies requester AND all other partners 1x; non-down = 0; Clone preserves DownIds; repeat down->revived works
+        var noDownRev = board.OnMemberRevived(Bob.Id, Bob.Name, 20f);
+        board.OnMemberDown(Bob.Id, 21f);
+        var snapDown = board.CaptureSnapshot();
+        var boardRev = new AICoopBoard();
+        boardRev.RestoreSnapshot(snapDown);
+        var revRecips1 = boardRev.OnMemberRevived(Bob.Id, Bob.Name, 25f);
+        var aliceRev1 = boardRev.DrainReadyAlerts(Alice.Id, 25f);
+        var carolRev1 = boardRev.DrainReadyAlerts(Carol.Id, 25f);
+        var revAgainNoDown = boardRev.OnMemberRevived(Bob.Id, Bob.Name, 26f);
+        boardRev.OnMemberDown(Bob.Id, 30f);
+        var revRecips2 = boardRev.OnMemberRevived(Bob.Id, Bob.Name, 35f);
+        boardRev.DrainReadyAlerts(Alice.Id, 35f);
+        boardRev.DrainReadyAlerts(Carol.Id, 35f);
+        bool reviveOk = noDownRev.Count == 0
+            && revRecips1.Count == 2 && revRecips1.Contains(Alice.Id) && revRecips1.Contains(Carol.Id)
+            && aliceRev1.Count == 1 && aliceRev1[0].EventKind == "revived" && aliceRev1[0].Text.Contains("부활해 복귀함")
+            && carolRev1.Count == 1 && carolRev1[0].EventKind == "revived"
+            && !boardRev.HasReadyAlerts(Bob.Id, 25f)
+            && revAgainNoDown.Count == 0
+            && revRecips2.Count == 2;
+
+        // E8-3: HasPendingAlertsFor + TryEnqueueChatWake (pure hold only, working excluded, pending excluded, 20s cooldown, max 2 cap, OnMemberLeftHold resets, no say text copy)
+        var heldPeers = new HashSet<string> { Alice.Id }; // Carol is working, Alice is pure hold
+        var w1 = boardRev.TryEnqueueChatWake(Bob.Id, Bob.Name, (pid, rid) => heldPeers.Contains(pid), 40f);
+        bool hasPendingForAlice = boardRev.HasPendingAlertsFor(Alice.Id, esc.RequestId) && !boardRev.HasPendingAlertsFor(Carol.Id, esc.RequestId);
+        // While pending alert exists for Alice, second wake is skipped
+        var wPendingSkip = boardRev.TryEnqueueChatWake(Bob.Id, Bob.Name, (pid, rid) => heldPeers.Contains(pid), 70f);
+        var aliceW1 = boardRev.DrainReadyAlerts(Alice.Id, 40f);
+        // Within 20s cooldown (40 + 19 = 59) -> blocked
+        var wCoolBlocked = boardRev.TryEnqueueChatWake(Bob.Id, Bob.Name, (pid, rid) => heldPeers.Contains(pid), 59f);
+        // At 60s -> 2nd wake succeeds
+        var w2 = boardRev.TryEnqueueChatWake(Bob.Id, Bob.Name, (pid, rid) => heldPeers.Contains(pid), 60f);
+        boardRev.DrainReadyAlerts(Alice.Id, 60f);
+        // At 90s -> 3rd wake blocked by ChatWakeHoldMaxCount=2
+        var wCapBlocked = boardRev.TryEnqueueChatWake(Bob.Id, Bob.Name, (pid, rid) => heldPeers.Contains(pid), 90f);
+        // After OnMemberLeftHold -> count resets, wake works again at 91s
+        boardRev.OnMemberLeftHold(Alice.Id);
+        var wAfterReset = boardRev.TryEnqueueChatWake(Bob.Id, Bob.Name, (pid, rid) => heldPeers.Contains(pid), 91f);
+        var aliceW3 = boardRev.DrainReadyAlerts(Alice.Id, 91f);
+        bool chatWakeOk = w1.Count == 1 && w1[0] == Alice.Id && hasPendingForAlice
+            && wPendingSkip.Count == 0
+            && aliceW1.Count == 1 && aliceW1[0].EventKind == "chat_wake"
+            && aliceW1[0].Text == $"[{esc.RequestId}] {Bob.Name}이(가) 말을 걸어옴"
+            && !boardRev.HasReadyAlerts(Carol.Id, 40f) && !boardRev.HasReadyAlerts(Bob.Id, 40f)
+            && wCoolBlocked.Count == 0
+            && w2.Count == 1 && wCapBlocked.Count == 0
+            && wAfterReset.Count == 1 && aliceW3.Count == 1;
+
+        Program.Check(graveOpenedOk && graveDedupOk && graveNewSameCoordsOk && reviveOk && chatWakeOk,
+            $"COOP-14 E8 partner grave/revive/chat_wake: grave={graveOpenedOk} dedup={graveDedupOk} newCoords={graveNewSameCoordsOk} revive={reviveOk} chatWake={chatWakeOk}");
     }
 }

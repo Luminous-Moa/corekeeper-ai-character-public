@@ -2,6 +2,7 @@ using System.Collections;
 namespace Unity.Collections { public enum Allocator {Temp} }
 namespace Unity.Transforms {public struct LocalTransform {public Unity.Mathematics.float3 Position;}}
 namespace Unity.Entities {
+ public struct BlobAssetReference<T> where T : unmanaged { public bool IsCreated => true; }
  public struct Entity {public int Index, Version;public static Entity Null=>default;public static bool operator ==(Entity a,Entity b)=>a.Index==b.Index;public static bool operator !=(Entity a,Entity b)=>!(a==b);public override bool Equals(object o)=>o is Entity e&&e==this;public override int GetHashCode()=>Index;public override string ToString()=>Index.ToString();}
  public class World {readonly Dictionary<Type,SystemBase> systems=new();public T GetOrCreateSystemManaged<T>() where T:SystemBase,new(){if(!systems.TryGetValue(typeof(T),out var value)){value=new T{World=this};systems.Add(typeof(T),value);}return(T)value;}public bool IsCreated=true;public EntityManager EntityManager=new();}
 
@@ -9,6 +10,7 @@ namespace Unity.Entities {
  public class ComponentSystemGroup:SystemBase {public void AddSystemToUpdateList(SystemBase system){}public void SortSystems(){}protected override void OnUpdate(){}}
  public sealed class DisableAutoCreationAttribute:Attribute{}
  public sealed class UpdateInGroupAttribute:Attribute{public UpdateInGroupAttribute(Type t){}}
+ [AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
  public sealed class UpdateBeforeAttribute:Attribute{public UpdateBeforeAttribute(Type t){}}
  public class DynamicBuffer<T>:IEnumerable<T> {readonly List<T> values=new();public int Length=>values.Count;public T this[int i]{get=>values[i];set=>values[i]=value;}public void Add(T x)=>values.Add(x);public IEnumerator<T> GetEnumerator()=>values.GetEnumerator();IEnumerator IEnumerable.GetEnumerator()=>GetEnumerator();}
  public enum EntityQueryOptions {Default=0,IncludeDisabledEntities=2}
@@ -67,13 +69,13 @@ public enum PickUpItemState {BlockPickupUntilReEnterStart,IsBeingPickedUp,ForceP
 public struct PickUpItemSystem {}
 public struct PickUpItemCD {public Unity.Entities.Entity targetEntity;public PickUpItemState state;}
 public static class LevelScaling {public static int GetMaxLevel()=>20;}
-public static class PugDatabase {public struct CraftingSettings {public ObjectCategoryTag canOnlyUseAnyMaterialsWithTag;}public struct EntityObjectInfo {public bool isStackable;public int initialAmount;public CraftingSettings CraftingSettings;public FakeArray<ObjectWithAmount> requiredObjectsToCraft;}public static EntityObjectInfo[] Data=new EntityObjectInfo[128];public static ref EntityObjectInfo GetEntityObjectInfo(ObjectID id,object bank)=>ref Data[(int)id];public static ref FakeArray<ObjectWithAmount> GetRequiredObjectsToCraft(ObjectID id,object bank)=>ref Data[(int)id].requiredObjectsToCraft;
- public struct DatabaseBankCD {public object databaseBankBlob;}
+public static class PugDatabase {public struct PugDatabaseBank {} public struct CraftingSettings {public ObjectCategoryTag canOnlyUseAnyMaterialsWithTag;}public struct EntityObjectInfo {public bool isStackable;public int initialAmount;public CraftingSettings CraftingSettings;public FakeArray<ObjectWithAmount> requiredObjectsToCraft;}public static EntityObjectInfo[] Data=new EntityObjectInfo[128];public static ref EntityObjectInfo GetEntityObjectInfo(ObjectID id,object bank)=>ref Data[(int)id];public static ref FakeArray<ObjectWithAmount> GetRequiredObjectsToCraft(ObjectID id,object bank)=>ref Data[(int)id].requiredObjectsToCraft;
+ public struct DatabaseBankCD {public Unity.Entities.BlobAssetReference<PugDatabaseBank> databaseBankBlob;}
  public static ObjectInfo GetObjectInfo(ObjectID id,int v=0)=>id==ObjectID.None?null:new(){requiredObjectsToCraft=(int)id<Data.Length&&Data[(int)id].requiredObjectsToCraft.Values!=null?Data[(int)id].requiredObjectsToCraft.Values:(id==ObjectID.Torch?new[]{new ObjectWithAmount{objectID=ObjectID.Wood,amount=1}}:null),isStackable=id==ObjectID.Wood||id==ObjectID.Torch,objectType=id==ObjectID.CopperBreastArmor?ObjectType.BreastArmor:id==ObjectID.CopperSword?ObjectType.MeleeWeapon:id==ObjectID.MiningPick?ObjectType.MiningPick:id==ObjectID.Wood?ObjectType.NonUsable:id==ObjectID.Ring?ObjectType.Ring:id==ObjectID.Pouch?ObjectType.Pouch:id==ObjectID.Bag?ObjectType.Bag:ObjectType.Helm};
  public static Unity.Entities.Entity GetPrimaryPrefabEntity(ObjectID id,object blob,int variation)=>new(){Index=1000+(int)id};
 }
 public static class PlayerController {public static bool ItemIsBroken(ObjectDataCD d)=>d.amount==0;}
-public class AIGoal {public string Text=>kind.ToString();public GoalKind kind=GoalKind.None;public bool IsReal=>kind!=GoalKind.None;public bool byCode;public ObjectID item;public string source="host";public int slot=-1,keep=-1,count,startCount;public int[] slots;public bool all;public string where="",itemName="",mode="",second="",from="",countIs="";public GoalRefFact Ref=>new GoalRefFact(kind,item.ToString(),item!=ObjectID.None,itemName,count,-1,-1,keep,slot,slots,all,where,mode,second,false,from);}
+public class AIGoal {public string Text=>kind.ToString();public GoalKind kind=GoalKind.None;public bool IsReal=>kind!=GoalKind.None;public bool byCode;public ObjectID item;public string source="host";public int slot=-1,keep=-1,count,startCount;public int[] slots;public bool all;public string where="",itemName="",mode="",second="",from="",gearSet="",countIs="";public GoalRefFact Ref=>new GoalRefFact(kind,item.ToString(),item!=ObjectID.None,itemName,count,-1,-1,keep,slot,slots,all,where,mode,second,false,from);}
 // 목표 수 규칙 (13969afd): StepProgress as the mod counts it, with the main inventory of AICraft.MainCount as the bag (the fixture has no gear, broken or cursor slots)
 public static class AIGoals {public static int GoalRevision;public static AIGoal Goal=new AIGoal();public static bool StepProgress(Unity.Entities.World w,Unity.Entities.Entity p,out AIGoalCount.HaveResult have,out long acquired,out int bag,out long progress){have=null;acquired=0;bag=0;progress=0;if(Goal==null||(Goal.kind!=GoalKind.Gather&&Goal.kind!=GoalKind.Craft))return false;bag=AICraft.MainCount(w,p,Goal.item);have=new AIGoalCount.HaveResult{Total=bag,Bag=bag};acquired=Math.Max(0,bag-Goal.startCount);progress=AIGoalCount.Progress(Goal.countIs,have.Total,acquired);return true;}}
 public class AIAgent {public string Id=Guid.NewGuid().ToString();public object[] Slots=new object[1];public T Get<T>(int slot) {if(Slots[slot]==null)Slots[slot]=Activator.CreateInstance(typeof(T),true);return(T)Slots[slot];}public string Name="fixture";public static AIAgent Cur=new();public static AIAgent Find(string token)=>null;}
@@ -245,9 +247,12 @@ public sealed class TunnelSkill : AISkill
     public override string Progress(Unity.Entities.World w, Unity.Entities.Entity p) => "fixture";
 }
 
+// a member with no gear set
+public static class AIGearSets {internal static string NameOf(int preset)=>"";internal static bool HasSet(int preset)=>false;internal static bool HasSets=>false;internal static int PresetOf(string name)=>string.IsNullOrEmpty(name)?-1:-2;internal static string CheckName(Unity.Entities.World w,Unity.Entities.Entity p,string name)=>"세팅이 아직 없음";internal static void Picked(Unity.Entities.World w,Unity.Entities.Entity p,AIGoal g){}internal static string PickDone(Unity.Entities.World w,Unity.Entities.Entity p,string name)=>null;internal static string CheckPick(Unity.Entities.World w,Unity.Entities.Entity p,string name)=>"세팅이 아직 없음";internal static void NoteHand(Unity.Entities.World w,Unity.Entities.Entity p,AIGoal g){}}
 public static class AIPlanner {
     public static class Cur { public static readonly AIPlanQueue Plan = new(); }
     public static bool PlanOwns(string source) => Cur.Plan.Owns(source);
+    internal static GearFacts UnusedMatch(Unity.Entities.World server, Unity.Entities.Entity player, Unity.Entities.Entity chest = default) => null;
     public static bool Salvaging;/* a give run first (AIPlanner.SalvagingGoal): only then the give limits hold */internal static bool SalvagingGoal(AIGoal g)=>Salvaging&&g!=null;internal static void OnCoopItemDelivered(string fromId,string toId,string itemId,int count,float now){}}
 // AIWayLayer boundary (the failure memory's plan read): this fixture's route stub is a whole way, no plan is no way (AIWayMemory.PlanSays on its facts)
 public static class AIWayLayer {internal static class Memory {internal static WayPlanSays PlanResult(Unity.Mathematics.int2 t,AIApproach.Route p,string key,ref string why)=>AIWayMemory.PlanSays(p!=null,false,false,false);internal static void NoteChestToolSeal(Unity.Mathematics.int2 t,int need,int tested,(int x,int y)[] tiles,string why){}} internal static class Facts {internal static string ErrandRouteWords(Unity.Entities.World w,Unity.Entities.Entity p,Unity.Mathematics.int2 t,AIApproach.Route plan)=>$"아는 길 {plan.path.Count}칸";}}
@@ -277,3 +282,4 @@ public static class AIChestStock
         return AIStockScope.Part(AIStockScope.NearKey(key), AIStockScope.NearLabel(kind), AIStockScope.Near(stock, at.x, at.y), false);
     }
 }
+public sealed class FacilityPickupSuppressPreSystem {}

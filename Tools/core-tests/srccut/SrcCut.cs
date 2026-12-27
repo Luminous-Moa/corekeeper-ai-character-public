@@ -364,10 +364,28 @@ public class SrcCut : Task
                   .Append(RequiredMember("AIPlanner.StoreRoute.cs", "internal static HashSet<string> LlmStoreItems(")).Append("\n}\n}\n");
                 _out.Append(sb);
             }
-            // The whole AIPlanner.UnusedCarry.cs and the [안 씀] room check on minimal game stand-ins (UnusedTripScene.cs).
+            // The whole AIPlanner.UnusedCarry.cs, the match before a send (UnusedMatch), the lifted [안 씀], the deep thought's judgments (DeepGearApply · SalvageOk · DeepKeepConfirm), the report's bag slots a step names (PinSlots · SlotPinWhy) and the pins that follow their pieces (FollowPins, the salvage goal's own), the surface's gear question (UnusedGearGather), the base's chests for a deep thought (DeepStockGather) and the [안 씀] room check on minimal game stand-ins (UnusedTripScene.cs).
             _out.Append("namespace UnusedTripScene\n{\n")
                 .Append(Read("AIPlanner.UnusedCarry.cs").Replace("using Unity.Entities;\n", "").Replace("using Unity.Mathematics;", "using global::Unity.Mathematics;"))
-                .Append("\npublic static partial class AIShare\n{\n").Append(Member(Read("AIShare.Unused.cs"), "internal static void UnusedChestRoom(") ?? throw new InvalidOperationException("UnusedTripScene UnusedChestRoom")).Append("\n}\n}\n");
+                .Append("\npublic static partial class AIShare\n{\n").Append(Member(Read("AIShare.Unused.cs"), "internal static void UnusedChestRoom(") ?? throw new InvalidOperationException("UnusedTripScene UnusedChestRoom"))
+                .Append("\n}\npublic static partial class AIPlanner\n{\n").Append(RequiredMember("AIPlanner.Unused.cs", "internal static GearFacts UnusedMatch(")).Append("\n")
+                .Append(RequiredMember("AIPlanner.Unused.cs", "private static void UnusedLook(")).Append("\n")
+                .Append(RequiredMember("AIPlanner.Unused.cs", "internal static void DeepGearApply(")).Append("\n")
+                .Append(RequiredMember("AIPlanner.Unused.cs", "internal static bool SalvageOk(")).Append("\n")
+                .Append(RequiredMember("AIPlanner.Unused.cs", "private static string DeepKeepConfirm(")).Append("\n")
+                .Append(RequiredMember("AIPlanner.Unused.cs", "private static UnusedGearDraft UnusedGearGather(")).Append("\n")
+                .Append(RequiredMember("AIPlanner.Unused.cs", "private static DeepStockFacts DeepStockGather(")).Append("\n")
+                .Append(RequiredMember("AIPlanner.cs", "private static Dictionary<int, SlotPin> BagSlotsNow(")).Append("\n")
+                .Append(RequiredMember("AIPlanner.cs", "private static SlotPin SlotNow(")).Append("\n")
+                .Append(RequiredMember("AIPlanner.cs", "private static void PinSlots(")).Append("\n")
+                .Append(RequiredMember("AIPlanner.cs", "private static string SlotPinWhy(")).Append("\n")
+                .Append(RequiredMember("AIPlanner.cs", "internal static void FollowPins(")).Append("\n")
+                .Append(RequiredMember("AIPlanner.Unused.cs", "internal static void UnusedLifted(")).Append("\n}\npublic static partial class AIInventory\n{\n")
+                .Append(RequiredMember("AIInventory.WatchSlots.cs", "internal static void PinReturned(")).Append("\n}\npublic static partial class AIMaintenance\n{\n");
+            foreach (string head in new[] { "internal static bool IsBatchSalvage(", "private static bool ActiveSalvageTarget(", "private static SalvageEnd EndedFor(", "private static SalvageBatchPin PinAt(", "internal static void FollowPins(",
+                "internal static bool InStation(", "internal static (int slot, int[] slots) SlotsShown(", "public static void PinSalvage(", "private static string PinWhy(", "private static string ResumeWhy(" })
+                _out.Append(RequiredMember("AIMaintenance.Salvage.cs", head)).Append("\n");
+            _out.Append("}\n}\n");
             // Real smelt confirmation, OrderBack, and GoalDone paths on minimal game stand-ins (SmeltScene.cs).
             {
                 string sm = Read("AISmelt.cs");
@@ -550,7 +568,7 @@ public class SrcCut : Task
                 string mateInView = Member(Read("AIEdge.Reach.cs"), "internal static bool MateThreatInView(") ?? throw new InvalidOperationException("CombatCloseoutScene MateThreatInView");
                 string noThreatFront = Between(sk, "        // NoThreatHurt runs ahead of both 1:1 Fight and ManyFight; only a real targeting threat or approved guard target cancels it.\n", "\n        if (HoldRetryGo(") ?? throw new InvalidOperationException("CombatCloseoutScene NoThreatFront");
                 string fightEscOrder = Between(sk, "        if (!_st.GuardOnly)\n        {\n            string noArm = _st.Ranged ? KeepRanged(server, player, sense, target, now) : KeepWeapon(server, player, target, now);\n            if (noArm != null) return Leave(server, player, sense, target, \"무기 — \" + noArm, now);\n        }\n", "\n        // 2b: the eat") ?? throw new InvalidOperationException("CombatCloseoutScene FightEscapeOrder");
-                string meleeFightBody = Between(sk, "        // the hand: the melee slot (2b: AICombatDecide.PickWeapon at the take, again when it breaks or the target changes)\n", "\n    }\n\n    // Shared 15s stuck handler") ?? throw new InvalidOperationException("CombatCloseoutScene MeleeFightBody");
+                string meleeFightBody = Between(sk, "        if (_st.Ranged && !commit) return ShootFight(server, player, now, sense, target, eat, hurt, commit, safeCombat);\n", "\n    }\n\n    // Shared 15s stuck handler") ?? throw new InvalidOperationException("CombatCloseoutScene MeleeFightBody");
                 string manyEscOrder = Between(mn, "        // the escape rows with the other threats (3.10)\n", "\n        var eat = EatStep(") ?? throw new InvalidOperationException("CombatCloseoutScene ManyEscapeOrder");
                 string keepRanged5 = Member(sh, "private string KeepRanged(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, float now)") ?? throw new InvalidOperationException("CombatCloseoutScene KeepRanged/5");
                 string keepRanged6 = Member(sh, "private string KeepRanged(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, float now, out bool weaponLost)") ?? throw new InvalidOperationException("CombatCloseoutScene KeepRanged/6");
@@ -789,7 +807,7 @@ public class SrcCut : Task
                 // the walk's door step and its clocks (the scene's walk with Real): what a dodge leaves out of them, the running door step, the walk that
                 // does not move
                 var walkReal = new StringBuilder();
-                foreach (var head in new[] { "public void Waited(", "private bool TryStartDoorStep(", "private bool RunDoorStep(", "private WalkStatus FinishFailed(", "private WalkStatus FailTimeout(" })
+                foreach (var head in new[] { "public void Waited(", "private void ShiftClocks(", "private bool TryStartDoorStep(", "private bool RunDoorStep(", "private WalkStatus FinishFailed(", "private WalkStatus FailTimeout(" })
                     walkReal.Append(RequiredMember("AIWalkStep.cs", head)).Append("\n");
                 string wkSrc = Read("AIWalkStep.cs");
                 const string wkMoveHead = "        if (math.distance(pos.xz, _lastWalkMovePos.xz) >= 0.4f)\n", wkStuckHead = "        float movedSinceProgress = ";
@@ -875,7 +893,7 @@ public class SrcCut : Task
                   .Append("public static partial class AICombatChoices\n{\n").Append(noteThreat).Append("\n}\n")
                   .Append("public static partial class AIBrain\n{\n")
                   .Append(guardObs)
-                  .Append("    public static CombatObserved ObserveGuard(World server, Entity player, float now, bool taking, List<(Entity e, ObjectID id, float d)> enemies)\n    {\n        var run = Run;\n        var em = server.EntityManager;\n        run.Threats.Clear(); run.Mine.Clear(); run.Names.Clear(); run.Others = 0; run.MineFoes.Clear();\n        var guardFoes = new List<(Entity e, ObjectID id, float3 pos, float dist)>();\n        float range = 8f;\n        foreach (var enemy in enemies)\n        {\n            var epos = AICombatSense.Cur.By[enemy.e].Pos;\n")
+                  .Append("    public static CombatObserved ObserveGuard(World server, Entity player, float now, bool taking, List<(Entity e, ObjectID id, float d)> enemies)\n    {\n        var run = Run;\n        var em = server.EntityManager;\n        run.Threats.Clear(); run.Mine.Clear(); run.Names.Clear(); run.Others = 0; run.MineFoes.Clear(); run.BaseIdleFoes.Clear();\n        var guardFoes = new List<(Entity e, ObjectID id, float3 pos, float dist)>();\n        float range = 8f;\n        foreach (var enemy in enemies)\n        {\n            var epos = AICombatSense.Cur.By[enemy.e].Pos;\n")
                   .Append(obsLoop)
                   .Append("\n        _inCombat = AICombatChoices.Observe(server, run.Threats.Count > 0, now, \"script\");\n        CombatScriptObserveGuardPromote(server, player, AICombatSense.Cur, run, taking, now);\n")
                   .Append(obsRestHead).Append(obsRest).Append("\n    }\n")
@@ -890,7 +908,7 @@ public class SrcCut : Task
             // Real AICombatBossRead.TryReadNonTargetPassByDodge on minimal stand-ins (PassByReadScene.cs).
             {
                 var sb = new StringBuilder("namespace PassByReadScene\n{\nusing System;\nusing System.Collections.Generic;\nusing global::Unity.Mathematics;\npublic static partial class AICombatBossRead\n{\n");
-                foreach (var h in new[] { "private static PassByMemory PassByMem(", "private static float2 ReadPassByPrev(", "public static bool TryReadNonTargetPassByDodge(" })
+                foreach (var h in new[] { "private static PassByMemory PassByMem(", "private static float2 ReadPassByPrev(", "private static void ReadSnakeMotion(", "private static void CollectSnakeSegmentPositions(", "public static bool TryReadNonTargetPassByDodge(" })
                     sb.Append(RequiredMember("AICombatBossRead.cs", h)).Append("\n");
                 _out.Append(sb).Append("}\n}\n");
             }
@@ -1082,6 +1100,7 @@ public class SrcCut : Task
                     "private static List<(int2 tile, float2 at, ObjectID item)> ContentsLeft(",
                     "private static bool ContentsGoing(",
                     "private static bool GoContents(",
+                    "private static void FinishContents(",
                     "internal static void EndContents(",
                     "private static bool GoDrop(",
                     "private static List<(int2 tile, float2 at, FacilityDrop drop, FacilityGone line)> DropsToPick(",

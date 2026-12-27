@@ -13,12 +13,12 @@
   <ItemGroup>
     <EmbeddedResource Include="fixtures/expedition-258.json" />
     <Compile Include="K6Probe.cs" />
-    <Compile Include="Program.cs;Stubs.cs;GameBoundary.cs;PlannerBoundary.cs;TestExecInputs.cs;ExpeditionFlowTests.cs;ListStallFlowTests.cs;GoalCompletionTests.cs;ObservationReviewTests.cs;OrderCompletionTests.cs;UpperPlanTests.cs;CombatTrimTests.cs;ChoiceMemoryTests.cs;ReportSendGuardTests.cs;ObsBoundary7bTests.cs;FarmBoundaryTests.cs;MaintenanceBoundaryTests.cs;Stage9aC1ExecutionTests.cs;WalkStage5aExecutionTests.cs" />
+    <Compile Include="Program.cs;Stubs.cs;GameBoundary.cs;PlannerBoundary.cs;TestExecInputs.cs;ExpeditionFlowTests.cs;ListStallFlowTests.cs;GoalCompletionTests.cs;ObservationReviewTests.cs;OrderCompletionTests.cs;UpperPlanTests.cs;CombatTrimTests.cs;ChoiceMemoryTests.cs;ReportSendGuardTests.cs;ObsBoundary7bTests.cs;FarmBoundaryTests.cs;MaintenanceBoundaryTests.cs;MaintenanceTakeTests.cs;Stage9aC1ExecutionTests.cs;WalkStage5aExecutionTests.cs" />
     <Compile Include="FarmStubs.cs;MoveStubs.cs;MaintenanceStubs.cs;ScriptBoundary.cs;ScriptExecutionTests.cs;JoinStartTests.cs;SleepUseExecutionTests.cs;ChestPointExecutionTests.cs;AutoBagTidyTests.cs;CoopExecutionTests.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIBrain.StepPick.cs" Link="AIBrain.StepPick.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIBrain.GatherScript.cs" Link="AIBrain.GatherScript.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIBrain.NoneScript.cs" Link="AIBrain.NoneScript.cs" />
-    <Compile Include=".generated/Data.cs;.generated/LifeBoundary.cs;.generated/JoinStart.Extracted.cs;.generated/Apply.cs;.generated/Planner.cs;.generated/InventoryChoiceSurface.cs;.generated/Body.cs;.generated/Stale.cs;.generated/Ended.cs;.generated/FarmBoundary.cs;.generated/MaintenanceBoundary.cs;.generated/DestApproachBoundary.cs" />
+    <Compile Include=".generated/Data.cs;.generated/LifeBoundary.cs;.generated/JoinStart.Extracted.cs;.generated/Apply.cs;.generated/Planner.cs;.generated/InventoryChoiceSurface.cs;.generated/Body.cs;.generated/Stale.cs;.generated/Ended.cs;.generated/FarmBoundary.cs;.generated/MaintenanceBoundary.cs;.generated/MaintenanceTake.cs;.generated/DestApproachBoundary.cs" />
     <Compile Include="MemoryStubs.cs;MemoryRecordingTests.cs;.generated/Experience.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/**/*.cs" LinkBase="Core" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIExpCore.cs" Link="AIExpCore.cs" />

@@ -9,10 +9,14 @@ internal static partial class TestGroups
         ("STORENAMED", StoreNamedChestTests.Run),   // bu02 실기 결함 B (2026-11-27, bu02-defects.md 1a · 1b): a store naming a chest keeps to that chest (no walk elsewhere, no chest placed) and says why it gave no row
         ("ERRANDLOOK", ErrandLookTests.Run),   // 보관 지목 상자 못 본 땅 (2026-11-27, unseen-trip.md, ㄱ안): the walk to the named chest that failed with unseen ground on the target's side looks first (at most 3, stops with no new ground) and tries again
         ("INV-HAND", HeldChoiceTests.Run),
+        ("INV-SLOTRULE", ItemSlotRuleTests.Run),   // which act takes which slots (Core/AISlotActs.cs); no other file reads gear slot numbers, no new file swaps slots
+        ("GEARSET", GearSetTests.Run),   // the gear sets' list, file, change and fill (Core/AIGearSetBook.cs) and the set's weapon
+        ("GEARRECKON", GearReckonTests.Run),   // the gear formulas shared with the bridge's calculator, by one table
         ("UNEQUIP", UnequipScriptTests.Run),
         ("LIFE", LifeTreeTests.Run),
         ("MAINT", MaintenanceRulesTests.Run),
         ("MAINT-SCRIPT", MaintenanceScriptTests.Run),
+        ("REINFORCE", ReinforceTests.Run),
         ("MAINT-STALE", MaintStaleTests.Run),   // 결함 8 (base14g 2026-11-15): the maintenance result sentence of another goal is not carried; a repair / upgrade goal is judged at its first report
         ("MAINT-FACTS", MaintFacts7aTests.Run),
         ("SALVTAKE", SalvTakeTests.Run),   // 분해대 되찾기 자동 (2026-11-25, Core/AIMaintenanceRules.AutoTake): the code takes a put item back at a step boundary unless the goal salvages it; bag full / far / failures leave it with the report's words
@@ -49,6 +53,7 @@ internal static partial class TestGroups
         ("UNUSED-FIX1", UnusedTests.RunFix1),   // Lease renewal, world selection and the five answer paths.
         ("UNUSED-X7A", UnusedTests.RunX7a),   // 안 쓰는 물건 정리 X7a (묶음 ③, Core/AIUnusedMove.cs · AIGearJudged.Look · AIChestSort PlaceAllowed / Expand · AIChestRoles.Sync, design.md 5-1 · 3-3): the bag marks moved — the four the same, H4 (HEAD: a mark follows its piece, used → 씀, gone → cleared), the [안 씀] room / spare / one per base, Q5 (a), 나눔 → the gear chest and 씀(나눔), M4 deferred, guards, the NoRoom words, the wiring
         ("UNUSED-X7B", UnusedTests.RunX7b),   // the marked chest gear moved into [안 씀] one at a time (AIUnusedMove NextTake · UnusedSkips · Moving · TakeSlot · ChestMarks, GearJudged.MoveToBag, the whole AIPlanner.UnusedCarry.cs on UnusedTripScene)
+        ("UNUSED-DEEP", UnusedTests.RunDeep),   // the deep thought's judgments of gear: src · why · deep in the ledger, what a report shows it, its judgments applied over the surface's, a move not begun after them (the real DeepGearApply on UnusedTripScene); the plan that takes kept gear asked about once, the slots a step names, the short question, the base's chests by item and when they are shown
         ("UNUSED-FIX2", UnusedTests.RunFix2),   // 안 쓰는 물건 정리 묶음 ③ 고침 2 (code-review-3.md): 중-1 the step's start checks the four, 중-2 an 안씀 step never re-picked, 하-2 Q5 only when skipped otherwise, 하-5 a hotbar swap follows, 하-1 unread left, the wiring
         ("UF8-B", UnusedFix8Tests.RunB),   // unusedfix-8 결함 B (합본 ⑧ 실기 90018423, cause-8.md 덤): a store pinned to a bag slot moves that slot (AIInventoryMenu.ChestErrand, cut by srccut)
         ("UF8-A", UnusedFix8Tests.RunA1),   // unusedfix-8 결함 A1 (cause-8.md 문제 2): the give again after another player took the put-down item (Core/AICraftScript.cs), bounded

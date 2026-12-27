@@ -318,14 +318,13 @@ function caseCtx() {
 }
 const FIRST = { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm', count: 20 }, say: '원기베리 심을게!', standing: [{ text: '농사 맡기' }] };
 const SECOND = { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'rect:-18,-5,-12,1', count: 18 }, say: '흙 밭에 심을게!', standing: [{ text: '농사 맡기' }] };
-async function decide({ noPathLive, first = FIRST, reply = SECOND, chatOk = true, p90 = 10, deadlineMs = 120000, aborted = () => false, fr = null, logsDir = path.join(TMP, 'logs'), baseTurn = '보고 …', ctx = caseCtx(), member = 'claude', rounds = [], shown = null } = {}) {
+async function decide({ noPathLive, first = FIRST, reply = SECOND, chatOk = true, aborted = () => false, fr = null, logsDir = path.join(TMP, 'logs'), baseTurn = '보고 …', ctx = caseCtx(), member = 'claude', rounds = [], shown = null } = {}) {
   fs.mkdirSync(logsDir, { recursive: true });
   fr = fr || createFailRecheck({ logsDir });
   const loop = { answer: { ...first }, last: { ok: true, text: JSON.stringify(first) }, calls: [{ ok: true, ms: 5000 }], rounds, prefetch: null };
   const turns = [];
-  const chat = async (turn, sec) => { turns.push({ turn, sec }); return chatOk ? { ok: true, text: typeof reply === 'string' ? reply : JSON.stringify(reply), ms: 6000 } : { ok: false, text: '', ms: 1, detail: 'cli down' }; };
-  const t0 = Date.now();
-  const h = fr.on(member) ? await fr.run({ noPathLive, loop, chat, baseTurn, budget: 2, recvAt: t0, deadlineMs, p90Sec: p90, aborted, member, world: 'w0a', key: `w0a/${member}`, ctx, reportId: 20, trigger: 'action_replan', hostName: '1', shown }) : null;
+  const chat = async (turn) => { turns.push({ turn }); return chatOk ? { ok: true, text: typeof reply === 'string' ? reply : JSON.stringify(reply), ms: 6000 } : { ok: false, text: '', ms: 1, detail: 'cli down' }; };
+  const h = fr.on(member) ? await fr.run({ noPathLive, loop, chat, baseTurn, aborted, member, world: 'w0a', key: `w0a/${member}`, ctx, reportId: 20, trigger: 'action_replan', hostName: '1', shown }) : null;
   return { h, loop, turns, fr, logsDir };
 }
 {
@@ -386,11 +385,11 @@ console.log('9. not asked');
     'sent recall round with structured failRefs counts as exposed');
 }
 
-console.log('10. no time, a bad second answer, the mod gone');
+console.log('10. a failed second call, a bad second answer, the mod gone');
 {
   const fr = createFailRecheck({ logsDir: path.join(TMP, 'logs-carry') });
-  const slow = await decide({ fr, p90: 70, deadlineMs: 60000 });
-  ok(slow.turns.length === 0 && slow.loop.answer.goal.where === 'farm' && slow.h.done(true).not_asked === 'no_time', 'no time for one more call (lastCallSec < p90): the first answer stays');
+  const slow = await decide({ fr, chatOk: false });
+  ok(slow.turns.length === 1 && slow.loop.answer.goal.where === 'farm' && slow.h.done(true).reask_ok === false, 'the second call failed: the first answer stays');
   const carried = fr.takeCarried('w0a/claude');
   ok(carried.text.startsWith('지난 판단에서 묻지 못한 지난 실패 사실') && carried.text.includes('바로잡아 성공으로 이어진 말') && carried.refs.length === 1 && fr.takeCarried('w0a/claude').text === '', 'the facts and refs go to the member\'s next turn, once');
   const nextTextOnly = await decide({ fr, baseTurn: `보고 …\n\n${carried.text}` });
@@ -398,7 +397,7 @@ console.log('10. no time, a bad second answer, the mod gone');
   const next = await decide({ fr, baseTurn: `보고 …\n\n${carried.text}`, shown: collectShown({ world: 'w0a', member: 'claude', carriedRefs: carried.refs }) });
   ok(next.h && next.turns.length === 0 && next.h.done(true).not_asked === 'present', 'the next decision with carried refs: present, not asked again');
   let t = 0; const old = createFailRecheck({ logsDir: path.join(TMP, 'logs-ttl'), now: () => Date.now() + t });
-  await decide({ fr: old, p90: 70, deadlineMs: 60000 }); t = 31 * 60000;
+  await decide({ fr: old, chatOk: false }); t = 31 * 60000;
   ok(old.takeCarried('w0a/claude').text === '', 'a carried block older than 30 minutes is dropped');
   for (const [reply, what] of [['{"decision":"recall","recall":[{"q":"about","target":"x"}]}', 'a recall'], ['not json', 'no JSON'], ['{"decision":"set","goal":{"do":"farm","mode":"dig"}}', 'an answer the shape check refuses']]) {
     const fr2 = createFailRecheck({ logsDir: path.join(TMP, 'logs-bad') });
@@ -406,8 +405,6 @@ console.log('10. no time, a bad second answer, the mod gone');
     const b = r.h.done(true);
     ok(r.turns.length === 1 && r.loop.answer.goal.where === 'farm' && b.reask_ok === false && b.next_turn && fr2.takeCarried('w0a/claude').text.includes('지난 실패'), `${what} as the second answer: the first stays, the facts go to the next turn`);
   }
-  const cli = await decide({ chatOk: false });
-  ok(cli.loop.answer.goal.where === 'farm' && cli.h.done(true).reask_ok === false, 'the second call failed: the first answer stays');
   let n = 0; const gone = await decide({ aborted: () => ++n > 0 });
   ok(gone.loop.error === 'aborted' && !gone.loop.answer && gone.h.done(false).not_asked === 'aborted', 'the mod closed the connection during the call: the decision ends as aborted (as the role check)');
 }
@@ -539,11 +536,11 @@ console.log('13. persistent-only reask, designated coord reask, way-memory.json 
     released: [false, false], releasedUnix: [0, 0], releasedBy: ['', ''],
   });
   const frWmCut = createFailRecheck({ logsDir: path.join(TMP, 'logs-wm-cut') });
-  const cutRes = await decide({ fr: frWmCut, ctx: { store: wmCarryStore, recvAt: 1_800_000_050_000 }, first: wmStepGoal, reply: wmStepGoal, deadlineMs: 1 });
+  const cutRes = await decide({ fr: frWmCut, ctx: { store: wmCarryStore, recvAt: 1_800_000_050_000 }, first: wmStepGoal, reply: wmStepGoal, chatOk: false });
   const cutCarried = frWmCut.takeCarried('w0a/claude');
   const cutNext = await decide({ fr: frWmCut, ctx: { store: wmCarryStore, recvAt: 1_800_000_060_000 }, first: wmStepGoal, reply: wmStepGoal,
     shown: collectShown({ world: 'w0a', member: 'claude', carriedRefs: cutCarried.refs }) });
-  ok(cutRes.h?.log.not_asked === 'no_time' && cutCarried.text.includes('외 2칸') && cutCarried.refs.length === 0 && cutNext.turns.length === 1,
+  ok(cutRes.h?.log.reask_ok === false && cutCarried.text.includes('외 2칸') && cutCarried.refs.length === 0 && cutNext.turns.length === 1,
     'N14: when latest contributing row tiles are all hidden behind 외 n칸, no wm ref is emitted and next decision re-asks');
 
   // Latest row (id=12) has 2 tiles, first one (4,1) is within the 3 listed tiles -> ref carries only (4,1)
@@ -615,11 +612,11 @@ console.log('13. persistent-only reask, designated coord reask, way-memory.json 
   });
   const numCutGoal = { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'SeedA', where: 'farm', count: 4 } };
   const frNumCut = createFailRecheck({ logsDir: path.join(TMP, 'logs-num-cut') });
-  const ncRes = await decide({ fr: frNumCut, ctx: { store: numCutStore, recvAt: 1_800_000_050_000 }, first: numCutGoal, reply: numCutGoal, deadlineMs: 1 });
+  const ncRes = await decide({ fr: frNumCut, ctx: { store: numCutStore, recvAt: 1_800_000_050_000 }, first: numCutGoal, reply: numCutGoal, chatOk: false });
   const ncCarried = frNumCut.takeCarried('w0a/claude');
   const ncNext = await decide({ fr: frNumCut, ctx: { store: numCutStore, recvAt: 1_800_000_060_000 }, first: numCutGoal, reply: numCutGoal,
     shown: collectShown({ world: 'w0a', member: 'claude', carriedRefs: ncCarried.refs }) });
-  ok(ncRes.h?.log.not_asked === 'no_time' && ncCarried.text.includes('외 1칸') && !ncCarried.text.includes('(4,1)')
+  ok(ncRes.h?.log.reask_ok === false && ncCarried.text.includes('외 1칸') && !ncCarried.text.includes('(4,1)')
     && ncCarried.refs.length === 0 && ncNext.turns.length === 1,
     'numeric Act with latest 4th tile hidden behind 외 1칸 emits no carried ref and re-asks once next turn', JSON.stringify({ ncCarried, turns: ncNext.turns.length }));
 
@@ -644,7 +641,7 @@ console.log('13. persistent-only reask, designated coord reask, way-memory.json 
     ],
   };
   const frAmbig = createFailRecheck({ logsDir: path.join(TMP, 'logs-wm-ambig') });
-  await decide({ fr: frAmbig, ctx: { store: ambigStore, recvAt: 1_800_000_050_000 }, first: ambigPlan, reply: ambigPlan, deadlineMs: 1 });
+  await decide({ fr: frAmbig, ctx: { store: ambigStore, recvAt: 1_800_000_050_000 }, first: ambigPlan, reply: ambigPlan, chatOk: false });
   const ambigCarried = frAmbig.takeCarried('w0a/claude');
   const seedAGoal = { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'SeedA', where: 'rect:0,0,9,9', count: 2 } };
   const ambigNext = await decide({ fr: frAmbig, ctx: { store: ambigStore, recvAt: 1_800_000_060_000 }, first: seedAGoal, reply: seedAGoal,
@@ -666,7 +663,7 @@ console.log('13. persistent-only reask, designated coord reask, way-memory.json 
     released: [false], releasedUnix: [0], releasedBy: [''],
   });
   const frUniq = createFailRecheck({ logsDir: path.join(TMP, 'logs-wm-uniq') });
-  await decide({ fr: frUniq, ctx: { store: uniqStore, recvAt: 1_800_000_050_000 }, first: ambigPlan, reply: ambigPlan, deadlineMs: 1 });
+  await decide({ fr: frUniq, ctx: { store: uniqStore, recvAt: 1_800_000_050_000 }, first: ambigPlan, reply: ambigPlan, chatOk: false });
   const uniqCarried = frUniq.takeCarried('w0a/claude');
   const uniqNext = await decide({ fr: frUniq, ctx: { store: uniqStore, recvAt: 1_800_000_060_000 }, first: seedAGoal, reply: seedAGoal,
     shown: collectShown({ world: 'w0a', member: 'claude', carriedRefs: uniqCarried.refs }) });
@@ -907,17 +904,17 @@ console.log('14. #12 cutMore overflow resolution, actText no-duplicate tail, and
   const cookId = store.rows().find(r => r.kind === 'act' && r.act === 'cook.put')?.id;
   const craftId = store.rows().find(r => r.kind === 'act' && r.act === 'craft')?.id;
   for (const [first, next, count] of [[put, put, 0], [put, take, 1], [cook, cook, 0]]) {
-    const a = await pick(store, first, { deadlineMs: 1 });
+    const a = await pick(store, first, { chatOk: false });
     const c = a.fr.takeCarried('w0a/claude');
     const bTextOnly = await pick(store, { ...next, count: 5 }, { baseTurn: c.text });
     const b = await pick(store, { ...next, count: 5 }, { baseTurn: c.text, shown: collectShown({ world: 'w0a', member: 'claude', carriedRefs: c.refs }) });
-    ok(!a.turns.length && a.h.log.not_asked === 'no_time' && a.h.log.asked_groups.length && c.text && c.refs.length === 1 && !a.fr.takeCarried('w0a/claude').text &&
+    ok(a.turns.length === 1 && a.h.log.reask_ok === false && a.h.log.asked_groups.length && c.text && c.refs.length === 1 && !a.fr.takeCarried('w0a/claude').text &&
       bTextOnly.turns.length === 1 && b.turns.length === count && (count || b.h.log.not_asked === 'present'),
       'carry once with structured refs (text-only negative, ref-backed positive) ' + first.do + next.mode);
   }
   const splitWhy = '가공 시설 접근\r\n\t\x00\x1f아는 길 없음';
   const splitStore = storeOf(failed(put, 'r', { why: splitWhy }));
-  const deferred = await pick(splitStore, put, { deadlineMs: 1 });
+  const deferred = await pick(splitStore, put, { chatOk: false });
   const carried = deferred.fr.takeCarried('w0a/claude');
   const again = await pick(splitStore, put, { baseTurn: carried.text, shown: collectShown({ world: 'w0a', member: 'claude', carriedRefs: carried.refs }) });
   ok(carried.text.includes('"가공 시설 접근 아는 길 없음"') && !again.turns.length && again.h?.log.not_asked === 'present',
@@ -987,21 +984,22 @@ console.log('14. #12 cutMore overflow resolution, actText no-duplicate tail, and
   const newShown = await pick(twoNoPaths, put, { shown: collectShown({ world: 'w0a', member: 'claude', reportRefs: [{ id: newFacId }] }) });
   ok(oldOnly.turns.length === 1 && newShown.turns.length === 0 && newShown.h?.log.not_asked === 'present',
     'older facility act ID with same reason does not hide newer facility act ID');
-  // Query rendering exposure: intact smelt.put line -> exposed, truncated line -> dropped, cook.put -> excluded (hidden second),
-  // and quoted-duplicate line after original failure is dropped -> NOT exposed (no text endsWith fallback)
+  // Query rendering exposure: smelt.put line -> exposed, cook.put -> excluded (hidden second), a failure the front found but did
+  // not pick -> NOT exposed, nor when it picked a line that quotes it (no text endsWith fallback)
   const qCtx = contextOf(store, { world: 'w0a', member: 'claude', tile: [3, -7] });
   const qPut = runQueries(qCtx, [{ q: 'follow', id: `e:${putId}` }]);
   const qCook = runQueries(qCtx, [{ q: 'follow', id: `e:${cookId}` }]);
   const putLine = qPut.text.split('\n').find(l => l.startsWith(`[e:${putId}]`));
-  const longStore = storeOf(failed(put, 'rlong', { why: why + ' · ' + '막힌 사유 상세 '.repeat(35) }));
-  const longPutId = longStore.rows().find(r => r.kind === 'act' && r.act === 'smelt.put')?.id;
-  const longCtx = contextOf(longStore, { world: 'w0a', member: 'claude', tile: [3, -7] });
-  const cutFront = createFront({ readKey: false, env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1', MEM_FRONT_GATE_N: '1', MEM_FRONT_ENTRY_MAX: '300' },
-    gate: async () => ({ ok: true, pPast: 1, pGame: 0, ms: 1 }),
-    call: async () => ({ ok: true, ms: 1, text: JSON.stringify({ recall: [{ q: 'follow', id: `e:${longPutId}` }] }) }) });
-  const fCutRep = { wake: { trigger: 'host_said' }, timeline: [], state: { work: { host_orders: [{ id: 1, text: '@Claude 확인', ago_s: 1, state: '받음', active: true }] } } };
-  const fCut = await cutFront.run({ member: 'claude', world: 'w0a', name: 'Claude', reportId: 1, report: fCutRep, ctx: longCtx, goalFacts: goalFacts({ latest_order_id: 1, orders: [{ id: 1, state: '받음', text: '@Claude 확인', is_cmd: false, ago_s: 1, unix: 1, goal: null }] }) });
-  // Store where real failure row is older and dropped by capEntries (COUNT_N.when=1), while newer chat row ends with exact failure line text
+  // the front asks one query and picks the lines the test wants of its result
+  const frontOf = async (ctx, query, pick) => {
+    const front = createFront({ readKey: false, env: { MEM_FRONT: '1', MEM_FRONT_GATE_N: '1' }, gate: async () => ({ ok: true, pPast: 1, pGame: 0, ms: 1 }),
+      open: () => { let n = 0; return { say: async (text) => ({ ok: true, ms: 1, text: JSON.stringify(n++ ? { decision: 'answer', found: 'x', lines: text.split('\n').filter(pick).map(l => l.split(' ')[0]) } : { decision: 'recall', recall: [query] }) }) }; } });
+    const report = { wake: { trigger: 'host_said' }, timeline: [], state: {} };
+    return (await front.run({ member: 'claude', world: 'w0a', name: 'Claude', reportId: 1, report, ctx, goalFacts: goalFacts({ latest_order_id: 1, orders: [{ id: 1, state: '받음', text: '@Claude 확인', is_cmd: false, ago_s: 1, unix: 1, goal: null }] }) })).place();
+  };
+  const fPick = await frontOf(qCtx, { q: 'follow', id: `e:${putId}` }, l => l.includes(` [e:${putId}]`));
+  const fLeft = await frontOf(qCtx, { q: 'follow', id: `e:${putId}` }, l => /^1\.\d/.test(l) && !l.includes(` [e:${putId}]`));
+  // a chat row that ends with the exact text of the failure's line
   const quoteEvents = [
     ...failed(put, 'rq'),
     { id: 900, world: 'w0a', char: 'claude', sess: 's1', run: '', t: 1_800_000_050, play: 500, src: 'host', kind: 'chat',
@@ -1009,19 +1007,16 @@ console.log('14. #12 cutMore overflow resolution, actText no-duplicate tail, and
   ];
   const quoteStore = storeOf(quoteEvents);
   const quoteCtx = contextOf(quoteStore, { world: 'w0a', member: 'claude', tile: [3, -7] });
-  const quoteFront = createFront({ readKey: false, env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1', MEM_FRONT_GATE_N: '1', MEM_FRONT_N: 'when:1' },
-    gate: async () => ({ ok: true, pPast: 1, pGame: 0, ms: 1 }),
-    call: async () => ({ ok: true, ms: 1, text: JSON.stringify({ recall: [{ q: 'when', play: [0, 1000], kind: 'act|chat' }] }) }) });
-  const fQuote = await quoteFront.run({ member: 'claude', world: 'w0a', name: 'Claude', reportId: 2, report: fCutRep, ctx: quoteCtx, goalFacts: goalFacts({ latest_order_id: 1, orders: [{ id: 1, state: '받음', text: '@Claude 확인', is_cmd: false, ago_s: 1, unix: 1, goal: null }] }) });
-  ok(qPut.failRefs.some(r => r.id === putId) && fCut.block.includes('이 항목') && fCut.failRefs.length === 0 && qCook.failRefs.length === 0
+  const fQuote = await frontOf(quoteCtx, { q: 'when', play: [0, 1000], kind: 'act|chat' }, l => l.includes(' [e:900]'));
+  ok(qPut.failRefs.some(r => r.id === putId) && fPick.failRefs.some(r => r.id === putId) && fLeft.block.includes('근거(') && !fLeft.failRefs.some(r => r.id === putId) && !qCook.failRefs.some(r => r.id === cookId)
     && fQuote.block.includes(putLine) && !fQuote.block.includes(`\n${putLine}`) && fQuote.failRefs.length === 0,
-    'memquery/front failRefs: intact smelt.put exposed, capEntry-truncated dropped, cook.put excluded, quoted-duplicate after drop NOT exposed',
-    JSON.stringify({ qPut: qPut.failRefs, fCut: fCut.failRefs, fQuote: fQuote.failRefs }));
+    'memquery/front failRefs: smelt.put exposed, a line the front did not pick NOT exposed, cook.put excluded, a quote of the failure NOT exposed',
+    JSON.stringify({ qPut: qPut.failRefs, fPick: fPick.failRefs, fLeft: fLeft.failRefs, fQuote: fQuote.failRefs }));
   ok((await pick(store, put, { shown: collectShown({ world: 'w0a', member: 'claude', frontRefs: qPut.failRefs }) })).turns.length === 0
-    && (await pick(longStore, put, { shown: collectShown({ world: 'w0a', member: 'claude', frontRefs: fCut.failRefs }) })).turns.length === 1
+    && (await pick(store, put, { shown: collectShown({ world: 'w0a', member: 'claude', frontRefs: fLeft.failRefs }) })).turns.length === 1
     && (await pick(quoteStore, put, { shown: collectShown({ world: 'w0a', member: 'claude', frontRefs: fQuote.failRefs }) })).turns.length === 1
     && (await pick(store, cook, { shown: collectShown({ world: 'w0a', member: 'claude', frontRefs: qCook.failRefs }) })).turns.length === 1,
-    'fail-recheck exposure obeys structural failRefs (smelt.put positive, truncated, quoted-duplicate, & cook.put negative)');
+    'fail-recheck exposure obeys structural failRefs (smelt.put positive, not picked, quoted, & cook.put negative)');
   const other = 'pot:CookingPot@6,-7', key = 'cook:HeartBerry';
   const correction = [chat('옆 솥'), order('옆 솥', '따름', 3), gs('fix', key, { source: 'llm:claude#3' }),
     planRes(3, `cook HeartBerry 1 ${other} mode=put second=BombPepper`),
@@ -1096,8 +1091,8 @@ console.log('12. named chest (store/take) and maintenance (repair/upgrade/salvag
     ...(open ? [] : [ge(run, 'maintain', 'blocked', { acts: [{ act, item, where, ok: 0, fail: 1 }] })]),
   ];
 
-  const runPick = (store, goal, { first = { decision: 'set', goal }, baseTurn = 'report', shown = null, deadlineMs = 60000, noPathLive = live, reply = first } = {}) =>
-    decide({ ctx: { store }, first, reply, baseTurn, shown, deadlineMs, noPathLive });
+  const runPick = (store, goal, { first = { decision: 'set', goal }, baseTurn = 'report', shown = null, chatOk = true, noPathLive = live, reply = first } = {}) =>
+    decide({ ctx: { store }, first, reply, baseTurn, shown, chatOk, noPathLive });
 
   // (1) Chest 2-A place matching & normalization + non-named exclusions
   const cStore = storeOf(chestFail());
@@ -1129,6 +1124,8 @@ console.log('12. named chest (store/take) and maintenance (repair/upgrade/salvag
     { do: 'maintain', mode: 'repair', slots: [1, 3], where: M1 },
     { do: 'maintain', mode: 'salvage', item: 'CopperMiningPick', slot: 2, where: M1 },
     { do: 'maintain', mode: 'upgrade', item: 'CopperSword', slot: 0, where: U1 },
+    { do: 'maintain', mode: 'reinforce', item: 'CopperSword', slot: 0, where: M1 },
+    { do: 'maintain', mode: 'reinforce', all: true, where: M1 },
   ]) {
     const r = await runPick(mStore, goal);
     ok(r.turns.length === 1 && r.h.log.asked_groups[0] === 'maintain|' + goal.where, 'maintain 2-A matches ' + JSON.stringify(goal));
@@ -1139,6 +1136,8 @@ console.log('12. named chest (store/take) and maintenance (repair/upgrade/salvag
     { do: 'maintain', mode: 'repair', all: true, where: M2 },
     { do: 'maintain', mode: 'repair', all: true, where: U1 },
     { do: 'maintain', mode: 'upgrade', item: 'CopperSword', slot: 0, where: M1 },
+    { do: 'maintain', mode: 'reinforce', item: 'CopperSword', slot: 0, where: U1 },
+    { do: 'maintain', mode: 'reinforce', item: 'CopperSword', where: M1 },
     { do: 'take', where: C1 },
     { do: 'take', item: '', where: C1 },
     { do: 'take', item: 'null', where: C1 },
@@ -1151,6 +1150,10 @@ console.log('12. named chest (store/take) and maintenance (repair/upgrade/salvag
   ]) {
     const r = await runPick(storeOf([...chestFail(), ...maintFail(), ...maintFail('u1', { act: 'maintain.upgrade', item: 'CopperSword', where: U1, tile: [3, 4], way_id: 64 })]), bad);
     ok(!r.h && !r.turns.length, 'excluded or protocol-invalid step causes 0 calls: ' + JSON.stringify(bad));
+  }
+  {
+    const r = await runPick(storeOf(maintFail('r1', { act: 'maintain.reinforce', item: 'CopperSword' })), { do: 'maintain', mode: 'repair', all: true, where: M1 });
+    ok(r.turns.length === 1 && r.h.facts.includes(`정비 강화 CopperSword(${M1})`), 'a failed way to reinforce is told as 강화 to the next work at that bench', r.h?.facts);
   }
   // Preserves plan index i when an invalid step precedes a valid step
   const withBadFirst = answerSteps({ decision: 'set', plan: [{ do: 'take', where: C1 }, { do: 'store', where: C1 }] });
@@ -1321,7 +1324,7 @@ console.log('12. named chest (store/take) and maintenance (repair/upgrade/salvag
 
   // (7c) structured carry cross-operation & earlier live row + memquery/memrender failRefs for empty-item store
   const cMultiStore = storeOf([...chestFail('r1', { act: 'take', item: 'CopperOre' }), ...chestFail('r2', { act: 'store', item: '' })]);
-  const carried1 = await runPick(cStore, { do: 'take', item: 'CopperOre', count: 5, where: C1 }, { deadlineMs: 1 });
+  const carried1 = await runPick(cStore, { do: 'take', item: 'CopperOre', count: 5, where: C1 }, { chatOk: false });
   const carriedObj = carried1.fr.takeCarried('w0a/claude');
   const carriedShown = collectShown({ world: 'w0a', member: 'claude', carriedRefs: carriedObj.refs });
   ok(carriedObj.text.includes('같은 자리에서') && carriedObj.text.includes('상자 꺼내기 CopperOre(chest:42,10): 상자까지 가지 못함') && carriedObj.refs.length === 1,
@@ -1488,17 +1491,17 @@ console.log('15. in-base peer failure recheck');
     }])),
   });
 
-  const runPeer = async ({ ownStore, peerStores, peerBaseLive, first, reply = first, baseTurn = 'report', shown = null, deadlineMs = 60000, noPathLive = null, nowMs = 500_000, fr = null, member = 'gemini' }) => {
+  const runPeer = async ({ ownStore, peerStores, peerBaseLive, first, reply = first, baseTurn = 'report', shown = null, chatOk = true, noPathLive = null, nowMs = 500_000, fr = null, member = 'gemini' }) => {
     const inst = fr || createFailRecheck({ logsDir: null, now: () => nowMs });
     const turns = [];
     const loop = { answer: structuredClone(first), calls: [], rounds: [] };
     const h = await inst.run({
-      loop, baseTurn, shown, recvAt: nowMs, deadlineMs, p90Sec: 10,
+      loop, baseTurn, shown,
       member, world: W_PEER, key: `${W_PEER}/${member}`,
       ctx: { store: ownStore, recvAt: nowMs },
       noPathLive, peerBaseLive, memberNames: NAMES,
       getPeerStores: () => new Map(Object.entries(peerStores)),
-      chat: async (turn) => { turns.push(turn); return { ok: true, ms: 5, text: JSON.stringify(reply) }; },
+      chat: async (turn) => { turns.push(turn); return chatOk ? { ok: true, ms: 5, text: JSON.stringify(reply) } : { ok: false, ms: 5, text: '', detail: 'cli down' }; },
     });
     return { h, turns, loop, fr: inst };
   };
@@ -1699,7 +1702,7 @@ console.log('15. in-base peer failure recheck');
 
   // Turn 1 carry peer chest row #1 -> Turn 2 peer adds row #2 -> g.fails preserves row #1 -> present=true via namespaced peer ref
   const frCarry = createFailRecheck({ logsDir: null, now: () => 500_000 });
-  const rCarry1 = await runPeer({ fr: frCarry, ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveC1, deadlineMs: 1, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+  const rCarry1 = await runPeer({ fr: frCarry, ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveC1, chatOk: false, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
   const carriedPeerChest = frCarry.takeCarried(`${W_PEER}/gemini`, { peerBaseLive: liveC1, ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', claude4]]) });
   const claude2Rows = mkStore([
     ...peerAccessEvs('pch.1', 130, { act: 'take', key: 'take:CopperOre', item: 'CopperOre', where: C1, tile: [12, -3], wayId: 51, why: '지목 상자 접근: 아는 길 없음', targetType: 'chest', targetName: 'chest' }).map((e, i) => ({ ...e, id: 10 + i })),
@@ -1707,7 +1710,7 @@ console.log('15. in-base peer failure recheck');
   ], 'claude');
   const liveC1Both = pbl({ claude: { noPath: ['51,12,-3', '52,12,-3'] } });
   const rCarry2 = await runPeer({ ownStore: emptyGem, peerStores: { claude: claude2Rows }, peerBaseLive: liveC1Both, shown: collectShown({ world: W_PEER, member: 'gemini', carriedRefs: carriedPeerChest.refs }), first: { decision: 'set', goal: { do: 'store', where: C1 } } });
-  ok(rCarry1.h?.log.not_asked === 'no_time' && carriedPeerChest.text.includes('지난 동료 실패 사실')
+  ok(rCarry1.h?.log.reask_ok === false && carriedPeerChest.text.includes('지난 동료 실패 사실')
     && carriedPeerChest.refs.length === 1 && carriedPeerChest.refs[0].peer === 'claude' && rCarry2.h?.log.not_asked === 'present',
     'carried peer chest row #1 emits namespaced peer ref and suppresses re-ask after newer live row #2 is added');
 
@@ -1746,7 +1749,7 @@ console.log('15. in-base peer failure recheck');
   const claude2Tiles = mkStore(peerFarmGmEvs(100, { tiles: [[15, -6, 'CrystalGround'], [16, -6, 'CrystalGround']] }), 'claude');
   const live2Tiles = pbl({ claude: { farmGm: [[15, -6, 'HeartBerrySeed', 0], [16, -6, 'HeartBerrySeed', 0]] } });
   const frFarmCarry = createFailRecheck({ logsDir: null, now: () => 500_000 });
-  await runPeer({ fr: frFarmCarry, ownStore: emptyGem, peerStores: { claude: claude2Tiles }, peerBaseLive: live2Tiles, deadlineMs: 1, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } });
+  await runPeer({ fr: frFarmCarry, ownStore: emptyGem, peerStores: { claude: claude2Tiles }, peerBaseLive: live2Tiles, chatOk: false, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } });
   const carried2Tiles = frFarmCarry.takeCarried(`${W_PEER}/gemini`, { peerBaseLive: live2Tiles, ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', claude2Tiles]]) });
   const r1Left = await runPeer({ ownStore: emptyGem, peerStores: { claude: claudeGm }, peerBaseLive: liveGm, shown: collectShown({ world: W_PEER, member: 'gemini', carriedRefs: carried2Tiles.refs }), first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } });
   const claude3Tiles = mkStore(peerFarmGmEvs(100, { tiles: [[15, -6, 'CrystalGround'], [16, -6, 'CrystalGround'], [17, -6, 'CrystalGround']] }), 'claude');
@@ -1757,13 +1760,13 @@ console.log('15. in-base peer failure recheck');
 
   // Binding 3 (M-1): Stale peer carry discards BOTH text AND refs on peer leave, team success, or partial narrowing (zero phantom refs!)
   const frStale1 = createFailRecheck({ logsDir: null, now: () => 500_000 });
-  await runPeer({ fr: frStale1, ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveC1, deadlineMs: 1, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+  await runPeer({ fr: frStale1, ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveC1, chatOk: false, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
   const afterLeave = frStale1.takeCarried(`${W_PEER}/gemini`, { peerBaseLive: pbl({}), ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', claude4]]) });
   const frStale2 = createFailRecheck({ logsDir: null, now: () => 500_000 });
-  await runPeer({ fr: frStale2, ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveC1, deadlineMs: 1, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+  await runPeer({ fr: frStale2, ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveC1, chatOk: false, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
   const afterTeamOk = frStale2.takeCarried(`${W_PEER}/gemini`, { peerBaseLive: liveC1, ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', claude4], ['gpt', gptAfterStart]]) });
   const frPartial = createFailRecheck({ logsDir: null, now: () => 500_000 });
-  await runPeer({ fr: frPartial, ownStore: emptyGem, peerStores: { claude: claude2Tiles }, peerBaseLive: live2Tiles, deadlineMs: 1, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } });
+  await runPeer({ fr: frPartial, ownStore: emptyGem, peerStores: { claude: claude2Tiles }, peerBaseLive: live2Tiles, chatOk: false, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } });
   const narrowedCarry = frPartial.takeCarried(`${W_PEER}/gemini`, { peerBaseLive: liveGm, ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', claude2Tiles]]) });
   const rDroppedTileReappears = await runPeer({
     ownStore: emptyGem, peerStores: { claude: claude2Tiles }, peerBaseLive: live2Tiles,
@@ -1809,7 +1812,7 @@ console.log('15. in-base peer failure recheck');
     const farmPlant = { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } };
 
     const fr5 = createFailRecheck({ logsDir: null, now: () => 500_000 });
-    await runPeer({ fr: fr5, ownStore: gem6, peerStores: { claude: cl5 }, peerBaseLive: live5, deadlineMs: 1, first: farmPlant });
+    await runPeer({ fr: fr5, ownStore: gem6, peerStores: { claude: cl5 }, peerBaseLive: live5, chatOk: false, first: farmPlant });
     const carried5 = fr5.takeCarried(`${W_PEER}/gemini`, { peerBaseLive: live5, ctx: { store: gem6 }, getPeerStores: () => new Map([['claude', cl5]]) });
     const r5Same = await runPeer({ ownStore: gem6, peerStores: { claude: cl5 }, peerBaseLive: live5, shown: collectShown({ world: W_PEER, member: 'gemini', carriedRefs: carried5.refs }), first: farmPlant });
     ok(tiles5.every(([x, y]) => carried5.text.includes(`(${x},${y})`)) && !carried5.text.includes('외 ')
@@ -1817,7 +1820,7 @@ console.log('15. in-base peer failure recheck');
       'peer farm 5-tile carry renders all 5 coords and suppresses next-turn re-ask via structured refs');
 
     const fr5to4 = createFailRecheck({ logsDir: null, now: () => 500_000 });
-    await runPeer({ fr: fr5to4, ownStore: gem6, peerStores: { claude: cl5 }, peerBaseLive: live5, deadlineMs: 1, first: farmPlant });
+    await runPeer({ fr: fr5to4, ownStore: gem6, peerStores: { claude: cl5 }, peerBaseLive: live5, chatOk: false, first: farmPlant });
     const carried4 = fr5to4.takeCarried(`${W_PEER}/gemini`, { peerBaseLive: live4, ctx: { store: gem6 }, getPeerStores: () => new Map([['claude', cl5]]) });
     const r4Left = await runPeer({ ownStore: gem6, peerStores: { claude: cl4 }, peerBaseLive: live4, shown: collectShown({ world: W_PEER, member: 'gemini', carriedRefs: carried4.refs }), first: farmPlant });
     const r6Added = await runPeer({ ownStore: gem6, peerStores: { claude: cl6 }, peerBaseLive: live6, shown: collectShown({ world: W_PEER, member: 'gemini', carriedRefs: carried5.refs }), first: farmPlant });
@@ -1838,7 +1841,7 @@ console.log('15. in-base peer failure recheck');
     for (const { label, ans } of badFirsts) {
       const frBad = createFailRecheck({ logsDir: null, now: () => 500_000 });
       const orig = JSON.stringify(ans);
-      const r = await runPeer({ fr: frBad, ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveAll, first: ans, deadlineMs: 1 });
+      const r = await runPeer({ fr: frBad, ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveAll, first: ans, chatOk: false });
       const carriedAfter = frBad.carried(`${W_PEER}/gemini`, { peerBaseLive: liveAll, ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', claude4]]) });
       ok(r.h === null && r.turns.length === 0 && carriedAfter === '' && JSON.stringify(r.loop.answer) === orig,
         `protocol-invalid first answer (${label}) triggers 0 re-asks, 0 carries, and leaves answer untouched`);
@@ -1856,7 +1859,7 @@ console.log('15. in-base peer failure recheck');
   {
     // (a) Different peer sharing identical wayId must not keep another peer's cleared carry alive
     const frWayId = createFailRecheck({ logsDir: null, now: () => 500_000 });
-    await runPeer({ fr: frWayId, ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveC1, deadlineMs: 1, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+    await runPeer({ fr: frWayId, ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveC1, chatOk: false, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
     const otherPeerSameWay = pbl({ gpt: { noPath: ['51,12,-3'] } });
     const cCrossWay = frWayId.carried(`${W_PEER}/gemini`, { peerBaseLive: otherPeerSameWay, ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', claude4]]) });
     ok(cCrossWay === '', 'carry discards claude wayId 51 when only gpt holds wayId 51');
@@ -1867,7 +1870,7 @@ console.log('15. in-base peer failure recheck');
       ...peerAccessEvs('pch.old', 130, { act: 'take', key: 'take:CopperOre', item: 'CopperOre', where: C1, tile: [12, -3], wayId: 51, why: '지목 상자 접근: 아는 길 없음', targetType: 'chest', targetName: 'chest' }),
       ...peerAccessEvs('pch.new', 230, { act: 'store', key: 'store:Wood', item: 'Wood', where: C1, tile: [12, -3], wayId: 52, why: '지목 상자 접근: 길 못 찾음', targetType: 'chest', targetName: 'chest' }),
     ], 'claude');
-    await runPeer({ fr: frLatestCleared, ownStore: emptyGem, peerStores: { claude: clTwo }, peerBaseLive: pbl({ claude: { noPath: ['51,12,-3', '52,12,-3'] } }), deadlineMs: 1, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+    await runPeer({ fr: frLatestCleared, ownStore: emptyGem, peerStores: { claude: clTwo }, peerBaseLive: pbl({ claude: { noPath: ['51,12,-3', '52,12,-3'] } }), chatOk: false, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
     const cOldRebuilt = frLatestCleared.carried(`${W_PEER}/gemini`, { peerBaseLive: pbl({ claude: { noPath: ['51,12,-3'] } }), ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', clTwo]]) });
     ok(cOldRebuilt.includes('상자 꺼내기 CopperOre(chest:12,-3)') && !cOldRebuilt.includes('상자 넣기 Wood'),
       'carry re-renders surviving older row #51 after latest row #52 is cleared');
@@ -1875,7 +1878,7 @@ console.log('15. in-base peer failure recheck');
     // (c) Same-second (t0 == row.t) subsequent success in same peer's store clears carried access & farm entries
     const frSameSec = createFailRecheck({ logsDir: null, now: () => 500_000 });
     const clBeforeOk = mkStore(peerAccessEvs('ss.fail', 200, { act: 'take', key: 'take:CopperOre', item: 'CopperOre', where: C1, tile: [12, -3], wayId: 51, why: '지목 상자 접근: 아는 길 없음', targetType: 'chest', targetName: 'chest' }), 'claude');
-    await runPeer({ fr: frSameSec, ownStore: emptyGem, peerStores: { claude: clBeforeOk }, peerBaseLive: liveC1, deadlineMs: 1, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+    await runPeer({ fr: frSameSec, ownStore: emptyGem, peerStores: { claude: clBeforeOk }, peerBaseLive: liveC1, chatOk: false, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
     const clSameSecOk = mkStore([
       ...peerAccessEvs('ss.fail', 200, { act: 'take', key: 'take:CopperOre', item: 'CopperOre', where: C1, tile: [12, -3], wayId: 51, why: '지목 상자 접근: 아는 길 없음', targetType: 'chest', targetName: 'chest' }),
       gsT('ss.ok', 'store:Wood', 200),
@@ -1886,7 +1889,7 @@ console.log('15. in-base peer failure recheck');
 
     // (d) Multi-base switch right before next turn discards previous base's farm carry
     const frBaseSwitch = createFailRecheck({ logsDir: null, now: () => 500_000 });
-    await runPeer({ fr: frBaseSwitch, ownStore: emptyGem, peerStores: { claude: claudeGm }, peerBaseLive: liveGm, deadlineMs: 1, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } });
+    await runPeer({ fr: frBaseSwitch, ownStore: emptyGem, peerStores: { claude: claudeGm }, peerBaseLive: liveGm, chatOk: false, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } });
     const liveSwitched = pbl({ claude: { farmGm: [[15, -6, 'HeartBerrySeed', 0]] } }, 1);
     const cSwitched = frBaseSwitch.takeCarried(`${W_PEER}/gemini`, { peerBaseLive: liveSwitched, ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', claudeGm]]) });
     ok(cSwitched.text === '' && cSwitched.refs.length === 0, 'carry discards base-0 farm entry and its refs immediately after switching to activeBase=1');
@@ -1901,14 +1904,14 @@ console.log('15. in-base peer failure recheck');
       geT('fr.2', 'farm:HeartBerrySeed', 395, 405, 'blocked', { mode: 'plant', where: 'farm' }),
     ], 'claude');
     const frResel = createFailRecheck({ logsDir: null, now: () => 500_000 });
-    await runPeer({ fr: frResel, ownStore: emptyGem, peerStores: { claude: clTwoRowsFarm }, peerBaseLive: live2Tiles, deadlineMs: 1, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } });
+    await runPeer({ fr: frResel, ownStore: emptyGem, peerStores: { claude: clTwoRowsFarm }, peerBaseLive: live2Tiles, chatOk: false, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } });
     const cResel = frResel.carried(`${W_PEER}/gemini`, { peerBaseLive: liveGm, ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', clTwoRowsFarm]]) });
     ok(cResel.includes('(15,-6)') && cResel.includes('자라는 땅: Dirt') && !cResel.includes('Mold') && cResel.includes('7분 전') && !cResel.includes('2분 전'),
       'narrowed peer farm carry reselects surviving tile row timestamp and seedGrounds', cResel);
 
     // (f) Multi-peer merged carry switches peerName and text to surviving peer when newer peer is cleared
     const frMultiPeer = createFailRecheck({ logsDir: null, now: () => 500_000 });
-    await runPeer({ fr: frMultiPeer, ownStore: emptyGem, peerStores: { claude: claude4, gpt: gptNewerChest }, peerBaseLive: liveBothPeers, deadlineMs: 1, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+    await runPeer({ fr: frMultiPeer, ownStore: emptyGem, peerStores: { claude: claude4, gpt: gptNewerChest }, peerBaseLive: liveBothPeers, chatOk: false, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
     const cMultiFallback = frMultiPeer.carried(`${W_PEER}/gemini`, { peerBaseLive: liveC1, ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', claude4], ['gpt', gptNewerChest]]) });
     ok(cMultiFallback.includes('[Claude, ') && cMultiFallback.includes('CopperOre') && !cMultiFallback.includes('[ChatGPT, ') && !cMultiFallback.includes('IronOre'),
       'merged multi-peer carry re-renders surviving older peer (Claude) when newer peer (ChatGPT) is cleared', cMultiFallback);
@@ -1988,13 +1991,13 @@ console.log('15. in-base peer failure recheck');
   // (14) carried() exception isolation: peer-only returns '', mixed returns ownFullText without throwing
   {
     const frExPeer = createFailRecheck({ logsDir: null, now: () => 500_000 });
-    await runPeer({ fr: frExPeer, ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveC1, deadlineMs: 1, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+    await runPeer({ fr: frExPeer, ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveC1, chatOk: false, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
     const outPeerEx = frExPeer.carried(`${W_PEER}/gemini`, { peerBaseLive: liveC1, ctx: { store: emptyGem }, getPeerStores: () => { throw new Error('disk fail'); } });
 
     const frExMix = createFailRecheck({ logsDir: null, now: () => 500_000 });
     await runPeer({
       fr: frExMix, ownStore: gemOwnChestAndFarm, peerStores: { claude: claude4 },
-      noPathLive: new Set(['91,12,-3']), peerBaseLive: liveAll, deadlineMs: 1,
+      noPathLive: new Set(['91,12,-3']), peerBaseLive: liveAll, chatOk: false,
       first: { decision: 'set', plan: [{ do: 'store', where: C1 }, { do: 'maintain', mode: 'repair', all: true, where: M1 }] },
     });
     const outMixEx = frExMix.carried(`${W_PEER}/gemini`, { peerBaseLive: liveAll, ctx: { store: gemOwnChestAndFarm }, getPeerStores: () => { throw new Error('corrupt peer'); } });
@@ -2009,7 +2012,7 @@ console.log('15. in-base peer failure recheck');
       const inst = createFailRecheck({ logsDir: null, now: () => 500_000 });
       const loop = { answer: structuredClone(first), calls: [], rounds: [] };
       const h = await inst.run({
-        loop, baseTurn: 'report', shown, recvAt: 500_000, deadlineMs: 60000, p90Sec: 10,
+        loop, baseTurn: 'report', shown,
         member: 'gemini', world: W_PEER, key: `${W_PEER}/gemini`,
         ctx: { store: ownStore, recvAt: 500_000 },
         noPathLive, peerBaseLive, memberNames: NAMES,
@@ -2044,7 +2047,7 @@ console.log('15. in-base peer failure recheck');
     const instFill = createFailRecheck({ logsDir: null, now: () => 500_000 });
     const hFill = await instFill.run({
       loop: { answer: { decision: 'set', goal: { do: 'farm', mode: 'fill', where: 'tile:14,-5' } }, calls: [], rounds: [] },
-      baseTurn: 'report', recvAt: 500_000, deadlineMs: 60000, p90Sec: 10,
+      baseTurn: 'report',
       member: 'gemini', world: W_PEER, key: `${W_PEER}/gemini`,
       ctx: { store: emptyGem, recvAt: 500_000 },
       peerBaseLive: pbl({ claude: { farmNs: [[14, -5, 0]] } }), memberNames: NAMES,
@@ -2064,7 +2067,7 @@ console.log('15. in-base peer failure recheck');
     ], 'claude');
     const liveMixedSeeds = pbl({ claude: { farmGm: [[15, -6, 'HeartBerrySeed', 0], [16, -6, 'BombPepperSeed', 0]] } });
     const frMixedSeeds = createFailRecheck({ logsDir: null, now: () => 500_000 });
-    const rMixedSeeds = await runPeer({ fr: frMixedSeeds, ownStore: emptyGem, peerStores: { claude: clMixedSeeds }, peerBaseLive: liveMixedSeeds, deadlineMs: 1, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', where: 'farm' } } });
+    const rMixedSeeds = await runPeer({ fr: frMixedSeeds, ownStore: emptyGem, peerStores: { claude: clMixedSeeds }, peerBaseLive: liveMixedSeeds, chatOk: false, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', where: 'farm' } } });
     const carriedMixed = frMixedSeeds.carried(`${W_PEER}/gemini`, { peerBaseLive: pbl({ claude: { farmGm: [[15, -6, 'HeartBerrySeed', 0]] } }), ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', clMixedSeeds]]) });
     ok(rMixedSeeds.h?.log.asked_groups.length === 2
       && rMixedSeeds.h.log.asked_groups.includes('peer|claude|farm.plant|HeartBerrySeed|gm')

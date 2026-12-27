@@ -261,13 +261,13 @@ public static class AvoidZoneTests
             for (int gy = -12; gy <= 12; gy++)
                 grid[new AITravelRules.Cell(gx, gy)] = true;
         var azArr = new[] { (15, 0, 5) };
-        var detourPath = AITravelRules.KnownPathAvoiding(new AITravelRules.Cell(0, 0), new AITravelRules.Cell(30, 0), grid, null, 0f, null, azArr, out bool fbDetour);
+        var detourPath = OneGo.KnownPathTowardAvoiding(new AITravelRules.Cell(0, 0), new AITravelRules.Cell(30, 0), grid, null, 0f, null, azArr, int.MaxValue, out bool fbDetour, out _, out _);
         int insideDetour = 0;
         if (detourPath != null)
             foreach (var c in detourPath)
                 if ((c.X - 15) * (c.X - 15) + c.Y * c.Y <= 25) insideDetour++;
-        var escPath = AITravelRules.KnownPathAvoiding(new AITravelRules.Cell(15, 0), new AITravelRules.Cell(30, 0), grid, null, 0f, null, azArr, out bool fbEsc);
-        var gravePath = AITravelRules.KnownPathAvoiding(new AITravelRules.Cell(0, 0), new AITravelRules.Cell(15, 0), grid, null, 0f, null, azArr, out bool fbGrave);
+        var escPath = OneGo.KnownPathTowardAvoiding(new AITravelRules.Cell(15, 0), new AITravelRules.Cell(30, 0), grid, null, 0f, null, azArr, int.MaxValue, out bool fbEsc, out _, out _);
+        var gravePath = OneGo.KnownPathTowardAvoiding(new AITravelRules.Cell(0, 0), new AITravelRules.Cell(15, 0), grid, null, 0f, null, azArr, int.MaxValue, out bool fbGrave, out _, out _);
         Program.Check(detourPath != null && !fbDetour && insideDetour == 0 && detourPath[detourPath.Count - 1].Equals(new AITravelRules.Cell(30, 0))
             && escPath != null && !fbEsc && escPath[escPath.Count - 1].Equals(new AITravelRules.Cell(30, 0))
             && gravePath != null && fbGrave && gravePath[gravePath.Count - 1].Equals(new AITravelRules.Cell(15, 0)),
@@ -282,18 +282,17 @@ public static class AvoidZoneTests
         var decisions = RoslynRules.Parse("AIDecisions.cs");
         var avoidCore = RoslynRules.Parse("Core/AIAvoidZones.cs");
         var applyAvoid = RoslynRules.FindMethod(planner, "ApplyAvoid");
-        var stepInner = RoslynRules.FindMethod(walkStep, "StepInner");
         Program.Check(RoslynRules.HasCall(planner, "PruneAvoid") && RoslynRules.HasIdentifier(planner, "AvoidInMainBase")
             && RoslynRules.HasCall(planner, "AIBase.BasesLoaded")
             && RoslynRules.OrderOk(applyAvoid, n => RoslynRules.CallSpan(n, "PruneAvoid"), n => RoslynRules.CallSpan(n, "Replace"))
             && RoslynRules.HasIdentifier(batch, "AvoidZonesFor") && RoslynRules.HasCall(batch, "AvoidPenalty")
             && RoslynRules.HasCall(blind, "AIPlanner.AvoidZonesNow") && RoslynRules.HasCall(blind, "AvoidZoneBlocked")
             && RoslynRules.HasCall(build, "AvoidCandidateRoute")
-            && RoslynRules.OrderOk(stepInner, n => RoslynRules.CallSpan(n, "AITravel.KnownPathAvoiding"), n => RoslynRules.CallSpan(n, "AITravel.KnownPath"))
+            && walkStep.ToString().Contains("AITravel.WalkTryOf(from, _planGoal, allowed, tol, openToo, _planZones, edgeAllowed)")
             && RoslynRules.HasMemberAccess(decisions, "AIWalkStep.AvoidZonesFor")
             && !RoslynRules.HasIdentifier(avoidCore, "TilePenalty")
             && !RoslynRules.HasIdentifier(avoidCore, "ZoneOf")
             && !RoslynRules.HasIdentifier(avoidCore, "hasMe"),
-            "wiring (MAF-2/3/4/S1/R-1): AIPlanner BasesLoaded+PruneAvoid-before-Replace, AIWalkStep KnownPathAvoiding before KnownPath, BlindDig AvoidZoneBlocked, legacy TilePenalty/ZoneOf removed");
+            "wiring (MAF-2/3/4/S1/R-1): AIPlanner BasesLoaded+PruneAvoid-before-Replace, AIWalkStep hands the zones to its search (round them first), BlindDig AvoidZoneBlocked, legacy TilePenalty/ZoneOf removed");
     }
 }

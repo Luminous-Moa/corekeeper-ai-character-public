@@ -1,15 +1,15 @@
 // lastjoin.test.mjs — 접속 끝 지시 처리 (2026-11-15; work/2026-11/2026-11-15-접속끝-지시/design.md 2판 3·4·5절): the hint rules
 // of lastjoin.mjs (unit), the memory index's switch (MemIndex joinEnd: off = the join-end records are not there at all,
 // K1), the memgraph fixes that show only while on (F2 the close is not a reading, the /ai goal link, the same-sess
-// re-join chain), and plan.mjs: off sends the same bytes with and without the new records and the same as the plan.mjs
-// and memgraph.mjs before this feature (dde56ad2); on: the block in the first calls until an accepted answer; the
+// re-join chain), and plan.mjs: off sends the same bytes with and without the new records;
+// on: the block in the first calls until an accepted answer; the
 // switch flipped rebuilds the index only (K2).
 // Run: node test/lastjoin.test.mjs   (KG_DATA for the game graph; temp folders only)
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { withQueryGuide } from '../memory.mjs';
 import * as M from '../memgraph.mjs';
 import * as F from '../front.mjs';
 import { createSelector } from '../select.mjs';
@@ -18,7 +18,6 @@ import { vitalsFrom } from './vitals-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BR = path.resolve(HERE, '..');
-const BASE = 'dde56ad2';   // base14g before this feature
 let fails = 0, checks = 0;
 const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`  [FAIL] ${what}${extra ? `\n         ${String(extra).slice(0, 600)}` : ''}`); } else console.log(`  [OK] ${what}`); };
 
@@ -206,14 +205,14 @@ console.log('3. the memory index, switch on');
 
 // ---------------------------------------------------------------- 4. plan.mjs
 console.log('4. plan.mjs');
-const briefRaw = fs.readFileSync(path.join(BR, 'brief.md'), 'utf8').replace(/\[\[index\]\]([\s\S]*?)\[\[\/index\]\]/g, '$1').replace(/\[\[noindex\]\]([\s\S]*?)\[\[\/noindex\]\]/g, '');
+const briefRaw = withQueryGuide(fs.readFileSync(path.join(BR, 'brief.md'), 'utf8'));
 const LOGS = path.join(TMP, 'logs'); fs.mkdirSync(LOGS);
 const REPORT = {
   wake: { trigger: 'host_said' },
   timeline: [{ kind: 'chat', from: 'Luminous', to: 'Gemini', host: true, new: true, ago_s: 0, text: '@Gemini 하던 거 이어서 해' }],
   state: { work: { host_orders: [{ id: 4, text: '@Gemini 하던 거 이어서 해', ago_s: 1, state: '받음', active: true }] }, body: { me: { tile: '0,0' } } },
 };
-const cfgOf = () => ({ aiPlayers: ROOT, memoryIndex: true, recall: true, recallBudget: { gemini: 2 }, prefetchTtlMin: 30 });
+const cfgOf = () => ({ aiPlayers: ROOT, recall: true, prefetchTtlMin: 30 });
 // one plan, its calls: the first CLI call asks recall (find, about the host, when), the second holds
 function rig(create, extra = {}, { front = true } = {}) {
   const turns = [], logs = [];
@@ -228,8 +227,8 @@ function rig(create, extra = {}, { front = true } = {}) {
   const plan = create({ MEMBERS: { gemini: { cli: 'codex', name: 'Gemini' } }, cfg: cfgOf(), SEATS: {}, VIA_CLI: {},
     call: fake, FAKE_CHAT: fake,
     adapters: {}, game, briefFor: () => briefRaw.split('{{name}}').join('Gemini'), busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 0 }) },
-    log: (o) => logs.push(o), recallLog: () => {}, lat: { gemini: [] }, p90Sec: () => 10, DEADLINE_SEC: 120, selector: createSelector({ game, briefRaw, cfg: {} }),
-    ...(front ? { front: F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, gate: async () => ({ ok: true, pPast: 0.9, pGame: 0, ms: 1, ps: { past: 0.9 } }), call: async () => ({ ok: true, text: JSON.stringify({ decision: 'recall', recall: [{ q: 'find', text: '상자' }, { q: 'about', target: 'p:Luminous' }], why: 'w' }), ms: 5, err: '' }) }) } : {}),
+    log: (o) => logs.push(o), recallLog: () => {}, selector: createSelector({ game, briefRaw, cfg: {} }),
+    ...(front ? { front: F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, gate: async () => ({ ok: true, pPast: 0.9, pGame: 0, ms: 1, ps: { past: 0.9 } }), open: () => { let n = 0; return { say: async () => ({ ok: true, ms: 5, text: JSON.stringify(n++ ? { decision: 'answer', found: 'x', lines: ['1.1'] } : { decision: 'recall', recall: [{ q: 'find', text: '상자' }, { q: 'about', target: 'p:Luminous' }], why: 'w' }) }) }; } }) } : {}),
     ...extra });
   return { turns, logs, call: (W, id, report = REPORT) => plan({ member: 'gemini', world: W, report_id: id, goal_rev: 1, report, vitals_facts: vitalsFrom(report) }, Date.now()) };
 }
@@ -248,39 +247,6 @@ const OFF = { lastJoin: { on: () => false, maxGapHours: () => 72 } };
   ok(a.logs.every((o) => !('last_join' in o)) && !a.turns.some((t) => t.includes('지난 접속에서 못 끝낸')), 'off: no block, no last_join field in the plan log');
   ok(!/^import[^\n]*lastjoin/m.test(fs.readFileSync(path.join(BR, 'plan.mjs'), 'utf8')), 'off: plan.mjs has no static import of lastjoin.mjs (imported only while on)');
 
-  // the regression: plan.mjs and memgraph.mjs before this feature on the old records
-  let basePlan = '', baseMem = '';
-  try { basePlan = execFileSync('git', ['show', `${BASE}:Tools/ai-bridge/plan.mjs`], { cwd: BR, encoding: 'utf8' }); baseMem = execFileSync('git', ['show', `${BASE}:Tools/ai-bridge/memgraph.mjs`], { cwd: BR, encoding: 'utf8' }); } catch { /* no git object */ }
-  if (!basePlan || !baseMem) ok(true, `base comparison skipped (${BASE} not in this repository)`);
-  else {
-    const fp = path.join(BR, `plan-lj-base-${process.pid}.tmp.mjs`), fm = path.join(BR, `memgraph-lj-base-${process.pid}.tmp.mjs`);
-    fs.writeFileSync(fm, baseMem);
-    fs.writeFileSync(fp, basePlan
-      .replace('const baseTurn = reportTurn(turnBody, { index, prefetched, searchNote, facts, lead, numberLast });', `
-        const { createItemNames } = await import('./item-names.mjs');
-        const itemNames = createItemNames(game);
-        const display = itemNames.translateText;
-        brief = display(brief, { protectQuotes: false });
-        const baseTurn = reportTurn(turnBody, { index: display(index), prefetched: display(prefetched), searchNote,
-          facts: display(facts), lead: display(lead, { protectQuotes: false }), numberLast });`)
-      .replace('await recallLoop({', 'await recallLoop({ itemNames,')
-      .replace("from './memgraph.mjs'", `from './${path.basename(fm)}'`)
-      .replace(', errLimit', '')
-      .replace('report.me?.tile', 'report.state?.body?.me?.tile')
-      .replaceAll('report.trigger', 'report.wake?.trigger')
-      .replace('report, recallOk: frontRecall })', 'report, vitalsFacts: body.vitals_facts, recallOk: frontRecall })')
-      .replace('mem: ctx, nowSec: recvAt / 1000 })', 'mem: ctx, nowSec: recvAt / 1000, vitalsFacts: body.vitals_facts })'));
-    try {
-      const { createPlan: createBase } = await import(pathToFileURL(fp).href);
-      const old = rig(createBase, {});
-      await old.call(WB, 10); await old.call(WB, 11, { ...REPORT, wake: { trigger: 'periodic' } });
-      ok(JSON.stringify(strip(old.turns)) === JSON.stringify(strip(b.turns)), `regression: the ${BASE} plan.mjs + memgraph.mjs on the old records = this one off, byte for byte`);
-      const oldA = rig(createBase, {});
-      await oldA.call(WA, 10); await oldA.call(WA, 11, { ...REPORT, wake: { trigger: 'periodic' } });
-      ok(oldA.turns.length === 4, `(for the record: the ${BASE} code reading the new records ${JSON.stringify(strip(oldA.turns)) === JSON.stringify(strip(a.turns)) ? 'gives the same' : 'differs — which is why the switch leaves them out'})`);
-    } finally { fs.rmSync(fp, { force: true }); fs.rmSync(fm, { force: true }); }
-  }
-
   // on: the block in the first call, again after a dropped answer, gone after an accepted one
   const WD = 'd'.repeat(32), dD = fixture(WD, { withEnd: true });
   const ON = { lastJoin: { on: () => true, maxGapHours: () => 72 } };
@@ -292,7 +258,7 @@ const OFF = { lastJoin: { on: () => false, maxGapHours: () => 72 } };
   ok(on.logs[0].last_join && on.logs[0].last_join.given === true && on.logs[0].last_join.e === 12 && on.logs[0].last_join.items === 3
     && JSON.stringify(on.logs[0].last_join.list) === JSON.stringify([{ text: sameWords(CU), was: '따름' }, { text: sameWords(BOX), was: '받음' }, { text: sameWords(WOOD), was: '따름' }]), 'on: plan log last_join {e, items, given, list (the words, the state then)}', JSON.stringify(on.logs[0].last_join));
   const tail = on.turns[0].slice(on.turns[0].indexOf(block));
-  ok(tail.indexOf('이번 판단의 기억 찾아보기') > 0 || tail.indexOf('이번 판단에는 기억 찾아보기') > 0, 'on: the block sits with the prefetched blocks, before the search note');
+  ok(tail.includes('답은 JSON 하나만.'), 'on: the block sits with the prefetched blocks, before the words that ask for the answer');
   append(dD, WD, 13, 'plan_result', 302, { d: { result: 'dropped', report: 20, trigger: 'host_said', decision: 'hold', goal: '', why: '', say: '', reason: 'stale', secs: 2 } });
   await on.call(WD, 21);
   ok(on.turns.at(-2).includes(block) && on.logs.at(-1).last_join.given, 'on: after a dropped answer the asked-again call has the block (F3)');

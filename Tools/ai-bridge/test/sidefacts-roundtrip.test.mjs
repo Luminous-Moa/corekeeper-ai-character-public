@@ -8,10 +8,9 @@ import { GOAL_FACTS_V, readGoalFacts } from '../goalfacts.mjs';
 import { EVENTS_FACTS_V, readEventsFacts } from '../eventsfacts.mjs';
 import { GEAR_FACTS_V, readGearFacts } from '../gearfacts.mjs';
 import { STOCK_V, readStock, inKnow, stationsOf, baseChestKeys } from '../stock.mjs';
-import { VITALS_FACTS_V, readVitalsFacts, openGraves, lastFightEnemy, lastFellTile, lastDownKiller } from '../vitalsfacts.mjs';
+import { VITALS_FACTS_V, readVitalsFacts } from '../vitalsfacts.mjs';
 import { WORLD_FACTS_V, readWorldFacts, smeltOf } from '../worldfacts.mjs';
 import { OBS_FACTS_V, readObsFacts } from '../obsfacts.mjs';
-import { situationText, situationState, codeQueries, fallbackQueries } from '../front.mjs';
 import { findGame } from '../memory.mjs';
 import { retrieve, viewForCall, loadTable } from '../select-retrieve.mjs';
 import { stockFrom } from './stock-fixture.mjs';
@@ -76,27 +75,17 @@ if (dump) {
     'SF2b AIReportGoal.BridgeJson idle case (now:null, last:null, stopped:null, plan_now:null) round-trips cleanly');
 
   if (edge.goal_v5_stops) {
-    const { game: gGame } = findGame();
-    const mkStalled = () => ({ wake: { trigger: 'goal_stalled' }, timeline: [], state: { work: {}, body: {}, world: {} }, recent: {} });
     const sFull = readGoalFacts(edge.goal_v5_stops.chest_full);
     const sApproach = readGoalFacts(edge.goal_v5_stops.chest_approach);
     const sCook = readGoalFacts(edge.goal_v5_stops.cook_stall);
     const sCraft = readGoalFacts(edge.goal_v5_stops.craft_short);
-    const cqFull = JSON.stringify(codeQueries(mkStalled(), { game: gGame, goalFacts: edge.goal_v5_stops.chest_full }));
-    const fqFull = JSON.stringify(fallbackQueries(mkStalled(), { game: gGame, goalFacts: edge.goal_v5_stops.chest_full }));
-    const cqApproach = JSON.stringify(codeQueries(mkStalled(), { game: gGame, goalFacts: edge.goal_v5_stops.chest_approach }));
-    const cqCook = JSON.stringify(codeQueries(mkStalled(), { game: gGame, goalFacts: edge.goal_v5_stops.cook_stall }));
-    const cqCraft = JSON.stringify(codeQueries(mkStalled(), { game: gGame, goalFacts: edge.goal_v5_stops.craft_short }));
-    ok(sFull.known && !sFull.last.move_blocked && !sFull.stopped.move_blocked
-      && cqFull === '[{"q":"goal","key":"g:store:Wood"}]'
-      && fqFull === '[{"q":"goal","key":"g:store:Wood"},{"q":"near","place":"here","radius":24,"show":["chest","station"]}]'
-      && sApproach.known && sApproach.last.move_blocked && sApproach.stopped.move_blocked
-      && cqApproach === '[{"q":"goal","key":"g:store:Wood"},{"q":"near","place":"here","radius":16,"show":["blocked","dead_end","avoid","down"]}]'
-      && sCook.known && !sCook.last.move_blocked && JSON.stringify(sCook.last.items) === '["CookingPot"]'
-      && cqCook === '[{"q":"goal","key":"g:cook:Mushroom"},{"q":"about","target":"CookingPot"}]'
-      && sCraft.known && !sCraft.last.move_blocked && cqCraft.includes('{"q":"about","target":"CopperBar"}') && cqCraft.includes('{"q":"about","target":"Wood"}'),
-      'SF2c C# -> goal_facts v6 -> front.mjs round-trip: chest full, chest approach move_blocked, CookingPot, craft shortage',
-      JSON.stringify({ cqFull, fqFull, cqApproach, cqCook, cqCraft }));
+    const at = (s) => `${s.stopped.at_do}:${s.stopped.at_item}`;
+    ok(sFull.known && !sFull.last.move_blocked && !sFull.stopped.move_blocked && at(sFull) === 'store:Wood'
+      && sApproach.known && sApproach.last.move_blocked && sApproach.stopped.move_blocked && at(sApproach) === 'store:Wood'
+      && sCook.known && !sCook.last.move_blocked && JSON.stringify(sCook.last.items) === '["CookingPot"]' && at(sCook) === 'cook:Mushroom'
+      && sCraft.known && !sCraft.last.move_blocked && sCraft.last.items.includes('CopperBar') && sCraft.last.items.includes('Wood'),
+      'SF2c C# -> goal_facts v6 round-trip: chest full, chest approach move_blocked, CookingPot, craft shortage',
+      JSON.stringify({ sFull, sApproach, sCook, sCraft }));
   }
 
   // ---- 1b. events_facts (AIReportEvents.BridgeJson v2 chat-only <-> readEventsFacts) + 4-zone C#->JS round-trip (SF6b)
@@ -122,15 +111,10 @@ if (dump) {
     const fzE = readEventsFacts(fz.events_facts, fz.report);
     const fzW = readWorldFacts(fz.world_facts);
     const fzS = readStock(fz.stock);
-    const fzTx = situationText(fz.report, 'Claude', { goalFacts: fz.goal_facts });
-    const fzSt = situationState(fz.report, { goalFacts: fz.goal_facts });
     ok(fz.report?.wake?.trigger === 'periodic' && Array.isArray(fz.report.timeline) && !!fz.report.state && !!fz.report.recent
-      && fzG.known && fzE.known && fzW.known && fzS.has
-      && fzTx.includes('계기: 정해진 때가 되어 하던 일을 다시 본다(periodic).')
-      && fzSt.includes('계기: 정해진 때가 되어 하던 일을 다시 본다(periodic)')
-      && !fzTx.includes('last_decision') && !fzSt.includes('why_ended'),
-      'SF6b C# AIReportFourZone.Render + v6/v2/v5/v2 side facts round-trip cleanly into JS readers and front situation rendering',
-      JSON.stringify({ g: fzG.warning, e: fzE.warning, w: fzW.warning, s: fzS.warning, fzTx, fzSt }));
+      && fzG.known && fzE.known && fzW.known && fzS.has,
+      'SF6b C# AIReportFourZone.Render + v6/v2/v5/v2 side facts round-trip cleanly into JS readers',
+      JSON.stringify({ g: fzG.warning, e: fzE.warning, w: fzW.warning, s: fzS.warning }));
   }
 
   // ---- 2. gear_facts (AIReportGear.BridgeJson <-> readGearFacts)
@@ -146,9 +130,11 @@ if (dump) {
     && gr.maintainOptions.shown && gr.maintainOptions.count === 2
     && gr.maintenance.hasPending && gr.maintenance.pendingKind === 'repair' && gr.maintenance.hasSalvage && !gr.maintenance.hasRepair
     && gr.shortages?.mode === 'repair' && gr.shortages.item === 'WoodMiningPick' && gr.shortages.slot === 2
-    && gr.shortages.list.length === 1 && gr.shortages.list[0].item === 'ScrapParts' && gr.shortages.list[0].lack === 3
-    && gr.firstRepair.shown && gr.firstRepair.field === 'first_repair_station',
-    'SF3 AIReportGear.BridgeJson round-trips worn hand, usable picks, broken bag slots, repair station, shortages, and first_repair',
+    && gr.shortages.list.length === 1 && gr.shortages.list[0].item === 'ScrapParts' && gr.shortages.list[0].lack === 3 && gr.shortages.list[0].bag === 2
+    && gr.firstRepair.shown && gr.firstRepair.field === 'first_repair_station'
+    && JSON.stringify(gr.calc) === JSON.stringify({ base: 'base', mine: [['IronHelm', 9, 1, 'set:전투용'], ['BattleAxe', 0, -1, 'bag']], odd: [['chest:InventoryChest@2,-13', 'IronHelm', 9, 0]], tool: ['IronMiningPick', 0, 0], held: null, last: { 9: -47, 116: 34 }, timed: {}, sum: { 6: 44 }, foes: { Caveling: [102, 0], SlimeBoss: [44, 1] }, recent: ['Caveling'], sets: [{ name: '전투용', worn: true, want: { head: 'IronHelm' }, weapon: 'BattleAxe' }], others: ['IronHelm', 'IronHelm'] })
+    && readGearFacts(edge.gear_broken).calc === null,
+    'SF3 AIReportGear.BridgeJson round-trips worn hand, usable picks, broken bag slots, repair station, shortages, first_repair, and calc (absent: null)',
     JSON.stringify(gr));
 
   const grBroken = readGearFacts(edge.gear_broken);
@@ -208,15 +194,14 @@ if (dump) {
 
   // ---- 4. vitals_facts (AIReportVitals.BridgeJson <-> readVitalsFacts)
   const vt = readVitalsFacts(okc.vitals);
-  const graves = openGraves(vt);
   ok(vt.known && vt.warning === ''
     && vt.hp.now === 45 && vt.hp.max === 120
     && vt.tile?.[0] === -5 && vt.tile?.[1] === 12
     && vt.canRecoverGrave === true
-    && vt.fights.length === 1 && vt.lastFightDowns === 1 && lastFightEnemy(vt) === 'Slime'
-    && vt.downs.length === 1 && lastDownKiller(vt) === 'Slime'
-    && vt.losses.length === 1 && lastFellTile(vt) === 'tile:-4,11'
-    && graves.length === 1 && graves[0].at === 'tile:-4,11' && graves[0].itemsCount === 7
+    && vt.fights.length === 1 && vt.lastFightDowns === 1 && vt.fights[0].top_enemy === 'Slime'
+    && vt.downs.length === 1 && vt.downs[0].killer === 'Slime'
+    && vt.losses.length === 1 && JSON.stringify(vt.losses[0].fell) === '[-4,11]'
+    && vt.losses[0].grave?.found && !vt.losses[0].grave.gone && JSON.stringify(vt.losses[0].grave.at) === '[-4,11]' && vt.losses[0].items_count === 7
     && vt.openRequests.length === 1 && vt.openRequests[0].grave === 'tile:-4,11' && vt.openRequests[0].heard === true,
     'SF5 AIReportVitals.BridgeJson round-trips hp/tile, can_recover_grave, fights, downs, open graves, and open_requests',
     JSON.stringify(vt));
@@ -237,8 +222,8 @@ if (dump) {
   for (const l of oldVitals.losses) { l.grave.recover_downs = 3; l.ground_left = true; l.ground_near = 'tile:-4,11'; }
   for (const r of oldVitals.open_requests) r.asked_unix = 1700000185;
   const vtOld = readVitalsFacts(oldVitals);
-  ok(JSON.stringify(openGraves(vtOld)) === JSON.stringify(graves) && lastFightEnemy(vtOld) === lastFightEnemy(vt) && lastFellTile(vtOld) === lastFellTile(vt)
-    && lastDownKiller(vtOld) === lastDownKiller(vt) && vtOld.known === vt.known && vtOld.warning === vt.warning
+  const lossOf = (v) => JSON.stringify(v.losses.map((l) => [l.fell, l.items_count, l.grave?.at, l.grave?.found, l.grave?.gone]));
+  ok(lossOf(vtOld) === lossOf(vt) && vtOld.known === vt.known && vtOld.warning === vt.warning
     && JSON.stringify({ ...vtOld, losses: null, openRequests: null }) === JSON.stringify({ ...vt, losses: null, openRequests: null }),
     'SF5c an older body.vitals_facts with the 12 unread members reads the same (hp, tile, graves, fights, downs)', JSON.stringify(vtOld));
 
@@ -346,33 +331,12 @@ if (dump) {
       JSON.stringify({ wrongSlot: wrongSlotGear.shortages, wrongMode: wrongModeGear.shortages }));
   }
 
-  // ---- 8. C# -> JS 4-path codeQueries/fallbackQueries round-trip (stopped/held/plan_now/recent_first + trim/case)
+  // ---- 8. C# -> JS the four goal paths as written (stopped/held/plan_now/recent_first)
   {
     const r20 = edge.r20_paths;
-    const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-    const replan = { wake: { trigger: 'action_replan' }, timeline: [], state: { work: {}, body: {}, world: {} }, recent: {} };
-    const cqStopped = codeQueries(replan, { goalFacts: r20.stopped_padded });
-    const fqStopped = fallbackQueries(replan, { goalFacts: r20.stopped_padded });
-    const cqHeld = codeQueries(replan, { goalFacts: r20.held_lower });
-    const fqHeld = fallbackQueries(replan, { goalFacts: r20.held_lower });
-    const cqActive = codeQueries(replan, { goalFacts: r20.active_padded });
-    const fqActive = fallbackQueries(replan, { goalFacts: r20.active_padded });
-    const cqRecent = codeQueries(replan, { goalFacts: r20.recent_only });
-    const fqRecent = fallbackQueries(replan, { goalFacts: r20.recent_only });
-    ok(r20.stopped_padded?.stopped?.at_item === ' Wood '
-      && eq(cqStopped, [{ q: 'goal', key: 'g:gather:Wood' }, { q: 'game', op: 'how', target: 'Wood' }])
-      && eq(fqStopped, [{ q: 'goal', key: 'g:gather:Wood' }])
-      && r20.held_lower?.stopped?.at_item === 'wood'
-      && eq(cqHeld, [{ q: 'goal', key: 'g:gather' }])
-      && eq(fqHeld, [{ q: 'goal', key: 'g:gather' }])
-      && r20.active_padded?.plan_now?.item === ' Wood '
-      && eq(cqActive, [{ q: 'goal', key: 'g:gather:Wood' }, { q: 'game', op: 'how', target: 'Wood' }])
-      && eq(fqActive, [{ q: 'goal', key: 'g:gather:Wood' }])
-      && r20.recent_only?.recent_first?.do === 'craft' && r20.recent_only?.recent_first?.item === 'CopperHelm'
-      && eq(cqRecent, [{ q: 'goal', key: 'g:craft:CopperHelm' }, { q: 'game', op: 'how', target: 'CopperHelm' }])
-      && eq(fqRecent, [{ q: 'goal', key: 'g:craft:CopperHelm' }]),
-      'SF10 C#->JS R20 4-path round-trip (stopped/held/plan_now/recent_first) trims padded item and drops lowercase item in codeQueries/fallbackQueries',
-      JSON.stringify({ cqStopped, fqStopped, cqHeld, fqHeld, cqActive, fqActive, cqRecent, fqRecent }));
+    ok(r20.stopped_padded?.stopped?.at_item === ' Wood ' && r20.held_lower?.stopped?.at_item === 'wood' && r20.active_padded?.plan_now?.item === ' Wood '
+      && r20.recent_only?.recent_first?.do === 'craft' && r20.recent_only?.recent_first?.item === 'CopperHelm',
+      'SF10 C#->JS R20 4-path round-trip (stopped/held/plan_now/recent_first) keeps the items as written');
   }
 
   // ---- 9. C# -> JS obs_facts v1 round-trip (AIReportObs.BridgeJson <-> readObsFacts)

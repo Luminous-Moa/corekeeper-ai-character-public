@@ -40,6 +40,7 @@ test('the seat guard: only claude and gpt, never a gemini / grok model, allows A
   assert.throws(() => seatsOf({}, ['grok']), /only claude, gpt/);
   assert.throws(() => seatsOf({ characters: { claude: { model: 'gemini-3.8-flash' } } }, ['claude']), /not allowed/);
   assert.throws(() => seatsOf({ characters: { gpt: { model: 'grok-4.7' } } }, ['gpt']), /not allowed/);
+  assert.throws(() => seatsOf({ characters: { gpt: { way: 'gemini-api', model: 'gpt-6.1-terra', effort: 'low' } } }, ['gpt']), /not allowed/);
   const api = seatsOf({ characters: { claude: { way: 'anthropic-api', model: 'claude-sonnet-5-5', effort: 'low' }, gpt: { way: 'openai-api', model: 'gpt-6.1-terra', effort: 'low' } } }, VIA_OK);
   assert.deepEqual(Object.values(api).map((s) => `${s.via}/${s.cli}`), ['claude/anthropic-api', 'gpt/openai-api']);
 });
@@ -48,7 +49,7 @@ test('realChat via llm layer: isolated one-shot CLI flags, banned seat refused, 
   const fakeCliDir = path.join(REPO, 'Tools', 'ai-bridge', 'test', 'fake-cli');
   const home = path.join(T, 'llm-home'); fs.mkdirSync(home, { recursive: true });
   const bins = { claude: [process.execPath, path.join(fakeCliDir, 'claude.mjs')], codex: [process.execPath, path.join(fakeCliDir, 'codex.mjs')] };
-  const secrets = { claude_token: { value: 'sk-ant-oat01-FAKEblind_test_token_0123456789abcdef', saved: '2026-12-04' } };
+  const secrets = {};
   const seats = seatsOf({}, ['claude', 'gpt']);
   const chat = await realChat({ seats, home, bins, secrets, timeoutSec: 15 });
   const rc = await chat('claude', 'BRIEF', 'TURN');
@@ -63,6 +64,8 @@ test('realChat via llm layer: isolated one-shot CLI flags, banned seat refused, 
   assert.equal(ver['claude-cli'], '2.1.335'); assert.equal(ver['codex-cli'], '0.167.0-alpha.4.1');
   const bad = await realChat({ seats: { gpt: { via: 'gpt', way: 'codex-cli', cli: 'codex', model: 'gemini-3.8-flash', effort: 'low' } }, home, bins, secrets });
   assert.throws(() => bad('gpt', 'B', 'T'), /refused/);
+  const badGemWay = await realChat({ seats: { gpt: { via: 'gpt', way: 'gemini-api', cli: 'gemini-api', model: 'gpt-6.1-terra', effort: 'low' } }, home, bins, secrets });
+  assert.throws(() => badGemWay('gpt', 'B', 'T'), /refused/);
 
   // cliVersions mismatch stops blindRun before any call; matching versions run and record cli_versions in plan.json
   const rMis = path.join(T, 'run-ver-mis'); cloneRun(rMis);
@@ -212,11 +215,12 @@ test('after a cap: a raised cap for that member and phase (given on the command 
   const a = await blindRun({ run: r6, phase: 'stage1', members: ['claude'], runs: { claude: 4 }, chat, seats, fake: true, log: quiet });
   assert.equal(a.count.claude.phase, 9); assert.ok(a.missing.length > 0);
   const calls1 = fs.readFileSync(path.join(r6, 'answers', 'calls.jsonl'), 'utf8').trim().split('\n').length;
+  const there = new Set(fs.readdirSync(path.join(r6, 'answers', 'claude')));   // (the call the cap stopped at may be a recall whose second call was not made: no answer yet)
   const b = await blindRun({ run: r6, phase: 'stage1', members: ['claude'], runs: { claude: 4 }, chat, seats, fake: true, log: quiet, caps: parseCaps('stage1:claude=80') });
   assert.deepEqual(b.missing, []);
   const calls = fs.readFileSync(path.join(r6, 'answers', 'calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  const firsts = calls.filter((c) => c.round === 1).map((c) => `${c.scene}|${c.form}|${c.run}`);
-  assert.equal(new Set(firsts).size, firsts.length, 'no answer asked twice'); assert.ok(calls.length > calls1);
+  const asked = calls.slice(calls1).map((c) => `${c.scene}-${c.form}-${c.run}.json`);
+  assert.ok(there.size > 0 && !asked.some((f) => there.has(f)), 'an answer that is there is not asked for again'); assert.ok(asked.length > 0);
   assert.equal(readJson(path.join(r6, 'answers', 'plan.json')).caps.stage1.claude, 80, 'the raised cap kept in plan.json');
   assert.throws(() => parseCaps('main:gemini=9'), /member/); assert.throws(() => parseCaps('nope:claude=9'), /phase/);
 });

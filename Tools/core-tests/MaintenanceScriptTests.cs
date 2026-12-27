@@ -163,6 +163,24 @@ public static class MaintenanceScriptTests
         }
         var pRepBlock = stRepeat.Decide(repRows, Facts(now: 200f, stepKey: "m:rep"), P);
 
+        // two rows failing in turn: each one's own failures count until something is done
+        MaintPick InTurn(bool doneBetween)
+        {
+            var st = new MaintenanceScriptState(23); float t = 100f;
+            for (int k = 0; k < P.MaxSameKeyRepeats; k++)
+            {
+                foreach (var key in new[] { "take:a", "take:b" })
+                {
+                    st.Decide(new List<MaintRow> { Row(MaintRole.UnusedTake, key) }, Facts(now: t, stepKey: "m:turn"), P);
+                    st.NoteEnd(key, 1, "fail", t, P);
+                    t += 1f;
+                }
+                if (doneBetween && k == 2) st.NoteEnd("take:c", 0, "", t, P);
+            }
+            return st.Decide(new List<MaintRow> { Row(MaintRole.UnusedTake, "take:d") }, Facts(now: t, stepKey: "m:turn"), P);
+        }
+        var pTurnBlock = InTurn(false); var pTurnDone = InTurn(true);
+
         int retry1 = rg.NoteUnconfirmedRetry(501, 53);
         int retry1Dup = rg.NoteUnconfirmedRetry(501, 53);
         int retry2 = rg.NoteUnconfirmedRetry(502, 53);
@@ -172,8 +190,9 @@ public static class MaintenanceScriptTests
             && prw1.Kind == MaintPickKind.Action && prw1.Rule == "M-진행중계속"
             && prw2.Kind == MaintPickKind.Block && prw2.Rule == "M-게시처리초과" && prw2.BlockedKind == StepWhy.Stalled
             && pRepBlock.Kind == MaintPickKind.Block && pRepBlock.Rule == "M-같은키반복막힘" && pRepBlock.BlockedKind == StepWhy.Stalled
+            && pTurnBlock.Rule == "M-같은키반복막힘" && pTurnDone.Kind == MaintPickKind.Action
             && retry1 == 1 && retry1Dup == 1 && retry2 == 2 && P.MaxNoConfirmRetries == 2,
-            "MS-9: posted wait blocks after 15s even with running skill, same-key discards hit stall cap, and unconfirmed retries count once per runId");
+            "MS-9: posted wait blocks after 15s even with running skill, same-key discards and rows failing in turn hit the stall cap, and unconfirmed retries count once per runId");
     }
 
     static void TestStationSelectionAndCanAct()
@@ -326,13 +345,13 @@ public static class MaintenanceScriptTests
             && maintReport.Contains("if (use == AIMaintenanceRules.LastRecheck && !AIBrain.MaintenanceScriptOwnsCandidates)")
             && goals.Contains("if (MaintenanceStepRules.It.Owns(k)) return \"정비 규칙으로\";")
             && goals.Contains("AIBrain.MaintenanceScriptOnGoalEnded(")
-            && goals.Contains("if (g.kind == GoalKind.Maintenance) AIMaintenance.OnGoalSet(server, player, g);")
+            && goals.Contains("if (g.kind == GoalKind.Maintenance) AIMaintenance.OnGoalSet(server, player, g, pins);")
             && maintSrc.Contains("AIApproach.FirstCached(world, player, stands, out _, out _, walkOnly: true)")
-            && maintSrc.Contains("AIInventoryMenu.TakeStock(world, player, m, ObjectID.ScrapPart")
+            && maintSrc.Contains("AIInventoryMenu.TakeStock(world, player, m, cost.Item")
             && maintSrc.Contains("box.BlockedKind = scrapBlock?.Kind ?? StepWhy.MaterialShort;")
             && maintSrc.Contains("box.MoveBlocked = scrapBlock?.MoveBlocked == true;")
             && maintBrain.Contains("AIBase.ErrandFailedFor(Goal)") && maintBrain.Contains("ChestBlock.FromErrand(")
-            && maintSrc.Contains("AIBrain.LastScrapFailure()")
+            && maintSrc.Contains("AIBrain.LastScrapFailure(out triedItem)") && maintSrc.Contains("scrapBlock = AIRepairFacts.AfterTried(scrapBlock, tried);")
             && maintSrc.Contains("FindAt(world, facility, tile, includeDisabled: true) == Entity.Null")
             && maintSrc.Contains("EntityDestroyedCD")
             && salvSrc.Contains("AIMaintenanceRules.WhereMatches(g.where, p.Request.Where)")
@@ -456,7 +475,7 @@ public static class MaintenanceScriptTests
             && planShortFirst.Total == 3 && planShortFirst.Total < fs2
             && AIRepairFacts.ScrapBlock(planShortFirst, chestsShortFirst, fs2, false, new ChestBlocks(), 100).Words.Contains("1개 모자람")
             && maintSrc.Contains("AIRepairFacts.BatchScrapNeed(")
-            && maintSrc.Contains("if (plan.Total < firstShortBy)"),
+            && maintSrc.Contains("var cannot = plans.FindAll(p => p.Plan.Total < p.First);"),
             "MS-23: BatchScrapNeed computes combined shortfall (4+4 with bag 3 -> 5) and stops immediately when chests cannot cover 1st-priority shortfall");
 
         // MS-24: Real GoalRepairState + InitRepairQueue + AdvanceRepairQueue(Probe count=false vs Load count=true) + FormatRepairDoneNote flows.

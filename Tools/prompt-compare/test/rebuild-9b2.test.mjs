@@ -1,5 +1,5 @@
 // rebuild-9b2.test.mjs — per-side rebuild and uncomparable-scene separation tests (build --stage 9b2).
-// Verifies widened_at_memory on/off, empty/off index, new furnace item widening view/index on the new side only
+// Verifies widened_at_memory on/off, new furnace item widening the view on the new side only
 // (zero leakage into old side), original-side out.brief/out.turn/sys_hash reproduction first, v3/v4 world_facts
 // per-version isolation, and separation + reason/count reporting for missing pairs, cut mismatches, and
 // report-dependent front/pf blocks without mutating original scene files.
@@ -50,14 +50,12 @@ const bodiesFrom = (name, scenesDir, { skip = null, mutate = null } = {}) => {
   return d;
 };
 
-// Re-record a scene's out.{brief,turn,sys_hash} and blocks.index from a tree using rebuildIndex so the scene is a valid
-// recorded snapshot of that tree + body.
-async function reRecordScene(treeDir, run, file, { rebuildIndex = true } = {}) {
+// Re-record a scene's out.{brief,turn,sys_hash} from a tree so the scene is a valid recorded snapshot of that tree + body.
+async function reRecordScene(treeDir, run, file) {
   const sc = readJson(file);
   const id = path.basename(file, '.json');
   const t = await loadTree(treeDir, F.kg);
-  const rb = await rebuildScene(t, run, id, sc, 'new', { rebuildIndex });
-  sc.blocks.index = rb.index;
+  const rb = await rebuildScene(t, run, id, sc, 'new');
   sc.out = { ...sc.out, brief: rb.brief, turn: rb.turn, sys_hash: rb.sys_hash };
   writeJson(file, sc);
   return { sc, rb };
@@ -70,7 +68,7 @@ before(async () => {
   makeTree({ dest: base, fromDir: REPO });
 });
 
-test('widened_at_memory ON with new furnace item widens view and index on new side only; zero leakage into old side; original scenes untouched', async () => {
+test('widened_at_memory ON with new furnace item widens the view on new side only; zero leakage into old side; original scenes untouched', async () => {
   const run = runOf('widen-furnace');
   const f = sceneFile(run, /claude-r12/);
   const id = path.basename(f, '.json');
@@ -116,12 +114,11 @@ test('widened_at_memory ON with new furnace item widens view and index on new si
     worn: ['WoodHelm'],
   };
 
-  // Record the scene as produced by the NEW side (so its frozen blocks.index carries the widened new view!)
+  // Record the scene as produced by the NEW side
   edit(f, (sc) => {
     sc.body = structuredClone(bodyB);
     sc.select_in.widened_at_memory = true;
-    sc.select_in.memoryIndex = true;
-    sc.flags = { frozen_report_dependent: ['index'] };
+    sc.flags = { frozen_report_dependent: [], note: 'kept' };
   });
   await reRecordScene(path.join(run, 'tree-new'), run, f);
 
@@ -141,19 +138,15 @@ test('widened_at_memory ON with new furnace item widens view and index on new si
   assert.equal(row.comparable, true, JSON.stringify(row));
   assert.equal(row.origin_verified, true);
   assert.equal(row.scene_side, 'b');
-  assert.equal(row.index_same, false, 'new furnace item must widen new index without widening old index');
   assert.ok(row.view_counts.new.open > row.view_counts.old.open, `expected new.open (${row.view_counts.new.open}) > old.open (${row.view_counts.old.open})`);
 
   const oldTxt = fs.readFileSync(path.join(run, 'prompts-9b2', id, 'old.txt'), 'utf8');
   const newTxt = fs.readFileSync(path.join(run, 'prompts-9b2', id, 'new.txt'), 'utf8');
-  assert.match(newTxt, new RegExp(`열린 물체 ${row.view_counts.new.open}`));
-  assert.match(oldTxt, new RegExp(`열린 물체 ${row.view_counts.old.open}`));
-  assert.doesNotMatch(oldTxt, new RegExp(`열린 물체 ${row.view_counts.new.open}`), 'old prompt must not inherit new widened index count');
   assert.match(newTxt, /진홍 바/, 'new prompt shows the new furnace item');
   assert.doesNotMatch(oldTxt, /ScarletBar|진홍 바/, 'old prompt must not contain new furnace item');
   assert.ok(newTxt.includes('  - cook:') && Array.isArray(row.brief_chunks.new) && !row.brief_chunks.new.includes('b.do.cook'), 'b.do.cook stays fixed in new brief');
   assert.ok(oldTxt.includes('  - cook:') && Array.isArray(row.brief_chunks.old) && !row.brief_chunks.old.includes('b.do.cook'), 'b.do.cook stays fixed in old brief');
-  assert.deepEqual(row.flags, { frozen_report_dependent: ['index'] }, 'original flags preserved without erasing');
+  assert.deepEqual(row.flags, { frozen_report_dependent: [], note: 'kept' }, 'original flags preserved without erasing');
 
   // Original scene files on disk must be byte-for-byte untouched
   for (const p of sceneFiles) assert.equal(shaFile(p), beforeHashes[p], `scene file mutated: ${p}`);
@@ -164,41 +157,29 @@ test('widened_at_memory ON with new furnace item widens view and index on new si
   const t = await loadTree(path.join(run, 'tree-old'), F.kg);
   let seenWorld = null, seenGear = null;
   const spy = { ...t, asm: { assemble: (o, si) => { seenWorld = si.worldFacts; seenGear = si.gearFacts; return t.asm.assemble(o, si); } } };
-  const rbOld = await rebuildScene(spy, run, id, scDual, 'old', { rebuildIndex: true });
+  const rbOld = await rebuildScene(spy, run, id, scDual, 'old');
   assert.equal(seenWorld.cook.has_output, false);
   assert.equal(seenGear.has_damaged_gear, false);
   assert.equal(rbOld.view.open.size, row.view_counts.old.open);
-  const rbNew = await rebuildScene(spy, run, id, scDual, 'new', { rebuildIndex: true });
+  const rbNew = await rebuildScene(spy, run, id, scDual, 'new');
   assert.equal(seenWorld.cook.has_output, true, 'new side sees cook.has_output=true without leaking into old');
   assert.equal(rbNew.view.open.size, row.view_counts.new.open);
 });
 
-test('widened_at_memory OFF, empty/off memoryIndex, dbSince/memTime/LINKS/baseChests parity', async () => {
-  const run = runOf('widen-off-index-off');
+test('widened_at_memory OFF, dbSince/memTime/LINKS/baseChests parity', async () => {
+  const run = runOf('widen-off');
 
-  // 1) widened_at_memory = false, memoryIndex = true, dbSince set: new furnace item must NOT widen view or index
+  // widened_at_memory = false, dbSince set: a new furnace item must NOT widen the view
   const f1 = sceneFile(run, /claude-r12/);
   const id1 = path.basename(f1, '.json');
   edit(f1, (sc) => {
     sc.select_in.widened_at_memory = false;
-    sc.select_in.memoryIndex = true;
     sc.select_in.dbSince = NOW - 3600;
     sc.select_in.memTime = true;
     sc.select_in.links = { spatial: false, text: false, heard: false };
     sc.flags = { frozen_report_dependent: [] };
   });
   await reRecordScene(path.join(run, 'tree-new'), run, f1);
-
-  // 2) memoryIndex = false (index off): rebuilt index must stay empty even with mem_state present
-  const f2 = sceneFile(run, /claude-r14/);
-  const id2 = path.basename(f2, '.json');
-  edit(f2, (sc) => {
-    sc.select_in.memoryIndex = false;
-    sc.select_in.widened_at_memory = true;
-    sc.blocks.index = '';
-    sc.flags = { frozen_report_dependent: [] };
-  });
-  await reRecordScene(path.join(run, 'tree-new'), run, f2);
 
   // Give claude-r12 a new furnace item ONLY in bodyA so A vs B reports differ, while widened_at_memory=false keeps view=view0
   const dirA = bodiesFrom('woff-a', path.join(run, 'scenes'), {
@@ -214,25 +195,14 @@ test('widened_at_memory OFF, empty/off memoryIndex, dbSince/memTime/LINKS/baseCh
   const r1 = res.rows.find((x) => x.id === id1);
   assert.equal(r1.comparable, true, JSON.stringify(r1));
   assert.equal(r1.view_counts.old.open, r1.view_counts.new.open, 'widened_at_memory=false keeps view at view0 on both sides');
-  assert.equal(r1.index_same, true, 'widened_at_memory=false keeps index identical despite new furnace item');
-  const txt1Old = fs.readFileSync(path.join(run, 'prompts-9b2', id1, 'old.txt'), 'utf8');
-  assert.match(txt1Old, /기억 DB의 겪은 일은 /, 'dbSince preserved in rebuilt index');
-
-  const r2 = res.rows.find((x) => x.id === id2);
-  assert.equal(r2.comparable, true, JSON.stringify(r2));
-  assert.equal(r2.index_same, true);
-  const txt2Old = fs.readFileSync(path.join(run, 'prompts-9b2', id2, 'old.txt'), 'utf8');
-  const txt2New = fs.readFileSync(path.join(run, 'prompts-9b2', id2, 'new.txt'), 'utf8');
-  assert.doesNotMatch(txt2Old, /memory_index \(/, 'off memoryIndex stays empty on old side');
-  assert.doesNotMatch(txt2New, /memory_index \(/, 'off memoryIndex stays empty on new side');
 
   // Verify baseChests is wired into ctx per side from each side's stock
   const t = await loadTree(path.join(run, 'tree-new'), F.kg);
   const sc1 = readJson(f1);
   let capturedBaseChests = null;
-  const spy = { ...t, mem: { ...t.mem, memoryIndex: (ctx) => { capturedBaseChests = ctx.baseChests; return t.mem.memoryIndex(ctx); } } };
+  const spy = { ...t, asm: { assemble: (o, si) => { capturedBaseChests = si.mem.baseChests; return t.asm.assemble(o, si); } } };
   sc1.body.stock = { ...structuredClone(sc1.body.stock), chests: [{ key: 'chest@5,-3', id: 'InventoryChest', x: 5, y: -3, base: 'main' }, { key: 'chest@9,9', id: 'InventoryChest', x: 9, y: 9, base: '' }] };
-  await rebuildScene(spy, run, id1, sc1, 'new', { rebuildIndex: true });
+  await rebuildScene(spy, run, id1, sc1, 'new');
   assert.ok(capturedBaseChests instanceof Set && capturedBaseChests.has('5,-3') && !capturedBaseChests.has('9,9'), 'baseChests populated from side stock');
 });
 
@@ -312,7 +282,7 @@ test('v3 and v4 world_facts per-version isolation: real baseline commit 0b1faee2
     SEATS: {}, VIA_CLI: {},
     call: fakeChat, FAKE_CHAT: fakeChat, adapters: null, game: game3, briefFor: () => 'BRIEF', busy: new Set(),
     preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) },
-    log: () => {}, recallLog: () => {}, lat: { claude: [] }, p90Sec: () => 10, DEADLINE_SEC: 1e9,
+    log: () => {}, recallLog: () => {}, lat: { claude: [] }, p90Sec: () => 10, ANSWER_BY_SEC: 1e9,
     selector: createSelector({ game: game3, briefRaw: briefRaw3, cfg: {}, logsDir: capLogs }),
     memTime: true, lastJoin: { on: () => true, maxGapHours: () => 1e6 }, sceneRecord: rec3,
   });

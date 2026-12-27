@@ -427,7 +427,7 @@ public static class Stage9aC3Tests
         };
         string fightJson = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", NowT = 100f, Unix = 1000L, Vitals = vf, Esc = Esc }).ReportJson;
         const string expectFight0 = "4초 전 끝, 4초: Caveling 2. 쓰러진 적 Caveling 1(누가 쳤는지 모름). 나 쓰러짐 0번, 받은 피해 15, 끝 체력 85/100. 이 월드 전적: Caveling 싸움 2번 중 쓰러짐 1번";
-        const string expectFight1 = "0초 전 끝, 2초: Caveling. 쓰러진 적 없음. 나 쓰러짐 1번, 받은 피해 100, 끝 체력 50/100(다시 일어난 뒤). 이 월드 전적: Caveling 싸움 2번 중 쓰러짐 1번";
+        const string expectFight1 = "0초 전 끝, 2초: Caveling. 쓰러진 적 없음. 나 쓰러짐 1번, 받은 피해 100, 끝 체력 50/100. 이 월드 전적: Caveling 싸움 2번 중 쓰러짐 1번";
         Program.Check(r1.Id == 1 && r2.Id == 2
             && fightJson.Contains($"\"fights\":[{{\"id\":1,\"text\":\"{expectFight0}\"}},{{\"id\":2,\"text\":\"{expectFight1}\"}}]"),
             "C3-B4 FightRecord.Id monotonic and FightFact renders via game clock (FightsNowT - At) in 4-zone recent.fights");
@@ -534,20 +534,20 @@ public static class Stage9aC3Tests
         var bagList = new List<(string, int)> { ("CopperOre", 12), ("Wood", 5) };
         var deferList = new List<MeBagDeferEntry> { new MeBagDeferEntry("CopperOre", 10) };
         var storedList = new List<StoredSpecialEntry> { new StoredSpecialEntry("CaveGuardianKey", 1, "chest:Chest@-1,4") };
-        var meFull = new MeBodyFacts(75, 14, 2, bagList, "핫바 밖: Stone 3", deferList, storedList);
+        var meFull = new MeBodyFacts(75, 14, 2, bagList, "핫바 밖: Stone 3", deferList, storedList, bagFree: 28, bagTotal: 30);
         // Mutate input lists after construction
         bagList.Clear(); deferList.Clear(); storedList.Clear();
 
         string renderedFull = AIReportGear.MeField(meFull, vitals, gear, Esc);
         const string expectHand = "CopperMiningPick — 쓸 만함(내구도 80/100, 80%)";
         const string expectGear = "캐는 도구 없음 — 캐기는 맨손 수준 / 근접 무기 없음 — 공격은 맨손 수준";
-        const string expectFull = "\"me\":{\"hp\":\"90/120\",\"hunger\":75,\"hand\":\"" + expectHand + "\",\"core_dist\":14,\"tile\":\"5,-3\",\"bag\":{\"CopperOre\":12,\"Wood\":5},\"bag_outside\":\"핫바 밖: Stone 3\",\"bag_defer\":\"기지에 들어가면 넣을 것: CopperOre 10 (써도 됨 — 쓰면 그만큼 덜 넣음)\",\"enemies_in_view\":2,\"stored_special\":\"상자에 넣은 귀한 물건: CaveGuardianKey 1 → chest:Chest@-1,4 (꺼내려면 take)\",\"gear\":\"" + expectGear + "\"},";
+        const string expectFull = "\"me\":{\"hp\":\"90/120\",\"hunger\":75,\"hand\":\"" + expectHand + "\",\"core_dist\":14,\"tile\":\"5,-3\",\"bag\":{\"CopperOre\":12,\"Wood\":5},\"bag_free\":\"28/30\",\"bag_outside\":\"핫바 밖: Stone 3\",\"bag_defer\":\"기지에 들어가면 넣을 것: CopperOre 10 (써도 됨 — 쓰면 그만큼 덜 넣음)\",\"enemies_in_view\":2,\"stored_special\":\"상자에 넣은 귀한 물건: CaveGuardianKey 1 → chest:Chest@-1,4 (꺼내려면 take)\",\"gear\":\"" + expectGear + "\"},";
 
         var meMin = new MeBodyFacts(50, 0, 0, null, "", null, null);
         string renderedMin = AIReportGear.MeField(meMin, vitals, gear, Esc);
         const string expectMin = "\"me\":{\"hp\":\"90/120\",\"hunger\":50,\"hand\":\"" + expectHand + "\",\"core_dist\":0,\"tile\":\"5,-3\",\"bag\":{},\"enemies_in_view\":0,\"gear\":\"" + expectGear + "\"},";
 
         Program.Check(renderedFull == expectFull && renderedMin == expectMin,
-            "C3-B6/N10 MeBodyFacts preserves key order with fixed baseline hand/gear literals, isolation, and optional key omission");
+            "C3-B6/N10 MeBodyFacts preserves key order with bag_free placement, fixed baseline hand/gear literals, isolation, and optional key omission");
     }
 }

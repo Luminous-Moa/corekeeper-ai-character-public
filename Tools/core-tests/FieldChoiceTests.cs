@@ -126,7 +126,7 @@ public static class FieldChoiceTests
             && RoslynRules.CallSpan(filter, "ListOpenHolds") < 0 && RoslynRules.CallSpan(filter, "TreeOnly") < 0,
             "FC review wiring: builders carry gives / hungerFood, hidden visible goals reach RefineForGoal; the filter runs refinement, instant-done hold, the goal's way, avoid zones (no list hold, no tree rule)");
         Program.Check(cand.Contains("stepUsesOres && goalOre && !veinTaken && direct < DirectGoalOres && attempts < DirectGoalOres * 2")
-            && cand.Contains("AIGatheringRules.Components(ores, v => v.o.ore.ToString(), v => v.p.x, v => v.p.y)") && cand.Contains("if (p != null) { direct++; if (vein >= 0) veinDone.Add(vein); }"),
+            && cand.Contains("AIGatheringRules.ComponentIds(ores, v => (int)v.o.ore, v => v.p.x, v => v.p.y)") && cand.Contains("if (p != null) { direct++; veinDone.Add(vein); }"),
             "FC 작은 것 4 / re-review a: remembered-ore direct routes only for gather/craft steps, one per connected vein; a failed route lets the vein's next tile try");
         // re-review a: a 1x3 vein (its ends do not touch) is one group; another ore beside it is its own group
         var vein = new List<(int x, int y, string ore)> { (0, 0, "CopperOre"), (1, 0, "CopperOre"), (2, 0, "CopperOre"), (3, 0, "TinOre"), (9, 9, "CopperOre") };

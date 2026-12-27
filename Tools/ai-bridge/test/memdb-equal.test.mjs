@@ -110,7 +110,7 @@ if (process.argv.includes('--e2') && !e2Root) {
     const root2 = path.join(T, 'late', 'AIPlayers');
     makeWorld(root2, world, game);
     // review-2 사소-1: a clock set back — the file's last game notice (a live one) carries a time older than every line, and two
-    // lines share one second: the order (n, the 2000 cap of the notices) must still be the file's
+    // lines share one second: the order must still be the file's
     const chatF = path.join(root2, world, 'chat.jsonl');
     { const L0 = fs.readFileSync(chatF, 'utf8').split('\n').filter((l) => l.trim()); const T0 = 1795300000;
       L0[L0.length - 1] = L0[L0.length - 1].replace(/"t":\d+/, `"t":${T0 + 1}`); L0[L0.length - 3] = L0[L0.length - 3].replace(/"t":\d+/, L0[L0.length - 2].match(/"t":\d+/)[0]);
@@ -125,7 +125,7 @@ if (process.argv.includes('--e2') && !e2Root) {
     const { _dropCaches } = await import('../memstore-db.mjs'); _dropCaches();
     const resL = compareWorld({ root: root2, world, dbFile: dbL, game, links: true }), after = kindsOf(resL);
     ok(/REPLAY OK/.test(o1) && /TALK OK/.test(o2) && (before.defect || 0) > 0 && !Object.keys(after).length,
-      `E7: a late database (the last 2% of the talk live, a clock set back, a tie in one second, 2005 notices past the cap) — without the talk part ${JSON.stringify(before)}; after each member's talk part ${JSON.stringify(after)} (no defect, no H6)`, o2.split('\n').slice(0, 5).join(' | '));
+      `E7: a late database (the last 2% of the talk live, a clock set back, a tie in one second, 2005 notices) — without the talk part ${JSON.stringify(before)}; after each member's talk part ${JSON.stringify(after)} (no defect, no H6)`, o2.split('\n').slice(0, 5).join(' | '));
     const o3 = talkSnapshot(path.join(root2, world), dbL);
     const u2 = new DatabaseSync(dbL, { readOnly: true }), nU = u2.prepare('SELECT COUNT(*) n FROM utterances').get().n, nA = u2.prepare('SELECT COUNT(*) n FROM utterance_audience').get().n, ids = new Set(ls.map((l) => JSON.parse(l).id)).size; u2.close();
     ok(/TALK OK/.test(o3) && nU === ids, `E7: the talk part again (a next attach): no line twice (${nU} utterances = ${ids} ids of the file; audience ${nA})`);
@@ -141,7 +141,7 @@ if (process.argv.includes('--e2') && !e2Root) {
   ok(fx === `g:1,2:E:2:4:5:공간 3로 이어짐|g:5,5:N:1:0:4:고른 출구가 사라짐|g:20,0:S:1:0:6:${P}`, `E1: the exit fold = AITravel's own rules (visits by takes, an aborted 0-step result only over the placeholder, trim) [${fx}]`);
   const fs2 = foldExits([{ kind: 'state_snapshot', payload: { part: 'travel', exits: [['g:1,2:E', 'a', 1, 2, 7], ['bad', 'b', 0, 1, 3]], exit_seq: 7 } }, ...ev.slice(0, 2)], 3).map((e) => `${e.key}:${e.visits}:${e.seq}:${e.outcome}`).join('|');
   ok(fs2 === 'g:1,2:E:3:9:공간 3로 이어짐', `E1: a travel snapshot sets the records and ExitSeq; the events after it go on from there [${fs2}]`);
-  // ---- E6 (B11 design 2.4-2.6): 곁 · 이어짐 sections, B1_HEAD, the front's exemption, QUERY_HELP, lines (memTime only).
+  // ---- E6 (B11 design 2.4-2.6): 곁 · 이어짐 sections, B1_HEAD, lines (memTime only).
   // The replay writes no goal_runs (goals.jsonl is not replayed): a copy gets the two ended runs, one with its people near
   const db3 = path.join(T, 'nearby.sqlite');
   fs.copyFileSync(db, db3);
@@ -154,8 +154,7 @@ if (process.argv.includes('--e2') && !e2Root) {
     w.close(); }
   const { LINKS } = await import('../memderive.mjs');
   const { B1_HEAD, contextOf, createMemoryOpener } = await import('../memory.mjs');
-  const { runQuery, QUERY_HELP } = await import('../memquery.mjs');
-  const F = await import('../front.mjs');
+  const { runQuery } = await import('../memquery.mjs');
   const saved = { ...LINKS }; LINKS.spatial = LINKS.text = LINKS.heard = true;
   try {
     const fc = createMemoryOpener(null)({ root, world, member: 'claude', game, tile: null, recvAt: 1 });
@@ -176,18 +175,6 @@ if (process.argv.includes('--e2') && !e2Root) {
     ok(fq.every((x) => !/^\[(곁|이어짐) · /m.test(x.text)) && fq.every((x, i) => x.hits === plain()[i] && x.text === strip([g1, g2, f1, e16, e3][i].text)),
       'E6: the file path has no 곁 / 이어짐 section (FileStore: no nearby, no zoneOf); the database\'s result without them is the file\'s byte for byte, hits the same');
     ok(B1_HEAD.test(NB) && B1_HEAD.test('[이어짐 · 이 사건의 피할 곳·시도 끝 곁 1]') && !B1_HEAD.test('이어짐: o:1') && !B1_HEAD.test('[곁 없음]'), 'E6: B1_HEAD knows the families 곁 and 이어짐 (not the old "이어짐: <key>" line)');
-    const part = `(1) {"q":"goal","key":"g:gather:CopperOre"}\n${g1.text}`, capped = F.capEntries(part, 'goal', 0).text;
-    ok(capped.includes(NB) && capped.includes('- r:s1.1 끝날 때 곁: Luminous(호스트)·Gemini'), 'E6: the front\'s capEntries leaves the 곁 section whole (a B1 section)');
-    ok(Object.keys(QUERY_HELP).join() === 'nearby,follow_links,t' && Object.values(QUERY_HELP).every((s) => s.length > 20 && Object.isFrozen(QUERY_HELP)), 'E6: QUERY_HELP holds the 곁 and 이어짐 sentences (frozen; put nowhere yet) and B12\'s t sentence');
-    // lines (N2): only with memTime on; near's show filter comes with it (a line not drawn is not collected)
-    const nl = q(dc, { q: 'goal', key: 'g:gather:CopperOre' });
-    dc.memTime = true; const wl = q(dc, { q: 'goal', key: 'g:gather:CopperOre' }), wn = q(dc, { q: 'near', place: 'core', show: ['station'] }); dc.memTime = undefined;
-    // (B12: with memTime on the text also carries the real times — taken out, it is the text without memTime; 기억고침묶음 1: one
-    // time per line on the real clock in place of the play one — every time token normalised on both sides)
-    const TT = (t) => t.replace(/(방금|\d+분 전|\d+(?:\.\d)?시간 전|어제 \d\d:\d\d|\d{1,2}\/\d{1,2} \d\d:\d\d)/g, 'T');
-    const untime = (t) => TT(t.replace(/ · 끝 자리 tile:-?\d+,-?\d+(?:\(16칸 묶음 가운데\))?(?:\(장소 추정\))?/g, '')).replace(/, 끝 T/g, '');
-    ok(!('lines' in nl) && Array.isArray(wl.lines) && wl.lines.length > 0 && wl.lines.every((l) => l.text && ['event', 'run', 'heard'].includes(l.kind) && 'play' in l && wl.text.includes(l.text)) && wl.text !== nl.text && untime(wl.text) === TT(nl.text) && Array.isArray(wn.lines) && !('_lines' in dc && dc._lines),
-      `E6: lines only with memTime (${wl.lines?.length} lines: kind, id|run|h, t, play, each drawn in the text); without it no lines field; the text the same but B12's real times`);
     // E7 (design 4.1-4.3): the comparison sees what the database holds otherwise — a heard line one member's audience lacks is
     // counted as the heard boundary (H6: allowed live only, E1 / E2 expect 0 of it), a placed role lost is a defect
     const db4 = path.join(T, 'e7tamper.sqlite');

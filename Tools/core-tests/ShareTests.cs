@@ -470,7 +470,7 @@ public static class ShareTests
         Program.Check(sm.Contains("AISmelt.SplitBeforeSend(w, p, _x, live)") && sm.Contains("public static bool TakeFactsForMe(out int takeableMine, out int comingMine)") && sm.Contains("public static IReadOnlyList<OwedBatchSnap> OwedAfterStep(string source, string goalText)")
             && Src("AIShare.Shares.cs").Contains("public static bool HeldByOthers(string item)") && sh.Contains("res.Add(new PlanStep(\"store\", kv.Key, n, spot.Key));"),
             "S28 wiring. split again right before sending; TakeFactsForMe / OwedAfterStep; AIShare.HeldByOthers; deposit steps are store <item> <n> chest:x,y");
-        Program.Check(sm.Contains("AIShare.MarkStepOwed(so.owedItems, k?.key)") && inv.Contains("AIShare.NoteGaveAway(world, player, move.beforeFrom.objectID, moved, move.mode == \"give\" ? move.recipientName : \"\")") && sh.Contains("Registry.OwedForOthers(AIAgent.Cur.Name, item)"),
+        Program.Check(sm.Contains("AIShare.MarkStepOwed(so.owedItems, k?.key)") && inv.Contains("AIShare.NoteGaveAway(world, player, move.beforeFrom.objectID, moved, move.mode == \"give\" ? move.recipientName : \"\", move.from, move.beforeFrom.variation)") && sh.Contains("Registry.OwedForOthers(AIAgent.Cur.Name, item)"),
             "S28 wiring (K2 · K6 · 8). DepositSteps(false) only the owed the step that just ended made; a confirmed give / drop cuts the owed; AIShare.OwedCount = another's share only");
     }
     static void MemberRequests()

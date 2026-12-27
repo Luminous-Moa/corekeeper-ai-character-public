@@ -5,6 +5,8 @@ internal static partial class TestGroups
     static readonly (string, Action)[] MemoryAndLogging =
     {
         ("MR", MemRecTests.Run),
+        ("FSPAN", FightSpanTests.Run),   // one stretch of being engaged (Core/AIFightSpan.cs)
+        ("BAGMATCH", BagMatchTests.Run),   // what came into a bag and out of what (Core/AIBagMatch.cs, Core/AILootMatch.cs)
         ("FM", FoodMemTests.Run),
         ("RW", RecWriterTests.Run),   // 기록쓰기분리 (2026-11-13): the record writer thread
         ("CHARSAVE", CharSaveTests.Run),   // charsave (2026-11-14): the AI character file through the record writer
@@ -54,6 +56,7 @@ internal static partial class TestGroups
         ("GR", GraveRecoveryTests.Run),
         ("GRR", GraveRepeatTests.Run),   // 무덤 회수 되풀이 2026-11-16: downs at one grave counted; (라): 3 → the brief's rule, 6 → refused
         ("GRW", GraveRecoverWaitTests.Run),   // 무덤 회수 착각 2026-11-23: the pickup wait, recovered = lost ∩ gain since before the hit, recovered / missing in the report, PlayerGrave not listed
+        ("GP", GravePickupNoticeTests.Run),
         ("GRA", GraveAskTests.Run),   // 무덤 도움 요청 (라) 2026-11-16: open_requests, the help say once in 5 minutes or until the host replies
     };
 

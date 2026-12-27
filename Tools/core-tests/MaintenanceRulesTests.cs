@@ -68,6 +68,10 @@ public static class MaintenanceRulesTests
             Program.Check((AIMaintenanceRules.RecoveryReady(newer, applied, queued, observed) == null) == (bits == 11), "recovery requires all tick, applied, queue drain and exact pending observations: " + bits);
         }
         Program.Check(AIMaintenanceRules.RecoveryCompletesUpgrade(true, true, 3, 3) && !AIMaintenanceRules.RecoveryCompletesUpgrade(false, true, 3, 3) && !AIMaintenanceRules.RecoveryCompletesUpgrade(true, false, 3, 3) && !AIMaintenanceRules.RecoveryCompletesUpgrade(true, true, 3, 4), "only already-upgraded pending with the same original goal reference/revision completes upgrade");
+        // slot read, gear in it, the same gear as the record; the record goes on over an unread slot, and leaves with the gear
+        Program.Check(AIMaintenanceRules.LeftoverStep(true, true, false) == AIMaintenanceRules.LeftoverMake && AIMaintenanceRules.LeftoverStep(true, true, true) == AIMaintenanceRules.LeftoverKeep
+            && AIMaintenanceRules.LeftoverStep(true, false, false) == AIMaintenanceRules.LeftoverNone && AIMaintenanceRules.LeftoverStep(false, false, false) == AIMaintenanceRules.LeftoverKeep,
+            "gear left in the own upgrade slot makes one record that follows the slot; an empty slot has none and an unread one changes nothing");
         Salvage();
     }
 
@@ -75,7 +79,7 @@ public static class MaintenanceRulesTests
     static void C(bool ok, string what, string got = "") => Program.Check(ok, got == "" ? what : what + " — got " + got);
     static void Salvage()
     {
-        C(AIMaintenanceRules.Mode("salvage") && !AIMaintenanceRules.Mode("salvage_all") && !AIMaintenanceRules.Mode("reinforce")
+        C(AIMaintenanceRules.Mode("salvage") && !AIMaintenanceRules.Mode("salvage_all") && !AIMaintenanceRules.Mode("strengthen")
             && AIMaintenanceRules.FacilityName("salvage") == "SalvageAndRepairStation" && AIMaintenanceRules.FacilityName("repair") == "SalvageAndRepairStation"
             && AIMaintenanceRules.FacilityName("upgrade") == "UpgradeForge" && AIMaintenanceRules.FacilityName("recover") == "UpgradeForge",
             "SV1. salvage is a maintain mode at the SalvageAndRepairStation; the other modes keep their facility");
@@ -326,7 +330,7 @@ public static class MaintenanceRulesTests
             && src.Contains("if (p.PostedKind == \"salvage\") { SettleSalvage(world, player, s, p, out _); return; }"),
             "SF18. source: the skill and the observer decide by SalvageNext; a posted request left by its skill is settled by the observer with the same rule");
         C(goals.Contains("AIMaintenance.SalvageUnconfirmed(server, player, Goal, out string unconfirmed)") && goals.Contains("EndIn(StepPath.Unconfirmed, unconfirmed, AIMaintenanceRules.SalvageUnconfirmedWhy)")
-            && goals.Contains("AIMaintenance.PinSalvage(server, player, g);") && !features.Contains("ReturnCandidate(")
+            && goals.Contains("AIMaintenance.PinSalvage(server, player, g, pins);") && !features.Contains("ReturnCandidate(")
             && File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIMaintenance.Salvage.cs")).Contains("var c = ReturnCandidate(world, player, null);"),
             "SF19. source: an unconfirmed salvage closes its goal as unknown (not completed); the item is fixed when the goal is set; the take back is the code's own auto take (ReturnCandidate behind AutoTake), not a row added under every goal");
         var unconfirmedResult = AIStepResult.Decide(new StepEndIn { Path = StepPath.Unconfirmed, EndWhy = AIMaintenanceRules.SalvageUnconfirmedWhy });
@@ -424,7 +428,7 @@ public static class MaintenanceRulesTests
         // ---- L2
         bool takeOk = true;
         for (int bits = 0; bits < 16; bits++) takeOk &= AIMaintenanceRules.SalvageTakesOver((bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0) == (bits == 7);
-        C(takeOk && src.Contains("AIMaintenanceRules.SalvageTakesOver(e.Stage == 0,") && src.Contains("e.Goal = g;") && goals.Contains("AIMaintenance.PinSalvage(server, player, g);"),
+        C(takeOk && src.Contains("AIMaintenanceRules.SalvageTakesOver(e.Stage == 0,") && src.Contains("e.Goal = g;") && goals.Contains("AIMaintenance.PinSalvage(server, player, g, pins);"),
             "SF28. L2: the same salvage goal set again while its request is out and not settled takes that request over (its result ends the new goal); not once settled, not another item or station, not when it fixed another item");
         // ---- the room count (review M5: it was in the C# alone)
         const int S = 7, W = 5, X = 9;   // ScrapPart, Wood, a tool
@@ -472,7 +476,7 @@ public static class MaintenanceRulesTests
             "s.SalvageEnded.Stage = done ? 1 : 2;",
             "SetSlotObservation(p, \"분해 요청 게시; 소비/물건·가방 변화 미확인\");\n        s.SalvageEnded = new SalvageEnd { Goal = g, Stage = 0,",
             "if (ended != null) { s.LastResult = ended.Fact + \" 이 목표로는 다시 넣거나 분해하지 않음\"; return null; }",
-            "string target = SalvageSlot(world, player, selection.Slot, activeItem, activeSlot, out item) ?? PinWhy(s, g, item);",
+            "string target = SalvageSlot(world, player, activeSlot, activeItem, activeSlot, out item) ?? PinWhy(s, g, item);",
             "string target = SalvageSlot(world, player, request.SourceSlot, activeItem, activeSlot, out var item) ?? PinWhy(s, g, item); if (target != null) return target;",
             "var ended = EndedFor(s, SalvageGoal()); if (ended != null) return ended.Fact + \" 이 목표로는 다시 넣거나 분해하지 않음\";",
             "if (States.TryGetValue(AIAgent.Cur, out var st) && EndedFor(st, AIGoals.Goal)?.Stage == 1)",
@@ -577,10 +581,10 @@ public static class MaintenanceRulesTests
             "C2-5b. StepPendingLoss preserves pending with 0 auto-abandons across other->readFail->intact and other->slotMismatch");
 
         C(!menu.Contains("customHead")
-            && maint.Contains("AIInventoryMenu.IdleTakeRow(world, player, observation, ObjectID.ScrapPart, take, c.Key, currentKey, out var refused, allowed: c.May);")
-            && maint.Contains("words = AIRepairFacts.FetchWords(row.itemCount, c.Key, shortBy);")
+            && maint.Contains("AIInventoryMenu.IdleTakeRow(world, player, observation, next.Cost.Item, take, c.Key, currentKey, out var refused, allowed: c.May);")
+            && maint.Contains("words = AIRepairFacts.FetchWords(row.itemCount, c.Key, next.ShortBy, chosen.Mode, next.Item);")
             && !maint.Contains("WithoutIdleHead"),
-            "C2-6. ScrapFetch makes its shortage words from the row IdleTakeRow returned (the row's own count), with no head passed in");
+            "C2-6. MaterialFetch makes its shortage words from the row IdleTakeRow returned (the row's own count), with no head passed in");
 
         int widenAt = loop.IndexOf("if (AIBaseWidenRun.Owns(server, player, now)) return;", StringComparison.Ordinal);
         int flushAt = loop.IndexOf("FlushMaintenanceAutoExits(server, player, now);", StringComparison.Ordinal);

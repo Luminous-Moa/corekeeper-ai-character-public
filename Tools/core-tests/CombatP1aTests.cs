@@ -152,7 +152,7 @@ public static class CombatP1aTests
         int lvAt = bh.IndexOf("var lv = CombatScriptLeave(server, player, now, run, taking, safety, retakeWaits);", StringComparison.Ordinal), engAt = bh.IndexOf("pass = AICombatRules.Engage(", StringComparison.Ordinal);
         Program.Check(lvAt > 0 && engAt > lvAt && bh.Contains("st.MeleeSlot = AICombatArms.PickAtTake(server, player, held, st, now, out run.WeaponName);") && bh.Contains("CombatScriptSkill.FleeCanStart(server, player, sense, hf, st, now)") && bh.Contains("ans = AICombatHandoff.CannotFleeAnswer(cat, st.HasArm, st.BossFlee);"),
             "CSF P1a wiring (3.5.1-4, R2-B1 · R2-I4): the leave is judged before the engage, the take picks the real weapon and plans the flight there; no way → the 'cannot flee' answer at that frame");
-        Program.Check(ru.Contains("var arms = AICombatArms.Read(server, player, null);") && ru.Contains("int targetHits = AICombatDecide.PeekHitsToKill(arms, target.Hp, me, AICombatArms.ReductionOf(server, target), P, out _);") && ru.Contains("f.Taken = ReckonTaken(server, player, foe, st, now, seenMax, out f.MyMaxHp);") && ru.Contains("return AICombatFacts.Taken(TakenIn(server, player, foe, MyEffects(server, player, now), myMaxHp, seenMax >= 0 ? seenMax : st.OneHitSeen, st.WeaponSlot, now), CombatScriptParams.Default);")   /* ⑥r 검수 1 차단 1: seenMax only from the many body (1:1: st.OneHitSeen) */,
+        Program.Check(ru.Contains("var arms = AICombatArms.Read(server, player, null);") && ru.Contains("int targetHits = AICombatDecide.PeekHitsToKill(arms, target.Hp, me, AICombatArms.ReductionOf(server, target), P, out _, AIGearSets.WeaponNow);") && ru.Contains("f.Taken = ReckonTaken(server, player, foe, st, now, seenMax, out f.MyMaxHp);") && ru.Contains("return AICombatFacts.Taken(TakenIn(server, player, foe, MyEffects(server, player, now), myMaxHp, seenMax >= 0 ? seenMax : st.OneHitSeen, st.WeaponSlot, now), CombatScriptParams.Default);")   /* ⑥r 검수 1 차단 1: seenMax only from the many body (1:1: st.OneHitSeen) */,
             "CSF P1a wiring: the leave check's swings left by a read-only pick; the engage / escape rows read the same one-hit sources");
         Program.Check(se.Contains("k.OneHitData = AICombatFacts.KindOneHit(gm, out k.OneHitKind);") && se.Contains("f.Level = em.GetComponentData<LevelCD>(e).level;") && se.Contains("level={k.Level0}"),
             "CSF P1a wiring (3.5.1-2, 7절): the kind's record damage, the enemy's LevelCD (kind line level=)");
@@ -298,7 +298,7 @@ public static class CombatP1aTests
         }
         // S5: the retry's gap 1 → 2 → 4 → 4 s and no line per failed try; S9: the retry ends when the enemy turned away; S6: the watch switch's release is an emergency one
         Program.Check(Math.Abs(AICombatScript.FleeRetryGap(0, P) - 1f) < 1e-4f && Math.Abs(AICombatScript.FleeRetryGap(1, P) - 2f) < 1e-4f && Math.Abs(AICombatScript.FleeRetryGap(2, P) - 4f) < 1e-4f && Math.Abs(AICombatScript.FleeRetryGap(5, P) - 4f) < 1e-4f
-            && sk.Contains("if (AICombatRules.CannotFleeNow(sense, _st, now, true) || !FleeCanStart(server, player, sense, target, _st, now, true))"),
+            && sk.Contains("if (AICombatRules.CannotFleeNow(sense, _st, now, true) || !FleeCanStart(server, player, sense, target, _st, now, true, requireExit: true))"),
             "CSW 검수 1 S5: the flight is tried again 1, 2, 4, 4 … s apart, a failed try writes no cannotflee line");
         Program.Check(sk.Contains("COMBAT-SCRIPT fleeRetry end fight=#") && !sk.Contains("AICombatSwitch.Watch"),
             "CSW 검수 1 S9: the flight tried again ends its stretch when the enemy turned away; combatwatch.on removed");
@@ -422,9 +422,9 @@ public static class CombatP1aTests
             "CSF ace247e3 결함 1 wiring: the sense reads a burn on me (Burning's value × its ticks left); the script's one hit and 'hp onehit' use the same");
         // 결함 2: the cause — the Shaman (range 15) was past the sense's 12 tiles at the aggro end; a ranged kind is read to 18 tiles
         Program.Check(P.RangedSenseTiles >= 15f + P.RangedClearPad && P.RangedSenseTiles > P.SenseTiles
-            && se.Contains("if (d > P.SenseTiles && !(d <= P.RangedSenseTiles && RangedKindAt(em, ents[i])) && !bossInRange && !AIBrain.CombatScriptIsGuarding(ents[i])) continue;")
+            && se.Contains("if (d > P.SenseTiles && !(d <= P.RangedSenseTiles && RangedKindAt(em, ents[i])) && !bossInRange && !AIBrain.CombatScriptIsGuarding(ents[i]) && !(d <= P.RangedSenseTiles && AIBrain.CombatScriptIsBaseFoe(ents[i]))) continue;")
             && se.Contains("bool bossInRange = em.HasComponent<BossCD>(ents[i])")
-            && se.Contains("return k.Known && (k.Range || k.Beam || k.Mortar || k.RangeMax > 0f);"),
+            && se.Contains("return k.Known && k.IsRanged;"),
             $"CSE ace247e3 결함 2: a ranged kind stays in the sense to {P.RangedSenseTiles} tiles (≥ range 15 + 1.5) — held #5's end at 15.8 tiles from the take had no Shaman in a 12-tile sense");
         // 결함 4: the end line says why the ranged enemy no longer holds the flight
         Program.Check(AICombatFlee.RangedOutWhy(false, 0f, false, 0f, 15f, P) == "감각 밖" && AICombatFlee.RangedOutWhy(true, 11f, false, 10f, 15f, P) == "10초 기억 지남"
@@ -541,7 +541,7 @@ public static class CombatP1aTests
         // No-progress door is handled via shared HandleStuck without releasing to the decider.
         string sk = Code(Src("AICombatScriptSkill.cs")), sj = Code(Src("AICombatScriptSkill.Jump.cs"));
         Program.Check(sk.Contains("return HandleStuck(server, player, sense, target, sw, now, oneSided);")
-            && sk.Contains("return Leave(server, player, sense, target, why, now, false, true);")
+            && sk.Contains("return Leave(server, player, sense, target, why, now, false, true, stuck: true);")
             && !sk.Contains("_st.Release("),
             "CHO stuck handling: no-progress routes through shared HandleStuck -> Leave without releasing to the decider");
         Program.Check(sk.Contains("else if (a == CombatHandAnswer.FightOn) { ResetFightOnClocks(now); return BodyInput.Idle; }") && sk.Contains("_st.RestartProgressClock(now);") && sj.Contains("_st.JumpKeepingAway = o.State == CombatJumpState.KeepAway || o.State == CombatJumpState.Relocate;"),

@@ -41,7 +41,7 @@ export async function driveF7(T, kg, bridge = new URL('../', import.meta.url)) {
   const reply = (answer) => ({ ok: true, text: JSON.stringify(answer), ms: 1, detail: '' });
   const cases = [];
   async function check(rid, options = {}) {
-    const { direct = null, cut = false, original = false, cleared = false, area = null, entry = false, prefetch = false } = options;
+    const { direct = null, cut = false, original = false, cleared = false, area = null, prefetch = false } = options;
     const input = original ? seven : area ? area.events : events;
     const root = path.join(T, `f7-${rid}`), dir = path.join(root, world, 'claude');
     fs.mkdirSync(dir, { recursive: true });
@@ -55,18 +55,17 @@ export async function driveF7(T, kg, bridge = new URL('../', import.meta.url)) {
     }));
     const turns = [], queries = area ? area.queries : original ? [follow, rule] : [qGoal, direct ? near : follow, rule];
     const answer = area?.goal ?? goal;
-    const env = { MEM_FRONT: '1', MEM_FRONT_NEW: '1', MEM_FRONT_GATE_N: '1' };
-    if (cut) env.MEM_FRONT_N = area ? 'follow:0' : 'follow:1';
-    if (entry) env.MEM_FRONT_ENTRY_MAX = '340';
-    if (options.safe) env.MEM_FRONT_SAFE_MAX = '1000';
-    const front = createFront({ logsDir: root, readKey: false, env,
-      gate: async () => ({ ok: true, pPast: 1, pGame: 1, ms: 1 }), call: async () => reply({ recall: queries }) });
+    const env = { MEM_FRONT: '1', MEM_FRONT_GATE_N: '1' };
+    // the front asks these queries and picks every line of theirs; cut: of the followed attempt (query 2) only what is no failure
+    const picked = (text) => text.split('\n').map((l) => /^(\d+)\.\d+ /.exec(l)).filter((m) => m && !(cut && m[1] === '2' && (area || !m.input.includes('[e:538]')))).map((m) => m[0].trim());
+    const front = createFront({ logsDir: root, readKey: false, env, gate: async () => ({ ok: true, pPast: 1, pGame: 1, ms: 1 }),
+      open: () => { let n = 0; return { say: async (text) => reply(n++ ? { decision: 'answer', found: 'x', lines: picked(text) } : { decision: 'recall', recall: queries }) }; } });
     const responses = [];
     let log, warming = prefetch;
     const plan = createPlan({
-      MEMBERS: { claude: { cli: 'claude', name: 'Claude' } }, cfg: { aiPlayers: root, prefetchTtlMin: 30, memoryIndex: true, recall: true },
+      MEMBERS: { claude: { cli: 'claude', name: 'Claude' } }, cfg: { aiPlayers: root, prefetchTtlMin: 30, recall: true },
       game, memTime: true, selector: area?.synthetic ? null : createSelector({ game, briefRaw }), briefFor: () => briefRaw.replaceAll('{{name}}', 'Claude'),
-      front, failRecheck: createFailRecheck({ logsDir: root }), busy: new Set(), DEADLINE_SEC: 120, p90Sec: () => 10, lat: { claude: [] },
+      front, failRecheck: createFailRecheck({ logsDir: root }), busy: new Set(),
       preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true }) }, log: p => { log = p; }, recallLog: () => {},
       call: async (member, brief, turn) => {
         if (warming) return reply({ for: { report: rid - 1, goal_rev: 1 }, decision: 'hold', prefetch: [{ q: 'follow', id: 'e:543' }] });
@@ -142,12 +141,10 @@ export async function driveF7(T, kg, bridge = new URL('../', import.meta.url)) {
   await check(71, { area: { ...seed, text: '@Claude 심기 RootSeed 2칸이라고 했어?' } });
   await check(72, { area: area(true) });
   await check(73, { area: { ...seed, queries: [rule] }, prefetch: true });
-  await check(74, { area: { ...seed, text: '@Claude 네가 거둔 자리가 어디야?' }, entry: true });
   const chat = { id: 547, world, sess, char: 'claude', src: 'host', t: 1796894120, play: 3120, kind: 'chat',
     d: { from: 'Luminous', role: 'host', text: '심기 RootSeed 2칸', tile: [7, -8] } };
   await check(75, { area: { ...seed, events: [...seed.events, chat], queries: [success, { q: 'follow', id: 'e:547' }, rule] } });
   await check(76, { area: { ...seed, queries: [success, { q: 'follow', id: 'e:546' }, rule] } });
-  await check(77, { area: { ...seed, queries: [success, { q: 'follow', id: 'e:543' }, rule] }, safe: true });
   await check(78, { area: { ...seed, text: '@Claude 심기 RootSeed 2칸이라고 했어?',
     evidence: '목표 막힘: 농사 심기 RootSeed · where=rect:9,-6,10,-4 — 범위 안 심을 빈 칸 0(한 칸 제외, Crystal)',
     eventFailRefs: [{ id: 545 }] } });

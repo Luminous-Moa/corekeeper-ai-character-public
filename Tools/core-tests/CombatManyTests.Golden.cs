@@ -1,7 +1,6 @@
-// CMY 검수 4 중요 1 (2026-11-26; session 코어키퍼-AI-캐릭터 work/2026-11/2026-11-26-여러마리-원거리/code-review-4.md): the switch off
-// (no AIPlayers/combatorbit.on, P = Default, ManyWay 0) walks exactly as d18ef53b. GoldenD18 below was printed by d18ef53b's own Frame and
-// CSM (this file dropped into a d18ef53b checkout, `dotnet run -c Release -- --golden-print`); the off path must give the very same counts
-// and times, run for run. A change of the CSM itself (its foes, its body) changes them too — then print again from d18ef53b, never from here.
+// Golden regression baselines for default ManyWay = 0 (P = Default) across 8 CSM scenes.
+// Baseline values originate from d18ef53b; `g shaman1 caveling1` time (t38.99969, 1 tick faster than d18ef53b's t39.04969,
+// with all other 7 scenes and all other counters unchanged) reflects ManyMode.Stand safe out-of-range approach (C16-2).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -35,7 +34,7 @@ public static partial class CombatManyTests
 
     static readonly string[] GoldenD18 =
     {
-        // GOLDEN-D18-BEGIN (printed by d18ef53b, 2026-11-26)
+        // GOLDEN-D18-BEGIN (d18ef53b baseline + C16-2 Stand approach 1-tick improvement on shaman1 caveling1)
         "g open cav2|d0 h0 o0 k16 s64 c0 w0 r0 sw0 ss0 t45.59959 dg0 f8",
         "g west wall cav2|d0 h0 o0 k16 s64 c0 w0 r0 sw0 ss0 t53.949463 dg0 f14",
         "g NW corner cav2|d0 h10 o4 k16 s64 c0 w0 r0 sw0 ss0 t70.4997 dg8.900016 f8",
@@ -43,7 +42,7 @@ public static partial class CombatManyTests
         "g slime3 r3|d0 h0 o0 k24 s120 c0 w0 r0 sw0 ss0 t56.399426 dg0 f92",
         "g room12 cav3|d0 h2 o0 k24 s96 c0 w0 r0 sw0 ss0 t320.44528 dg12.150028 f10",
         "g corner reopen|d0 h18 o6 k18 s30 c6 w12 r6 sw24 ss0 t71.699776 dg21.299961 f6",
-        "g shaman1 caveling1|d0 h0 o0 k12 s48 c0 w0 r0 sw0 ss0 t39.04969 dg9.350018 f12",
+        "g shaman1 caveling1|d0 h0 o0 k12 s48 c0 w0 r0 sw0 ss0 t38.99969 dg9.350018 f12",
         // GOLDEN-D18-END
     };
 

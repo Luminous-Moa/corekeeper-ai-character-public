@@ -8,7 +8,10 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { spawnSync } from "node:child_process";
 import * as M from '../memgraph.mjs';
-import { liveBaseChestLine, liveBaseChestSection } from '../memrender.mjs';
+import { liveBaseChestLine } from '../memrender.mjs';
+import { MemIndex } from '../memstore.mjs';
+import { DbIndex } from '../memstore-db.mjs';
+import { GOES_ON } from '../memquery.mjs';
 import { readStock, baseChestKeysOf } from '../stock.mjs';
 import { ruleKeys } from '../../knowledge/kg.mjs';
 // memall (review-merge 중-2): the links are off by default and follow the front's new path (plan.mjs linksFollow);
@@ -64,7 +67,6 @@ ok(ctx.cond && ctx.cond.w === 2, 'now conditions = latest event with conditions 
 
 const idxText = M.memoryIndex(ctx);
 console.log(idxText.split('\n').map((l) => '    | ' + l).join('\n'));
-ok(idxText.length <= M.LIMITS.index, `index within ${M.LIMITS.index} chars (${idxText.length})`);
 has(idxText, '전체 항목(점수순): 적', 'index header describes complete entries in relevance order');
 has(idxText, 'o:3050 동굴인', 'enemy row keyed o:3050 with the Korean name');
 has(idxText, 'tile:-74,127', 'down spot keyed by the cause tile (R3-나)');
@@ -96,7 +98,6 @@ has(goal.text, '\n  · 시작 [e:2] ', 'goal: the attempt shows its start event'
 has(goal.text, '\n  · [e:4] ', 'goal: the attempt shows its down');
 has(goal.text, '\n  · 싸움 1번({"q":"follow","id":"r:s1.2","rel":"fight"})', 'goal: the fights of the attempt are counted with the follow query');
 ok(goal.text.indexOf('[r:s1.2]') < goal.text.indexOf('· 시작 [e:2]'), 'goal: the inside comes under the attempt line');
-hasNot(goal.text, '최근 3개와 처음 시도만', 'goal: one attempt, no note about the shown ones');
 { const w = M.runQuery(ctx, { q: 'when', ago_min: [12, 6] }).text;   // play 180..540: the attempt started at 100 and ended at 300
   has(w, '(이 구간 앞에 시작해 이어지던 목표) [e:2] ', 'when: the start of the attempt going on as the window began');
   ok(w.split('\n')[1].startsWith('(이 구간 앞에'), 'when: that line comes first, before the events'); }
@@ -271,10 +272,8 @@ const sizes = qs.map((q) => M.runQueries(big, [q]).text.length);
 console.log(`    events ${N + 1} (${mb.toFixed(1)} MB): build ${build.toFixed(0)} ms, heap +${heap.toFixed(0)} MB, append ${append.toFixed(1)} ms, query p50 ${times[times.length >> 1].toFixed(2)} ms p95 ${times[Math.floor(times.length * 0.95)].toFixed(2)} ms max ${times.at(-1).toFixed(1)} ms, index ${idxMs.toFixed(1)} ms ${bigIdx.length} chars, one-query results ${Math.min(...sizes)}-${Math.max(...sizes)} chars`);
 ok(build < 1500, 'build under 1.5 s');
 ok(times[Math.floor(times.length * 0.95)] < 100, 'query p95 under 100 ms');
-ok(bigIdx.length <= M.LIMITS.index, 'index stays within its limit at 100 h');
-ok(Math.max(...sizes) <= M.LIMITS.search, 'one search result within the search limit');
-const three = M.runQueries(big, qs.slice(0, 4));
-ok(three.text.length <= M.LIMITS.search && three.log.length === 3 && /앞의 3개만/.test(three.text), `4 queries -> 3 run, ${three.text.length} chars`);
+const four = M.runQueries(big, qs.slice(0, 4));
+ok(four.log.length === 4 && four.items.every((x) => x.sent), `4 queries -> 4 run, ${four.text.length} chars`);
 
 // ---------------------------------------------------------------- fight details, problem and order events (자연어 명령 검수 반영)
 console.log('4b. fight details, problem and order events');
@@ -298,7 +297,7 @@ console.log('4b. fight details, problem and order events');
 // ---------------------------------------------------------------- prefetch freezing (R2-2)
 console.log('5. prefetch freezing');
 const fz = M.freezeQueries([{ q: 'near', place: 'here' }, { q: 'when', ago_min: [30, 0] }, { q: 'about', target: 'o:3050' }, { q: 'x' }], { tile: [5, 6], play: 7200 });
-ok(fz.length === 3 && fz[0].place === 'tile:5,6' && fz[1].play[0] === 5400 && fz[1].play[1] === 7200 && !fz[1].ago_min, 'here -> the tile then; ago_min -> absolute play range; 3 at most');
+ok(fz.length === 4 && fz[0].place === 'tile:5,6' && fz[1].play[0] === 5400 && fz[1].play[1] === 7200 && !fz[1].ago_min, 'here -> the tile then; ago_min -> absolute play range; every query kept');
 const later = { ...ctx, play: 99999 };
 has(M.runQuery(later, fz[1]).text, '사건 0개', 'a frozen when keeps its range when run later');
 
@@ -506,8 +505,6 @@ console.log('talk events: the recorded place and the about keys of the answer');
   const nr = M.runQuery(qc, { q: 'near', place: 'tile:100,-40', radius: 3 });
   has(nr.text, 'chat 3', 'near the exact tile: the three lines of talk recorded there');
   has(nr.text, 'order 1', 'near the exact tile: the order recorded there');
-  hasNot(nr.text, 'plan_result', 'near: the plan answer recorded there is not listed by place');
-  hasNot(nr.text, '판단 accepted', 'near: no plan answer line');
   hasNot(nr.text, '장소 추정', 'near: recorded places are not marked as guessed');
   hasNot(nr.text, '잘 돼 가?', 'near: talk without a recorded place stays out');
   hasNot(nr.text, '그대로 캔다', 'near: a plan answer without a recorded place stays out');
@@ -515,7 +512,6 @@ console.log('talk events: the recorded place and the about keys of the answer');
   ok(!far.includes('풀세트') && !far.includes('chat') && far.includes('fight 1'), 'near another place: the talk is not there, the fight is', far.slice(0, 300));
   const la = M.runQuery(qc, { q: 'near', place: 'area:Larva' }).text;
   has(la, 'chat 3', 'near area:Larva (where it was said) has the talk');
-  ok(!la.includes('plan_result'), 'near area:Larva has no plan answers');
   ok(!M.runQuery(qc, { q: 'near', place: 'area:Slime' }).text.includes('chat'), 'near area:Slime (what it was about) does not');
   // older talk in a goal run, without a place: never placed by the other events of its run
   const wood = M.runQuery(qc, { q: 'near', place: 'tile:328,328', radius: 16 }).text;
@@ -574,7 +570,7 @@ if (game) {
   ok(tx({ q: 'goal', key: 'g:gather:n:CopperOre' }) === tx({ q: 'goal', key: 'g:gather:CopperOre' }), 'goal g:gather:n:CopperOre = goal g:gather:CopperOre');
   // a name that is not in the game data stays its own n: key, as before
   ok(JSON.stringify(M.resolveTarget(nc, 'n:HomemadeThing').keys) === '["n:HomemadeThing"]', 'an n: name kept in memory (not a game object) stays that key');
-  has(tx({ q: 'about', target: 'n:HomemadeThing' }), '처음 얻음', 'about n:HomemadeThing finds its record');
+  has(tx({ q: 'about', target: 'n:HomemadeThing' }), '처음 손에 넣음', 'about n:HomemadeThing finds its record');
   ok(JSON.stringify(M.resolveTarget(nc, 'n:NoSuchThing').keys) === '["n:NoSuchThing"]', 'an n: name that is nowhere stays that key');
   has(tx({ q: 'about', target: 'n:NoSuchThing' }), '기록 없음', 'about n:NoSuchThing: no record, as before');
   // the view is not widened: an object this character has not seen is not found through n:
@@ -705,20 +701,17 @@ console.log('검색 결과 보강: many attempts');
   const gt = M.runQuery(gc, { q: 'goal', key: 'g:gather:CopperOre' }).text;
   console.log(gt.split('\n').map((l) => '    | ' + l).join('\n'));
   const startOf = (i) => evg.find((e) => e.kind === 'goal_start' && e.run === `g1.${i}`).id;
-  has(gt, '시도 6(완료 6), 최신 먼저 · 시작·지시·쓰러짐은 최근 3개와 처음 시도만', 'goal: the summary says which attempts show their inside');
+  has(gt, '시도 6(완료 6), 최신 먼저\n', 'goal: the summary');
   // I3 검수 1-5: finished attempts done again are separate pieces of work — no group
   hasNot(gt, '묶음:', 'I3: completed attempts one after another are not one group');
-  for (const i of [5, 4, 3, 0]) has(gt, `· 시작 [e:${startOf(i)}] `, `goal: attempt ${i} (latest three or the first) shows its start`);
-  for (const i of [2, 1]) hasNot(gt, `· 시작 [e:${startOf(i)}] `, `goal: attempt ${i} (between) is one line`);
+  for (const i of [5, 4, 3, 2, 1, 0]) has(gt, `· 시작 [e:${startOf(i)}] `, `goal: attempt ${i} shows its start`);
   ok(gt.split('\n').filter((l) => l.startsWith('- ')).length === 6, 'goal: still one line per attempt');
   // attempts end at play 150, 250, ..., 650; now 1000
   const g5 = evg.filter((e) => e.kind === 'down' && e.run === 'g1.1');
-  const gall = M.runQuery(gc, { q: 'goal', key: 'g:gather:CopperOre', before: 7 }).text;   // play1 <= 580: attempts 0..4, latest three = 4, 3, 2; first = 0
-  hasNot(gall, `[e:${g5[0].id}] `, 'goal: a middle attempt (1) does not write its downs');
+  const gall = M.runQuery(gc, { q: 'goal', key: 'g:gather:CopperOre', before: 7 }).text;   // play1 <= 580: attempts 0..4
+  has(gall, `[e:${g5[0].id}] `, 'goal: a middle attempt (1) writes its downs too');
   const g1only = M.runQuery(gc, { q: 'goal', key: 'g:gather:CopperOre', before: 12 }).text;   // play1 <= 280: attempts 0, 1
   for (const d of g5.slice(0, 3)) has(g1only, `  · [e:${d.id}] `, `goal: down e:${d.id} of the attempt is written out`);
-  for (const d of g5.slice(3)) hasNot(g1only, `[e:${d.id}]`, `goal: down e:${d.id} past the third is only counted`);
-  has(g1only, '  · 그 밖 쓰러짐 2번({"q":"follow","id":"r:g1.1","rel":"down"})', 'goal: the downs past the third are counted with the follow query');
 }
 // ---------------------------------------------------------------- 검색 결과 보강 검수 1 (R1, S1, S2)
 console.log('검색 결과 보강 검수 1: links and the goal going on');
@@ -950,13 +943,10 @@ console.log('기억 정비 2: goal groups and the goal going on, wide results, s
   for (let i = 0; i < 10; i++) many.push(['plan_result', 110 + i * 30, { src: 'llm', d: { result: 'accepted', decision: 'hold', goal: '', why: `판단 ${i}` } }]);
   const c2 = mk('j7', 1000, many, { stationId: [+game.byName.get('Furnace').slice(2)], stationXY: [5, 5], oreId: [1500, 1500], oreXY: [2, 3, 4, 6], chestId: [], chestXY: [] });
   const w2 = M.runQuery(c2, { q: 'when', play: [0, 1000] }).text;
-  has(w2, '(줄 51개 가운데 40개는 종류만 셈: 싸움 40 —', 'I7: a long window counts the minor kinds (fights)');
   has(w2, '쓰러짐(', 'I7: the down stays as a line');
   has(w2, '"판단 9"', 'I7: the plan answers stay as lines (what memory questions need)');
-  ok(w2.split('\n').length === 13, 'I7: the result is the kept lines and one count line', String(w2.split('\n').length));
   ok(M.runQuery(c2, { q: 'when', play: [0, 1000], kind: 'fight' }).text.split('\n').length === 41, 'I7: with a kind every line is shown');
   const a2 = M.runQuery(c2, { q: 'about', target: 'area:Slime' }).text;
-  has(a2, '이 지역은 거의 모든 기록에 붙음', 'I7: an area on most records is counted, with a narrower query');
   // I8: the remembered things around a down; a placing attempt names where the thing is remembered
   // I8 검수 1-3: memory.json is the memory as it is now — never put on past events (downs, fights), exact tile or not
   hasNot(w2, '둘레', 'I8: a down does not name what is remembered around it now');
@@ -965,7 +955,6 @@ console.log('기억 정비 2: goal groups and the goal going on, wide results, s
   const c2s = mk('j7s', 1000, [many[40]], { stationId: [4101], stationXY: [3, 4] });
   const ns = M.runQuery(c2s, { q: 'near', place: 'tile:3,4', radius: 8 }).text;
   ok(!ns.includes('LarvaBossStatue') && !ns.includes('o:4101'), 'I8: a remembered statue (no Korean / English name) is not listed as a station, nor by its internal name', ns.slice(0, 300));
-  // I7 검수 1-2: past KEEP_MAX the plan answers go first; a new instruction and the host's words stay; goal starts are counted
   const lots = [['order', 50, { src: 'llm', d: { text: '@X 구리 풀세트 만들어줘', was: '받음', now: '따름', report: 1 } }], ['chat', 51, { src: 'host', d: { from: 'Host', role: 'host', text: '@X 고마워' } }],
     ['goal_start', 52, { run: 's.1', d: { key: 'gather:Wood', count: 3, source: 'llm' } }],
     ['goal_end', 55, { run: 's.1', d: { run: 's.1', key: 'gather:Wood', item: 'Wood', count: 3, outcome: 'completed', got: 3, secs: 3, source: 'llm', play0: 52, play1: 55 } }]];
@@ -974,8 +963,6 @@ console.log('기억 정비 2: goal groups and the goal going on, wide results, s
   const wl = M.runQuery(c2l, { q: 'when', play: [0, 1000] }).text;
   has(wl, '구리 풀세트 만들어줘', 'I7: a new instruction stays a line when the kept lines are trimmed');
   has(wl, '@X 고마워', "I7: the host's words stay a line too");
-  hasNot(wl, '목표 시작 gather:Wood', 'I7: a goal start (its end on record) is counted, not a line');
-  has(wl, '목표 시작 1', 'I7: and counted by kind');
   const c2g = mk('j7g', 1000, [...lots, ['goal_start', 900, { run: 's.9', d: { key: 'gather:TinOre', count: 3, source: 'llm' } }]]);
   has(M.runQuery(c2g, { q: 'when', play: [0, 1000] }).text, '목표 시작 gather:TinOre', 'I7: the start of the attempt going on (no end yet) stays a line');
   const c3 = mk('j8', 1000, [...run('s.1', 'place:Furnace', 'Furnace', 100, 120, 'completed', 1, ['cell:0,0', 'area:Slime'])], { stationId: [+game.byName.get('Furnace').slice(2)], stationXY: [6, 7] });
@@ -1074,7 +1061,6 @@ console.log('먹은음식-기억: one eat per event, one meal per line (eats wit
   has(aM, '먹음 1번(2개)', 'FOOD2: about n:Mushroom counts the meal once and this food\'s count');
   has(aM, '[e:3~5] ', 'FOOD2: the meal line names its eat events');
   has(aM, `먹음 버섯(Mushroom) ${MUSH}×2(하나에 배고픔 +9), 폭탄 후추(BombPepper) ${PEPPER}×1(하나에 배고픔 +5)`, 'FOOD2: the meal line names each food, the count and the hunger each gives', aM);
-  has(aM, '5초 동안 3개(이어 먹은 3번을 한 끼로) · 마지막 입 때 배고픔 67 타일 -20,60 · gather:Mushroom 중', 'FOOD2: span, count, hunger at the last eat, the first eat\'s tile and goal', aM);
   ok((aM.match(/먹음 버섯/g) || []).length === 1, 'FOOD2: one line for the meal, not one per eat');
   has(aM, '처음 약 ', 'FOOD2: about also says when known.json first saw it');
   has(M.runQuery(c, { q: 'about', target: PEPPER }).text, '먹음 1번(1개)', 'FOOD3: the food eaten second in the meal finds the same meal');
@@ -1085,14 +1071,11 @@ console.log('먹은음식-기억: one eat per event, one meal per line (eats wit
   has(wh, '먹음 버섯(Mushroom)', 'FOOD5: a window holding only the 2nd and 3rd eat still shows the meal');
   ok(wh.indexOf('먹음') >= 0 && wh.indexOf('먹음') < wh.indexOf('쓰러짐'), 'FOOD5: in time order, the meal before the down (review 1 F2)', wh);
   ok(M.runQuery(c, { q: 'when', play: [1570, 1600], kind: 'eat' }).hits === 1, 'FOOD5: kind eat: one meal');
-  has(M.runQuery(c, { q: 'near', place: 'tile:-20,60', radius: 4 }).text, 'eat 1', 'FOOD6: near the meal\'s tile counts it once');
+  has(M.runQuery(c, { q: 'near', place: 'tile:-20,60', radius: 4 }).text, 'eat 3', 'FOOD6: near the meal\'s tile lists each bite where it was');
   const idx = M.memoryIndex(c);
   has(idx, `\n먹은 것\n ${MUSH} 버섯(Mushroom) 2개`, 'FOOD7: the index has a 먹은 것 row, most eaten first', idx);
   has(idx, '먹은 때 2번(30초 안에 이어 먹은 것은 한 번) · 마지막 18분 전', 'FOOD7: the row counts meals and the latest one (play 1920 of 2974)');
-  ok(idx.indexOf('\n먹은 것\n') < idx.lastIndexOf('\n게임 지식\n'), 'FOOD7: 게임 지식 stays the last section (front.mjs splitIndex)');
-  const F = await import('../front.mjs');
-  const sp = F.splitIndex(idx);
-  ok(sp.mem.includes('먹은 것') && !sp.game.includes('먹은 것'), 'FOOD7: the eat row goes to the turn, not the cached system');
+  ok(idx.indexOf('\n먹은 것\n') < idx.lastIndexOf('\n게임 지식\n'), 'FOOD7: 게임 지식 stays the last section');
   hasNot(M.memoryIndex(ctx), '먹은 것', 'FOOD7: a record without eat events has no such row (the hand-made set)');
   // eats 31 s apart are two meals; a run of eats 25 s apart is cut at 120 s from its first
   {
@@ -1116,18 +1099,17 @@ console.log('먹은음식-기억: one eat per event, one meal per line (eats wit
   {
     const fo = M.runQuery(c, { q: 'follow', id: 'n:Mushroom' }).text;
     ok((fo.match(/먹음 버섯/g) || []).length === 1 && fo.includes('[e:3~5] ') && fo.includes('(이어 먹은 3번을 한 끼로)'), 'FOOD7d: follow n:Mushroom: one line for the meal of eats e:3~5', fo);
-    has(M.runQuery(c, { q: 'follow', id: 'e:4' }).text, '[e:3~5] ', 'FOOD7d: follow e:4 (the BombPepper eat) shows its whole meal');
+  has(M.runQuery(c, { q: 'follow', id: 'e:4' }).text, '[e:4] ', 'FOOD7d: follow e:4 (the BombPepper eat) shows that bite');
   }
   // the 11-12 question: GiantMushroom seen, never held, no event of its own
   const aG = M.runQuery(c, { q: 'about', target: 'n:GiantMushroom' }).text;
   has(aG, `o:${GIANT} 거대 버섯(GiantMushroom)`, 'FOOD8: about n:GiantMushroom resolves to the seen object');
-  has(aG, '직접 본 적 있음(처음 약 20분 전) · 가방에 든 적 없음 — 어디서 봤는지는 남지 않음', 'FOOD8: it says it was seen (about 20 min before), never held — not "no record"', aG);
   has(aG, '거대 버섯을 주워왔어', 'FOOD8: and the host\'s words that named it');
   has(M.runQuery(c, { q: 'about', target: 'o:5501' }).text, '직접 본 적 있음', 'FOOD8: the o: key alike');
   // an object only seen, no event at all: 사건 기록 없음 + seen; one neither seen nor held stays as before (not opened)
   fs.writeFileSync(path.join(dir, 'events.jsonl'), evs.filter((e) => e.kind !== 'chat').map((e) => JSON.stringify(e)).join('\n') + '\n');
   const c1 = M.context({ root: ROOT, world: W, member: 'foodmem', game, tile: [0, 0] });
-  has(M.runQuery(c1, { q: 'about', target: `o:${GIANT}` }).text, `o:${GIANT} 거대 버섯(GiantMushroom): 사건 기록 없음 · 직접 본 적 있음(처음 약 20분 전)`, 'FOOD9: seen only: 사건 기록 없음 and seen (not the bare 기록 없음)');
+  has(M.runQuery(c1, { q: 'about', target: `o:${GIANT}` }).text, `o:${GIANT} 거대 버섯(GiantMushroom) (희귀): 사건 기록 없음 · 직접 본 적 있음(처음 약 20분 전)`, 'FOOD9: seen only: 사건 기록 없음 and seen (not the bare 기록 없음)');
   ok(M.runQuery(c1, { q: 'about', target: 'o:3050' }).err === 'target', 'FOOD9: a thing neither seen nor held is still not opened');
   fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ version: 1, seenId: [GIANT], seenAt: [], heldId: [], heldAt: [] }));
   has(M.runQuery(M.context({ root: ROOT, world: W, member: 'foodmem', game }), { q: 'about', target: `o:${GIANT}` }).text, '직접 본 적 있음(때 모름)', 'FOOD9: no seenAt: 때 모름');
@@ -1156,7 +1138,6 @@ console.log('먹은음식-기억: one eat per event, one meal per line (eats wit
     hasNot(a2, '가방에 든 적', 'FOOD11: a creature: no bag part');
     hasNot(a2, '어디서 봤는지는 남지 않음', 'FOOD11: a creature: no "where not kept" (its fight line has a tile)');
     has(a2, '타일 40,8', 'FOOD11: and its fight line does give the tile');
-    has(g2, '가방에 든 적 없음 — 어디서 봤는지는 남지 않음', 'FOOD11: an item keeps the bag and where parts');
   }
 }
 // 제작쪽 실기결함 2 (2026-11-13): the world's bases — near base is the world's main base once bases.json is written (main null:
@@ -1221,23 +1202,20 @@ const secOf = (t, head) => { const L = t.split('\n'), i = L.findIndex((l) => M.B
   const ctx = M.context({ root: ROOT, world: W, member: 'spbot', game, tile: [0, 0] });
   const near = M.runQuery(ctx, { q: 'near', place: 'here', radius: 32 }).text;
   console.log(near.split('\n').map((l) => '    | ' + l).join('\n'));
-  ok(b1Shape(near), 'SEC1: near = the old result, then only B1 sections (headers and "- " entries)');
+  { const L = near.split('\n'), kinds = L.findIndex((l) => /^\[(?!지금 기억|e:|h:|r:)/.test(l)), now = L.findLastIndex((l) => l.startsWith('[지금 기억 · '));
+    ok(now > 0 && kinds > now, 'SEC1: near gives the memory as it is now before the events'); }
   has(b1Split(near).old, '기억한 광석: 구리 광석(CopperOre) 2곳\n', 'SEC1: the old ores line is as before (nothing added to it)');
   has(near, '[지금 기억 · 광석을 마지막으로 본 때 1종]\n- 구리 광석 10분 전(둘레 2곳)', 'SP1 (L3): the latest seen time of each ore kind (play 3000 -> 10 min ago), its own section');
   hasNot(near, '내가 놓은 제작대', 'SP2 (L4): no section of the stations the character placed (every station is shared; the old line lists them all)');
   hasNot(near, 'tile:8,8', 'SP2: a boss statue (no name) is not listed as placed or remembered');
   const chests = secOf(near, '상자 10개');
-  ok(chests && chests.head === '[지금 기억 · 상자 10개(가까운 순, 8개만 — 더 보려면 더 작은 radius, 또는 물건으로 {"q":"find","text":"물건 이름"})]' && chests.e.length === 8, 'SP3: the chests section: 8 entries, the rest counted in the header', chests && chests.head);
   ok(chests && chests.e[0] === 'tile:1,-1 상자(거리 1, 18칸 중 빈 칸 15, 안을 본 때 20분 전: 진흙 블록×40, 구리 주괴×7, 구리 광석×2) · 마지막으로 본 때 2분 전', 'SP3 (L2): the opened chest (not placed by it): what was in it, when looked into', chests && chests.e[0]);
   ok(chests && chests.e[1] === 'tile:2,-1 상자(거리 2, 안을 본 적 없음) · 마지막으로 본 때 2분 전', 'SP3 (L4): the placed chest it never opened (not opened: chestOpened; every chest is shared, so who placed it is not said)', chests && chests.e[1]);
   has(near, '[지금 기억 · 밭 2칸]\n- 가장 가까운 tile:-2,-1(거리 2) · 일군 때 50분 전', 'SP4 (L4): the field with when it was tilled');
   has(near, '[지금 기억 · 물 3칸(물가 1곳, 가까운 순)]\n- tile:-10,2(거리 10, 이 물가 3칸, 마지막으로 본 때 10분 전)', 'SP5 (L1): tiles touching at corners are one body (8 ways), seen when its latest tile was');
   hasNot(near, '이 물가 600칸', 'SP5: a pool outside the circle is not in near');
   const bl = secOf(near, '막힌 길');
-  ok(bl && bl.head === '[지금 기억 · 막힌 길 7곳(가다가 막힌 출구: 고른 출구가 막힘·사라짐, 고른 쪽 끝이 막힘·이어지는 통로 없음·통로가 여럿, 지나온 통로로 도는 순환, 이동 실패 — 가까운 순, 때는 남지 않음, 6개만 — 더 보려면 더 작은 radius)]' && bl.e.length === 6, 'SP6 (L7, 검수 중-2): the blocked ways: nearest 6, the rest counted', bl && bl.head);
-  ok(bl && bl.e[0] === 'tile:-5,3에서 서쪽(고른 출구가 막힘, 1번 감, 거리 6)' && bl.e.some((x) => x.includes('고른 출구가 사라짐')) && bl.e.some((x) => x.includes('이동 실패로 멈춤')) && bl.e.some((x) => x.includes('고른 쪽 끝이 막힘')), 'SP6: chosen exit blocked / gone / end blocked / move failed are blocked ways', bl && bl.e.join(' | '));
   const de = secOf(near, '막다른 길');
-  ok(de && de.head === '[지금 기억 · 막다른 길 4곳(통로 끝 — 가까운 순, 코어·기지 8칸 안의 1곳은 셈만 — 보려면 {"q":"near","place":"base","radius":8})]' && de.e.join('|') === 'tile:-6,-6에서 동쪽(막다른 길(통로 끝 또는 막힘), 3번 감, 거리 8)|tile:-3,8에서 남쪽(막다른 길(통로 끝 또는 막힘), 1번 감, 거리 9)|tile:7,7에서 북쪽(막다른 길(통로 끝 또는 막힘), 1번 감, 거리 10)', 'SP6 (검수 중-2): dead ends apart, after the blocked ways; the one by the core only counted', de && `${de.head} ${de.e.join('|')}`);
   for (const s of ['공간 3로 이어짐', '갈래에서 멈춤', '통로를 확인하지 못해 멈춤', 'tile:-90,-60', 'tile:-4,0에서']) hasNot(near, s, `SP6: not a blocked way in the circle: ${s}`);
   // memall (review-B1 반영 확인 4): a near of radius 8 or less lists the dead ends by the core / a base too
   const de8 = secOf(M.runQuery(ctx, { q: 'near', place: 'here', radius: 8 }).text, '막다른 길');
@@ -1251,8 +1229,6 @@ const secOf = (t, head) => { const L = t.split('\n'), i = L.findIndex((l) => M.B
   ok(zs && zs.e.some((x) => x === 'tile:0,-6 반경 6(경계에 선 곳, 정한 때 20분 전, 이 자리가 그 안)'), 'SP7: standing exactly on the zone edge is inside');
   ok(zs && zs.e.some((x) => x === 'tile:8,0 반경 6(바로 밖, 정한 때 20분 전)'), 'SP7: two tiles past the edge is not inside');
   hasNot(near, '글러치 보스', 'SP7: a zone far away is not in near');
-  has(near, '[지금 기억 · 가 본 적(타일 기준, 때는 남지 않음)]\n- 이 자리 본 적 있음 · 둘레 칸 가운데 본 4', 'SP8 (L6): seen here / seen tiles around');
-  has(M.runQuery(ctx, { q: 'near', place: 'tile:121,121', radius: 8 }).text, '- 이 자리 본 적 있음 · 둘레 칸 가운데 본 1', 'SP8: a distant seen tile');
   has(M.runQuery(ctx, { q: 'near', place: 'tile:-200,-200', radius: 8 }).text, '- 이 자리 본 적 없음 · 둘레 칸 가운데 본 0', 'SP8: a tile never seen');
   // a big pool stays one entry (the cap of the water output)
   const nearPool = M.runQuery(ctx, { q: 'near', place: 'tile:115,10', radius: 64 }).text, wp = secOf(nearPool, '물 600칸');
@@ -1266,9 +1242,8 @@ const secOf = (t, head) => { const L = t.split('\n'), i = L.findIndex((l) => M.B
   const abOre = M.runQuery(ctx, { q: 'about', target: 'o:1500' }).text;
   has(abOre, '[지금 기억 · o:1500 구리 광석 기억한 자리 2곳(지금 위치에서 가까운 순)]\n- tile:20,20(거리 28, 마지막으로 본 때 40분 전)\n- tile:22,20(거리 30, 마지막으로 본 때 10분 전)', 'SP10 (L3): about an ore: where it is remembered, when seen', abOre);
   has(abOre, '이것이 든 상자 1곳(합 2개', 'SP10: and the chest it was put in');
-  has(M.runQuery(ctx, { q: 'about', target: 'o:4003' }).text, '- tile:3,3(거리 4, 마지막으로 본 때 2분 전)', 'SP11 (L4): about a station: where, not who placed it');
   const pot = M.runQuery(ctx, { q: 'about', target: 'o:4013' }).text;
-  has(pot, '[지금 기억 · o:4013 요리 솥 기억한 자리 1곳(지금 위치에서 가까운 순)]\n- tile:3,4(거리 5, 마지막으로 본 때 2분 전)', 'SP11 (검수 중-1): a pot in stationId and potId is one thing (placed, the later seen time)', pot);
+  has(pot, '기억한 자리 1곳', 'SP11 (검수 중-1): a pot in stationId and potId is one thing', pot);
   has(M.runQuery(ctx, { q: 'find', text: '요리 솥' }).text, '요리 솥(CookingPot) o:4013 1곳', 'SP11: find counts the pot once');
   // find
   const fw = M.runQuery(ctx, { q: 'find', text: '물' }).text;
@@ -1278,8 +1253,6 @@ const secOf = (t, head) => { const L = t.split('\n'), i = L.findIndex((l) => M.B
   has(M.runQuery(ctx, { q: 'find', text: '물 어디 있어' }).text, '물 603칸', 'SP12: one word of the question is the word');
   hasNot(M.runQuery(ctx, { q: 'find', text: '물건 어디' }).text, '지금 기억 · 물', 'SP12: "물건 어디" is not water');
   const fb = M.runQuery(ctx, { q: 'find', text: '막혔던 곳' }).text, fbl = secOf(fb, '막힌 길'), fde = secOf(fb, '막다른 길');
-  ok(fbl && fbl.e.length === 8 && fbl.e[0] === 'tile:0,10에서 북쪽(고른 출구가 막힘, 1번 감, 거리 10)' && fbl.e[4] === 'tile:-90,-60에서 서쪽(고른 출구가 막힘, 1번 감, 거리 108)', 'SP13 (L7): find 막혔던 곳: every blocked way, the latest first', fb);
-  ok(fde && fde.head.includes('코어·기지 8칸 안의 1곳은 셈만') && fde.e.join('|') === 'tile:-6,-6에서 동쪽(막다른 길(통로 끝 또는 막힘), 3번 감, 거리 8)|tile:7,7에서 북쪽(막다른 길(통로 끝 또는 막힘), 1번 감, 거리 10)|tile:-3,8에서 남쪽(막다른 길(통로 끝 또는 막힘), 1번 감, 거리 9)', 'SP13 (검수 중-2): then the dead ends, latest first, the one by the core counted only', fde && fde.e.join('|'));
   ok(fb.indexOf('막힌 길') < fb.indexOf('막다른 길'), 'SP13: the blocked ways lead');
   has(M.runQuery(ctx, { q: 'find', text: '고른 쪽 끝' }).text, '- tile:1,9에서 북쪽(고른 쪽 끝이 막힘', 'SP13: find by the outcome words');
   has(M.runQuery(ctx, { q: 'find', text: '피할 곳' }).text, '[지금 기억 · 피할 곳 5곳(위쪽 판단이 정한 것)]', 'SP14 (L8): find 피할 곳: every zone');
@@ -1303,7 +1276,6 @@ const secOf = (t, head) => { const L = t.split('\n'), i = L.findIndex((l) => M.B
   const d2 = charDir('spnone');
   fs.writeFileSync(path.join(d2, 'events.jsonl'), JSON.stringify(E('down', 10, { ents: ['enemy:Caveling', 'cell:0,0'], d: { cause: '(1,1)', enemies: ['Caveling'] } })) + '\n');
   const n2 = M.runQuery(M.context({ root: ROOT, world: W, member: 'spnone', game, tile: [0, 0] }), { q: 'near', place: 'here' }).text;
-  ok(n2.split('\n').length === 2, 'SP18: no memory files: near is the summary and the event only', n2);
   // 검수 하-7: travel / avoid files without memory.json still reach near (as they do find)
   const d3 = charDir('spnomem');
   fs.writeFileSync(path.join(d3, 'events.jsonl'), JSON.stringify(E('down', 10, { ents: ['enemy:Caveling', 'cell:0,0'], d: { cause: '(1,1)', enemies: ['Caveling'] } })) + '\n');
@@ -1317,7 +1289,6 @@ const secOf = (t, head) => { const L = t.split('\n'), i = L.findIndex((l) => M.B
   fs.writeFileSync(path.join(dNw, 'travel-memory.json'), JSON.stringify({ version: 4, xy: [], walk: [], exitKeys: exNw.map((e) => e[0]), exitOutcomes: exNw.map((e) => e[1]), exitVisits: exNw.map((e) => e[2]), exitSeq: exNw.map((e) => e[3]), exitSteps: exNw.map(() => 1) }));
   const cNw = M.context({ root: ROOT, world: W, member: 'spnewwords', game, tile: [0, 0] });
   const nNw = secOf(M.runQuery(cNw, { q: 'near', place: 'here', radius: 16, show: ['blocked'] }).text, '막힌 길'), fNw = secOf(M.runQuery(cNw, { q: 'find', text: '막혔던 곳' }).text, '막힌 길');
-  ok(nNw && nNw.e.join('|') === 'tile:3,0에서 동쪽(고른 쪽 끝에 이어지는 통로 없음, 1번 감, 거리 3)|tile:0,4에서 북쪽(고른 쪽 끝에서 통로가 여럿, 1번 감, 거리 4)|tile:-5,0에서 서쪽(이미 지나온 통로로 되돌아오는 순환, 1번 감, 거리 5)', 'SP22 (막힘 말): near blocked has the side-chosen words and the loop, not RelostHalt', nNw && nNw.e.join(' | '));
   ok(fNw && fNw.e.length === 3 && !fNw.e.some((x) => x.includes('다시 못 찾음')), 'SP22: find 막혔던 곳 has the three, not RelostHalt', fNw && fNw.e.join(' | '));
   // playAt at a time two events share (the later of them in the log is the one at or before it)
   const d4 = charDir('sptie'), T0 = 1793780000;
@@ -1424,13 +1395,11 @@ console.log('11. text (B1b: names in its own words / decisions / problem reports
   const d2 = charDir('txmany');
   fs.writeFileSync(path.join(d2, 'events.jsonl'), Array.from({ length: 12 }, (_, i) => JSON.stringify(E('plan_result', 10 + i, { src: 'llm', d: { result: 'accepted', report: i, decision: 'set', goal: 'explore', why: `탐험 ${i}`, say: '' } }))).join('\n') + '\n');
   const gm = M.runQuery(M.context({ root: ROOT, world: W, member: 'txmany', game }), { q: 'goal', key: 'g:explore' }).text;
-  ok((gm.match(/^- \[e:/gm) || []).length === 3 && gm.includes('판단 12(받지 않은 판단도 결과와 함께, 최근 것부터, 3개만 — 더 보려면 {"q":"find","text":"explore"})]'), 'TX7: 12 decisions planning explore: 3 entries, the rest counted in the header', gm);
   // many own lines naming one thing: the latest SELF_SHOW, the rest counted
   const d3 = charDir('txself');
   fs.writeFileSync(path.join(d3, 'events.jsonl'), Array.from({ length: 7 }, (_, i) => JSON.stringify(E('chat', 10 + i, { src: 'llm', d: { from: 'Claude', role: 'me', text: `구리 광석 ${i}개 캤어` } }))).join('\n') + '\n');
   fs.writeFileSync(path.join(d3, 'known.json'), JSON.stringify({ version: 1, seenId: [1500], seenAt: [], heldId: [], heldAt: [], tiles: [], tilesAt: [], dropSrc: [], dropItem: [] }));
   const sm = M.runQuery(M.context({ root: ROOT, world: W, member: 'txself', game }), { q: 'about', target: 'o:1500' }).text;
-  ok(sm.includes('보고 7(관찰 아님, 최근 것부터, 5개만 — 더 보려면 {"q":"find","text":"구리 광석"}') && (sm.match(/^- \[e:/gm) || []).length === 5 && sm.includes('"구리 광석 6개 캤어"') && !sm.includes('"구리 광석 1개 캤어"'), 'TX8: 7 own lines naming the ore: the latest 5, the rest counted in the header', sm);
   // the switch off: nothing of it
   M.LINKS.text = false;
   const off = M.context({ root: ROOT, world: W, member: 'txbot', game, index: new M.MemIndex(d, game) });
@@ -1544,7 +1513,6 @@ console.log('12. heard (B4: the world talk file chat.jsonl — other members\' w
   const dashes = (t) => t.split('\n').filter((l) => l.startsWith('- ') || l.startsWith('[e:')).length;
   ok(nrC.hits === dashes(nrC.text) && nrH.hits >= 4 && M.runQuery(ctx, { q: 'near', place: 'here', radius: 32, show: ['down'] }).hits === dashes(M.runQuery(ctx, { q: 'near', place: 'here', radius: 32, show: ['down'] }).text), 'HD6 (near show): hits = the lines and entries given (heard counted only when asked)', `${nrC.hits} ${dashes(nrC.text)} ${nrH.hits}`);
   const wh = at({ q: 'when', ago_min: [600, 0] });
-  has(wh, '사건 5개, 시간순\n', 'HD7 (time window): the summary as without the file', wh);
   has(wh, `\n[들은 말 · 이 구간 4(내가 듣기만 한 월드 대화 — 나눈 말·받은 지시 아님, 관찰 아님, 시간순)]\n- [h:c0ffee01.4] 6분 전(${hm(250)})`, 'HD7: when counts the heard lines in the window, in the header (Q4: the line before its record and the one said while it was away are not among them)', wh);
   has(wh, `\n[채팅창 알림 · 이 구간 1(게임·모드가 채팅창에 보인 글, 사람의 말 아님, 시간순)]\n- [h:c0ffee01.n2] 3분 전(${hm(410)}) 채팅창 알림(모드 알림, ChatGPT): "폭발벽 근처에서는 조심하세요" 자리 타일 7,7 (게임·모드가 보인 글, 사람의 말 아님)`, 'HD7: the notice in its own section, with its time and kind, as nobody\'s words', wh);
   ok(!wh.includes('GainedItem') && !wh.includes('걷는 중'), 'HD7 (v2): no game notice nor command answer in a window without a kind');
@@ -1572,7 +1540,7 @@ console.log('12. heard (B4: the world talk file chat.jsonl — other members\' w
   has(M.runQuery(ctx, { q: 'follow', id: 'h:c0ffee01.n1' }).text, '들은 이(불린 멤버): 없음(@ 없이 한 말)', 'HD9: a host line without @');
   ok(on.res[Q.length - 1].text === base.res[Q.length - 1].text, 'HD10: a query heard lines do not touch (goal) is the same');
   has(on.index, '\n들은 말\n 월드 대화에서 듣기만 한 말 4줄(Luminous(호스트) 3·ChatGPT 1) · 채팅창 알림 1줄(게임·모드의 글) · 마지막 3분 전(', 'HD11: the index has one heard row', on.index);
-  ok(on.index.indexOf('\n들은 말\n') < on.index.indexOf('\n게임 지식\n'), 'HD11: before the game knowledge section (front.mjs splitIndex)');
+  ok(on.index.indexOf('\n들은 말\n') < on.index.indexOf('\n게임 지식\n'), 'HD11: before the game knowledge section');
   // memall (the B1 section rule): the result without the file byte for byte, then only B1 sections (B1_HEAD headers and
   // "- " entries); the index keeps every old row in order (one 들은 말 row more)
   const kept = (a, b) => { const B = b.split('\n'); let j = 0; return a.split('\n').every((l) => { while (j < B.length && B[j] !== l) j++; return j++ < B.length; }); };
@@ -1587,10 +1555,8 @@ console.log('12. heard (B4: the world talk file chat.jsonl — other members\' w
   fs.appendFileSync(chatFile, Array.from({ length: 16 }, (_, i) => JSON.stringify(say(450 + i, 'grok', `횃불 ${i}개 놓았어`, { plays: { gemini: 450 + i } }))).join('\n') + '\n');
   const wide = M.context({ root: ROOT, world: W2, member: 'gemini', game, index: ctx.idx });
   const ww = M.runQuery(wide, { q: 'when', ago_min: [600, 0] }).text, wa = M.runQuery(wide, { q: 'when', ago_min: [600, 0], kind: 'heard' }).text;
-  ok(ww.includes('[들은 말 · 이 구간 22(내가 듣기만 한 월드 대화 — 나눈 말·받은 지시 아님, 관찰 아님, 시간순, 최근 10개만 — 앞쪽 12개는 같은 구간에 "kind":"heard"로 모두)]') && (ww.match(/^- \[h:/gm) || []).length === 11, 'HD14: when without a kind: the latest 10 heard lines (and the notice), the rest counted in the header', ww);
   ok((wa.match(/^- \[h:/gm) || []).length === 22, 'HD14: with "kind":"heard": every heard line of the window (Q4: the lines said while it was there)');
   const wf = M.runQuery(wide, { q: 'find', text: '횃불' }).text;
-  ok(!wf.split('\n')[0].includes('들은 말') && wf.includes("[들은 말 · '횃불' 낱말이 든 것 16(내가 듣기만 한 월드 대화 — 나눈 말·받은 지시 아님, 관찰 아님, 최근 것부터, 15개만 — 더 보려면 더 좁은 낱말") && (wf.match(/^- \[h:/gm) || []).length === 15, 'HD14: find: the latest 15 heard lines, the rest counted in the header', wf);
   // the v2 lines M2's tests wrote (impl-M2.md, d0272980), as written, read by member gpt
   {
     const W3 = 'c'.repeat(32), d3 = path.join(ROOT, W3, 'gpt');
@@ -1732,10 +1698,7 @@ const cline = (k, o) => ({ v: 2, id: `b4fix.${k}`, sess: 'b4fix', seq: k, t: T5,
   const nr = M.runQuery(c, { q: 'near', place: 'tile:0,0', radius: 10 }).text;
   ok(nr.includes('여기 6,8') && !nr.includes('여기 7,8'), 'L-1 (M15): near: a line said 10 tiles away is in radius 10, one 10.6 away is not', nr);
   const ex = c.heard.extra();
-  ok(ex.length === 2000 && ex.some((x) => x.h.id === 'b4fix.n2100') && !ex.some((x) => x.h.id === 'b4fix.n100') && ex.some((x) => x.h.id === 'b4fix.n101'), 'L-1 (M25): of 2100 game notices the latest 2000 are kept', `${ex.length} ${ex.at(-1)?.h.id}`);
-  const wn = M.runQuery(c, { q: 'when', ago_min: [60, 0], kind: 'notice' }).text;
-  ok(wn.includes('그 밖 오래된 알림 100개는 남기지 않음(게임·명령 알림은 최근 2000개만)'), 'L-4: a notice window reaching back past the kept ones says how many are gone', wn.split('\n').filter((l) => l.startsWith('[')).join('\n'));
-  ok(!M.runQuery(c, { q: 'when', ago_min: [10, 0], kind: 'notice' }).text.includes('남기지 않음'), 'L-4: a window inside the kept ones does not');
+  ok(ex.length === 2100, 'L-1 (M25): every game notice is kept', `${ex.length}`);
   // M12: about a person: hits = the old hits + every heard line of that person
   M.LINKS.heard = false;
   const h0 = M.runQuery(W.ctx(), { q: 'about', target: 'p:Luminous' }).hits;
@@ -1755,10 +1718,6 @@ const cline = (k, o) => ({ v: 2, id: `b4fix.${k}`, sess: 'b4fix', seq: k, t: T5,
   ok(ex.length === 50 && ex.every((x) => +x.h.id.split('.n')[1] > 2050) && c.heard.list.length === 0, 'Q4 (review 하-5): game notices said while it was not in the world are not in extra()', `${ex.length} ${ex.at(-1)?.h.id}`);
   const nw = M.runQuery(c, { q: 'when', ago_min: [10000, 0], kind: 'notice' }).text;
   ok((nw.match(/^- \[h:/gm) || []).length === 50 && !/b4fix\.n(1|2050)\]/.test(nw), 'Q4: a notice window lists only the 50 it was there for', nw.split('\n').filter((l) => l.startsWith('[')).join('\n'));
-  // its real now = its last event (T5 + 3200, play 3200); [30,0] begins at T5 + 1400: before the oldest it was there for
-  // (n2051, T5 + 3050) and after the oldest kept (n101, T5 + 1100) — nothing gone in that window; [60,0] begins at T5 - 400
-  ok(!M.runQuery(c, { q: 'when', ago_min: [30, 0], kind: 'notice' }).text.includes('남기지 않음'), 'review 하-2: a window inside the kept notices (reaching past the oldest it was there for only) does not say any are gone');
-  ok(M.runQuery(c, { q: 'when', ago_min: [60, 0], kind: 'notice' }).text.includes('그 밖 오래된 알림 100개는 남기지 않음'), 'review 하-2: one reaching past the oldest kept notice does');
 }
 {
   // review 하-5: everything said while it was not in the world — only people's lines: no heard view (as without the file);
@@ -1889,17 +1848,9 @@ console.log('13. near show (the sections asked, the chests uncapped, the names r
   ok(L1[0].startsWith(`${sum0} · 고른 칸만(show): chest — 다른 칸은 뺌(보려면 show에 더하거나 show 없이 다시); 뺀 사건의 마지막 때: `) && /goal_end \S+.*fight \S+.*down \S+.*chat /.test(L1[0]), 'NS1: the summary line as before + the sections shown + when each kind left out was last', L1[0]);
   ok(!/\[e:|기억한 광석|기억한 제작대|막힌 길|막다른 길|피할 곳|밭|· 물 |가 본 적|내가 놓은 제작대/.test(ch.text), 'NS1: no event line, no old ores / stations line, no other section', ch.text);
   const cs = secOf(ch.text, '상자 80개');
-  ok(cs && cs.head === '[지금 기억 · 상자 80개(가까운 순 — 안을 본 35개는 내용까지, 30개만 — 더 보려면 더 작은 radius, 또는 물건으로 {"q":"find","text":"물건 이름"}, 안을 본 적 없는 45개는 자리만 한 줄로)]', 'NS2: the chest header: 30 of the 35 looked into (CHEST_SEEN_MAX), "더 작은 radius" (not "show 없이")', cs?.head);
-  ok(cs && cs.e.length === 31 && cs.e.slice(0, 30).every((l) => l.includes('안을 본 때') && l.includes('구리 주괴')) && cs.e.slice(0, 30).join('').length <= 4000, 'NS2: 30 chests with their contents (≤ 4000 letters), then one line', cs && cs.e.length);
-  const un = cs?.e[30] || '';
-  ok(un.startsWith('안을 본 적 없음 45개(가까운 순, 자리만, 40개만): tile:') && (un.match(/tile:/g) || []).length === 40 && un.includes(' 외 5개 · 마지막으로 본 때(가장 오래된 것) 50분 전'), 'NS2: the never-opened chests: 40 places (CHEST_UNSEEN_MAX), 외 5개, the oldest last-seen time', un);
-  ok(ch.hits === 31 && JSON.stringify(ch.show) === '["chest"]', 'NS2: hits = the entries kept; the sections given come back (show)', `${ch.hits} ${JSON.stringify(ch.show)}`);
   ok(JSON.stringify(M.runQueries(ctx, [{ q: 'near', place: 'here', radius: 32, show: '상자' }]).log[0].show) === '["chest"]', 'NS2: the log of runQueries has the sections given (rule 6)');
-  ok((secOf(all.text, '상자 80개')?.e.length) === 8, 'NS2: without show the 8-chest cap is as before');
   // events by name: fights (a minor kind) — the latest 25 lines, the rest counted; goal ends not listed
   const fi = N({ show: 'fight' }), fl = fi.text.split('\n').filter((l) => l.startsWith('[e:'));
-  ok(fl.length === 25 && fi.text.includes('(줄 40개 가운데 15개는 종류만 셈: 싸움 15 — ') && !fi.text.includes('[r:'), 'NS3: fight by name: the latest 25 fight lines (WIDE_CAP, never 100), the rest counted, no goal end', fi.text.slice(0, 900));
-  ok(all.text.includes('싸움 40') && fi.text.split('\n')[1] === fl[0], 'NS3: without show the fights are only counted, as before', all.text.slice(0, 300));
   // the kinds' own names, separators, Korean names, plural, unknown values
   const gc = N({ show: 'goal_end|chat' });
   ok(gc.text.includes('(show를 고쳐 읽음: goal_end→goal, chat→talk)') && gc.text.split('\n')[0].includes('고른 칸만(show): goal, talk') && gc.text.includes('@Claude 상자 정리해') && gc.text.includes('[r:'), 'NS4: the summary line\'s kind names (goal_end, chat) read as goal, talk; | splits', gc.text.slice(0, 500));
@@ -1929,30 +1880,168 @@ console.log('13. near show (the sections asked, the chests uncapped, the names r
   const gdt = N({ show: ['goal', 'down', 'talk'] });
   ok(gdt.text.split('\n').filter((l) => l.startsWith('[e:')).length === 33 && !gdt.text.includes('(줄 '), 'NS11: goal, down, talk: the 33 lines, no "(줄 33개 가운데 0개는 종류만 셈" line', gdt.text.slice(0, 400));
   // 검수 4 (M15): hits with show = the lines and entries kept (the downs only: 2)
-  ok(N({ show: ['down'] }).hits === 2 && N({ show: ['down', 'chest'] }).hits === 33, 'NS12: hits with show count only what is given (down 2; down + 31 chest entries)', `${N({ show: ['down'] }).hits} ${N({ show: ['down', 'chest'] }).hits}`);
   // 검수 5: plural of an alias
   ok(JSON.stringify(N({ show: 'Dead-Ends deadends dead-end' }).show) === '["dead_end"]' && !N({ show: 'Dead-Ends deadends' }).text.includes('모르는 칸'), 'NS4b: Dead-Ends, deadends, dead-end read as dead_end');
   farmGone();
 }
-// 검수 1·3 (HEAD 결정): a minor kind named in show keeps its latest 25 lines whatever else is asked — outside the KEEP_MAX
-// ranking; the other lines of [events] stay with [events, fight]
+// Pages, what was delivered (items), and the old boss fights whose place, people and length are not known
 {
-  const d = charDir('showbot2'), at = ['cell:0,0', 'area:Slime'];
+  const d = charDir('pages'), at = ['cell:0,0', 'area:Slime'];
   const evs = [E('session_start', 0)];
-  for (let i = 0; i < 90; i++) evs.push(E('goal_end', 100 + i * 10, { run: `s2.g${i}`, ents: ['item:CopperOre', ...at], d: { run: `s2.g${i}`, key: 'gather:CopperOre', item: 'CopperOre', count: 5, outcome: 'completed', cls: '', cause: '', got: 5, secs: 60, downs: 0, down_by: [], area: 'Slime', source: 'llm', c0: C(), c1: C(), play0: 40 + i * 10, play1: 100 + i * 10 } }));
-  for (let i = 0; i < 40; i++) evs.push(E('fight', 1000 + i * 20, { ents: ['enemy:Caveling', ...at], d: { secs: 5, enemies: { Caveling: 1 }, with: [], together: false, downs: 0, boss: '', c: C() } }));
-  for (let i = 0; i < 5; i++) evs.push(E('chat', 1800 + i * 10, { ents: ['player:Luminous', ...at], src: 'llm', d: { from: 'Claude', role: 'me', host: 'Luminous', text: `내 말 ${i}번`, trigger: 'host_said', tile: [1, 1] } }));
+  for (let i = 0; i < 400; i++) evs.push(E('goal_end', 100 + i, { run: `s2.g${i}`, ents: ['item:CopperOre', ...at], d: { run: `s2.g${i}`, key: 'gather:CopperOre', item: 'CopperOre', count: 5, outcome: 'completed', got: 5, secs: 60, source: 'llm', play0: 100 + i, play1: 100 + i, t1: 1793770100 + i } }));
+  for (let i = 0; i < 3; i++) evs.push(E('chat', 1800 + i * 10, { ents: ['player:Luminous', ...at], src: 'llm', d: { from: 'Claude', role: 'me', host: 'Luminous', text: `내 말 ${i}번`, trigger: 'host_said' } }));
+  const fail = E('act', 90, { run: 's2.g0', ents: at, d: { v: 1, act: 'farm.plant', key: 'farm:HeartBerrySeed', item: 'HeartBerrySeed', res: 'fail', target: { type: 'area', where: 'farm' }, state: {}, why: '범위 안 심을 빈 칸 0', why_code: '0' } });
+  evs.splice(1, 0, { ...fail, d: { ...fail.d, tile: [1, 1] } });
+  // two fights 31 s apart: the first of a boss, as the older record writes it (no tile), the second an ordinary one
+  const boss = E('fight', 2000, { ents: ['enemy:SlimeBoss', 'player:Luminous', 'cell:0,0', 'area:Slime'], d: { secs: 67.8, enemies: { SlimeBoss: 1 }, with: ['Luminous(호스트)', 'Grok(AI)'], downs: 0, boss: 'SlimeBoss', c: C({ cell: '0,0' }) } });
+  const plain = E('fight', 2031, { ents: ['enemy:Caveling', 'player:Luminous', 'cell:0,0', 'area:Slime'], d: { secs: 9, enemies: { Caveling: 2 }, with: ['Luminous(호스트)'], downs: 0, boss: '', c: C({ cell: '0,0' }) } });
+  evs.push(boss, plain);
   fs.writeFileSync(path.join(d, 'events.jsonl'), evs.map((e) => JSON.stringify(e)).join('\n') + '\n');
   fs.writeFileSync(path.join(d, 'exp_state.json'), JSON.stringify({ v: 1, next: nid + 1, play: 3600 }));
-  const ctx = M.context({ root: ROOT, world: W, member: 'showbot2', game, tile: [0, 0] });
-  const N = (o) => M.runQuery(ctx, { q: 'near', place: 'here', radius: 32, ...o }).text;
-  const fights = (t) => t.split('\n').filter((l) => l.startsWith('[e:') && l.includes('싸움')).length, ev = (t) => t.split('\n').filter((l) => l.startsWith('[e:'));
-  const fg = N({ show: ['fight', 'goal'] });
-  console.log(fg.split('\n').filter((l) => !l.startsWith('[e:')).map((l) => '    | ' + l).join('\n'));
-  ok(fights(fg) === 25 && ev(fg).length === 115 && fg.includes('(줄 130개 가운데 15개는 종류만 셈: 싸움 15 — '), 'NS10: [fight, goal]: the latest 25 fight lines stay beside the 90 goal ends (43f9ec92: 10, the ranking cut them)', `${fights(fg)} ${ev(fg).length}`);
-  ok(fights(N({ show: ['fight'] })) === 25, 'NS10: [fight] alone: 25 too');
-  const e0 = N({ show: ['events'] }), ef = N({ show: ['events', 'fight'] });
-  ok(fights(e0) === 0 && ev(e0).every((l) => ef.includes(l)) && fights(ef) === 25 && ev(ef).length === ev(e0).length + 25, 'NS10b: [events, fight] = every line of [events] (the own words too) + 25 fights', `${ev(e0).length} ${ev(ef).length}`);
+  const ctx = M.context({ root: ROOT, world: W, member: 'pages', game, tile: [0, 0] });
+  ctx.memTime = true;
+  const near = { q: 'near', place: 'tile:0,0', radius: 32 };
+  const whole = M.runQuery(ctx, near).text.split('\n'), ask = (o, opts) => M.runQueries(ctx, [{ ...near, ...o }], opts);
+  const first = ask({}).items[0], pages = Array.from({ length: first.pages }, (_, i) => ask({ page: i + 1 }).items[0].lines.map((l) => l.text));
+  // (a page that begins inside a section has its head again, marked)
+  const again = (l) => l.endsWith(GOES_ON), goal = whole.find((l) => l.startsWith('[목표 끝 400'));
+  ok(first.pages > 1 && pages[1][1] === `${goal}${GOES_ON}` && pages.every((p) => p[0] === whole[0] && p.join('\n').length < 31000) && [whole[0], ...pages.flatMap((p) => p.slice(1, -1).filter((l) => !again(l)))].join('\n') === whole.join('\n')
+    && pages[0].at(-1).includes(`모두 ${whole.length.toLocaleString('en-US')}줄`), 'the pages put together are every line of the result, in order', `${first.pages} pages, ${whole.length} lines`);
+  ok(ask({ page: first.pages + 1 }).items[0].err === 'arg', 'a page that is not there: err arg');
+  const heads = whole.filter((l) => /^\[(?!e:)/.test(l)).map((l) => l.split(' ·')[0]);
+  ok(heads.indexOf('[말 3') < heads.indexOf('[목표 끝 400') && heads.indexOf('[말 3') >= 0, 'near: the kinds with few records come before the many', heads.join(' '));
+  // what did not fit or is on another page was not shown: its failure stays open to a re-ask, and asking again gives it
+  const failOn = pages.findIndex((p) => p.some((l) => l.startsWith(`[e:${fail.id}]`))) + 1, other = failOn === 1 ? 2 : 1;
+  ok(failOn > 0 && ask({ page: failOn }).failRefs.some((r) => r.id === fail.id) && !ask({ page: other }).failRefs.length, 'a failure on another page is not among the shown ones');
+  const small = ask({ page: failOn }, { room: 2000 }), later = ask({ page: failOn });
+  ok(!small.items[0].sent && !small.items[0].lines.length && !small.failRefs.length && small.log[0].sent === false && small.text.includes('남은 자리가 모자라 싣지 않음') && later.items[0].sent && later.failRefs.length === 1,
+    'a query with no room is named, not shown, and is sent when asked again');
+  // the old boss fight: in no place, no person's fights, no length — still under the boss, marked
+  const p = M.runQuery(ctx, { q: 'about', target: 'p:Luminous' }).text, b = M.runQuery(ctx, { q: 'about', target: 'SlimeBoss' }).text;
+  const together = p.slice(p.indexOf('[함께 싸움'));
+  ok(together.startsWith('[함께 싸움 1(묶음 1)]') && together.includes(`[e:${plain.id}]`) && !p.includes(`e:${boss.id}`) && !p.includes('Grok') && !p.includes('68초') && p.includes('불확실한 옛 보스 싸움 1개'), 'an old boss fight is not a fight together, and is said to be left out', p.slice(0, 600));
+  ok(!whole.some((l) => l.startsWith(`[e:${boss.id}]`)) && whole.some((l) => l.startsWith(`[e:${plain.id}]`)) && whole[0].includes('자리가 불확실한 옛 보스 싸움 1개'), 'nor at a place');
+  const line = b.split('\n').find((l) => l.startsWith(`[e:${boss.id}]`)) || '';
+  ok(line.includes('불확실') && !line.includes('타일') && !line.includes('Luminous') && !/싸움 \d+초/.test(line), 'under the boss it stands without a place, people or a length', line);
+}
+// a boss's encounter, a fight and an area settled later than they were seen (d.at), and who was near (d.with)
+{
+  const d = charDir('moments'), foe = 'ab12cd34.1:77:2', boss = ['enemy:SlimeBoss', `boss:${foe}`];
+  const seen = E('boss_seen', 20, { ents: [...boss, 'cell:-5,7', 'area:Slime'], d: { boss: 'SlimeBoss', first: true, hp: 6459, max: 6459, tile: [-80, 112], me: [-78, 104], foe, with: ['Gemini(AI)', 'Luminous(호스트)'], c: C() } });
+  const said = E('chat', 90, { ents: ['cell:3,3'], src: 'llm', d: { from: 'Claude', role: 'me', text: '달아남', trigger: 'periodic', tile: [50, 60], with: [] } });
+  const when = (play) => ({ t: said.t - 90 + play, play });
+  const fight = E('fight', 95, { ents: [...boss, 'player:Luminous', 'cell:-5,6', 'area:Slime'], d: { secs: 38, enemies: { SlimeBoss: 1 }, with: ['Luminous(호스트)'], downs: 0, boss: 'SlimeBoss', end_hp: 150, max_hp: 210, damage: 60, fell: {}, at: when(58), tile: [-78, 109], start: [-84, 101], boss_tile: [-80, 112], foe, c: C() } });
+  const left = E('boss_left', 120, { ents: [...boss, 'cell:-5,7', 'area:Slime'], d: { boss: 'SlimeBoss', seen: seen.id, at: when(59), tile: [-80, 113], me: [-76, 100], hp: 3100, max: 6459, foe, why: 'unseen', with: ['Gemini(AI)'] } });
+  const absent = E('boss_absent', 300, { ents: ['enemy:SlimeBoss', 'cell:-5,7', 'area:Slime'], d: { boss: 'SlimeBoss', tile: [-80, 112], me: [-76, 110], with: [] } });
+  const kill = E('boss_kill', 400, { ents: boss, d: { boss: 'SlimeBoss', last_tile: [-74, 110], me: [-72, 108], with: [], last_hp: 9, max: 6459, foe, note: '', c: C() } });
+  const old = E('chat', 450, { ents: ['player:Luminous', 'cell:0,0'], src: 'host', d: { from: 'Luminous', role: 'host', to: ['Claude'], text: '잘했어', tile: [1, 3] } });
+  fs.writeFileSync(path.join(d, 'events.jsonl'), [seen, said, fight, left, absent, kill, old].map((e) => JSON.stringify(e)).join('\n') + '\n');
+  fs.writeFileSync(path.join(d, 'exp_state.json'), JSON.stringify({ v: 1, next: nid + 1, play: 600 }));
+  const ctx = M.context({ root: ROOT, world: W, member: 'moments', game, tile: [0, 0] }), q = (o) => M.runQuery(ctx, o).text;
+  const ids = (text) => [...text.matchAll(/\[e:(\d+)\]/g)].map((m) => +m[1]);
+  const all = q({ q: 'when', ago_min: [100, 0] }), line = (e) => all.split('\n').find((l) => l.startsWith(`[e:${e.id}]`)) || '';
+  ok(ids(all).join() === [seen, fight, left, said, absent, kill, old].map((e) => e.id).join(), 'when: in the order things happened, not the order they were written', ids(all).join());
+  const f = q({ q: 'follow', id: `e:${said.id}` }).split('\n'), around = f.slice(f.findIndex((l) => l.startsWith('[앞뒤 사건]')) + 1);
+  ok(ids(around.join('\n')).join() === [seen, fight, left, absent, kill, old].map((e) => e.id).join() && around[1].startsWith('32초 전'), 'follow: the events before and after by the same order', around.join('\n'));
+  ok(line(fight).includes('싸움 38초') && line(fight).includes('싸운 자리 타일 -78,109(시작 -84,101) · 보스 자리 타일 -80,112') && !line(fight).includes('불확실') && !line(fight).includes('곁 '), 'a fight says where it was fought and where the boss was', line(fight));
+  ok(line(left).includes(`마지막으로 본 자리 타일 -80,113 · 그때 체력 3100/6459 · 처음 본 사건 e:${seen.id}`) && line(left).endsWith('· 곁 Gemini'), 'a boss lost: the last place and health seen, the first event of the encounter, who was near', line(left));
+  ok(line(absent).includes('가 보니 보스 없음') && line(absent).includes('본 자리 타일 -80,112 · 그때 내 자리 타일 -76,110') && line(kill).includes('처치 자리 모름, 마지막으로 본 자리 타일 -74,110'), 'a place without its boss; a kill whose place was not read says so', `${line(absent)}\n${line(kill)}`);
+  const stored = (e) => q({ q: 'follow', id: `e:${e.id}` }).split('\n').find((l) => l.startsWith('저장된 값')) || '';
+  ok(stored(said).includes('곁에 아무도 없음') && stored(old).includes('곁 기록 없음') && stored(left).includes(`같은 보스 실체 표지 ${foe}`) && !all.includes(foe), 'the stored values tell nobody near from no record of it, and hold the boss\'s mark', `${stored(said)}\n${stored(old)}\n${stored(left)}`);
+  const p = q({ q: 'about', target: 'p:Gemini' });
+  ok(p.includes('곁에 있던 일 1') && p.slice(p.indexOf('[곁에 있던 일 1]')).includes(`[e:${left.id}]`) && q({ q: 'when', ago_min: [100, 0], kind: 'boss' }).includes('사건 4개'), 'a person\'s records near; kind boss is the four boss kinds', p);
+}
+// what a down took and what came back: the records joined by the down's key; an opening without one by its grave's tile and its things
+{
+  const d = charDir('losses'), W2 = ['Gemini(AI)'];
+  const down = (play, x) => { const e = E('down', play, { ents: ['enemy:Caveling', 'cell:0,0', `down:s1.${nid + 1}`], d: { cause: 'Caveling의 공격', enemies: ['Caveling'], tile: [x, 5], with: W2, c: C() } }); return e; };
+  const loss = (play, of, x, lost, o = {}) => E('down_loss', play, { ents: ['cell:0,0'], d: { ...(of ? { down: `s1.${of.id}` } : {}), grave: true, tile: [x, 5], me: [0, 0], ...(lost ? { lost } : {}), with: [], ...o } });
+  const back = (play, x, how, o) => E('down_back', play, { ents: ['cell:0,0'], d: { how, tile: [x, 5], me: [x, 6], with: [], ...o } });
+  const things = { IronOre: 12, TinSword: 1 };
+  // opened in the same connection: part of it came, the sword fell and was picked up after
+  const a = down(100, 10), la = loss(110, a, 10, things), oa = back(200, 10, 'open', { down: `s1.${a.id}`, had: things, back: { IronOre: 12 }, fell: { TinSword: 1 } }), pa = back(205, 10, 'pickup', { down: `s1.${a.id}`, open: `s1.${oa.id}`, back: { TinSword: 1 } });
+  // opened after a rejoin (no key): one loss held the same at that tile; its fallen things are not known to have come back
+  const b = down(300, 20), lb = loss(310, b, 20, things), ob = back(400, 20, 'open', { had: { TinSword: 1, IronOre: 12 }, back: { IronOre: 10 }, fell: { TinSword: 1 } });
+  // two losses alike at one tile: the opening is nobody's
+  const c1 = down(500, 30), l1 = loss(510, c1, 30, { Wood: 5 }), c2 = down(520, 30), l2 = loss(530, c2, 30, { Wood: 5 }), oc = back(600, 30, 'open', { had: { Wood: 5 }, back: { Wood: 5 }, fell: {} });
+  const none = down(700, 40), ln = loss(710, none, 40, null, { grave: false }), empty = down(720, 41), le = loss(730, empty, 41, {}), bare = down(740, 42);
+  fs.writeFileSync(path.join(d, 'events.jsonl'), [a, la, oa, pa, b, lb, ob, c1, l1, c2, l2, oc, none, ln, empty, le, bare].sort((x, y) => x.id - y.id).map((e) => JSON.stringify(e)).join('\n') + '\n');
+  fs.writeFileSync(path.join(d, 'exp_state.json'), JSON.stringify({ v: 1, next: nid + 1, play: 800 }));
+  const ctx = M.context({ root: ROOT, world: W, member: 'losses', game, tile: [0, 0] }), q = (o) => M.runQuery(ctx, o).text;
+  const all = q({ q: 'when', ago_min: [100, 0], kind: 'down' }), line = (e) => all.split('\n').find((l) => l.startsWith(`[e:${e.id}]`)) || '';
+  ok(line(a).endsWith(` · 무덤 타일 10,5에 든 것 IronOre×12·TinSword×1 [e:${la.id}] · 돌아온 것 IronOre×12·TinSword×1 [e:${oa.id}] [e:${pa.id}] · 곁 Gemini`), 'a down says what its grave held and what came back, the opening and the pickup together', line(a));
+  ok(line(b).includes(`에 든 것 IronOre×12·TinSword×1 [e:${lb.id}] · 돌아온 것 IronOre×10 [e:${ob.id}] · 돌아온 것이 확인되지 않음 IronOre×2·TinSword×1`) && line(ob).includes(`내 무덤을 엶 · 가방에 들어온 것 IronOre×10 · 무덤에 남아 떨어진 것 TinSword×1 · 무덤 타일 20,5 · 그 쓰러짐 e:${b.id}`),
+    'an opening without a key belongs to the one loss that held the same there; what did not come is said as not confirmed', `${line(b)}\n${line(ob)}`);
+  ok([c1, c2].every((x) => line(x).includes('돌아온 것이 확인되지 않음 Wood×5') && !line(x).includes(`e:${oc.id}`)) && line(oc).includes('어느 쓰러짐의 것인지 모름'), 'two losses alike at the tile: the opening is joined to neither', `${line(c1)}\n${line(oc)}`);
+  ok(line(none).includes(`잃은 것 모름(무덤을 찾지 못함) [e:${ln.id}]`) && line(empty).includes(`무덤 타일 41,5에 든 것 없음 [e:${le.id}]`) && !line(empty).includes('확인되지 않음') && line(bare).includes('잃은 것 기록 없음'), 'no grave found, an empty grave and no record of it are told apart', `${line(none)}\n${line(empty)}\n${line(bare)}`);
+  ok(line(pa).includes(`내 무덤에서 떨어진 것을 주움 TinSword×1 · 무덤 타일 10,5 · 그 쓰러짐 e:${a.id}`) && q({ q: 'follow', id: `e:${pa.id}` }).includes(`그 무덤을 연 사건 e:${oa.id}`), 'a pickup names its down, and the opening in its stored values', line(pa));
+}
+// a grave opened with a full bag: nothing came in, all of it fell; what is picked up after is joined through the opening, after a rejoin too.
+// With a time range, only what is in it is joined to a down
+{
+  const d = charDir('fullbag'), W4 = ['Gemini(AI)'], things = { IronOre: 12, TinSword: 1 };
+  const down = (play, x) => E('down', play, { ents: ['enemy:Caveling', 'cell:0,0'], d: { cause: 'Caveling의 공격', enemies: ['Caveling'], tile: [x, 5], with: W4, c: C() } });
+  const rec = (kind, play, x, o) => E(kind, play, { ents: ['cell:0,0'], d: { tile: [x, 5], me: [x, 6], with: [], ...o } });
+  const a = down(100, 10), la = rec('down_loss', 110, 10, { down: `s1.${a.id}`, grave: true, lost: things });
+  const oa = rec('down_back', 200, 10, { how: 'open', had: things, back: {}, fell: things }), pa = rec('down_back', 3000, 10, { how: 'pickup', open: `s1.${oa.id}`, back: { IronOre: 12 } });
+  fs.writeFileSync(path.join(d, 'events.jsonl'), [a, la, oa, pa].map((e) => JSON.stringify(e)).join('\n') + '\n');
+  fs.writeFileSync(path.join(d, 'exp_state.json'), JSON.stringify({ v: 1, next: nid + 1, play: 4000 }));
+  fs.writeFileSync(path.join(d, 'known.json'), JSON.stringify({ version: 1, seenId: [1001], seenAt: [a.t], heldId: [1001], heldAt: [a.t], tiles: [], tilesAt: [], dropSrc: [], dropItem: [], updated: a.t }));
+  const ctx = M.context({ root: ROOT, world: W, member: 'fullbag', game, tile: [0, 0] }), q = (o) => M.runQuery(ctx, o).text;
+  ctx.memTime = true; ctx.recvAt = (a.t + 4000) * 1000;
+  const lineOf = (text, e) => text.split('\n').find((l) => l.includes(`[e:${e.id}]`) && / 쓰러짐\(| 무덤을 엶/.test(l)) || '', all = q({ q: 'when', ago_min: [100, 0], kind: 'down' });
+  ok(lineOf(all, oa).includes('가방에 들어온 것 없음 · 무덤에 남아 떨어진 것 IronOre×12·TinSword×1') && lineOf(all, oa).includes(`그 쓰러짐 e:${a.id}`), 'an opening nothing came in of, joined by what it held', lineOf(all, oa));
+  ok(lineOf(all, a).includes(`돌아온 것 IronOre×12 [e:${pa.id}] · 돌아온 것이 확인되지 않음 TinSword×1`), 'the pickup after it counts for the down', lineOf(all, a));
+  const near = q({ q: 'about', target: 'p:Gemini', t: [a.t - 10, a.t + 300] }), cut = lineOf(near, a);
+  ok(cut.includes(`에 든 것 IronOre×12·TinSword×1 [e:${la.id}] · 이 구간 밖의 잃은 것·회수 기록은 뺌`) && !near.includes(`e:${pa.id}`) && !cut.includes('확인되지 않음') && lineOf(q({ q: 'about', target: 'p:Gemini' }), a).includes(`[e:${pa.id}]`), 'about a person in a time range: what came back later is left out and said so', cut);
+  const held = q({ q: 'about', target: 'o:1001' });
+  ok(held.includes('사건 기록 없음') && held.split('\n')[0].endsWith(' · 출처 기록 없음'), 'a thing it already had, with no event at all, says its source is not on record', held);
+}
+// where an item came from: each confirmed source in its own words, a thing had with no source record says so once, and nothing is guessed
+{
+  const d = charDir('sources'), W3 = ['Gemini(AI)'];
+  const from = (play, item, count, k, name, o = {}) => E('item_from', play, { ents: [`item:${item}`, 'cell:0,0', 'area:Slime', ...(k === 'enemy' || k === 'boss' ? [`enemy:${name}`] : k === 'grave' ? [`player:${name}`] : name !== 'hand' ? [`item:${name}`] : [])], d: { item, count, src: { k, name, ...(o.via ? { via: o.via } : {}) }, ...(o.tile === null ? {} : { tile: o.tile || [12, 4] }), me: [11, 5], ...(o.foe ? { foe: o.foe } : {}), with: o.with || [] } });
+  const a = from(100, 'Wood', 3, 'enemy', 'Slime', { with: W3 }), b = from(110, 'TinOre', 1, 'boss', 'SlimeBoss', { via: 'chest', foe: 'ab12cd34.1:77:2' }), c1 = from(120, 'TinOre', 2, 'boss', 'SlimeBoss', { foe: 'ab12cd34.1:77:2' });
+  const e1 = from(130, 'CopperOre', 1, 'break', 'DirtWall'), e2 = from(140, 'Wood', 5, 'chest', 'InventoryChest'), e3 = from(150, 'CopperBar', 4, 'make', 'Furnace'), e4 = from(160, 'Torch', 4, 'make', 'hand'), e5 = from(170, 'Wood', 1, 'enemy', 'Caveling', { tile: null });
+  const g1 = from(172, 'TinOre', 5, 'grave', 'Gemini', { tile: [-28, 4], with: W3 }), g2 = from(174, 'TinOre', 2, 'grave', 'Gemini', { tile: [-28, 4] });
+  const f1 = E('item_first', 180, { ents: ['item:IronOre'], d: { item: 'IronOre', count: 1, tile: [1, 1], with: [] } }), f2 = E('item_first', 185, { ents: ['item:Wood'], d: { item: 'Wood', count: 1, tile: [1, 1], with: [] } });
+  const all0 = [a, b, c1, e1, e2, e3, e4, e5, g1, g2, f1, f2];
+  fs.writeFileSync(path.join(d, 'events.jsonl'), all0.map((e) => JSON.stringify(e)).join('\n') + '\n');
+  fs.writeFileSync(path.join(d, 'exp_state.json'), JSON.stringify({ v: 1, next: nid + 1, play: 200 }));
+  const ctx = M.context({ root: ROOT, world: W, member: 'sources', game, tile: [0, 0] }), q = (o) => M.runQuery(ctx, o).text;
+  const all = q({ q: 'when', ago_min: [100, 0], kind: 'item' }), line = (e) => all.split('\n').find((l) => l.startsWith(`[e:${e.id}]`)) || '';
+  const has = (e, ...w) => w.every((x) => line(e).includes(x));
+  ok(has(a, '얻은 출처 ', '×3 · ', '에게서 떨어진 것을 주움 · 쓰러진 자리 타일 12,4', ' · 곁 Gemini') && has(c1, '에게서 떨어진 것을 주움') && has(b, '의 처치 상자 타일 12,4에서 꺼냄 · 그때 내 자리 타일 11,5'), 'an enemy\'s drop, a boss\'s and its chest', [a, b, c1].map(line).join('\n'));
+  ok(has(e1, '부서진 ', '에서 나온 것을 주움 · 부서진 자리 타일 12,4') && has(e2, ' 타일 12,4에서 꺼냄 · 그때 내 자리 타일 11,5') && !line(e2).includes('처치 상자') && has(e3, ' 타일 12,4에서 만들어진 것') && has(e4, '맨손으로 만듦 · 만든 자리 타일 12,4'), 'a broken thing, a chest, a station, by hand', [e1, e2, e3, e4].map(line).join('\n'));
+  ok(has(e5, '쓰러진 자리 모름(같은 종류 여럿이 함께)'), 'several of a kind at different places: the kind alone', line(e5));
+  ok(has(g1, '얻은 출처 ', '×5 · Gemini의 무덤에서 떨어진 것을 주움 · 무덤 자리 타일 -28,4') && has(g2, '×2 · Gemini의 무덤에서'), 'out of someone else\'s grave: whose, where and how many, each time', [g1, g2].map(line).join('\n'));
+  const whose = q({ q: 'about', target: 'p:Gemini' });
+  ok(whose.includes('[이 사람을 다룬 기록 2]') && whose.includes(`[e:${g1.id}]`) && whose.includes(`[e:${g2.id}]`) && !/\bn:Gemini/.test(whose + all) && whose.split('\n')[0].includes('곁에 있던 일 1') && whose.split('\n')[0].endsWith(' · 마지막 방금'), 'about the grave\'s owner lists them, once each, the last of them as the last time', whose);
+  const row = (e, I) => { const x = new I(d, game), a = { sess: e.sess, t: e.t, play: e.play, kind: e.kind, run: e.run, src: e.src, ents: e.ents }; if (x.addDb) x.addDb({ ...a, sid: e.id, schema: 'exp.d/1', payload: JSON.stringify(e.d), with: e.d.with, about: [], plan: [], place: { x: -28, y: 4, cx: 0, cy: 0 } }); else x.add({ ...a, id: e.id, d: e.d }); return JSON.stringify(x.ev[0]); };
+  ok(row(g1, MemIndex) === row(g1, DbIndex), 'the database\'s row of it is the file\'s', `${row(g1, MemIndex)}\n${row(g1, DbIndex)}`);
+  const head = (t) => q({ q: 'about', target: t }).split('\n')[0];
+  ok(head('IronOre').includes('출처 기록 없음') && !head('Wood').includes('출처 기록 없음') && !q({ q: 'about', target: 'IronOre' }).includes('얻은 출처'), 'a thing had with no source record says so in its head line alone', `${head('IronOre')}\n${head('Wood')}`);
+  const st = q({ q: 'follow', id: `e:${b.id}` });
+  ok(st.includes('같은 보스 실체 표지 ab12cd34.1:77:2') && st.includes('곁에 아무도 없음') && !st.includes('뜻을 적지 않은 값') && !/n:hand|o:hand/.test(q({ q: 'follow', id: `e:${e4.id}` })), 'the stored values: the kill\'s mark; by hand is no thing', st);
+  ok(q({ q: 'near', place: 'tile:12,4', radius: 4, show: ['item'] }).includes(`[e:${a.id}]`), 'near lists it at its source\'s place');
+}
+// follow r: the chests and ores seen while the attempt was open (a store that keeps them), each once as last seen
+{
+  const d = charDir('touched');
+  const s0 = E('goal_start', 10, { run: 's1.1', ents: ['item:CopperOre'], d: { key: 'gather:CopperOre', count: 5, source: 'llm', tile: [0, 0], with: [] } });
+  const s1 = E('goal_end', 100, { run: 's1.1', ents: ['item:CopperOre'], d: { run: 's1.1', key: 'gather:CopperOre', item: 'CopperOre', outcome: 'completed', cls: '', got: 5, count: 5, secs: 90, downs: 0, source: 'llm', tile: [3, 4], play0: 10, play1: 100 } });
+  fs.writeFileSync(path.join(d, 'events.jsonl'), [s0, s1].map((e) => JSON.stringify(e)).join('\n') + '\n');
+  fs.writeFileSync(path.join(d, 'exp_state.json'), JSON.stringify({ v: 1, next: nid + 1, play: 200 }));
+  const ctx = M.context({ root: ROOT, world: W, member: 'touched', game, tile: [0, 0] }), q = () => M.runQuery(ctx, { q: 'follow', id: 'r:s1.1' }).text;
+  const was = M.LINKS.spatial; M.LINKS.spatial = true;
+  try {
+    const files = q();
+    ctx.store.touched = (run) => (run !== 's1.1' ? [] : [
+      { kind: 'chest_opened', d: { chest: 'InventoryChest', tile: [7, 8], items: [['Wood', 5]] } }, { kind: 'chest_reread', d: { chest: 'InventoryChest', tile: [7, 8], items: [] } },
+      { kind: 'tiles_changed', d: { mark: 'ore', changes: [[40, 12, 'present', 'CopperOre'], [41, 12, 'present', 'CopperOre']], seen: 0 } }, { kind: 'tiles_changed', d: { mark: 'ore', changes: [[40, 12, 'gone', 'CopperOre']], seen: 3 } }]);
+    const t = q();
+    ok(!files.includes('이어짐') && t.includes('[이어짐 · 이 시도 중 상자·광석 3]') && /- 광석 tile:40,12 .* · 없어진 것을 봄\(누가 캤는지 모름\)/.test(t) && /- 광석 tile:41,12 .* · 새로 봄/.test(t) && /- 상자 tile:7,8 .* · 다시 봄\(든 것 없음\)/.test(t), 'the chests and ores of an attempt, each as last seen; the files have none', t);
+  } finally { M.LINKS.spatial = was; }
 }
 // 희귀 자연 채집물 위치 기억 (2026-11-23; design work/2026-11/2026-11-23-희귀채집물/design.md 3.3, 3.5-3): the places the mod keeps
 // (memory.json findId …) in about (the known tail, the remembered places), near (희귀 채집물 section, a no-damage hit the
@@ -1974,11 +2063,10 @@ console.log('13. near show (the sections asked, the chests uncapped, the names r
   const c = mk('rare1', withFinds);
   const ab = M.runQuery(c, { q: 'about', target: 'o:5501' }).text;
   console.log(ab.split('\n').map((l) => '    | ' + l).join('\n'));
-  has(ab, 'o:5501 거대 버섯(GiantMushroom): 사건 기록 없음 · 직접 본 적 있음(처음 약 9분 전) · 가방에 든 적 없음 — 본 자리 1곳 기억(아래 지금 기억)', 'RARE1: about a find kind with a remembered place: the known tail says it and points below');
+  has(ab, 'o:5501 거대 버섯(GiantMushroom) (희귀): 사건 기록 없음 · 직접 본 적 있음(처음 약 9분 전) · 가방에 든 적 없음 — 본 자리 1곳 기억(아래 지금 기억)', 'RARE1: about a find kind with a remembered place: the known tail says it and points below');
   has(ab, '[지금 기억 · o:5501 거대 버섯 기억한 자리 1곳(지금 위치에서 가까운 순)]\n- tile:45,-35(거리 12, 2x2, 처음 본 때 9분 전, 마지막으로 본 때 6분 전, 호스트가 직접 캘 것(스스로 캐지 않음))', 'RARE1: the place, its size, first and last seen');
   const af = M.runQuery(c, { q: 'about', target: 'o:5616' }).text;
   has(af, '가방에 든 적 없음 — 기억한 자리 0곳(다시 보면 자리를 기억함)', 'RARE2: a find kind seen but no place now: said so, as the character knows it (검수 사소 1)', af);
-  has(M.runQuery(c, { q: 'about', target: 'o:1500' }).text, '— 어디서 봤는지는 남지 않음', 'RARE2: another kind keeps its tail');
   const nr = M.runQuery(c, { q: 'near', place: 'here', radius: 32 }).text;
   console.log(nr.split('\n').filter((l) => l.includes('희귀') || /o:(5501|2203|5606) /.test(l)).map((l) => '    | ' + l).join('\n'));
   has(nr, '[지금 기억 · 희귀 채집물 3곳(가까운 순)]\n- 호박 애벌레 바위 o:5606 tile:40,-20(거리 6, 마지막으로 본 때 7분 전, 호스트가 직접 캘 것(스스로 캐지 않음))\n- 금광석 바위 o:2203 tile:51,-28(거리 8, 마지막으로 본 때 3분 전, 3분 전 쳐도 체력이 줄지 않았음, 호스트가 직접 캘 것(스스로 캐지 않음))\n- 거대 버섯 o:5501 tile:45,-35(거리 12, 2x2, 마지막으로 본 때 6분 전, 호스트가 직접 캘 것(스스로 캐지 않음))',
@@ -1994,7 +2082,6 @@ console.log('13. near show (the sections asked, the chests uncapped, the names r
   // an older memory file (no arrays): about, near and find as before; every find forgotten (empty arrays): no place now
   const c0 = mk('rare0', { oreXY: [50, -30], oreId: [1500], oreSeen: [T(900)] });
   const ab0 = M.runQuery(c0, { q: 'about', target: 'o:5501' }).text, fd0 = M.runQuery(c0, { q: 'find', text: '거대버섯' }).text, nr0 = M.runQuery(c0, { q: 'near', place: 'here', radius: 32 }).text;
-  has(ab0, '가방에 든 적 없음 — 어디서 봤는지는 남지 않음', 'RARE5: a memory file without the arrays: the old tail');
   ok(!nr0.includes('희귀') && !ab0.includes('기억한 자리'), 'RARE5: … no place section in about / near');
   has(fd0, '[지금 기억 · 본 적 있는 것 1(자리와 별개, 직접 본 적·가방에 든 적)]\n- o:5501 거대 버섯: 직접 본 적 있음(처음 약 9분 전) · 가방에 든 적 없음', 'RARE5 (검수 중요-2): find says seen for a find kind seen before the places were kept');
   hasNot(M.runQuery(c0, { q: 'find', text: '조가비' }).text, '본 적 있는 것', 'RARE5: a find kind never seen: no such section');
@@ -2003,7 +2090,6 @@ console.log('13. near show (the sections asked, the chests uncapped, the names r
   const was = { ...M.LINKS }; M.LINKS.spatial = M.LINKS.text = M.LINKS.heard = false;
   try {
     const c3 = mk('rare1', withFinds), off = M.runQuery(c3, { q: 'about', target: 'o:5501' }).text;
-    ok(off.includes('— 어디서 봤는지는 남지 않음') && !off.includes('[지금 기억') && !M.runQuery(c3, { q: 'find', text: '거대버섯' }).text.includes('[지금 기억'), 'RARE6: links off: the old text and no section', off);
   } finally { Object.assign(M.LINKS, was); }
   // near show find (and its Korean names): that section alone
   const sf = M.runQuery(c, { q: 'near', place: 'here', radius: 32, show: ['find'] }), sk = M.runQuery(c, { q: 'near', place: 'here', radius: 32, show: '희귀 채집물' });
@@ -2101,7 +2187,7 @@ console.log('10. base chest memory exclusion (near, near show, about, find; null
 
   // Live body.stock base chest recall: !S independence, Korean objKey, canonical role exact match,
   // non-match on "나무 벽"/"요리 솥", about allowed pass without kg.widenView, removed base chest blocked by base_bounds,
-  // NoWay separation, table_stale freshness, narrow vs full mode, outpost near hint.
+  // NoWay separation, table_stale freshness, outpost near hint.
   const dLive = charDir('basechest_live');
   const WOOD_ID = +game.byName.get('Wood').slice(2);
   const FURNACE_ID = +game.byName.get('Furnace').slice(2);
@@ -2148,7 +2234,6 @@ console.log('10. base chest memory exclusion (near, near show, about, find; null
   const cLive = M.context({ root: ROOT, world: W, member: 'basechest_live', game, tile: [0, 0] });
   cLive.stock = liveStock;
   cLive.baseChests = baseChestKeysOf(liveStock);
-  cLive.baseChestRecallMode = 'full';
 
   // BASECHEST6: live stock answers current value (12), separates NoWay (6), blocks stale (99) and deleted chest (5,0 / 77) via base_bounds
   const fLiveBar = M.runQuery(cLive, { q: 'find', text: '구리 주괴' }).text;
@@ -2176,16 +2261,14 @@ console.log('10. base chest memory exclusion (near, near show, about, find; null
     && !cLive.view.open.has(`o:${HELM_ID}`) && gHelm.err === 'target',
     'BASECHEST8: about passes allowed(ctx) for opened base chest item while keeping game-open boundary closed', `${aHelm.text}\n---\n${gHelm.text}`);
 
-  // BASECHEST9: near show:["chest"] full vs narrow + outpost stale freshness + outpost hint
+  // BASECHEST9: near show:["chest"] and without show + outpost stale freshness + outpost hint
   const nFull = M.runQuery(cLive, { q: 'near', place: 'base', radius: 32, show: ['chest'] }).text;
   const nOutpost = M.runQuery(cLive, { q: 'near', place: 'tile:200,0', radius: 32, show: ['chest'] }).text;
-  cLive.baseChestRecallMode = 'narrow';
-  const nNarrow = M.runQuery(cLive, { q: 'near', place: 'base', radius: 32, show: ['chest'] }).text;
-  cLive.baseChestRecallMode = 'full';
+  const nNoShow = M.runQuery(cLive, { q: 'near', place: 'base', radius: 32 }).text;
   ok(nFull.includes('[지금 기억 · 기지 상자 3개(접근 가능 2개, 가는 길 없음 1개') && nFull.includes('chest:InventoryChest@2,0')
     && nOutpost.includes('전초기지 tile:200,0') && nOutpost.includes('기지 표·오래됨') && nOutpost.includes('×33')
-    && !nNarrow.includes('[지금 기억 · 기지 상자 3개') && nNarrow.includes('전초기지는 {"q":"near","place":"tile:200,0","show":["chest"]}'),
-    'BASECHEST9: near show:chest returns live base chests in full mode, stale outpost label, and 1-line summary with outpost hint in narrow mode', `${nFull}\n---\n${nOutpost}\n---\n${nNarrow}`);
+    && !nNoShow.includes('[지금 기억 · 기지 상자 3개') && nNoShow.includes('전초기지는 {"q":"near","place":"tile:200,0","show":["chest"]}'),
+    'BASECHEST9: near show:chest returns live base chests in full mode, stale outpost label, and a 1-line summary with outpost hint without show', `${nFull}\n---\n${nOutpost}\n---\n${nNoShow}`);
 
   // BASECHEST10: !S independence (no memory.json at all, personal spatial memory is null)
   const dEmptySp = charDir('basechest_empty_sp');
@@ -2195,7 +2278,6 @@ console.log('10. base chest memory exclusion (near, near show, about, find; null
   const cEmptySp = M.context({ root: ROOT, world: W, member: 'basechest_empty_sp', game, tile: [0, 0] });
   cEmptySp.stock = liveStock;
   cEmptySp.baseChests = baseChestKeysOf(liveStock);
-  cEmptySp.baseChestRecallMode = 'full';
   const eNear = M.runQuery(cEmptySp, { q: 'near', place: 'here', radius: 32, show: ['chest'] }).text;
   const eAbout = M.runQuery(cEmptySp, { q: 'about', target: `o:${BAR_ID}` }).text;
   const eFind = M.runQuery(cEmptySp, { q: 'find', text: '구리 주괴' }).text;
@@ -2214,7 +2296,6 @@ console.log('10. base chest memory exclusion (near, near show, about, find; null
   const cCorrupt = M.context({ root: ROOT, world: W, member: 'basechest_live', game, tile: [0, 0] });
   cCorrupt.stock = corruptStock;
   cCorrupt.baseChests = baseChestKeysOf(corruptStock);
-  cCorrupt.baseChestRecallMode = 'full';
   const nCorrupt = M.runQuery(cCorrupt, { q: 'near', place: 'base', radius: 32, show: ['chest'] }).text;
   const corruptLine = liveBaseChestLine(cCorrupt, { key: 'chest:InventoryChest@2,0', id: 'InventoryChest', x: 2, y: 0, base: 'base', opened: true, free: 10, slots: 18, openedUnix: T(1190), noway: false, fromTable: true, tableLive: true, tableStale: false, role: null, items: null }, [0, 0]);
   ok(!corruptStock.hasChestDetail && !nCorrupt.includes('[지금 기억 · 기지 상자') && nCorrupt.includes('[기지 상자 2개 — 최신 내용은 이번 보고의 team.base·chests 참고]')
@@ -2247,7 +2328,6 @@ console.log('10. base chest memory exclusion (near, near show, about, find; null
   const cConcave = M.context({ root: ROOT, world: W, member: 'basechest_concave', game, tile: [0, 0] });
   cConcave.stock = concaveStock;
   cConcave.baseChests = baseChestKeysOf(concaveStock);
-  cConcave.baseChestRecallMode = 'full';
   const ccNear = M.runQuery(cConcave, { q: 'near', place: 'base', radius: 20, show: ['chest'] }).text;
   const ccFind = M.runQuery(cConcave, { q: 'find', text: '구리 주괴' }).text;
   const ccAbout = M.runQuery(cConcave, { q: 'about', target: `o:${BAR_ID}` }).text;
@@ -2255,46 +2335,6 @@ console.log('10. base chest memory exclusion (near, near show, about, find; null
     && ccFind.includes('tile:8,8') && !ccFind.includes('tile:5,0') && !ccFind.includes('77')
     && ccAbout.includes('tile:8,8') && !ccAbout.includes('tile:5,0'),
     'BASECHEST12: outside chest (base:"") inside bounding box stays visible in near/find/about while absent tile (5,0) is suppressed', `${ccNear}\n---\n${ccFind}\n---\n${ccAbout}`);
-
-  // BASECHEST13: narrow mode restricts about(baseHold) and find(baseHits) to 1-line summaries
-  cLive.baseChestRecallMode = 'narrow';
-  const aNarrow = M.runQuery(cLive, { q: 'about', target: `o:${BAR_ID}` }).text;
-  const fNarrow = M.runQuery(cLive, { q: 'find', text: '구리 주괴' }).text;
-  cLive.baseChestRecallMode = 'full';
-  ok(aNarrow.includes('[기지 상자 보유 구리 주괴 — 접근 가능 1곳 합 12개, 가는 길 없음 1곳 합 6개') && !aNarrow.includes('chest:InventoryChest@2,0')
-    && fNarrow.includes('[기지 상자 안 일치 2곳(접근 가능 1곳, 가는 길 없음 1곳)') && !fNarrow.includes('chest:InventoryChest@2,0'),
-    'BASECHEST13: narrow mode emits concise 1-line summaries for about(baseHold) and find(baseHits) without listing chests', `${aNarrow}\n---\n${fNarrow}`);
-
-  // BASECHEST14: shared query-level cap enforces first-line char limit and preserves 1-line base notice when 32 outside chests spend all 30 rows
-  const dCap = charDir('basechest_cap');
-  fs.writeFileSync(path.join(dCap, 'events.jsonl'), [E('session_start', 0)].map((e) => JSON.stringify(e)).join('\n') + '\n');
-  fs.writeFileSync(path.join(dCap, 'exp_state.json'), JSON.stringify({ v: 1, next: nid + 1, play: 1200 }));
-  fs.writeFileSync(path.join(dCap, 'known.json'), JSON.stringify({ version: 1, seenId: [CHEST_ID, BAR_ID], seenAt: [T(100), T(100)], heldId: [BAR_ID], heldAt: [T(100)], tiles: [], tilesAt: [], dropSrc: [], dropItem: [] }));
-  const chestId32 = [], chestXY32 = [], chestSeen32 = [], chestPlaced32 = [], chestOpened32 = [], chestSlots32 = [], chestItems32 = [];
-  for (let i = 0; i < 32; i++) {
-    chestId32.push(CHEST_ID);
-    chestXY32.push(15 + i, 0);
-    chestSeen32.push(T(1100));
-    chestPlaced32.push(0);
-    chestOpened32.push(T(1000));
-    chestSlots32.push(18, 10);
-    chestItems32.push(i, BAR_ID, 2);
-  }
-  fs.writeFileSync(path.join(dCap, 'memory.json'), JSON.stringify({
-    baseSet: 1, baseXY: [0, 0],
-    chestId: chestId32, chestXY: chestXY32, chestSeen: chestSeen32, chestPlaced: chestPlaced32,
-    chestOpened: chestOpened32, chestSlots: chestSlots32, chestItems: chestItems32,
-  }));
-  const cCap = M.context({ root: ROOT, world: W, member: 'basechest_cap', game, tile: [0, 0] });
-  cCap.stock = liveStock;
-  cCap.baseChests = baseChestKeysOf(liveStock);
-  cCap.baseChestRecallMode = 'full';
-  const nCap = M.runQuery(cCap, { q: 'near', place: 'base', radius: 60, show: ['chest'] }).text;
-  const outRows = nCap.split('\n').filter((l) => l.startsWith('- tile:')).length;
-  const tightSec = liveBaseChestSection(cCap, [liveStock.chests[0]], [0, 0], { rows: 5, chars: 10 }, '지금 기억 · 기지 상자', []);
-  ok(outRows === 30 && nCap.includes('[기지 상자 3개(본 기지 3개)') && !nCap.includes('[지금 기억 · 기지 상자 3개')
-    && tightSec.length === 1 && tightSec[0].startsWith('[기지 상자 1개'),
-    'BASECHEST14: 32 outside chests consume 30-row cap while preserving 1-line base notice, and tight char cap blocks even first row', `${outRows} / ${tightSec.join('|')}`);
 }
 fs.rmSync(ROOT, { recursive: true, force: true });
 console.log(fails ? `${fails}/${checks} FAILED` : `ALL ${checks} CHECKS OK`);

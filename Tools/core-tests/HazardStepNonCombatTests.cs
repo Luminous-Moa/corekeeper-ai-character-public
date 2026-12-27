@@ -544,5 +544,97 @@ internal static class HazardStepNonCombatTests
             Program.Check(exitedHazardTile && noHalfOffset,
                 $"HSN tile-center target: done={sk.Status == HazardSkillScene.SkillStatus.Done}, end=({endPos.x:F2},{endPos.z:F2})->tile=({endTx},{endTz}), noHalfOffset={noHalfOffset}");
         }
+
+        // ---- 11. Proactive continuous hazard step-off (CombatGuardScene + HazardSkillScene)
+        {
+            var gw = new CombatGuardScene.World();
+            var gp = new CombatGuardScene.Entity { Index = 1, Version = 1 };
+
+            // Starts proactively without hurtRecent even during Follow goal or EatSkill
+            SetupNonCombatScene(gw, GoalKind.Follow, hurtAt: -999f);
+            CombatGuardScene.AIBody.Current = new CombatGuardScene.EatSkill { Status = CombatGuardScene.SkillStatus.Running };
+            CombatGuardScene.AIContinuousHazard.PointHazardFn = pt => math.lengthsq(pt) <= 2.25f;
+            bool contStartsNoHurt = CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 10f)
+                && CombatGuardScene.AIBody.Current is CombatGuardScene.HazardStepSkill hsCont && hsCont.IsContHazardMode;
+
+            // Running continuous hazard yields to immediate projectile dodge and boss pass-by
+            CombatGuardScene.AIBrain.ImmediateDodgeFn = () => new AIHazardStep.NonCombatDodgeOut { Kind = AIHazardStep.NonCombatDodgeKind.Projectile, MoveX = 0f, MoveY = 1f, ProjCount = 1 };
+            bool contYieldsToProj = CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 10.1f)
+                && CombatGuardScene.AIBody.Current is CombatGuardScene.HazardStepSkill hsP && hsP.IsProjDodgeMode;
+            CombatGuardScene.AIBrain.ImmediateDodgeFn = null;
+
+            // Running ranged-clear yields to priority 3 continuous hazard
+            SetupNonCombatScene(gw, GoalKind.None, hurtAt: -999f);
+            CombatGuardScene.AIBody.Current = CombatGuardScene.HazardStepSkill.ForRangedClear("Shaman");
+            CombatGuardScene.AIBody.Current.Status = CombatGuardScene.SkillStatus.Running;
+            CombatGuardScene.AIContinuousHazard.PointHazardFn = pt => math.lengthsq(pt) <= 2.25f;
+            bool rcYieldsToCont = CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 11f)
+                && CombatGuardScene.AIBody.Current is CombatGuardScene.HazardStepSkill hsRc2 && hsRc2.IsContHazardMode;
+
+            // Running legacy floor mode yields to priority 3 continuous hazard
+            SetupNonCombatScene(gw, GoalKind.None, hurtAt: -999f);
+            CombatGuardScene.AIBody.Current = new CombatGuardScene.HazardStepSkill { Status = CombatGuardScene.SkillStatus.Running };
+            CombatGuardScene.AIContinuousHazard.PointHazardFn = pt => math.lengthsq(pt) <= 2.25f;
+            bool floorYieldsToCont = CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 12f)
+                && CombatGuardScene.AIBody.Current is CombatGuardScene.HazardStepSkill hsFl2 && hsFl2.IsContHazardMode;
+
+            // Boxed in CombatGuardScene (TryPickContHazardDest == false): arms 1.5s retry WITHOUT interrupting active walk
+            SetupNonCombatScene(gw, GoalKind.Follow, hurtAt: -999f);
+            var activeWalk = new CombatGuardScene.TravelSkill { Status = CombatGuardScene.SkillStatus.Running };
+            CombatGuardScene.AIBody.Current = activeWalk;
+            CombatGuardScene.AIContinuousHazard.PointHazardFn = pt => math.lengthsq(pt) <= 2.25f;
+            CombatGuardScene.HazardStepSkill.PickContHazardDestFn = () => null;
+            bool boxedNoInterrupt = !CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 13f)
+                && CombatGuardScene.AIBody.Current == activeWalk
+                && CombatGuardScene.AIBody.StartSkillCalls == 0
+                && Math.Abs(CombatGuardScene.AIBrain.ActiveRun.NonCombatContHazardRetryAt - (13f + AIHazardStep.ContHazardBoxedRetrySeconds)) < 1e-3f;
+
+            // Corridor repeat-passage backoff: 3rd attempt within 8s & 4 tiles arms 6s cooldown without interrupting walk
+            SetupNonCombatScene(gw, GoalKind.Follow, hurtAt: -999f);
+            CombatGuardScene.AIContinuousHazard.PointHazardFn = pt => math.lengthsq(pt) <= 2.25f;
+            bool rep1 = CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 40f);
+            CombatGuardScene.AIBody.Current = null;
+            CombatGuardScene.AIBrain.ActiveRun.NonCombatContHazardRetryAt = -99f;
+            bool rep2 = CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 41f);
+            CombatGuardScene.AIBody.Current = activeWalk;
+            CombatGuardScene.AIBrain.ActiveRun.NonCombatContHazardRetryAt = -99f;
+            bool rep3BackedOff = rep1 && rep2 && !CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 42f)
+                && CombatGuardScene.AIBody.Current == activeWalk
+                && Math.Abs(CombatGuardScene.AIBrain.ActiveRun.NonCombatContHazardRetryAt - 48f) < 1e-3f;
+
+            // HazardSkillScene: TryPickContHazardDest + ForContinuousHazard avoids second trap with alts=1, sets 0.6s retry on clear; boxed TryPick returns false
+            var hw = new HazardSkillScene.World();
+            var hp = new HazardSkillScene.Entity { Index = 1 };
+            HazardSkillScene.Scene.Reset();
+            HazardSkillScene.AICombatSense.Next.Me = float3.zero;
+            HazardSkillScene.AIContinuousHazard.PointHazardFn = pt => math.distance(pt, float2.zero) < 1.1f || math.distance(pt, new float2(1f, 0f)) < 0.6f;
+            HazardSkillScene.AIContinuousHazard.TileHazardFn = (x, y) => (x == 0 && y == 0) || (x == 1 && y == 0);
+            var hTr = new HazardSkillScene.AITileReader(hw);
+            bool pickedSafe = HazardSkillScene.HazardStepSkill.TryPickContHazardDest(hw, hp, HazardSkillScene.AICombatSense.Next, hTr, 20f, out int2 contDest);
+            var skCont = HazardSkillScene.HazardStepSkill.ForContinuousHazard(contDest);
+            bool contStarted = pickedSafe && skCont.Start(hw, hp, 20f);
+            var biCont = skCont.Tick(hw, hp, 20.05f);
+            int nextTx = (int)math.round(biCont.move.x), nextTy = (int)math.round(biCont.move.y);
+            bool avoidsSecondTrap = contStarted && skCont.Status == HazardSkillScene.SkillStatus.Running
+                && HazardSkillScene.CombatScriptSkill.LastAlts == 1
+                && math.lengthsq(biCont.move) > 0.5f && !(nextTx == 1 && nextTy == 0);
+            // Move outside hazard and hold clear for ContHazardClearHoldSeconds -> Done + 0.6s retry
+            HazardSkillScene.AICombatSense.Next.Me = new float3(0f, 0f, 4f);
+            skCont.Tick(hw, hp, 20.1f);
+            bool holdsClearBeforeDelay = skCont.Status == HazardSkillScene.SkillStatus.Running;
+            skCont.Tick(hw, hp, 20.3f);
+            bool contClearedRetry = holdsClearBeforeDelay && skCont.Status == HazardSkillScene.SkillStatus.Done
+                && Math.Abs(HazardSkillScene.AIBrain.LastContHazardRetryAt - (20.3f + AIHazardStep.ContHazardRetrySeconds)) < 1e-3f;
+
+            // Boxed (all tiles hazardous) -> TryPickContHazardDest returns false without starting skill
+            HazardSkillScene.Scene.Reset();
+            HazardSkillScene.AICombatSense.Next.Me = float3.zero;
+            HazardSkillScene.AIContinuousHazard.TileHazardFn = (x, y) => true;
+            bool boxedPickFalse = !HazardSkillScene.HazardStepSkill.TryPickContHazardDest(hw, hp, HazardSkillScene.AICombatSense.Next, hTr, 30f, out _);
+
+            Program.Check(contStartsNoHurt && contYieldsToProj && rcYieldsToCont && floorYieldsToCont
+                && boxedNoInterrupt && rep3BackedOff && avoidsSecondTrap && contClearedRetry && boxedPickFalse,
+                $"HSN proactive continuous hazard: startNoHurt={contStartsNoHurt}, yieldProj={contYieldsToProj}, yieldRc={rcYieldsToCont}, yieldFloor={floorYieldsToCont}, boxedNoInt={boxedNoInterrupt}, repBackoff={rep3BackedOff}, avoidTrap2={avoidsSecondTrap}, clearRetry={contClearedRetry}, boxedPick={boxedPickFalse}");
+        }
     }
 }

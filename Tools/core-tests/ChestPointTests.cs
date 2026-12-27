@@ -255,7 +255,9 @@ public static class ChestPointTests
             && DirectStepRules.ClassifySort(false, false, true, false, false, false, max, false, false) == Blk;
         Check(look && sort && max == 5 && AIChestPointRules.InterruptedWhy == "전투·위험으로 5번 끊김",
             $"CP7 end kinds: done; a failure blocked unless the unseen walk goes to the approach; the sort's time limit and a cancel after its request result unknown; an upper stop blocked; a cut walk no end until the fifth (look={look}, sort={sort})");
-        Check(DirectStepRules.ClassifySleep(true, false) == Ok && DirectStepRules.ClassifyUse(true, false, 1, true) == Ok && DirectStepRules.ClassifyUse(false, true, 0, true) == Unk,
+        Check(DirectStepRules.ClassifySleep(true, false) == Ok
+            && DirectStepRules.ClassifyUse(true, false, false, 1, 1, 1, false, false) == UseEndOutcome.Succeeded
+            && DirectStepRules.ClassifyUse(false, false, true, 0, 0, 1, true, false) == UseEndOutcome.Unconfirmed,
             "CP7 sleep / use end kinds as before");
         Check(AIChestPointRules.JustLookedLive(1000, 1000) && AIChestPointRules.JustLookedLive(1000, 1600) && !AIChestPointRules.JustLookedLive(1000, 1601) && !AIChestPointRules.JustLookedLive(0, 10)
             && AIChestPointRules.JustLookedSeconds == 600,

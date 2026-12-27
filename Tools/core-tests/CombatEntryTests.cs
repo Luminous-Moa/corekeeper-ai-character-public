@@ -116,7 +116,7 @@ public static class CombatEntryTests
             && !sense.Contains("if (m.aimingAtEntity == player && !f.TargetsMe)")
             && approach.Contains("AIEdge.RecordRangedOpenThreat(f.E, f.Id, f.Dist);")
             && approach.Contains("enter(\"sense-ranged\");")
-            && approach.Contains("Ranged = k != null && (k.Range || k.Beam || k.Mortar || k.RangeMax > 0f),"),
+            && approach.Contains("Ranged = k != null && k.IsRanged,"),
             "CE14. wiring: AICombatSense reads target every frame, clears ranged memory on target switch, and refreshes Blocked on RangedAttackingMe rising edge; AIApproachRules enters sense-ranged via RecordRangedOpenThreat and counts Beam/Mortar in JudgePass");
     }
 }

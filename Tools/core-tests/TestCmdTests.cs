@@ -442,8 +442,9 @@ public static class TestCmdTests
             && !AITestRules.ParseMaintain(new[] { "upgrade", "slot=1", "slot=2" }, out _, out _, out _, out _, out _) && !AITestRules.ParseMaintain(new[] { "upgrade", "where=" }, out _, out _, out _, out _, out _)
             && !AITestRules.ParseMaintain(new[] { "upgrade", "count=2" }, out _, out _, out _, out _, out _),
             "TC103. goal 정비: no mode, an unknown mode, a bad slot, two items, a key twice, an empty where, another key are refused");
-        Program.Check(AITestRules.ParseMaintCost(new[] { "12" }, out slot, out mode) && slot == 12 && mode == "upgrade" && AITestRules.ParseMaintCost(new[] { "3", "Repair" }, out slot, out mode) && slot == 3 && mode == "repair",
-            "TC104. maintcost <slot> [repair|upgrade] (default upgrade)");
+        Program.Check(AITestRules.ParseMaintCost(new[] { "12" }, out slot, out mode) && slot == 12 && mode == "upgrade" && AITestRules.ParseMaintCost(new[] { "3", "Repair" }, out slot, out mode) && slot == 3 && mode == "repair"
+            && AITestRules.ParseMaintCost(new[] { "3", "reinforce" }, out slot, out mode) && slot == 3 && mode == "reinforce",
+            "TC104. maintcost <slot> [repair|reinforce|upgrade] (default upgrade)");
         Program.Check(!AITestRules.ParseMaintCost(new string[0], out _, out _) && !AITestRules.ParseMaintCost(new[] { "x" }, out _, out _) && !AITestRules.ParseMaintCost(new[] { "-1" }, out _, out _)
             && !AITestRules.ParseMaintCost(new[] { "3", "recover" }, out _, out _) && !AITestRules.ParseMaintCost(new[] { "3", "upgrade", "x" }, out _, out _),
             "TC105. maintcost: no slot, a bad slot, recover (it has no cost) and extra words are refused");

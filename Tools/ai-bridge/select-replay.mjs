@@ -5,13 +5,13 @@
 //                          [--off cut,facts,brief]   (switches to turn off)
 //                          [--mem <one character's AIPlayers folder: events*.jsonl, exp_state.json>] [--now <epoch seconds>]
 // --mem: memory graph used by orderInGraph when a report clock is available (report_unix > c.now > c.recvAt/1000 > --now).
-// calls.jsonl: one call per line {id, member, report_id, rev, report, index, gold, stock?, goal_facts?, events_facts?,
+// calls.jsonl: one call per line {id, member, report_id, rev, report, gold, stock?, goal_facts?, events_facts?,
 // gear_facts?, vitals_facts?, world_facts?, obs_facts?, report_unix?} (or wrapped under c.body). Missing side values
 // remain unknown with warnings and are never reconstructed from report text.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createMemoryOpener, findGame } from './memory.mjs';
+import { createMemoryOpener, findGame, withQueryGuide } from './memory.mjs';
 import * as kg from '../knowledge/kg.mjs';
 import { createSelector, readSideBundle } from './select.mjs';
 import { reportTurn } from './recall-loop.mjs';
@@ -79,8 +79,7 @@ function main() {
   let known = { seenId: [], heldId: [] };
   if (arg('known')) known = readJson(arg('known'));
   const view = game ? kg.openView(game, known) : null;
-  const briefTpl = fs.readFileSync(path.join(HERE, 'brief.md'), 'utf8');
-  const briefRaw = briefTpl.replace(/\[\[index\]\]([\s\S]*?)\[\[\/index\]\]/g, '$1').replace(/\[\[noindex\]\]([\s\S]*?)\[\[\/noindex\]\]/g, '');
+  const briefRaw = withQueryGuide(fs.readFileSync(path.join(HERE, 'brief.md'), 'utf8'));
   const off = new Set((arg('off') || '').split(',').filter(Boolean));
   const selector = createSelector({ game, briefRaw, cfg: { selectCut: !off.has('cut'), selectFacts: !off.has('facts'), selectBrief: !off.has('brief') } });
   const factsOut = [];
@@ -91,7 +90,6 @@ function main() {
     mem.member = arg('member', 'Gemini').toLowerCase();
   }
   const graph = { asked: 0, found: 0 };
-  const NOTE = '이번 판단의 기억 찾아보기(recall): 최대 2번.';
   const nowFallback = arg('now') != null ? +arg('now') : null;
 
   function goldOf(c, report) {
@@ -116,12 +114,12 @@ function main() {
     const name = c.member || arg('member', 'Gemini');
     const body = { report_id: c.report_id ?? src.report_id, goal_rev: c.rev ?? c.goal_rev ?? src.goal_rev ?? 0, report };
     const fullBrief = briefRaw.split('{{name}}').join(name);
-    const full = fullBrief.length + reportTurn(body, { index: c.index || '', searchNote: NOTE }).length;
+    const full = fullBrief.length + reportTurn(body).length;
     const selIn = replaySelectInput(c, { view, name, hostName: arg('host', ''), mem, nowFallback });
     const s = selector.on() ? selector.select(selIn)
       : { report, brief: fullBrief, facts: '', cuts: [], log: { dropped: null, facts: 0, fact_chars: 0, ms: 0, cuts: [], stops: {}, closed: 0, brief_head_chars: fullBrief.length, stock_warning: selIn.side.stock.warning || undefined, goal_facts_warning: selIn.side.goal.warning || undefined, events_facts_warning: selIn.side.events.warning || undefined, gear_facts_warning: selIn.side.gear.warning || undefined, vitals_facts_warning: selIn.side.vitals.warning || undefined, world_facts_warning: selIn.side.world.warning || undefined, obs_facts_warning: selIn.side.obs.warning || undefined } };
     if (s.log.order_graph) { graph.asked += s.log.order_graph.asked; graph.found += s.log.order_graph.found; }
-    const turn = reportTurn({ ...body, report: s.report }, { index: c.index || '', searchNote: NOTE, facts: s.facts, lead: s.varying || '', numberLast: !!s.split });
+    const turn = reportTurn({ ...body, report: s.report }, { facts: s.facts, lead: s.varying || '', numberLast: !!s.split });
     const brief = s.brief || fullBrief;
     const cutIdx = new Map(s.cuts.map((x) => [x.id, new Set(x.idx)]));
     const has = (u) => {

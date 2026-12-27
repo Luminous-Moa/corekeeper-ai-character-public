@@ -296,6 +296,11 @@ public static class WalkStage4Tests
         Tick(sBoth, 110f, 60, GatherMine(11, 0));
         bool bothOk = bothEnemy && sBoth.Excluded(rBoth.ExKey, 159.9f) && !sBoth.Excluded(rBoth.ExKey, 160f)
             && sBoth.ExcludedText(110f).Contains("적 근처");
+        // Extra 3: a target inside the main base is left out only while the enemy is near it.
+        var sHome = new GatherScriptState(12);
+        var rHome = GatherMine(12, 0); rHome.EnemyDist = 3f; rHome.InBase = true;
+        Tick(sHome, 100f, 30, rHome);
+        bothOk &= sHome.Excluded(rHome.ExKey, 100f) && !sHome.Excluded(rHome.ExKey, 100.1f);
 
         Check(c1aOk && c1bOk && c1cOk && c2Ok && c3aOk && c3bOk && c4aOk && c4bOk && c5Ok && extOk && bothOk,
             $"W4-2. Gather fight-spot restore X3 (1a={c1aOk} 1b={c1bOk} 1c={c1cOk} 2={c2Ok} 3a={c3aOk} 3b={c3bOk} 4a={c4aOk} 4b={c4bOk} 5={c5Ok} ext2={extOk} enemyPrio={bothOk})");
@@ -1101,6 +1106,10 @@ public static class WalkStage4Tests
             && ns5.ExcludedText(10f).Contains("적 근처")
             && ns5.DecideReflex(new[] { safeGrave }, NF(50f), NP) == null
             && ns5.DecideReflex(new[] { safeGrave }, NF(70f), NP) != null;
+        // inside the main base: left out while the enemy is in view, nothing kept once it is gone
+        var nsHome = new NoneIssueState(51); hotGrave.InBase = true;
+        bool homeOut = nsHome.DecideReflex(new[] { hotGrave }, NF(10f), NP) == null && nsHome.Excluded("grave:3,3", 10f);
+        nEnemyNear &= homeOut && !nsHome.Excluded("grave:3,3", 10.1f) && nsHome.DecideReflex(new[] { safeGrave }, NF(11f), NP) != null;
 
         // 2f: Stale via Leave (5s, e.g. idle/tidy reflex) clears CommitKey and expires cleanly at now + 5f.
         var ns6 = new NoneIssueState(6);

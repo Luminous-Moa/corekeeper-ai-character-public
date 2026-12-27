@@ -23,16 +23,16 @@ public static partial class UnusedTests
         Check(fx.Contains("AIGameData.WeaponDamage(em, prefab, x.variation, out int dmg, out _)") && fx.Contains("ConditionID.MiningIncrease") && fx.Contains("ConditionID.ArmorIncrease")
             && fx.Contains("AIGameData.LevelEntity(em, prefab, x.variation, out int level)") && fx.Contains("AIGearState.MaxDurability(x)") && fx.Contains("GivesConditionsWhenEquippedBuffer"),
             "X5 one piece: the weapon damage at its level, MiningIncrease / ArmorIncrease from the equip conditions (level entity, else prefab), level, durability, the other effects");
-        Check(fx.Contains("AIPlayerSpikeMod.Joined()") && fx.Contains("AIPlayerSpikeMod.ServerPlayerOf(a)") && fx.Contains("f.Unread.Add(a.Name)") && fx.Contains("AIInventory.GearSlots(server, pl)")
+        Check(fx.Contains("AIPlayerSpikeMod.Joined()") && fx.Contains("AIPlayerSpikeMod.ServerPlayerOf(a)") && fx.Contains("f.Unread.Add(a.Name)") && fx.Contains("AIInventory.SlotsFor(server, pl, SlotAct.Ledger)")
             && fx.Contains("using (AIFrameProf.S(\"unused.facts\"))") && !fx.Contains("AIBaseStock.ReadOne") && !fx.Contains("AIBaseStockReader.Read"),
             "X5 every joined AI member's bag and worn slots on the server World (not read: 모름), PERF section unused.facts, kept apart from the base stock reads (검수 3-2)");
-        Check(fx.Contains("EntityQueryOptions.IncludeDisabledEntities") && fx.Contains("AIBaseStockReader.BaseOf(t.x, t.y) != mainId") && fx.Contains("if (roles != null && roles.IsUnused(key)) { unusedChests.Add(key); continue; }"),
-            "X5 the chests: the main base's (Disabled ones too, as the base stock reader), the [안 씀] chests left out (their keys given to the ledger)");
+        Check(fx.Contains("EntityQueryOptions.IncludeDisabledEntities") && fx.Contains("AIBaseStockReader.BaseOf(t.x, t.y) != mainId") && fx.Contains("var into = unused ? f.UnusedPieces : f.Pieces;") && fx.Contains("if (roles != null) f.ChestsRead.Add(key);"),
+            "X5 the chests: the main base's (Disabled ones too, as the base stock reader), the [안 씀] chests' gear apart (for the ledger); read only when the roles are known");
         int cs = inv.IndexOf("internal static void ChosenSlots(", StringComparison.Ordinal);
         string chosen = cs > 0 ? inv.Substring(cs, inv.IndexOf('\n', cs) - cs) : "";
         Check(chosen.Contains("S.mining?.slot") && chosen.Contains("WeaponHand()?.slot") && !chosen.Contains("TryChosenHand"), "X5 the chosen hands read as recorded (TryChosenHand would forget a stale record — not called)");
         Check(us.Contains("equippedSlotIndex") && us.Contains("AIInventory.ChosenSlots(out int chosenMine, out int chosenWeapon)") && us.Contains("picks == 1") && us.Contains("melees == 1")
-            && us.Contains("p.PlanUse = AIUnusedGear.PlanUseOf(p, left, taken, ") && us.Contains("plan.StoppedRest") && us.Contains("PlanTakenNow()"),
+            && us.Contains("p.PlanUse = AIUnusedGear.PlanUseOf(p, left, taken, ") && us.Contains("AIPlanner.GearStepsLeft(false)") && BagTidyTests.Src("AIPlanner.Unused.cs").Contains("plan.StoppedRest") && us.Contains("PlanTakenNow()"),
             "X5 (2-7) the guards: the hand, the chosen hands, the only usable pick / melee; the plan pieces of the running and the stopped plan, PlanTaken");
         Check(chat.Contains("case \"unused\":") && chat.Contains("if (!AITestSwitches.ChestSortActive) goto default;") && chat.Contains("AIUnusedGearFacts.Command(server, _serverPlayer, parts)"),
             "X5 /ai <member> unused facts only while chest sorting is active (off: the default branch as before)");
@@ -40,6 +40,6 @@ public static partial class UnusedTests
         var callers = new List<string>();
         foreach (var f in System.IO.Directory.GetFiles(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts"), "*.cs", System.IO.SearchOption.AllDirectories))
             if (!f.EndsWith("AIUnusedGearFacts.cs") && System.IO.File.ReadAllText(f).Contains("AIUnusedGearFacts.Read(")) callers.Add(System.IO.Path.GetFileName(f));
-        Check(callers.All(c => c == "AIPlanner.Unused.cs" || c == "AIPlanner.UnusedMove.cs" || c == "AIPlanner.UnusedCarry.cs"), $"X5 the reader is called by the command, the report and the moves only ({string.Join(",", callers)})");
+        Check(callers.All(c => c == "AIPlanner.Unused.cs" || c == "AIPlanner.UnusedMove.cs" || c == "AIPlanner.UnusedCarry.cs" || c == "AIGearSets.cs"), $"X5 the reader is called by the command, the report, the moves and the gear sets' chest take only ({string.Join(",", callers)})");
     }
 }

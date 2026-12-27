@@ -50,7 +50,7 @@ fs.writeFileSync(path.join(dir, 'memory.json'), JSON.stringify({ stationId: [], 
 const SEEN = path.join(T, 'seen.jsonl');
 fs.writeFileSync(path.join(T, 'fake.mjs'), `
 import fs from 'node:fs';
-export default async function (member, brief, turn, sec) {
+export default async function (member, brief, turn) {
   fs.appendFileSync(${JSON.stringify(SEEN)}, JSON.stringify({ member, brief, turn }) + '\\n');
   const rid = +(turn.match(/보고 번호 (\\d+)/) || [])[1];
   return { ok: true, text: JSON.stringify({ decision: 'hold', for: { report: rid, goal_rev: 150 }, why: 'fake' }), ms: 20, detail: '', usage: { input: 1, output: 1 } };

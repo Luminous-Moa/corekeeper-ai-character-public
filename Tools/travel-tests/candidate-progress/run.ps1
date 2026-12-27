@@ -50,7 +50,7 @@ $text=$header+$walkArea+@'
  public static AICandidate Frontier(){var f=(t:new int2(12,0),dir:"east");string k="frontier";bool isWall=true;bool digWall=true;float secs=0f;var plan=new{fills=new List<int2>()};int maxFills=16;return 
 '@+$frontier+@'
  }
- public static AICandidate Ore(ObjectID id){var r=(p:new int2(20,0),o:(ore:id,seenUnix:0L));string k="ore";bool gatherOre=Goal.kind==GoalKind.Gather;var wanted=new HashSet<ObjectID>{Goal.item};return 
+ public static AICandidate Ore(ObjectID id){var r=(p:new int2(20,0),o:(ore:id,seenUnix:0L));string k="ore";var words=new{Target=$"기억한 광석 {id}"};bool gatherOre=Goal.kind==GoalKind.Gather;var wanted=new HashSet<ObjectID>{Goal.item};return 
 '@+$ore+@'
  }
  public static GoalBuildFacts Facts(List<AICandidate> cands)=>new GoalBuildFacts {

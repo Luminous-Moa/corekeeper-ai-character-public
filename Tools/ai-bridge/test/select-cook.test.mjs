@@ -8,7 +8,7 @@ import { cookLod, formatCook, COOK_MAX_ITEMS } from '../select-cook.mjs';
 import { createSelector, readSideBundle } from '../select.mjs';
 import { assemble } from '../assemble.mjs';
 import { createItemNames } from '../item-names.mjs';
-import { findGame } from '../memory.mjs';
+import { findGame, withQueryGuide } from '../memory.mjs';
 import { cookedEffectsOf } from '../../knowledge/kg.mjs';
 import { goalFacts, worldFacts, eventsFrom } from './report-fixture.mjs';
 
@@ -20,9 +20,7 @@ const ok = (c, what, extra = '') => {
   else console.log(`  [OK] ${what}`);
 };
 
-const briefRaw = fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8')
-  .replace(/\[\[index\]\]([\s\S]*?)\[\[\/index\]\]/g, '$1')
-  .replace(/\[\[noindex\]\]([\s\S]*?)\[\[\/noindex\]\]/g, '');
+const briefRaw = withQueryGuide(fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8'));
 const { game } = findGame();
 
 const makeSide = ({ standing = '', now = { do: 'explore', item: '', count: 0, mode: '', slot: -1 }, plan = [], cook = { has_output: false, bag: [], chest: [], chest_base: '' }, hunger = 80 } = {}) =>

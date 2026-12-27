@@ -22,8 +22,6 @@ import { MemIndex, FileStore } from '../memstore.mjs';
 import { findGame } from '../memory.mjs';
 import * as kg from '../../knowledge/kg.mjs';
 import { driveF7 } from './f7-fixture.mjs';
-import { createFront } from '../front.mjs';
-import { contextOf } from '../memory.mjs';
 import { goalFrom, worldFacts, makePlanBody } from './report-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -39,14 +37,14 @@ fs.copyFileSync(path.join(CASE, 'farm-plots.json'), path.join(ROOT, W, 'farm-plo
 fs.copyFileSync(path.join(CASE, 'claude', 'events.jsonl'), path.join(cdir, 'events.jsonl'));
 fs.writeFileSync(path.join(cdir, 'exp_state.json'), JSON.stringify({ play: 600 }));
 fs.writeFileSync(path.join(cdir, 'known.json'), JSON.stringify({ seenId: [], heldId: [] }));
-const writeConfig = (o = {}) => fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({ aiPlayers: ROOT, kgData: KG, memSqlRead: 'off', promptSelect: false, recall: false, ...o }));
+const writeConfig = (o = {}) => fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({ aiPlayers: ROOT, kgData: KG, memSqlRead: 'off', promptSelect: false, recall: false, upperStrategy: false, surfaceMultiturn: false, ...o }));
 writeConfig();
 const FARM = { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm', count: 20 }, RECT = { ...FARM, where: 'rect:-18,-5,-12,1', count: 18 };
 fs.writeFileSync(path.join(T, 'fake.mjs'), `
 import fs from 'node:fs';
-export default async function (member, brief, turn, sec) {
+export default async function (member, brief, turn) {
   const rid = +(turn.match(/보고 번호 (\\d+)/) || [])[1], fail = turn.includes('지난 실패 사실 — 앞선 답의 단계') || turn.includes('지난 동료 실패 사실(기지 안 참고'), role = turn.includes('역할 검수 결과');
-  fs.appendFileSync(${JSON.stringify(path.join(T, 'calls.jsonl'))}, JSON.stringify({ member, rid, fail, role, sec, turn }) + '\\n');
+  fs.appendFileSync(${JSON.stringify(path.join(T, 'calls.jsonl'))}, JSON.stringify({ member, rid, fail, role, turn }) + '\\n');
   const j = (o) => ({ ok: true, text: JSON.stringify({ for: { report: rid, goal_rev: 1 }, ...o }), ms: 20, detail: '', usage: { input: 1, output: 1 } });
   const FARM = ${JSON.stringify(FARM)}, RECT = ${JSON.stringify(RECT)};
   if (rid === 32) return j({ decision: 'set', goal: { ...FARM, item: '원기 베리 씨앗' }, extra: [{ item: '없는물건', count: 1 }] });
@@ -232,7 +230,7 @@ console.log('2. not asked: the place where it was done, every pick asked again')
   const fr913 = jl('fail-recheck.jsonl').find(x => x.report_id === 913);
   ok(pl(913).calls.length === 1 && fr913?.not_asked === 'present', 'wiring: team.base + structured stock.noway_shown suppresses chest re-ask as present');
 
-  // Real select.mjs FACTS_HEAD output (stock.knowText "; 가는 길 없는 상자 (42,10)에 5") + no_time carry cross-operation present
+  // Real select.mjs FACTS_HEAD output (stock.knowText "; 가는 길 없는 상자 (42,10)에 5") + carry cross-operation present
   const { game } = findGame(KG);
   if (game) {
     const briefRaw = fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8');
@@ -269,14 +267,14 @@ console.log('2. not asked: the place where it was done, every pick asked again')
     let askedFacts = 0, askedNoFacts = 0, askedCarry = 0;
     const hFacts = await frLocal.run({
       loop: { answer: { decision: 'set', goal: { do: 'store', where: cWhere } }, calls: [], rounds: [] },
-      baseTurn: built.turn, recvAt: 1795868400000, deadlineMs: 60000, p90Sec: 10,
+      baseTurn: built.turn,
       shown: collectShown({ world: W, member: 'claude', reportRefs: built.failRefs, reportNoWayChests: built.noWayChests }),
       member: 'claude', world: W, key: `${W}/claude`, ctx: { store: stLocal, recvAt: 1795868400000 },
       noPathLive: noPathSet, chat: async () => { askedFacts++; return { ok: true, ms: 5, text: '{}' }; },
     });
     const hNoFacts = await frLocal.run({
       loop: { answer: { decision: 'set', goal: { do: 'store', where: cWhere } }, calls: [], rounds: [] },
-      baseTurn: builtNoFacts.turn, recvAt: 1795868400000, deadlineMs: 60000, p90Sec: 10,
+      baseTurn: builtNoFacts.turn,
       shown: collectShown({ world: W, member: 'claude', reportRefs: builtNoFacts.failRefs, reportNoWayChests: builtNoFacts.noWayChests }),
       member: 'claude', world: W, key: `${W}/claude`, ctx: { store: stLocal, recvAt: 1795868400000 },
       noPathLive: noPathSet, chat: async () => { askedNoFacts++; return { ok: true, ms: 5, text: '{}' }; },
@@ -286,24 +284,24 @@ console.log('2. not asked: the place where it was done, every pick asked again')
       && builtNoFacts.noWayChests.length === 0 && askedNoFacts === 1,
       'wiring: real select.mjs FACTS_HEAD structured noWayChests suppresses chest re-ask (and re-asks when selectFacts is off)', built.facts.slice(0, 400));
 
-    // no_time carry on take -> next turn store at same chest suppressed via structured carriedRefs
+    // carry of a take whose second call failed -> next turn store at same chest suppressed via structured carriedRefs
     const hCarry = await frLocal.run({
       loop: { answer: { decision: 'set', goal: { do: 'take', item: 'CopperOre', count: 2, where: cWhere } }, calls: [], rounds: [] },
-      baseTurn: 'report-1', recvAt: 1795868400000, deadlineMs: 1, p90Sec: 10,
+      baseTurn: 'report-1',
       member: 'claude', world: W, key: `${W}/claude`, ctx: { store: stLocal, recvAt: 1795868400000 },
-      noPathLive: noPathSet, chat: async () => { askedCarry++; return { ok: true, ms: 5, text: '{}' }; },
+      noPathLive: noPathSet, chat: async () => { askedCarry++; return { ok: false, ms: 5, text: '', detail: 'cli down' }; },
     });
     const carriedBlock = frLocal.takeCarried(`${W}/claude`);
     const nextBuilt = assemble({ body: { report_id: 916, goal_rev: 1, report: { wake: { trigger: 'periodic' }, timeline: [] } }, brief: briefRaw, blocks: { failCarried: carriedBlock.text } });
     const hNext = await frLocal.run({
       loop: { answer: { decision: 'set', goal: { do: 'store', where: cWhere } }, calls: [], rounds: [] },
-      baseTurn: nextBuilt.turn, recvAt: 1795868400000, deadlineMs: 60000, p90Sec: 10,
+      baseTurn: nextBuilt.turn,
       shown: collectShown({ world: W, member: 'claude', reportRefs: nextBuilt.failRefs, reportNoWayChests: nextBuilt.noWayChests, carriedRefs: carriedBlock.refs }),
       member: 'claude', world: W, key: `${W}/claude`, ctx: { store: stLocal, recvAt: 1795868400000 },
       noPathLive: noPathSet, chat: async () => { askedCarry++; return { ok: true, ms: 5, text: '{}' }; },
     });
-    ok(hCarry?.log.not_asked === 'no_time' && !!carriedBlock.text && carriedBlock.refs.length > 0 && askedCarry === 0 && hNext?.log.not_asked === 'present',
-      'wiring: no_time carry of take suppresses next-turn store at same chest via assemble + structured carriedRefs');
+    ok(hCarry?.log.reask_ok === false && !!carriedBlock.text && carriedBlock.refs.length > 0 && askedCarry === 1 && hNext?.log.not_asked === 'present',
+      'wiring: carry of a take whose second call failed suppresses next-turn store at same chest via assemble + structured carriedRefs');
   }
 }
 
@@ -353,58 +351,31 @@ await stop();
 console.log('6. F7: successful farm locations and the 7b failures seen by the final decision');
 {
   const cases = await driveF7(T, KG);
-  ok(cases.length === 19, 'F7 uses the real game graph (KG_DATA) for the tile and area decisions');
-  // One older area failure and enough later attempts to cross the minimum configurable front limit.
-  const areaCase = cases.find(c => c.rid === 68);
-  async function atLimit(max, measured = true) {
-    const store = areaCase.store(), end = areaCase.source.input.find(e => e.id === 543);
-    for (let id = 547; id <= 555; id++) {
-      const run = end.sess + '.' + id;
-      store.index.add({ ...end, id, run, t: 1796894110 + id - 547, play: 3110 + id - 547,
-        d: { ...end.d, run, acts: measured && id === 555 ? end.d.acts : undefined } });
-    }
-    const world = end.world, member = end.char, report = host('@Claude 네가 거둔 자리가 어디야?');
-    const ctx = contextOf(store, { world, member, game: store.index.game, tile: [6, -11] });
-    ctx.recvAt = 1796894400000; ctx.memTime = true;
-    const front = createFront({ readKey: false, env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1', MEM_FRONT_GATE_N: '1', MEM_FRONT_SAFE_MAX: String(max) },
-      gate: async () => ({ ok: true, pPast: 1, pGame: 0, ms: 1 }), call: async () => ({ ok: true, ms: 1,
-        text: JSON.stringify({ recall: [{ q: 'when', kind: 'act|goal_end', t: [1796894101, 1796894400] }] }) }) });
-    return await front.run({ member, world, name: 'Claude', reportId: 78, report, ctx, goalFacts: goalFrom(report) });
-  }
-  const plain = await atLimit(40000, false), max = plain.block.length, expanded = await atLimit(40000);
-  ok(max > 1000 && plain.block.includes('[e:545]') && plain.failRefs.some(r => r.id === 545) && !plain.block.includes('x=14 y=-7') && expanded.block.includes('x=14 y=-7') && expanded.block.length > max,
-    'F7: a fresh success expands the when result beyond the original exact limit');
-  const atExact = await atLimit(max), atPlus1 = await atLimit(max + 1);
-  ok(atExact.block === plain.block && atExact.failRefs.some(r => r.id === 545) && atPlus1.block === plain.block && atPlus1.failRefs.some(r => r.id === 545),
-    'F7: the original failure, all rows, and failRefs survive at the limit and one above (N13)');
-  const below = await atLimit(max - 1);
-  ok(!below.block.includes('[e:545]') && !below.failRefs.some(r => r.id === 545) && below.block.includes('줄임:') && below.block.length < max,
-    'F7: one below the limit, the absent failure and its ref stay absent');
+  ok(cases.length === 17, 'F7 uses the real game graph (KG_DATA) for the tile and area decisions');
   for (const scene of cases) {
     const { rid, direct, cut, original, cleared, area, source, queries, out, log, first, turn, turns, auto, goal, f, run, target, x, y } = scene;
     ok(out.ok && isDeepStrictEqual(out.answer.goal, goal) && log.select.on === source.selector && log.rounds === Number(!!direct)
-      && auto?.report_id === rid && auto.mode === 'speech' && isDeepStrictEqual(auto.queries, queries)
-      && auto.results?.every((r) => !r.err) && first.includes('이 낱말에 맞는 공개 규칙 없음'),
-      `F7 #${rid}: selected report, speech queries and compact rule miss`, JSON.stringify(auto));
+      && auto?.report_id === rid && auto.end === 'answer' && isDeepStrictEqual(auto.rounds[0].queries, queries)
+      && !first.includes('(틀림)') && first.includes("게임 규칙 '심기' 0건"),
+      `F7 #${rid}: selected report, the front's queries and the rule miss`, JSON.stringify(auto));
     if (original) {
       ok(!f && !log.fail_recheck && turns.length === 1 && turn.includes('[e:540]') && turn.includes('[e:541]'), '7b alone: both failures visible, neither persistent', turn);
       continue;
     }
     if (area) {
-      const visible = [68, 78].includes(rid);
+      // the failure is shown as a record line (a follow shows the events around its own too), or by the report itself (78)
+      const visible = rid === 78 || turn.split('\n').some(l => l.includes('[e:545]') && l.includes('farm.plant 뿌리 씨앗 막힘'));
       const key = 'farm.' + goal.mode + '|' + (goal.item || '') + '|' + goal.where;
       const phrase = area.synthetic ? '수확 2칸' : '심기 뿌리 씨앗 2칸';
       const progress = turn.split('\n').find(l => l.includes(`[r:${run}]`) && l.includes(phrase));
-      ok(turn.includes(area.evidence.replace('RootSeed', '뿌리 씨앗')) && !!progress === (rid !== 66) && (scene.entry || !progress?.includes('x='))
+      ok(turn.includes(area.evidence.replace('RootSeed', '뿌리 씨앗')) && !!progress === (rid !== 66) && !progress?.includes('x=')
         && !/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|■/.test(turn),
         `F7 #${rid}: report evidence and only the requested progress reach the member`, turn.slice(-1500));
-      if (rid === 68 || rid === 69) ok(cut ? auto.count_cut === 1 && !turn.includes('[e:545]') : turn.includes('[e:545]') && turn.includes('farm.plant 뿌리 씨앗 막힘'),
-        `F7 #${rid}: the actual area failure ${cut ? 'was cut' : 'is present'}`);
+      if (rid === 68 || rid === 69) ok(cut ? !turn.includes('[e:545]') : turn.includes('[e:545]') && turn.includes('farm.plant 뿌리 씨앗 막힘'),
+        `F7 #${rid}: the actual area failure ${cut ? 'was not picked' : 'is present'}`);
       if (direct) ok(!first.includes(phrase) && turn.slice(first.length).includes(phrase), 'the item came from direct recall');
       if (scene.prefetch) ok(log.prefetch_used && first.includes('prefetched (') && first.includes(phrase), 'the item came from the previous decision’s prefetch');
-      if (scene.entry) ok(auto.entry_cut > 0 && progress?.includes('…(이 항목'), 'the success summary is itself partially cut', progress);
-      if (scene.safe) ok(auto.safe_cut && first.includes('…(줄임:'), 'the overall front cap was applied');
-      if (rid === 71 || rid === 75) ok(count(turn, phrase) === 1 && count(turn, '심기 RootSeed 2칸') === 1 && (rid === 71 ? turn.includes(source.body.report.state.work.host_orders[0].text) : turn.includes('[e:547]')),
+      if (rid === 71 || rid === 75) ok(count(turn, phrase) >= 1 && count(turn, '심기 RootSeed 2칸') === 1 && (rid === 71 ? turn.includes(source.body.report.state.work.host_orders[0].text) : turn.includes('[e:547]')),
         'a host quote identical to the generated progress stays in turn without falsely suppressing 545');
       if (rid === 76) ok(turn.includes('[e:546]') && turn.includes('farm:뿌리 씨앗'), 'goal_end key alone stays in turn without falsely suppressing 545');
       if (rid === 78) ok(turn.includes(source.body.report.state.work.host_orders[0].text)
@@ -425,8 +396,7 @@ console.log('6. F7: successful farm locations and the 7b failures seen by the fi
       const search = turn.slice(first.length);
       const success = (text) => text.split('\n').some((l) => l.includes(`[r:${run}]`) && l.includes('x=14 y=-7') && l.includes('x=16 y=-6')
         && !l.includes('Dirt') && !l.includes('옆에 설 칸 없음'));
-      ok(first.includes('목표 끝 24') && first.includes('[e:543]') && !first.includes('[e:537]') && search.includes(`[e:${direct}]`),
-        `F7 #${rid}: folded unrelated goals, kept the harvest and followed e:${direct}`, search);
+      ok(first.includes('[e:543]') && search.includes(`[e:${direct}]`), `F7 #${rid}: kept the harvest and followed e:${direct}`, search);
       ok(success(first) && success(search), `F7 #${rid}: near and direct recall show the two 7b success tiles without failure details`, search);
     }
     if (cleared) {
@@ -434,11 +404,11 @@ console.log('6. F7: successful farm locations and the 7b failures seen by the fi
       ok(staleOf(rec, r, rec.pos.get(r)).stale && !f && !log.fail_recheck && turns.length === 2, 'later harvest on the same tile resolves 540, released NoStand causes no new group');
       continue;
     }
-    const visible = !cut && direct !== 541, ask = !visible;
+    const visible = !cut, ask = !visible;
     const full = (id, tile) => turn.split('\n').some((l) => l.includes(`[e:${id}]`) && l.includes(tile) && l.includes('Dirt') && l.includes(target.why));
-    ok(full(540, '(15,-7)') === visible && full(541, '(17,-6)') === (!cut && direct !== 540)
-      && (!cut || (auto.count_cut > 0 && turn.includes('[e:538]') && !turn.includes('Dirt') && !turn.includes('옆에 설 칸 없음'))),
-      `F7 #${rid}: failure evidence before recheck${cut ? ' (front count cut)' : ''}`, turn.slice(-1500));
+    ok(full(540, '(15,-7)') === visible && full(541, '(17,-6)') === !cut
+      && (!cut || (turn.includes('[e:538]') && !turn.includes('Dirt') && !turn.includes('옆에 설 칸 없음'))),
+      `F7 #${rid}: failure evidence before recheck${cut ? ' (not picked by the front)' : ''}`, turn.slice(-1500));
     const p = log.fail_recheck;
     ok(f?.groups.length === 1 && f.groups[0].key === groupKey && isDeepStrictEqual(f.groups[0].ids, [540])
       && isDeepStrictEqual(f.groups[0].runs, [run]) && f.groups[0].tiles === 1 && f.present === Number(visible)
@@ -446,10 +416,6 @@ console.log('6. F7: successful farm locations and the 7b failures seen by the fi
       && p?.groups === 1 && p.present === f.present && p.reasked === ask && turns.length === 1 + Number(!!direct) + Number(ask)
       && (ask ? f.reask_ok && turns.at(-1).includes(f.facts_text) && f.facts_text.includes('(15,-7)') : f.not_asked === 'present'),
       `F7 #${rid}: groups=[540], present=${Number(visible)}, asked_groups=${ask ? groupKey : 'none'}, reasked=${ask}`, JSON.stringify(f));
-    if (direct === 541) {
-      ok(f?.present === 0 && f?.reasked === true && turn.includes('[e:541]') && prior?.includes('x=15 y=-7'),
-        '541 alone plus earlier success coordinates never suppresses 540');
-    }
   }
 }
 
@@ -632,7 +598,7 @@ console.log('7. in-base peer failure recheck wiring, peerIndexes isolation, memS
     const planLogs = [];
     const plan = createPlan({
       MEMBERS: { claude: { cli: 'claude', name: 'Claude' }, gemini: { cli: 'codex', name: 'Gemini' } },
-      cfg: { prefetchTtlMin: 30, aiPlayers: isoRoot, memoryIndex: false, recall: true, recallBudget: { claude: 1, gemini: 1 } },
+      cfg: { prefetchTtlMin: 30, aiPlayers: isoRoot, recall: true },
       call: async (member, brief, turn) => {
         if (member === 'claude') {
           claudeCallN++;
@@ -659,9 +625,6 @@ console.log('7. in-base peer failure recheck wiring, peerIndexes isolation, memS
       preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) },
       log: (o) => planLogs.push(o),
       recallLog: () => {},
-      lat: { claude: [], gemini: [] },
-      p90Sec: () => 10,
-      DEADLINE_SEC: 60,
       memRead,
       failRecheck: frWrapped,
       sceneRecord: createSceneRecord({ logsDir: isoLogs, cfg: { sceneRecord: true }, here: path.join(HERE, '..'), warn: () => {} }),

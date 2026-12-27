@@ -12,6 +12,7 @@ public static class DoorSafetyTests
         CraftScriptDirectWatchStallAndClock();
         TailCloseSafetyNetAndFact();
         CraftScriptGiveMovingTrack();
+        KeyLockedAndCircuitVisionRules();
     }
 
     static void PassageAxisAndOpen()
@@ -302,5 +303,38 @@ public static class DoorSafetyTests
         Program.Check(p0.Rule == "C7-수령자추적" && !earlyBlocked && st.StallSteps == 0
             && p46.Blocked && p46.BlockedKind == StepWhy.NoRecipient && p46.BlockedWhy.Contains("45초"),
             $"DS7. Give tracking a moving recipient is not cut early at 30s and ends at the 45s tracking limit (p0={p0.Rule}, early={earlyBlocked}, p46={p46.Rule}/{p46.BlockedKind}/'{p46.BlockedWhy}')");
+    }
+
+    static void KeyLockedAndCircuitVisionRules()
+    {
+        bool reinst0 = AIDoorPass.IsContainingObjectDoorOpen(0, 0, true);
+        bool reinst2 = AIDoorPass.IsContainingObjectDoorOpen(2, 2, true);
+        bool openLocked = AIDoorPass.IsOpen(DoorKind.KeyLocked, 0, reinst0);
+        var s4805 = new DoorPassState { SafetyNet = true };
+        AIDoorPass.Step(s4805, DoorKind.KeyLocked, 0f, 0f, 1f, 0f, -1.2f, 0f, open: openLocked, pressDone: true, now: 0f);
+        Program.Check(!reinst0 && !reinst2 && !openLocked && s4805.phase == DoorPhase.Failed && s4805.failKind == DoorFailKind.KeyLocked,
+            $"DS-W41a. reinstantiating key-locked door stays closed regardless of matching variation and fails immediately ({reinst0}/{reinst2}/{s4805.phase}/{s4805.failKind})");
+
+        bool inplaceOpen = AIDoorPass.IsContainingObjectDoorOpen(1, 1, false);
+        bool inplaceClosed = AIDoorPass.IsContainingObjectDoorOpen(0, 1, false);
+        Program.Check(inplaceOpen && !inplaceClosed,
+            $"DS-W41b. in-place containing-object door uses variation match ({inplaceOpen}/{inplaceClosed})");
+
+        bool inViewBlocked = AIDoorPass.CanWalkTriggerReachTile(true, true, true, true);
+        bool inViewClear = AIDoorPass.CanWalkTriggerReachTile(true, true, false, false);
+        bool outViewKnown = AIDoorPass.CanWalkTriggerReachTile(false, false, false, true);
+        bool outViewUnseen = AIDoorPass.CanWalkTriggerReachTile(false, true, false, false);
+        Program.Check(!inViewBlocked && inViewClear && outViewKnown && !outViewUnseen,
+            $"DS-W42b. trigger reach respects in-view object blocks and out-of-view observed walkability ({inViewBlocked}/{inViewClear}/{outViewKnown}/{outViewUnseen})");
+
+        string edgeNote = AIDoorPass.FormatAutoCircuitNote(false, false, false, 0, 0, false, 0, 0, false, false, 0, 0, false, false, 0, 0, circuitStoppedAtViewEdge: true);
+        string noPowerNote = AIDoorPass.FormatAutoCircuitNote(false, false, false, 0, 0, false, 0, 0, false, false, 0, 0, false, false, 0, 0, circuitStoppedAtViewEdge: false);
+        string uncertainTrig = AIDoorPass.FormatAutoCircuitNote(false, false, false, 0, 0, true, 5, 6, unreachUncertain: true, false, 0, 0, false, false, 0, 0, false);
+        string otherSideTrig = AIDoorPass.FormatAutoCircuitNote(false, false, false, 0, 0, true, 5, 6, unreachUncertain: false, false, 0, 0, false, false, 0, 0, false);
+        Program.Check(edgeNote.Contains("시야 안에서 확인된 전원 없음(회로 탐색이 시야 경계에서 중단됨)")
+            && noPowerNote.Contains("연결된 전원 없음")
+            && uncertainTrig.Contains("근접 감지기 (5,6) 접근 불가(막힘 또는 미관측)")
+            && otherSideTrig.Contains("근접 감지기 (5,6) 현재 쪽에서 도달 불가") && !otherSideTrig.Contains("반대쪽"),
+            $"DS-W42c. circuit note distinguishes view-edge stop and blocked/unobserved trigger ({edgeNote} | {noPowerNote} | {uncertainTrig} | {otherSideTrig})");
     }
 }

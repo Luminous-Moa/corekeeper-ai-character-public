@@ -241,7 +241,7 @@ public static class ChestSortK6Tests
             "N5 chest-report code makes no Reply/Say chat calls");
     }
 
-    // 원문: AIShare.ChestReport.cs ChestSortTeamPrep·ChestRoleWord·ChestRoleOf, AIBase.cs ChestText / 드라이버: AITestSwitches·Board·SharedBases·RoledOn·BaseAt·_roledAt·AIPlayerSpikeMod·ChestMem 스텁
+    // 원문: AIShare.ChestReport.cs ChestSortTeamPrep·ChestRoleWord·ChestRoleOf, AIBase.cs ChestText / 드라이버: AITestSwitches·Board·AIPlanner·SharedBases·RoledOn·BaseAt·_roledAt·AIPlayerSpikeMod·ChestMem 스텁
     static void RunChestSortScene()
     {
         string prepSrc = RoslynScene.Method("AIShare.ChestReport.cs", "AIShare", "ChestSortTeamPrep", 2);
@@ -276,6 +276,7 @@ namespace ChestSortSceneNS
         public static bool BaseAt(int x, int y, out ShareBase b) { BaseAtCalls++; b = CurrentBase; return HasBase; }
     }
     public class FakeBoard { public ChestTeamView Sort; }
+    public static class AIPlanner { internal static Dictionary<string, int> UnusedGearByChest() => new Dictionary<string, int>(); }
 
     public static partial class AIShare
     {

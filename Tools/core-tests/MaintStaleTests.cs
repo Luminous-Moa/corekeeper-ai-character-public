@@ -66,9 +66,9 @@ public static class MaintStaleTests
             "MS1c. another revision under another goal (a gather, a salvage / recover maintenance goal): not shown, not judged again");
         C(AIMaintenanceRules.LastResultUse(3, 4, false, false, false) == Show && AIMaintenanceRules.LastResultUse(2, 4, false, false, false) == Hide && AIMaintenanceRules.LastResultUse(-1, 0, false, false, false) == Hide,
             "MS1d. no goal runs: the sentence of the goal that just ended (one revision before) is shown (the bridge's lackfix N1); an older one is not");
-        C(AIMaintenanceRules.CostGoal(true, "repair") && AIMaintenanceRules.CostGoal(true, "upgrade") && !AIMaintenanceRules.CostGoal(true, "salvage") && !AIMaintenanceRules.CostGoal(true, "recover")
+        C(AIMaintenanceRules.CostGoal(true, "repair") && AIMaintenanceRules.CostGoal(true, "reinforce") && AIMaintenanceRules.CostGoal(true, "upgrade") && !AIMaintenanceRules.CostGoal(true, "salvage") && !AIMaintenanceRules.CostGoal(true, "recover")
             && !AIMaintenanceRules.CostGoal(false, "repair") && !AIMaintenanceRules.CostGoal(true, ""),
-            "MS1e. judged again only under a maintenance goal of a mode that reads a cost (repair, upgrade)");
+            "MS1e. judged again only under a maintenance goal of a mode that reads a cost (repair, reinforce, upgrade)");
         // MS2. the report text: the same words as before the fix; the records go in apart from the result sentence
         C(AIMaintenanceRules.ReportText(null, null, null, salvaged) + AIMaintenanceRules.ReportTail == beforeLive && AIMaintenanceRules.ReportText(null, null, null, lack) + AIMaintenanceRules.ReportTail == afterLive,
             "MS2a. ReportText and ReportTail make the live r77 / r78 maintenance lines from their sentences (the words did not change)");
@@ -143,7 +143,7 @@ public static class MaintStaleTests
         var missing = Array.FindAll(wiring, w => !report.Contains(w));
         C(missing.Length == 0 && !report.Contains("+ s.LastResult +") && System.Text.RegularExpressions.Regex.Matches(report, @"\bs\.LastResult\b").Count == 2,
             "MS8b. source: Report asks LastResultUse, judges again by ExactCandidate under a repair / upgrade goal, and says the sentence only when shown", string.Join(" | ", missing));
-        C(src.Contains("{cost.Item} {cost.Needed - cost.Available}개 부족(main {cost.Available}/{cost.Needed})")
+        C(src.Contains("missing.Add(AIRepairFacts.LackWords(cost.Item.ToString(), cost.Needed, cost.Stock, out string shape));")
             && src.Contains("ReportMissing(s, request, chosen, why, scrapBlock);")
             && src.Contains("AIReportGear.ShortageHint(chosen.Mode, scrapShort, block)")
             && src.Contains("AIRepairFacts.NeedsMaterials(block) ? BuildShortageFact(request, chosen, NowUnix(), AIGoals.GoalRevision) : null")

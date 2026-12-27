@@ -103,6 +103,12 @@ public static class BossCombatTests
             "BOS3f. no host present returns HostEngaged=false");
         Program.Check(!AICombatBoss.HostEngaged(new BossHostSignal { HasHost = true, BossInCombat = true, BossDamaged = true, HostInArena = true, HostWasLastAttacker = false, HostHitRecently = false, BossTargetsHost = false, BossIsReseting = false }),
             "BOS3g. host walking past another teammate's damaged boss (no host hit, not targeted) returns HostEngaged=false");
+        Program.Check(
+            AICombatBoss.HostEngaged(new BossHostSignal { HasHost = true, BossInCombat = true, BossDamaged = true, HostInRecognitionRange = true })
+            && !AICombatBoss.HostEngaged(new BossHostSignal { HasHost = true, BossInCombat = true, BossDamaged = false, HostInRecognitionRange = true, HostEngagedLatched = false })
+            && AICombatBoss.HostEngaged(new BossHostSignal { HasHost = true, BossInCombat = true, BossDamaged = false, HostInRecognitionRange = true, HostEngagedLatched = true })
+            && !AICombatBoss.HostEngaged(new BossHostSignal { HasHost = true, BossInCombat = true, BossDamaged = false, HostInRecognitionRange = false, HostEngagedLatched = true }),
+            "BOS3h. HostEngaged honors HostInRecognitionRange and HostEngagedLatched while still rejecting untouched full-HP walk-by and range exit");
 
         // 4. BossAllowed & AllBossesAllowed
         Program.Check(AICombatBoss.BossAllowed(3020, true, false)
@@ -517,24 +523,24 @@ public static class BossCombatTests
                 HpFrac = 1f, HasEmergencyRecovery = true, HasRanged = true, BossLineOpen = false,
             };
             var o = AICombatBoss.Step(f, walled, m, P);
-            bool s0 = AICombatBoss.CheckStall(10f, 7f, malugazSpec.SafeRadius, o.AllWaysBlocked, false, false, true, m, out _);
-            bool s3 = AICombatBoss.CheckStall(13.2f, 7f, malugazSpec.SafeRadius, o.AllWaysBlocked, false, false, true, m, out string whyBlocked);
-            Program.Check(o.AllWaysBlocked && !s0 && s3 && !string.IsNullOrEmpty(whyBlocked),
-                $"BOS14a. 16-direction walled box sets AllWaysBlocked=true and opens CheckStall exit (why='{whyBlocked}')");
+            bool s0 = AICombatBoss.CheckStall(10f, 7f, malugazSpec.SafeRadius, o.AllWaysBlocked, false, false, true, m, out var kind0, out _);
+            bool s3 = AICombatBoss.CheckStall(13.2f, 7f, malugazSpec.SafeRadius, o.AllWaysBlocked, false, false, true, m, out var kindBlocked, out string whyBlocked);
+            Program.Check(o.AllWaysBlocked && !s0 && kind0 == BossStallKind.None && s3 && kindBlocked == BossStallKind.AllWaysBlocked && !string.IsNullOrEmpty(whyBlocked),
+                $"BOS14a. 16-direction walled box sets AllWaysBlocked=true and opens CheckStall exit (kind={kindBlocked}, why='{whyBlocked}')");
 
             var mOut = new BossMemory();
-            bool out0 = AICombatBoss.CheckStall(20f, 18f, malugazSpec.SafeRadius, false, false, false, true, mOut, out _);
-            bool out4 = AICombatBoss.CheckStall(24.5f, 18f, malugazSpec.SafeRadius, false, false, false, true, mOut, out string whyOut);
-            Program.Check(!out0 && out4 && !string.IsNullOrEmpty(whyOut),
-                $"BOS14b. outside-arena approach stall triggers exit after 4s without closing distance (why='{whyOut}')");
+            bool out0 = AICombatBoss.CheckStall(20f, 18f, malugazSpec.SafeRadius, false, false, false, true, mOut, out _, out _);
+            bool out4 = AICombatBoss.CheckStall(24.5f, 18f, malugazSpec.SafeRadius, false, false, false, true, mOut, out var kindOut, out string whyOut);
+            Program.Check(!out0 && out4 && kindOut == BossStallKind.OutsideApproach && !string.IsNullOrEmpty(whyOut),
+                $"BOS14b. outside-arena approach stall triggers OutsideApproach exit after 4s without closing distance (kind={kindOut}, why='{whyOut}')");
 
             var mProg = new BossMemory();
-            bool p0 = AICombatBoss.CheckStall(30f, 5f, malugazSpec.SafeRadius, false, false, false, true, mProg, out _);
-            bool pHeal = AICombatBoss.CheckStall(39f, 5f, malugazSpec.SafeRadius, false, false, true, true, mProg, out _);
-            bool pStart = AICombatBoss.CheckStall(40f, 5f, malugazSpec.SafeRadius, false, false, false, true, mProg, out _);
-            bool p8 = AICombatBoss.CheckStall(48.5f, 5f, malugazSpec.SafeRadius, false, false, false, true, mProg, out string whyProg);
-            Program.Check(!p0 && !pHeal && !pStart && p8 && !string.IsNullOrEmpty(whyProg),
-                $"BOS14c. wall-blocked no-progress triggers exit after 8s and pauses during heal/invulnerable (why='{whyProg}')");
+            bool p0 = AICombatBoss.CheckStall(30f, 5f, malugazSpec.SafeRadius, false, false, false, true, mProg, out _, out _);
+            bool pHeal = AICombatBoss.CheckStall(39f, 5f, malugazSpec.SafeRadius, false, false, true, true, mProg, out _, out _);
+            bool pStart = AICombatBoss.CheckStall(40f, 5f, malugazSpec.SafeRadius, false, false, false, true, mProg, out _, out _);
+            bool p8 = AICombatBoss.CheckStall(48.5f, 5f, malugazSpec.SafeRadius, false, false, false, true, mProg, out var kindProg, out string whyProg);
+            Program.Check(!p0 && !pHeal && !pStart && p8 && kindProg == BossStallKind.InsideNoProgress && !string.IsNullOrEmpty(whyProg),
+                $"BOS14c. wall-blocked no-progress triggers InsideNoProgress exit after 8s and pauses during heal/invulnerable (kind={kindProg}, why='{whyProg}')");
         }
 
         // 15. Confirmed boss kill gate (rejects despawn, chunk unload, down+respawn, unrelated boss)
@@ -606,6 +612,10 @@ public static class BossCombatTests
                 HasAimPoint = true, AimX = 0f, AimY = 0f, AimLineOpen = true,
                 Hazards = ghormHaz, HazardCount = ghormHaz.Length, ShootMax = 10f,
             };
+            var gPillar = new CombatGround(7);
+            gPillar.Build(6f, 0f, 0f, (x, y) => (x == 5 && y >= -2 && y <= 2) ? CombatGround.Tile : CombatGround.Open,
+                lineShut: (x, y) => x == 5 && y >= -2 && y <= 2);
+            var fDetour = fOrbit; fDetour.BossLineOpen = false;
 
             // Warmup JIT and static initializers
             AICombatBoss.Step(fOrbit, g, m, P);
@@ -614,6 +624,7 @@ public static class BossCombatTests
             AICombatBoss.Step(fPrio, g, m, P);
             AICombatBoss.Step(fRetreat, g, m, P);
             AICombatBoss.Step(fGhorm, g, m, P);
+            AICombatBoss.Step(fDetour, gPillar, m, P);
 
             long allocBefore = GC.GetAllocatedBytesForCurrentThread();
             for (int k = 0; k < 20; k++)
@@ -624,10 +635,11 @@ public static class BossCombatTests
                 AICombatBoss.Step(fPrio, g, m, P);
                 AICombatBoss.Step(fRetreat, g, m, P);
                 AICombatBoss.Step(fGhorm, g, m, P);
+                AICombatBoss.Step(fDetour, gPillar, m, P);
             }
             long allocAfter = GC.GetAllocatedBytesForCurrentThread();
             Program.Check(allocAfter - allocBefore == 0,
-                $"BOS17. AICombatBoss.Step allocates 0 bytes across all action paths including Ghorm (alloc={allocAfter - allocBefore}B)");
+                $"BOS17. AICombatBoss.Step allocates 0 bytes across all action paths including Ghorm and BFS detour (alloc={allocAfter - allocBefore}B)");
         }
 
         // 18. PatrolToEnrage HostEngaged: rejects passive PATROL pass-by, allows host hit or enraged COMBAT engagement
@@ -1614,6 +1626,126 @@ public static class BossCombatTests
                 && dualBNotMasked && orbit26Rejected && orbit26FlankAllowed
                 && farStatSkip && farMobOffTrackSkip && farMobOnTrackLocal && localEscNearby && runSupOk,
                 $"BOS34. Survival flee preserved on boss join, assist-cancel episode reset, non-extended host grace, multi-boss disallowed pick, 25f orbital corridor guard, distant no-assist search gate, and cross-fight assist-end suppression (surv={survPreservedOnBossJoin && survRefusedAssist && unwRefusedAssist}, cancel={cancelAssistOk}, grace={graceNotExtended && graceExpiredAt5}, dual={dualBNotMasked}, orbit26={orbit26Rejected && orbit26FlankAllowed}, far={farStatSkip && farMobOffTrackSkip && farMobOnTrackLocal && localEscNearby}, runSup={runSupOk})");
+        }
+
+        // 35. Local BFS detour (LOS & outside-arena approach), PickEvadeDir wall-run & outside-in-hazard guards, boss-first hazard priority, IsBossMinion removed
+        {
+            // 35a. Indoor wall pillar blocking LOS -> FindLocalBossDetour routes around wall edge
+            var gLos = new CombatGround(7);
+            gLos.Build(6f, 0f, 0f, (x, y) => (x == 5 && y >= -2 && y <= 2) ? CombatGround.Tile : CombatGround.Open,
+                lineShut: (x, y) => x == 5 && y >= -2 && y <= 2);
+            var mLos = new BossMemory();
+            var fLos = new BossFrameIn
+            {
+                Now = 10f, Spec = malugazSpec, MeX = 6f, MeY = 0f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, BossLineOpen = false, ShootMax = 10f,
+            };
+            var oLos = AICombatBoss.Step(fLos, gLos, mLos, P);
+            bool losDetourOk = oLos.IsLocalDetour && Math.Abs(oLos.MoveY) > 0.35f && !oLos.WantAttack;
+
+            // 35b. Outside-arena approach blocked by wall -> BFS detours laterally around doorway instead of pushing wall
+            var gDoor = new CombatGround(7);
+            gDoor.Build(12f, 0f, 0f, (x, y) => (x == 11 && y >= -2 && y <= 2) ? CombatGround.Tile : CombatGround.Open,
+                lineShut: (x, y) => x == 11 && y >= -2 && y <= 2);
+            var mDoor = new BossMemory();
+            var fDoor = new BossFrameIn
+            {
+                Now = 10f, Spec = malugazSpec, MeX = 12f, MeY = 0f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, BossLineOpen = false, ShootMax = 10f,
+            };
+            var oDoor = AICombatBoss.Step(fDoor, gDoor, mDoor, P);
+            bool approachDetourOk = oDoor.IsLocalDetour && Math.Abs(oDoor.MoveY) > 0.35f;
+
+            // 35c. PickEvadeDir with wall directly east (run < 1.0) does NOT pick east for behind-wall clear bonus
+            var gWallEast = new CombatGround(7);
+            gWallEast.Build(0f, 0f, 0f, (x, y) => (x == 1 && y >= -1 && y <= 1) ? CombatGround.Tile : CombatGround.Open);
+            var hazWall = new[] { BossHazard.Circle(0f, 0f, 1.8f) };
+            var mWall = new BossMemory();
+            var fWall = new BossFrameIn
+            {
+                Now = 10f, Spec = slimeSpec, MeX = 0f, MeY = 0f, BossX = -8f, BossY = 0f, ArenaX = -8f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, BossLineOpen = true, ShootMax = 10f,
+                Hazards = hazWall, HazardCount = 1,
+            };
+            var oWall = AICombatBoss.Step(fWall, gWallEast, mWall, P);
+            bool wallNotPicked = oWall.Action == BossAction.EvadeHazard && oWall.MoveX <= 0.25f;
+
+            // 35d. Outside arena in hazard escapes outward when inward is covered; inside arena stays inside ResetRadius
+            var gOpenOut = OpenGround(10.5f, 0f);
+            var hazOut = new[] { BossHazard.Circle(8.5f, 0f, 3.0f) };
+            var mOutHaz = new BossMemory();
+            var fOutHaz = new BossFrameIn
+            {
+                Now = 10f, Spec = malugazSpec, MeX = 10.5f, MeY = 0f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, BossLineOpen = true, ShootMax = 10f,
+                Hazards = hazOut, HazardCount = 1,
+            };
+            var oOutHaz = AICombatBoss.Step(fOutHaz, gOpenOut, mOutHaz, P);
+            bool outsideEscapesOutward = oOutHaz.Action == BossAction.EvadeHazard && oOutHaz.MoveX > 0.3f;
+
+            var gOpenIn = OpenGround(8.4f, 0f);
+            var hazIn = new[] { BossHazard.Circle(7.0f, 0f, 2.2f) };
+            var mInHaz = new BossMemory();
+            var fInHaz = new BossFrameIn
+            {
+                Now = 10f, Spec = malugazSpec, MeX = 8.4f, MeY = 0f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, BossLineOpen = true, ShootMax = 10f,
+                Hazards = hazIn, HazardCount = 1,
+            };
+            var oInHaz = AICombatBoss.Step(fInHaz, gOpenIn, mInHaz, P);
+            bool insideKeepsBound = oInHaz.Action == BossAction.EvadeHazard && oInHaz.MoveX <= 0.2f;
+
+            // 35e. Lexicographic boss-first hazard evasion:
+            // (a) PickEvadeDir: 1 near boss hazard in away-from-boss direction (East) vs 0 boss hazards + 3 add tells in opposite direction (West) -> picks West
+            var gCorridor = new CombatGround(7);
+            gCorridor.Build(0f, 0f, 0f, (x, y) => y == 0 ? CombatGround.Open : CombatGround.Tile);
+            var hazBossFirst = new[]
+            {
+                BossHazard.Circle(0.6f, 0f, 0.7f, isNonBossTell: false),
+                BossHazard.Circle(-2.0f, 0f, 1.8f, isNonBossTell: true),
+                BossHazard.Circle(-2.0f, 0.1f, 1.8f, isNonBossTell: true),
+                BossHazard.Circle(-2.0f, -0.1f, 1.8f, isNonBossTell: true),
+            };
+            var mBf = new BossMemory();
+            var fBf = new BossFrameIn
+            {
+                Now = 10f, Spec = slimeSpec, MeX = 0f, MeY = 0f, BossX = -6f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, BossLineOpen = true, ShootMax = 10f,
+                Hazards = hazBossFirst, HazardCount = hazBossFirst.Length,
+            };
+            var oBf = AICombatBoss.Step(fBf, gCorridor, mBf, P);
+            bool bossFirstEvadeOk = oBf.Action == BossAction.EvadeHazard && oBf.MoveX < -0.3f;
+
+            // (b) PickOrbitDir: 1 boss hazard on inward orbit (West) vs 0 boss hazards + 2 add tells on outward orbit (East), both inside SafeRadius -> picks East
+            var gOrbitCorr = new CombatGround(7);
+            gOrbitCorr.Build(8f, 0f, 0f, (x, y) => y == 0 ? CombatGround.Open : CombatGround.Tile);
+            var hazOrbitBossFirst = new[]
+            {
+                BossHazard.Circle(6.5f, 0f, 0.9f, isNonBossTell: false),
+                BossHazard.Circle(9.5f, 0.05f, 0.9f, isNonBossTell: true),
+                BossHazard.Circle(9.5f, -0.05f, 0.9f, isNonBossTell: true),
+            };
+            var mObf = new BossMemory();
+            var fObf = new BossFrameIn
+            {
+                Now = 10f, Spec = slimeSpec, MeX = 8f, MeY = 0f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, BossLineOpen = true, ShootMax = 10f,
+                Hazards = hazOrbitBossFirst, HazardCount = hazOrbitBossFirst.Length,
+            };
+            var oObf = AICombatBoss.Step(fObf, gOrbitCorr, mObf, P);
+            bool bossFirstOrbitOk = oObf.Action == BossAction.OrbitAttack && oObf.MoveX > 0.3f;
+
+            // Non-boss tell alone still triggers EvadeHazard
+            var gOpen0 = OpenGround(0f, 0f);
+            var hazAddOnly = new[] { BossHazard.Circle(0f, 0f, 2.0f, isNonBossTell: true) };
+            var mAo = new BossMemory();
+            var fAo = fBf; fAo.Hazards = hazAddOnly; fAo.HazardCount = 1;
+            var oAo = AICombatBoss.Step(fAo, gOpen0, mAo, P);
+            bool addTellStillEvades = oAo.Action == BossAction.EvadeHazard;
+
+            Program.Check(losDetourOk && approachDetourOk && wallNotPicked && outsideEscapesOutward && insideKeepsBound
+                && bossFirstEvadeOk && bossFirstOrbitOk && addTellStillEvades,
+                $"BOS35. BFS detour (los={losDetourOk}, approach={approachDetourOk}), wall-run guard ({wallNotPicked}), outside/inside hazard bound ({outsideEscapesOutward}/{insideKeepsBound}), lexicographic boss-first (evade={bossFirstEvadeOk}, orbit={bossFirstOrbitOk}, addOnly={addTellStillEvades})");
         }
     }
 }

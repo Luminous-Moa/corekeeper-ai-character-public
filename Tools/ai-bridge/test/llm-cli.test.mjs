@@ -1,6 +1,6 @@
 // llm/claude-cli.mjs and llm/codex-cli.mjs with stand-in CLIs (test/fake-cli/*.mjs run by node; no real CLI, no model):
-// the argument lists word for word, each child's environment (its own folders, the token only in the claude child,
-// nothing of the parent's keys or homes), the brief and the turn byte for byte (Korean, CRLF, over 64 KB), results and
+// the argument lists word for word, each child's environment (its own folders, nothing of the parent's keys, OAuth
+// token, or homes), the brief and the turn byte for byte (Korean, CRLF, over 64 KB), results and
 // failures (expired token, usage limit, overload, no JSON, empty, a 401 / limit / disconnect event, no answer file, a
 // crash, the time limit) as the layer's error word with a detail protocol.cliErr reads as meant and the chat line within
 // 80, auth / login status, versions, where the binaries are looked for, the codex helper folder count.
@@ -20,16 +20,16 @@ const T = fs.mkdtempSync(path.join(os.tmpdir(), 'llm-cli-test-'));
 process.on('exit', () => { try { fs.rmSync(T, { recursive: true, force: true }); } catch { /* */ } });
 process.once('SIGINT', () => process.exit(130));
 process.env.AI_BRIDGE_HOME = T;
-Object.assign(process.env, { ANTHROPIC_API_KEY: 'sk-ant-api03-FAKE-parent-0000000000', OPENAI_API_KEY: 'sk-proj-FAKE-parent-000000000000000000', CODEX_HOME: 'C:/elsewhere/codex', CLAUDE_CONFIG_DIR: 'C:/elsewhere/claude', CLAUDECODE: '1' });
+Object.assign(process.env, { ANTHROPIC_API_KEY: 'sk-ant-api03-FAKE-parent-0000000000', CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-FAKE-parent-00000000000000000000', OPENAI_API_KEY: 'sk-proj-FAKE-parent-000000000000000000', CODEX_HOME: 'C:/elsewhere/codex', CLAUDE_CONFIG_DIR: 'C:/elsewhere/claude', CLAUDECODE: '1' });
 let fails = 0, checks = 0;
 const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`  [FAIL] ${what}${extra ? `\n         ${extra}` : ''}`); } else console.log(`  [OK] ${what}`); };
 const sha = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
 const CLAUDE = [process.execPath, path.join(HERE, 'fake-cli', 'claude.mjs')], CODEX = [process.execPath, path.join(HERE, 'fake-cli', 'codex.mjs')];
-const TOKEN = 'sk-ant-oat01-FAKEcli_test_token_0123456789abcdefABCDEF';
+const FAKE_LEAK = 'sk-ant-oat01-FAKEcli_test_token_0123456789abcdefABCDEF';
 let n = 0;
 const callDir = () => { const d = path.join(T, 'work', `c${++n}`); fs.mkdirSync(d, { recursive: true }); return d; };
 const SYSTEM = '# 브리프\r\n' + '규칙 가나다 줄\r\n'.repeat(3000) + '끝', TURN = '## 지금\n' + '보고 라마바 줄\r\n'.repeat(3000) + '마지막';
-const claude = (o = {}) => C.call({ bin: CLAUDE, model: 'claude-sonnet-5-5', effort: 'low', system: SYSTEM, turn: TURN, timeoutMs: 15000, cwd: callDir(), home: T, token: TOKEN, ...o });
+const claude = (o = {}) => C.call({ bin: CLAUDE, model: 'claude-sonnet-5-5', effort: 'low', system: SYSTEM, turn: TURN, timeoutMs: 15000, cwd: callDir(), home: T, ...o });
 const codex = (o = {}) => X.call({ bin: CODEX, model: 'gpt-6.1-terra', effort: 'low', system: SYSTEM, turn: TURN, timeoutMs: 15000, cwd: callDir(), home: T, ...o });
 const chatLine = (r) => `${r.error}: ${r.detail}`;
 
@@ -46,10 +46,11 @@ ok(seven.every((k) => XA[XA.indexOf(k) - 1] === '-c'), 'codex: the seven -c keys
   const g = JSON.parse(r.text || '{}');
   ok(r.ok && r.error === null && JSON.stringify(g.argv) === JSON.stringify(C.claudeArgs({ model: 'claude-sonnet-5-5', effort: 'low', sysFile: path.join(g.cwd, 'system.md') })), 'claude: the child got those arguments, the brief file in its call folder', r.detail);
   ok(g.sys === sha(SYSTEM) && g.turn === sha(TURN) && Buffer.byteLength(TURN) > 65536, 'claude: brief file = system, stdin = turn, byte for byte (Korean, CRLF, > 64 KB)');
-  ok(g.CLAUDE_CONFIG_DIR === path.join(T, 'claude-config') && g.TTL === '5m' && g.DISABLE_UPDATES === '1' && g.token === sha(TOKEN), 'claude env: its own config folder, cache 5m, DISABLE_UPDATES=1, the token');
-  ok(!g.names.some((k) => /^(ANTHROPIC_|OPENAI_|CODEX_|CLAUDECODE$)/i.test(k)), 'claude env: none of the parent\'s keys, CODEX_HOME or CLAUDECODE', g.names.join(','));
+  ok(g.CLAUDE_CONFIG_DIR === path.join(T, 'claude-config') && g.TTL === '5m' && g.DISABLE_UPDATES === '1', 'claude env: its own config folder, cache 5m, DISABLE_UPDATES=1');
+  ok(!g.names.some((k) => /^(ANTHROPIC_|OPENAI_|CODEX_|CLAUDECODE$|CLAUDE_CODE_OAUTH_TOKEN$)/i.test(k)), 'claude env: none of the parent\'s keys, OAuth token, CODEX_HOME or CLAUDECODE', g.names.join(','));
   ok(JSON.stringify(r.usage) === JSON.stringify({ input: 66625, cached: 40789, cache_write: 25824, output: 80, reasoning: null, cost_usd: 0.059, api_ms: 2918 }), 'claude usage: input = all, cached, cache_write, cost, api ms', JSON.stringify(r.usage));
-  ok(!JSON.stringify(C.claudeEnv({ home: T, token: TOKEN, withToken: false })).includes(TOKEN) && C.claudeEnv({ home: T, withToken: false }).DISABLE_UPDATES === '1', 'claudeEnv({withToken:false}) (setup-token, --version): no token, updates off');
+  const ce = C.claudeEnv({ home: T });
+  ok(JSON.stringify(Object.keys(ce).sort()) === JSON.stringify(['CLAUDE_CODE_PROMPT_CACHE_TTL', 'CLAUDE_CONFIG_DIR', 'DISABLE_UPDATES']) && ce.DISABLE_UPDATES === '1', 'claudeEnv: only config dir, prompt cache TTL, and DISABLE_UPDATES');
   const x = await codex();
   const h = JSON.parse(x.text || '{}');
   ok(x.ok && JSON.stringify(h.argv) === JSON.stringify(X.codexArgs({ model: 'gpt-6.1-terra', effort: 'low', outFile: path.join(h.cwd, 'reply.txt') })), 'codex: the child got those arguments, the answer file in its call folder', x.detail);
@@ -66,7 +67,6 @@ const cases = [
   ['claude no json', () => claude({ turn: 'MODE:nojson\n' }), 'spawn', 'spawn'],
   ['claude empty answer', () => claude({ turn: 'MODE:empty\n' }), 'empty', 'spawn'],
   ['claude time limit', () => claude({ turn: 'MODE:sleep60000\n', timeoutMs: 800 }), 'timeout', 'timeout'],
-  ['claude no token', () => claude({ token: '' }), 'login', 'login'],
   ['claude binary missing', () => claude({ bin: path.join(T, 'none', 'claude.exe') }), 'spawn', 'spawn'],
   ['claude placeholder binary', () => { const f = path.join(T, 'claude.exe'); fs.writeFileSync(f, 'echo not installed'); return claude({ bin: f }); }, 'spawn', 'spawn'],
   ['claude NaN limit', () => claude({ timeoutMs: NaN }), 'spawn', 'spawn'],
@@ -91,17 +91,22 @@ ok(rc.ok && rc.error === null && JSON.parse(rc.text || '{}').argv && rc.usage?.c
 const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWtlLWNvZGV4LXVzZXIifQ.ZmFrZS1zaWduYXR1cmUtZm9yLXRlc3Q';   // = test/fake-cli/codex.mjs
 const pieces = (s) => Array.from({ length: s.length - 15 }, (_, i) => s.slice(i, i + 16));
 const lt = await claude({ turn: 'MODE:leaktail\n' }), lsl = await claude({ turn: 'MODE:leaksleep\n', timeoutMs: 800 }), lx = await codex({ turn: 'MODE:leaktail\n' });
-ok(lt.error === 'spawn' && lsl.error === 'timeout' && pieces(TOKEN).every((p) => !lt.detail_raw.includes(p) && !lsl.detail_raw.includes(p)), 'the token on stderr where the tail is cut (a failure, a time-out): no 16-character piece of it in detail_raw', `${lt.detail_raw.slice(-60)} | ${lsl.detail_raw.slice(-60)}`);
+ok(lt.error === 'spawn' && lsl.error === 'timeout' && pieces(FAKE_LEAK).every((p) => !lt.detail_raw.includes(p) && !lsl.detail_raw.includes(p)), 'a token-shaped string on stderr where the tail is cut (a failure, a time-out): no 16-character piece of it in detail_raw', `${lt.detail_raw.slice(-60)} | ${lsl.detail_raw.slice(-60)}`);
 ok(lx.error === 'spawn' && pieces(JWT).every((p) => !lx.detail_raw.includes(p)), 'codex: a JWT on stderr where the tail is cut: no piece of it in detail_raw', lx.detail_raw.slice(-80));
 const leak = await claude({ turn: 'MODE:leak\n' }); all.push(leak);
-ok(!leak.ok && leak.detail_raw.includes('[redacted]') && !JSON.stringify(all).includes(TOKEN), 'a CLI error text that holds the token: masked; the token 0 times in all results');
+ok(!leak.ok && leak.detail_raw.includes('[redacted]') && !JSON.stringify(all).includes(FAKE_LEAK), 'a CLI error text that holds an sk-ant token: masked; 0 times in all results');
 
 // ---------------------------------------------------------------- status, versions, places
 {
-  const auth = (o) => { fs.writeFileSync(path.join(T, 'fake-auth.json'), JSON.stringify(o)); return C.authStatus({ bin: CLAUDE, home: T, token: TOKEN }); };
-  const a1 = await auth({ loggedIn: true, authMethod: 'oauth_token' }), a2 = await auth({ loggedIn: true, authMethod: 'claude.ai' }), a3 = await auth({ loggedIn: false });
-  ok(a1.ok && a2.error === 'auth' && a3.error === 'login' && cliErr(a3.detail) === 'login', 'claude auth status: oauth_token ok, claude.ai → auth, logged out → login', `${a2.detail} / ${a3.detail}`);
-  ok((await C.authStatus({ bin: CLAUDE, home: T, token: '' })).error === 'login', 'claude auth status without a token: login, nothing run');
+  const auth = (o) => { fs.writeFileSync(path.join(T, 'fake-auth.json'), typeof o === 'string' ? o : JSON.stringify(o)); return C.authStatus({ bin: CLAUDE, home: T }); };
+  const a1 = await auth({ loggedIn: true, authMethod: 'claude.ai' }), a2 = await auth({ loggedIn: true, authMethod: 'console' }), a3 = await auth({ loggedIn: false });
+  ok(a1.ok && a2.ok && a3.error === 'login' && cliErr(a3.detail) === 'login' && /claude 로그인 필요 — setup\.cmd login claude/.test(a3.detail) && chatLine(a3).length <= 80,
+    'claude auth status: any loggedIn:true ok (no authMethod restriction), logged out → login', `${a2.detail} / ${a3.detail}`);
+  const a4 = await auth('not-json-crash'), a5 = await auth({ authMethod: 'claude.ai' });
+  ok(!a4.ok && a4.error === 'server' && a4.detail === 'server error: claude auth status 응답을 읽지 못함(exit 1)' && cliErr(a4.detail) === 'spawn'
+    && !a5.ok && a5.error === 'server' && a5.detail === 'server error: claude auth status 응답을 읽지 못함(exit 1)',
+    'claude auth status: non-JSON or missing loggedIn field → server error (not login)', `${a4.error}:${a4.detail} / ${a5.error}:${a5.detail}`);
+  fs.rmSync(path.join(T, 'fake-auth.json'), { force: true });
   const login = (m) => { fs.writeFileSync(path.join(T, 'fake-login.txt'), m); return X.loginStatus({ bin: CODEX, home: T }); };
   const l1 = await login('chatgpt'), l2 = await login('apikey'), l3 = await login('none');
   ok(l1.ok && l2.error === 'auth' && l3.error === 'login', 'codex login status: ChatGPT ok, API key → auth, none → login');
@@ -317,6 +322,103 @@ ok(!leak.ok && leak.detail_raw.includes('[redacted]') && !JSON.stringify(all).in
     ok(prLink.removed === 0 && prLink.dirsRemoved === 0 && prLink.seedTmpRemoved === 0
       && fs.existsSync(outsideRollout) && fs.existsSync(outsideTmp),
       'pruneOldSeeds refuses symlink/junction root folders (sessions and codex-seed-cwd)', JSON.stringify(prLink));
+  }
+
+  // 8) Multi-turn persistent session (seed -> non-ephemeral fork -> resume -> cold rollout recovery -> pruneOldSeeds protection)
+  {
+    X.clearSeedCache();
+    clearCalls();
+    // Turn 1 (long system): forks persistently from shared seed (no --ephemeral), returns distinct session_id and delta usage
+    const mt1 = await codex({ useSeed: true, system: SYSTEM, turn: 'MT_TURN_1', session: { persist: true, resumeId: '' } });
+    const hmt1 = JSON.parse(mt1.text || '{}');
+    const callsMt1 = readCalls();
+    const seedTid = callsMt1.find((x) => x.kind === 'seed')?.tid;
+    ok(mt1.ok && typeof mt1.session_id === 'string' && mt1.session_id && mt1.session_id !== seedTid
+      && hmt1.isFork && !hmt1.isEphemeral && hmt1.forkTarget === seedTid && hmt1.stdin === sha('MT_TURN_1')
+      && JSON.stringify(mt1.usage) === JSON.stringify({ input: 54000, cached: 37000, cache_write: null, output: 90, reasoning: 10 }),
+      'codex multi-turn Turn 1: persistent fork from seed omits --ephemeral, returns distinct session_id, and subtracts seed usage',
+      JSON.stringify({ sid: mt1.session_id, seedTid, usage: mt1.usage }));
+
+    // Turn 2 (resume): runs `exec resume <session_id> -`, sends only turn on stdin, and subtracts Turn 1 cumulative usage!
+    const mt2 = await codex({ useSeed: true, system: SYSTEM, turn: 'MT_TURN_2', session: { persist: true, resumeId: mt1.session_id } });
+    const hmt2 = JSON.parse(mt2.text || '{}');
+    ok(mt2.ok && mt2.session_id === mt1.session_id && hmt2.isResume && hmt2.resumeTarget === mt1.session_id
+      && hmt2.stdin === sha('MT_TURN_2')
+      && JSON.stringify(mt2.usage) === JSON.stringify({ input: 55200, cached: 53800, cache_write: null, output: 85, reasoning: 15 }),
+      'codex multi-turn Turn 2: exec resume sends turn-only stdin and subtracts prior cumulative usage',
+      JSON.stringify({ sid: mt2.session_id, usage: mt2.usage }));
+
+    // Simulate bridge restart (clearSeedCache wipes in-memory threadUsageCache) with a persisted rollout file containing token_count
+    const restartDay = path.join(T, 'codex-home', 'sessions', '2026', '12', '24');
+    fs.mkdirSync(restartDay, { recursive: true });
+    const mtRollout = path.join(restartDay, `rollout-2026-12-24T22-00-00-${mt1.session_id}.jsonl`);
+    // Cumulative after seed(37000,8960,5,0) + fork(54000,37000,90,10) + resume1(55200,53800,85,15) = (146200, 99760, 180, 25)
+    fs.writeFileSync(mtRollout, [
+      JSON.stringify({ type: 'session_meta', payload: { id: mt1.session_id } }),
+      JSON.stringify({
+        type: 'event_msg',
+        payload: {
+          type: 'token_count',
+          info: { total_token_usage: { input_tokens: 146200, cached_input_tokens: 99760, output_tokens: 180, reasoning_output_tokens: 25 } },
+        },
+      }),
+    ].join('\n') + '\n');
+    const oldMtime = new Date(Date.now() - 48 * 3600 * 1000);
+    fs.utimesSync(mtRollout, oldMtime, oldMtime);
+
+    X.clearSeedCache();
+    // Startup pruneOldSeeds with protectThreadIds must keep mtRollout even though it is 48h old and maxKeep=0!
+    const prProtected = X.pruneOldSeeds(T, { maxAgeMs: 1000, maxKeep: 0, protectThreadIds: [mt1.session_id] });
+    ok(fs.existsSync(mtRollout) && prProtected.kept >= 1,
+      'pruneOldSeeds protects rollout files listed in protectThreadIds across bridge restarts', JSON.stringify(prProtected));
+
+    // Turn 3 after restart: cold cache reads rollout file total_token_usage before spawning resume, producing exact delta usage!
+    const mt3 = await codex({ useSeed: true, system: SYSTEM, turn: 'MT_TURN_3', session: { persist: true, resumeId: mt1.session_id } });
+    ok(mt3.ok && mt3.session_id === mt1.session_id
+      && JSON.stringify(mt3.usage) === JSON.stringify({ input: 55200, cached: 53800, cache_write: null, output: 85, reasoning: 15 }),
+      'codex multi-turn Turn 3 after restart: recovers baseline cumulative usage from rollout token_count',
+      JSON.stringify(mt3.usage));
+
+    // Short system (< MIN_SEED_CHARS) persistent Turn 1 -> Turn 2 (like strategy-brief.md on gpt-6.2-sol): direct persistent exec + resume
+    const st1 = await codex({ useSeed: true, model: 'gpt-6.2-sol', effort: 'medium', system: 'SHORT_STRATEGY_BRIEF', turn: 'STRAT_T1', session: { persist: true, resumeId: '' } });
+    const hst1 = JSON.parse(st1.text || '{}');
+    const st2 = await codex({ useSeed: true, model: 'gpt-6.2-sol', effort: 'medium', system: 'SHORT_STRATEGY_BRIEF', turn: 'STRAT_T2', session: { persist: true, resumeId: st1.session_id } });
+    const hst2 = JSON.parse(st2.text || '{}');
+    ok(st1.ok && st1.session_id && hst1.isSeed && !hst1.isEphemeral && hst1.stdin === sha('SHORT_STRATEGY_BRIEF\n\n=====\n\nSTRAT_T1')
+      && JSON.stringify(st1.usage) === JSON.stringify({ input: 15000, cached: 9000, cache_write: null, output: 120, reasoning: 40 })
+      && st2.ok && st2.session_id === st1.session_id && hst2.isResume && hst2.stdin === sha('STRAT_T2')
+      && JSON.stringify(st2.usage) === JSON.stringify({ input: 55200, cached: 53800, cache_write: null, output: 85, reasoning: 15 }),
+      'codex short-system persistent Turn 1 -> Turn 2: runs direct non-ephemeral exec then exec resume with exact delta usage',
+      JSON.stringify({ s1: st1.usage, s2: st2.usage }));
+
+    // Review fixes:
+    // (a) Reused persistent cwd uses a unique reply-<uuid>.txt per call so even a pre-existing locked/stale reply.txt is never read
+    const sharedDir = callDir();
+    fs.writeFileSync(path.join(sharedDir, 'reply.txt'), '{"stale":true}');
+    const stNoOut = await X.call({ bin: CODEX, model: 'gpt-6.1-terra', effort: 'low', system: 'SHORT', turn: 'MODE:noout\n', session: { persist: true, resumeId: st1.session_id }, timeoutMs: 15000, cwd: sharedDir, home: T });
+    ok(!stNoOut.ok && stNoOut.error === 'empty' && fs.readFileSync(path.join(sharedDir, 'reply.txt'), 'utf8') === '{"stale":true}',
+      'codex multi-turn isolates per-call reply-<uuid>.txt in a reused session directory without reading reply.txt', JSON.stringify(stNoOut));
+
+    // (b) Resume ID mismatch (`wrongtid`), missing Turn 1 direct persistent ID (`notid`), and missing Turn 1 fork persistent ID (`notid` on long system) all fail closed as server error without double-calling direct fallback
+    clearCalls();
+    const stWrongTid = await codex({ system: 'SHORT', turn: 'MODE:wrongtid\n', session: { persist: true, resumeId: st1.session_id } });
+    const stNoTid = await codex({ system: 'SHORT', turn: 'MODE:notid\n', session: { persist: true, resumeId: '' } });
+    clearCalls();
+    const stForkNoTid = await codex({ useSeed: true, system: SYSTEM, turn: 'MODE:notid\n', session: { persist: true, resumeId: '' } });
+    const forkNoTidCalls = readCalls();
+    ok(!stWrongTid.ok && stWrongTid.error === 'server' && !stNoTid.ok && stNoTid.error === 'server'
+      && !stForkNoTid.ok && stForkNoTid.error === 'server' && !forkNoTidCalls.some((c) => c.kind === 'direct_persist'),
+      'codex multi-turn rejects mismatched resume thread_id and missing Turn 1 thread_id (both direct and fork) without double-calling direct fallback',
+      JSON.stringify({ wrong: stWrongTid.detail, noTid: stNoTid.detail, forkNoTid: stForkNoTid.detail, forkNoTidCalls }));
+
+    // (c) Cold restart without rollout file on disk returns usage: null (never raw cumulative thread usage) and primes next turn's baseline
+    X.clearSeedCache();
+    const stColdNoFile = await codex({ system: 'SHORT', turn: 'STRAT_COLD', session: { persist: true, resumeId: st1.session_id } });
+    const stAfterCold = await codex({ system: 'SHORT', turn: 'STRAT_AFTER_COLD', session: { persist: true, resumeId: st1.session_id } });
+    ok(stColdNoFile.ok && stColdNoFile.usage === null
+      && stAfterCold.ok && JSON.stringify(stAfterCold.usage) === JSON.stringify({ input: 55200, cached: 53800, cache_write: null, output: 85, reasoning: 15 }),
+      'codex cold resume without prior rollout baseline reports usage null instead of cumulative total, then resumes exact deltas',
+      JSON.stringify({ cold: stColdNoFile.usage, next: stAfterCold.usage }));
   }
   X.clearSeedCache();
 }

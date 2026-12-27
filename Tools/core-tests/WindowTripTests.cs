@@ -193,14 +193,14 @@ public static class WindowTripTests
             string bp = S("AIBodyPlans.cs"), ms = S("AIBrain.MoveScript.cs");
             bool table = bp.Contains("internal const float NamedMaxSeconds = 10f; internal const int NamedMax = 32;")
                 && bp.Contains("internal static Ticket Named(string name) { var s = S; Sweep(s, false);") && bp.Contains("Sweep(s, s.Named.Count > NamedMax);")
-                && bp.Contains("now - kv.Value.BeganAt > NamedMaxSeconds") && bp.Contains("while (s.Named.Count > NamedMax)") && bp.Contains("internal static void DropNamedAll(string prefix)")
-                && bp.Contains("BeganAt = Time.realtimeSinceStartup");
+                && bp.Contains("now - kv.Value.AskedAt > NamedMaxSeconds") && bp.Contains("while (s.Named.Count > NamedMax)") && bp.Contains("internal static void DropNamedAll(string prefix)")
+                && bp.Contains("t.AskedAt = Time.realtimeSinceStartup; return t; }") && bp.Contains("if (old == null) break;   // all still running");
             bool round = ms.Contains("private static void MoveRoundsClear() { _msRounds.Clear(); AIBodyPlans.DropNamedAll(\"round:\"); }")
                 && !ms.Contains("_msRounds.Clear();\n") && ms.Split("MoveRoundsClear();").Length == 2
                 && ms.Contains("bool old = rd != null && now - rd.At > (rd.Plan != null ? 5f : 10f) + MoveRoundWaitSeconds;")
                 && ms.Contains("|| old && !tk.Done)) { AIBodyPlans.Cancel(tk);") && ms.Contains("if (rd != null && !old && !tk.Done) return rd;");
             Program.Check(table && round,
-                $"WT8 (검수 3 M3). the body jobs kept by name stay bounded: one not taken in 10 s goes (cancelled if it runs), at most 32 per member ({table}); the move rules' verdict cache cleared takes every member's round jobs with it, and a verdict no longer kept answers only 5 s past its keep time — then this tile's verdict is searched at once as before S5 ({round})");
+                $"WT8 (검수 3 M3). the body jobs kept by name stay bounded: one not asked for in 10 s goes (cancelled if it runs), past 32 per member the finished ones go ({table}); the move rules' verdict cache cleared takes every member's round jobs with it, and a verdict no longer kept answers only 5 s past its keep time — then this tile's verdict is searched at once as before S5 ({round})");
         }
         // ---------------------------------------------------------------- WT9′ a stopped trip is the member's failure memory (TripStop: Core/AIWayMemory.Targets.cs, WM15); the numbers said
         {

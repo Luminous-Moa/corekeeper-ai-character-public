@@ -222,6 +222,8 @@ public sealed class AIReadAhead<T> where T : class
     public double WriterMs, ReadMs, ParseMs;
     public static AIReadAhead<T> Start(AIRecordWriterStub writer, string key, string path, Func<string, T> parse) => null;
     public bool TryTake(AIRecordWriterStub writer, int waitMs, out double waited, out string why) { waited = 0; why = "stub"; return false; }
+    public bool GaveUp => false;
+    public static bool Settle(ref AIReadAhead<T> a, AIRecordWriterStub writer, out string why) { why = null; return true; }
 }
 public static class AIMemSql
 {
@@ -365,6 +367,7 @@ public sealed partial class AIWayMemory
     internal object _saySpot;
     public bool LastGate;
     static bool IsFarmTileReason(WayReason w) => false;
+    void DropDanger() { }
 }
 public readonly struct ChestWay
 {

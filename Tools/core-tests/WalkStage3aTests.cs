@@ -723,8 +723,8 @@ public static class WalkStage3aTests
 
         string walkStep = File.ReadAllText(Path.Combine(ScriptsRoot, "AIWalkStep.cs"));
         bool wired = walkStep.Contains("lateralOnly: true")
-            && walkStep.Contains("HasBodyBypassPath(cand, cur, intendedNext, now)")
-            && walkStep.Contains("AIWalkStepRules.DecideBodyStuck(hasAnyLateral, hasBypassPath, ref _bodyStucks, out SkillEnd bodyFailCode)")
+            && walkStep.Contains("var tries = BodyBypassTries(sides, cur, intendedNext);") && walkStep.Contains("BodyStuckNext(server, player, true, side, cur, intendedNext, intendedPassableDoor)")
+            && walkStep.Contains("AIWalkStepRules.DecideBodyStuck(hasAnyLateral, side.HasValue, ref _bodyStucks, out SkillEnd bodyFailCode)")
             && walkStep.Contains("_stuckMem.BlockEdge(entry.x, entry.y, intendedNext.x, intendedNext.y, now, AIWalkStepRules.BodyBypassEdgeTtlSeconds)");
 
         Program.Check(capOk && openDetours && openCaps && alcoveFailsAtCap && narrowFailsAtCap && wired,
@@ -837,7 +837,7 @@ public static class WalkStage3aTests
             && walkStep.Contains("_stuckMem.BlockEdge(entry.x, entry.y, intendedNext.x, intendedNext.y, now, AIWalkStepRules.BodyBypassEdgeTtlSeconds);")
             && walkStep.Contains("input = new BodyInput { slot = holdSlot };")
             && walkStep.Contains("ProbeDirectionBlocked(server, player, probePos, to - from, out Entity he, out _) == ProbeResult.Blocked")
-            && walkStep.Contains("!IsPassableDoorHit(server, probePos, he, to)")
+            && walkStep.Contains("!IsPassableDoorHit(server, player, pos, he, to)")
             && walkStep.Split("_recentStuckEdges.Record(").Length >= 3
             && walkStep.Contains("public static void ResetRecentStuckEdgesForMember(string worldId, string memberId)")
             && !walkStep.Contains("ClearRecentStuckEdgesFor(")

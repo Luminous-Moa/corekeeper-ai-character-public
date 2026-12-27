@@ -122,7 +122,7 @@ public static class MoveCloseC1Tests
         string handledBlock = quietEnd > 0 ? cb.Substring(quietEnd, Math.Min(600, cb.Length - quietEnd)) : "";
         bool wired = !notHandledBlock.Contains("NpWatchObserveCombat")
             && handledBlock.Contains("if (st.InCharge) NpWatchObserveCombat(now);")
-            && np.Contains("if (!AINoProgress.Watched(kind)) return;")
+            && np.Contains("if (!AINoProgress.Watched(kind, followHold)) return;")
             && np.Contains("inCombat = true");
 
         Check(heldDuringCombat && counterexampleStalledDuringCombat && countFrozen && stalledAfterCombat && staleWithoutCombat && staleWithQuiet && stalledAtEighth && wired,

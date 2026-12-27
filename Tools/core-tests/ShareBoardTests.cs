@@ -212,5 +212,40 @@ public static class ShareBoardTests
             "BOARD13. smelt_stations keeps only the put record of a station team.base carried; the keys are the places identifiers");
         var r0 = ExpJson.Parse("{\"a\":\"x\\\"y\\n\",\"b\":[1,2.5,true,null],\"c\":{\"d\":\"한글\"}}");
         Program.Check(ShareR0Tool.Json(r0) == "{\"a\":\"x\\\"y\\n\",\"b\":[1,2.5,true,null],\"c\":{\"d\":\"한글\"}}", "BOARD14. the R0 tool writes JSON as JSON.stringify does (both forms go through it): " + ShareR0Tool.Json(r0));
+
+        // Shared ore-gone tracking, immune flag, duplicate-key version stability, and Clear reset.
+        var ob = new ShareBoard();
+        int v0 = ob.OreGoneVersion;
+        ob.MarkOreGone("ore:TinOre@159,47", 5000, immune: false);
+        int v1 = ob.OreGoneVersion;
+        Program.Check(ob.HasOreGone && v1 == v0 + 1 && !ob.IsOreImmuneGone("ore:TinOre@159,47")
+            && ob.IsGoneAfter("ore:TinOre@159,47", 4000) && ob.IsGoneAfter("ore:TinOre@159,47", 5000) && !ob.IsGoneAfter("ore:TinOre@159,47", 6000),
+            $"BOARD-ORE1. MarkOreGone marks gone, bumps version once, and respects timestamp boundary (v={v0}->{v1})");
+
+        ob.MarkOreGone("ore:TinOre@159,47", 6000, immune: true);
+        int v2 = ob.OreGoneVersion;
+        Program.Check(v2 == v1 && ob.IsOreImmuneGone("ore:TinOre@159,47") && ob.Gone["ore:TinOre@159,47"] == 6000,
+            $"BOARD-ORE2. repeating same ore key keeps OreGoneVersion unchanged while updating timestamp and immune flag (v={v1}->{v2})");
+
+        ob.MarkGone("station:Furnace@1,1", 5000);
+        int v3 = ob.OreGoneVersion;
+        ob.Clear();
+        int v4 = ob.OreGoneVersion;
+        Program.Check(v3 == v2 && !ob.HasOreGone && ob.ImmuneOres.Count == 0 && v4 == v3 + 1,
+            $"BOARD-ORE3. non-ore MarkGone leaves OreGoneVersion unchanged and Clear resets ore-gone state (v={v2}->{v3}->{v4})");
+
+        ob.MarkOreGone("ore:IronOre@10,20", 1000, immune: true);
+        int vi1 = ob.OreGoneVersion;
+        ob.MarkOreGone("ore:IronOre@10,20", 2000, immune: true);
+        int vi2 = ob.OreGoneVersion;
+        ob.MarkOreGone("ore:IronOre@10,20", 3000, immune: false);
+        int vi3 = ob.OreGoneVersion;
+        bool cleared = ob.ClearOreGone("ore:IronOre@10,20");
+        bool afterClearHas = ob.HasOreGone;
+        ob.MarkOreGone("ore:IronOre@10,20", 4000, immune: false);
+        int vi4 = ob.OreGoneVersion;
+        Program.Check(vi2 == vi1 && vi3 == vi1 + 1 && !ob.IsOreImmuneGone("ore:IronOre@10,20")
+            && cleared && !afterClearHas && ob.HasOreGone && vi4 == vi3 + 1,
+            $"BOARD-ORE4. immune repeat keeps version, immune->gone bumps version, and ClearOreGone allows re-loss propagation (v={vi1}->{vi2}->{vi3}->{vi4}, cleared={cleared}, hasAfterClear={afterClearHas})");
     }
 }

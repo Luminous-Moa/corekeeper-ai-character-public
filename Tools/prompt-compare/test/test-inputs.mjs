@@ -60,13 +60,11 @@ export function makeRebuildScene(opts = {}) {
       switches: { cut: true, facts: true, brief: true },
       recall: false,
       links: {},
-      memoryIndex: false,
       memTime: false,
       hostName: '',
       ...select_in,
     },
     blocks: {
-      index: '',
       searchNote: '',
       lasting: '',
       pf: '',

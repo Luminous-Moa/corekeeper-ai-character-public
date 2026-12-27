@@ -393,12 +393,22 @@ public static class SideFactsDumpTool
                 TargetSlot = 2,
                 Items = new List<ShortageItemFact>
                 {
-                    new ShortageItemFact { ItemId = "ScrapParts", Need = 5, Have = 2, Lack = 3 },
+                    new ShortageItemFact { ItemId = "ScrapParts", Need = 5, Have = 2, Lack = 3, Bag = 2 },
                 },
             },
             FirstRepair = new FirstRepairSnapshot
             {
                 Form = 'F',
+            },
+            Calc = new GearCalcFacts
+            {
+                Base = "base",
+                Mine = { ("IronHelm", 9, 1, "set:전투용"), ("BattleAxe", 0, -1, "bag") },
+                Odd = { ("chest:InventoryChest@2,-13", "IronHelm", 9, 0) },
+                Tool = ("IronMiningPick", 0, 0),
+                Last = { [116] = 34, [9] = -47 }, Sum = { [6] = 44 },
+                Foes = { ("Caveling", 102, false), ("SlimeBoss", 44, true) }, Recent = { "Caveling" },
+                Sets = { new GearCalcSet { Name = "전투용", Worn = true, Want = { ("head", "IronHelm") }, Weapon = "BattleAxe" } }, Others = { "IronHelm", "IronHelm" },
             },
         };
     }

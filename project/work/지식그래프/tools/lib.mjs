@@ -40,12 +40,30 @@ export function resolveSourcePath(p) {
 }
 
 const norm = (s) => s.replace(/\s+/g, ' ').trim();
+const normCache = new Map();
+function readNorm(abs) {
+  let v = normCache.get(abs);
+  if (v === undefined) {
+    v = norm(readText(abs));
+    normCache.set(abs, v);
+  }
+  return v;
+}
 
 // 인용이 원문에 그대로 있는지 본다. 결과: 'ok' | 'missing-file' | 'not-found'
+// v5 세션 전환으로 work/<브랜치>/history.md가 세션 루트 history.md로 통합된 경우, 통합본에서 인용을 검증한다.
 export function verifyQuote(p, quote) {
-  const abs = resolveSourcePath(p);
-  if (!fs.existsSync(abs)) return 'missing-file';
-  return norm(readText(abs)).includes(norm(quote)) ? 'ok' : 'not-found';
+  let abs = resolveSourcePath(p);
+  if (!fs.existsSync(abs)) {
+    if (/^work\/[^/]+\/history\.md$/.test(p)) {
+      const unified = path.resolve(SESSION, 'history.md');
+      if (fs.existsSync(unified)) abs = unified;
+      else return 'missing-file';
+    } else {
+      return 'missing-file';
+    }
+  }
+  return readNorm(abs).includes(norm(quote)) ? 'ok' : 'not-found';
 }
 
 // 문자열 비교로 정렬한다(로캘에 따라 바뀌지 않게).

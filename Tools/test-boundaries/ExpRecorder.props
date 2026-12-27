@@ -7,6 +7,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../../Assets/AIPlayerSpike/Scripts/Core/AIStepResult.cs" Link="AIStepResult.cs" />   <!-- GoalEnd.Result -->
     <Compile Include="$(MSBuildThisFileDirectory)../../Assets/AIPlayerSpike/Scripts/Core/AIClockWords.cs" Link="AIClockWords.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../../Assets/AIPlayerSpike/Scripts/Core/AIActFact.cs" Link="AIActFact.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../Assets/AIPlayerSpike/Scripts/Core/AIMaintainPlace.cs" Link="AIMaintainPlace.cs" />
   </ItemGroup>
   <!-- The Mono compiler consumes this same list of repository-relative source paths. -->
   <Target Name="IncludeExperienceSink" BeforeTargets="PrepareForBuild">

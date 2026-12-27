@@ -137,10 +137,36 @@ public static class ReportStockTests
         // 7 the producers hand values over (no words made in Gather for these pieces)
         string facts = Src("AIBase.Facts.cs"), invSrc = Src("AIInventory.cs"), areas = Src("AIChestAreas.cs");
         Check(facts.Contains("Area = AIChestAreas.Fact(a, c => new int2(c.X, c.Y), pos.xz),") && !facts.Contains("AreaText =") && !facts.Contains("Desc =") && !facts.Contains("Text = $")
-              && facts.Contains("var inv = new StockInventoryFacts { Worn = AIInventory.WornFacts(server, player), EquipmentTail = AIInventory.EquipmentTail(server, player) };")
-              && invSrc.Contains("var inv = new StockInventoryFacts { Worn = WornFacts(world, player), EquipmentTail = EquipmentTail(world, player) };") && !invSrc.Contains("PromptLine(World world, Entity player)")
+              && facts.Contains("AIInventory.GearSlotFacts(server, player, out var worn, out var emptyGear);")
+              && facts.Contains("var inv = new StockInventoryFacts { Worn = worn, EmptyGearSlots = emptyGear, EquipmentTail = AIInventory.EquipmentTail(server, player) };")
+              && invSrc.Contains("GearSlotFacts(world, player, out var worn, out var empty);")
+              && invSrc.Contains("var inv = new StockInventoryFacts { Worn = worn, EmptyGearSlots = empty, EquipmentTail = EquipmentTail(world, player) };")
+              && !invSrc.Contains("PromptLine(World world, Entity player)")
               && areas.Contains("=> AIReportStock.AreaText(Fact(a, tile, pos), choice);"),
-            "9b-A19 7. AIBase.Facts / AIInventory.ReportJson hand over area, chest_ids, bag slot and worn slot values; AIChestAreas.Text renders through the same Core words");
+            "9b-A19 7. AIBase.Facts / AIInventory.ReportJson hand over area, chest_ids, bag slot, worn slot, and empty gear slot values; AIChestAreas.Text renders through the same Core words");
+
+        // 8 EquipmentText appends empty functional gear slots when present and omits them when all slots are filled
+        var eqPartial = new StockInventoryFacts
+        {
+            Worn = { new StockWornSlotFact { Name = "head", Slot = 51, Item = "WoodHelm", Variation = 0, Amount = 45, MaxDurability = 45, Count = 1 } },
+            EmptyGearSlots = { "chest", "legs", "ring1", "lantern", "pouch1", "pet" },
+            EquipmentTail = ". 가방 조작 가능",
+        };
+        var eqNone = new StockInventoryFacts
+        {
+            EmptyGearSlots = { "head", "chest" },
+            EquipmentTail = ". 가방 조작 가능",
+        };
+        var eqFull = new StockInventoryFacts
+        {
+            Worn = { new StockWornSlotFact { Name = "head", Slot = 51, Item = "WoodHelm", Variation = 0, Amount = 45, MaxDurability = 45, Count = 1 } },
+            EquipmentTail = ". 가방 조작 가능",
+        };
+        Check(AIReportStock.EquipmentText(eqPartial) == "착용: head[51]=WoodHelm(변형 0, 새것(내구도 45/45), 개수 1) · 빈 칸: chest, legs, ring1, lantern, pouch1, pet. 가방 조작 가능"
+              && AIReportStock.EquipmentText(eqNone) == "착용: 없음 · 빈 칸: head, chest. 가방 조작 가능"
+              && AIReportStock.EquipmentText(eqFull) == "착용: head[51]=WoodHelm(변형 0, 새것(내구도 45/45), 개수 1). 가방 조작 가능"
+              && AIReportStock.EmptyGearText(null) == "",
+            "9b-A19 8. EquipmentText appends empty functional gear slots and omits the tail when empty");
     }
 
     static ReportStockFacts Sample()
@@ -631,5 +657,48 @@ public static class ReportStockTests
         string hostOnly = AIChestReport.HeadText(new TeamChestHeadFact { HostEvent = true });
         Check(hostOnly == "본 기지 상자: 호스트 요청 변경 있음",
             $"C1 TeamChestHeadFact renders HostEvent even when the chests were not counted: '{hostOnly}'");
+
+        // 5) Boss reward chest text, chest_ids desc, places line, and body.stock v2 boss_reward flag
+        var bossUnopened = new StockChestRow
+        {
+            Key = "chest:ShamanBossChest@-295,10", Id = "ShamanBossChest", X = -295, Y = 10,
+            Dist = 1f, Opened = false, OpenedUnix = 0, SeenUnix = unix, InView = true, BossReward = true,
+        };
+        var bossOpened = new StockChestRow
+        {
+            Key = "chest:ShamanBossChest@-295,10", Id = "ShamanBossChest", X = -295, Y = 10,
+            Dist = 1f, Opened = true, OpenedUnix = unix, SeenUnix = unix, Free = 12, Slots = 20,
+            InView = true, BossReward = true,
+            Items = new Dictionary<string, int>(StringComparer.Ordinal) { ["SkullPiece"] = 1 },
+        };
+        var normalChest = new StockChestRow
+        {
+            Key = "chest:ShamanBossChest@1,2", Id = "ShamanBossChest", X = 1, Y = 2,
+            Dist = 2f, Opened = false, OpenedUnix = 0, SeenUnix = unix, InView = true, BossReward = false,
+        };
+        string bossTextUnopened = AIReportStock.ChestText(bossUnopened, unix);
+        string bossTextOpened = AIReportStock.ChestText(bossOpened, unix);
+        string normalTextUnopened = AIReportStock.ChestText(normalChest, unix);
+        string idBossUnopened = AIReportStock.ChestIdDesc(new StockChestIdRow { Kind = StockChestIdKind.Chest, ObjectId = "ShamanBossChest", Opened = false, BossReward = true });
+        string idBossOpened = AIReportStock.ChestIdDesc(new StockChestIdRow { Kind = StockChestIdKind.Chest, ObjectId = "ShamanBossChest", Opened = true, BossReward = true });
+        string idNormalUnopened = AIReportStock.ChestIdDesc(new StockChestIdRow { Kind = StockChestIdKind.Chest, ObjectId = "ShamanBossChest", Opened = false, BossReward = false });
+        string placeBossUnopened = AIReportStock.PlaceChestText(new StockPlaceChestRow { Key = "chest:ShamanBossChest@-295,10", Dist = 1f, SeenUnix = unix, BossReward = true, Opened = false }, unix);
+        string placeBossOpened = AIReportStock.PlaceChestText(new StockPlaceChestRow { Key = "chest:ShamanBossChest@-295,10", Dist = 1f, SeenUnix = unix, BossReward = true, Opened = true }, unix);
+        string placeNormal = AIReportStock.PlaceChestText(new StockPlaceChestRow { Key = "chest:ShamanBossChest@1,2", Dist = 2f, SeenUnix = unix, BossReward = false, Opened = false }, unix);
+        var bossBridgeRoot = JsonDocument.Parse(AIReportStock.BridgeJson(new ReportStockFacts { AsOfUnix = unix, Chests = { bossUnopened, normalChest } })).RootElement;
+        var bossBridgeChests = bossBridgeRoot.GetProperty("chests");
+        bool bossBridgeOk = bossBridgeChests[0].TryGetProperty("boss_reward", out var brProp) && brProp.GetBoolean()
+            && !bossBridgeChests[1].TryGetProperty("boss_reward", out _);
+        Check(bossTextUnopened == "ShamanBossChest (-295,10) 1칸: 처치 보상, 아직 안 열어 봄"
+              && bossTextOpened == "ShamanBossChest (-295,10) 1칸: 처치 보상, 0초 전에 열었을 때 빈 칸 12/20, 든 것 SkullPiece 1"
+              && normalTextUnopened == "ShamanBossChest (1,2) 2칸: 안을 아직 못 봄"
+              && idBossUnopened == "ShamanBossChest, 처치 보상, 안 열어 봄"
+              && idBossOpened == "ShamanBossChest, 처치 보상"
+              && idNormalUnopened == "ShamanBossChest, 안 열어 봄"
+              && placeBossUnopened == "chest:ShamanBossChest@-295,10 처치 보상 상자, 1칸, 아직 안 열어 봄, 0초 전에 봄"
+              && placeBossOpened == "chest:ShamanBossChest@-295,10 처치 보상 상자, 1칸, 0초 전에 봄"
+              && placeNormal == "chest:ShamanBossChest@1,2 공용 상자, 2칸, 0초 전에 봄"
+              && bossBridgeOk,
+            $"Boss reward chest text/chest_ids/places/BridgeJson v2: unopened='{bossTextUnopened}', opened='{bossTextOpened}', place='{placeBossUnopened}', bridge={bossBridgeOk}");
     }
 }

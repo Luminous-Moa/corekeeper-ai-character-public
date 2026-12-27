@@ -188,10 +188,9 @@ public static class MainFileTests
         // ahead is the cache's load (TakeBasesRead), the posts its save, a failed post SaveFailed
         string bases = Code(Body(ab, "private static AIWorldBaseSet Bases()")), take = Code(Body(ab, "private static AIWorldBaseSet TakeBasesRead(string w, bool strict)")), start = Code(Body(ab, "private static AIReadAhead<BasesRead> StartBasesRead(string w, bool strict)"));
         string change = Code(Body(ab, "internal static BaseChange ChangeWorldBase(")), cache = Src("Core/AIWorldBaseCache.cs");
-        int retryNoWait = take.IndexOf("if (fails > 0 && !ra.Done) return AIWorldBaseCache.Pending;", StringComparison.Ordinal), takeAt = take.IndexOf("ra.TryTake(AIRecords.Writer, fails > 0 ? 0 : BasesTakeWaitMs, out double waited, out string why)", StringComparison.Ordinal);
+        int retryNoWait = take.IndexOf("if (!AIReadAhead<BasesRead>.Settle(ref _basesAhead, AIRecords.Writer, out _)) return AIWorldBaseCache.Pending;", StringComparison.Ordinal), takeAt = take.IndexOf("ra.TryTake(AIRecords.Writer, 0, out _, out string why)", StringComparison.Ordinal);
         bool wired = !bases.Contains("System.IO") && !bases.Contains("File.") && !bases.Contains("BaseFiles(") && bases.Contains("var set = WorldBaseCache.Ensure(w);")
             && !take.Contains("System.IO") && !take.Contains("File.") && !take.Contains("BaseFiles(") && retryNoWait > 0 && takeAt > retryNoWait
-            && take.Contains("int fails = WorldBaseCache.ReadFailures(w);")
             && take.Contains("if (got != null) foreach (var line in got.Lines) AIPlayerSpikeMod.Log(line);")
             && take.Contains("if (got?.Set != null && got.Save != null) _basesLastPost = SaveBases(w, got.Save);")
             && ab.Contains("private static readonly AIWorldBaseCache WorldBaseCache = new AIWorldBaseCache(\n        TakeBasesRead,\n        (world, set) => { _basesLastPost = SaveBases(world, set); return true; }")
@@ -205,7 +204,7 @@ public static class MainFileTests
             && change.Contains("WorldBaseCache.SaveChange(w, set); _basesRetrySeq = 0;") && !change.Contains("System.IO")
             && Count(ab, "System.IO.File.WriteAllText(") == 0 && Count(ab, "System.IO.File.Replace(") == 0
             && mod.IndexOf("AIBase.ReadAhead();", StringComparison.Ordinal) > mod.IndexOf("AITravel.ReadAhead();", StringComparison.Ordinal) && mod.IndexOf("AITravel.ReadAhead();", StringComparison.Ordinal) > 0;
-        Program.Check(wired, "MF8. AIBase.Bases: the read (AIWorldBaseLoad.Load with System.IO: bases.json, .tmp, the members' first fill) runs on the read ahead, started at the join after the travel one; the first use takes it (waits while it runs), its lines logged in their order and its save posted; a retry after a failure is taken only once it ended (no wait, no file on the main thread); bases.json saves go to the record writer, a failed one comes back as changed-but-not-saved and is posted again");
+        Program.Check(wired, "MF8. AIBase.Bases: the read (AIWorldBaseLoad.Load with System.IO: bases.json, .tmp, the members' first fill) runs on the read ahead, started at the join after the travel one; it is taken once it ended (the core meanwhile, never a wait), its lines logged in their order and its save posted, no file on the main thread; bases.json saves go to the record writer, a failed one comes back as changed-but-not-saved and is posted again");
 
         // MF8b (hitchport): the cache's two additions on its own — a Pending load (a retry's read still running) is the core with
         // no failure counted and is asked again at the next query; posted saves: no "saved on a retry" line at the post
@@ -326,19 +325,18 @@ public static class MainFileTests
     static void FightTally()
     {
         string ex = Src("AIExperience.cs");
-        string of = Code(Body(ex, "private static AIFightLog FightsOf(ExpRecorder r, State s)")), ra = Code(Body(ex, "private static void FightsReadAhead(ExpRecorder r, State s)")), rec = Code(Body(ex, "private static ExpRecorder Rec(World server, Entity player)"));
-        int take = of.IndexOf("ahead.TryTake(null, FightTakeWaitMs, out waited, out why)", StringComparison.Ordinal), wait = of.IndexOf("AIRecords.WaitUnder(r.Dir, \"fight tally\");", StringComparison.Ordinal);
-        bool wired = take > 0 && wait > take && of.Contains("n = AIFightTally.Read(r.Dir, (kinds, down) => s.Fights.Count(kinds, down), out Exception err);")
-            && of.Contains("foreach (var f in ahead.Value.Fights) { s.Fights.Count(f.kinds, f.down); n++; }")
-            && Count(of, "AIPlayerSpikeMod.LogError(\"exp: fight tally read failed\"") == 2 && of.Contains("AIPlayerSpikeMod.Log($\"EXP: fight tally read from {n} saved fights\");")
+        string of = Code(Body(ex, "private static AIFightLog FightsOf(ExpRecorder r, State s)")), ra = Code(Body(ex, "internal static void ReadAhead()"));
+        int take = of.IndexOf("ahead.TryTake(null, -1, out waited, out why)", StringComparison.Ordinal), wait = of.IndexOf("AIRecords.WaitUnder(r.Dir, \"fight tally\");", StringComparison.Ordinal);
+        bool wired = take > 0 && wait > take && of.Contains("n = AIFightTally.Read(r.Dir, (kinds, down) => s.Fights.Count(kinds, down), out Exception err, item => s.itemsFrom.Add(item));")
+            && of.Contains("foreach (var f in ahead.Value.Fights) { s.Fights.Count(f.kinds, f.down); n++; }") && of.Contains("s.itemsFrom.UnionWith(ahead.Value.Items);")
+            && Count(of, "AIPlayerSpikeMod.LogError(\"exp: fight tally read failed\"") == 3 && of.Contains("AIPlayerSpikeMod.Log($\"EXP: fight tally read from {n} saved fights, {s.itemsFrom.Count} item sources\");")
             && !of.Contains("FileStream") && !of.Contains("Directory.") && !Regex.IsMatch(of, @"\bFile\.")
-            && ra.Contains("s.fightsAhead = AIReadAhead<FightTallyRead>.StartWork(AIRecords.Writer, r.World, r.EventsPath, () => AIFightTally.ReadOff(dir));")
-            && ra.Contains("if (s.fightsWorld == r.World && s.Fights.TallyLoaded) return;")
-            && rec.IndexOf("FightsReadAhead(r, s);", StringComparison.Ordinal) > rec.IndexOf("EXP: loaded for world", StringComparison.Ordinal) && rec.IndexOf("EXP: loaded for world", StringComparison.Ordinal) > 0;
+            && ra.Contains("if (s.fightsWorld != w || !s.Fights.TallyLoaded) _fightsAhead[id] = AIReadAhead<FightTallyRead>.StartWork(AIRecords.Writer, w, files.EventsPath, () => AIFightTally.ReadOff(files.Dir));");
         string exCode = Code(ex);
         int fightAt = exCode.IndexOf("var log = FightsOf(r, s);", StringComparison.Ordinal), eventAt = exCode.IndexOf("r.Event(\"fight\",", StringComparison.Ordinal);
-        Program.Check(wired && fightAt > 0 && eventAt > fightAt && Count(exCode, "r.Event(\"fight\"") == 1,
-            "MF11. FightsOf: the tally's first read starts at the recorder's load (after its EXP: loaded line) on the read ahead; the first fight end / report takes it (waits while it runs), else the old way (WaitUnder, the same loop); the same lines; the only fight event is written after FightsOf (so posts since the start change no fight line)");
+        Program.Check(wired && fightAt > 0 && eventAt > fightAt && Count(exCode, "r.Event(\"fight\"") == 1
+            && Body(exCode, "internal static long ItemFrom(") is string itemFrom && itemFrom.IndexOf("FightsOf(r, s);", StringComparison.Ordinal) is int pairsAt && pairsAt > 0 && itemFrom.IndexOf("s.itemsFrom.Add(key)", StringComparison.Ordinal) > pairsAt,
+            "MF11. FightsOf: the tally's first read starts at the join on the read ahead, settled before the member acts; the first fight end / report takes it; with none of this world the old way (WaitUnder, the same loop); the same lines; the only fight event and every item_from are written after FightsOf (so posts since the start change none of them)");
 
         // MF12 the Core loop = the old loop (counts, number, a cut line skipped as ExpJson.Parse gives null), a rename
         // of events.jsonl while it is open does not fail (the writer's rotation), a rotation during ReadOff reads again
@@ -362,6 +360,26 @@ public static class MainFileTests
         var offRot = AIFightTally.ReadOff(rot, 3, () => { if (rounds++ == 0) File.Move(Path.Combine(rot, "events-20261116000000-9.jsonl"), Path.Combine(rot, "events-20261116000001-9.jsonl")); });
         Program.Check(same && badSame && moved && eRot == null && nRot == 2 && rounds == 2 && offRot.Fights.Count == 2 && offRot.Error == null,
             $"MF12. the Core loop gives the old loop's tally ({TallyText(log, old.tally.Keys)}, {n} fights); a cut line is skipped by both ({nBad}); the writer can rename events.jsonl while the tally has it open; a rotation during the read ahead reads again ({rounds} rounds)");
+
+        // the same read gives the pair of every saved item_from, as it was written; a cut line gives none
+        {
+            string items = NewDir("items");
+            File.WriteAllText(Path.Combine(items, "events-1.jsonl"), "{\"id\":1,\"kind\":\"item_from\",\"d\":{\"item\":\"Slime\",\"count\":3,\"src\":{\"k\":\"enemy\",\"name\":\"OrangeSlime\"},\"tile\":[12,4],\"me\":[11,4]}}\n" + FightLine(2, "\"Slime\":1", 0) + "\n", utf8);
+            File.WriteAllText(Path.Combine(items, "events.jsonl"), "{\"id\":3,\"kind\":\"item_from\",\"d\":{\"item\":\"Wood\",\"count\":1,\"src\":{\"k\":\"chest\",\"name\":\"Chest\"},\"tile\":[-3,7],\"me\":[-3,6]}}\n{\"kind\":\"item_from\", broken\n", utf8);
+            var read = AIFightTally.ReadOff(items);
+            string want = new AIItemSource { K = AIItemSource.Enemy, Name = "OrangeSlime", Tile = new[] { 12, 4 } }.Key("Slime") + " " + new AIItemSource { K = AIItemSource.Chest, Name = "Chest", Tile = new[] { -3, 7 } }.Key("Wood");
+            Program.Check(read.Error == null && read.Fights.Count == 1 && string.Join(" ", read.Items) == want, $"MF12c. the item sources already told are read back with the fights [{string.Join(" ", read.Items)}]");
+        }
+
+        // MF12b: an events file that cannot be read keeps the fights read before it, with the error
+        {
+            string part = NewDir("part");
+            File.WriteAllText(Path.Combine(part, "events-1.jsonl"), FightLine(1, "\"Slime\":1", 0) + "\n", utf8);
+            File.WriteAllText(Path.Combine(part, "events.jsonl"), FightLine(2, "\"Slime\":1", 0) + "\n", utf8);
+            FightTallyRead got; using (new FileStream(Path.Combine(part, "events.jsonl"), FileMode.Open, FileAccess.Read, FileShare.None)) got = AIFightTally.ReadOff(part);
+            string none = NewDir("gone"); Directory.Delete(none); var noDir = AIFightTally.ReadOff(none);
+            Program.Check(noDir.Error == null && noDir.Fights.Count == 0 && got.Error is IOException && got.Fights.Count == 1, $"MF12b. an events file that stays unreadable: the {got.Fights.Count} fight before it and the error are given on");
+        }
 
         // MF13 (fake slow disk): the read ahead's read stalls 80 ms per file over ~1.5 MB of events; the main thread's Start /
         // Done stay short; the writer's earlier append of a fight is waited for (counted); a post to events.jsonl after the

@@ -40,6 +40,7 @@ static class AutoBagTidyTests
         RunA4(check);
         RunA5PreconditionAndReobserve(check);
         RunA5PickThenLastSlotFilled(check);
+        RunA5TravelStandsForExit(check);
         RunA6(check);
     }
 
@@ -448,6 +449,56 @@ static class AutoBagTidyTests
             $"A5-4: RootPull-only R5, pouch-empty R5, f.More->M-이어캐기끝, hand rule deferred while untried full (rp={rootPullR5} pe={pouchEmptyR5} m={moreRule} hd={handDeferred} hf={handFiresWhenNotDeferred})");
     }
 
+    // A5 (B13): the bag fills while a travel stands for an exit choice.
+    private static void RunA5TravelStandsForExit(Action<bool, string> check)
+    {
+        TravelSkill Travel(bool waiting, string goal)
+        {
+            Harness.Reset();
+            AIInventory.CarriedBagFullHook = (w, p) => true;
+            AIBody.BagHasRoomForHook = (w, p, item) => false;
+            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Gather, ObjectID.CopperOre, "구리 광석", 10, goal);
+            var t = new TravelSkill { WaitingForExit = waiting };
+            AIBody.StartSkill(Harness.World, Harness.Player, t, 199f);
+            return t;
+        }
+
+        // standing for the exit: ended at once, the sort starts, and a bag still full asks upward
+        var stood = Travel(true, "llm:b13#1");
+        PickGather(GatherTargetCands(5, 5), 200f);
+        AIBrain.ApplyPicksForTest(200.1f);
+        bool ended = stood.Status == SkillStatus.Cancelled && AIBody.Current == null && AIPlanner.Replans == 0;
+        AIBrain.RunAutoTidyAndStepBoundaryForTest(200.2f);
+        bool sorted = AIBody.Current is BagTidySkill && BagTidySkill.AutoStarts == 1;
+        FinishCurrentSkill(200.5f);
+        PickGather(GatherTargetCands(5, 5), 201f);
+        AIBrain.ApplyPicksForTest(201.1f);
+        check(ended && sorted && AIPlanner.Replans == 1,
+            $"A5-10 B13: a travel standing for an exit ends, the sort starts, still full asks upward once (ended={ended} sorted={sorted} replans={AIPlanner.Replans})");
+
+        // on its way: left alone and nothing asked upward however long it takes; it ends, then the sort starts
+        var walking = Travel(false, "llm:b13#2");
+        for (float t = 200f; t <= 230f; t += 5f) { PickGather(GatherTargetCands(5, 5), t); AIBrain.ApplyPicksForTest(t + 0.1f); }
+        bool left = AIBody.Current == walking && walking.Status == SkillStatus.Running && AIPlanner.Replans == 0;
+        FinishCurrentSkill(231f);
+        AIBrain.RunAutoTidyAndStepBoundaryForTest(231.1f);
+        check(left && AIBody.Current is BagTidySkill && AIPlanner.Replans == 0,
+            $"A5-11 B13: a travel on its way is left running with nothing asked upward, and the sort starts when it ends (left={left} replans={AIPlanner.Replans})");
+
+        // nothing at work and the sort does not start: the request upward goes after GatherTidyWaitSeconds
+        Travel(false, "llm:b13#3");
+        FinishCurrentSkill(199.5f);
+        PickGather(GatherTargetCands(5, 5), 200f);
+        AIBrain.ApplyPicksForTest(200.1f);
+        PickGather(GatherTargetCands(5, 5), 199f + AIBrain.GatherTidyWaitSeconds);
+        AIBrain.ApplyPicksForTest(199.1f + AIBrain.GatherTidyWaitSeconds);
+        int before = AIPlanner.Replans;
+        PickGather(GatherTargetCands(5, 5), 200f + AIBrain.GatherTidyWaitSeconds);
+        AIBrain.ApplyPicksForTest(200.1f + AIBrain.GatherTidyWaitSeconds);
+        check(before == 0 && AIPlanner.Replans == 1,
+            $"A5-12 B13: the sort not started in {AIBrain.GatherTidyWaitSeconds:F0}s with nothing at work lets the request upward go (before={before} replans={AIPlanner.Replans})");
+    }
+
     // A5 (J6-3): Pick with Replan=true -> last slot fills before Apply -> auto-tidy drops pick -> restore LastReplanAt/Replans/AskSent.
     private static void RunA5PickThenLastSlotFilled(Action<bool, string> check)
     {
@@ -676,11 +727,10 @@ static class AutoBagTidyTests
         check(partialTidy && midStillRunning && AIGoals.Goal.kind == GoalKind.None && AIPlanner.EndReports == 1 && BagTidySkill.AutoStarts == 1,
             $"A6-3 JD6-8: partial take 4->6->10 allows 1 auto-tidy without disturbing receipt and completes at 10 (p={partialTidy} mid={midStillRunning})");
 
-        // JD6-1: Maintenance goals with pinned slot or slots (upgrade, salvage, repair slot, repair slots) defer auto-tidy until goal end
+        // JD6-1: Maintenance goals with pinned slot or slots (upgrade, repair slot, repair slots) defer auto-tidy until goal end
         foreach (var mc in new (string tag, string mode, int slot, int[] slots)[]
         {
             ("upgrade-slot", "upgrade", 5, null),
-            ("salvage-slot", "salvage", 6, null),
             ("repair-slot", "repair", 4, null),
             ("repair-slots", "repair", -1, new[] { 4, 12 }),
         })
@@ -709,6 +759,17 @@ static class AutoBagTidyTests
             bool noneWhenEmpty = BagTidySkill.AutoStarts == 0 && !AIBrain.AutoTidyTriedForTest;
             check(deferredDuring && startedAfter && noneWhenEmpty,
                 $"JD6-1 ({mc.tag}): defers auto-tidy while pinned maintenance active, 1 after end if full, 0 if empty (def={deferredDuring} after={startedAfter} empty={noneWhenEmpty})");
+        }
+
+        // JD6-1: a salvage follows its pieces: the bag is sorted under the goal
+        foreach (var slots in new[] { null, new[] { 6, 12 } })
+        {
+            Harness.Reset();
+            AIInventory.CarriedBagFullHook = (w, p) => true;
+            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Maintenance, slots == null ? ObjectID.CopperSword : ObjectID.None, "", 1, "llm:jd61s#salvage", "", -1, slot: slots == null ? 6 : -1, mode: "salvage", slots: slots);
+            AIBrain.RunAutoTidyAndStepBoundaryForTest(1f);
+            check(BagTidySkill.AutoStarts == 1 && AIGoals.Goal.kind == GoalKind.Maintenance,
+                $"JD6-1 (salvage-{(slots == null ? "slot" : "slots")}): auto-tidy starts under the salvage goal (starts={BagTidySkill.AutoStarts})");
         }
 
         // JD6-5: BagTidySkill Start/Tick/Cleanup exceptions -> Auto records 0 failures & clears running, Grave keeps 1 failure & clears running

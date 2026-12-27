@@ -30,13 +30,13 @@ public static class UnusedFix8dTests
         Check(BagTidyTests.Src("AILife.cs").Contains("=> selection?.MatchesGoal == true && selection.Goal is AIGoal g && g.count > 0 && Remaining(selection) == 0;") && BagTidyTests.Src("AILife.cs").Contains("s.FailRepeats = key == s.FailKey && why == s.FailWhy ? s.FailRepeats + 1 : 1;"),
             "8d 하-1 wiring: RequestSatisfied needs the goal's selection (never the fetch's); a failed bound run counts repeats for the upper LLM (the fetch now reaches it)");
         string mt = BagTidyTests.Src("AIMaintenance.cs");
-        Check(mt.Contains("fetch.life = AIRepairFacts.FetchLife(chosen, fetch.itemCount);") && mt.Contains("if (AILife.RequestSatisfied(selected))"), "wiring: the fetch row's life from FetchLife; GoalDone still by the request's confirmed work");
+        Check(mt.Contains("row.life = AIRepairFacts.FetchLife(chosen, row.itemCount, next.Item);") && mt.Contains("if (AILife.RequestSatisfied(selected))"), "wiring: the fetch row's life from FetchLife; GoalDone still by the request's confirmed work");
         // (a) 12-4 "chests give 51" while the table said 40: remembered counts capped by what maintain_options says it may use of the shared stock
         var two = new List<AIRepairFacts.ScrapChest> { new AIRepairFacts.ScrapChest { Key = "chest:-76,35", X = -76, Y = 35, Seen = 40, May = 40 }, new AIRepairFacts.ScrapChest { Key = "chest:-90,20", X = -90, Y = 20, Seen = 11, May = 11 } };
         var capped = AIRepairFacts.PlanScrap(two, 1, -81, 33, -80, 33, 40); var uncapped = AIRepairFacts.PlanScrap(two, 1, -81, 33, -80, 33);
         Check(uncapped.Total == 51 && capped.Total == 40 && capped.Take == 1 && capped.TakeKey == "chest:-76,35" && AIRepairFacts.PlanScrap(two, 1, -81, 33, -80, 33, 0).Take == 0,
             $"(a) the chests' total capped by the usable shared count ({uncapped.Total} → {capped.Total}); none usable: no take");
-        Check(mt.Contains("var plan = AIRepairFacts.PlanScrap(chests, shortBy, station.x, station.y, me.x, me.y, usable);") && mt.Contains("usable = Math.Max(0, AIShare.Usable(ObjectID.ScrapPart.ToString()).MineChestNow);"), "(a) wiring: the cap is AIShare.Usable (as ScrapHad's 공용)");
+        Check(mt.Contains("p.Plan = AIRepairFacts.PlanScrap(p.Chests, p.ShortBy, station.x, station.y, me.x, me.y, usable);") && mt.Contains("usable = AIRepairFacts.FarShare(AIShare.Usable(p.Item).MineChestNow, AIShare.UsableNear(p.Item).MineChestNow, nearUsed, out rest);"), "(a) wiring: the cap is AIShare.Usable (as ScrapHad's 공용)");
         // (c) 12-6 a station in the bag: maintain_options says it as the repair facts do, no ⑤ build line
         var gc = new GearCase { Id = "WoodPantsArmor", Place = "슬롯 12", Amount = 0, Max = 100, RepairScrap = 1, RepairAt = AIRepairFacts.InBagWords };
         string line = AIGearCompare.Line(gc, new ScrapHave { Bag = 1 }, new List<SalvageOption>(), "");

@@ -352,7 +352,7 @@ public static class CombatShoot2Tests
             Program.Check(cm.Contains("bool shoot = AICombatFire.CommitShot(o.State, v, target.Dist, !_st.RangedKiteOnly && _st.MeleeSlot >= 0, line.Open, _st.Fire.Max(P), P, out bool stand, out string cwhy);") && cm.Contains("if (bi.slot != _cmHand) { if (_cmHand != -2) bi.primary = false; _cmHand = bi.slot; }")
                 && sk.Contains("if (_st.Ranged && !commit) return ShootFight("),
                 "CSR R2 wiring (4.6): the charge body shoots in its Keep (or its window with the bow only); the hand's change lets go of the primary; a charger is never the plain ranged body");
-            Program.Check(sh.Contains("var seek = LineSeek(server, player, sense, target, line, keepMin, now);") && sh.Contains("if (o.Cornered)") && sh.Contains("ToMelee(server, player, target, now, \"cornered\")"),
+            Program.Check(sh.Contains("var seek = safeCombat ? false : LineSeek(server, player, sense, target, line, keepMin, now);") && sh.Contains("if (o.Cornered)") && sh.Contains("ToMelee(server, player, target, now, \"cornered\")"),
                 "CSR R2 wiring (design-2c 5.3 · 6): the line seek, the corner → the sword");
             Program.Check(bh.Contains("var mode = AICombatFire.TakeMode(ti, P, out string why);") && bh.Contains("ti.Careful = f.Ok && AICombatFire.Careful(f.HitsICanTake, P);") && ru.Contains("st.HitsICanTakeNow = f.HitsICanTake;")
                 && ru.Contains("if (!odl.NoDamage) f.HitsToKill = Math.Min(f.HitsToKill, AICombatFacts.HitsToKill(f.FoeHp, odl.PerSwingLow));"),

@@ -71,7 +71,7 @@ public static class JoinStartTests
             "JS4c. Reset and Disable (/ai stop, /ai goal 없음 — before its early return) drop an owed start");
         string body = Between(js, "private static void JoinStartTick(", "\n    }");
         Program.Check(body.Contains("if (!mark.Owed || now - mark.At < AIJoinStart.SettleSeconds) return;")
-            && body.Contains("AIJoinStart.Decide(mark, now, JoinStartOn, Auto, _req != null, S._lastPlanAt >= 0f, out string why);")
+            && body.Contains("AIJoinStart.Decide(mark, now, JoinStartOn, Auto, _req != null || AIPlanRules.IsHostTrigger(_pendingTrigger), S._lastPlanAt >= 0f, out string why);")
             && body.IndexOf("mark.Clear();", StringComparison.Ordinal) > body.IndexOf("AIJoinStart.Decide(", StringComparison.Ordinal)
             && body.IndexOf("TurnOn(AIJoinStart.Why);", StringComparison.Ordinal) > body.IndexOf("if (go == AIJoinStart.Go.Skip)", StringComparison.Ordinal)
             && body.IndexOf("Report(server, player, AIJoinStart.Trigger);", StringComparison.Ordinal) > body.IndexOf("AddEventRecord(EventRecord.SessionJoinStarted(", StringComparison.Ordinal)

@@ -172,6 +172,7 @@ public static partial class AIPlanner
         TestCheckGoalHook = null;
         TestStationIntentHook = null;
         TestDropSnapshotHook = null;
+        TestDeepKeepHook = null;
         OnUnusedAnswerEnd = null;
         TestApplyBaseHook = null;
         ShareBeforeCallsForTest = 0;
@@ -263,6 +264,8 @@ public static partial class AIPlanner
     private static bool StationIntentOn => true;
     // the base facility ledger's side of the planner (AIPlanner.Facility.cs; its rules: core-tests FACILITYLEDGER)
     private static void FacilityClaim(string src) { }
+    private static void FacilityClaimSpills(string src, int fromIndex = -1) { }
+    private static void FacilityReleaseSpills(int skipFromIndex = -1) { }
     private static void ApplyGone(PlanAnswer an, List<PlanStep> set) { }
     private static string FacilityFact(string d, string item, string where, string mode) => "";
     private static void StationIntentRow(World server, Entity player, long ms) { }
@@ -397,7 +400,8 @@ public static partial class AIPlanner
             (string w, out int gx, out int gy) => TryResolveActiveGrave(server, w, out gx, out gy),
             AITimelineSeq.Next,
             NoteRejected,
-            null);
+            null,
+            why => AIPlayerSpikeMod.Log($"COOP {cur.Name}: refused notice sent ({why})"));
         if (decision != "set") LinkEscortGrave(server);
     }
 
@@ -405,21 +409,32 @@ public static partial class AIPlanner
     {
         var txn = _ansCoopTxnTest;
         _ansCoopTxnTest = null;
-        AICoopApply.RollbackCommit(_coopBoardTest, txn, now, NoteRejected);
+        AICoopApply.RollbackCommit(
+            _coopBoardTest,
+            txn,
+            now,
+            NoteRejected,
+            why => AIPlayerSpikeMod.Log($"COOP {txn?.ActorName}: rollback refused notice sent ({why})"));
     }
 
     internal static void OnCoopAnswerApplied(string actorId, long timelineSeqAtGather, float now)
     {
         if (!string.IsNullOrEmpty(actorId)) _coopBoardTest.ReleaseWaitingReply(actorId, timelineSeqAtGather, now);
     }
-    private readonly struct SettleUnusedScope : IDisposable { public void Dispose() { } }
-    private static SettleUnusedScope BeginSettleUnusedScope() => default;
-    private static void StoreSettleUnused(World server, Entity player, GearFacts facts, object unusedChests) { }
+    internal static void UnusedEnded(JudgedEntry mark) { }
+    internal static void DeepGearApply(World server, Entity player, DeepReply deep) { }
+    private static Dictionary<int, SlotPin> BagSlotsNow(World server, Entity player) => null;
+    private static void PinSlots(List<PlanStep> steps) { }
+    // the steps and how many of them can be taken → the words asking for the kept gear in them
+    public static Func<List<PlanStep>, int, string> TestDeepKeepHook;
+    private static string DeepKeepConfirm(World server, Entity player, List<PlanStep> steps, int taken) => TestDeepKeepHook?.Invoke(steps, taken);
+    internal static void UnusedRepaired(ObjectID item, int variation, int slot, int dur) { }
 }
 
 public static partial class AIShare
 {
-    internal static void UnusedMainRoles(World server, out string mainId) => mainId = "main";
+    internal static ChestRoleTable UnusedRoles;   // the main base's roles (null: not read)
+    internal static ChestRoleTable UnusedMainRoles(World server, out string mainId, out List<SortChest> rows) { mainId = "main"; rows = AIChestSortBase.Rows(mainId, out _); return UnusedRoles; }
     internal static List<PlanStep> DepositSteps(bool first) => null;
     internal static void TidyPut(string item, string where) => AIPlanner.Cur.BagTidy.Put(item, false, where, Time.realtimeSinceStartup);
     internal static ShareKind KindOn(World server, ObjectID id) => id == ObjectID.CopperBreastArmor || id == ObjectID.CopperSword ? ShareKind.Tool : ShareKind.Material;
@@ -495,6 +510,7 @@ namespace UnityEngine.Networking
             if (!url.StartsWith("offline://")) throw new Exception("Live request forbidden in execution tests");
             LastCreated = this;
         }
+        public static UnityWebRequest Get(string url) => new UnityWebRequest(url, "GET");
         public void SetRequestHeader(string key, string value) { }
         public void Abort() { Aborted = true; }
         public void Dispose()

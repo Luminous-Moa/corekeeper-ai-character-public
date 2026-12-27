@@ -38,7 +38,7 @@ export async function testItemRecheck(itemNames) {
     },
   });
   for (const check of [createFailRecheck({}), role]) {
-    const opts = { itemNames, ctx, member: 'claude', hostName: '1', world: 'w0a', recvAt: Date.now(), deadlineMs: 120000, baseTurn: '보고 "Wood"' };
+    const opts = { itemNames, ctx, member: 'claude', hostName: '1', world: 'w0a', baseTurn: '보고 "Wood"' };
     const loop = await recallLoop({ ...opts, chat: async () => reply(first) });
     assert.equal(loop.nameDrops.length, 1);
     assert.equal(loop.answer.extra, undefined);

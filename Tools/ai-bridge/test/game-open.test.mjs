@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { withQueryGuide } from '../memory.mjs';
 import { findGame, context, memoryIndex, runQueries } from '../memgraph.mjs';
 import * as kg from '../../knowledge/kg.mjs';
 import { createSelector, FACTS_HEAD } from '../select.mjs';
@@ -27,7 +28,7 @@ const { game } = findGame();
 if (!game) { console.log('ALL 0 CHECKS OK — WARNING: SKIPPED (no KG data: set KG_DATA)'); process.exit(0); }
 const table = loadTable();
 const briefTpl = fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8');
-const briefRaw = briefTpl.replace(/\[\[index\]\]([\s\S]*?)\[\[\/index\]\]/g, '$1').replace(/\[\[noindex\]\]([\s\S]*?)\[\[\/noindex\]\]/g, '');
+const briefRaw = withQueryGuide(briefTpl);
 const key = (n) => game.byName.get(n), id = (n) => +key(n).slice(2);
 const NEW = !!game.nodes['r:repair-scrap'];   // the graph has the repair rules, the facility link and the aliases
 const REPAIR = key('SalvageAndRepairStation'), SCRAP = key('ScrapPart');
@@ -214,9 +215,11 @@ console.log('1. viewForCall: what a report opens');
     },
   });
   ok(!['InventoryChest', 'CookingPot', 'WaterCan'].some((n) => viewOf(fixed, bare).open.has(key(n)) && !v0.open.has(key(n))) && !viewOf(fixed, bare).open.has(SCRAP) && viewOf(fixed, bare).open.size === viewOf(mk(null), bare).open.size, 'the mod\'s fixed Korean sentences ("시설 근처 상자", "요리 솥 입력 칸", "물뿌리개는") and Korean names in its wording open nothing; nor does "None"');
-  // can_do.craft: the stations it lists are in use (seen, with their lists); what the lists name is open
+  // can_do.craft and can_do.craft_short: the stations they list are in use (seen, with their lists); what the lists name is open
   const vc = viewOf(mk(null, { state: { world: { can_do: { craft: { CopperWorkbench: ['CopperMiningPick: CopperBar 0/3, Wood 0/5'] }, smelt: {}, stations_in_view: [] } } } }), bare);
   ok(vc.stations.has(key('CopperWorkbench')) && vc.open.has(key('CopperMiningPick')) && vc.recipes.has(key('CopperMiningPick')), 'can_do.craft: its station is a seen station (its recipes open), the things it lists are open');
+  const vcs = viewOf(mk(null, { state: { world: { can_do: { craft: {}, craft_short: { CopperWorkbench: ['CopperMiningPick'] }, smelt: {}, stations_in_view: [] } } } }), bare);
+  ok(vcs.stations.has(key('CopperWorkbench')) && vcs.open.has(key('CopperMiningPick')) && vcs.recipes.has(key('CopperMiningPick')), 'can_do.craft_short: its station is a seen station (its recipes open), the things it lists are open');
   // a thing only named is not a seen station
   const vn = viewOf(mk(null, { timeline: [{ kind: 'gear_alert', ago_s: 1, text: 'CopperWorkbench가 필요함' }] }), bare);
   ok(vn.open.has(key('CopperWorkbench')) && !vn.stations.has(key('CopperWorkbench')) && !vn.open.has(key('CopperMiningPick')), 'a station the mod only names: open, but not seen — its recipes stay closed');
@@ -300,9 +303,9 @@ console.log('2. plan(): recall answers about what this report names');
   fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ ...known, seenId: [...known.seenId, id('SalvageAndRepairStation')] }));
   const mkPlan = (selector) => {
     const seen = [];
-    const plan = createPlan({ MEMBERS: { gemini: { cli: 'codex', name: 'Gemini' } }, cfg: { prefetchTtlMin: 30, aiPlayers: T, memoryIndex: true, recall: true, recallBudget: {} },
+    const plan = createPlan({ MEMBERS: { gemini: { cli: 'codex', name: 'Gemini' } }, cfg: { prefetchTtlMin: 30, aiPlayers: T, recall: true },
       call: async (m, brief, turn) => { seen.push(turn); return { ok: true, ms: 1, detail: '', text: turn.includes('검색 결과:') ? '{"decision":"hold","why":"w"}' : JSON.stringify({ decision: 'recall', recall: [{ q: 'game', op: 'how', target: 'ScrapPart' }, { q: 'game', op: 'station', target: 'SalvageAndRepairStation' }] }) }; },
-      game, briefFor: () => 'brief', busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: () => {}, recallLog: () => {}, lat: { gemini: [] }, p90Sec: () => 10, DEADLINE_SEC: 1e9, selector });
+      game, briefFor: () => 'brief', busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: () => {}, recallLog: () => {}, selector });
     return { plan, seen };
   };
   const old = game.nodes[REPAIR] && (game.out[REPAIR]?.uses_item || []).length > 0;   // with the link, the seen station opens scrap parts by itself
@@ -318,11 +321,10 @@ console.log('2. plan(): recall answers about what this report names');
     });
     await plan({ member: 'gemini', world: Wd, report_id: 49, goal_rev: 1, report: rep49, goal_facts: goalFactsOf(rep49), events_facts: eventsFrom(rep49) });
     const res = seen[1] || '';
-    ok(res.includes('너의 검색 요청 (1/2): [{"q":"game","op":"how","target":"ScrapPart"}'), `${name}: recall echoes the original request`);
+    ok(res.includes('너의 검색 요청: [{"q":"game","op":"how","target":"ScrapPart"}'), `${name}: recall echoes the original request`);
     if (opens || old) ok(seen.length === 2 && /o:\d+ 폐품 조각 \(how, 이 캐릭터가 본 범위\)\n  \(아는 얻는 법 없음\)\n  설명: 필요 없는 아이템을 분해하여 얻은/.test(res), `${name}: "game how ScrapPart" is answered ${opens ? 'in the call whose report names it (the cost text)' : '(this graph: the seen repair station opens it)'}, with the description line`, res.slice(res.indexOf('검색 결과:'), res.indexOf('검색 결과:') + 400));
     else ok(seen.length === 2 && res.includes(CLOSED), `${name}: recall sees known.json's view alone — "game how ScrapPart" is "not among the open things", as before`, res.slice(res.indexOf('검색 결과:'), res.indexOf('검색 결과:') + 300));
     ok(/\(여기서 만드는 레시피 목록이 없는 시설 — 제작대가 아님/.test(res) && !res.includes('본 적 없는 제작대라'), `${name}: "game station SalvageAndRepairStation" says it is a facility without recipes`);
-    ok(/레시피 목록이 없는 시설 \d+종\(.*분해 및 수리 작업대(?=[, )])/.test(seen[0]), `${name}: the memory index names the seen repair station among the facilities`);
     if (!old) {
       const { plan: p2, seen: s2 } = mkPlan(selector);
       await p2({ member: 'gemini', world: Wd, report_id: 50, goal_rev: 1, report: mk(null, { wake: { trigger: 'periodic' }, timeline: [{ kind: 'chat', id: 1, who: 'Solar', to: 'Gemini', to_me: true, ago_s: 3, text: '@Gemini ScrapPart 줄까?' }] }) });
@@ -341,14 +343,14 @@ console.log('2. plan(): recall answers about what this report names');
       const turns = [], warns = [];
       const p = createPlan({
         MEMBERS: { gemini: { cli: 'codex', name: 'Gemini' } },
-        cfg: { prefetchTtlMin: 30, aiPlayers: T, memoryIndex: true, recall: true, recallBudget: {} },
+        cfg: { prefetchTtlMin: 30, aiPlayers: T, recall: true },
         call: async (m, brief, turn) => {
           turns.push(turn);
           return { ok: true, ms: 1, detail: '', text: turn.includes('검색 결과:') ? '{"decision":"hold","why":"w"}' : JSON.stringify({ decision: 'recall', recall: [{ q: 'game', op: 'how', target: 'CopperBar' }] }) };
         },
         game, briefFor: () => 'brief', busy: new Set(),
         preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) },
-        log: () => {}, recallLog: () => {}, lat: { gemini: [] }, p90Sec: () => 10, DEADLINE_SEC: 1e9,
+        log: () => {}, recallLog: () => {},
         selector: createSelector({ game, briefRaw }),
         onSideWarnings: (w) => warns.push(w),
       });
@@ -533,7 +535,7 @@ console.log('4c. the thing the mod reports lacking: its knowledge and the bag\'s
     return baseStuck;
   };
   const R = run(stuck()), F = R.facts.join('\n');
-  ok(R.lack.join() === 'ScrapPart' && /^모드가 모자란다고 본 재료 폐품 조각\(ScrapPart\) \[o:\d+\]: 1개 부족\(모드가 정비 판단 때 센 본 가방\+파우치 0\/필요 1\) · 이번 보고의 본 가방에 0개 · 아는 상자 합\(남의 몫 포함\)에 11 · 게임 설명 "필요 없는 아이템을 분해하여 얻은/.test(R.hostKnow[0] || ''), 'action_replan with the mod\'s "ScrapPart 1개 부족(main 0/1)": a line of the lacking thing — how many (the mod\'s count, said as 본 가방+파우치), this report\'s bag, the chest that holds it, the description', F);
+  ok(R.lack.join() === 'ScrapPart' && /^모드가 모자란다고 본 재료 폐품 조각\(ScrapPart\) \[o:\d+\]: 1개 부족\(모드가 정비 판단 때 센 본 가방\+파우치\+시설 10칸 안 상자 0\/필요 1\) · 이번 보고의 본 가방에 0개 · 아는 상자 합\(남의 몫 포함\)에 11 · 게임 설명 "필요 없는 아이템을 분해하여 얻은/.test(R.hostKnow[0] || ''), 'action_replan with the mod\'s "ScrapPart 1개 부족(main 0/1)": a line of the lacking thing — how many (the mod\'s count, said as 본 가방+파우치), this report\'s bag, the chest that holds it, the description', F);
   ok(/^가방의 장비·도구 칸\(.*\) 6개 중 4개: slot 5 WoodMiningPick 부서짐\(내구도 0\/최대 200\), slot 9 WoodMiningPick 부서짐\(내구도 0\/최대 200\), slot 7 WoodMiningPick 쓸 만함\(내구도 65\/200, 32%\), slot 0 CopperMiningPick 새것\(내구도 400\/400\) · 모드가 분해를 거절하는 것: 착용 중인 장비, 손에 든 물건, 지금 주 도구로 쓰는 곡괭이·무기, 하나뿐인 쓸 수 있는 곡괭이·무기 · /.test(R.hostKnow[1] || ''), 'the bag\'s gear and tools the salvage rule seems to cover: broken first, then kinds held twice; not stacking things, not the slot being repaired (14); and what the mod refuses', R.hostKnow[1]);
   ok(!/분해하라|분해해야|분해하세요|분해할 것/.test(F) && !/slot 14|slot 2 |slot 8 |Wood 3/.test(R.hostKnow[1]), 'facts only: nothing says to salvage; the workbench, the wood and the repair\'s own slot are not listed');
   if (NEW) ok(R.hostKnow.length === 3 && R.hostKnow[2].startsWith('게임 규칙 r:salvage-scrap: ') && !F.includes('r:repair-scrap'), 'with the rule of how it is obtained (r:salvage-scrap), not the repair rule', F);
@@ -597,7 +599,7 @@ console.log('4c. the thing the mod reports lacking: its knowledge and the bag\'s
   const filledUp = run(stuck({ body: { me: { ...stRef.state.body.me, bag: { ...stRef.state.body.me.bag, ScrapPart: 11 } }, inventory_actions: { ...stRef.state.body.inventory_actions, bag_slots: [...slots, { slot: 20, item: 'ScrapPart', variation: 0, count: 11 }] } } }));
   ok(noLine(filledUp), 'M1 the repair goal still runs but me.bag has ScrapPart 11 ≥ need 1: no line (never "가방 0" next to 11)', filledUp.hostKnow.join('\n').slice(0, 200));
   const some = run(stuck({ timeline: [{ kind: 'maintenance_result', ago_s: 1, text: LACKING.replace('ScrapPart 1(main 0); ScrapPart 1개 부족(main 0/1)', 'ScrapPart 5(main 0); ScrapPart 5개 부족(main 0/5)') }], body: { me: { ...stRef.state.body.me, bag: { ...stRef.state.body.me.bag, ScrapPart: 2 } } } }));
-  ok(some.lack.join() === 'ScrapPart' && /5개 부족\(모드가 정비 판단 때 센 본 가방\+파우치 0\/필요 5\) · 이번 보고의 본 가방에 2개 · /.test(some.hostKnow[0] || ''), 'M1 fewer than the need in the bag now: the line, with both counts each named by what it counts', some.hostKnow[0]);
+  ok(some.lack.join() === 'ScrapPart' && /5개 부족\(모드가 정비 판단 때 센 본 가방\+파우치\+시설 10칸 안 상자 0\/필요 5\) · 이번 보고의 본 가방에 2개 · /.test(some.hostKnow[0] || ''), 'M1 fewer than the need in the bag now: the line, with both counts each named by what it counts', some.hostKnow[0]);
   for (const [what, p] of [
     ['r3 action_replan', none],
     ['r4 host_said "고철이 없으면 …"', {
@@ -619,7 +621,7 @@ console.log('4c. the thing the mod reports lacking: its knowledge and the bag\'s
     const at8 = { work: { goal_now: S8.goal_now }, world: { places: ['station:SalvageAndRepairStation@-75,33 본 제작대, 1칸'] } };
     const old8 = run(stuck({ ...at8, timeline: [{ kind: 'maintenance_result', ago_s: 1, text: S8.before }] })), new8 = run(stuck({ ...at8, timeline: [{ kind: 'maintenance_result', ago_s: 1, text: S8.after }] }));
     ok(old8.lack.length === 0 && /분해 요청은 처리됐으나/.test(S8.before), '결함 8 before: r77 carried the old salvage sentence under the repair goal — no lacking line (what the live run saw)');
-    ok(new8.lack.join() === 'ScrapPart' && /^모드가 모자란다고 본 재료 폐품 조각\(ScrapPart\) \[o:\d+\]: 1개 부족\(모드가 정비 판단 때 센 본 가방\+파우치 0\/필요 1\)/.test(new8.hostKnow[0] || ''),
+    ok(new8.lack.join() === 'ScrapPart' && /^모드가 모자란다고 본 재료 폐품 조각\(ScrapPart\) \[o:\d+\]: 1개 부족\(모드가 정비 판단 때 센 본 가방\+파우치\+시설 10칸 안 상자 0\/필요 1\)/.test(new8.hostKnow[0] || ''),
       '결함 8 after: the first report of the repair goal says "ScrapPart 1개 부족(main 0/1)" — the lacking line', new8.hostKnow.join('\n').slice(0, 300));
   }
   ok(!/slot 14 /.test(R.hostKnow[1] || '') && !/slot 7 /.test(run(stuck({ work: { goal_now: { text: '장비 정비 upgrade 1회 · item=WoodMiningPick · slot=7 · where=station:UpgradeForge@1,1', by: 'me' } }, timeline: [{ kind: 'maintenance_result', ago_s: 1, text: LACKING.replace('CopperMiningPick(', 'WoodMiningPick(') }] })).hostKnow.find((l) => l.startsWith('가방의 장비')) || 'slot 7 '),
@@ -676,6 +678,22 @@ console.log('5. memory index: seen facilities without a recipe list');
   index(['UpgradeForge']);
   const q = runQueries(context({ root: T, world: Wd, member: 'gemini', game }), [{ q: 'game', op: 'station', target: 'UpgradeForge' }]).text;
   ok(q.includes('레시피 목록이 없는 시설') && q.includes('도구와 무기를 업그레이드'), 'and its station query answers what it is', q);
+  try { fs.rmSync(T, { recursive: true, force: true }); } catch { /* ignore */ }
+}
+
+// 6. a boss this character has not seen itself, though a fight of its own names it: no health, no death chest — even with
+//    the chest seen; both of a boss it has seen
+{
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'game-open-boss-')), Wd = 'd'.repeat(32), d = path.join(T, Wd, 'gpt');
+  fs.mkdirSync(d, { recursive: true });
+  const fight = (n, boss) => ({ id: n, sess: 's1', t: 1793770000 + n, play: n, world: Wd, char: 'gpt', kind: 'fight', run: null, src: 'game', ents: [`enemy:${boss}`], d: { secs: 5, enemies: { [boss]: 1 }, with: [], downs: 0, boss } });
+  fs.writeFileSync(path.join(d, 'events.jsonl'), [fight(1, 'LarvaHiveBoss'), fight(2, 'SlimeBoss')].map((e) => JSON.stringify(e)).join('\n') + '\n');
+  fs.writeFileSync(path.join(d, 'exp_state.json'), JSON.stringify({ play: 60 }));
+  fs.writeFileSync(path.join(d, 'known.json'), JSON.stringify({ seenId: ['SlimeBoss', 'GlurchChest', 'HivemotherChest'].map(id), heldId: [], tiles: [], dropSrc: [], dropItem: [] }));
+  const ctx = context({ root: T, world: Wd, member: 'gpt', game }), about = (n) => runQueries(ctx, [{ q: 'about', target: key(n) }]).text;
+  const unseen = about('LarvaHiveBoss'), seen = about('SlimeBoss');
+  ok(unseen.includes('[e:1]') && !unseen.includes('체력 ' + game.nodes[key('LarvaHiveBoss')].hp) && !unseen.includes('(체력') && !unseen.includes('처치 상자'), 'a boss not seen itself: its fight, no health, no death chest', unseen);
+  ok(seen.includes('(체력 ') && seen.includes('[처치 상자 · ') && seen.includes(key('GlurchChest')), 'a boss seen: its health and its death chest', seen);
   try { fs.rmSync(T, { recursive: true, force: true }); } catch { /* ignore */ }
 }
 

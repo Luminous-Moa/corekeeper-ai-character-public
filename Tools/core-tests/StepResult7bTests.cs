@@ -545,12 +545,17 @@ namespace CraftShare3SceneNS
         public static SelStub StepRecipe(World s, Entity p, ObjectID item, string where, out Entity read)
         { read = NextRead; return NextSel; }
         public static List<(ObjectID id, int need, int have)> Materials(World s, Entity p, ObjectID item, int n) => NextMaterials;
+        public static List<(ObjectID id, int need, int have)> RememberedUnitMaterials(World s, Entity p, ObjectID item, int2 tile, ObjectID stationId) => NextMaterials;
         public static string ShareDrawShort(World s, Entity p, SelStub sel) => NextShareDraw;
         public static int DepositFirstCalls(SelStub sel, out string msg) { msg = NextDepMsg; return NextDepCalls; }
         public static string ShareDrawShortAt(int2 tile, List<(string item, int need, int bag, int chests)> counted) => NextShareAt;
         public static List<(ObjectID id, int2 tile)> KnownMemoryAndBaseStations(float3 pos) => AIMemory.RememberedStations(pos);
         public static List<(ObjectID id, int2 tile)> RememberedStationsFor(World s, Entity p, ObjectID item, string kindFilter = """") => new List<(ObjectID id, int2 tile)>();
-        public static bool IsMaterialShortAt(World s, Entity p, ObjectID item, int2 at, string where) => false;
+        public struct ButtonCostContext { }
+        public static ButtonCostContext CaptureButtonCostContext(World s, Entity p) => default;
+        public static bool TryPrefabUnitButtonCosts(World s, Entity p, ObjectID sid, int2 tile, ObjectID item, in ButtonCostContext ctx, out int baseOut, out List<(ObjectID id, int need)> costs)
+        { baseOut = 1; costs = null; return false; }
+        public static bool IsMaterialShortAt(World s, Entity p, ObjectID item, int2 at, string where, ObjectID stationId = ObjectID.None) => false;
         public static bool IsLockedByInactiveBossStatue(World s, Entity p, ObjectID item) => false;
     }
 

@@ -67,7 +67,7 @@ class Program
         for(int x=0;x<=5;x++)AITileReader.Open.Add(T(x,0));
         Choices();
         Check(AITravel.KnownWalkable(T(1,0))&&!AITravel.Known(T(2,0)),"only exact visible cells enter geometry memory");
-        Check(AITravel.KnownPath(T(0,0),T(5,0))==null,"unseen shortcut is not a known destination path");
+        var seenWay=AITravel.KnownConnected(T(0,0),T(5,0),null);seenWay.Step(int.MaxValue);Check(!seenWay.Joined,"unseen shortcut is not a known destination path");
         AIBody.Position=new float3(4,0,0);Time.realtimeSinceStartup+=1;Choices();
         AITileReader.Open.Remove(T(1,0));
         Check(AITravel.KnownWalkable(T(1,0)),"out-of-view change remains last observation, not omniscient update");
@@ -748,9 +748,9 @@ class Program
         Check(crossEnds.TrueForAll(x=>x=="ok"),"실기5 검수 E: from the junction (-46,7) each of the four exits crosses its one-cell corridor to the next junction (north, east, south, west: "+string.Join(" | ",crossEnds)+")");
 
         var map=new Dictionary<AITravelRules.Cell,bool>();for(int i=0;i<600;i++)map[C(i,0)]=true;
-        var known=AITravelRules.KnownPath(C(0,0),C(599,0),map);
+        var known=BfsWay.KnownPath(C(0,0),C(599,0),map);
         Check(known!=null&&known.Count==599,"known destination path has no distance cap");
-        map[C(200,0)]=false;Check(AITravelRules.KnownPath(C(0,0),C(599,0),map)==null,"remembered blockage prevents fabricated route");
+        map[C(200,0)]=false;Check(BfsWay.KnownPath(C(0,0),C(599,0),map)==null,"remembered blockage prevents fabricated route");
 
         // Both exits carry their direction and mouth cells before selection.
         Reset("area-exits",10);

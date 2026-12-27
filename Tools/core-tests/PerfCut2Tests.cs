@@ -41,7 +41,7 @@ public static partial class PerfCut2Tests
         string mat = cr.Substring(cr.IndexOf("public static List<(ObjectID id, int need, int have)> Materials(World server, Entity player, ObjectID item, int count, Dictionary<ObjectID, int> inv)"));
         mat = mat.Substring(0, mat.IndexOf("\n    }\n"));
         Program.Check(rep.Contains("F.OTiles = AIObservation.Take(server, player, true);\n        F.O = F.OTiles.WithoutTiles();") && !rep.Contains("AIObservation.Take(server, player, false)")
-            && rep.Contains("AIKnowledge.KnownItems(server, player, F.OTiles, F.InvAll)") && rep.Contains("AICraft.Materials(server, player, cid, 1, F.InvAll)")
+            && rep.Contains("AIKnowledge.KnownItems(server, player, F.OTiles, F.InvAll)") && rep.Contains("AICraft.CaptureButtonCostContext(server, player)") && rep.Contains("AICraft.TryUnitButtonCosts(")
             && kn.Contains("public static List<ObjectID> KnownItems(World world, Entity player) => KnownItems(world, player, null, null);") && kn.Contains("var observation = withTiles ?? AIObservation.Take(world, player, true);")
             && kn.Contains("AICraft.AddMaterialIds(item, known)") && cr.Contains("public static void AddMaterialIds(ObjectID item, HashSet<ObjectID> into)") && cr.Contains("=> Materials(server, player, item, count, null);")
             && mat.Contains("if (inv == null) inv = AIBody.InventoryCounts(server, player);") && mat.Contains("inv.TryGetValue(r.objectID, out int have);") && !System.Text.RegularExpressions.Regex.IsMatch(mat, @"inv\[|inv\.(Add|Remove|Clear)"),
@@ -250,6 +250,8 @@ public static partial class PerfCut2Tests
             var a = OldComponents(idx, i => fs[i], i => xs[i], i => ys[i]);
             var b = AIGatheringRules.Components(idx, i => fs[i], i => xs[i], i => ys[i]);
             cases++; groups += b.Count; multi += b.Count(c => c.Count > 1);
+            var ids = AIGatheringRules.ComponentIds(idx, i => Array.IndexOf(fams, fs[i]), i => xs[i], i => ys[i]);
+            if (ids.Length != n || a.Where((c, gi) => c.Any(i => ids[i] != gi)).Any()) { diff++; if (firstDiff == null) firstDiff = $"case {r}: the ids {string.Join(",", ids)} / {Shape(a)}"; }
             string sa = Shape(a), sb = Shape(b);
             if (sa != sb) { diff++; if (firstDiff == null) firstDiff = $"case {r}: old {sa} / new {sb}"; }
         }
@@ -271,13 +273,22 @@ public static partial class PerfCut2Tests
                 $"GR2. {n} remembered ores in veins of 6: the family read {calls} times (once each; the old scan {oldCalls}), the same {b.Count} veins");
         }
 
+        // GR4: the veins by their numbers cost the answer's array and the callbacks, not the lists
+        {
+            int n = 538; var xs = new int[n]; var ys = new int[n]; for (int i = 0; i < n; i++) { xs[i] = i % 40 * 2; ys[i] = i / 40; }
+            var idx = Enumerable.Range(0, n).ToList(); for (int k = 0; k < 3; k++) AIGatheringRules.ComponentIds(idx, i => i % 5, i => xs[i], i => ys[i]);
+            long b0 = GC.GetAllocatedBytesForCurrentThread(); AIGatheringRules.ComponentIds(idx, i => i % 5, i => xs[i], i => ys[i]); long ids = GC.GetAllocatedBytesForCurrentThread() - b0;
+            b0 = GC.GetAllocatedBytesForCurrentThread(); AIGatheringRules.Components(idx, i => fams[i % 3], i => xs[i], i => ys[i]); long lists = GC.GetAllocatedBytesForCurrentThread() - b0;
+            Program.Check(ids < 4 * n + 1024 && ids * 4 < lists, $"GR4. {n} ores: {ids} bytes for the vein numbers ({lists} for the lists)");
+        }
+
         // GR3: the three callers use it as before (the vein index of a tile, the gather groups re-sorted by distance)
         {
             string gather = Src("AIBrain.Candidates.Gather.cs"), ways = Src("AIBrain.GatherWays.cs"), groupsSrc = Src("AIGathering.cs");
-            Program.Check(gather.Contains("AIGatheringRules.Components(ores, v => v.o.ore.ToString(), v => v.p.x, v => v.p.y)")
-                && ways.Contains("AIGatheringRules.Components(ores, v => v.o.ore.ToString(), v => v.p.x, v => v.p.y)")
+            Program.Check(gather.Contains("AIGatheringRules.ComponentIds(ores, v => (int)v.o.ore, v => v.p.x, v => v.p.y)")
+                && ways.Contains("AIGatheringRules.ComponentIds(ores, v => (int)v.o.ore, v => v.p.x, v => v.p.y)")
                 && groupsSrc.Contains("AIGatheringRules.Components(targets, t => t.Family, t => t.Tile.x, t => t.Tile.y)"),
-                "GR3. the callers (remembered ore veins, gather ways, gather groups) call it unchanged");
+                "GR3. the callers (remembered ore veins, gather ways, gather groups) use it (the veins by their numbers)");
         }
     }
 }

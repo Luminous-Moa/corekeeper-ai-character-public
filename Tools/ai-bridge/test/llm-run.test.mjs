@@ -29,7 +29,7 @@ const ENV_DUMP = script('env.mjs', 'process.stdout.write(JSON.stringify(process.
 // ---------------------------------------------------------------- 1. environment whitelist
 {
   const parent = {
-    ANTHROPIC_API_KEY: 'sk-ant-api-FAKE-parent-key-000000000000', ANTHROPIC_AUTH_TOKEN: 'fake-auth-token', OPENAI_API_KEY: 'sk-proj-FAKE-parent-0000000000000000',
+    ANTHROPIC_API_KEY: 'sk-ant-api-FAKE-parent-key-000000000000', ANTHROPIC_AUTH_TOKEN: 'fake-auth-token', CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-FAKE-parent-0000000000000000', OPENAI_API_KEY: 'sk-proj-FAKE-parent-0000000000000000',
     CLAUDE_CODE_ENTRYPOINT: 'cli', CLAUDECODE: '1', CODEX_HOME: 'C:/elsewhere/codex', CELERIS_API_KEY: 'fake-celeris', GEMINI_API_KEY: 'g', XAI_API_KEY: 'x',
     CLAUDE_CONFIG_DIR: 'C:/elsewhere/claude', ANTHROPIC_BASE_URL: 'http://evil', NODE_OPTIONS: '--require x',
     CLAUDE_CODE_GIT_BASH_PATH: 'C:/Git/bin/bash.exe', https_proxy: 'http://proxy:1', NODE_EXTRA_CA_CERTS: 'C:/ca.pem',
@@ -38,7 +38,7 @@ const ENV_DUMP = script('env.mjs', 'process.stdout.write(JSON.stringify(process.
   const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === 'path');
   parent[pathKey] = process.env[pathKey];
   const env = childEnv(parent, { CODEX_HOME: 'C:/home/codex-home' });
-  const banned = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDECODE', 'CELERIS_API_KEY', 'GEMINI_API_KEY', 'XAI_API_KEY', 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_BASE_URL', 'NODE_OPTIONS'];
+  const banned = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'OPENAI_API_KEY', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDECODE', 'CELERIS_API_KEY', 'GEMINI_API_KEY', 'XAI_API_KEY', 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_BASE_URL', 'NODE_OPTIONS'];
   ok(banned.every((k) => !(k in env)), 'childEnv: keys, tokens, CLI markers and other homes of the parent are dropped', banned.filter((k) => k in env).join(','));
   ok(env.CODEX_HOME === 'C:/home/codex-home', 'childEnv: the way\'s own CODEX_HOME replaces the parent\'s');
   ok(env.CLAUDE_CODE_GIT_BASH_PATH && env.https_proxy === 'http://proxy:1' && env.NODE_EXTRA_CA_CERTS, 'childEnv: listed names pass (lower-case proxy too)');
@@ -47,24 +47,24 @@ const ENV_DUMP = script('env.mjs', 'process.stdout.write(JSON.stringify(process.
   ok(JSON.stringify(env2) === JSON.stringify({ path: 'c' }), 'childEnv: an added name replaces every case of it');
 
   // through a real child: what the child process itself sees
-  const r = await run({ bin: NODE, args: [ENV_DUMP], parentEnv: parent, addEnv: { CLAUDE_CODE_OAUTH_TOKEN: SECRET, CLAUDE_CONFIG_DIR: path.join(T, 'claude-config') }, timeoutMs: 15000 });
+  const r = await run({ bin: NODE, args: [ENV_DUMP], parentEnv: parent, addEnv: { TEST_CHILD_SECRET: SECRET, CLAUDE_CONFIG_DIR: path.join(T, 'claude-config') }, timeoutMs: 15000 });
   let seen = {}; try { seen = JSON.parse(r.out); } catch { /* */ }
   const up = (o) => new Set(Object.keys(o).map((k) => k.toUpperCase()));
   const S = up(seen);
   ok(r.code === 0 && S.size > 0, 'child ran and dumped its env', r.err.slice(0, 200));
   ok(banned.filter((k) => k !== 'CLAUDE_CONFIG_DIR').every((k) => !S.has(k)), 'child env: none of the dropped names');
-  ok(seen.CLAUDE_CODE_OAUTH_TOKEN === SECRET && seen.CLAUDE_CONFIG_DIR === path.join(T, 'claude-config'), 'child env: the call\'s own variables');
+  ok(seen.TEST_CHILD_SECRET === SECRET && seen.CLAUDE_CONFIG_DIR === path.join(T, 'claude-config'), 'child env: the call\'s own variables');
   // libuv puts a few required Windows variables back from the bridge's own environment when the block lacks them
   const LIBUV = ['HOMEDRIVE', 'HOMEPATH', 'LOGONSERVER', 'PATH', 'SYSTEMDRIVE', 'SYSTEMROOT', 'TEMP', 'USERDOMAIN', 'USERNAME', 'USERPROFILE', 'WINDIR'];
-  const allowed = new Set([...PASS_ENV.map((k) => k.toUpperCase()), 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR', ...LIBUV]);
+  const allowed = new Set([...PASS_ENV.map((k) => k.toUpperCase()), 'TEST_CHILD_SECRET', 'CLAUDE_CONFIG_DIR', ...LIBUV]);
   const extra = [...S].filter((k) => !allowed.has(k));
   ok(extra.length === 0, 'child env: nothing outside the whitelist, the call\'s variables and the libuv-required names', extra.join(','));
 
-  // a second call (another way) does not see the first call's token; the default parent is process.env
+  // a second call (another way) does not see the first call's secret; the default parent is process.env
   process.env.ANTHROPIC_API_KEY = 'sk-ant-api-FAKE-process-env-000000000000';
   const r2 = await run({ bin: NODE, args: [ENV_DUMP], addEnv: { CODEX_HOME: path.join(T, 'codex-home') }, timeoutMs: 15000 });
   delete process.env.ANTHROPIC_API_KEY;
-  ok(!r2.out.includes(SECRET) && !/CLAUDE_CODE_OAUTH_TOKEN/i.test(r2.out), 'a codex-like call does not get the claude call\'s token');
+  ok(!r2.out.includes(SECRET) && !/TEST_CHILD_SECRET/i.test(r2.out), 'a second call does not get the first call\'s addEnv variable');
   ok(!/ANTHROPIC_API_KEY/i.test(r2.out) && r2.out.includes('codex-home'), 'default parent = process.env, still whitelisted');
 }
 
@@ -153,12 +153,14 @@ fs.writeFileSync(${JSON.stringify(pidFile)}, process.pid + ' ' + k.pid); setTime
 {
   const marker = path.join(T, 'started2.txt');
   const MARK = script('mark2.mjs', `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(marker)}, 'x');`);
-  for (const ms of [NaN, 0, -5, Infinity, undefined, '1000']) {
+  for (const ms of [NaN, 0, -5, Infinity, null, '1000']) {
     const r = await run({ bin: NODE, args: [MARK], timeoutMs: ms });
-    ok(r.spawnError === '시간 한도 없음' && r.code === null, `timeoutMs ${String(ms)}: spawnError, nothing started`);
+    ok(r.spawnError === '시간 한도가 올바르지 않음' && r.code === null, `timeoutMs ${String(ms)}: spawnError, nothing started`);
   }
   await new Promise((res) => setTimeout(res, 300));
   ok(!fs.existsSync(marker), 'no child ran for any of them');
+  const free = await run({ bin: NODE, args: [MARK] });
+  ok(free.code === 0 && fs.existsSync(marker), 'no limit given: it runs');
 }
 
 // ---------------------------------------------------------------- 7. a child that does not read its stdin; a missing binary
@@ -170,7 +172,7 @@ fs.writeFileSync(${JSON.stringify(pidFile)}, process.pid + ' ' + k.pid); setTime
   await new Promise((res) => setTimeout(res, 300));
   process.off('uncaughtException', onErr);
   ok(!died && r.code === 3 && !r.timedOut, 'a 600 KB stdin to a child that exits at once: no crash, its exit code', died ? String(died) : '');
-  const r2 = await run({ bin: path.join(T, 'no-such.exe'), addEnv: { CLAUDE_CODE_OAUTH_TOKEN: SECRET }, timeoutMs: 5000 });
+  const r2 = await run({ bin: path.join(T, 'no-such.exe'), addEnv: { TEST_CHILD_SECRET: SECRET }, timeoutMs: 5000 });
   ok(typeof r2.spawnError === 'string' && r2.spawnError.length > 0 && r2.code === null, 'missing binary: spawnError', r2.spawnError);
   ok(!JSON.stringify(r2).includes(SECRET), 'missing binary: the call\'s token is not in the result');
 }

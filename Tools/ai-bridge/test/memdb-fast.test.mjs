@@ -11,7 +11,7 @@
 // Over the stores: the memory_index and queries of a DbStore of each, LINKS on. And chatApply(chatClass) = chatTake.
 import fs from 'node:fs';
 import path from 'node:path';
-import { makeWorld, replayWorld, talkSnapshot, tmpDir } from './memdb-equal.mjs';
+import { makeWorld, replayWorld, stripNew, talkSnapshot, tmpDir } from './memdb-equal.mjs';
 import { chatSplitSame, compareStep, readChatLines, sides, writer } from './memdb-fast.mjs';
 import * as memstore from '../memstore.mjs';
 import { FileStore, MemIndex } from '../memstore.mjs';
@@ -47,7 +47,7 @@ function storesSame(tag) {
       const a = ctx(S.OLD.DbStore, ra), b = ctx(S.NEW.DbStore, rb);
       const qs = [{ q: 'near', place: 'here', radius: 200 }, { q: 'near', place: 'tile:100,100', radius: 40, show: ['chest', 'station', 'ore', 'water', 'farm', 'visited'] }, { q: 'about', target: 'o:100' }, { q: 'about', target: 'o:4003' },
         { q: 'find', text: '상자' }, { q: 'when', ago_min: [100000, 0], kind: 'heard' }, { q: 'goal', key: 'g:gather:Wood' }];
-      const ta = [memoryIndex(a), runQueries(a, qs, { maxQ: qs.length }).text].join('\n'), tb = [memoryIndex(b), runQueries(b, qs, { maxQ: qs.length }).text].join('\n');
+      const [ta, tb] = [a, b].map((c) => stripNew([memoryIndex(c), runQueries(c, qs).text].join('\n')));
       let i = 0; while (i < ta.length && ta[i] === tb[i]) i++;
       ok(ta === tb, `${tag} ${member}: the memory_index and ${qs.length} queries the same over both stores (${ta.length} chars)`, `at ${i}: ${JSON.stringify(ta.slice(Math.max(0, i - 80), i + 80))} / ${JSON.stringify(tb.slice(Math.max(0, i - 80), i + 80))}`);
     }

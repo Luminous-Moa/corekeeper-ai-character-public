@@ -198,13 +198,14 @@ console.log('9. reportTurn: the block\'s place');
   const b = { report_id: 7, goal_rev: 3, report: { wake: { trigger: 'plan_done' } } };
   const BLOCK = '오래 가는 것 (접속이 끝나도 남는다):\ndirection: x (기본값)\nstanding: 없음\nproject: 없음';
   const FORL = '답은 JSON 하나만. "for"에는 {"report": 7, "goal_rev": 3}를 그대로 넣는다.';
-  const opts = { index: 'IDX', prefetched: 'PF', searchNote: 'NOTE' };
+  const opts = { prefetched: 'PF', searchNote: 'NOTE' };
   ok(reportTurn(b, opts) === reportTurn(b, { ...opts, lasting: '' }) && !reportTurn(b, opts).includes('오래 가는 것'), 'no block: the turn as before');
   const off = reportTurn(b, { ...opts, lasting: BLOCK });
-  ok(off === ['보고 번호 7, 목표 수정 번호 3.', '이번 구간 보고(JSON):', JSON.stringify(b.report), '', 'IDX', '', 'PF', '', 'NOTE', '', BLOCK, '', FORL].join('\n'), 'the number line at the top (selection off): the block after the search note, before the last blank line', off);
+  ok(off === ['보고 번호 7, 목표 수정 번호 3.', '이번 구간 보고(JSON):', JSON.stringify(b.report), '', 'PF', '', 'NOTE', '', BLOCK, '', FORL].join('\n'), 'the number line at the top (selection off): the block after the search note, before the last blank line', off);
   const on = reportTurn(b, { ...opts, lasting: BLOCK, numberLast: true, lead: 'LEAD' });
-  ok(on === ['LEAD', '', '이번 구간 보고(JSON):', JSON.stringify(b.report), '', 'IDX', '', 'PF', '', 'NOTE', '', BLOCK, '', '보고 번호 7, 목표 수정 번호 3.', FORL].join('\n'), 'the number line last (the brief split): the block just above it', on);
+  ok(on === ['LEAD', '', '이번 구간 보고(JSON):', JSON.stringify(b.report), '', 'PF', '', 'NOTE', '', BLOCK, '', '보고 번호 7, 목표 수정 번호 3.', FORL].join('\n'), 'the number line last (the brief split): the block just above it', on);
   ok(reportTurn(b, { lasting: BLOCK }) === ['보고 번호 7, 목표 수정 번호 3.', '이번 구간 보고(JSON):', JSON.stringify(b.report), '', BLOCK, '', FORL].join('\n'), 'nothing else in the turn: after the report');
+  ok(reportTurn(b, { ...opts, time: '12/25(금) 14:40' }) === `[보고 시각: 12/25(금) 14:40]\n\n${reportTurn(b, opts)}`, 'the time of the report is the first line');
 }
 
 console.log('10. lastJoinHint: skipWords');

@@ -385,9 +385,9 @@ test('sceneOf and rebuildScene preserve non-empty resultChain block byte for byt
   const chainText = '끝난 농사 막힘 결과와 이어진 호스트 말 사슬:\n- 지난 막힘 1건';
   const report = { trigger: 'goal_stalled', me: { hp: '100/100', hunger: 80 }, goal_now: { text: '없음' } };
   const t = await loadTree(base, null);
-  const brief = t.tpl.replace(/\[\[index\]\]([\s\S]*?)\[\[\/index\]\]/g, '').replace(/\[\[noindex\]\]([\s\S]*?)\[\[\/noindex\]\]/g, '$1').split('{{name}}').join('Claude');
+  const brief = t.mq.withQueryGuide(t.tpl).split('{{name}}').join('Claude');
   const assembled = assemble(
-    { selector: null, body: { report_id: 77, goal_rev: 3, report }, brief, index: '', searchNote: '', lasting: '', resultChain: chainText, blocks: { pf: '', front: '', lastjoin: '', failCarried: '' } },
+    { selector: null, body: { report_id: 77, goal_rev: 3, report }, brief, searchNote: '', lasting: '', resultChain: chainText, blocks: { pf: '', front: '', lastjoin: '', failCarried: '' } },
     { pk: 'w/claude', report, view: null, name: 'Claude', hostName: '', recall: false, mem: null, nowSec: 1700000000 },
   );
   const sc = sceneOf(
@@ -399,9 +399,8 @@ test('sceneOf and rebuildScene preserve non-empty resultChain block byte for byt
       ctx: null,
       joinEnd: false,
       memTime: false,
-      memoryIndex: false,
       select: { on: false, error: undefined, switches: null, recall: false, hostName: '', log: null },
-      blocks: { index: '', pf: '', front: '', lastjoin: '', lastjoinIn: null, failCarried: '', searchNote: '', lasting: '', resultChain: chainText },
+      blocks: { pf: '', front: '', lastjoin: '', lastjoinIn: null, failCarried: '', searchNote: '', lasting: '', resultChain: chainText },
       out: { brief: assembled.brief, turn: assembled.turn, sys_hash: 'deadbeef' },
     },
     { commit: null, treeHash: '0'.repeat(16), dirty: false },
@@ -421,7 +420,7 @@ test('plan.mjs createPlan forwards failRecheck.resultChain into sceneRecord.writ
   let written = null;
   const plan = createPlan({
     MEMBERS: { claude: { name: 'Claude', cli: 'claude', model: 'claude-sonnet-5-5' } },
-    cfg: { aiPlayers: F.aiplayers, prefetchTtlMin: 5, recall: false, memoryIndex: false },
+    cfg: { aiPlayers: F.aiplayers, prefetchTtlMin: 5, recall: false },
     call: async () => ({ ok: true, model: 'claude-sonnet-5-5', text: JSON.stringify({ decision: 'keep', why: 'ok' }), ms: 1 }),
     game: null,
     briefFor: () => '고정 안내',
@@ -429,9 +428,6 @@ test('plan.mjs createPlan forwards failRecheck.resultChain into sceneRecord.writ
     preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 0 }) },
     log: () => {},
     recallLog: () => {},
-    lat: { add: () => {} },
-    p90Sec: () => 10,
-    DEADLINE_SEC: 60,
     failRecheck: {
       on: () => true,
       takeCarried: () => ({ text: '', refs: [] }),

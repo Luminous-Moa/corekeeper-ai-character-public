@@ -36,7 +36,7 @@ public static class PathRootFixTests
         Func<AITravelRules.Cell, AITravelRules.Cell, bool> edgeAllowed =
             (from, to) => !(from.X == 3 && from.Y == 0 && to.X == 3 && to.Y == -1);
 
-        var path = AITravelRules.KnownPathToward(start, goal, map, null, 0f, null, AITravelRules.WalkMaxCells, edgeAllowed, out bool capped, out int dequeued);
+        var path = OneGo.KnownPathToward(start, goal, map, null, 0f, null, int.MaxValue, edgeAllowed, out bool capped, out int dequeued);
         bool valid = path != null && !capped && dequeued > 0 && path.Count >= 7;
         bool firstSide = valid && ((path[0].X == 2 && path[0].Y == 0) || (path[0].X == 4 && path[0].Y == 0));
         bool endsGoal = valid && path[path.Count - 1].Equals(goal);
@@ -56,7 +56,7 @@ public static class PathRootFixTests
 
         // Block east side too so west is the only valid exit: must produce (3,0)->(2,0)->(2,-1)->...->(3,-5).
         map[C(4, 0)] = false;
-        var westPath = AITravelRules.KnownPathToward(start, goal, map, null, 0f, null, AITravelRules.WalkMaxCells, edgeAllowed, out bool cappedW, out _);
+        var westPath = OneGo.KnownPathToward(start, goal, map, null, 0f, null, int.MaxValue, edgeAllowed, out bool cappedW, out _);
         bool westOk = westPath != null && !cappedW && westPath.Count == 7
             && westPath[0].Equals(C(2, 0))
             && westPath[1].Equals(C(2, -1))
@@ -78,8 +78,8 @@ public static class PathRootFixTests
         var avoid = new[] { (4, -2, 1) };
         Func<AITravelRules.Cell, AITravelRules.Cell, bool> edgeAllowed =
             (from, to) => !(from.X == 3 && from.Y == 0 && to.X == 3 && to.Y == -1);
-        var path = AITravelRules.KnownPathTowardAvoiding(
-            C(3, 0), C(3, -5), map, null, 0f, null, avoid, AITravelRules.WalkMaxCells, edgeAllowed,
+        var path = OneGo.KnownPathTowardAvoiding(
+            C(3, 0), C(3, -5), map, null, 0f, null, avoid, int.MaxValue, edgeAllowed,
             out bool fallback, out bool capped, out _);
         bool avoidOk = path != null && !fallback && !capped && path[0].Equals(C(2, 0)) && path[path.Count - 1].Equals(C(3, -5));
         Program.Check(avoidOk,

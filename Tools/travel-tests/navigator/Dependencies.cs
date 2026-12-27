@@ -110,18 +110,18 @@ public static class AIDoorFacts
         };
     }
 
-    public static void InspectCircuit(World server, ref DoorFact fact, int2? reachFrom = null)
+    public static void InspectCircuit(World server, ref DoorFact fact, int2? reachFrom = null, float3? viewerPos = null, Entity player = default)
     {
         fact.CircuitInspected = true;
     }
 
-    public static DoorFact? FirstAt(World server, int2 tile) => FirstAt(server, tile, false, null);
+    public static DoorFact? FirstAt(World server, int2 tile) => FirstAt(server, tile, false, null, null, default);
 
-    public static DoorFact? FirstAt(World server, int2 tile, bool withCircuit, int2? reachFrom = null)
+    public static DoorFact? FirstAt(World server, int2 tile, bool withCircuit, int2? reachFrom = null, float3? viewerPos = null, Entity player = default)
     {
         if (!AIEdge.Doors.TryGetValue(tile, out var d)) return null;
         var fact = ReadFact(server.EntityManager, EntityFor(tile), tile, new ObjectDataCD { objectID = d.id, variation = d.variation });
-        if (withCircuit) InspectCircuit(server, ref fact, reachFrom);
+        if (withCircuit) InspectCircuit(server, ref fact, reachFrom, viewerPos, player);
         return fact;
     }
 
@@ -134,12 +134,13 @@ public static class AIDoorFacts
         return r;
     }
 
-    public static Dictionary<int2, DoorFact> InWindowFactsLastByTile(World server, int2 center, int radius)
+    public static Dictionary<int2, DoorFact> InWindowFactsLastByTile(World server, int2 center, int radius, float3? viewerPos = null)
     {
         var r = new Dictionary<int2, DoorFact>();
         foreach (var kv in AIEdge.Doors)
             if (Math.Abs(kv.Key.x - center.x) <= radius && Math.Abs(kv.Key.y - center.y) <= radius)
-                r[kv.Key] = ReadFact(server.EntityManager, EntityFor(kv.Key), kv.Key, new ObjectDataCD { objectID = kv.Value.id, variation = kv.Value.variation });
+                if (!viewerPos.HasValue || AIVision.CanSee(viewerPos.Value, (float2)kv.Key))
+                    r[kv.Key] = ReadFact(server.EntityManager, EntityFor(kv.Key), kv.Key, new ObjectDataCD { objectID = kv.Value.id, variation = kv.Value.variation });
         return r;
     }
 }

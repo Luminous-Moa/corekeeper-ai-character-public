@@ -308,7 +308,7 @@ public static class SalvageBatchTests
             },
         };
         var linesWith = AIReportGear.MaintainOptionsLines(gearWith);
-        bool hasLine = linesWith.Count > 0 && linesWith[linesWith.Count - 1] == "[안 씀] 상자 분해 후보: 5개(예상 ScrapPart +12, WoodMiningPick·CopperSword·TinHelm 등) — maintain salvage from:\"unused\"로 꺼내 분해";
+        bool hasLine = linesWith.Count > 0 && linesWith[linesWith.Count - 1] == "본 기지 상자의 안 씀 장비 분해 후보: 5개(예상 ScrapPart +12, WoodMiningPick·CopperSword·TinHelm 등) — maintain salvage from:\"unused\"로 꺼내 분해";
 
         var gearZero = new ReportGearFacts
         {
@@ -337,20 +337,21 @@ public static class SalvageBatchTests
         };
         var linesZero = AIReportGear.MaintainOptionsLines(gearZero);
         C(hasLine
-            && !linesZero.Exists(l => l.StartsWith("[안 씀] 상자 분해 후보:", StringComparison.Ordinal))
+            && !linesZero.Exists(l => l.StartsWith("본 기지 상자의 안 씀 장비 분해 후보:", StringComparison.Ordinal))
             && AIReportGear.MaintainOptionsLines(gearHidden).Count == 0,
-            "SB-8: MaintainOptionsLines appends [안 씀] salvage candidate summary line only when ShowFull && UnusedSalvageCount > 0");
+            "SB-8: MaintainOptionsLines appends the 안 씀 gear salvage candidate summary line only when ShowFull && UnusedSalvageCount > 0");
 
-        string waitNoChest = AIUnusedMove.WaitEvent(2, false);
-        string waitHasChest = AIUnusedMove.WaitEvent(2, true);
-        var evNoChest = EventRecord.StorageUnusedNoRoom(2, hasUnusedChest: false);
-        var evHasChest = EventRecord.StorageUnusedNoRoom(2, hasUnusedChest: true);
-        C(!waitNoChest.Contains("from:\"unused\"")
-            && waitHasChest.StartsWith(waitNoChest, StringComparison.Ordinal)
-            && waitHasChest.Contains("분해 가능한 장비는 maintain salvage from:\"unused\"로 일괄 분해 정리 가능")
-            && AIReportEvents.RenderEvent(evNoChest, 0, 0) == waitNoChest
-            && AIReportEvents.RenderEvent(evHasChest, 0, 0) == waitHasChest,
-            "SB-9: AIUnusedMove.WaitEvent appends the salvage hint only when hasUnusedChest == true");
+        string bagNoChest = AIUnusedMove.WaitEvent(2, false, inBag: true), bagHasChest = AIUnusedMove.WaitEvent(2, true, inBag: true);
+        string boxNoChest = AIUnusedMove.WaitEvent(2, false), boxHasChest = AIUnusedMove.WaitEvent(2, true);
+        C(!bagNoChest.Contains("from:\"unused\"")
+            && bagHasChest == bagNoChest + ". maintain salvage from:\"unused\"로 [안 씀] 상자의 장비를 분해하면 그 빈칸에 들어감"
+            && boxNoChest == boxHasChest
+            && boxNoChest.EndsWith("그대로 있음. 옮기지 않아도 maintain salvage from:\"unused\"가 [안 씀]의 것과 함께 분해함(분해 가능한 장비만)", StringComparison.Ordinal)
+            && AIReportEvents.RenderEvent(EventRecord.StorageUnusedNoRoom(2, hasUnusedChest: false, inBag: true), 0, 0) == bagNoChest
+            && AIReportEvents.RenderEvent(EventRecord.StorageUnusedNoRoom(2, hasUnusedChest: true, inBag: true), 0, 0) == bagHasChest
+            && AIReportEvents.RenderEvent(EventRecord.StorageUnusedNoRoom(2, hasUnusedChest: false), 0, 0) == boxNoChest
+            && AIReportEvents.RenderEvent(EventRecord.StorageUnusedNoRoom(2, hasUnusedChest: true), 0, 0) == boxHasChest,
+            "SB-9: AIUnusedMove.WaitEvent names the batch salvage for pieces waiting in chests always, for those in the bag only when hasUnusedChest == true");
     }
 
     static void TestUnusedGearPlanUseAndWiring()
@@ -380,13 +381,15 @@ public static class SalvageBatchTests
             && !maintSrc.Contains("foreach (var m in AIBase.KnownChests())")
             && maintSrc.Contains("salvageGoalRev != s.SalvageGoal.GoalRev")
             && errandFastSrc.Contains("exact.salvageGoalRev = _move.salvageGoalRev;")
-            && salvageSrc.Contains("out bool scanReady")
+            && salvageSrc.Contains("private static UnusedScan ScanUnusedChests(World world, Entity player, ObjectID itemFilter)")
+            && maintSrc.Contains("StepWhy noCandWhy = !scan.Ready ? StepWhy.ChestUnknown : scan.Cands.Count == 0 ? StepWhy.NoItem : StepWhy.None;")
+            && maintSrc.Contains("takeFailKind = scan.Ready ? StepWhy.NoItem : StepWhy.ChestUnknown;")
             && salvageSrc.Contains("ignoreNoWay: true")
             && chestReportSrc.Contains("if (!e.roles.Roled) return e.roles.IsUnused(key)")
             && wfieldsSrc.Contains(@"AIMaintenance.State.SalvageGoal\tS\t시설·기지")
             && plannerSrc.Contains("from은 maintain salvage에서만 사용 가능")
             && depositsSrc.Contains("bool skipUnusedMark = false")
-            && depositsSrc.Contains("if (!skipUnusedMark)")
+            && depositsSrc.Contains("toSlot, variation, skipUnusedMark);")
             && brainMaintSrc.Contains("inv.IsSalvageTake")
             && salvageSrc.Contains("static partial void FillUnusedSalvageSummary("),
             "SB-11: source wiring matches ScrapFetch BaseChests, SALV-C1..C5 guards, AIWFields SalvageGoal, non-salvage from guard, skipUnusedMark, IsSalvageTake, and FillUnusedSalvageSummary");

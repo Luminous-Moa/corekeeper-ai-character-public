@@ -219,7 +219,7 @@ public static class Play3FixTests
             && AIGearWear.DropOrder(new List<(int, int, int)> { (8, 20, 0), (5, 30, 0) }).SequenceEqual(new[] { 5, 8 }),
             "D (review 4): drop goes least durability left first (the 4/45 helm before the new one); things with no durability keep the slot order");
         string inv = Src("AIInventory.cs");
-        string slots = Between(inv, "private static IEnumerable<int> GiveSlots(", "private static List<AICandidate> DropCandidates(");
+        string slots = Between(inv, "internal static IEnumerable<int> GiveSlots(", "private static List<AICandidate> DropCandidates(");
         Program.Check(!slots.Contains("yield break;") && !slots.Contains("for (int i = start; i < end; i++) yield return i;") && slots.Contains("AIGearState.MaxDurability(x)") && slots.Contains("AIGearWear.GiveOrder(slots)")
             && Between(inv, "private static List<AICandidate> DropCandidates(", "public static string CheckGoal(").Contains("foreach (int i in GiveSlots(world, player, goal.item, goal.kind == GoalKind.Drop))"),
             "D wiring: the give / drop rows of a plan step go through GiveSlots");
@@ -265,9 +265,9 @@ public static class Play3FixTests
             && blocked.IndexOf("AIGoals.CheckDone(server, player, now)", StringComparison.Ordinal) < blocked.IndexOf("AIPlanner.BlockedRecheck(", StringComparison.Ordinal),
             "E: the blocked candidate of 1042.6 meets the completion check first (K4) — which now sees the hold met (completed, the plan goes on)");
         string done = Between(inv, "public static bool GoalDone(World world, Entity player, out string note)", "public static string StallNote(");
-        Program.Check(done.Contains("if (!S.done && (g.kind == GoalKind.Hold || g.kind == GoalKind.Equip || g.kind == GoalKind.Unequip) && HandAlready(world, player, g.kind, g.item, g.where, g.slot) is string met) { note = met; return true; }")
+        Program.Check(done.Contains("if (!S.done && (g.kind == GoalKind.Hold || g.kind == GoalKind.Equip || g.kind == GoalKind.Unequip) && HandAlready(world, player, g.kind, g.item, g.where, g.slot, g.gearSet) is string met) { note = met; return true; }")
             && inv.Contains("if (item != ObjectID.None && (kind == GoalKind.Hold || kind == GoalKind.Equip))")
-            && inv.Contains("if (!found && kind == GoalKind.Equip && HandAlready(world, player, kind, item, where, slot) != null) found = true;")
+            && inv.Contains("if (!found && kind == GoalKind.Equip && HandAlready(world, player, kind, item, where, slot, gearSet) != null) found = true;")
             && inv.Contains("for (int i = MainStart(world, player); i < MainEnd(world, player); i++) if (Read(world, player, i, out var b) && b.objectID == item) bag.Add(Of(i, b));"),
             "E wiring: hold / equip / unequip completion sees the state already held; an equip of what is worn starts (then is done) instead of 'cannot start'");
     }

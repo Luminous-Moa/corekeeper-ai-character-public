@@ -31,11 +31,11 @@ fs.writeFileSync(gev, [
 ].join('\n') + '\n');
 fs.writeFileSync(path.join(gdir, 'exp_state.json'), JSON.stringify({ play: 600 }));
 fs.writeFileSync(path.join(gdir, 'known.json'), JSON.stringify({ seenId: [], heldId: [] }));
-const writeCfg = (extra = {}) => fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({ aiPlayers: ROOT, kgData: KG, memSqlRead: 'off', ...extra }));
+const writeCfg = (extra = {}) => fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({ aiPlayers: ROOT, kgData: KG, memSqlRead: 'off', upperStrategy: false, surfaceMultiturn: false, ...extra }));
 // the fake CLI: every call's brief and turn are written down; the answers by report number
 fs.writeFileSync(path.join(T, 'fake.mjs'), `
 import fs from 'node:fs';
-export default async function (member, brief, turn, sec) {
+export default async function (member, brief, turn) {
   const rid = +(turn.match(/보고 번호 (\\d+)/) || [])[1];
   fs.appendFileSync(${JSON.stringify(path.join(T, 'calls.jsonl'))}, JSON.stringify({ member, rid, brief, turn }) + '\\n');
   const FOR = { report: rid, goal_rev: 1 };
@@ -101,7 +101,7 @@ ok(await start(), 'bridge started with the fake CLI', outText.slice(0, 400));
 ok(outText.includes('lasting state ON'), 'the start line says the lasting state is on');
 const a1 = await ask('gemini', 1);
 ok(a1.block === DEFAULT4, 'the first turn of an empty world: the default block', a1.block);
-ok(a1.turn.startsWith('보고 번호 1,') && a1.turn.indexOf(DEFAULT4) > a1.turn.indexOf('이번 판단의 기억 찾아보기') && a1.turn.endsWith(`\n\n답은 JSON 하나만. "for"에는 {"report": 1, "goal_rev": 1}를 그대로 넣는다.`) && a1.turn.includes(`${DEFAULT4}\n\n답은 JSON 하나만`), 'selection off (the number line first): the block after the search note, just above the answer line');
+ok(/^\[보고 시각: [^\]\n]+\]\n\n보고 번호 1,/.test(a1.turn) && a1.turn.indexOf(DEFAULT4) > a1.turn.indexOf('이번 판단의 기억 찾아보기') && a1.turn.endsWith(`\n\n답은 JSON 하나만. "for"에는 {"report": 1, "goal_rev": 1}를 그대로 넣는다.`) && a1.turn.includes(`${DEFAULT4}\n\n답은 JSON 하나만`), 'selection off (the number line first): the block after the search note, just above the answer line');
 ok(!fs.existsSync(FILE), 'reading writes no file');
 const a10 = await ask('gemini', 10, { wake: { trigger: 'host_said' }, state: { work: { host_orders: [{ id: 1, text: FARM, ago_s: 2, state: '받음', active: true }] } } });
 ok(a10.out.ok && a10.out.answer?.decision === 'keep' && a10.out.answer.order === 'follow' && a10.out.answer.say?.includes('농사') && !['standing', 'direction', 'project', 'project_why'].some((k) => k in a10.out.answer), 'the answer to the mod: order and say as they were, none of the four fields', JSON.stringify(a10.out.answer));
@@ -177,6 +177,21 @@ ok(await start() && outText.includes('lasting state off'), 'config lasting.on fa
 { const n = calls().length, out = await post({ ...rep('claude', 40), world: W2 }), c = calls().slice(n).at(-1);
   ok(out.ok && !c.turn.includes('오래 가는 것') && !('project' in out.answer) && !fs.existsSync(path.join(ROOT, W2)) && fs.readFileSync(FILE, 'utf8') === before, 'config off: no block, the field taken out, no file made or changed'); }
 await stop();
+
+// upperStrategy default-ON + lasting.off: strategy must not read or write lasting.json
+{
+  const W3 = '9'.repeat(32);
+  fs.mkdirSync(path.join(ROOT, W3, 'claude'), { recursive: true });
+  fs.writeFileSync(path.join(T, 'fake-strat.mjs'), `export default async () => ({ ok: true, text: JSON.stringify({ goal: '정찰', direction: '새 방향', standing: ['새 역할'] }), ms: 5, model: 'claude-opus-5-6', effort: 'medium', way: 'claude-cli', usage: { input: 100, output: 20 } });`);
+  fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({ aiPlayers: ROOT, kgData: KG, memSqlRead: 'off', surfaceMultiturn: false }));
+  fs.writeFileSync(path.join(LOGS, 'lasting.off'), '');
+  ok(await start({ AI_BRIDGE_FAKE_STRATEGY: path.join(T, 'fake-strat.mjs') }), 'bridge started with upperStrategy default-ON and lasting.off');
+  const r3 = await post({ ...rep('claude', 50, { wake: { trigger: 'host_said' }, state: { work: { host_orders: [{ id: 1, text: '새 방향 잡아줘', ago_s: 1, state: '받음', active: true }] } } }), world: W3 });
+  await new Promise((r) => setTimeout(r, 150));
+  ok(r3.ok && !fs.existsSync(path.join(ROOT, W3, 'lasting.json')), 'upperStrategy default-ON + lasting.off: strategy does not create or write lasting.json');
+  fs.rmSync(path.join(LOGS, 'lasting.off'), { force: true });
+  await stop();
+}
 
 fs.rmSync(T, { recursive: true, force: true });
 console.log(fails ? `${fails}/${checks} FAILED` : `ALL ${checks} LASTING WIRING CHECKS OK`);

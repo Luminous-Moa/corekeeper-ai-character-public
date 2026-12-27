@@ -264,6 +264,9 @@ public static partial class AICook
     static bool OutputMine(PotView v) => v.outputMine;
 }
 
+// a member with no gear set
+public static class AIGearSets { public static bool HasSet(int preset) => false; }
+
 public static class AIInventory
 {
     public static List<ContainedObjectsBuffer> MainBag = new List<ContainedObjectsBuffer>();
@@ -279,8 +282,9 @@ public static class AIInventory
             ? server.EntityManager.GetBuffer<ContainedObjectsBuffer>(player, true).Length
             : 0;
     }
-    public static List<(string name, int slot, ObjectType type)> GearSlots(World server, Entity player) =>
-        OnGearSlots != null ? OnGearSlots(server, player) : new List<(string, int, ObjectType)>(GearSlotsList);
+    public static List<(string name, int slot, ObjectType type, SlotKind kind, int preset)> SlotsFor(World server, Entity player, SlotAct act) =>
+        (OnGearSlots != null ? OnGearSlots(server, player) : GearSlotsList).ConvertAll(x => (x.name, x.slot, x.type, SlotKind.Worn, 0));
+    public static string SlotName(World server, Entity player, int slot) => "슬롯 " + slot;
     public static bool Read(World server, Entity player, int i, out ContainedObjectsBuffer x)
     {
         if (OnReadFailSlot != null && OnReadFailSlot(i)) { x = default; return false; }
@@ -469,6 +473,7 @@ internal sealed class ReportFacts
     public int OwnedMiningToolLevel;
     public List<(int id, int x, int y)> NoPathLive;
     public PeerBaseLivePayload PeerBaseLive;
+    public GearCalcFacts GearCalc;
     public ReportFailRefSnapshot FailRefs;
     public long Unix;
     public AIObservation O = new AIObservation();
@@ -489,12 +494,15 @@ internal sealed class ReportFacts
     public IReadOnlyList<AvoidZone> AvoidZones;
     public MemoryFacts MemoryCounts;
     public List<CanDoCraftGroupFact> CraftGroups;
+    public string CraftScope = "";
     public List<(ObjectID id, int count)> PlaceEntries;
     public List<string> NearStationKeys;
     public int CraftMore, PlaceMore;
     public AIFarm.Snap Farm;
     public string CanFarmWhy;
     public bool CanSleep;
+    public bool CanExplore = true;
+    public string ExploreNote = "";
     public CookFacts CookSnap;
     public List<SmeltCanDoStationFact> SmeltCanDoFacts;
     public List<SmeltStationFact> SmeltStationFacts;
@@ -530,8 +538,10 @@ internal sealed class ReportFacts
     public bool MaintChanged;
     public RepairStationSnapshot RepairStation;
     public MaintainOptionsSnapshot MaintainOptions;
+    public List<ReinforcePieceFact> ReinforceOptions;
     public FirstRepairSnapshot FirstRepair;
     public BagTidyDraft BagTidyDraft;
+    public DeepGearFacts DeepGear;
     public GoalFacts Goal;
     public List<GearItem> GearItems;
     public GearSlotHistorySnapshot GearSlotHistory;
@@ -602,10 +612,12 @@ public static class AIFirstRepair
     public static bool BoardStationInBase() => false;
     public static bool MemoryStationInBase() => false;
 }
-public sealed class MaintenanceCost { public ObjectID Item; public int Needed, Available; }
+public sealed class MaintenanceCost { public ObjectID Item; public int Needed, Available; public bool ToGet => Available < Needed; }
 public sealed class MaintenanceRequest
 {
     public string Mode = "", Where = "";
+    public World World;
+    public Entity Player;
     public int SourceSlot = -1, InputSlot = -1;
     public ContainedObjectsBuffer BeforeItem;
     public int ExpectedScrap;
@@ -628,7 +640,7 @@ public static partial class AIMaintenance
         public MaintenanceRequest Request;
         public ContainedObjectsBuffer Current;
         public bool PutConfirmed, Upgraded, TakeConfirmed, Posted;
-        public string PostedKind = "", Observation = "", Lost, AutoNote = "";
+        public string PostedKind = "", Observation = "", Lost, AutoNote = "", Leftover;
         public int RetainRunId;
     }
     public sealed class State

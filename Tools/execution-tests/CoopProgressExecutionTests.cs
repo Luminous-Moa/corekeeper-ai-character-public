@@ -40,29 +40,26 @@ public static class CoopProgressExecutionTests
             }
             void Accept(string id, AIAgent agent)
                 => board.TryApply(agent.Id, agent.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = id }, online, 2f);
-            void Start(string id, params string[] selected)
-                => board.TryApply(owner.Id, owner.Name, new CoopOpRequest {
-                    Op = CoopOpKind.Start, RequestId = id, ToIds = new List<string>(selected)
-                }, online, 3f);
 
             string escort = Open(CoopKind.Escort, need: 2);
             Accept(escort, peer);
+            var firstPartner = View(peer);
+            var ownerAfterFirst = View(owner);
+            check(firstPartner.State == "active" && firstPartner.Role == "partner"
+                && firstPartner.Progress.Count == 2 && firstPartner.Progress[0].MemberId == owner.Id
+                && firstPartner.Progress[1].MemberId == peer.Id && ownerAfterFirst.Progress.Count == 2
+                && ownerAfterFirst.Progress[0].At == "" && ownerAfterFirst.Progress[0].Dist == null
+                && ownerAfterFirst.Progress[1].At == "tile:3,-4" && ownerAfterFirst.Progress[1].Dist == 5,
+                "COOP-R4 first escort accept immediately starts active partner with relative at/dist");
             Accept(escort, second);
-            Accept(escort, other);
-            var ready = View(peer);
-            var ownerView = View(owner);
-            check(ready.Role == "ready" && ready.Progress.Count == 2 && ready.Progress[0].MemberId == owner.Id
-                && ready.Progress[1].MemberId == peer.Id && ownerView.Progress.Count == 4
-                && ownerView.Progress[0].At == "" && ownerView.Progress[0].Dist == null
-                && ownerView.Progress[1].At == "tile:3,-4" && ownerView.Progress[1].Dist == 5,
-                "COOP-R4 ready members see the requester and themselves with relative at/dist");
-            Start(escort, peer.Id, second.Id);
+            var overCap = board.TryApply(other.Id, other.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = escort }, online, 3f);
             var selected = View(second);
             var excluded = View(other);
-            check(selected.Role == "partner" && selected.Progress.Count == 2 && selected.Progress[0].MemberId == owner.Id
-                && selected.Progress[1].MemberId == second.Id && View(owner).Progress.Count == 3
-                && excluded.Role == "unselected" && excluded.Progress.Count == 0,
-                "COOP-R4 multi-partner details stay private after selection");
+            check(!overCap.Ok && selected.Role == "partner" && selected.Progress.Count == 2
+                && selected.Progress[0].MemberId == owner.Id && selected.Progress[1].MemberId == second.Id
+                && View(owner).Progress.Count == 3
+                && excluded.Role == "" && excluded.Progress.Count == 0,
+                "COOP-R4 mid-join escort keeps multi-partner details private and rejects over-capacity accept");
 
             // Escort next steps expose next 2 steps regardless of role or verb (e.g., repair -> goto -> recover_grave)
             using (AIAgent.Enter(peer))
@@ -146,7 +143,6 @@ public static class CoopProgressExecutionTests
 
             string id = Open(CoopKind.Escort);
             Accept(id, peer);
-            Start(id, peer.Id);
             FollowBoundary(check, owner, peer);
         }
         finally
@@ -213,7 +209,7 @@ public static class CoopProgressExecutionTests
                 return AIBrain.MoveLastDecisionForTest;
             }
             var first = Pick(10f);
-            check(first.FollowFarNoDig && first.Nothing && !Progress().Blocked,
+            check(first.Nothing && !Progress().Blocked,
                 "COOP-C7 distance and uncommitted no-path candidate do not block follow");
             AIBrain.SetCombatForTest(true);
             AIBrain.RunMoveApplyForTest(world, player, 10.1f);

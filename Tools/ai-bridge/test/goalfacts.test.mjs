@@ -1,20 +1,17 @@
 // goalfacts.test.mjs — body.goal_facts v6 + body.events_facts v2 verification:
 // version & field validation (v6; v0..v5/v7 and missing/corrupt fields rejected, last.{where,outcome,in_timeline}, shown_fail_refs),
-// no text fallback, maintainGoal/currentShortages, decisionLine/situationState parity on 4-zone reports,
-// memory query key item filtering, order/chat source & mention cross-matrix,
+// no text fallback, maintainGoal/currentShortages, decisionLine parity on 4-zone reports,
+// order/chat source & mention cross-matrix,
 // and front.run() local fake-transporter full-payload capture (0 external calls).
 // Needs the game graph (KG_DATA).
 // Run: node test/goalfacts.test.mjs
 import { readGoalFacts, GOAL_FACTS_V } from '../goalfacts.mjs';
-import { findGame, memoryIndex, withMemoryStore } from '../memory.mjs';
+import { findGame } from '../memory.mjs';
 import { MemIndex } from '../memstore.mjs';
 import { wants, nameIndex, retrieve, viewForCall, loadTable, maintainGoal, orderInGraph, hostKnowledge, stateOf } from '../select-retrieve.mjs';
 import { stockFrom, goalFrom, goalFacts as GF, eventsFacts as EF, orderFact as ORD, gearFacts as GEAR, makeReport } from './report-fixture.mjs';
 import {
-  situationState, situationText, codeQueries, fallbackQueries,
-  decisionLine, goalKeyOf, hostUtterance, createFront,
-  gateQuestions, situationQuestions, querySystemAll, splitIndex, nameList,
-  GATE_DECISION_MAX,
+  decisionLine, hostUtterance, createFront, gateQuestions, nameList, FRONT_SYSTEM, GATE_DECISION_MAX,
 } from '../front.mjs';
 import { createSelector } from '../select.mjs';
 import { briefRawOf } from './assemble-drive.mjs';
@@ -366,53 +363,16 @@ for (const [what, r, gf, want] of CASES) {
   ok(mgNow?.slot === '2' && mgNow?.mode === 'repair', 'maintainGoal priority now -> last -> held preserved in v6');
 }
 
-// ---- 4. Narrowed v6 contract & decisionLine/situationState parity (no pointer text)
+// ---- 4. An older version is not read, decisionLine parity (no pointer text)
 {
   const MW = '출구가 막혀 구리 광석(CopperOre) 쪽으로 갈 수 없음 — 기지로 돌아가 길을 다시 찾음';
-  const stalled = makeReport({
-    wake: { trigger: 'goal_stalled' },
-    timeline: [
-      { kind: 'my_decision', report: 10, ago_s: 2, decision: 'hold', what: 'hold, 호스트 지시 defer', why: MW },
-      { kind: 'step_end', ago_s: 1, step: 'gather Wood 10', outcome: 'cancelled', basis: '내려놓음(hold)' },
-    ],
-    state: {
-      work: {
-        goal_now: { text: '없음', by: 'none' },
-        plan: { stopped: { at: 'gather Wood 10', why: '붙잡힘', left: [] } },
-      },
-    },
-  });
-  const gfHoldOnly = GF({
-    last: lastV6({ do: 'gather', item: 'Wood', outcome: 'cancelled', answer_report: 10, move_blocked: false, items: [] }),
-    stopped: stopV6({ at_do: 'gather', at_item: 'Wood', answer_report: 10, move_blocked: false, items: [] }),
-    last_decision: { report: 10, head: 'hold, 호스트 지시 defer', why: MW },
-  });
-  const cqHoldOnly = J(codeQueries(stalled, { game, goalFacts: gfHoldOnly, eventsFacts: EF() }));
-  const fqHoldOnly = J(fallbackQueries(stalled, { game, goalFacts: gfHoldOnly, eventsFacts: EF() }));
-  ok(cqHoldOnly === '[{"q":"goal","key":"g:gather:Wood"}]'
-    && fqHoldOnly === '[{"q":"goal","key":"g:gather:Wood"},{"q":"near","place":"here","radius":24,"show":["chest","station"]}]',
-    'v6 narrowed contract: hold why text alone (move_blocked=false, items=[]) does not trigger move/item queries', `${cqHoldOnly} | ${fqHoldOnly}`);
-
-  const gfMoveItems = GF({
-    last: lastV6({ do: 'gather', item: 'Wood', move_blocked: true, items: ['CopperOre', 'Wood'] }),
-    stopped: stopV6({ at_do: 'gather', at_item: 'Wood', move_blocked: true, items: ['CopperOre'] }),
-  });
-  const cqMove = J(codeQueries(stalled, { game, goalFacts: gfMoveItems }));
-  const fqMove = J(fallbackQueries(stalled, { game, goalFacts: gfMoveItems }));
-  ok(cqMove === '[{"q":"goal","key":"g:gather:Wood"},{"q":"about","target":"CopperOre"},{"q":"near","place":"here","radius":16,"show":["blocked","dead_end","avoid","down"]}]'
-    && fqMove === '[{"q":"goal","key":"g:gather:Wood"},{"q":"near","place":"here","radius":24,"show":["blocked","dead_end","avoid","down"]}]',
-    'v6 structured move_blocked + items: emits about non-step item and near SHOW_MOVE', `${cqMove} | ${fqMove}`);
-
-  // Unknown (v5 legacy) vs valid false/[]: v5 warns and produces no goal key or fallback
+  // Unknown (v5 legacy) vs valid false/[]: v5 warns
   const gfV5Old = { v: 5, now: null, last: { do: 'gather', item: 'Wood', mode: '', slot: -1, answer_report: 0, ptr_pre: '', ptr_post: '', move_blocked: true, items: ['CopperOre'] }, stopped: null, plan_now: null, recent_first: null, last_decision: null, plan: [], latest_order_id: 0, orders: [] };
   const parsedV5 = readGoalFacts(gfV5Old);
-  const cqV5 = J(codeQueries({ wake: { trigger: 'goal_stalled' }, timeline: [{ kind: 'step_end', ago_s: 1, step: 'gather Wood 10', outcome: 'blocked', basis: '이동 실패: 길이 막힘 — CopperOre' }], state: { work: {}, body: {}, world: {} }, recent: {} }, { game, goalFacts: gfV5Old }));
-  const fqV5 = J(fallbackQueries({ wake: { trigger: 'goal_stalled' }, timeline: [{ kind: 'step_end', ago_s: 1, step: 'gather Wood 10', outcome: 'blocked', basis: '이동 실패: 길이 막힘 — CopperOre' }], state: { work: {}, body: {}, world: {} }, recent: {} }, { game, goalFacts: gfV5Old }));
-  ok(!parsedV5.known && parsedV5.warning.includes('v 5 (reads v 6)') && cqV5 === '[]'
-    && fqV5 === '[{"q":"near","place":"here","radius":24,"show":["chest","station"]}]',
-    'v5 legacy goal_facts: unknown with warning and zero text fallback in codeQueries/fallbackQueries', `${parsedV5.warning} | ${cqV5} | ${fqV5}`);
+  ok(!parsedV5.known && parsedV5.warning.includes('v 5 (reads v 6)'),
+    'v5 legacy goal_facts: unknown with warning', parsedV5.warning);
 
-  // Baseline parity for decisionLine & situationState
+  // Baseline parity for decisionLine
   const clipRef = (s, n) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
   const legacyDecisionParts = (what) => { const w = String(what ?? ''), i = w.indexOf(' — '); return i < 0 ? { head: w, why: '' } : { head: w.slice(0, i), why: w.slice(i + 3) }; };
   const legacyDecisionLine = (what) => {
@@ -422,11 +382,6 @@ for (const [what, r, gf, want] of CASES) {
     if (!w0 || w.length <= GATE_DECISION_MAX) return clipRef(w, GATE_DECISION_MAX);
     const why = clipRef(w0, 100), room = GATE_DECISION_MAX - why.length - 3;
     return room >= 20 ? `${why} ← ${clipRef(head, room)}` : why;
-  };
-  const legacyLastDecLine = (what) => {
-    if (!what) return '';
-    const d = legacyDecisionParts(what);
-    return `지난 판단: ${clipRef(d.head, 300)}${d.why ? ` — ${d.why}` : ''}`;
   };
   const headFor = (dec, steps, order = '') => `${dec}${steps != null ? ' ' + steps.join(' → ') : ''}${order ? `, 호스트 지시 ${order}` : ''}`;
   const makeLenCase = (totalLen) => {
@@ -453,106 +408,16 @@ for (const [what, r, gf, want] of CASES) {
     const gfCase = GF({ last_decision: { report: 12, head, why } });
     const gotGate = decisionLine(gfCase);
     const wantGate = legacyDecisionLine(csWhat);
-    const sitRep = {
-      wake: { trigger: 'periodic' },
-      timeline: [{ kind: 'my_decision', report: 12, ago_s: 1, what: head, why }],
-      state: { work: { goal_now: { text: '없음', by: 'none' } }, body: {}, world: {} },
-      recent: {},
-    };
-    const gotSit = situationState(sitRep, { goalFacts: gfCase, eventsFacts: EF() });
-    const wantSit = [
-      '계기: 정해진 때가 되어 하던 일을 다시 본다(periodic)',
-      '지금 목표: 없음',
-      legacyLastDecLine(csWhat),
-      '몸: 모름',
-    ].join('\n');
-    ok(gotGate === wantGate && gotSit === wantSit,
-      `decisionLine & situationState exact parity (${label}): gate=${J(gotGate)}`,
-      J({ gotGate, wantGate, gotSit, wantSit }));
+    ok(gotGate === wantGate, `decisionLine exact parity (${label}): gate=${J(gotGate)}`, J({ gotGate, wantGate }));
   }
   ok(decisionLine(GF({ last_decision: { report: 12, head: 'keep', why: '' } })) === 'keep —',
     'empty why decisionLine returns "keep —"');
 }
 
-// ---- 5. Memory query key priority & ObjectID item filter (4 paths, full codeQueries & fallbackQueries array/order parity)
+// ---- 5. goal-fixture keeps the raw names of a plan step as C# does
 {
-  const legacyPlanGoalKey = (st) => {
-    const w = String(st || '').trim().split(/\s+/);
-    if (!/^[a-z_]+$/.test(w[0] || '')) return '';
-    return w[1] && /^[A-Z][A-Za-z0-9_]*$/.test(w[1]) ? `${w[0]}:${w[1]}` : w[0];
-  };
-  const legacyGoalStep = (rep) => {
-    const p = rep?.state?.work?.plan || {};
-    for (const st of [p.stopped?.at, p.now]) {
-      const w = String(st || '').trim().split(/\s+/);
-      if (/^[a-z_]+$/.test(w[0] || '')) return { do: w[0], item: /^[A-Z][A-Za-z0-9_]*$/.test(w[1] || '') ? w[1] : '' };
-    }
-    const e = Array.isArray(rep?.recent?.ended) ? rep.recent.ended[0] : null;
-    return e?.do ? { do: e.do, item: e.item || '' } : { do: '', item: '' };
-  };
-  const legacyGoalKey = (rep) => {
-    const p = rep?.state?.work?.plan || {};
-    for (const st of [p.stopped?.at, p.now]) { const k = st ? legacyPlanGoalKey(st) : ''; if (k) return `g:${k}`; }
-    const e = Array.isArray(rep?.recent?.ended) ? rep.recent.ended[0] : null;
-    return e?.do ? `g:${e.do}${e.item ? `:${e.item}` : ''}` : '';
-  };
-  const legacyCodeQueries = (rep, moveBlocked = false) => {
-    const t = rep.wake.trigger, mq = [], kq = [];
-    const key = legacyGoalKey(rep), step0 = legacyGoalStep(rep);
-    if (key && t !== 'back_up') mq.push({ q: 'goal', key });
-    if (['goal_stalled', 'plan_step_failed', 'plan_step_unused'].includes(t)) {
-      if (moveBlocked) mq.push({ q: 'near', place: 'here', radius: 16, show: ['blocked', 'dead_end', 'avoid', 'down'] });
-    } else if (t === 'action_replan') {
-      if (step0.item && ['gather', 'craft', 'smelt', 'cook'].includes(step0.do)) kq.push({ q: 'game', op: 'how', target: step0.item });
-    }
-    return [...mq, ...kq];
-  };
-  const legacyFallbackQueries = (rep, host = 'Luminous', moveBlocked = false) => {
-    const t = rep.wake.trigger, mq = [], kq = [];
-    const key = legacyGoalKey(rep);
-    if (['goal_stalled', 'plan_step_failed', 'plan_step_unused'].includes(t)) {
-      if (key) mq.push({ q: 'goal', key });
-      const show = moveBlocked ? ['blocked', 'dead_end', 'avoid', 'down'] : ['chest', 'station'];
-      mq.push({ q: 'near', place: 'here', radius: 24, show });
-    } else if (key) {
-      mq.push({ q: 'goal', key });
-    }
-    const activeOrd = (rep.state?.work?.host_orders || []).find((o) => o?.active) || rep.state?.work?.host_orders?.[0];
-    if (['받음', '따름'].includes(activeOrd?.state) && host) mq.push({ q: 'about', target: `p:${host}` });
-    return [...mq, ...kq];
-  };
-
-  const mk4 = (trigger, work = {}, recent = {}, timeline = []) => ({
-    wake: { trigger },
-    timeline,
-    state: { work, body: {}, world: {} },
-    recent,
-  });
-  const scenarios = [
-    ['normal stopped (ObjectID)', mk4('goal_stalled', { plan: { stopped: { at: 'smelt CopperBar 3 mode=put', why: '상자 부족', left: ['home'] } } }, { ended: [{ do: 'gather', item: 'Wood' }] }), {}, false],
-    ['normal stopped (lowercase wood)', mk4('action_replan', { plan: { stopped: { at: 'gather wood 3', why: '재판단', left: ['home'] } } }, { ended: [{ do: 'gather', item: 'Wood' }] }), {}, false],
-    ['held plan (Korean item)', mk4('action_replan', { plan: { stopped: { at: 'gather 나무 3', why: '붙잡힘', left: ['home'] } } }, { ended: [{ do: 'gather', item: 'Wood' }] }), { plan: [step('held', 'gather', '나무', 3), step('left', 'home', '', 0)] }, false],
-    ['active plan (lowercase wood)', mk4('action_replan', { plan: { now: 'gather wood 3', next: ['home'] } }, { ended: [{ do: 'place', item: 'WoodenWorkBench' }] }), {}, false],
-    ['active plan (ObjectID TinOre)', mk4('action_replan', { plan: { now: 'gather TinOre 5', next: ['home'] } }, { ended: [{ do: 'place', item: 'WoodenWorkBench' }] }), {}, false],
-    ['active plan (no item explore)', mk4('goal_stalled', { plan: { now: 'explore', next: ['home'] } }, { ended: [{ do: 'gather', item: 'Wood' }] }, [{ kind: 'step_end', ago_s: 1, step: 'explore', outcome: 'blocked', basis: '이동 경로 막힘' }]), { last: lastV6({ do: 'explore', move_blocked: true }) }, true],
-    ['recent ended (standalone, no plan)', mk4('action_replan', { host_orders: [{ id: 1, state: '받음', text: '@Claude 구리 캐 줘', active: true, ago_s: 3 }] }, { ended: [{ do: 'gather', item: 'CopperOre' }] }), { now: now('gather', 'Wood', 5) }, false],
-  ];
-  for (const [label, rep, gfExtra, moveBlocked] of scenarios) {
-    const gf = goalFrom(rep, gfExtra);
-    const gotKey = goalKeyOf(gf);
-    const wantKey = legacyGoalKey(rep);
-    const gotCode = codeQueries(rep, { game, goalFacts: gf, eventsFacts: EF() });
-    const wantCode = legacyCodeQueries(rep, moveBlocked);
-    const gotFb = fallbackQueries(rep, { host: 'Luminous', game, goalFacts: gf, eventsFacts: EF() });
-    const wantFb = legacyFallbackQueries(rep, 'Luminous', moveBlocked);
-    ok(gotKey === wantKey && J(gotCode) === J(wantCode) && J(gotFb) === J(wantFb),
-      `goalKeyOf/codeQueries/fallbackQueries parity (${label}): key=${gotKey}`,
-      J({ gotKey, wantKey, gotCode, wantCode, gotFb, wantFb, gf }));
-  }
-  const gfRawLower = goalFrom(mk4('periodic', { plan: { now: 'gather wood 3', stopped: { at: 'gather 나무 3', why: 'x', left: [] } } }));
-  ok(gfRawLower.plan_now?.item === 'wood' && gfRawLower.stopped?.at_item === '나무' && goalKeyOf(gfRawLower) === 'g:gather',
-    'goal-fixture preserves raw lowercase/Korean item like C# while goalKeyOf filters to ObjectID');
-  ok(goalKeyOf(null) === '', 'goalKeyOf(null) returns empty string');
+  const gf = goalFrom({ wake: { trigger: 'periodic' }, timeline: [], state: { work: { plan: { now: 'gather wood 3', stopped: { at: 'gather 나무 3', why: 'x', left: [] } } }, body: {}, world: {} }, recent: {} });
+  ok(gf.plan_now?.item === 'wood' && gf.stopped?.at_item === '나무', 'goal-fixture preserves raw lowercase/Korean item like C#');
 }
 
 // ---- 6. Order/chat source & mention cross-matrix (command, same-text chat, other member, @모두, ago_s, unix)
@@ -600,9 +465,6 @@ for (const [what, r, gf, want] of CASES) {
     'hostKnowledge cross-matrix: /ai goal command and same-text chat both excluded; normal @모두 chat emits knowledge line',
     J({ hkCmd, hkSameTextChat, hkNormalChat }));
 
-  const txAgo = situationText({ wake: { trigger: 'periodic' }, timeline: [], state: { work: { goal_now: { text: '없음', by: 'none' } }, body: {}, world: {} }, recent: {} }, 'Claude', { goalFacts: gfChatOrd, eventsFacts: EF() });
-  ok(txAgo.includes('@Grok 구리 곡괭이 만들어 줘 (상태 받음, 0초 전)'), 'ago_s: uses exact C# ago_s integer', txAgo);
-
   const store = new MemIndex('', null);
   store.add({ id: 1, sess: 's1', t: 1733500102, play: 100, kind: 'order', d: { text: '/ai goal 구리 캐기', was: '따름', now: '끝남', report: 5, why: 'done' } });
   store.add({ id: 2, sess: 's1', t: 1733500202, play: 110, kind: 'order', d: { text: '@Grok 구리 캐 줘', was: '받음', now: '따름', report: 6, why: 'ok' } });
@@ -625,16 +487,16 @@ for (const [what, r, gf, want] of CASES) {
   const ctx = { idx: store, play: 300, game, view: kg.openView(game, { seenId: [], heldId: [], tiles: [], dropSrc: [], dropItem: [] }), tile: [0, 0] };
   const front = createFront({
     logsDir: null,
-    env: { MEM_FRONT: '1', MEM_FRONT_ALL: '1', MEM_FRONT_GATE_N: '2', MEM_FRONT_GATE_DECISION: '1' },
+    env: { MEM_FRONT: '1', MEM_FRONT_GATE_N: '2', MEM_FRONT_GATE_DECISION: '1' },
     readKey: false,
     gate: async (req) => {
       gateCaptures.push(req);
       return { ok: true, pPast: 0.85, pGame: 0.2, ps: { past: 0.85, now: 0.15 } };
     },
-    call: async (system, turn) => {
+    open: (member, world, system) => ({ say: async (turn) => {
       queryCaptures.push({ system, turn });
-      return { ok: true, text: JSON.stringify({ recall: [{ q: 'find', text: '구리' }], why: 'fake' }), ms: 1 };
-    },
+      return { ok: true, text: '{"decision":"answer"}', ms: 1 };
+    } }),
   });
 
   // (a) Speech turn capture: host_said with decisionLine + chatLines(is_me -> (나))
@@ -662,98 +524,18 @@ for (const [what, r, gf, want] of CASES) {
     goalFacts: gfSpeech, eventsFacts: efSpeech,
   });
 
-  // (b) Situation turn capture: 4-zone goal_stalled with step_end & stopped plan
-  const W10 = '체력이 낮아 기지로 돌아가 회복함';
-  const repSit = {
-    wake: { trigger: 'goal_stalled' },
-    timeline: [
-      { kind: 'my_decision', report: 10, ago_s: 3, decision: 'hold', what: 'hold, 호스트 지시 defer', why: W10 },
-      { kind: 'step_end', ago_s: 2, step: 'gather Wood 10', source: 'llm:claude#9', outcome: 'blocked', basis: '길 막힘' },
-      { kind: 'event', seq: 1, ago_s: 1, text: '호스트 지시 #5을 미룸' },
-    ],
-    state: {
-      work: {
-        goal_now: { text: '없음', by: 'none' },
-        plan: { stopped: { at: 'gather Wood 10', why: '붙잡힘', left: ['home'] } },
-      },
-      body: {},
-      world: {},
-    },
-    recent: {
-      chat: [{ id: 1, who: 'Claude', is_me: true, ago_s: 10, text: '잠시 멈출게' }],
-    },
-  };
-  const gfSit = GF({
-    last: lastV6({ do: 'gather', item: 'Wood', outcome: 'blocked', in_timeline: true, answer_report: 10 }),
-    stopped: stopV6({ at_do: 'gather', at_item: 'Wood', answer_report: 10 }),
-    last_decision: { report: 10, head: 'hold, 호스트 지시 defer', why: W10 },
-  });
-  const efSit = EF({
-    chat: [{ id: 1, from: 'Claude', from_real: true, host: false, is_me: true, to_me: false, text: '잠시 멈출게' }],
-  });
-  const resSit = await front.run({
-    member: 'claude', name: 'Claude', world: 'w'.repeat(32), reportId: 11, ctx,
-    report: repSit, goalFacts: gfSit, eventsFacts: efSit,
-  });
-
-  const idxParts = splitIndex(memoryIndex(withMemoryStore(ctx)));
-  const expectedSystem = querySystemAll('', { time: false });
-  const expectedViewBlock = `\n\n캐릭터: Claude`
-    + (idxParts.game ? `\n\n[본 게임 지식 요약]\n${idxParts.game}` : '')
-    + (nameList(ctx) ? `\n\n[게임 물건 이름] 이 캐릭터가 본 범위(이 밖의 것은 아직 모름)\n${nameList(ctx)}` : '');
   const expectedSpeechGate = {
     input: `Core Keeper 게임 속 AI 캐릭터 claude에게 Luminous(호스트)가 방금 이렇게 말했다: "${uttSpeech}"\nclaude의 바로 앞 판단(목표와 까닭): keep — 주석 3개 더 캐려 함`,
     questions: gateQuestions('claude'),
   };
-  const expectedSpeechTurn = `${idxParts.mem}${expectedViewBlock}\n\n[바로 앞 대화] 오래된 것부터\nClaude(나): 구리 다 캤어!\n\nLuminous(호스트): ${uttSpeech}`;
-
-  const expectedSitInput = [
-    'Core Keeper 게임 속 AI 캐릭터 claude가 다음 할 일을 정하려 한다.',
-    '계기: 목표가 막혔다(goal_stalled).',
-    '지금 목표: 없음 / 방금 끝난 목표: gather Wood 10 — blocked · 길 막힘',
-    '계획: gather Wood 10 — 붙잡힘 / 남은 단계: home',
-    '최근 일: gather Wood 10 — blocked · 길 막힘 / 호스트 지시 #5을 미룸',
-  ].join('\n');
-  const expectedSitGate0 = { input: expectedSitInput, questions: situationQuestions('claude', false) };
-  const expectedSitGate1 = { input: expectedSitInput, questions: situationQuestions('claude', true) };
-  const expectedSitBlock = [
-    '계기: 목표가 막혔다(goal_stalled)',
-    '지금 목표: 없음',
-    '계획: gather Wood 10 — 붙잡힘 / 남은 단계: home',
-    '방금 끝난 목표: gather Wood 10',
-    '끝난 까닭: blocked · 길 막힘',
-    `지난 판단: hold, 호스트 지시 defer — ${W10}`,
-    '최근 일(오래된 것부터):',
-    '- gather Wood 10 — blocked · 길 막힘',
-    '- 호스트 지시 #5을 미룸',
-    '몸: 모름',
-  ].join('\n');
-  const expectedSitTurn = `${idxParts.mem}${expectedViewBlock}\n\n[지금 상황]\n${expectedSitBlock}\n\n[바로 앞 대화] 오래된 것부터\nClaude(나): 잠시 멈출게\n\n계기: 목표가 막혔다. 다음 할 일을 정하기 전에 무엇을 찾아볼지 정한다.`;
-
-  ok(resSpeech.log?.need === true && resSit.log?.need === true
-    && gateCaptures.length === 4 && queryCaptures.length === 2
-    && J(gateCaptures[0]) === J(expectedSpeechGate)
-    && J(gateCaptures[1]) === J(expectedSpeechGate)
-    && J(gateCaptures[2]) === J(expectedSitGate0)
-    && J(gateCaptures[3]) === J(expectedSitGate1)
-    && queryCaptures[0].system === expectedSystem
-    && queryCaptures[0].turn === expectedSpeechTurn
-    && queryCaptures[1].system === expectedSystem
-    && queryCaptures[1].turn === expectedSitTurn,
-    'front.run() local fake transporter captures exact full gate request objects and query system/turn strings (0 external calls)',
-    J({
-      g0Eq: J(gateCaptures[0]) === J(expectedSpeechGate),
-      g2Eq: J(gateCaptures[2]) === J(expectedSitGate0),
-      g3Eq: J(gateCaptures[3]) === J(expectedSitGate1),
-      sys0Eq: queryCaptures[0]?.system === expectedSystem,
-      turn0Eq: queryCaptures[0]?.turn === expectedSpeechTurn,
-      sys1Eq: queryCaptures[1]?.system === expectedSystem,
-      turn1Eq: queryCaptures[1]?.turn === expectedSitTurn,
-      gotSitGate: gateCaptures[2]?.input,
-      expSitGate: expectedSitInput,
-      gotSitTurn: queryCaptures[1]?.turn,
-      expSitTurn: expectedSitTurn,
-    }));
+  const names = nameList(ctx), at = new Date(), hm = `${at.getMonth() + 1}/${at.getDate()}`;
+  const turnSpeech = queryCaptures[0]?.turn || '';
+  ok(resSpeech.log?.need === true && gateCaptures.length === 2 && queryCaptures.length === 1
+    && gateCaptures.every((g) => J(g) === J(expectedSpeechGate)) && queryCaptures[0].system === FRONT_SYSTEM
+    && turnSpeech.startsWith(`캐릭터: Claude\n지금 시각: ${hm}(`)
+    && turnSpeech.endsWith(`\n${names ? `[게임 물건 이름] 이 캐릭터가 본 것\n${names}\n` : ''}[바로 앞 대화] 오래된 것부터\nClaude(나): 구리 다 캤어!\nLuminous(호스트): ${uttSpeech}`),
+    'front.run() local fake transporter captures the exact gate request objects and the first turn (0 external calls)',
+    J({ g0Eq: J(gateCaptures[0]) === J(expectedSpeechGate), turnSpeech: turnSpeech.slice(-600) }));
 
   // Optional fail_refs on last & stopped + shown_fail_refs deduplication
   const gfRefs = readGoalFacts(GF({

@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import * as kg from '../kg.mjs';
 import * as M from '../../ai-bridge/memgraph.mjs';
 import { num, labelCount } from '../facts-lines.mjs';
@@ -376,51 +376,17 @@ has(chr(3180), '한 번에 받는 피해 상한(폭발 피해에는 적용되지
 has(text(allLines), '다른 몬스터 치유: 초당 치유량 ', 'P3 healOther amount per second (read up to the System)');
 has(text(allLines), '플레이어의 거리 기반 겨냥 대상에서 빠짐', 'P3 nonHittable');
 
-// N8 a graph without the facts gives exactly what the code before this work gave
+// The boss health a character reads: the game's rule by the number of players against the four values seen in play, once in a
+// result, and nothing of a boss it has not seen itself
+for (const [id, players, hp] of [[3020, 5, 6459], [3003, 5, 14617], [3020, 6, 7205], [3003, 6, 15840]]) {
+  const v = { ...view0([id], []), players };
+  ok(kg.healthText(g, `o:${id}`, v).includes(`지금 ${players}명이면 ${hp} `), `health of o:${id} with ${players} players is ${hp}`);
+}
 {
-  let old = null;
-  try {
-    const { execFileSync } = await import('node:child_process');
-    const src = execFileSync('git', ['-C', HERE, 'show', 'f57cd9e3:Tools/knowledge/kg.mjs'], { encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'] });
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kg-old-'));
-    fs.writeFileSync(path.join(tmpDir, 'kg-old.mjs'), src);
-    old = await import(pathToFileURL(path.join(tmpDir, 'kg-old.mjs')).href);
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  } catch (e) { console.log(`  (N8 not run: the old kg.mjs (commit f57cd9e3) could not be read from git: ${String(e.message).split('\n')[0]})`); }
-  if (old) {
-    const bare = () => { const x = JSON.parse(fs.readFileSync(path.join(KG, build, 'graph.json'), 'utf8'));
-      for (const [k, v] of Object.entries(x.nodes)) { if (k.startsWith('r:f-')) { delete x.nodes[k]; continue; } for (const f of ['facts', 'variants', 'gaps', 'factSrc', 'shotBy', 'unit', 'meaning', 'unitBy']) delete v[f]; }
-      x.sources.facts = null; return x; };
-    const gNew = kg.indexGraph(bare()), gOld = old.indexGraph(bare());
-    const known = [null, { seenId: [3050, 1500, 4004, 3000], heldId: [10, 8003] }, { seenId: Object.values(g.nodes).filter((x) => x.id > 0).map((x) => x.id), heldId: [] }];
-    const coreBossStatues = ['o:4101', 'o:4102', 'o:4103'];
-    let cnt = 0, diffAt = null;
-    for (const kn of known) {
-      const vBase = kn ? kg.openView(gNew, kn) : null;
-      // Early core boss statues stay closed in openView until activated; reopen seen ones here to compare all other outputs against f57cd9e3.
-      const seenStatues = kn ? coreBossStatues.filter((k) => kn.seenId.includes(+k.slice(2))) : [];
-      const vN = vBase && seenStatues.length ? kg.widenView(gNew, vBase, seenStatues) : vBase;
-      const vO = kn ? old.openView(gOld, kn) : null;
-      for (const k of Object.keys(gNew.nodes).filter((x) => x.startsWith('o:'))) for (const op of ['uses', 'how', 'station']) {
-        // (the one intended change that does not depend on the facts: a seen monster's hp/attack line is open to a
-        //  character — user decision 2026-11-10; the old code gave it to the developer only)
-        let raw = kg[op](gNew, k, vN); const opened = !!vN && raw.some((l) => l.startsWith('몬스터: '));
-        // (2026-11-11 게임지식-답-수정, intended and for a character only: `station` of an open thing nothing is made at
-        //  no longer says "not seen yet" — a facility is described, anything else is "no station"; `how` adds the game's
-        //  description under "nothing known". Both are taken back here so that everything else is still compared.)
-        if (vN && op === 'station' && k !== 'o:6000' && vN.open.has(k) &&!vN.stations.has(k) && !(gNew.in[k]?.crafted_at || []).length) raw = ['(본 적 없는 제작대라 목록을 모름)'];
-        if (vN && op === 'how') raw = raw.filter((l, i) => !(l.startsWith('설명: ') && raw[i - 1] === '(아는 얻는 법 없음)'));
-        // (2026-11-12 기억정비, intended: a cooked dish's how says how dishes are made instead of "nothing known")
-        if (op === 'how' && raw.some((l) => l.startsWith('요리: '))) raw = ['(아는 얻는 법 없음)', ...raw.filter((l) => !l.startsWith('요리: ') && !/의 (희귀|에픽) 등급\(/.test(l))];
-        const a = raw.filter((l) => !(opened && l.startsWith('몬스터: '))).join('\n');
-        const b = old[op](gOld, k, vO).filter((l) => !(opened && /^\(아는 (얻는 법|쓰임) 없음\)$/.test(l))).join('\n'); cnt++;   // (the old "nothing known" line stood where the hp line now is)
-        if (a !== b && !diffAt) diffAt = `${k} ${op}: ${a.split('\n').find((l, i) => l !== b.split('\n')[i])}`;
-      }
-      for (const w of ['', '스폰', '피해', '벽', 'spawn-floor']) { const a = kg.rule(gNew, w, vN).join('\n'), b = old.rule(gOld, w).join('\n'); cnt++; if (a !== b && !diffAt) diffAt = `rule ${w}`; }
-      for (const w of ['반지', '슬라임', '근접 무기', '세트', /* 2026-11-12 기억정비 review 1: unchanged */ '방어구 세트', '갑옷 세트', '투구 세트', '피해', '대상', '시작', '인해', '마나 회복', '마나 재생', '카세트', '선셋']) { const a = kg.search(gNew, w, vN).lines.join('\n'), b = old.search(gOld, w, vO).lines.join('\n'); cnt++; if (a !== b && !diffAt) diffAt = `find ${w}`; }
-    }
-    ok(!diffAt, `N8 without facts the output is the old code's, character for character (${cnt} outputs: the developer view exactly; two characters except the seen monsters' hp line, opened by decision)${diffAt ? `\n      differs at ${diffAt}` : ''}`);
-  }
+  const v = { ...view0([3020], []), players: 5, hpSeen: new Map([['o:3020', { max: 6459, t: 1797557820 }]]) }, t = text(kg.how(g, 'o:3020', v));
+  has(t, '직접 본 최대 6459', 'the health it saw itself stands beside it');
+  hasNot(t, '2459', 'the one-player health is not said again'); hasNot(t, '3688', 'nor the hard one'); hasNot(t, '1230', 'nor the casual one');
+  ok(kg.healthText(g, 'o:3005', v) === '', 'a boss not seen: no health');
 }
 
 console.log('E. leak, exhaustively: a character\'s output does not depend on the numbers of monsters it has not seen');

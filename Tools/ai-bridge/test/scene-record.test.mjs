@@ -11,7 +11,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { findGame, withTimeHelp } from '../memory.mjs';
+import { findGame, withQueryGuide } from '../memory.mjs';
 import { createPlan } from '../plan.mjs';
 import { createSelector } from '../select.mjs';
 import { createSceneRecord, treeHashOf, viewFromJson } from '../scene-record.mjs';
@@ -38,7 +38,7 @@ function world(root) {
 }
 const root = world(path.join(T, 'AIPlayers'));
 const tpl = fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8');
-const briefRaw = withTimeHelp(tpl.replace(/\[\[index\]\]([\s\S]*?)\[\[\/index\]\]/g, '$1').replace(/\[\[noindex\]\]([\s\S]*?)\[\[\/noindex\]\]/g, ''), '- when ago_min:');
+const briefRaw = withQueryGuide(tpl);
 
 // one plan with its own selector, fake chat and scene record (logs: its own folder; mark: scene-record.on there or not)
 function mk({ on, here = path.join(HERE, '..'), gitCmd = 'git', memRead = null, aiPlayers = root, memTime = true, cliVersions = null }) {
@@ -46,10 +46,10 @@ function mk({ on, here = path.join(HERE, '..'), gitCmd = 'git', memRead = null, 
   if (on) fs.writeFileSync(path.join(logs, 'scene-record.on'), '');
   const seen = [], said = [];
   const rec = createSceneRecord({ logsDir: logs, cfg: {}, here, gameDir: KG, game, gitCmd, warn: (m) => said.push(m), cliVersions });
-  const plan = createPlan({ MEMBERS: { claude: { cli: 'claude', name: 'Claude' } }, cfg: { prefetchTtlMin: 30, aiPlayers, memoryIndex: true, recall: true, recallBudget: {} },
+  const plan = createPlan({ MEMBERS: { claude: { cli: 'claude', name: 'Claude' } }, cfg: { prefetchTtlMin: 30, aiPlayers, recall: true },
     call: async (m, brief, turn) => { seen.push({ brief, turn }); return { ok: true, text: JSON.stringify({ decision: 'set', for: {}, goal: { do: 'craft', item: 'CopperMiningPick', count: 1 } }), ms: 5, detail: '', usage: { input: 1, output: 1 } }; },
     game, briefFor: () => 'BRIEF', busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: () => {}, recallLog: () => {},
-    lat: { claude: [] }, p90Sec: () => 10, DEADLINE_SEC: 1e9, selector: createSelector({ game, briefRaw, cfg: {}, logsDir: logs }), memRead, memTime, sceneRecord: rec });
+    selector: createSelector({ game, briefRaw, cfg: {}, logsDir: logs }), memRead, memTime, sceneRecord: rec });
   const decide = async (rid, extra = {}, w = W) => plan(makePlanBody({ member: 'claude', world: w, report_id: rid, goal_rev: 22, report: structuredClone(LIVE[`r${rid}`].report), ...extra }), NOW * 1000);
   const scenes = async () => { await new Promise((r) => setTimeout(r, 300)); const d = path.join(logs, 'scenes'); return fs.existsSync(d) ? fs.readdirSync(d).map((f) => JSON.parse(fs.readFileSync(path.join(d, f), 'utf8'))) : []; };
   return { decide, seen, said, logs, scenes, rec };
@@ -62,7 +62,7 @@ ok(!fs.existsSync(path.join(off.logs, 'scenes')), 'off: no logs/scenes folder, n
 const S = await on.scenes();
 ok(S.length === 3, `on: one scene file per decision (${S.length})`);
 const KEYS = ['v', 'at', 'recvAt', 'member', 'name', 'world', 'report_id', 'goal_rev', 'trigger', 'bridge', 'body', 'select_in', 'mem_state', 'blocks', 'lastjoin_in', 'out', 'mem_cut', 'flags'];
-const SEL = ['on', 'switches', 'memoryIndex', 'memTime', 'joinEnd', 'links', 'view0', 'widened_at_memory', 'hostName', 'memSrc', 'dbSince', 'lastKinds', 'lastLeft', 'prefetchedFlag', 'recall', 'canRecall', 'nowSec', 'reportUnix'];
+const SEL = ['on', 'switches', 'memTime', 'joinEnd', 'links', 'view0', 'widened_at_memory', 'hostName', 'memSrc', 'dbSince', 'lastKinds', 'lastLeft', 'prefetchedFlag', 'recall', 'canRecall', 'nowSec', 'reportUnix'];
 const sc = S.find((x) => x.report_id === 14);
 ok(sc && KEYS.every((k) => k in sc) && SEL.every((k) => k in sc.select_in), 'on: every top field and every select_in field', JSON.stringify(sc && KEYS.filter((k) => !(k in sc)).concat(SEL.filter((k) => !(k in sc.select_in)))));
 ok(sc.bridge.commit && /^[0-9a-f]{40}$/.test(sc.bridge.commit) && /^[0-9a-f]{40}$/.test(sc.bridge.gitTree?.bridge) && /^[0-9a-f]{40}$/.test(sc.bridge.gitTree?.knowledge) && /^[0-9a-f]{16}$/.test(sc.bridge.treeHash) && typeof sc.bridge.dirty === 'boolean' && sc.bridge.gameDir === KG && sc.bridge.steamBuildId === game.game?.steamBuildId && sc.bridge.kgCurrent && sc.bridge.cliVersions === null,
@@ -75,7 +75,7 @@ ok(sc.mem_state.play === PLAY && sc.mem_state.known_input?.seenId?.length === 5 
   `mem_state and mem_cut (count ${sc.mem_cut.count}, last ${sc.mem_cut.lastId}, utcTo ${sc.mem_cut.utcTo})`);
 const v0 = viewFromJson(sc.select_in.view0);
 ok(v0 && v0.open instanceof Set && v0.open.size > 0 && sc.select_in.widened_at_memory === true && sc.select_in.memTime === true && sc.select_in.joinEnd === false, `view0 as Sets (${v0?.open?.size} open), widened at memory, memTime, joinEnd`);
-ok(sc.out.turn === on.seen[2]?.turn && sc.out.brief === on.seen[2].brief && sc.out.sys_hash && sc.blocks.index.length > 0, 'out: the first input as the chat got it; blocks: the memory index');
+ok(sc.out.turn === on.seen[2]?.turn && sc.out.brief === on.seen[2].brief && sc.out.sys_hash && !('index' in sc.blocks), 'out: the first input as the chat got it');
 ok(S.find((x) => x.report_id === 13)?.select_in.lastKinds.includes('craft') && S.find((x) => x.report_id === 13)?.select_in.lastLeft === 2, `lastKinds of the answer before (${JSON.stringify(S.find((x) => x.report_id === 13)?.select_in.lastKinds)})`);
 ok(sc.select_in.reportUnix === null, 'reportUnix: null when the body has no report_unix');
 // the bridge's now is body.report_unix (asOfSec); a report read 3 s before it came (the mod's hold) leaves these

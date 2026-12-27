@@ -153,7 +153,7 @@ public sealed class MaintenanceSkill : MaintenanceStationSkill, ILifeResult
     public int ConfirmedWork { get; private set; }
     public int ConfirmedReceived { get; private set; }
     public string ResultStage { get; private set; } = "미실행";
-    public MaintenanceSkill(MaintenanceRequest request) : base(request, request?.Mode == "repair" ? "장비 일반 수리" : request?.Mode == "recover" ? "자기 정비 물품 회수" : "장비 단일 레벨 업그레이드", "revalidate") { }
+    public MaintenanceSkill(MaintenanceRequest request) : base(request, request?.Mode == "repair" ? "장비 일반 수리" : request?.Mode == "reinforce" ? "장비 강화" : request?.Mode == "recover" ? "자기 정비 물품 회수" : "장비 단일 레벨 업그레이드", "revalidate") { }
     protected override bool NeedsStation => _request.Mode != "recover";   // recovery uses the player’s upgrade slot
     protected override BodyInput WorkTick(World world, Entity player, float now)
     {
@@ -201,7 +201,7 @@ public sealed class MaintenanceSkill : MaintenanceStationSkill, ILifeResult
             if (!upgrade)
             {
                 bool repaired = AIMaintenance.ConfirmRepair(world, player, _request, _pending, out var outcome);
-                ConfirmedWork = repaired ? 1 : 0; ResultStage = AIMaintenanceFacts.RenderRepairHead(repaired, lateObserver: false);
+                ConfirmedWork = repaired ? 1 : 0; ResultStage = AIMaintenanceFacts.RenderRepairHead(repaired, lateObserver: false, reinforce: _request.Mode == "reinforce");
                 Facts.Add(AIMaintenanceFacts.RenderRepairBody(outcome)); AIMaintenance.Complete(world, player, _pending, outcome, Run);
                 return Finish(SkillStatus.Done, AIMaintenanceFacts.RenderResult(outcome));
             }
@@ -216,8 +216,13 @@ public sealed class MaintenanceSkill : MaintenanceStationSkill, ILifeResult
         if (_phase == "take")
         {
             if (AIMaintenance.Received(_pending)) return Received(world, player);
-            var move = AIMaintenance.Take(world, player, _request, _pending, out string why);
-            if (move == null) { ResultStage = why; AIMaintenance.Retain(world, player, _pending, why, Run); ObserveOnce("maintenance-take-blocked", why); return BodyInput.Idle; }
+            var move = AIMaintenance.Take(world, player, _request, _pending, out bool noRoom, out string why);
+            if (move == null)
+            {
+                ResultStage = why; AIMaintenance.Retain(world, player, _pending, why, Run);
+                if (noRoom) return Finish(SkillStatus.Failed, why);
+                ObserveOnce("maintenance-take-blocked", why); return BodyInput.Idle;
+            }
             _move = new InventorySkill(move);
             if (!_move.Start(world, player, now)) { ResultStage = _move.Reason; AIMaintenance.Retain(world, player, _pending, ResultStage, Run); return Finish(SkillStatus.Failed, Carry(_move, "")); }
             _phase = "receive";
@@ -244,8 +249,10 @@ public sealed class MaintenanceSkill : MaintenanceStationSkill, ILifeResult
         ConfirmedReceived = 1;
         ConfirmedWork = _request.Mode == "upgrade" || recoveringUpgrade ? AIMaintenanceRules.UpgradeConfirmed(upgraded && exactReceived, observedLevel, _request.ExpectedLevel, true) : 1;
         var outcome = AIMaintenance.UpgradeOutcome(world, player, _pending, upgraded);
-        ResultStage = AIMaintenanceFacts.RenderUpgradeHead(upgraded);
-        Facts.Add(AIMaintenanceFacts.RenderMaterialChanges(outcome.Materials, outcome.RepairBeforeLevel)); AIMaintenance.Complete(world, player, _pending, outcome, Run);
+        bool ofUpgrade = outcome.DetailKind == MaintenanceResultDetailKind.UpgradeOutcome;   // gear left in the slot has no level change or costs to tell
+        ResultStage = ofUpgrade ? AIMaintenanceFacts.RenderUpgradeHead(upgraded) : outcome.Text;
+        if (ofUpgrade) Facts.Add(AIMaintenanceFacts.RenderMaterialChanges(outcome.Materials, outcome.RepairBeforeLevel));
+        AIMaintenance.Complete(world, player, _pending, outcome, Run);
         return Finish(SkillStatus.Done, AIMaintenanceFacts.RenderResult(outcome));
     }
     public override string Progress(World world, Entity player) => _phase + ": " + ResultStage;

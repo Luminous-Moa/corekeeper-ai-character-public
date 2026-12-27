@@ -78,16 +78,16 @@ async function recorder(out, { kg, fromDir, memRead = null }) {
   const aiplayers = path.join(out, 'AIPlayers'), logs = path.join(out, 'logs');
   fs.mkdirSync(logs, { recursive: true });
   const tpl = fs.readFileSync(path.join(B, 'brief.md'), 'utf8');
-  const briefRaw = mq.withTimeHelp(tpl.replace(/\[\[index\]\]([\s\S]*?)\[\[\/index\]\]/g, '$1').replace(/\[\[noindex\]\]([\s\S]*?)\[\[\/noindex\]\]/g, ''), '- when ago_min:');
+  const briefRaw = mq.withQueryGuide(tpl);
   const LIVE = JSON.parse(fs.readFileSync(path.join(LIVE_DIR, 'select-live-20261111.json'), 'utf8'));
   const rec = createSceneRecord({ logsDir: logs, cfg: { sceneRecord: true }, here: B, gameDir: kg, game, gitCmd: path.join(out, 'no-git'), warn: () => {} });
   let n = 0;
   const answer = () => (++n % 3 === 1 ? { decision: 'set', goal: { do: 'craft', item: 'CopperMiningPick', count: 1 }, prefetch: [{ q: 'near', place: 'here' }] } : { decision: 'keep' });
   const refs = new Map();
   const fake = async member => ({ ok: true, text: JSON.stringify({ ...answer(), for: refs.get(member) }), ms: 5, detail: '', usage: { input: 1, output: 1 } });
-  const plan = createPlan({ MEMBERS: { claude: { cli: 'claude', name: 'Claude' }, gpt: { cli: 'codex', name: 'ChatGPT' } }, cfg: { prefetchTtlMin: 1e9, aiPlayers: aiplayers, memoryIndex: true, recall: true, recallBudget: {} }, SEATS: {}, VIA_CLI: {},
+  const plan = createPlan({ MEMBERS: { claude: { cli: 'claude', name: 'Claude' }, gpt: { cli: 'codex', name: 'ChatGPT' } }, cfg: { prefetchTtlMin: 1e9, aiPlayers: aiplayers, recall: true }, SEATS: {}, VIA_CLI: {},
     call: fake, FAKE_CHAT: fake, adapters: null, game, briefFor: () => 'BRIEF', busy: new Set(),
-    preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: () => {}, recallLog: () => {}, lat: { claude: [], gpt: [] }, p90Sec: () => 10, DEADLINE_SEC: 1e9,
+    preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: () => {}, recallLog: () => {}, lat: { claude: [], gpt: [] }, p90Sec: () => 10, ANSWER_BY_SEC: 1e9,
     selector: createSelector({ game, briefRaw, cfg: {}, logsDir: logs }), memTime: true, lastJoin: { on: () => true, maxGapHours: () => 1e6 }, memRead: memRead && memRead(logs), sceneRecord: rec });
   const writes = [];
   const origWrite = rec.write; rec.write = (o) => { const p = origWrite(o); writes.push(p); return p; };

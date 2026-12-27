@@ -10,45 +10,50 @@ import * as C from './claude-cli.mjs';
 import * as X from './codex-cli.mjs';
 import * as A from './anthropic-api.mjs';
 import * as O from './openai-api.mjs';
+import * as G from './gemini-api.mjs';
+import * as D from './decision-api.mjs';
 import { redactorOf, secretValue } from './secrets.mjs';
 import { bridgeHome, SETUP_DIR, resolveRuntimeCliDir } from './home.mjs';
-import { validMs, DETAIL_MAX, RAW_MAX } from './result.mjs';
-import { entryOf, entryProblem, waysOf } from './table.mjs';
+import { badLimit, BAD_LIMIT, DETAIL_MAX, RAW_MAX } from './result.mjs';
+import { entryOf, entryProblem, roleOf, waysOf, WAYS, DECISION_WAYS } from './table.mjs';
 
 export const safeTag = (tag) => String(tag).replace(/[^A-Za-z0-9_-]/g, '-');
 const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
-// table: from table.mjs makeTable(). secrets: the readSecrets() object. proxy: {claude, codex} local recording proxy
-// addresses, given only by setup's verify for its own run. bins / apiFetch: tests only (a stand-in binary,
-// as a path or [binary, ...arguments]; a fetch for the SDKs). log(obj): what check() found worth a line.
-export function createLlm({ table, secrets = {}, home = bridgeHome(), cliDir = resolveRuntimeCliDir({ ...process.env, AI_BRIDGE_HOME: home }, SETUP_DIR), log = () => {}, proxy = {}, bins = {}, apiFetch, codexSeed = true } = {}) {
+// table: from table.mjs makeTable(). secrets: the readSecrets() object. bins / apiFetch: tests only (a stand-in
+// binary, as a path or [binary, ...arguments]; a fetch for the SDKs). log(obj): what check() found worth a line.
+export function createLlm({ table, secrets = {}, home = bridgeHome(), cliDir = resolveRuntimeCliDir({ ...process.env, AI_BRIDGE_HOME: home }, SETUP_DIR), log = () => {}, bins = {}, apiFetch, codexSeed = true } = {}) {
   const bin = { claude: bins.claude ?? C.claudeBin(cliDir), codex: bins.codex ?? X.codexBin(cliDir) };
-  const token = () => secretValue(secrets, 'claude_token');
   const hide = redactorOf(secrets);
   const running = new Map();   // tag -> Set of AbortController
   const checked = new Map();   // way -> {ok, error, detail}
   const active = new Set();    // the call folders in use
+  const decisionKey = (way) => secretValue(secrets, D.SERVICES[way].secret);
 
   const ways = {
-    'claude-cli': (o, cwd) => C.call({ ...o, bin: bin.claude, cwd, home, token: token(), proxy: proxy.claude }),
-    'codex-cli': (o, cwd) => X.call({ ...o, bin: bin.codex, cwd, home, proxy: proxy.codex, useSeed: codexSeed && !proxy.codex && !o.noSeed }),
+    'claude-cli': (o, cwd) => C.call({ ...o, bin: bin.claude, cwd, home }),
+    'codex-cli': (o, cwd) => X.call({ ...o, bin: bin.codex, cwd, home, useSeed: codexSeed && !o.noSeed }),
     'anthropic-api': (o) => A.call({ ...o, key: secretValue(secrets, 'anthropic_key'), cliDir, fetch: apiFetch }),
     'openai-api': (o) => O.call({ ...o, key: secretValue(secrets, 'openai_key'), cliDir, fetch: apiFetch }),
+    'gemini-api': (o) => G.call({ ...o, key: secretValue(secrets, 'gemini_key'), fetch: apiFetch }),
+    ...Object.fromEntries(DECISION_WAYS.map((way) => [way, (o) => D.call({ ...o, way, key: decisionKey(way), fetch: apiFetch })])),
   };
 
-  // {tag, way, model, effort, system, turn, turnPrefix?, cacheKeyHint?, noSeed?, session?, timeoutMs, signal} -> {ok, text, ms, model, effort, way, usage, error, detail, detail_raw, session_id?}
-  async function call({ tag, way, model, effort, system, turn, turnPrefix = '', cacheKeyHint = '', noSeed = false, session = null, timeoutMs, signal } = {}) {
+  // {tag, way, model, effort, system, turn, turnPrefix?, cacheKeyHint?, noSeed?, session?, choices?, timeoutMs?, signal?} -> {ok, text, ms, model, effort, way, usage, error, detail, detail_raw, session_id?}
+  // choices ([{code, text}]): the answers of a decision model's question; the other ways do not read it.
+  async function call({ tag, way, model, effort, system, turn, turnPrefix = '', cacheKeyHint = '', noSeed = false, session = null, choices, timeoutMs, signal } = {}) {
     const t0 = Date.now();
     const out = (r) => ({
       ok: !r.error, text: r.error ? '' : r.text, ms: Date.now() - t0, model, effort, way, usage: r.usage ?? null, error: r.error || null,
       detail: clip(String(hide(r.detail || '')), DETAIL_MAX), detail_raw: clip(String(hide(r.detail_raw || '')), RAW_MAX),
       ...(r.session_id !== undefined ? { session_id: r.session_id } : {}),
+      ...(!r.error && Array.isArray(r.raw_parts) && r.raw_parts.length ? { raw_parts: r.raw_parts } : {}),
     });
     const bad = (detail) => out({ error: 'spawn', detail: `spawn: ${detail}` });
     if (typeof tag !== 'string' || !tag) return bad('꼬리표 없음');
-    const wrong = entryProblem({ way, model, effort });
+    const wrong = entryProblem({ way, model, effort }, roleOf(tag));
     if (wrong) return bad(`표 밖 값 — ${wrong}`);
-    if (!validMs(timeoutMs)) return bad('시간 한도 없음');
+    if (badLimit(timeoutMs)) return bad(BAD_LIMIT);
     if (typeof system !== 'string' || typeof turn !== 'string') return bad('system·turn이 글이 아님');
     if (typeof turnPrefix !== 'string') return bad('turnPrefix가 글이 아님');
     if (typeof cacheKeyHint !== 'string') return bad('cacheKeyHint가 글이 아님');
@@ -61,7 +66,7 @@ export function createLlm({ table, secrets = {}, home = bridgeHome(), cliDir = r
     const dir = way.endsWith('-cli') ? (keepDir ? session.dir : path.join(home, 'work', safeTag(tag), crypto.randomUUID())) : null;
     try {
       if (dir) { fs.mkdirSync(dir, { recursive: true }); if (!keepDir) active.add(dir); }
-      return out(await ways[way]({ model, effort, system, turn, turnPrefix, cacheKeyHint, noSeed: !!noSeed, ...(session ? { session } : {}), timeoutMs, signal: ac.signal }, dir));
+      return out(await ways[way]({ model, effort, system, turn, turnPrefix, cacheKeyHint, noSeed: !!noSeed, ...(session ? { session } : {}), ...(choices ? { choices } : {}), timeoutMs, signal: ac.signal }, dir));
     } catch (e) {
       return out({ error: 'spawn', detail: 'spawn: 브리지 안 오류', detail_raw: String(e?.stack || e) });
     } finally {
@@ -69,6 +74,22 @@ export function createLlm({ table, secrets = {}, home = bridgeHome(), cliDir = r
       const set = running.get(tag); set?.delete(ac); if (set && !set.size) running.delete(tag);
       if (dir && !keepDir) { active.delete(dir); try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* a file still held: check() counts what is left */ } }
     }
+  }
+
+  // One conversation, a turn at a time: say(turn, {timeoutMs?, signal?}) -> call()'s result. dir: the folder a CLI keeps the
+  // conversation under. A turn that failed is not part of it, and nothing is tried again here.
+  function open({ tag, way, model, effort, system, dir, cacheTtl = '5m' }) {
+    const cli = way.endsWith('-cli'), messages = [];
+    let resumeId = '';
+    return {
+      async say(turn, { timeoutMs, signal } = {}) {
+        const session = cli ? { dir, persist: true, resumeId, cacheTtl } : { persist: true, cacheTtl, messages: [...messages] };
+        const r = await call({ tag, way, model, effort, system, turn, session, timeoutMs, signal });
+        if (r.ok && cli) resumeId = r.session_id || resumeId;
+        else if (r.ok) messages.push({ role: 'user', content: turn }, { role: 'assistant', content: r.text.trim(), ...(r.raw_parts ? { parts: r.raw_parts } : {}) });
+        return r;
+      },
+    };
   }
 
   // Ends the calls whose tag is exactly this one; how many.
@@ -79,23 +100,33 @@ export function createLlm({ table, secrets = {}, home = bridgeHome(), cliDir = r
     return set.size;
   }
 
+  // Whether a way could be used now (no child, no request): what check() found for it, else whether its binary /
+  // key is there. error: null, 'spawn', 'login' or 'auth'.
+  function wayStatus(way) {
+    if (!WAYS.includes(way) && !DECISION_WAYS.includes(way)) return { way: way ?? null, ready: false, error: 'spawn', detail: `모르는 방식: ${way}` };
+    const fail = (error, detail) => ({ error, detail });
+    let s = null;
+    if (checked.has(way)) s = checked.get(way).ok ? null : checked.get(way);
+    else if (way === 'claude-cli') {
+      const p = C.binProblem(bin.claude);
+      s = p ? fail('spawn', p) : null;
+    } else if (way === 'codex-cli') {
+      const p = X.binProblem(bin.codex);
+      s = p ? fail('spawn', p) : null;
+    } else if (way === 'anthropic-api') s = secretValue(secrets, 'anthropic_key') ? null : fail('login', 'not logged in: Anthropic API 키 없음 — setup.cmd key anthropic');
+    else if (way === 'gemini-api') s = secretValue(secrets, 'gemini_key') ? null : fail('login', 'not logged in: Gemini API 키 없음 — setup.cmd key gemini');
+    else if (DECISION_WAYS.includes(way)) { const d = D.ready({ way, key: decisionKey(way) }); s = d.ok ? null : fail(d.error, d.detail); }
+    else s = secretValue(secrets, 'openai_key') ? null : fail('login', 'not logged in: OpenAI API 키 없음 — setup.cmd key openai');
+    return { way, ready: !s, error: s ? s.error : null, detail: s ? hide(s.detail) : '' };
+  }
+
   // Whether the connection of a character, role or call tag could be used now (no child, no request): what check()
-  // found for its way, else whether its binary / token / key is there. error: null, 'spawn', 'login' or 'auth'.
+  // found for its way, else whether its binary / key is there. error: null, 'spawn', 'login' or 'auth'.
   function status(key) {
     const e = entryOf(table, key);
     if (!e) return { way: null, model: null, effort: null, ready: false, error: 'spawn', detail: `표에 없음: ${key}` };
-    const fail = (error, detail) => ({ error, detail });
-    let s = null;
-    if (checked.has(e.way)) s = checked.get(e.way).ok ? null : checked.get(e.way);
-    else if (e.way === 'claude-cli') {
-      const p = C.binProblem(bin.claude);
-      s = p ? fail('spawn', p) : token() ? null : fail('login', 'not logged in: claude 토큰 없음 — setup.cmd login claude');
-    } else if (e.way === 'codex-cli') {
-      const p = X.binProblem(bin.codex);
-      s = p ? fail('spawn', p) : null;
-    } else if (e.way === 'anthropic-api') s = secretValue(secrets, 'anthropic_key') ? null : fail('login', 'not logged in: Anthropic API 키 없음 — setup.cmd key anthropic');
-    else s = secretValue(secrets, 'openai_key') ? null : fail('login', 'not logged in: OpenAI API 키 없음 — setup.cmd key openai');
-    return { way: e.way, model: e.model, effort: e.effort, ready: !s, error: s ? s.error : null, detail: s ? hide(s.detail) : '' };
+    const ws = wayStatus(e.way);
+    return { way: e.way, model: e.model, effort: e.effort, ready: ws.ready, error: ws.error, detail: ws.detail };
   }
 
   // Call folders under <home>\work that no running call uses (left when a folder could not be removed); counted only.
@@ -113,18 +144,20 @@ export function createLlm({ table, secrets = {}, home = bridgeHome(), cliDir = r
       const left = leftover();
       if (left) log({ event: 'work_left', calls: left });
     }
-    const targetWays = Array.isArray(onlyWays) ? onlyWays : waysOf(table);
+    const targetWays = Array.isArray(onlyWays) ? [...new Set(onlyWays)] : waysOf(table);
     const res = {};
     for (const way of targetWays) {
       let r;
-      if (way === 'claude-cli') r = await C.authStatus({ bin: bin.claude, home, token: token() });
+      if (way === 'claude-cli') r = await C.authStatus({ bin: bin.claude, home });
       else if (way === 'codex-cli') {
         r = await X.loginStatus({ bin: bin.codex, home });
         if (!onlyWays) {
           const h = X.helperDirs(home);
           log({ event: 'codex_helpers', ...h });
         }
-      } else r = await (way === 'anthropic-api' ? A : O).ready({ key: secretValue(secrets, way === 'anthropic-api' ? 'anthropic_key' : 'openai_key'), cliDir });
+      } else if (way === 'gemini-api') r = await G.ready({ key: secretValue(secrets, 'gemini_key') });
+      else if (DECISION_WAYS.includes(way)) r = D.ready({ way, key: decisionKey(way) });
+      else r = await (way === 'anthropic-api' ? A : O).ready({ key: secretValue(secrets, way === 'anthropic-api' ? 'anthropic_key' : 'openai_key'), cliDir });
       r = { ok: !!r.ok, error: r.ok ? null : (r.error || 'login'), detail: hide(r.detail || '') };
       checked.set(way, r);
       res[way] = r;
@@ -139,13 +172,14 @@ export function createLlm({ table, secrets = {}, home = bridgeHome(), cliDir = r
     return { 'claude-cli': await C.version({ bin: bin.claude, home }), 'codex-cli': await X.version({ bin: bin.codex, home }), '@anthropic-ai/sdk': sdk('@anthropic-ai/sdk'), openai: sdk('openai') };
   }
 
-  // Bridge-startup only: prune old codex seed sessions once the bridge owns its port (never called by read-only check/status).
+  // Bridge-startup only: prune old codex seed/session files once the bridge owns its port (never called by read-only check/status).
   function pruneSeeds(options) {
-    if (!waysOf(table).includes('codex-cli')) return { removed: 0, kept: 0, dirsRemoved: 0, seedTmpRemoved: 0 };
+    const hasCodexFiles = fs.existsSync(path.join(home, 'codex-home', 'sessions')) || fs.existsSync(path.join(home, 'codex-seed-cwd'));
+    if (!waysOf(table).includes('codex-cli') && !hasCodexFiles) return { removed: 0, kept: 0, dirsRemoved: 0, seedTmpRemoved: 0 };
     const p = X.pruneOldSeeds(home, options);
     if (p.removed > 0 || p.dirsRemoved > 0 || p.seedTmpRemoved > 0) log({ event: 'codex_seeds_pruned', ...p });
     return p;
   }
 
-  return { call, cancel, status, check, versions, pruneSeeds };
+  return { call, open, cancel, status, wayStatus, check, versions, pruneSeeds };
 }

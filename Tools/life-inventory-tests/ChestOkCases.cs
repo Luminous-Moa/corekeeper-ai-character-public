@@ -425,4 +425,25 @@ static partial class Program
         AIExperience.OpenRunId = "";
         AIExperience.ChestOks.Clear();
     }
+
+    // the batch salvage's take from an [안 씀] chest: a piece the deep thought keeps is not taken, by an amount or by the whole slot
+    static void SalvageTakeKeptChecks()
+    {
+        foreach (bool swap in new[] { true, false }) foreach (bool kept in new[] { true, false })
+        {
+            var (w, p, _) = Setup();
+            var (chest, box) = Chest(w); AIInventory.Opened(chest);
+            box[0] = Item(ObjectID.CopperSword, 0, 80);
+            Goal(w, p, new AIGoal { kind = GoalKind.Take, item = ObjectID.CopperSword, count = 1, where = "chest:1,0" });
+            var move = AIInventory.Candidates(w, p, Observe(w, p), "").Find(x => x.inventory?.mode == "take").inventory;
+            move.salvageTake = true; move.swap = swap;
+            AIShare.TestDeepKept = kept;
+            var skill = Start(w, p, move);
+            AIShare.TestDeepKept = false;
+            Check(kept ? skill.Status == SkillStatus.Failed && AICraft.Requests.Count == 0 && box[0].objectID == ObjectID.CopperSword
+                    : skill.Status == SkillStatus.Running && AICraft.Requests.Count == 1,
+                $"salvage take: a piece the deep thought keeps stays, any other is asked for (swap={swap}, kept={kept}, status={skill.Status}, requests={AICraft.Requests.Count})");
+            skill.Cleanup(w);
+        }
+    }
 }

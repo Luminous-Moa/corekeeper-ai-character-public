@@ -14,6 +14,8 @@ public static partial class AIMaintenance
         public bool PutConfirmed { get; private set; }
         public bool TakeConfirmed { get; private set; }
         public bool Upgraded;
+        // The gear found in the own upgrade slot with no request of this session behind it, in words; null: a request's own record.
+        public string Leftover { get; private set; }
         public NetworkTick PostedTick { get; private set; }
         public bool Posted { get; private set; }
         public int PostedRev { get; private set; } = -1;
@@ -24,6 +26,10 @@ public static partial class AIMaintenance
         public string Observation = "";
         public int RetainRunId;
         public readonly Dictionary<ObjectID, int> MaterialsBefore = new Dictionary<ObjectID, int>();
+        // The cost items the bag alone could not pay when the request was posted: what the station's chests held of them, and those chests.
+        public readonly Dictionary<ObjectID, int> NearBefore = new Dictionary<ObjectID, int>();
+        public List<Entity> NearChests;
+        public bool DrewNear => NearBefore.Count > 0;
         // Material deltas frozen when the level change was seen so a later repair or pickup does not enter them.
         public MaintenanceMaterialDelta[] MaterialDeltas;
         // Recovery became impossible as seen now (the player's own upgrade slot no longer holds the item; D5 2026-11-10:
@@ -48,6 +54,11 @@ public static partial class AIMaintenance
         public float AutoLetGoAt;
         public float AutoFailAt;
         public string AutoLastFail = "", AutoNote = "";
+        public JudgedEntry Mark;   // a salvage: the gear ledger's record of the item put (null: none)
+
+        // The record of gear the own upgrade slot holds: it is there, and nothing is known of its level change or its costs.
+        internal static Pending InSlot(long run, MaintenanceRequest request, string name)
+            => new Pending { Run = run, Request = request, Current = request.BeforeItem, PutConfirmed = true, Leftover = name };
 
         internal void RecordPost(NetworkTick tick, InventoryChangeData change, string kind)
         {

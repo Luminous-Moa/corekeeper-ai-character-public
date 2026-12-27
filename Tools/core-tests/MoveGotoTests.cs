@@ -13,6 +13,7 @@ using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Unity.Mathematics;
 
 public static class MoveGotoTests
 {
@@ -53,7 +54,7 @@ public static class MoveGotoTests
     public static void Run()
     {
         FightGate(); Registry(); DestWalk(); TowardDest(); Blocked(); Explosive(); Grave(); Progress(); Tidy(); Defer(); Wiring();
-        Review1(); Review2(); Review3(); RoundKeep(); HostDoor(); Review4(); Drift(); Drift2(); BlindDig(); BlindDig2(); BlindDig3(); BlindScenes(); BlockedWords(); TeamDoor(); HostDoorGather(); HostDoorOwed(); HostDoorEveryWalk(); TeamDoorWorld(); BlindFence(); BlindPendingTimeout(); Review2Fix(); HeldWalk(); DestRestNotify(); DestTakeoverMatch();
+        Review1(); Review2(); Review3(); RoundKeep(); HostDoor(); Review4(); Drift(); Drift2(); BlindDig(); BlindDig2(); BlindDig3(); BlindScenes(); BlockedWords(); TeamDoor(); HostDoorGather(); HostDoorOwed(); HostDoorEveryWalk(); TeamDoorWorld(); BlindFence(); BlindPendingTimeout(); Review2Fix(); HeldWalk(); DestRestNotify(); DestTakeoverMatch(); DangerWaitRouteAndStop();
     }
 
     static void Registry()
@@ -619,7 +620,8 @@ public static class MoveGotoTests
             && hostFrameCalls == 1
             && RoslynRules.OrderOk(noPathRetry,
                 n => RoslynRules.CallSpan(n, "AIBrain.HostDoorLookNow"),
-                n => RoslynRules.CallSpan(n, "OwnDoorToward")),
+                n => RoslynRules.CallSpan(n, "NoPathTry"))
+            && RoslynRules.HasCall(RoslynRules.FindMethod(nv, "NoPathTry"), "OwnDoorToward"),
             "MVG 호스트 문 모든 걸음 3: the host door look runs every body frame for any skill / goal (AIBody.Tick → HostDoorFrame, no rules gate) and once more at a walk's door tries (NoPathRetry → HostDoorLookNow)");
         // 4 the not-passable line: tile, item, why; once per 30 s per character and tile
         var doorNotPassableConst = FindField(nv, "DoorNotPassableSeconds");
@@ -658,7 +660,7 @@ public static class MoveGotoTests
             && RoslynRules.CountAssignmentsTo(navRetarget, "_doorsPassed") == RoslynRules.CountAssignmentsTo(keepIf.Statement, "_doorsPassed")
             && RoslynRules.CountAssignmentsTo(navRetarget, "_wayDoorTried") == RoslynRules.CountAssignmentsTo(keepIf.Statement, "_wayDoorTried");
         bool pathResetGuarded = navRetarget.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
-            RoslynRules.HasIdentifier(i.Condition, "_doorStep") && RoslynRules.HasAssignmentTo(i.Statement, "_path"));
+            RoslynRules.HasIdentifier(i.Condition, "_doorStep") && RoslynRules.HasAssignmentTo(i.Statement, "_wantPath"));
         var followFastWalkCreations = followClass.DescendantNodes().OfType<InvocationExpressionSyntax>()
             .Where(inv => RoslynRules.MatchesCall(inv, "TunnelSkill.FastWalk")).ToList();
         int retargetSpan = RoslynRules.CallSpan(followClass, "_child.Retarget");
@@ -1624,6 +1626,7 @@ public static class MoveGotoTests
         MoveRunFacts FollowPend(float now, bool pending) => new MoveRunFacts
         {
             Step = GoalKind.Follow, Now = now, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 100,
+            HasDest = true, DestX = 20f, DestY = 0f, DestLabel = "호스트",
             HostKnown = true, HostVisible = false, HostAlive = true, HostNear = false,
             HostKey = "follow:host", HostLabel = "호스트", HostX = 20f, HostY = 0f,
             BlindPending = pending,
@@ -1953,5 +1956,163 @@ public static class MoveGotoTests
         Program.Check(pStopOnly.Rule == "M-탐색멈춤" && pStopOnly.Index == 1 && !pStopOnly.Replan
             && pWaitOnly.Rule == "M-기다림" && pWaitOnly.Index == 1,
             $"MVG takeover mismatch fallback (MAF-1): with stop={pStopOnly.Rule}#{pStopOnly.Index} replan={pStopOnly.Replan}, without stop={pWaitOnly.Rule}#{pWaitOnly.Index}");
+    }
+
+    static void DangerWaitRouteAndStop()
+    {
+        // 1) MoveRunState.NearestRouteIndex, RemainingRoute & IsDangerWaitRule boundaries
+        var path = new List<int2> { new int2(0, 0), new int2(1, 0), new int2(2, 0), new int2(2, 12), new int2(20, 12), new int2(20, 0) };
+        var tiePath = new List<int2> { new int2(0, 0), new int2(2, 0), new int2(4, 0) };
+        int idxNull = MoveRunState.NearestRouteIndex(null, new int2(0, 0), out int dNull);
+        int idxEmpty = MoveRunState.NearestRouteIndex(new List<int2>(), new int2(0, 0), out int dEmpty);
+        int idxTie = MoveRunState.NearestRouteIndex(tiePath, new int2(1, 0), out int dTie);
+        bool nearIdxOk = idxNull == -1 && dNull == int.MaxValue
+            && idxEmpty == -1 && dEmpty == int.MaxValue
+            && idxTie == 1 && dTie == 1;
+        var mid = MoveRunState.RemainingRoute(path, new int2(2, 12));
+        var near2 = MoveRunState.RemainingRoute(path, new int2(2, 10));
+        var tie = MoveRunState.RemainingRoute(tiePath, new int2(1, 0));
+        var atEnd = MoveRunState.RemainingRoute(path, new int2(20, 0));
+        var offRoute = MoveRunState.RemainingRoute(path, new int2(2, 9));
+        var shortNull = MoveRunState.RemainingRoute(new List<int2> { new int2(0, 0) }, new int2(0, 0));
+        var nullPath = MoveRunState.RemainingRoute(null, new int2(0, 0));
+        bool remOk = mid != null && mid.Count == 3 && mid[0].Equals(new int2(2, 12)) && mid[2].Equals(new int2(20, 0))
+            && near2 != null && near2.Count == 3 && near2[0].Equals(new int2(2, 12))
+            && tie != null && tie.Count == 2 && tie[0].Equals(new int2(2, 0)) && tie[1].Equals(new int2(4, 0))
+            && atEnd == null && offRoute == null && shortNull == null && nullPath == null;
+        bool ruleOk = MoveRunState.IsDangerWaitRule(StepScriptState.RuleDangerWait)
+            && MoveRunState.IsDangerWaitRule("M-따라가기위험대기")
+            && !MoveRunState.IsDangerWaitRule("M-할일없음")
+            && !MoveRunState.IsDangerWaitRule("")
+            && !MoveRunState.IsDangerWaitRule(null);
+        Program.Check(nearIdxOk && remOk && ruleOk,
+            $"MVG danger wait helpers: NearestRouteIndex={nearIdxOk}, RemainingRoute={remOk}, IsDangerWaitRule={ruleOk}");
+
+        // 2) Safe detour route stays M-가던길계속 even when straight chord crosses active danger spot
+        var mSafe = new AIWayMemory();
+        mSafe.NoteFlight(10f, 0f, CombatFleeCause.Unwinnable, 10f, FightSpotParams.Default);
+        var detour = new List<int2> { new int2(0, 0), new int2(0, 12), new int2(20, 12), new int2(20, 0) };
+        var stSafe = new MoveRunState(601);
+        var startRow = Walk(20, 0, 44); startRow.Route = detour;
+        var fStart = G(11f, 0f, 0f, GoalKind.Goto, 20f, 0f); fStart.Way = mSafe;
+        var pStart = stSafe.Decide(L(startRow, Ctl("wait")), fStart, P);
+        var contNoRoute = Ctl("continue", "dig:20,0", true);
+        var fMid = G(15f, 0f, 12f, GoalKind.Goto, 20f, 0f, running: "dig:20,0"); fMid.Way = mSafe;
+        var stNoRoute = new MoveRunState(602);
+        stNoRoute.Decide(L(startRow, Ctl("wait")), fStart, P);
+        var pFalseWait = stNoRoute.Decide(L(contNoRoute), fMid, P);
+        var contDetour = Ctl("continue", "dig:20,0", true);
+        contDetour.Route = MoveRunState.RemainingRoute(detour, new int2(0, 12));
+        var pKeep = stSafe.Decide(L(contDetour), fMid, P);
+        // Passed danger spot behind body is excluded by RemainingRoute
+        var mBehind = new AIWayMemory();
+        mBehind.NoteFlight(0f, 0f, CombatFleeCause.Unwinnable, 10f, FightSpotParams.Default);
+        var straightPath = new List<int2> { new int2(0, 0), new int2(10, 0), new int2(20, 0) };
+        var stBehind = new MoveRunState(603) { CommitKey = "dig:20,0", CommitRunKey = "dig:20,0", CommitCat = MoveRunState.CatDest, CommitAt = 0f };
+        var contBehind = Ctl("continue", "dig:20,0", true);
+        contBehind.Route = MoveRunState.RemainingRoute(straightPath, new int2(10, 0));
+        var fBehind = G(15f, 10f, 0f, GoalKind.Goto, 20f, 0f, running: "dig:20,0"); fBehind.Way = mBehind;
+        var pBehind = stBehind.Decide(L(contBehind), fBehind, P);
+        Program.Check(pStart.Rule == "M-목적지로" && pFalseWait.Rule == StepScriptState.RuleDangerWait
+            && pKeep.Rule == "M-가던길계속" && pKeep.Index == 0
+            && pBehind.Rule == "M-가던길계속" && pBehind.Index == 0,
+            $"MVG continue route consistency: start={pStart.Rule}, chordWait={pFalseWait.Rule}, detourKeep={pKeep.Rule}#{pKeep.Index}, behindKeep={pBehind.Rule}#{pBehind.Index}");
+
+        // 3) continue whose remaining Route crosses active danger spot without a wait row -> RuleDangerWait + Index=-1 + ClearCommit
+        var mHot = new AIWayMemory();
+        mHot.NoteFlight(10f, 12f, CombatFleeCause.Unwinnable, 10f, FightSpotParams.Default);
+        var stHot = new MoveRunState(604) { CommitKey = "dig:20,0", CommitRunKey = "dig:20,0", CommitCat = MoveRunState.CatDest, CommitAt = 0f };
+        var contHot = Ctl("continue", "dig:20,0", true);
+        contHot.Route = MoveRunState.RemainingRoute(detour, new int2(0, 12));
+        var fHot = G(15f, 0f, 12f, GoalKind.Goto, 20f, 0f, running: "dig:20,0"); fHot.Way = mHot;
+        var pHot = stHot.Decide(L(contHot), fHot, P);
+        Program.Check(pHot.Rule == StepScriptState.RuleDangerWait && pHot.Index == -1
+            && stHot.CommitRunKey == "" && stHot.CommitCat == "",
+            $"MVG continue hot route without wait: rule={pHot.Rule}, idx={pHot.Index}, commit='{stHot.CommitRunKey}/{stHot.CommitCat}'");
+
+        // 4) Wiring checks across StepScript, MoveScript, GatherScript, CraftScript, Memory, CombatScript
+        var stepTree = RoslynRules.Parse("AIBrain.StepScript.cs");
+        var liveBodyPos = RoslynRules.FindMethod(stepTree, "TryLiveBodyPos");
+        var runRoute = RoslynRules.FindMethod(stepTree, "RunningPlannedRoute", paramCount: 4);
+        var stepFoodFill = RoslynRules.FindMethod(stepTree, "StepFoodFill");
+        bool stepHelperOk = RoslynRules.HasCall(liveBodyPos, "AIBody.Pos")
+            && RoslynRules.HasIdentifier(runRoute, "TunnelSkill")
+            && RoslynRules.HasMemberAccess(runRoute, ".IsFastWalk")
+            && RoslynRules.HasMemberAccess(runRoute, ".PlanNow")
+            && RoslynRules.HasCall(runRoute, "TryLiveBodyPos")
+            && RoslynRules.HasCall(runRoute, "MoveRunState.RemainingRoute")
+            && RoslynRules.HasCall(runRoute, "AIEdge.StandTile")
+            && RoslynRules.HasCall(stepFoodFill, "TryLiveBodyPos")
+            && RoslynRules.HasCallWithArg(stepFoodFill, "AIWayLayer.Memory.MarkDangerRows", 0, "livePos.x")
+            && RoslynRules.HasCallWithArg(stepFoodFill, "AIWayLayer.Memory.MarkDangerRows", 1, "livePos.z");
+
+        var msTree = RoslynRules.Parse("AIBrain.MoveScript.cs");
+        var msPick = RoslynRules.FindMethod(msTree, "MoveScriptPick");
+        var msApply = RoslynRules.FindMethod(msTree, "MoveScriptApply");
+        var msDestRow = RoslynRules.FindMethod(msTree, "MoveDestRow");
+        var msOthersRound = RoslynRules.FindMethod(msTree, "MoveOthersRound");
+        bool msDestRouteOk = RoslynRules.HasAssignmentTo(msDestRow, "r.Route")
+            && RoslynRules.HasMemberAccess(msDestRow, "way.path")
+            && RoslynRules.HasAssignmentTo(msOthersRound, "r.Route")
+            && RoslynRules.HasMemberAccess(msOthersRound, "rd.Plan.path");
+        bool msNearestOk = msPick.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasCall(i.Statement, "MoveRunState.NearestRouteIndex")
+            && RoslynRules.HasAssignmentTo(i.Statement, "f.WalkLeft"));
+        bool msRouteOk = msPick.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasStringLiteral(i.Condition, "continue", false)
+            && RoslynRules.HasAssignmentTo(i.Statement, "r.Route")
+            && RoslynRules.HasCall(i.Statement, "RunningPlannedRoute"));
+        bool msStopOk = msApply.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.Compact(i.Condition) == "c==null"
+            && RoslynRules.HasCall(i.Statement, "MoveRunState.IsDangerWaitRule")
+            && RoslynRules.HasCall(i.Statement, "StopSkillForDangerWait"));
+
+        var gsTree = RoslynRules.Parse("AIBrain.GatherScript.cs");
+        var gsPick = RoslynRules.FindMethod(gsTree, "GatherScriptPick");
+        var gsApply = RoslynRules.FindMethod(gsTree, "GatherScriptApply");
+        bool gsRouteOk = gsPick.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasStringLiteral(i.Condition, "continue", false)
+            && RoslynRules.HasAssignmentTo(i.Statement, "r.Route")
+            && RoslynRules.HasCall(i.Statement, "RunningPlannedRoute"));
+        bool gsStopOk = gsApply.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.Compact(i.Condition) == "c==null"
+            && RoslynRules.HasMemberAccess(i.Statement, "StepScriptState.RuleDangerWait")
+            && RoslynRules.HasCall(i.Statement, "StopSkillForDangerWait"));
+
+        var csTree = RoslynRules.Parse("AIBrain.CraftScript.cs");
+        var csApply = RoslynRules.FindMethod(csTree, "CraftScriptApply");
+        bool csStopOk = csApply.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.Compact(i.Condition) == "c==null"
+            && RoslynRules.HasMemberAccess(i.Statement, "StepScriptState.RuleDangerWait")
+            && RoslynRules.HasCall(i.Statement, "StopSkillForDangerWait"));
+
+        var memTree = RoslynRules.Parse("AIWayLayer.Memory.cs");
+        var markDanger = RoslynRules.FindMethod(memTree, "MarkDangerRows");
+        bool memContRouteOk = markDanger.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasStringLiteral(i.Condition, "continue", false)
+            && RoslynRules.HasCallWithArg(i.Statement, "mem.PeekDanger", 9, "r is MoveRow cmv ? cmv.Route : null"));
+
+        var cbTree = RoslynRules.Parse("AIBrain.CombatScript.cs");
+        var rangedPath = RoslynRules.FindMethod(cbTree, "CheckUnguardedRangedPath");
+        bool cbLoop0Ok = rangedPath.DescendantNodes().OfType<ForStatementSyntax>().Any(fs =>
+            fs.Declaration != null
+            && RoslynRules.Compact(fs.Declaration) == "inti=0"
+            && RoslynRules.HasCallWithArg(fs.Statement, "math.distancesq", 1, "fromPos")
+            && RoslynRules.HasCallWithArg(fs.Statement, "math.distancesq", 1, "toPos"));
+        var markRanged = RoslynRules.FindMethod(cbTree, "MarkUnguardedRangedDangerRows");
+        bool cbContRouteOk = markRanged.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasStringLiteral(i.Condition, "continue", false)
+            && RoslynRules.HasCallWithArg(i.Statement, "CheckUnguardedRangedPath", 5, "route")
+            && RoslynRules.HasMemberAccess(i.Statement, ".Route"));
+        bool cbGatherDigOk = markRanged.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasStringLiteral(i.Condition, "dig", false)
+            && RoslynRules.HasIdentifier(i.Condition, "GatherRow")
+            && RoslynRules.HasMemberAccess(i.Condition, ".Progress")
+            && i.Statement.DescendantNodesAndSelf().OfType<ContinueStatementSyntax>().Any())
+            && !markRanged.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+                RoslynRules.Compact(i.Condition) == "r.Kind==\"dig\"&&risGatherRow");
+
+        Program.Check(stepHelperOk && msDestRouteOk && msNearestOk && msRouteOk && msStopOk && gsRouteOk && gsStopOk && csStopOk && memContRouteOk && cbLoop0Ok && cbContRouteOk && cbGatherDigOk,
+            $"MVG danger wait wiring: step={stepHelperOk}, msDest={msDestRouteOk}, msNear={msNearestOk}, msRoute={msRouteOk}, msStop={msStopOk}, gsRoute={gsRouteOk}, gsStop={gsStopOk}, csStop={csStopOk}, mem={memContRouteOk}, loop0={cbLoop0Ok}, ranged={cbContRouteOk}, gatherDig={cbGatherDigOk}");
     }
 }

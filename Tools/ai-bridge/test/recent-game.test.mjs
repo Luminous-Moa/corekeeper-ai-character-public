@@ -28,10 +28,10 @@ const firstId = result => /^\[(g\d+)\]/.exec(rows(result)[0])[1];
 
 function rig() {
   let turns, scene, log, replies;
+  const cfg = { aiPlayers: root, prefetchTtlMin: 30, recall: true };
   const run = createPlan({
     MEMBERS: { claude: { name: 'Claude', cli: 'claude' }, grok: { name: 'Grok', cli: 'grok' } },
-    cfg: { aiPlayers: root, memoryIndex: false, prefetchTtlMin: 30, recall: true, recallBudget: { claude: 3 } },
-    game, busy: new Set(), lat: { claude: [], grok: [] }, p90Sec: () => 10, DEADLINE_SEC: 120,
+    cfg, game, busy: new Set(),
     preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true }) },
     briefFor: () => 'BRIEF', log: entry => { log = entry; }, recallLog: () => {},
     sceneRecord: { on: () => true, write: o => { scene = sceneOf(o, {}); } },
@@ -42,12 +42,13 @@ function rig() {
       return reply.ok === false ? reply : { ok: true, ms: 1, text: typeof reply === 'string' ? reply : JSON.stringify(reply) };
     },
   });
-  return async (report_id, script = [hold], { abort = false, late = false, ...fields } = {}) => {
+  return async (report_id, script = [hold], { abort = false, gone = false, recall = true, ...fields } = {}) => {
     turns = [];
+    cfg.recall = recall;
     scene = null;
     const body = makePlanBody({ world, report_id, ...fields });
     replies = script.map(r => r?.decision === 'hold' ? { for: { report: report_id, goal_rev: body.goal_rev }, ...r } : r);
-    const { out } = await run(body, Date.now() - (late ? 121000 : 0), () => abort && !!turns.length);
+    const { out } = await run(body, Date.now(), () => gone || (abort && !!turns.length));
     return { out, turns, scene, block: scene.blocks.recentGame, log };
   };
 }
@@ -87,10 +88,10 @@ try {
     assert.equal((await run(4)).block, renewed.block);
     assert.equal((await run(5, [hold], { member: 'grok' })).block, '');
     assert.equal((await run(5, [hold], { world: other })).block, '');
-    const disabled = await run(5, [reserve], { report: { wake: { trigger: 'smelt_overlap' } } });
+    const disabled = await run(5, [reserve], { recall: false });
     assert.equal(disabled.block, '');
     assert.equal(disabled.out.prefetch_used, false);
-    assert.equal((await run(6, [], { late: true })).out.calls, 0);
+    assert.equal((await run(6, [], { gone: true })).out.calls, 0);
     const pf = await run(7, [ask(miss), hold]);
     assert.equal(pf.block, first.block);
     assert.equal(pf.out.prefetch_used, true);
@@ -102,11 +103,10 @@ try {
     assert.match(after.block, /rule 스폰 .*보고 1, .*이번 포함 2회/);
     assert.equal((await run(1)).block, '');
   }
-  // A no-search answer may schedule the next eligible decision. A retry never spends that reservation.
+  // A retry never spends the reservation made for the next decision.
   {
     const run = rig();
-    const overlap = { report: { wake: { trigger: 'smelt_overlap' } } };
-    await run(1, [reserve], overlap);
+    await run(1, [reserve]);
     assert.equal((await run(1)).out.prefetch_used, false);
     assert.equal((await run(2)).out.prefetch_used, true);
     assert.equal((await run(3)).out.prefetch_used, false);

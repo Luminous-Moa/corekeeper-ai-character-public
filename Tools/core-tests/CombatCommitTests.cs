@@ -470,7 +470,7 @@ public static class CombatCommitTests
             int br = sk.IndexOf("if (commit) return CommitFight("), bin = sk.IndexOf("var bin = new CombatBodyIn"), eat = sk.IndexOf("var eat = EatStep(server, player, sense, target, now);"), esc = sk.IndexOf("var call = AICombatRules.Escape(");
             Program.Check(br > eat && eat > esc && br < bin && sk.Contains("bool commit = CommitKind(target); int chargeN = 0;"),
                 "CMT 9 wiring: Fight branches to the charge body after the doors, the weapon, the escape rows and the eat, before the melee body (the melee body is unchanged for every other kind)");
-            Program.Check(cm.Contains("internal static bool CommitKind(AICombatSense.Foe f)") && cm.Contains("AICombatCommit.PureCharge(") && cm.Contains("internal static bool HasChargeDodge(AICombatSense.Foe f)") && cm.Contains("Mode = (_st.HoldNoStrike || fleePending) ? CommitMode.Rest : CommitMode.Fight"),
+            Program.Check(cm.Contains("internal static bool CommitKind(AICombatSense.Foe f)") && cm.Contains("AICombatCommit.PureCharge(") && cm.Contains("internal static bool HasChargeDodge(AICombatSense.Foe f)") && cm.Contains("Mode = (_st.HoldNoStrike || fleePending || safeCombat) ? CommitMode.Rest : CommitMode.Fight"),
                 "CMT 9 wiring: the charge body runs for pure chargers (CommitKind) and dodges all non-boss chargers (HasChargeDodge); HoldNoStrike is its Rest mode");
             Program.Check(fl.Contains("if (!dodge && target != null && CommitDodge(server, player, now, sense, target, out float2 cm, out chargeDodge))")
                 && fl.Contains("CommitDodge(server, player, now, sense, chaser, out float2 cm2, out chargeDodge)")
@@ -1695,7 +1695,7 @@ public static class CombatCommitTests
                 && cw.Contains("private static readonly List<Entity> _gone = new List<Entity>();")
                 && cw.IndexOf("AIChargeMath.Watched(new V2(pos.x, pos.z), _ais)", StringComparison.Ordinal) < cw.IndexOf("if (!IsCharger(em, e, od.objectID)) continue;", StringComparison.Ordinal)
                 && se.Contains("k.CommitP = CommitProfile.FromFacts(gm);")
-                && cm.Contains("if (!CP.NeedsCapOff || ci.CapOff)") && cm.Contains("Mode = (_st.HoldNoStrike || fleePending) ? CommitMode.Rest : CommitMode.Fight, FoeId = target.E.Index,")
+                && cm.Contains("if (!CP.NeedsCapOff || ci.CapOff)") && cm.Contains("Mode = (_st.HoldNoStrike || fleePending || safeCombat) ? CommitMode.Rest : CommitMode.Fight, SafeRetreat = safeCombat, FoeId = target.E.Index,")
                 && mn.Contains("EatLock(server, player, new CombatBodyOut { Primary = bi.primary }, handReady, swingLeft, swingLen, now);")
                 && mn.Contains("AICombatMany.GuessCharge(th)") && mn.Contains("_mGuessCharge.Contains(f.E)") && mn.Contains("AICombatMany.BlindGuessAllowed(") && mn.Contains("AICombatMany.GuessBlindStep(") && mn.Contains("BlindGuess = blind") && mn.Contains("AICombatBody.PickDodge(") && mn.Contains("_mGuessSwingSeq")
                 && mn.Contains("t.StandClear = co.State == CommitBodyState.Side && co.MoveX == 0f && co.MoveY == 0f;")

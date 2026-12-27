@@ -6,14 +6,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   VITALS_FACTS_V, readVitalsFacts, hpRatio, tileOf,
-  downsNearFromVitals, openGraves, lastFightEnemy, lastFellTile, lastDownKiller,
+  downsNearFromVitals,
 } from '../vitalsfacts.mjs';
 import { splitBrief, dropRules, composeBrief } from '../select-brief.mjs';
 import { STATES, situationsOf, retrieve, loadTable, DOWN_RADIUS, DOWN_RECENT_H } from '../select-retrieve.mjs';
 import { createSelector } from '../select.mjs';
-import { situationState, fallbackQueries, codeQueries } from '../front.mjs';
 import { vitalsFrom } from './vitals-fixture.mjs';
-import { goalFrom } from './goal-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const briefRaw = fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8');
@@ -57,7 +55,7 @@ const validV1 = vitalsFrom({
     'VF2 strict readSide rejects missing, version mismatch, bad hp, and corrupted required fields');
 }
 
-// ---- 2. Query helpers (hpRatio, tileOf, downsNearFromVitals 5/9 keys, openGraves, lastFightEnemy, lastFellTile, lastDownKiller)
+// ---- 2. Query helpers (hpRatio, tileOf, downsNearFromVitals 5/9 keys)
 {
   const low = readVitalsFacts(vitalsFrom({ state: { body: { me: { hp: '59/100', tile: '-4,6' } } } }));
   const okHp = readVitalsFacts(vitalsFrom({ state: { body: { me: { hp: '60/100', tile: '0,0' } } } }));
@@ -89,23 +87,6 @@ const validV1 = vitalsFrom({
     && d1.n === 3 && d1.recent === 3 && d1.total === 4 && d1.at === '-61,20' && !d1.at.startsWith('tile:')
     && d1.tied === true && JSON.stringify(d1.idx) === '[1,2,3]',
     'VF6 downsNearFromVitals returns 9 keys, non-tile at, original vf.downs idx', JSON.stringify(d1));
-
-  // openGraves (itemsCount), lastFightEnemy, lastFellTile, lastDownKiller
-  const vfFull = readVitalsFacts({
-    ...validV1,
-    fights: [{ unix: 1796484398, ago_s: 2, secs: 1.4, top_enemy: 'MushroomBrute', enemies: { MushroomBrute: 1 }, fell: {}, downs: 0, damage: 72, end_hp: 48, max_hp: 120 }],
-    downs: [{ unix: 1796483500, wall: '2026-12-06 00:11:40', spot: [-61.2, 20.4], killer: 'SlimeBoss', enemies: ['SlimeBoss'] }],
-    losses: [
-      { down: 1, ago_s: 900, fell: [-61, 20], items_count: 3, grave: { found: true, gone: false, state: '남아 있음(마지막으로 본 때 기준)', at: [-62, 11], recover_downs: 0 }, ground_left: true, ground_near: 'tile:-62,11' },
-      { down: 2, ago_s: 100, fell: [-10, 5], items_count: 1, grave: { found: true, gone: true, state: '없어짐(그 자리에서 더는 보이지 않음)', at: [-10, 5], recover_downs: 0 }, ground_left: false, ground_near: '' },
-    ],
-  });
-  const gs = openGraves(vfFull);
-  ok(gs.length === 1 && gs[0].at === 'tile:-62,11' && gs[0].itemsCount === 3
-    && lastFightEnemy(vfFull) === 'MushroomBrute'
-    && lastFellTile(vfFull) === 'tile:-10,5'
-    && lastDownKiller(vfFull) === 'SlimeBoss',
-    'VF7 openGraves(itemsCount), lastFightEnemy, lastFellTile, lastDownKiller');
 }
 
 // ---- 3. No fallback to report text (even if report text says low hp / graves / fights / downs)
@@ -131,10 +112,6 @@ const validV1 = vitalsFrom({
   const sitUnk = situationsOf({ ...lyingReport, wake: { trigger: 'back_up' } }, table, [], null, null);
   ok(!sitUnk.situations.includes('low_hp') && !sitUnk.situations.includes('lost_items') && !sitUnk.situations.includes('downs_repeat'),
     'VF8 situationsOf never falls back to report text when vitals_facts is missing', sitUnk.situations.join(','));
-  ok(!situationState(lyingReport, { vitalsFacts: null }).includes('남은 무덤')
-    && JSON.stringify(fallbackQueries({ ...lyingReport, wake: { trigger: 'fight_end' } }, { vitalsFacts: null })) === '[]'
-    && JSON.stringify(codeQueries({ ...lyingReport, wake: { trigger: 'back_up' } }, { vitalsFacts: null })) === '[{"q":"near","place":"here","radius":24,"show":["down","fight","avoid"]},{"q":"when","ago_min":[30,0],"kind":"down"}]',
-    'VF9 front.mjs situationState / fallbackQueries / codeQueries never fall back to report text');
 }
 
 // ---- 4. Conservative safety-chunk retention on !vf.known and 3-tier priority (!vf.known < hints.drop < ask)
@@ -174,13 +151,6 @@ const validV1 = vitalsFrom({
   ok(s2.log.situations.includes('low_hp') && s2.log.sections.includes('b.avoid') && s2.log.vitals_facts_warning === undefined,
     'VF13 scene 2 (low_hp): low_hp situation active, b.avoid kept, no warning');
 
-  // Scene 3: short fight_end (< 2s, endHp < 50%) -> fallbackQueries about MushroomBrute
-  const s3Rep = { wake: { trigger: 'fight_end' }, timeline: [], state: { work: { plan: { step: 1, of: 1, now: 'home', next: [] } }, body: {}, world: {} }, recent: {} };
-  const s3Vf = { ...validV1, fights: [{ unix: 1796484398, ago_s: 2, secs: 1.4, top_enemy: 'MushroomBrute', enemies: { MushroomBrute: 1 }, fell: {}, downs: 0, damage: 72, end_hp: 48, max_hp: 120 }] };
-  const s3Fq = fallbackQueries(s3Rep, { vitalsFacts: s3Vf, goalFacts: goalFrom(s3Rep) });
-  ok(JSON.stringify(s3Fq) === '[{"q":"about","target":"MushroomBrute"},{"q":"goal","key":"g:home"}]',
-    'VF14 scene 3 (short fight_end): fallbackQueries uses vitals_facts top_enemy', JSON.stringify(s3Fq));
-
   // Scene 4: back_up 3 downs + grave items_count 3 + ground leftover
   const s4Rep = {
     wake: { trigger: 'back_up' },
@@ -199,9 +169,7 @@ const validV1 = vitalsFrom({
   };
   const s4Vf = vitalsFrom(s4Rep, { can_recover_grave: true });
   const s4 = retrieve(s4Rep, { game: null, view: null, table, vitalsFacts: s4Vf });
-  ok(s4.situations.includes('downs_repeat') && s4.situations.includes('lost_items')
-    && situationState(s4Rep, { vitalsFacts: s4Vf }).includes('남은 무덤: tile:-62,11(3종)')
-    && JSON.stringify(codeQueries(s4Rep, { vitalsFacts: s4Vf })).includes('"target":"SlimeBoss"'),
+  ok(s4.situations.includes('downs_repeat') && s4.situations.includes('lost_items'),
     'VF15 scene 4 (back_up): all served by vitals_facts');
 
   // Scene 6: corrupted vitals_facts logs vitals_facts_warning and keeps varying safety chunks (b.avoid) vs healthy control

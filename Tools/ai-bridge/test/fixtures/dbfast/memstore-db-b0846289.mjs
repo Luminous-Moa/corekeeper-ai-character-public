@@ -37,7 +37,8 @@ import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import * as kg from '../../../../knowledge/kg.mjs';
 import { FileStore, MemIndex, chatLine, chatTake, extraOf, sortSpatial } from '../../../memstore.mjs';
-import { NOTICE_KEEP, talkNames } from '../../../memderive.mjs';
+import { talkNames } from '../../../memderive.mjs';
+const NOTICE_KEEP = Infinity;   // (every notice is kept now)
 
 // DbStore reads schema 5 only (design v2 2.3: event_places, the roles, the station view; B11 design 2.3: utterances.line_json).
 // A schema-4 file is a fallback (schema); the mod migrates it to 5 at its next open.

@@ -240,5 +240,89 @@ public static class GoalCompletionTests
             && !new AIGoal { kind = GoalKind.None }.IsReal
             && new AIGoal { kind = GoalKind.Unequip }.IsReal,
             "GoalKind.Free is never treated as an active real goal while active kinds such as Unequip remain real");
+
+        // GC-GOTO-LOST: CheckDone ends goto immediately on confirmed target loss, prefers arrival completion, and holds during combat.
+        Harness.Reset(); AIBrain.SetCombatForTest(false);
+        AIPlanner.Cur.Plan.Set("goto-lost-plan", new List<PlanStep>
+        {
+            new PlanStep("goto", "", 1, "ore:TinOre@159,47"),
+            new PlanStep("gather", "TinOre", 5)
+        });
+        AIGoals.SetGoal(world, player, GoalKind.Goto, ObjectID.None, "", 1, "goto-lost-plan", where: "ore:TinOre@159,47");
+        var moveRun = new ProbeSkill("dig:159,47");
+        AIBody.StartSkill(world, player, moveRun, 0f);
+        AIGoalFeatures.TargetLost = true;
+        AIGoalFeatures.TargetLostItems = new[] { "TinOre" };
+        bool endedLost = AIGoals.CheckDone(world, player, 1.0f);
+        check(endedLost && !AIGoals.Goal.IsReal && moveRun.Status == SkillStatus.Cancelled
+            && AIPlanner.Cur.Plan.IsHeld && AIPlanner.EndReports == 1
+            && AIGoals.LastCleared.Outcome == "blocked" && AIGoals.LastCleared.Cls == "wrong_where",
+            $"GC-GOTO-LOSTa: goto target loss ends immediately via EndBlocked, cancels running move, holds plan, and reports once (ended={endedLost}, held={AIPlanner.Cur.Plan.IsHeld}, reports={AIPlanner.EndReports}, out={AIGoals.LastCleared.Outcome}/{AIGoals.LastCleared.Cls})");
+
+        Harness.Reset(); AIBrain.SetCombatForTest(false);
+        AIPlanner.Cur.Plan.Set("goto-arr-plan", new List<PlanStep>
+        {
+            new PlanStep("goto", "", 1, "ore:TinOre@159,47"),
+            new PlanStep("gather", "TinOre", 5)
+        });
+        AIGoals.SetGoal(world, player, GoalKind.Goto, ObjectID.None, "", 1, "goto-arr-plan", where: "ore:TinOre@159,47");
+        AIGoalFeatures.Done = true;
+        AIGoalFeatures.TargetLost = true;
+        bool endedArr = AIGoals.CheckDone(world, player, 1.0f);
+        AIPlanner.TickNextStep(world, player, 1.1f);
+        check(endedArr && AIGoalFeatures.TryEndTargetLostCalls == 0 && AIGoals.LastCleared.Outcome == "completed"
+            && AIGoals.Goal.kind == GoalKind.Gather && AIPlanner.Cur.Plan.Index == 1,
+            $"GC-GOTO-LOSTb: observed arrival wins over TryEndTargetLost and advances plan (ended={endedArr}, lostCalls={AIGoalFeatures.TryEndTargetLostCalls}, out={AIGoals.LastCleared.Outcome})");
+
+        Harness.Reset(); AIBrain.SetCombatForTest(true);
+        AIGoals.SetGoal(world, player, GoalKind.Goto, ObjectID.None, "", 1, "goto-combat", where: "ore:TinOre@159,47");
+        AIGoalFeatures.TargetLost = true;
+        bool combatLost = AIGoals.CheckDone(world, player, 1.0f);
+        AIGoalFeatures.Done = true;
+        bool combatDone = AIGoals.CheckDone(world, player, 2.0f);
+        check(!combatLost && !combatDone && AIGoals.Goal.IsReal,
+            $"GC-GOTO-LOSTc: combat holds both target-lost and arrival endings (lost={combatLost}, done={combatDone}, real={AIGoals.Goal.IsReal})");
+
+        // GC-GOTO-MOVEPICK-WAIT: MoveScriptPick returns early without pending pick, suppresses CheckGoalAfterBuild, and asks CheckSoon.
+        foreach (var verdict in new[]
+        {
+            GoalTargetVerdict.Lost("ore:TinOre@159,47 — 지금 보이는 칸에 그 광석이 없음", StepWhy.WrongWhere, "TinOre"),
+            GoalTargetVerdict.Arrived("광석 TinOre (159,47) 도착(0.8칸)")
+        })
+        {
+            Harness.Reset(); AIBrain.SetCombatForTest(false);
+            AIGoals.SetGoal(world, player, GoalKind.Goto, ObjectID.None, "", 1, "goto-wait", where: "ore:TinOre@159,47");
+            AIGoals.CheckDone(world, player, 10.0f);
+            bool dueBefore = AIBrain.GoalCheckDueForTest(10.1f);
+            AIPlaceGoal.EvaluateGotoTargetHook = (w, p) => verdict;
+            var prep = new AIBrain.Preparation
+            {
+                Trigger = "periodic",
+                Observation = new AIObservation(),
+                Candidates = new List<AICandidate>
+                {
+                    new AICandidate { value = "1", kind = "explore", key = "explore:10,0" },
+                    new AICandidate { value = "2", kind = "wait", key = "wait" }
+                },
+            };
+            AIBrain.RunCompletePrepForTest(world, player, 10.1f, prep);
+            bool dueAfter = AIBrain.GoalCheckDueForTest(10.1f);
+            check(!dueBefore && dueAfter && !AIBrain.MovePendingForTest && AIBrain.MoveLastDecisionForTest == null
+                && AIBrain.StepScriptSuppressAfterBuildCheckForTest(),
+                $"GC-GOTO-MOVEPICK-WAIT({verdict.Status}): MoveScriptPick skips explore/pending, suppresses CheckGoalAfterBuild, and triggers CheckSoon (due={dueBefore}->{dueAfter}, pending={AIBrain.MovePendingForTest}, sup={AIBrain.StepScriptSuppressAfterBuildCheckForTest()})");
+        }
+
+        // GC-GOTO-APPLY-DROP: MoveScriptApply rechecks EvaluateGotoTarget and drops pending replan/pick when target is no longer Valid.
+        Harness.Reset(); AIBrain.SetCombatForTest(false);
+        AIGoals.SetGoal(world, player, GoalKind.Goto, ObjectID.None, "", 1, "goto-apply-drop", where: "ore:TinOre@159,47");
+        AIGoals.CheckDone(world, player, 10.0f);
+        bool applyDueBefore = AIBrain.GoalCheckDueForTest(10.1f);
+        var pendingPick = new AICandidate { value = "1", kind = "explore", key = "explore:10,0" };
+        AIBrain.PrepareMoveApplyForTest(new MoveRunPick { Rule = "M-목적지쪽탐험", Replan = true, ReplanReason = "탐험 막힘" }, new AIObservation(), false, false, pendingPick);
+        AIPlaceGoal.EvaluateGotoTargetHook = (w, p) => GoalTargetVerdict.Lost("ore:TinOre@159,47 — 동료가 그 칸에 광석이 없음을 확인해 기억에서 지움", StepWhy.WrongWhere, "TinOre");
+        AIBrain.RunMoveApplyForTest(world, player, 10.1f);
+        bool applyDueAfter = AIBrain.GoalCheckDueForTest(10.1f);
+        check(!applyDueBefore && applyDueAfter && AIPlanner.Replans == 0 && AIBody.StartSkillCalls == 0,
+            $"GC-GOTO-APPLY-DROP: MoveScriptApply drops stale pick/replan when goto target turns Lost before apply (due={applyDueBefore}->{applyDueAfter}, replans={AIPlanner.Replans}, skills={AIBody.StartSkillCalls})");
     }
 }

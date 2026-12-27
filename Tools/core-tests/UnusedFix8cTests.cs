@@ -168,13 +168,13 @@ public static class UnusedFix8cRepairTests
         foreach (var c in pe.Order) c.Note(refused, new ChestBlock(StepWhy.BagNoRoom, "가방 자리 없음"));
         var fullBag = AIRepairFacts.ScrapBlock(pe, chests, 4, false, refused, 100);
         Check(fullBag.Kind == StepWhy.BagNoRoom && fullBag.Words.Contains("36개") && fullBag.Words.Contains("30개")
-            && !fullBag.Words.Contains("모자람") && mt.Contains("foreach (var c in plan.Order)") && mt.Contains("c.Note(blocks, refused)"),
+            && !fullBag.Words.Contains("모자람") && mt.Contains("foreach (var c in next.Plan.Order)") && mt.Contains("c.Note(blocks, refused, next.Item)"),
             "하-a2 rows refused for lack of bag room retain actual stock and quota: " + fullBag.Words);
         Check(AIRepairFacts.KeepFor(true, "repair", true, 4) == 4 && AIRepairFacts.KeepFor(true, "upgrade", true, 4) == 0 && AIRepairFacts.KeepFor(false, "repair", true, 4) == 0 && AIRepairFacts.KeepFor(true, "repair", false, 4) == 0 && AIRepairFacts.KeepFor(true, "repair", true, -1) == 0,
             "하-a3 tidy keeps the ScrapPart only for the open repair goal it was read under (not upgrade, not another goal, not an old revision)");
         string bp = BagTidyTests.Src("AIBasePlan.Moves.cs");
-        Check(bp.Contains("public static int Carried(string member, string item) => CarriedForMove(member, item) + AIMaintenance.RepairKeep(member, item);") && mt.Contains("if (chosen.Mode == \"repair\" && chosen.MatchesGoal)")
-            && mt.Contains("var me = AIAgent.Cur; if (me == null || member != me.Name || item != ObjectID.ScrapPart.ToString()) return 0;"),
-            "하-a3 wiring: the repair goal's ScrapPart cost noted when it is read; AIBasePlan.Carried (every tidy path's 'not tidied' count) adds it for this member's ScrapPart only");
+        Check(bp.Contains("public static int Carried(string member, string item) => CarriedForMove(member, item) + AIMaintenance.RepairKeep(member, item);") && mt.Contains("if (AIMaintenanceRules.InPlace(chosen.Mode) && chosen.MatchesGoal) NoteGoalCost(s, request);")
+            && mt.Contains("var me = AIAgent.Cur; if (me == null || member != me.Name) return 0;") && mt.Contains("!s.GoalCostNeed.TryGetValue(item, out int need)"),
+            "하-a3 wiring: the goal's cost items noted when the cost is read; AIBasePlan.Carried (every tidy path's 'not tidied' count) adds them for this member only");
     }
 }

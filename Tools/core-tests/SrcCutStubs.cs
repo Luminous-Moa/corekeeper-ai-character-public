@@ -2,6 +2,16 @@
 // the fields and calls those members use. The cut code itself is the brain file's; the stubs stand for the game and the ECS.
 using System.Collections.Generic;
 
+// what the cut members of any scene ask of the gear sets: a member with none
+public static class AIGearSets
+{
+    public static bool Filling => false;
+    public static bool PickOnly(PlanStep st) => false;
+    public static string WeaponNow => null;
+    public static bool Judge(object server, object player, float now) => false;
+    public static bool Apply(object server, object player, string json, List<string> why) => true;
+}
+
 namespace SrcCut
 {
     // AISkill.cs: the fields a step's end is carried up with (Carry, CarryStop are the cut ones)

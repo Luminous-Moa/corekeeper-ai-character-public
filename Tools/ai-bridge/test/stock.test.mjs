@@ -154,6 +154,19 @@ console.log('ST2. body.stock v2 as the mod sent it');
     && stHostile.bases.get('tile:10,20')?.label === ''
     && stHostile.stations[0].key === '' && stHostile.chests[0].base === '',
     'readStock safely handles non-string label/key objects with null prototype or null toString without throwing');
+
+  // Optional boss_reward flag on chests[] parses to boolean bossReward (default false when absent)
+  const stBoss = readStock({
+    ...stock,
+    chests: [
+      { key: 'chest:ShamanBossChest@-295,10', id: 'ShamanBossChest', x: -295, y: 10, base: '', boss_reward: true },
+      { key: 'chest:CopperChest@1,2', id: 'CopperChest', x: 1, y: 2, base: '' },
+    ],
+  });
+  ok(stBoss.has && stBoss.chests.length === 2
+    && stBoss.chests[0].bossReward === true
+    && stBoss.chests[1].bossReward === false,
+    'readStock parses optional chests[].boss_reward into boolean bossReward');
 }
 
 const { game } = findGame();

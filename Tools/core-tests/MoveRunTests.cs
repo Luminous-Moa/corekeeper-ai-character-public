@@ -65,7 +65,7 @@ public static class MoveRunTests
             Program.Check(new MoveRunState(2).Decide(L(Ctl("wait")), facts, P).WorkWay.id == 0, "pending never borrows a previous route");
         }
         Registry(); Names(); KeepAndAnswer(); DigAndKnown(); Fold(); SelfRecovery(); Interrupts(); GivenUpOnly(); AheadWayIn(); PickRecord(); EndNote();
-        HaltTable(); Wiring(); Review4(); SideDig(); SideMemory(); HeldEnds(); Stage2WalkIntegration();
+        HaltTable(); Wiring(); Review4(); SideDig(); SideMemory(); HeldEnds(); Stage2WalkIntegration(); FarWalk();
     }
 
     static void Registry()
@@ -110,6 +110,141 @@ public static class MoveRunTests
         var p2 = st.Decide(rows2, F(3f, 0f, 8f), P);
         Program.Check(p2.Index == 0 && p2.Rule == "M-갈래유지" && p2.Why.Contains("정한 갈래 끝(30,0"), $"MV 2-1: with a head held the exit on its way is kept (M-갈래유지), not the nearer one: {p2.Rule} '{p2.Why}'");
         Program.Check(st.ByRule.Keys.All(k => k.StartsWith("M-", StringComparison.Ordinal)) && !p.Why.Contains("R6") && !p2.Why.Contains("캘 대상"), "MV 2-0: every rule of an exploration pick is named M-…, no gather word in the reason: " + string.Join(", ", st.ByRule.Keys));
+    }
+
+    static MoveRow FarTo(int x, int y) => new MoveRow { Kind = "farwalk", Key = $"far:{x},{y}", ExKey = $"far:{x},{y}", Dist = Math.Abs(x) + Math.Abs(y), X = x, Y = y, Progress = true };
+    static MoveRunFacts Far(MoveRunFacts f, FarFound found, bool held = false, int left = -1, string off = "", bool goal = false, bool arrived = false, bool stay = false, (int x, int y)[] exits = null)
+    {
+        f.Far = new FarMoveFacts { Found = found, Held = held, WalkLeft = left, Off = off, GoalAngle = goal, GoalArrived = arrived, Stay = stay, Exits = exits };
+        return f;
+    }
+    // MV far: walking over remembered ground to a far edge of the seen map (MoveRunFacts.Far; the destination itself is Core/AIFarExplore.cs, FE)
+    static void FarWalk()
+    {
+        var P = MoveRunTests.P.Clone(); P.FarSearchWaitSeconds = 5f;
+        const string key = "far:100,0";
+        var known = Exit(-4, 0, 3, 0, 0, 0, known: true); var near = Exit(10, 0, 5, 20, 30, 0); var to = FarTo(100, 0);
+        var cont = Ctl("continue", key); var stop = Ctl("stop_action", "control:stop:7"); var wait = Ctl("wait");
+        MoveRunState Left(out MoveRunPick picked) { var s = new MoveRunState(5); picked = s.Decide(L(known, to, wait), Far(F(0f, 0f, 0f), FarFound.Ready), P); return s; }
+
+        // nothing near: the far destination; a near new exit first; the known exits only when nothing far is reached
+        var st = Left(out var p);
+        var p1 = new MoveRunState(5).Decide(L(known, near, to, wait), Far(F(0f, 0f, 0f), FarFound.Ready), P);
+        var p2 = new MoveRunState(5).Decide(L(known, wait), Far(F(0f, 0f, 0f), FarFound.Zero), P);
+        var p3 = new MoveRunState(5).Decide(L(known, wait), Far(F(0f, 0f, 0f), FarFound.None), P);
+        Program.Check(p.Index == 1 && p.Rule == "M-먼새땅으로" && !p.Nothing && !p.Replan && st.CommitCat == MoveRunState.CatFar && p.FarExits != null && p1.Index == 1 && p1.Rule == "M-걸어서새곳" && p2.Rule == "M-가본출구"
+            && p3.Rule == "M-먼새땅찾는중" && p3.FarWanted && p3.FarWaiting && !p3.Nothing, $"MV far 9: nothing near — a far destination ({p.Rule}), a near new exit first ({p1.Rule}), a known exit only with none far ({p2.Rule}); looked for when it is first wanted ({p3.Rule})");
+
+        // on the way: a new exit lets it go, a dig does not, nor an exit known when it left, nor any while the goal's own direction is not reached
+        MoveRunPick Going(List<MoveRow> rows, Func<MoveRunFacts, MoveRunFacts> facts) { var s = Left(out _); return s.Decide(rows, facts(F(3f, 5f, 0f, running: key)), P); }
+        var g1 = Going(L(cont, stop, near), f => Far(f, FarFound.Ready, true, 95));
+        var g2 = Going(L(cont, stop, near), f => Far(f, FarFound.Ready, true, 95, exits: new[] { (30, 0) }));
+        var g2b = Going(L(cont, stop, Exit(-20, 0, 5, 20, 34, 3)), f => Far(f, FarFound.Ready, true, 95, exits: new[] { (30, 0) }));   // the same new ground from another room's door
+        var g2c = Going(L(cont, stop, Exit(30, 0, 5, 20, 60, 0)), f => Far(f, FarFound.Ready, true, 95, exits: new[] { (30, 0) }));      // other ground past a door that stands where the known one was seen
+        var g3 = Going(L(cont, stop, Dig(3, 3, true)), f => Far(f, FarFound.Ready, true, 95));
+        var g4 = Going(L(cont, stop, near), f => Far(f, FarFound.Ready, true, 95, goal: true));
+        var g5 = Going(L(cont, stop, near), f => Far(f, FarFound.Ready, true, 95, stay: true));
+        var g6 = Going(L(cont, stop, near, FarTo(-100, 0)), f => Far(f, FarFound.Ready, true, 95, off: "angle", goal: true));
+        var g7 = Going(L(cont, stop, near), f => Far(f, FarFound.Ready, true, 5, off: "arrived", goal: true));
+        Program.Check(g7.FarOff == "arrived" && g7.Index == 2 && g7.Rule == "M-걸어서새곳" && !g7.FarWanted, $"MV far 10: the goal's first destination reached: the near ground at once, no other far one is looked for ({g7.Rule})");
+        Program.Check(g2c.FarOff == "new-exit" && g1.FarOff == "new-exit" && g1.Index == 2 && g1.Rule == "M-걸어서새곳" && new[] { g2, g2b, g3, g4, g5 }.All(x => x.Index == 0 && x.Rule == "M-먼새땅계속" && x.FarOff == "") && g6.FarOff == "angle" && g6.Index == 3 && g6.Rule == "M-먼새땅으로",
+            $"MV far 10: a new exit ends the far walk ({g1.Rule}), not one known when it left, a dig, the goal's first way or a destination taken again; another direction changes the destination at once ({g6.Rule})");
+        MoveRunFacts Digging(MoveRunFacts f) { f.DigMode = true; return f; }
+        var d1 = new MoveRunState(5).Decide(L(near, to, Dig(3, 3, true), wait), Far(Digging(F(0f, 0f, 0f)), FarFound.Ready, goal: true), P);
+        var d2 = new MoveRunState(5).Decide(L(near, to, wait), Far(Digging(F(0f, 0f, 0f)), FarFound.Ready, goal: true), P);
+        var d3 = new MoveRunState(5).Decide(L(near, to, Dig(3, 3, true), wait), Far(F(0f, 0f, 0f), FarFound.Ready, goal: true), P);
+        Program.Check(d1.Index == 2 && d1.Rule == "M-파서새곳" && d2.Index == 1 && d2.Rule == "M-먼새땅으로" && d3.Index == 1, $"MV far 10: the goal's direction comes before the near exits, a digging exploration's digs before it: {d1.Rule}, {d2.Rule}, {d3.Rule}");
+
+        MoveRunFacts Pending(MoveRunFacts f) { f.DigMode = true; f.BlindPending = true; return f; }
+        var stp = new MoveRunState(5); var pend = new List<string>(); foreach (float t in new[] { 0f, 2f, 14f, 15f }) pend.Add(stp.Decide(L(near, to, wait), Far(Pending(F(t, 0f, 0f)), FarFound.Ready, goal: true), P).Rule);
+        Program.Check(string.Join(",", pend) == "M-채굴후보대기,M-채굴후보대기,M-채굴후보대기,M-먼새땅으로", $"MV far 10: the digs still looked for hold a digging exploration 15 s in all: {string.Join(",", pend)}");
+
+        // progress: the steps left
+        var st4 = Left(out _); bool kept = true;
+        for (int t = 3; t <= 159; t += 3) { var q = st4.Decide(L(cont, stop), Far(F(t, 0f, 0f, running: key), FarFound.Ready, true, 300 - t), P); kept &= q.Rule == "M-먼새땅계속" && !q.Replan; }
+        var st5 = Left(out _); MoveRunPick stuck = null;
+        foreach (int t in new[] { 3, 10, 20, 31 }) stuck = st5.Decide(L(cont, stop), Far(F(t, 0f, 0f, running: key), FarFound.Ready, true, 90), P);
+        Program.Check(kept && st4.StallSteps == 0 && st4.Replans == 0 && stuck.FarOff == "stall" && stuck.Index == 1 && st5.StallSteps == 1 && st5.WayLeftOut(key, 32f),
+            $"MV far 11: 150 s over seen ground with the steps left falling is no stall (steps {st4.StallSteps}, replans {st4.Replans}); 30 s in place lets the destination go and leaves it out ({stuck.Rule})");
+
+        // cut short: the same destination again, before a dig; let go when pushed back
+        var st6 = Left(out _); var again = st6.Decide(L(Dig(3, 3, true), to, wait), Far(F(5f, 20f, 0f), FarFound.Ready, true), P);
+        MoveRunFacts Peer(MoveRunFacts f) { f.PeerGraveBusy = true; return f; }
+        var st7 = Left(out _); var grave = st7.Decide(L(cont, stop, wait), Far(Peer(F(3f, 5f, 0f, running: key)), FarFound.Ready, true, 95), P); var after = st7.Decide(L(to, wait), Far(F(9f, 5f, 0f), FarFound.Ready, true), P);
+        var fled = Left(out _).Decide(L(to, wait), Far(F(5f, 20f, 0f), FarFound.None, true, off: "fled"), P);
+        var exit = Left(out _).Decide(L(near, to, wait), Far(F(5f, 5f, 0f), FarFound.Ready, true), P);
+        var hungry = new MoveRunState(5); hungry.Way.NoteFlight(50f, 0f, CombatFleeCause.Health, 0f, FightSpotParams.Default);
+        var food = new MoveRow { Kind = "eat", Key = "eat:1", ExKey = "eat:1", Heal = true, HealHp = 100 };
+        var e1 = hungry.Decide(L(to, food, wait), Far(F(1f, 0f, 0f, hp: 60), FarFound.Ready, true), P); var e2 = hungry.Decide(L(to, food, wait), Far(F(5f, 0f, 0f, hp: 60), FarFound.Ready, true), P);
+        Program.Check(again.Index == 1 && !again.FarWanted && again.FarOff == "" && grave.Rule == "M-동행무덤대기" && grave.Index == 1 && grave.FarOff == "" && after.Index == 0 && after.FarOff == "" && fled.FarOff == "fled" && fled.Rule == "M-먼새땅찾는중"
+            && exit.FarOff == "new-exit" && exit.Index == 0 && e1.Index == 1 && e1.Rule == "M-돌아가기전먹기" && e2.Index == 0,
+            $"MV far 12: after a meal or a fight the same destination, a mate's grave waited for on the way ({grave.Rule}); pushed back it is let go ({fled.Rule}); past a fight spot it eats first ({e1.Rule})");
+
+        // a danger on the way: it stands off it, then lets the destination go and leaves it out; one only picked is changed for another at once
+        MoveRow Hot(MoveRow r) { r.InHotZone = true; r.HotZoneWhy = "사격선"; return r; }
+        var st11 = Left(out _);
+        var h1 = st11.Decide(L(Hot(Ctl("continue", key)), stop, wait), Far(F(3f, 5f, 0f, running: key), FarFound.Ready, true, 95), P);
+        var h2 = st11.Decide(L(Hot(FarTo(100, 0)), wait), Far(F(10f, 5f, 0f), FarFound.Ready, true), P);
+        var h3 = st11.Decide(L(Hot(FarTo(100, 0)), wait), Far(F(18.5f, 5f, 0f), FarFound.Ready, true), P);
+        var st12 = Left(out _); st12.Decide(L(Hot(Ctl("continue", key)), stop, wait), Far(F(3f, 5f, 0f, running: key), FarFound.Ready, true, 95), P);
+        var h4 = st12.Decide(L(FarTo(100, 0), wait), Far(F(10f, 5f, 0f), FarFound.Ready, true), P);
+        var st13 = new MoveRunState(5); var h5 = st13.Decide(L(Hot(FarTo(100, 0)), wait), Far(F(0f, 0f, 0f), FarFound.Ready), P);
+        Program.Check(MoveRunState.IsDangerWaitRule(h1.Rule) && h1.Index == 2 && h1.FarOff == "" && MoveRunState.IsDangerWaitRule(h2.Rule) && h2.FarOff == "" && h3.FarOff == "danger" && h3.FarWanted && st11.WayLeftOut(key, 19f) && h4.Rule == "M-먼새땅으로" && h4.Index == 0
+            && h5.FarShut && h5.FarWanted && h5.FarOff == "" && st13.WayLeftOut(key, 1f), $"MV far 12: a danger on the far way: {h1.Rule}, {h2.Rule}, after 15 s let go ({h3.FarOff}); gone, the way goes on ({h4.Rule}); one only picked is left out ({h5.Rule})");
+
+        // (a build with a walk or a far row in it offers no "wait": nothing is picked, and the wiring stops the walk)
+        var st16 = Left(out _); var h6 = st16.Decide(L(Hot(Ctl("continue", key)), stop), Far(F(3f, 5f, 0f, running: key), FarFound.Ready, true, 95), P);
+        var h7 = st16.Decide(L(Hot(FarTo(100, 0))), Far(F(10f, 5f, 0f), FarFound.Ready, true), P); var h8 = st16.Decide(L(FarTo(100, 0)), Far(F(11f, 5f, 0f), FarFound.Ready, true), P);
+        Program.Check(new[] { h6, h7 }.All(x => x.Index < 0 && MoveRunState.IsDangerWaitRule(x.Rule) && !x.Nothing) && h8.Index == 0 && h8.Rule == "M-먼새땅으로", $"MV far 12: with no wait offered the danger is stood off all the same: {h6.Rule}, {h7.Rule}, {h8.Rule}");
+
+        // the search takes long: a known exit is walked to its end, then the search is stood for again
+        var goK = Ctl("continue", known.Key); var st14 = new MoveRunState(5); var slow = new List<string>();
+        void Slow(float t, FarFound found, string run, bool held, params MoveRow[] rows) { var q = st14.Decide(L(rows), Far(F(t, 0f, 0f, running: run), found, held), P); slow.Add(q.Rule); }
+        Slow(0f, FarFound.Searching, "", false, known, wait); Slow(5f, FarFound.Searching, "", false, known, wait); Slow(12f, FarFound.Searching, "", false, known, wait); Slow(18f, FarFound.Ready, "", false, known, wait); Slow(19f, FarFound.Ready, "", false, known, to, wait);
+        Program.Check(string.Join(",", slow) == "M-먼새땅찾는중,M-가본출구,M-먼새땅찾는중,M-먼새땅찾는중,M-먼새땅으로", $"MV far 13: a search over 5 s: one known exit, then stood for again, and left once it is there: {string.Join(",", slow)}");
+        st14 = Left(out _); slow.Clear();
+        Slow(3f, FarFound.None, "", true, known, wait); Slow(8f, FarFound.None, "", true, known, wait); Slow(11f, FarFound.None, known.Key, true, goK, stop); Slow(12f, FarFound.Ready, known.Key, true, goK, stop, to);
+        Program.Check(string.Join(",", slow) == "M-먼새땅찾는중,M-가본출구,M-탐험계속,M-먼새땅으로", $"MV far 13: back to the held destination: the known exit walked meanwhile is not stopped until the way is there: {string.Join(",", slow)}");
+
+        // with nothing held, the next room's exits asked while the known exit is walked to: no known one is picked while the far search goes on
+        MoveRow Turn(int x, bool isNew = false) => Exit(x, 0, 5, 20, x + 30, 0, kind: "travel_turn", known: !isNew);
+        MoveRunState Known5(out MoveRow exit0) { exit0 = Exit(-4, 0, 3, 0, 0, 0, known: true); var s = new MoveRunState(5); s.Decide(L(exit0, wait), Far(F(0f, 0f, 0f), FarFound.Searching), P); s.Decide(L(exit0, wait), Far(F(5f, 0f, 0f), FarFound.Searching), P); return s; }
+        MoveRunPick Ask(FarFound found, params MoveRow[] more) { var s = Known5(out var e0); var rows = L(Ctl("continue", e0.Key), stop, Turn(-20)); rows.AddRange(more); return s.Decide(rows, Far(F(8f, -2f, 0f, running: e0.Key), found), P); }
+        var a1 = Ask(FarFound.Searching); var a2 = Ask(FarFound.Asking); var a3 = Ask(FarFound.None); var a4 = Ask(FarFound.Ready, to); var a5 = Ask(FarFound.Searching, Turn(-25, true)); var a6 = Ask(FarFound.Zero);
+        Program.Check(new[] { a1, a2, a3 }.All(x => x.Index == 0 && x.Rule == "M-탐험계속" && x.FarWanted && !x.Nothing) && a4.Index == 3 && a4.Rule == "M-먼새땅으로" && a5.Index == 3 && a5.Rule == "M-걸어서새곳" && a6.Index == 2,
+            $"MV far 13: the next room asked ahead on the way to a known exit: the walk goes on alone ({a1.Rule}, {a2.Rule}, {a3.Rule}), a far row ({a4.Rule}) or a new exit ({a5.Rule}) is taken, a known one once there is nothing far ({a6.Rule})");
+        // at its end the body stands for the search 5 s again, then walks to another known exit, and so on: it never stands for good
+        var st17 = Known5(out var e1st); var ends5 = new List<string>();
+        void At(float t, int x, string run, params MoveRow[] rows) => ends5.Add(st17.Decide(L(rows), Far(F(t, x, 0f, running: run), FarFound.Searching), P).Rule);
+        var e2nd = Exit(-24, 0, 3, 0, 0, 0, known: true); var e3rd = Exit(-44, 0, 3, 0, 0, 0, known: true);
+        At(12f, -20, e1st.Key, stop, Turn(-24)); At(13f, -20, "", e2nd, wait); At(16.9f, -20, "", e2nd, wait); At(17f, -20, "", e2nd, wait);
+        At(24f, -40, e2nd.Key, stop, Turn(-44)); At(25f, -40, "", e3rd, wait); At(28.9f, -40, "", e3rd, wait); At(29f, -40, "", e3rd, wait);
+        Program.Check(string.Join(",", ends5) == "M-먼새땅찾는중,M-먼새땅찾는중,M-먼새땅찾는중,M-가본출구,M-먼새땅찾는중,M-먼새땅찾는중,M-먼새땅찾는중,M-가본출구", $"MV far 13: each stand for the search is 5 s, a known exit between: {string.Join(",", ends5)}");
+
+        // nothing is said upward while the far destination may still come
+        var st8 = new MoveRunState(5); var w0 = st8.Decide(L(wait), Far(F(0f, 0f, 0f), FarFound.Searching), P); var w5 = st8.Decide(L(wait), Far(F(5f, 0f, 0f), FarFound.Searching), P); var w6 = st8.Decide(L(wait), Far(F(6f, 0f, 0f), FarFound.Asking), P);
+        MoveRunPick Only(FarFound found, params MoveRow[] rows) => new MoveRunState(5).Decide(L(rows), Far(F(0f, 0f, 0f), found), P);
+        var bare = Only(FarFound.Searching); var error = Only(FarFound.Error, wait); var rest = Only(FarFound.Resting, wait); var zero = Only(FarFound.Zero, wait); var shut = Only(FarFound.ZoneShut, wait);
+        Program.Check(w0.FarWaiting && w0.Rule == "M-먼새땅찾는중" && !w5.FarWaiting && w5.FarWanted && w5.Rule == "M-기다림" && w6.Rule == "M-먼방향묻는중" && new[] { w0, w5, w6, bare, error, rest }.All(x => !x.Nothing && !x.Replan) && bare.Index < 0 && bare.FarWaiting
+            && zero.Nothing && zero.Replan && zero.FarZero && shut.Nothing && shut.Replan && shut.FarZoneShut && shut.ReplanReason.Contains("위험 구역에 막힘"),
+            $"MV far 13: looking ({w0.Rule}), 5 s over ({w5.Rule}), asking ({w6.Rule}), an error, all left out for a while: not told as nothing left; none reached, or shut by the zones: told");
+        MoveRunFacts Round(MoveRunFacts f) { f.BlindRoundFor = 5f; return f; }
+        var st9 = new MoveRunState(5); var looks = new List<string>(); foreach (float t in new[] { 0f, 8f, 14f, 15f }) looks.Add(st9.Decide(L(known, to, wait), Far(Round(F(t, 0f, 0f)), FarFound.Ready), P).Rule);
+        var st10 = new MoveRunState(5); var tries = new List<string>(); foreach (float t in new[] { 0f, 10f, 15f }) { st10.Leave("exit:10,0", 45f, "시험", t); tries.Add(st10.Decide(L(near, to, wait), Far(F(t, 0f, 0f), FarFound.Ready), P).Rule); }
+        Program.Check(string.Join(",", looks) == "M-기다림,M-기다림,M-기다림,M-먼새땅으로" && string.Join(",", tries) == "M-기다림,M-기다림,M-먼새땅으로",
+            $"MV far 13: the near ground still looked at, or an exit that keeps failing, is waited for 15 s: {string.Join(",", looks)} / {string.Join(",", tries)}");
+
+        MoveRunPick excluded = null; var st15 = new MoveRunState(5); foreach (float t in new[] { 0f, 15f }) { st15.Leave("exit:10,0", 45f, "시험", t); excluded = st15.Decide(L(near, to, wait), Far(F(t, 0f, 0f), FarFound.Ready), P); }
+        Program.Check(excluded.FarExits != null && excluded.FarExits.Count == 1 && excluded.FarExits[0] == (30, 0), "MV far 10: the new exits known when it left are kept by their new ground, one left out too");
+
+        // the other steps are as they were
+        MoveRunFacts Step(GoalKind k) { var f = Far(F(0f, 0f, 0f), FarFound.Ready, true); f.Step = k; f.HasDest = true; f.DestX = 80f; f.HostKnown = true; f.HostKey = "follow:1"; f.HostX = 80f; return f; }
+        var others = new[] { GoalKind.Goto, GoalKind.Home, GoalKind.Follow }.Select(k => new MoveRunState(5).Decide(L(to, wait), Step(k), P)).ToList();
+        MoveRunFacts Still(MoveRunFacts f) { f.RunningKey = key; return f; }
+        var home = Still(Step(GoalKind.Goto)); home.Far = null; var gone = new MoveRunState(5).Decide(L(cont, stop, wait), home, P);
+        Program.Check(gone.Index == 1 && gone.Rule == "M-탐색멈춤", $"MV far: another step does not go on with an exploration's far walk ({gone.Rule})");
+        var work = Step(GoalKind.Explore); work.WorkApproach = true; others.Add(new MoveRunState(5).Decide(L(to, wait), work, P));
+        Program.Check(others.All(x => x.Index != 0 && !x.FarWanted && !x.FarWaiting && x.FarOff == ""), "MV far 14: going somewhere, home, after a host out of view and up to a work place, no far destination is taken: " + string.Join(", ", others.Select(x => x.Rule)));
     }
 
     static void KeepAndAnswer()
@@ -1130,16 +1265,23 @@ public static class MoveRunTests
         var p6 = s6.Decide(r6, Wf(2f, GoalKind.Maintenance, 100, 0f, 0f, true, false), P);
         Program.Check(!s6.PreferDig && (K(r6, p6) == e6.Key || K(r6, p6) == e6b.Key),
             $"MV stage2 PreferDig 6: non-move goal without WatchTravelLike keeps PreferDig false, picks {K(r6, p6)} ({p6.Rule})");
-        // Follow with visible or >50-tile host keeps PreferDig false even when WatchStalled is true.
+        // Off-screen Follow (>50 tiles) allows PreferDig under WatchStalled, while visible Follow keeps PreferDig false.
         var s6f = new MoveRunState(8061);
-        var ff0 = Wf(0f, GoalKind.Follow, 100, 0f, 0f, false, false);
-        ff0.HostKnown = true; ff0.HostVisible = false; ff0.HostKey = "follow:2"; ff0.HostX = 65f; ff0.HostY = 0f;
-        var ff1 = Wf(2f, GoalKind.Follow, 100, 0f, 0f, true, true);
-        ff1.HostKnown = true; ff1.HostVisible = false; ff1.HostKey = "follow:2"; ff1.HostX = 65f; ff1.HostY = 0f;
+        var ff0 = Wf(0f, GoalKind.Follow, 100, 0f, 0f, false, false, 65f, 0f);
+        ff0.HasDest = true; ff0.HostKnown = true; ff0.HostVisible = false; ff0.HostKey = "follow:2"; ff0.HostX = 65f; ff0.HostY = 0f;
+        var ff1 = Wf(2f, GoalKind.Follow, 100, 0f, 0f, true, true, 65f, 0f);
+        ff1.HasDest = true; ff1.HostKnown = true; ff1.HostVisible = false; ff1.HostKey = "follow:2"; ff1.HostX = 65f; ff1.HostY = 0f;
         s6f.Decide(L(e6, Ctl("wait")), ff0, P);
         var p6f = s6f.Decide(r6, ff1, P);
-        Program.Check(!s6f.PreferDig && (K(r6, p6f) == e6.Key || K(r6, p6f) == e6b.Key),
-            $"MV stage2 PreferDig 6b: Follow >50 tiles keeps PreferDig false even under WatchStalled, picks {K(r6, p6f)} ({p6f.Rule})");
+        var s6fv = new MoveRunState(8062);
+        var ffv0 = Wf(0f, GoalKind.Follow, 100, 0f, 0f, false, false, 10f, 0f);
+        ffv0.HasDest = true; ffv0.HostKnown = true; ffv0.HostVisible = true; ffv0.HostKey = "follow:2"; ffv0.HostX = 10f; ffv0.HostY = 0f;
+        var ffv1 = Wf(2f, GoalKind.Follow, 100, 0f, 0f, true, true, 10f, 0f);
+        ffv1.HasDest = true; ffv1.HostKnown = true; ffv1.HostVisible = true; ffv1.HostKey = "follow:2"; ffv1.HostX = 10f; ffv1.HostY = 0f;
+        s6fv.Decide(L(e6, Ctl("wait")), ffv0, P);
+        s6fv.Decide(r6, ffv1, P);
+        Program.Check(s6f.PreferDig && K(r6, p6f) == d6.Key && !s6fv.PreferDig,
+            $"MV stage2 PreferDig 6b: off-screen Follow enables PreferDig ({s6f.PreferDig}, {K(r6, p6f)} {p6f.Rule}), visible Follow keeps PreferDig false ({!s6fv.PreferDig})");
 
         // 7) WanderWatch primed to LoopPicks (6 alternating exit picks) + progress (saw) on trigger look:
         //    WanderWatch fires ("자체 복구"), suppressPreferDig prevents PreferDig from rising, Decide picks new walk exit instead of DigOut, and next JudgeDigs wayOut stays false.

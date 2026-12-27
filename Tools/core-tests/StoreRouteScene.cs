@@ -36,6 +36,7 @@ namespace StoreRouteScene
         internal static State S = new State();
         private static class UMove { public static readonly HashSet<PlanStep> Steps = new HashSet<PlanStep>(); }
         internal static readonly List<string> Skips = new List<string>();
+        internal static Dictionary<string, int> UnusedGearByChest() => new Dictionary<string, int>();
         private static void SoftSkip(World server, Entity player, PlanStep st, string kind, string why, StepWhy stepWhy = StepWhy.None) => Skips.Add(stepWhy.ToString());
         // a plan whose running step is st, put in by code as kind; the step's start check, then the plan's steps
         internal static List<string> Recheck(PlanStep st, string kind)

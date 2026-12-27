@@ -34,7 +34,7 @@ public static class QuickStackTests
         var swaps = new (string file, string head)[]
         {
             ("AICombat.cs", "public static int ToHotbar(World server, Entity player, ObjectID id, int variation, out string swap)"), ("AICombatArms.cs", "public static int ToHotbar(World server, Entity player, int from, int keep, int prefer, out string swap, int keep2 = -1)"),
-            ("AIBody.cs", "private static int DefaultHandSlot("), ("AIBody.cs", "private static int FreeHand("), ("AIBody.cs", "internal static int WeaponSlotForAttack("), ("AIBody.cs", "private static bool TryMeleeObjectSlot("),
+            ("AIBody.cs", "private static int DefaultHandSlot("), ("AIBody.cs", "internal static int FreeHand("), ("AIBody.cs", "internal static int WeaponSlotForAttack("), ("AIBody.cs", "private static bool TryMeleeObjectSlot("),
             ("AICraft.cs", "public static int HotbarSlotFor("), ("AIFarm.Skills.cs", "private int SelectedHotbar("),
         };
         var noSwap = swaps.Where(s => !Body(Src(s.file), s.head).Contains("AIQuickStack.SwapSlots(")).Select(s => s.file + " " + s.head).ToList();

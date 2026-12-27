@@ -507,10 +507,8 @@ public static class BossHuntTests
         var huntStartMethod = RoslynRules.FindMethod(bossReadTree, "OnHuntGoalStarted");
         var isBossAllowed4 = bossReadTree.DescendantNodes().OfType<MethodDeclarationSyntax>()
             .FirstOrDefault(m => m.Identifier.ValueText == "IsBossAllowed" && m.ParameterList.Parameters.Count == 4);
-        var isBossAllowed5 = bossReadTree.DescendantNodes().OfType<MethodDeclarationSyntax>()
-            .FirstOrDefault(m => m.Identifier.ValueText == "IsBossAllowed" && m.ParameterList.Parameters.Count == 5);
-        var isBossAllowed6 = bossReadTree.DescendantNodes().OfType<MethodDeclarationSyntax>()
-            .FirstOrDefault(m => m.Identifier.ValueText == "IsBossAllowed" && m.ParameterList.Parameters.Count == 6);
+        var isBossAllowed7 = bossReadTree.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .FirstOrDefault(m => m.Identifier.ValueText == "IsBossAllowed" && m.ParameterList.Parameters.Count == 7);
 
         var huntTree = RoslynRules.Parse("AIBossHunt.cs");
         var notifyKilledMethod = RoslynRules.FindMethod(huntTree, "NotifyBossKilled");
@@ -543,8 +541,8 @@ public static class BossHuntTests
         string gaveUpCoreBody = gaveUpCoreMethod != null ? gaveUpCoreMethod.ToString() : "";
         int iUpgradeCheck = gaveUpCoreBody.IndexOf("TryReleaseAttemptOnUpgrade", StringComparison.Ordinal);
         int iDownsCheck = gaveUpCoreBody.IndexOf("rec.Downs >= AICombatBoss.GiveUpDowns", StringComparison.Ordinal);
-        string isAllowedBody = isBossAllowed6 != null ? isBossAllowed6.ToString() : "";
-        int assistIdx = combatScriptSrc.IndexOf("if (o.BossAssistEnded || st.ConsumeAssistEndFleeSuppression(bossKey))", StringComparison.Ordinal);
+        string isAllowedBody = isBossAllowed7 != null ? isBossAllowed7.ToString() : "";
+        int assistIdx = combatScriptSrc.IndexOf("if (assistEndedAlly || suppressedBySt || suppressedByRun)", StringComparison.Ordinal);
         int assistElse = assistIdx >= 0 ? combatScriptSrc.IndexOf("else", assistIdx, StringComparison.Ordinal) : -1;
         string assistBranch = assistIdx >= 0 && assistElse > assistIdx ? combatScriptSrc.Substring(assistIdx, assistElse - assistIdx) : "";
 
@@ -553,13 +551,14 @@ public static class BossHuntTests
             && RoslynRules.HasCall(tryReadAgentMethod, "AICombatBossRead.IsAttemptGaveUpForAgent")
             && iUpgradeCheck > 0 && iDownsCheck > iUpgradeCheck
             && RoslynRules.HasCall(huntStartMethod, "TryReleaseAttemptOnUpgrade")
-            && isBossAllowed4 != null && isBossAllowed5 != null && isBossAllowed6 != null
+            && isBossAllowed4 != null && isBossAllowed7 != null
             && isAllowedBody.Contains("_allowGraceUntil.TryGetValue(key, out float existingUntil)")
             && isAllowedBody.Contains("hostGraceUntil = existingUntil")
             && RoslynRules.HasCall(notifyKilledMethod, "AIAgent.Enter")
             && RoslynRules.HasCall(notifyKilledMethod, "MarkBossKilledForCurrent")
             && combatScriptSrc.Contains("if ((wasBossAllowed && !st.BossAllowed) || o.BossAssistEnded)")
             && combatSkillSrc.Contains("AICombatScript.DisallowedBossAction(")
+            && assistIdx >= 0 && assistElse > assistIdx
             && !assistBranch.Contains("run.BossReportAt")
             && plannerSrc.Contains("AIStepRefusal.WhyWords(huntErr, goalFailKind)")
             && plannerSrc.Contains("mark.Kind != StepWhy.None ? mark.Kind"),
@@ -597,5 +596,15 @@ public static class BossHuntTests
             && combatScriptSrc.Contains("ResetFlightStateForAssist()")
             && combatScriptSrc.Contains("AICombatBoss.FirstDisallowedBossIndex(run.Mine)"),
             "BH26. Coordinate hunt confirmed BossId & StalledWhy kill-propagation guard, 0-frame no-grace single allow check, boss-switch target commit/reset, flight cancel reset, and multi-boss disallowed pick");
+
+        // BH27. AllyHunt-only assist-end suppression across BossSkill & CombatScript + Follow-goal teammate hunt proximity check
+        var evalAllyMethod = RoslynRules.FindMethod(bossReadTree, "EvaluateAllyHunting");
+        string evalAllyBody = evalAllyMethod != null ? evalAllyMethod.ToString() : "";
+        Program.Check(
+            bossFightBody.Contains("droppedSource == BossAllowSource.AllyHunt")
+            && combatScriptSrc.Contains("bool assistEndedAlly = o.BossAssistEnded && WasLastAllowAllyHunt(run, bossKey);")
+            && evalAllyBody.Contains("GoalKind.Follow")
+            && evalAllyBody.Contains("AICombatBoss.BossSenseRange"),
+            "BH27. Assist-end boss-flee report suppression restricted to AllyHunt source, and EvaluateAllyHunting extends to Follow peers within BossSenseRange");
     }
 }

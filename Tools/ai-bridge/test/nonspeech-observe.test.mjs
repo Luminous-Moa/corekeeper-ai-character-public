@@ -37,7 +37,7 @@ function makeCtx({ events = [], mem = null, team = {}, play = 1076.9 } = {}) {
   const idx = new MemIndex(dir, null).refresh();
   return { dir, idx, game, mem: mem && deepFreeze(mem), play };
 }
-const input = (report, ctx, extra = {}) => ({ member: 'gemini', world: 'w', reportId: 25, goalRev: 150, report: deepFreeze(report), sentReport: deepFreeze(extra.sentReport || report), facts: extra.facts || '', index: extra.index || '', prefetched: '', search: extra.search ? deepFreeze(extra.search) : null, selLog: null, baseTurn: 'turn', ctx, nowSec: NOW_UNIX });
+const input = (report, ctx, extra = {}) => ({ member: 'gemini', world: 'w', reportId: 25, goalRev: 150, report: deepFreeze(report), sentReport: deepFreeze(extra.sentReport || report), facts: extra.facts || '', prefetched: '', search: extra.search ? deepFreeze(extra.search) : null, selLog: null, baseTurn: 'turn', ctx, nowSec: NOW_UNIX });
 const scene = (line, s) => line.scenes.find((x) => x.scene === s);
 const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find((x) => x.id === id && f(x));
 
@@ -515,6 +515,8 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
 
 // TCD1 1-8③: me.gear names the mining-tool role '캐는 도구' (a drill or a sledge is one); its items are tools by the role, not by the name
 {
+  const above = (word) => gearRoles(`근접 무기 1개 중 쓸 수 있는 것 1개: CopperSword[슬롯 4, 손] ${word}(내구도 500/최대 250) · 무기 피해 23`).get(4)?.good;
+  ok(above('강화됨') === true && above('보강됨') === true, 'gearRoles: a reinforced weapon is good, by the word of now and of the older logs');
   const roles = gearRoles('캐는 도구 2개 중 쓸 수 있는 것 1개: DrillTool[슬롯 2] 새것(내구도 250/250) · 캐기 피해 105(추정), IronSledge[슬롯 4, 손] 닳음(내구도 12/300, 4%) — 곧 부서짐 · 캐기 피해 90(추정) / 캐는 무기 1개 중 쓸 수 있는 것 1개 — 무기이면서 벽을 캠: CopperMiningBeam[슬롯 7] 쓸 만함(내구도 50/100, 50%) · 캐기 피해 40(추정) · 무기 피해 20 / 근접 무기 1개 중 쓸 수 있는 것 1개: WoodSword[슬롯 3] 새것(내구도 88/88)');
   ok(roles.get(2)?.role === 'tool' && roles.get(4)?.role === 'tool' && roles.get(4)?.held === true && roles.get(7)?.role === 'weapon' && roles.get(3)?.role === 'weapon',
     `gearRoles: '캐는 도구' items (a drill, a sledge) are tools, '캐는 무기' and '근접 무기' weapons (${JSON.stringify([...roles])})`);
@@ -535,10 +537,10 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
   ok(beam?.worn_kind === 'weapon' && beam.spare_ok === false, `a worn mining weapon (LaserDrillTool, 'Drill' in its name) stays a weapon with no weapon spare (${JSON.stringify(beam)})`);
 }
 
-// cueA alone: broken armor worn
+// cueA alone: broken armor worn (with empty gear slot tail intact)
 {
-  const c = cueA({ wake: { trigger: 'gear_broken' }, state: { body: { inventory_actions: { bag_slots: [], equipment: '착용: head[51]=WoodHelm(변형 0, 부서짐(내구도 0/최대 45) — 장비 효과 없음, 개수 1)' }, me: {} } } });
-  ok(c?.worn_kind === 'armor' && c.slots[0].pct === 0 && c.slots[0].broken === true && c.trigger_gear === true && c.held === false, `broken armor worn: armor, 0%, trigger_gear (${JSON.stringify(c)})`);
+  const c = cueA({ wake: { trigger: 'gear_broken' }, state: { body: { inventory_actions: { bag_slots: [], equipment: '착용: head[51]=WoodHelm(변형 0, 부서짐(내구도 0/최대 45) — 장비 효과 없음, 개수 1) · 빈 칸: chest, legs, ring1, lantern, pouch1, pet. 가방 조작 가능' }, me: {} } } });
+  ok(c?.worn_kind === 'armor' && c.slots.length === 1 && c.slots[0].pct === 0 && c.slots[0].broken === true && c.trigger_gear === true && c.held === false, `broken armor worn with empty gear slots: armor, 0%, trigger_gear (${JSON.stringify(c)})`);
 }
 
 fs.rmSync(T, { recursive: true, force: true });

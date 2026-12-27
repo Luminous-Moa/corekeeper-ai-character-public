@@ -50,12 +50,12 @@ public static class BagFix1221Tests
             && AIInventoryRules.UseHotbarRank(false, false, false) == 2
             && AIInventoryRules.UseHotbarRank(false, false, true) == 3,
             "2a: use hotbar swap rank prefers same(0) < empty(1) < non-gear/non-tool(2) < gear/tool(3)");
-        Check(DirectStepRules.ClassifyUse(true, false, 1, true) == DirectEndKind.Succeeded
-            && DirectStepRules.ClassifyUse(false, true, 1, true) == DirectEndKind.Succeeded
-            && DirectStepRules.ClassifyUse(false, false, 1, true) == DirectEndKind.Succeeded
-            && DirectStepRules.ClassifyUse(false, true, 0, true) == DirectEndKind.Unconfirmed
-            && DirectStepRules.ClassifyUse(false, true, 0, false) == DirectEndKind.Blocked
-            && DirectStepRules.ClassifyUse(false, false, 0, true) == DirectEndKind.Blocked,
+        Check(DirectStepRules.ClassifyUse(true, false, false, 1, 1, 1, false, false) == UseEndOutcome.Succeeded
+            && DirectStepRules.ClassifyUse(false, false, true, 1, 1, 1, false, false) == UseEndOutcome.Succeeded
+            && DirectStepRules.ClassifyUse(false, true, false, 1, 1, 1, false, false) == UseEndOutcome.Succeeded
+            && DirectStepRules.ClassifyUse(false, false, true, 0, 0, 1, true, false) == UseEndOutcome.Unconfirmed
+            && DirectStepRules.ClassifyUse(false, false, true, 0, 0, 1, false, false, upperStop: true) == UseEndOutcome.Blocked
+            && DirectStepRules.ClassifyUse(false, true, false, 0, 0, 1, true, false) == UseEndOutcome.Blocked,
             "2b: DirectStepRules.ClassifyUse preserves confirmed consumption across done/cancelled/failed during restore");
     }
 

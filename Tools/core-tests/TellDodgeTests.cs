@@ -107,7 +107,7 @@ public static class TellDodgeTests
             if ((k & 32) != 0) { var f = s.Wind(15, 0f, -1.4f, -1f, 2f); f.Phase = 2; var m = s.Add(16, 4f, 0f); m.Kind.Charge = true; m.Charge = new ChargeView { phase = ChargePhase.Charging, pos = new V2(4f, 0f), dir = new V2(-1f, 0f) }; }   // its strike runs; a charger with a melee attack too
             var before = ReadBefore(s.Sense);
             bool on0 = AIHazardStep.EvaluateNonCombatTellSidestep(0f, 0f, before, null, out float x0, out float y0, out int id0);
-            bool on1 = G.AIBrain.RealTellSidestep(s.W, s.Me, s.Sense, 1f, out float2 m1, out int id1, out string name1);
+            bool on1 = G.AIBrain.RealTellSidestep(s.W, s.Me, s.Sense, 1f, out float2 m1, out int id1, out string name1, out _);
             if (on0) steps++;
             if (on0 != on1 || on0 && (x0 != m1.x || y0 != m1.y || id0 != id1 || name1 != "F" + id0)) { same = false; diff = $" first at {k}: ({x0:F2},{y0:F2}) e{id0} → ({m1.x:F2},{m1.y:F2}) e{id1}"; break; }
         }
@@ -180,13 +180,24 @@ public static class TellDodgeTests
         Action<Scene> onSouth = s => s.Wind(10, 0f, -4.2f, 0.5f, 2.4f, 128);
         var w1 = Past(48, s => { onSouth(s); s.Skill.Cells = (x, y) => x <= -2 && y <= -2 ? CombatGround.Tile : CombatGround.Open; }, out bool wo1, out string wp1);
         var w2 = Past(48, s => { onSouth(s); s.Skill.Cells = (x, y) => Math.Abs(x) >= 2 && y <= -2 ? CombatGround.Tile : CombatGround.Open; }, out bool wo2, out string wp2);
-        // round a corner a wind-up still hits: read by the fight, left out by the non-combat step as before
+        // round a corner a melee wind-up still hits: read by both the fight and the non-combat covering step (blocked=true),
+        // while idle Phase=0 and blocked jump/charge tells stay ignored out of combat
         var hid = Past(48, s => s.Wind(10, 0.8f, -3.6f, 0.5f, 2.8f, 128).Blocked = true, out bool ho, out string hp);
         var corner = new Scene(CombatFightCategory.Melee1); corner.Wind(10, 1f, 0f, 0.4f, 2.8f).Blocked = true;
-        bool stepped = G.AIBrain.RealTellSidestep(corner.W, corner.Me, corner.Sense, 1f, out _, out _, out _);
+        bool stepped = G.AIBrain.RealTellSidestep(corner.W, corner.Me, corner.Sense, 1f, out _, out _, out _, out bool steppedBlocked);
+        var cornerIdle = new Scene(CombatFightCategory.Melee1); cornerIdle.Add(11, 1f, 0f).Blocked = true;
+        bool steppedIdle = G.AIBrain.RealTellSidestep(cornerIdle.W, cornerIdle.Me, cornerIdle.Sense, 1f, out _, out _, out _, out _);
+        var cornerJump = new Scene(CombatFightCategory.Melee1);
+        var jf = cornerJump.Add(12, 1f, 0f); jf.Blocked = true; jf.JumpPhase = CombatJumpPhase.Air; jf.JumpHasLand = true; jf.JumpLand = new float2(0f, 0f);
+        bool steppedJump = G.AIBrain.RealTellSidestep(cornerJump.W, cornerJump.Me, cornerJump.Sense, 1f, out _, out _, out _, out _);
+        var cornerCharge = new Scene(CombatFightCategory.Melee1);
+        var cf = cornerCharge.Add(13, -3f, 0f); cf.Blocked = true; cf.Kind.Charge = true; cf.Kind.Melee = false; cf.Kind.CommitP = Mushroom();
+        cf.Charge = new ChargeView { phase = ChargePhase.Charging, pos = new V2(-3f, 0f), dir = new V2(1f, 0f) };
+        bool steppedCharge = G.AIBrain.RealTellSidestep(cornerCharge.W, cornerCharge.Me, cornerCharge.Sense, 1f, out _, out _, out _, out _);
         C(wo1 && math.distance(w1, new float2(d, -d)) < 0.01f && wp1 == "pick=both bossHit=48 othersHit=0 foes=e10" && wo2 && wp2 == "pick=attack bossHit=48 othersHit=128 foes=e10"
-            && ho && math.distance(hid, new float2(-d, -d)) < 0.01f && hp.StartsWith("pick=both ", StringComparison.Ordinal) && !stepped,
-            $"TD3 the side's ways that go clear of the body: {V(w1)} [{wp1}], none but south {V(w2)} [{wp2}]; a wind-up round a corner {V(hid)} [{hp}], out of a fight {stepped}");
+            && ho && math.distance(hid, new float2(-d, -d)) < 0.01f && hp.StartsWith("pick=both ", StringComparison.Ordinal)
+            && stepped && steppedBlocked && !steppedIdle && !steppedJump && !steppedCharge,
+            $"TD3 the side's ways that go clear of the body: {V(w1)} [{wp1}], none but south {V(w2)} [{wp2}]; a wind-up round a corner {V(hid)} [{hp}], out of a fight melee={stepped}(blocked={steppedBlocked}) idle={steppedIdle} jump={steppedJump} charge={steppedCharge}");
 
         // no way leaves both: the larger hit first
         var m2 = Past(48, s => s.Wind(10, 0f, -2.2f, 0.5f, 3.3f, 128), out bool one2, out string p2);

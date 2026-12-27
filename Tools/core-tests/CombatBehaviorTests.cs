@@ -197,7 +197,7 @@ public static class CombatBehaviorTests
             && skill.Contains("_guardAltFoe != key")
             && skill.Contains("_detourLastDist = math.distance(sense.Me.xz, new float2(_detourPath[0].x, _detourPath[0].y));")
             && !skill.Contains("if (_detourLastDist < 0f ||")
-            && skill.Contains("bool missRepos = _st.MeleeMissRepositioning")
+            && skill.Contains("bool missRepos = !safeMelee && _st.MeleeMissRepositioning")
             && skill.Contains("_st.MeleeMissHoldUntil = now + 2.0f;")
             && skill.Contains("_st.JumpApproachSlowFails = 0;")
             && many.Contains("allowAltDetour: false")
@@ -276,7 +276,7 @@ public static class CombatBehaviorTests
             skill = Src("AICombatScriptSkill.cs"), many = Src("AICombatScriptSkill.Many.cs"), bossRead = Src("AICombatBossRead.cs");
         Program.Check(!body.Contains("EvaluateNonTargetPassBy") && !body.Contains("TryReadNonTargetPassByDodge")
             && brain.Contains("TryReadNonTargetPassByDodge(") && brain.Contains("new HazardStepSkill(")
-            && haz.Contains("public override bool SuppressEndDeciderCall => _passByMode || _tellStepMode;")
+            && haz.Contains("public override bool SuppressEndDeciderCall => _passByMode || _tellStepMode || _projDodgeMode || _rangedClearMode || _contHazardMode;")
             && bossRead.Contains("if (tr.LastFrame == frame) return tr.PrevPos;")
             && skill.Contains("TryPassByBossDodge(") && many.Contains("TryPassByBossDodge("),
             "CBH B5/C9 wiring: frame-isolated _passByTrack, SuppressEndDeciderCall on pass-by HazardStepSkill, both combat & non-combat paths without AIBody hijack");
@@ -533,7 +533,7 @@ public static class CombatBehaviorTests
         Program.Check(!gMelee.Fight && gRanged1.Fight && gRanged1.Rule == "guard-help-ranged"
             && !gRanged2.Fight && !gRangedUnk.Fight && !gRec.Fight
             && stopMelee1 && !stopRanged1 && stopRanged2
-            && brain.Contains("if (TryReadNonCombatTellSidestep(server,")
+            && brain.Contains("if (EvaluateNonCombatImmediateDodge(server,")
             && brain.Contains("bool useAirLand = f.JumpPhase == CombatJumpPhase.Air && f.JumpHasLand;")
             && brain.Contains("chargeView.phase == ChargePhase.Anticipation || chargeView.phase == ChargePhase.Charging")
             && craft.Contains("yielded for reflex — preserving goal")
@@ -732,7 +732,7 @@ public static class CombatBehaviorTests
         string brainSrc = Src("AIBrain.CombatScript.cs");
         int iPass = brainSrc.IndexOf("if (AICombatBossRead.TryReadNonTargetPassByDodge(server,", StringComparison.Ordinal);
         int iPassGuard = iPass >= 0 ? brainSrc.IndexOf("if (CombatScriptHasAnyThreat(server, player, curSense, now))", iPass, StringComparison.Ordinal) : -1;
-        int iTell = brainSrc.IndexOf("if (TryReadNonCombatTellSidestep(server,", StringComparison.Ordinal);
+        int iTell = brainSrc.IndexOf("if (EvaluateNonCombatImmediateDodge(server,", StringComparison.Ordinal);
         int iTellGuard = iTell >= 0 ? brainSrc.IndexOf("if (CombatScriptHasAnyThreat(server, player, curSense, now))", iTell, StringComparison.Ordinal) : -1;
         int iHandOff = iTellGuard >= 0 ? brainSrc.IndexOf("AICombatChoices.Observe(server, true, now, \"hazard-threat\")", iTellGuard, StringComparison.Ordinal) : -1;
         Program.Check(iPass >= 0 && iPassGuard > iPass && iPassGuard - iPass < 220
@@ -846,8 +846,8 @@ public static class CombatBehaviorTests
         var st = new CombatScriptState(1u);
         st.BeginFight(7, 10f);
         st.RangeShots = 2; // 2 tracked shots (hit=0)
-        st.QueueRangeRecHit(9001, 12345, 11f);
-        st.QueueRangeRecHit(9001, 12345, 11.1f); // dedupe same tick
+        st.QueueRangeRecHit(9001, 12345, 11f, 0f, 0f);
+        st.QueueRangeRecHit(9001, 12345, 11.1f, 0f, 0f); // dedupe same tick
         int cbCount = 0; int cbFoe = -1;
         int added = st.FlushPendingRangeRecHits((foeId, _) => { cbCount++; cbFoe = foeId; });
         Program.Check(added == 1 && cbCount == 1 && cbFoe == 9001 && st.RangeHits == 1 && st.RangeShots == 3
@@ -1095,7 +1095,7 @@ public static class CombatBehaviorTests
 
         // kept from the frame of the hit; the untracked hit's line comes at the round's end
         var st = new CombatScriptState(1u); st.BeginFight(3, 5f);
-        st.QueueRangeRecHit(7, 900, now); trail.Keep(7, 900, rec);
+        st.QueueRangeRecHit(7, 900, now, 0f, 0f); trail.Keep(7, 900, rec);
         trail.Frame(now + 0.3f, 116, 20f, new List<LiveProjectile> { Shot(11, -4f, 0f, 13f) });
         trail.Keep(7, 900, trail.At(now + 0.3f, 9f, 9f, 7, 11));
         string told = "", unread = "";

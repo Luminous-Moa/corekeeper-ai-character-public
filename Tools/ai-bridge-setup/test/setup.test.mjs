@@ -1,9 +1,10 @@
-// setup.mjs commands that take secrets, with stand-ins (test/fake-cli of the bridge, a recorded child starter, a fake
-// terminal) in a temporary AI_BRIDGE_HOME; DPAPI is the real one on fake values. The two gates (no terminal; an agent
-// marker) stop login / key before anything starts; setup-token gets the bridge's claude environment without a token
-// and with updates off; the pasted token is stored, the window and its scroll-back cleared, auth status run; no value
-// is ever printed. Also: hidden input on a fake raw terminal, forget, the real entry run without a terminal, setup.cmd
-// from another folder, start-bridge.cmd, the Node check, and every setup.cmd command INSTALL.md names exists.
+// setup.mjs commands that authenticate or store secrets, with stand-ins (test/fake-cli of the bridge, a recorded child
+// starter, a fake terminal) in a temporary AI_BRIDGE_HOME; DPAPI is the real one on fake values. The two gates (no
+// terminal; an agent marker) stop login / key before anything starts; login claude runs `claude auth login` in the
+// bridge's dedicated CLAUDE_CONFIG_DIR with updates off and checks `claude auth status` without storing any token in
+// secrets.dat; forget claude runs `claude auth logout` and cleans any legacy `claude_token`. Also: hidden input on a
+// fake raw terminal, forget, the real entry run without a terminal, setup.cmd from another folder, start-bridge.cmd,
+// the Node check, and every setup.cmd command INSTALL.md names exists.
 // Run: node test/setup.test.mjs
 import fs from 'node:fs';
 import os from 'node:os';
@@ -19,10 +20,9 @@ process.on('exit', () => { try { fs.rmSync(T, { recursive: true, force: true });
 process.once('SIGINT', () => process.exit(130));
 delete process.env.AI_BRIDGE_CONFIG;   // a developer shell's real config is never written by these tests
 process.env.AI_BRIDGE_HOME = T;
-const { makeCtx, readHidden, waitLine, GATE_LINE, AGENT_MARKERS } = await import('../setup/common.mjs');
-const { CLOSE_LINE } = await import('../setup/secrets-cmd.mjs');
+const { makeCtx, readHidden, GATE_LINE, AGENT_MARKERS } = await import('../setup/common.mjs');
 const { main, COMMANDS, nodeProblem } = await import('../setup.mjs');
-const { readSecrets } = await import('../../ai-bridge/llm/secrets.mjs');
+const { readSecrets, writeSecrets, hasLegacyClaudeToken } = await import('../../ai-bridge/llm/secrets.mjs');
 let fails = 0, checks = 0;
 const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`  [FAIL] ${what}${extra ? `\n         ${extra}` : ''}`); } else console.log(`  [OK] ${what}`); };
 
@@ -31,14 +31,14 @@ const bins = { claude: [process.execPath, path.join(FAKE, 'claude.mjs')], codex:
 const TOKEN = 'sk-ant-oat01-FAKEsetup_test_token_0123456789abcdefXYZ';
 const KEY = 'sk-proj-FAKEsetup_test_key_000000000000000000';
 const tty = () => Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode(v) { this.isRaw = v; } });
-// a context with a fake terminal; spawned children are recorded (cls, setup-token, codex login), hidden input answered
-function ctxOf({ isTTY = true, env = {}, answers = [], pre = '', home = T } = {}) {
+// a context with a fake terminal; spawned children are recorded (claude auth login, codex login), hidden input answered
+function ctxOf({ isTTY = true, env = {}, answers = [], home = T, bins: binsOver = bins, spawnCode = 0 } = {}) {
   const lines = [], spawned = [], stdout = Object.assign(new PassThrough(), { isTTY }), written = [];
   stdout.on('data', (d) => written.push(String(d)));
   const stdin = Object.assign(new PassThrough(), { isTTY });
-  const ctx = makeCtx({ env: { ...env, AI_BRIDGE_HOME: home }, home, stdin, stdout, bins, out: (l) => lines.push(l),
-    spawnInherit: async (bin, args, o) => { spawned.push({ bin, args, env: o?.env }); return 0; },
-    waitLine: async () => pre, readHidden: async () => answers.shift() ?? null });
+  const ctx = makeCtx({ env: { ...env, AI_BRIDGE_HOME: home }, home, stdin, stdout, bins: binsOver, out: (l) => lines.push(l),
+    spawnInherit: async (bin, args, o) => { spawned.push({ bin, args, env: o?.env }); return spawnCode; },
+    readHidden: async () => answers.shift() ?? null });
   return { ctx, lines, spawned, written };
 }
 
@@ -201,57 +201,125 @@ for (const [what, o] of [['stdin/stdout not a terminal', { isTTY: false }], ['a 
   }
 }
 
-// ---------------------------------------------------------------- login claude
+// ---------------------------------------------------------------- login claude (`claude auth login` in dedicated CLAUDE_CONFIG_DIR)
 {
-  const c = ctxOf({ env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ANTHROPIC_API_KEY: 'x', CLAUDE_CODE_OAUTH_TOKEN: 'from-parent' }, answers: ['not a token', TOKEN] });
+  const c = ctxOf({ env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ANTHROPIC_API_KEY: 'x', CLAUDE_CODE_OAUTH_TOKEN: 'from-parent' } });
   const code = await main(['login', 'claude'], c.ctx);
-  const st = c.spawned.find((s) => s.args.includes('setup-token'));
-  ok(code === 0 && st && JSON.stringify(st.bin) === JSON.stringify(bins.claude), 'login claude: setup-token started with the pinned binary', c.lines.join(' | '));
-  ok(st?.env.DISABLE_UPDATES === '1' && st.env.CLAUDE_CONFIG_DIR === path.join(T, 'claude-config') && !('CLAUDE_CODE_OAUTH_TOKEN' in st.env) && !('ANTHROPIC_API_KEY' in st.env), 'setup-token env: updates off, own config folder, no token, no parent key', JSON.stringify(st?.env));
-  ok(c.lines.some((l) => /토큰 꼴이 아닙니다/.test(l)), 'a pasted text that is not a token: asked again');
-  ok(c.written.join('').includes('\x1b[H\x1b[2J\x1b[3J'), 'the window cleared with ESC[H ESC[2J ESC[3J');
-  const cls = c.spawned.find((s) => s.args.join(' ') === '/d /c cls');
-  ok(cls && /cmd\.exe$/i.test(String(cls.bin)) && c.spawned.indexOf(cls) > c.spawned.indexOf(st), 'then cmd /c cls on the same console', JSON.stringify(cls));
-  ok(c.lines.at(-1) === 'claude 로그인 확인됨. 토큰이 이 창 위쪽에 남아 있지 않은지 확인하고 창을 닫아 주세요.', 'auth status ok: the closing line', c.lines.at(-1));
+  const st = c.spawned.find((s) => s.args.join(' ') === 'auth login');
+  ok(code === 0 && st && JSON.stringify(st.bin) === JSON.stringify(bins.claude), 'login claude: `auth login` started with the pinned binary', c.lines.join(' | '));
+  ok(st?.env.DISABLE_UPDATES === '1' && st.env.CLAUDE_CONFIG_DIR === path.join(T, 'claude-config') && !('CLAUDE_CODE_OAUTH_TOKEN' in st.env) && !('ANTHROPIC_API_KEY' in st.env),
+    'login claude env: updates off, own config folder, no OAuth token, no parent key', JSON.stringify(st?.env));
+  ok(c.lines.at(-1) === 'claude 로그인 확인됨. 브리지가 켜져 있으면 다시 시작해 주세요.', 'login claude: auth status ok line with bridge restart hint', c.lines.at(-1));
   const s = await readSecrets(T);
-  ok(s.claude_token?.value === TOKEN && /^\d{4}-\d{2}-\d{2}$/.test(s.claude_token.saved), 'the token stored (DPAPI) with the day');
-  ok(!c.lines.join('\n').includes(TOKEN) && !c.written.join('').includes(TOKEN), 'the token is never printed by setup');
-}
+  ok(!hasLegacyClaudeToken(s), 'login claude: does not store any claude_token in secrets.dat');
 
-// ---------------------------------------------------------------- login claude ending early after setup-token: the window is still cleared
-{
-  const cleared = (c) => c.written.join('').includes('\x1b[H\x1b[2J\x1b[3J') && c.spawned.some((x) => x.args.join(' ') === '/d /c cls');
-  const a = ctxOf({ answers: [null] });
-  ok(await main(['login', 'claude'], a.ctx) === 1 && cleared(a) && a.lines.slice(-2).join('|') === `그만둠.|${CLOSE_LINE}`, 'Ctrl+C at the paste: cleared, "그만둠.", the closing line', a.lines.join(' | '));
-  const a0 = ctxOf({ pre: null });
-  ok(await main(['login', 'claude'], a0.ctx) === 1 && cleared(a0) && a0.lines.slice(-2).join('|') === `그만둠.|${CLOSE_LINE}`, 'Ctrl+C at the copy pause: cleared, "그만둠.", the closing line', a0.lines.join(' | '));
-  const alternate = 'ant-new-format-token-0123456789abcdef';
+  // login claude success automatically cleans legacy claude_token and advises restarting the bridge
+  await writeSecrets(T, { claude_token: { value: TOKEN, saved: '2026-12-04' } });
+  const cleanC = ctxOf();
+  const cleanCode = await main(['login', 'claude'], cleanC.ctx);
+  ok(cleanCode === 0 && cleanC.lines.includes('예전 claude_token을 정리했습니다.')
+    && cleanC.lines.at(-1) === 'claude 로그인 확인됨. 브리지가 켜져 있으면 다시 시작해 주세요.'
+    && !hasLegacyClaudeToken(await readSecrets(T)),
+    'login claude: auto-cleans legacy claude_token on success and advises bridge restart', cleanC.lines.join(' | '));
+
+  // login claude non-zero or null exit while existing authStatus is still ok: exit 1 + existing login kept notice
+  const abortC = ctxOf({ spawnCode: 1 });
+  const abortCode = await main(['login', 'claude'], abortC.ctx);
+  ok(abortCode === 1 && abortC.lines.at(-1) === 'claude 새 로그인은 완료되지 않았고 기존 로그인이 유지됩니다(exit 1).',
+    'login claude exit 1 with existing ok auth: fails with exit 1 and keeps existing login notice', abortC.lines.join(' | '));
+  const nullC = ctxOf({ spawnCode: null });
+  const nullCode = await main(['login', 'claude'], nullC.ctx);
+  ok(nullCode === 1 && nullC.lines.at(-1) === 'claude 새 로그인은 완료되지 않았고 기존 로그인이 유지됩니다(exit 실행 실패).',
+    'login claude exit null with existing ok auth: fails with exit 1 and spawn failure notice', nullC.lines.join(' | '));
+
   const authFile = path.join(T, 'fake-auth.json');
   fs.writeFileSync(authFile, JSON.stringify({ loggedIn: false }));
   try {
-    const failed = ctxOf({ answers: [alternate] });
-    ok(await main(['login', 'claude'], failed.ctx) === 1 && cleared(failed) && failed.lines.at(-1).includes('기존 토큰 유지') &&
-      (await readSecrets(T)).claude_token?.value === TOKEN, 'failed login with an unfamiliar token preserves the existing token');
-  } finally { fs.unlinkSync(authFile); }
-  const spaced = ctxOf({ answers: ['ant-new-format-token-\u00A00123456789abcdef', null] });
-  ok(await main(['login', 'claude'], spaced.ctx) === 1 && spaced.lines.some(l => l.includes('토큰 꼴이 아닙니다')) &&
-    (await readSecrets(T)).claude_token?.value === TOKEN, 'reject an unfamiliar token containing a non-breaking space');
-  const next = ctxOf({ answers: ['not a token even when long enough', `  ${alternate}\r\n`] });
-  ok(await main(['login', 'claude'], next.ctx) === 0 && cleared(next) && (await readSecrets(T)).claude_token?.value === alternate,
-    'new token format: reject embedded spaces, allow surrounding whitespace/line-wrap, then store the hidden token');
-  ok(next.lines.some(l => l.includes('예상 토큰 앞머리')) && next.lines.at(-1).includes('로그인 확인됨') &&
-    !next.lines.join('').includes(alternate) && !next.written.join('').includes(alternate), 'warn and verify login without printing the token');
-  const direct = ctxOf({ pre: TOKEN, answers: [] });
-  ok(await main(['login', 'claude'], direct.ctx) === 0 && cleared(direct) && (await readSecrets(T)).claude_token?.value === TOKEN, 'token pasted right at the copy pause: accepted, stored, and cleared', direct.lines.join(' | '));
-  const w = ctxOf({ answers: ['x', 'y', 'z'] });
-  ok(await main(['login', 'claude'], w.ctx) === 1 && cleared(w) && w.lines.slice(-2).join('|') === `토큰 꼴이 세 번 맞지 않아 그만둠.|${CLOSE_LINE}`, 'three wrong pastes: cleared, said so, the closing line', w.lines.join(' | '));
+    const failC = ctxOf();
+    const failCode = await main(['login', 'claude'], failC.ctx);
+    ok(failCode === 1 && /claude 로그인 확인 안 됨\(exit 0\): not logged in: claude 로그인 필요 — setup\.cmd login claude/.test(failC.lines.at(-1) || ''),
+      'login claude when auth status is logged out: exit 1 with login guidance', failC.lines.join(' | '));
+    const failExitC = ctxOf({ spawnCode: 1 });
+    const failExitCode = await main(['login', 'claude'], failExitC.ctx);
+    ok(failExitCode === 1 && /claude 로그인 확인 안 됨\(exit 1\): not logged in: claude 로그인 필요 — setup\.cmd login claude/.test(failExitC.lines.at(-1) || ''),
+      'login claude exit 1 when auth status is logged out: exit 1 with exit code and detail', failExitC.lines.join(' | '));
+  } finally { fs.rmSync(authFile, { force: true }); }
+}
+
+// ---------------------------------------------------------------- forget claude (logout + legacy claude_token cleanup) & broken store
+{
+  const logoutMarker = path.join(T, 'fake-logout-ran.json');
+  fs.rmSync(logoutMarker, { force: true });
+  await writeSecrets(T, { claude_token: { value: TOKEN, saved: '2026-12-04' } });
+  const fc1 = ctxOf({ isTTY: false, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ANTHROPIC_API_KEY: 'x' } });
+  ok(await main(['forget', 'claude'], fc1.ctx) === 0 && fc1.lines.at(-1) === 'claude 로그아웃 및 예전 claude_token 지움.'
+    && fs.existsSync(logoutMarker) && !hasLegacyClaudeToken(await readSecrets(T)),
+    'forget claude (no terminal needed): runs `claude auth logout` and removes legacy claude_token', fc1.lines.join(' | '));
+  const logEnv = JSON.parse(fs.readFileSync(logoutMarker, 'utf8'));
+  ok(logEnv.CLAUDE_CONFIG_DIR === path.join(T, 'claude-config') && logEnv.DISABLE_UPDATES === '1' && !logEnv.names.includes('ANTHROPIC_API_KEY'),
+    'forget claude logout env: dedicated CLAUDE_CONFIG_DIR, updates off, whitelisted', JSON.stringify(logEnv));
+
+  fs.rmSync(logoutMarker, { force: true });
+  const fc2 = ctxOf({ isTTY: false });
+  ok(await main(['forget', 'claude'], fc2.ctx) === 0 && fc2.lines.at(-1) === 'claude 로그아웃함.' && fs.existsSync(logoutMarker),
+    'forget claude without legacy token: logs out cleanly', fc2.lines.join(' | '));
+
+  // Missing claude binary without claude-config dir still cleans legacy claude_token cleanly (exit 0)
+  const noCfgHome = path.join(T, 'forget-nobin-nocfg');
+  await writeSecrets(noCfgHome, { claude_token: { value: TOKEN, saved: '2026-12-04' } });
+  const noBin = { claude: path.join(T, 'missing-claude.exe'), codex: bins.codex };
+  const fcNoBin = ctxOf({ isTTY: false, home: noCfgHome, bins: noBin });
+  ok(await main(['forget', 'claude'], fcNoBin.ctx) === 0 && fcNoBin.lines.at(-1) === '예전 claude_token 지움(claude 실행 파일 없음).'
+    && !hasLegacyClaudeToken(await readSecrets(noCfgHome)),
+    'forget claude without binary and without claude-config cleans legacy claude_token cleanly', fcNoBin.lines.join(' | '));
+
+  // Missing claude binary with existing claude-config dir: warns CLI logout was not performed, exits 1, still cleans legacy claude_token
+  const cfgHome = path.join(T, 'forget-nobin-cfg');
+  fs.mkdirSync(path.join(cfgHome, 'claude-config'), { recursive: true });
+  await writeSecrets(cfgHome, { claude_token: { value: TOKEN, saved: '2026-12-04' } });
+  const fcNoBinCfg = ctxOf({ isTTY: false, home: cfgHome, bins: noBin });
+  ok(await main(['forget', 'claude'], fcNoBinCfg.ctx) === 1
+    && fcNoBinCfg.lines.some((l) => l.includes('claude 실행 파일이 없어 CLI 로그아웃은 수행하지 못했습니다(') && l.includes('재설치 후 setup.cmd forget claude를 다시 실행하세요.'))
+    && fcNoBinCfg.lines.includes('예전 claude_token 지움.')
+    && !hasLegacyClaudeToken(await readSecrets(cfgHome)),
+    'forget claude without binary when claude-config exists: exits 1 with warning and still cleans legacy claude_token', fcNoBinCfg.lines.join(' | '));
+
+  // Logout returning non-zero with "Not logged in" still succeeds; unexpected error masks leaked tokens, still cleans legacy token, and exits 1
+  const failFile = path.join(T, 'fake-logout-fail.txt');
+  fs.writeFileSync(failFile, 'Not logged in\n');
+  try {
+    const fcAlready = ctxOf({ isTTY: false });
+    ok(await main(['forget', 'claude'], fcAlready.ctx) === 0 && fcAlready.lines.at(-1) === 'claude 로그아웃함.',
+      'forget claude tolerates non-zero "Not logged in" from auth logout', fcAlready.lines.join(' | '));
+    fs.writeFileSync(failFile, 'unexpected disk error\n');
+    const fcErr = ctxOf({ isTTY: false });
+    ok(await main(['forget', 'claude'], fcErr.ctx) === 1 && /claude 로그아웃 실패/.test(fcErr.lines.at(-1) || ''),
+      'forget claude surfaces unexpected auth logout failure as exit 1', fcErr.lines.join(' | '));
+
+    await writeSecrets(T, { claude_token: { value: TOKEN, saved: '2026-12-04' } });
+    fs.writeFileSync(failFile, `logout failed for token ${TOKEN} on stderr\n`);
+    const fcLeakErr = ctxOf({ isTTY: false });
+    const fcLeakCode = await main(['forget', 'claude'], fcLeakErr.ctx);
+    const fcLeakText = fcLeakErr.lines.join('\n');
+    ok(fcLeakCode === 1 && fcLeakText.includes('claude 로그아웃 실패(exit 1):') && fcLeakText.includes('[redacted]')
+      && !fcLeakText.includes(TOKEN) && fcLeakErr.lines.includes('예전 claude_token 지움.')
+      && !hasLegacyClaudeToken(await readSecrets(T)),
+      'forget claude when auth logout fails: masks token in stderr, still removes legacy claude_token, and exits 1', fcLeakErr.lines.join(' | '));
+  } finally { fs.rmSync(failFile, { force: true }); }
+
   const H = path.join(T, 'broken-home'); fs.mkdirSync(H, { recursive: true }); fs.writeFileSync(path.join(H, 'secrets.dat'), Buffer.from('not ours').toString('base64'));
-  const b = ctxOf({ answers: [TOKEN], home: H });
-  let threw = null; let code; try { code = await main(['login', 'claude'], b.ctx); } catch (e) { threw = e; }
-  ok(!threw && code === 1 && cleared(b) && /^비밀값 저장소를 열지 못함: .*secrets\.dat을 지우고 다시 넣으세요\.$/.test(b.lines.at(-2)) && b.lines.at(-1) === CLOSE_LINE, 'a store that cannot be written: one line (no stack), cleared, the closing line', `${threw} ${b.lines.join(' | ')}`);
-  ok(!b.lines.join('\n').includes(TOKEN), 'and the token is not in that line');
   const k = ctxOf({ answers: [KEY], home: H });
-  ok(await main(['key', 'openai'], k.ctx) === 1 && /비밀값 저장소를 열지 못함/.test(k.lines.at(-1)) && await main(['forget', 'claude'], ctxOf({ home: H }).ctx) === 1, 'key / forget on that store: one line, exit 1');
+  const fcBroken = ctxOf({ home: H });
+  ok(await main(['key', 'openai'], k.ctx) === 1 && /비밀값 저장소를 열지 못함/.test(k.lines.at(-1)) && await main(['forget', 'claude'], fcBroken.ctx) === 1 && /비밀값 저장소를 열지 못함/.test(fcBroken.lines.at(-1)),
+    'key / forget on a broken store: one line, exit 1');
+  const lcBroken = ctxOf({ home: H });
+  const lcBrokenCode = await main(['login', 'claude'], lcBroken.ctx);
+  ok(lcBrokenCode === 1 && lcBroken.lines.length === 3
+    && lcBroken.lines[0] === 'claude 로그인은 확인됐지만 비밀값 저장소를 열지 못해 예전 claude_token 정리를 마치지 못했습니다.'
+    && /비밀값 저장소를 열지 못함/.test(lcBroken.lines[1] || '')
+    && lcBroken.lines[2] === '위 저장소 문제를 해결한 뒤 브리지를 시작해 주세요.'
+    && !lcBroken.lines.some((l) => l.includes('브리지가 켜져 있으면 다시 시작해 주세요.')),
+    'login claude on a broken store: exits 1 with store error and no restart hint even when auth succeeds', lcBroken.lines.join(' | '));
 }
 
 // ---------------------------------------------------------------- login codex, key, forget
@@ -260,11 +328,17 @@ for (const [what, o] of [['stdin/stdout not a terminal', { isTTY: false }], ['a 
   const code = await main(['login', 'codex', '--device-auth'], c.ctx);
   ok(code === 0 && c.spawned[0].args.join(' ') === 'login --device-auth' && c.spawned[0].env.CODEX_HOME === path.join(T, 'codex-home') && c.lines.at(-1) === 'codex 로그인 확인됨(ChatGPT).', 'login codex: codex login in the bridge CODEX_HOME, then login status', c.lines.join(' | '));
   const k = ctxOf({ answers: ['short', KEY] });
-  ok(await main(['key', 'openai'], k.ctx) === 0 && (await readSecrets(T)).openai_key?.value === KEY && !k.lines.join('\n').includes(KEY), 'key openai: asked again on a short value, stored, not printed', k.lines.join(' | '));
+  ok(await main(['key', 'openai'], k.ctx) === 0 && (await readSecrets(T)).openai_key?.value === KEY && !k.lines.join('\n').includes(KEY) && k.lines.at(-1)?.includes('브리지가 켜져 있으면 다시 시작해 주세요.'), 'key openai: asked again on a short value, stored, not printed, advises bridge restart', k.lines.join(' | '));
   const f = ctxOf({ isTTY: false });
   ok(await main(['forget', 'openai'], f.ctx) === 0 && f.lines[0] === 'openai 지움.' && !(await readSecrets(T)).openai_key, 'forget openai (no terminal needed): taken out');
   ok(await main(['forget', 'openai'], f.ctx) === 0 && f.lines[1] === 'openai: 저장된 것 없음.', 'forget again: nothing there');
-  ok(await main(['key', 'gemini'], ctxOf().ctx) === 1 && await main(['login', 'grok'], ctxOf().ctx) === 1, 'unknown key / login names: usage, exit 1');
+  const kg = ctxOf({ answers: ['AIzaSyFAKEsetup_gemini_key_0123456789abcdef'] });
+  ok(await main(['key', 'gemini'], kg.ctx) === 0 && (await readSecrets(T)).gemini_key?.value === 'AIzaSyFAKEsetup_gemini_key_0123456789abcdef' && !kg.lines.join('\n').includes('AIzaSyFAKE') && kg.lines.at(-1)?.includes('브리지가 켜져 있으면 다시 시작해 주세요.'), 'key gemini: stored, not printed, advises bridge restart', kg.lines.join(' | '));
+  const fg = ctxOf({ isTTY: false });
+  ok(await main(['forget', 'gemini'], fg.ctx) === 0 && fg.lines[0] === 'gemini 지움.' && !(await readSecrets(T)).gemini_key, 'forget gemini: taken out');
+  const lq = ctxOf({ answers: ['FAKEsetup_liquid_key_0123456789'] });
+  ok(await main(['key', 'liquid'], lq.ctx) === 0 && (await readSecrets(T)).liquid_key?.value === 'FAKEsetup_liquid_key_0123456789' && !lq.lines.join('\n').includes('FAKEsetup_liquid') && await main(['forget', 'liquid'], ctxOf({ isTTY: false }).ctx) === 0 && !(await readSecrets(T)).liquid_key, 'key liquid: stored, not printed; forget liquid: taken out', lq.lines.join(' | '));
+  ok(await main(['key', 'unknown'], ctxOf().ctx) === 1 && await main(['login', 'grok'], ctxOf().ctx) === 1, 'unknown key / login names: usage, exit 1');
 }
 
 // ---------------------------------------------------------------- hidden input on a fake raw terminal
@@ -294,12 +368,6 @@ for (const [what, o] of [['stdin/stdout not a terminal', { isTTY: false }], ['a 
   ok(await main(['key', 'anthropic'], sp.ctx) === 0 && (await readSecrets(T)).anthropic_key?.value === KEY, 'key pasted over two lines: stored whole');
   const k3 = ctxOf({ answers: ['a', 'b', 'c'] });
   ok(await main(['key', 'openai'], k3.ctx) === 1 && k3.lines.at(-1) === '키 꼴이 세 번 맞지 않아 그만둠.', 'key wrong three times: ends saying so');
-  // waitLine turns raw mode off so mouse selection works on Windows, then returns the line before Enter
-  const sw = tty(); sw.setRawMode(true);
-  const pw = waitLine({ stdin: sw, stdout }, 'W: ');
-  const rawAfter = sw.isRaw;
-  sw.write('\r\n');
-  ok(rawAfter === false && await pw === '', 'waitLine: turns raw mode off for copying, resolves empty on Enter');
 }
 
 // ---------------------------------------------------------------- the real entry, the .cmd files, Node check, INSTALL.md
@@ -310,6 +378,7 @@ for (const [what, o] of [['stdin/stdout not a terminal', { isTTY: false }], ['a 
   ok(r.status === 2 && r.stdout.trim() === GATE_LINE, 'node setup.mjs key openai from a pipe with no agent marker: the terminal gate alone stops it, exit 2', `${r.status} ${r.stdout} ${r.stderr}`);
   const help = execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', path.join(SETUP, 'setup.cmd'), 'help'], { cwd: os.tmpdir(), encoding: 'utf8' });
   ok(Object.keys(COMMANDS).every((k) => help.includes(`setup.cmd ${k}`)), 'setup.cmd help from another folder (%~dp0): all commands listed');
+  ok(help.includes('role:exploreDir') && (help.match(/\| liquid/g) || []).length === 2, 'help names the role exploreDir and the key liquid (key, forget)');
   ok(fs.readFileSync(path.join(SETUP, 'start-bridge.cmd'), 'utf8').replace(/\r\n/g, '\n') === '@echo off\nnode "%~dp0..\\ai-bridge\\bridge.mjs" %*\n' && fs.existsSync(path.join(SETUP, '..', 'ai-bridge', 'bridge.mjs')), 'start-bridge.cmd runs ..\\ai-bridge\\bridge.mjs from its own folder');
   ok(nodeProblem('23.11.0') === 'Node 24 이상이 필요합니다(지금 v23.11.0).' && nodeProblem('24.0.0') === null, 'Node 23 stops with the line, 24 passes');
   const doc = fs.readFileSync(path.join(SETUP, 'INSTALL.md'), 'utf8');

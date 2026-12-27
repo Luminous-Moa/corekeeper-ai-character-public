@@ -688,6 +688,85 @@ internal static class MemoryRecordingTests
                 "maintenance observers & single confirmation points record FacilityOk exactly once for repair/salvage/upgrade and 0 for queued/running/duplicate/late/unconfirmed/recover");
         });
 
+        Scenario("a reinforcement interrupted after its request ends its goal through the real pin and completion", rec =>
+        {
+            const string where = "station:SalvageAndRepairStation@-7,-3";
+            var me = new Unity.Entities.Entity { Index = 9 };   // OnGoalSet takes no null entity, which Harness.Player is
+            ContainedObjectsBuffer Sword(int amount) => new ContainedObjectsBuffer { objectID = ObjectID.CopperSword, amount = amount, maxDurability = 100 };
+            AIMaintenance.Pending Posted(long run, int before)
+                => new AIMaintenance.Pending
+                {
+                    Run = run, Posted = true, PostedKind = "craft", PostedRev = AIGoals.GoalRevision, Current = Sword(before),
+                    Request = new MaintenanceRequest { Mode = "reinforce", Where = where, SourceSlot = 4, BeforeItem = Sword(before), ExpectedAmount = 200 },
+                };
+            AIExperience.FacilityOkCallCount = 0; AIBase.ButtonChestNotes = 0; AIBody.Current = null;
+            AIInventory.TestSlots[(me, 4)] = Sword(100);
+            AIGoals.SetGoal(w, me, GoalKind.Maintenance, ObjectID.CopperSword, "CopperSword", 1, "llm:" + AIAgent.Cur.Id + "#17", where, -1, 4, "reinforce");
+            AIMaintenance.ProductionOnGoalSet(w, me, AIGoals.Goal);
+            bool openAtStart = !AIMaintenance.ProductionGoalDone(w, me, out _);
+
+            // no skill runs: the posted request is waited for, then seen by the observer — a little worn already, paid partly from a chest
+            var fromChest = Posted(401, 100);
+            fromChest.NearBefore[ObjectID.CopperBar] = 6;
+            AIMaintenance.SeedRepairForTest(w, me, fromChest);
+            AIMaintenance.QueueReadyResult = "wait";
+            AIMaintenance.RunObservePendingForTest(w, me);
+            bool heldWhileQueued = AIMaintenance.HasRepairForTest && !AIMaintenance.ProductionGoalDone(w, me, out _) && AIBase.ButtonChestNotes == 0;
+            AIInventory.TestSlots[(me, 4)] = Sword(188);
+            AIMaintenance.QueueReadyResult = null;
+            AIMaintenance.RunObservePendingForTest(w, me);
+            bool done = AIMaintenance.ProductionGoalDone(w, me, out var fact) && fact.Kind == MaintenanceDoneKind.SingleRepairDone;
+            check(openAtStart && heldWhileQueued && done && !AIMaintenance.HasRepairForTest && AIBase.ButtonChestNotes == 1 && AIExperience.FacilityOkCallCount == 1
+                && AIMaintenance.LastResultFactForTest?.Reinforce == true && AIMaintenance.LastResultFactForTest.Confirmed,
+                "an interrupted reinforcement is confirmed by the observer and completes its goal; the chests it drew from are read again");
+            AIGoals.ClearGoal(new GoalEnd("reinforced", "completed"));
+
+            // the request was processed without effect: the goal stays open, and a bag-paid request reads no chest again
+            AIInventory.TestSlots[(me, 4)] = Sword(100);
+            AIGoals.SetGoal(w, me, GoalKind.Maintenance, ObjectID.CopperSword, "CopperSword", 1, "llm:" + AIAgent.Cur.Id + "#18", where, -1, 4, "reinforce");
+            AIMaintenance.ProductionOnGoalSet(w, me, AIGoals.Goal);
+            AIMaintenance.SeedRepairForTest(w, me, Posted(402, 100));
+            AIMaintenance.RunObservePendingForTest(w, me);
+            check(!AIMaintenance.ProductionGoalDone(w, me, out _) && !AIMaintenance.HasRepairForTest && AIBase.ButtonChestNotes == 1 && AIExperience.FacilityOkCallCount == 1,
+                "a reinforcement whose durability did not rise leaves its goal open");
+            AIGoals.ClearGoal(new GoalEnd("stopped", "cancelled"));
+
+            var ends = Read(rec, "goal_end");
+            check(ends.Length == 2 && ends[0].GetProperty("acts")[0].GetProperty("act").GetString() == "maintain.reinforce"
+                && ends[0].GetProperty("acts")[0].GetProperty("ok").GetInt32() == 1 && !ends[1].TryGetProperty("acts", out _),
+                "the reinforcement is remembered as its own act, once");
+        });
+
+        Scenario("a repair or a reinforcement is confirmed at the slot its piece is in now", rec =>
+        {
+            var me = new Unity.Entities.Entity { Index = 9 };
+            ContainedObjectsBuffer Sword(int amount) => new ContainedObjectsBuffer { objectID = ObjectID.CopperSword, amount = amount, maxDurability = 100 };
+            AIBody.Current = null; AIMaintenance.QueueReadyResult = null;
+            long run = 501;
+            bool Confirmed(string mode, int now, bool pinned)
+            {
+                AIInventory.TestSlots.Clear();
+                AIInventory.TestSlots[(me, 14)] = Sword(40);
+                AIGoals.SetGoal(w, me, GoalKind.Maintenance, ObjectID.CopperSword, "CopperSword", 1, "llm:" + AIAgent.Cur.Id + "#" + run, "station:SalvageAndRepairStation@-7,-3", -1, 14, mode);
+                AIMaintenance.ProductionOnGoalSet(w, me, AIGoals.Goal);
+                var pin = new SlotPin(14, "CopperSword", 0, (int)ObjectID.CopperSword);
+                AIMaintenance.SeedRepairForTest(w, me, new AIMaintenance.Pending
+                {
+                    Run = run++, Posted = true, PostedKind = "craft", PostedRev = AIGoals.GoalRevision, Current = Sword(40),
+                    Request = new MaintenanceRequest { Mode = mode, Where = "station:SalvageAndRepairStation@-7,-3", SourceSlot = 14, Pin = pinned ? pin : null, BeforeItem = Sword(40), ExpectedAmount = AIMaintenanceRules.TargetAmount(mode, 100) },
+                });
+                // the piece goes to the hotbar in a fight before the observer looks; another item comes to its slot
+                AIInventory.TestSlots[(me, 2)] = Sword(now); AIInventory.TestSlots[(me, 14)] = new ContainedObjectsBuffer { objectID = ObjectID.IronPick, amount = 100, maxDurability = 100 };
+                pin.Back(2);
+                AIMaintenance.RunObservePendingForTest(w, me);
+                bool done = AIMaintenance.LastResultFactForTest?.Confirmed == true && AIMaintenance.ProductionGoalDone(w, me, out _);
+                AIGoals.ClearGoal(new GoalEnd("looked", "completed"));
+                return done;
+            }
+            check(Confirmed("reinforce", 200, true) && Confirmed("repair", 100, true) && !Confirmed("reinforce", 200, false),
+                "the late confirmation reads the slot the pin followed the piece to; with no pin, the slot of the request");
+        });
+
         Scenario("batch salvage SettleSalvage 2-slot continuation and unconfirmed partial close", rec =>
         {
             const string repWhere = "station:SalvageAndRepairStation@3,4";

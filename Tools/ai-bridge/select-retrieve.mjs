@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as kg from '../knowledge/kg.mjs';
-import { displayKo } from './item-names.mjs';
+import { displayKo, LEGENDARY } from './item-names.mjs';
 import { listItems } from './select-report.mjs';
 import { withMemoryStore, orderLinker, runLine, atTime } from './memory.mjs';
 import { makeSideBundle, isSideBundle } from './sidefacts.mjs';
@@ -211,7 +211,10 @@ const modTexts = (r) => [
 //   named: what the mod's wording names, structured craft_needed shortages omitted via obs_facts, and what the host said — the object itself only (kg.widenView named)
 export function reportKeys(game, r, goalFacts = null, eventsFacts = null, obsFacts = null, validatedSide = null) {
   const body = r?.state?.body || {}, world = r?.state?.world || {};
-  const craft = world.can_do?.craft && typeof world.can_do.craft === 'object' && !Array.isArray(world.can_do.craft) ? Object.keys(world.can_do.craft) : [];
+  const craft = [
+    ...(world.can_do?.craft && typeof world.can_do.craft === 'object' && !Array.isArray(world.can_do.craft) ? Object.keys(world.can_do.craft) : []),
+    ...(world.can_do?.craft_short && typeof world.can_do.craft_short === 'object' && !Array.isArray(world.can_do.craft_short) ? Object.keys(world.can_do.craft_short) : []),
+  ];
   const seen = [...idsIn(game, J([body.me?.bag, body.me?.hand, body.inventory_actions])), ...idsIn(game, J([world.places, world.smelt_stations, world.chests, world.can_do?.stations_in_view, world.can_do?.smelt, body.lost_on_down, craft]))];
   // (a monster is never opened by its name: what the character saw of it is in known.json)
   const notMonster = (k) => game.nodes[k]?.type !== 'Creature' && !(game.nodes[k]?.role || []).includes('creature');
@@ -739,12 +742,12 @@ export function retrieve(r, { game, view, table, lastKinds = [], conditions = tr
 // the lacking lines); 1,560 when nothing is lacking. Under 12% of the average report turn (23,400) at the worst.
 export const HOST_THINGS = 2, HOST_LINE = 360, HOST_RULES = 2, HOST_RULE = 420;
 const clip = (s, max, tail = '…') => (s.length > max ? `${s.slice(0, max - tail.length)}${tail}` : s);
-// Maintenance repair/upgrade goal and active shortages read from body.goal_facts (v6) and body.gear_facts (v2).
+// Maintenance repair/reinforce/upgrade goal and active shortages read from body.goal_facts (v6) and body.gear_facts (v2).
 export function maintainGoal(r, goalFacts = null, validatedSide = null) {
   const S0 = isSideBundle(validatedSide) ? validatedSide : null;
   const F = S0 ? S0.goal : readGoalFacts(goalFacts);
   if (!F.known) return null;
-  const isMaint = (x) => !!x && x.do === 'maintain' && (x.mode === 'repair' || x.mode === 'upgrade');
+  const isMaint = (x) => !!x && x.do === 'maintain' && ['repair', 'reinforce', 'upgrade'].includes(x.mode);
   const g = isMaint(F.now) ? F.now
     : isMaint(F.last) ? F.last
     : F.plan.find((s) => s.at === 'held' && isMaint(s));
@@ -775,14 +778,14 @@ export function currentShortages(game, r, goalFacts = null, gearFacts = null, va
     if (!k || seen.has(k)) continue;
     seen.add(k);
     const bagNow = +bag[s.item] || 0;
-    if (bagNow < s.need) list.push({ k, name: s.item, lack: s.lack, have: s.have, need: s.need, bagNow });
+    // met when what came into the bag since the mod judged it fills the lack; have leaves out what the bag keeps for others
+    if (s.have + bagNow - s.bag < s.need) list.push({ k, name: s.item, lack: s.lack, have: s.have, need: s.need, bagNow });
   }
   return { goal, list };
 }
 // The bag's things that the salvage rule's conditions seem to cover (r:salvage-scrap: not stacking, with an item level,
 // not legendary), from inventory_actions.bag_slots — broken ones first, then kinds held more than once, then the rest.
-// Not the slot the running repair / upgrade goal is about.
-const LEGENDARY = 4;
+// Not the slot the running repair / reinforce / upgrade goal is about.
 export function salvageable(game, r, goalFacts = null, gearFacts = null, validatedSide = null) {
   const S0 = isSideBundle(validatedSide) ? validatedSide : null;
   const ni = nameIndex(game), slots = Array.isArray(r?.state?.body?.inventory_actions?.bag_slots) ? r.state.body.inventory_actions.bag_slots : [];
@@ -841,7 +844,7 @@ export function hostKnowledge(r, game, view, S, R, goalFacts = null, gearFacts =
     const n = game.nodes[x.k], c = S.inChests(n.name);
     const works = (game.in[x.k]?.uses_item || []).length > 0 || n.name === 'ScrapPart';   // what a facility works with
     R.lack.push(n.name);
-    const lackPrefix = `모드가 모자란다고 본 재료 ${label(game, x.k)} [${x.k}]: ${x.lack}개 부족(모드가 정비 판단 때 센 본 가방+파우치 ${x.have}/필요 ${x.need}) · 이번 보고의 본 가방에 ${x.bagNow}개 · ${chestText(c)}`;
+    const lackPrefix = `모드가 모자란다고 본 재료 ${label(game, x.k)} [${x.k}]: ${x.lack}개 부족(모드가 정비 판단 때 센 본 가방+파우치+시설 10칸 안 상자 ${x.have}/필요 ${x.need}) · 이번 보고의 본 가방에 ${x.bagNow}개 · ${chestText(c)}`;
     if (lackPrefix.length <= HOST_LINE) recordNoWay(R._noWaySet, c);
     L.push(clip(`${lackPrefix}${works && modList ? ' · 분해해서 채우는 후보는 보고의 maintain_options ②(모드가 거절할 칸은 뺀 목록)' : ''}${n.desc ? ` · 게임 설명 "${clip(n.desc, 90)}"` : ''}`, HOST_LINE));
     for (const q of (game.in[x.k]?.rule_about || []).map((e) => e[1])) if (!game.nodes[q]?.facts && (game.nodes[q]?.topics || []).includes('얻는 법') && !rules.includes(q)) rules.push(q);

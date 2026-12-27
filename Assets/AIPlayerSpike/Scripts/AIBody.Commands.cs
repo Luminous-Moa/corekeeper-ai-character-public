@@ -204,6 +204,9 @@ public static partial class AIBody
                 // give without slot=/lvl=/dur= is as before: the first empty slot of the main inventory (N8, 재실기 2026-11-09)
                 AITestGear.Command(server, player, arg, parts);
                 break;
+            case "gearset":
+                AIGearSets.Command(server, player, parts);
+                break;
             case "hand":
             {
                 // TEST ONLY (치트모드-전투보완 5): the hotbar slot the hand holds, for the state a scene starts in. Not kept:
@@ -498,9 +501,9 @@ public static partial class AIBody
             }
             case "maintcost":
             {
-                // TEST ONLY (치트모드-전투보완 9): the game's repair / upgrade cost of the item in a slot (AIMaintenance.ReadCosts)
+                // TEST ONLY (치트모드-전투보완 9): the game's repair / reinforce / upgrade cost of the item in a slot (AIMaintenance.ReadCosts)
                 var mw = new List<string>(); for (int i = 2; i < parts.Length; i++) mw.Add(parts[i]);
-                if (!AITestRules.ParseMaintCost(mw, out int ms, out string mm)) { AIPlayerSpikeMod.Reply("[시험용] 사용법: /ai <멤버> maintcost <slot> [repair|upgrade] (기본 upgrade)"); break; }
+                if (!AITestRules.ParseMaintCost(mw, out int ms, out string mm)) { AIPlayerSpikeMod.Reply("[시험용] 사용법: /ai <멤버> maintcost <slot> [repair|reinforce|upgrade] (기본 upgrade)"); break; }
                 string text = AIMaintenance.TestOnlyCost(server, player, ms, mm, out string mlog);
                 AIPlayerSpikeMod.Log("TEST-ONLY maintcost " + mlog);
                 AIPlayerSpikeMod.Reply("[시험용] " + text);
@@ -682,7 +685,7 @@ public static partial class AIBody
             case "hunger": case "baseprobe": case "edge": case "basearea": case "baseplan":
             case "placetile": case "placetilearea": case "removetile": case "removetilearea": case "spawn":
             case "hold": case "tp":
-            case "equip": case "fill": case "hand": case "nodeath": case "invincible": case "chestscan": case "maintcost": case "salvput": case "maintlost":
+            case "equip": case "fill": case "hand": case "nodeath": case "invincible": case "chestscan": case "maintcost": case "salvput": case "gearset": case "maintlost":
             case "detonate": case "detprobe": case "rprobe": case "qsprobe":
                 return true;
         }

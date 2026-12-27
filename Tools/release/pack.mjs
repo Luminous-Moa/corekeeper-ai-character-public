@@ -13,7 +13,7 @@ const meta = JSON.parse(read(path.join(import.meta.dirname, 'release.json')));
 const bridge = 'Tools/ai-bridge';
 const setup = 'Tools/ai-bridge-setup';
 const knowledge = 'Tools/knowledge';
-const entries = [bridge + '/bridge.mjs', setup + '/setup.mjs', setup + '/verify.mjs',
+const entries = [bridge + '/bridge.mjs', setup + '/setup.mjs',
   knowledge + '/build.mjs', knowledge + '/memcatalog.mjs', knowledge + '/names-extra.mjs'];
 const forbidden = /(?:^|\/)(?:logs|test|node_modules|knowledge\/data|\.git|\.head)\/|(?:^|\/)names-extra\.json$|(?:secrets\.dat|auth\.json|config\.json|install-mark\.json|\.(?:on|off)|\.test\.mjs)$/i;
 const leak = /C:[\\/]+Users[\\/]+[^\\/\s"'<>|]+|github\.com[:/]+(?!Luminous-Moa[\\/])[^\\/\s"'<>|]+[\\/]+corekeeper-ai-(?:companions|character-public)|raw\.githubusercontent\.com[\\/]+(?!Luminous-Moa[\\/])[^\\/\s"'<>|]+[\\/]+corekeeper-ai-(?:companions|character-public)|ai-chatroom|sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{20,}|Bearer\s+[A-Za-z0-9._-]{20,}/i;
@@ -47,7 +47,7 @@ export function collectBridgeFiles(dir) {
     for (const name of names.split(/\s+/)) files.add(base + '/' + name);
   }
   include(bridge, 'brief.md brief-select.md brief-slim.md brief-sections.json biome-ko.json role-check-list.md select-bridge.json strategy-brief.md llm/defaults.json');
-  include(setup, 'INSTALL.md package.json package-lock.json setup.cmd setup.mjs start-bridge.cmd tested-versions.json verify.mjs');
+  include(setup, 'INSTALL.md package.json package-lock.json setup.cmd setup.mjs start-bridge.cmd tested-versions.json');
   for (const name of fs.readdirSync(path.join(dir, setup, 'setup')))
     if (name.endsWith('.mjs')) files.add(setup + '/setup/' + name);
   include(knowledge, 'build.mjs assets.mjs facts-lines.mjs facts-rules.mjs facts-source.mjs kg.mjs memcatalog.mjs rules.json');

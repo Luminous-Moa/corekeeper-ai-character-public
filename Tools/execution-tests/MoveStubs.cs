@@ -1,4 +1,19 @@
+using System.Collections.Generic;
 using Unity.Entities;
+
+// The far exploration's game side (AIFarExplore.cs): not in these tests. An exploration step has no far destination here.
+internal static class AIFarExplore
+{
+    internal static bool Open => false;
+    internal static bool Relooking => false;
+    internal static FarMoveFacts MoveFacts(World server, Entity player, float now) => null;
+    internal static void Decided(MoveRunPick d, World server, Entity player, float now) { }
+    internal static void Leaving(List<(int x, int y)> exits) { }
+    internal static void NoteRetreat(World server, Entity player, float now) { }
+    internal static void WalkEnded(AISkill skill, float now) { }
+    internal static void TakeDeep(DeepReply deep) { }
+    internal static void Reset() { }
+}
 
 public static partial class AIBrain
 {
@@ -21,6 +36,8 @@ public static partial class AIBrain
         => MoveScriptApply(server, player, now);
     internal static void RunMoveApplyForTest(World server, Entity player, float now) => MoveScriptApply(server, player, now);
     internal static MoveRunPick MoveLastDecisionForTest => MsRun.Decision;
+    internal static bool MovePendingForTest => MsRun.Pending;
+    internal static bool StepScriptSuppressAfterBuildCheckForTest() => StepScriptSuppressAfterBuildCheck();
     internal static MoveRunState MoveStateForTest => MsRun.St;
     internal static int MoveConsecutiveErrorsForTest => MsRun.ConsecutiveErrors;
     internal static bool MoveErrorReportedForTest => MsRun.ErrorReported;
@@ -33,4 +50,5 @@ public static partial class AIBrain
         r.GoalRev = AIGoals.GoalRevision;
         r.St.CommitRunKey = runKey ?? "";
     }
+    private static void RecordExploreNoTarget(World server, Entity player) { }
 }

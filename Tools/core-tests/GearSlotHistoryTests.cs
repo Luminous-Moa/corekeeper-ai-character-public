@@ -550,7 +550,7 @@ public static class GearSlotHistoryTests
               && wfields.Contains("\"AIPlanner.State.GearSlotHistory\\tS\\t목표·계획\""),
             "GSH-W2 thin wrappers live in AIPlanner.GoalFacts.cs and GearSlotHistory is registered in AIWFields.cs");
 
-        Check(maint.Contains("if (confirmed == 1) NoteGearMove(request.SourceSlot, request.BeforeItem, GearSlotChangeKind.Repaired);")
+        Check(maint.Contains("int slot = request.Pin == null ? request.SourceSlot : request.Pin.Out ? -1 : request.Pin.Slot;") && maint.Contains("if (confirmed == 1) NoteGearMove(slot, request.BeforeItem, GearSlotChangeKind.Repaired);")
               && maintSalvage.Contains("NoteGearMove(p.TakeMove.to, taken, GearSlotChangeKind.TakenFromStation);")
               && maintPending.Contains("NoteGearMove(Request.SourceSlot, Request.BeforeItem, GearSlotChangeKind.MovedToStation);")
               && maintPending.Contains("NoteGearMove(move.to, received, GearSlotChangeKind.TakenFromStation);")

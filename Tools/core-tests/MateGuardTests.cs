@@ -36,7 +36,7 @@ public static class MateGuardTests
         // wiring
         string dir = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
         string reach = File.ReadAllText(Path.Combine(dir, "AIEdge.Reach.cs"));
-        Program.Check(reach.Contains("if (dist > range && !keepingGuard) return null;")
+        Program.Check(reach.Contains("if (dist > range && !keepingGuard && !baseBypassRange) return null;")
             && reach.Contains("if (!t && GuardThreat(server, player, e, id, pos, dist, r)) { comes = AIBaseGuard.GuardComes(r); return true; }")
             && reach.Contains("TargetsMate(server, e, player)") && reach.Contains("AIVision.CanSee(AIBody.Pos(server, player), pos.xz)")
             && reach.Contains("AIBaseGuard.IsGuardThreat(mate, inView)") && reach.Contains("AIBaseGuard.GuardThreatWhy(mate)"),

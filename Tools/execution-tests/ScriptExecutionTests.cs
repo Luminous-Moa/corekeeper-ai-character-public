@@ -84,6 +84,7 @@ internal static class ScriptExecutionTests
         IdleWork(check);
         Motion(check);
         FarmHandover(check);
+        MoveDangerWaitStop(check);
     }
 
     // R5t on the real gather script: no goal target and the build's tool-short reduction 40 — at apply, a planned damage at or below 40
@@ -832,6 +833,63 @@ internal static class ScriptExecutionTests
                 && !AIBrain.HasPendingChoices && !AIBrain.FarmStartArmedForTest && AIBody.Current == old,
                 "a destination takeover at the same revision invalidates both a farm switch and its metadata");
         }
+    }
+
+    static void MoveDangerWaitStop(Action<bool, string> check)
+    {
+        // RuleDangerWait with c == null stops running destination walk via extracted production StopSkillForDangerWait.
+        Harness.Reset();
+        AIGoals.SetGoal(W, Player, GoalKind.Home, ObjectID.None, "기지", 1, "llm:m#1");
+        var walk = new TunnelSkill("dig:0,0");
+        AIBody.StartSkill(W, Player, walk, 1f);
+        AIBrain.PrepareMoveApplyForTest(new MoveRunPick { Index = -1, Rule = StepScriptState.RuleDangerWait, Why = "위험 구역 대기" },
+            new AIObservation { pos = float3.zero }, partial: false, replanPending: false, pick: null);
+        AIBrain.RunMoveScriptApplyForTest(W, Player, 10f);
+        check(AIBody.Current == null && walk.Status == SkillStatus.Cancelled && AIBody.Stops == 1 && walk.Reason == "위험 구역 대기: 작업 중단",
+            $"MoveScriptApply stops running walk on RuleDangerWait with null pick (cur={AIBody.Current?.Key}, stops={AIBody.Stops}, reason='{walk.Reason}')");
+
+        // M-따라가기위험대기 with c == null also stops running movement via production StopSkillForDangerWait.
+        Harness.Reset();
+        AIGoals.SetGoal(W, Player, GoalKind.Follow, ObjectID.None, "호스트", 1, "llm:m#2");
+        var followWalk = new TunnelSkill("follow:host");
+        AIBody.StartSkill(W, Player, followWalk, 1f);
+        AIBrain.PrepareMoveApplyForTest(new MoveRunPick { Index = -1, Rule = "M-따라가기위험대기", Why = "따라가기 위험 대기" },
+            new AIObservation { pos = float3.zero }, partial: false, replanPending: false, pick: null);
+        AIBrain.RunMoveScriptApplyForTest(W, Player, 10f);
+        check(AIBody.Current == null && followWalk.Status == SkillStatus.Cancelled && AIBody.Stops == 1 && followWalk.Reason == "위험 구역 대기: 작업 중단",
+            $"MoveScriptApply stops running walk on M-따라가기위험대기 with null pick (cur={AIBody.Current?.Key}, stops={AIBody.Stops}, reason='{followWalk.Reason}')");
+
+        // Ordinary null pick (e.g. M-할일없음) does not invoke StopSkillForDangerWait.
+        Harness.Reset();
+        AIGoals.SetGoal(W, Player, GoalKind.Home, ObjectID.None, "기지", 1, "llm:m#3");
+        var keepWalk = new TunnelSkill("dig:0,0");
+        AIBody.StartSkill(W, Player, keepWalk, 1f);
+        AIBrain.PrepareMoveApplyForTest(new MoveRunPick { Index = -1, Rule = "M-할일없음", Why = "할 일 없음" },
+            new AIObservation { pos = float3.zero }, partial: false, replanPending: false, pick: null);
+        AIBrain.RunMoveScriptApplyForTest(W, Player, 10f);
+        check(AIBody.Current == keepWalk && keepWalk.Status == SkillStatus.Running && AIBody.Stops == 0,
+            $"MoveScriptApply leaves running skill intact on non-danger null pick (cur={AIBody.Current?.Key}, stops={AIBody.Stops})");
+
+        // Production StopSkillForDangerWait preserves running away: and eat: skills.
+        Harness.Reset();
+        AIGoals.SetGoal(W, Player, GoalKind.Home, ObjectID.None, "기지", 1, "llm:m#4");
+        var awaySkill = new ProbeSkill("away:near");
+        AIBody.StartSkill(W, Player, awaySkill, 1f);
+        AIBrain.PrepareMoveApplyForTest(new MoveRunPick { Index = -1, Rule = StepScriptState.RuleDangerWait, Why = "위험 구역 대기" },
+            new AIObservation { pos = float3.zero }, partial: false, replanPending: false, pick: null);
+        AIBrain.RunMoveScriptApplyForTest(W, Player, 10f);
+        bool awayKept = AIBody.Current == awaySkill && awaySkill.Status == SkillStatus.Running && AIBody.Stops == 0;
+
+        Harness.Reset();
+        AIGoals.SetGoal(W, Player, GoalKind.Home, ObjectID.None, "기지", 1, "llm:m#5");
+        var eatSkill = new EatSkill(ObjectID.CopperOre);
+        AIBody.StartSkill(W, Player, eatSkill, 1f);
+        AIBrain.PrepareMoveApplyForTest(new MoveRunPick { Index = -1, Rule = StepScriptState.RuleDangerWait, Why = "위험 구역 대기" },
+            new AIObservation { pos = float3.zero }, partial: false, replanPending: false, pick: null);
+        AIBrain.RunMoveScriptApplyForTest(W, Player, 10f);
+        bool eatKept = AIBody.Current == eatSkill && eatSkill.Status == SkillStatus.Running && AIBody.Stops == 0;
+        check(awayKept && eatKept,
+            $"Production StopSkillForDangerWait preserves away: and eat: skills (awayKept={awayKept}, eatKept={eatKept})");
     }
 
     static void Motion(Action<bool, string> check)

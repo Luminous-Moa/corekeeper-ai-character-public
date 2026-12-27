@@ -20,12 +20,12 @@ public static class BriefRuleTests
         string brief = Read("Tools", "ai-bridge", "brief.md");
         string maint = Read("Assets", "AIPlayerSpike", "Scripts", "AIMaintenance.cs");
 
-        // BR-1: repair fetches missing ScrapPart from usable shared chests first; upgrade does not
+        // BR-1: every request spends the bag and the chests round its facility; repair and reinforce fetch what still lacks from farther shared chests, upgrade does not
         string maintLine = "";
         foreach (var line in brief.Split('\n'))
             if (line.StartsWith("  - maintain:", StringComparison.Ordinal)) { maintLine = line; break; }
-        Check(maintLine.Contains("수리(repair)는 가방에 폐품 조각(ScrapPart)이 모자라면 쓸 수 있는 공용 상자에서 먼저 꺼내 온 뒤 수리하고, 업그레이드(upgrade)는 상자에서 꺼내 오지 않아 비용 재료가 가방에 갖춰진 뒤 한 번 나간다."),
-            "BR-1 brief.md maintain line states shared-chest ScrapPart fetch for repair and no chest fetch for upgrade");
+        Check(maintLine.Contains("비용 재료는 가방과 그 시설 10칸 안 상자에서 바로 쓴다. 수리(repair)는 폐품 조각(ScrapPart), 강화(reinforce)는 그 장비의 제작 재료 한 가지(제작법이 없으면 안 듦)와 닳은 만큼의 폐품 조각이 들고, 둘은 모자라면 더 먼 공용 상자에서 먼저 꺼내 온다. 업그레이드(upgrade)는 먼 상자에서 꺼내 오지 않는다."),
+            "BR-1 brief.md maintain line states where the cost is spent from, the far-chest fetch of repair and reinforce, and none for upgrade");
 
         var chests = new List<AIRepairFacts.ScrapChest>
         {
@@ -35,11 +35,12 @@ public static class BriefRuleTests
         var plan = AIRepairFacts.PlanScrap(chests, 4, -9, 5, -5, 5);
         Check(plan.TakeKey == "chest:-10,5" && plan.Take == 4 && plan.Still == 0
               && AIRepairFacts.KeepFor(true, "repair", true, 4) == 4
+              && AIRepairFacts.KeepFor(true, "reinforce", true, 4) == 4
               && AIRepairFacts.KeepFor(true, "upgrade", true, 4) == 0,
-            "BR-1 Core AIRepairFacts.PlanScrap fetches from usable shared chest and KeepFor applies to repair only (upgrade 0)");
-        Check(maint.Contains("if (why != null && chosen.Mode == \"repair\")")
-              && maint.Contains("var fetch = ScrapFetch(world, player, observation, currentKey, request, tile, out string words, out scrapBlock);"),
-            "BR-1 AIMaintenance.cs gates ScrapFetch strictly on chosen.Mode == \"repair\"");
+            "BR-1 Core AIRepairFacts.PlanScrap fetches from usable shared chest and KeepFor applies to repair and reinforce (upgrade 0)");
+        Check(maint.Contains("if (why != null && AIMaintenanceRules.InPlace(chosen.Mode))")
+              && maint.Contains("var fetch = MaterialFetch(world, player, observation, currentKey, request, chosen, tile, out string words, out scrapBlock);"),
+            "BR-1 AIMaintenance.cs fetches materials for the in-place modes only");
 
         // BR-2: salvage requires item+slot for single, or slots / from:"unused" for batch
         Check(maintLine.Contains("분해는 영구적이므로 단건은 item과 slot을 둘 다 준다")
@@ -220,7 +221,7 @@ public static class BriefRuleTests
               && roleLine.Contains("들고 다니는 칸이 모두 차면 프로그램이 안전할 때 한 번 가방을 정렬한다.")
               && !brief.Contains("행동 판단기")
               && goalDoLine.Contains("sleep(인자 없음)")
-              && goalDoLine.Contains("use(item 필수, slot 선택, 한 번)")
+              && goalDoLine.Contains("use(item 필수, count 양의 정수·생략=1, slot 선택)")
               && goalDoLine.Contains("maintain은 프로그램(정비 규칙)이")
               && maintLine.Contains("slots([slot1, slot2, ...]")
               && maintLine.Contains("all:true")
@@ -248,7 +249,8 @@ public static class BriefRuleTests
         string orderLine = Line("- order:");
         string ordersLine = Line("- orders(선택):");
         string matesRuleLine = Line("- 동료 AI의 말은");
-        string sayLine = Line("- 게임 채팅에 뜨는 너의 말은");
+        string sayLine = Line("- say는");
+        string sayLine2 = Line("- 호스트·동료와 말을 주고받을 때");
         string directionLine = Line("- direction:");
         Check(roleLine.Contains("부탁이 없을 때도 스스로 할 일을 찾아 생활하고 탐험할 수 있다.")
               && decisionLine.Contains("set / keep / hold / ask / recall 5개 값만 쓴다")
@@ -260,8 +262,10 @@ public static class BriefRuleTests
               && hostRuleLine.Contains("say+order answered로 닫음")
               && !hostRuleLine.Contains("(대기면 hold)")
               && hostRuleLine2.Contains("취지가 끝났거나 오래 지나 현재 흐름과 무관해진 열린 지시도 done/answered로 닫는다.")
-              && matesRuleLine.Contains("동료·호스트와 자유롭게 대답하고 일을 나눌 수 있")
-              && sayLine.Contains("함께 노는 사람·동료와 나누고 싶을 때 say로 말한다.")
+              && matesRuleLine.Contains("동료가 나를 부르거나 함께 의논·조율할 일이 있을 때 대답하고, 단순 근황 공유는 참고만 한 채 조용히 이어 갈 수 있다.")
+              && sayLine.Contains("say를 생략해 조용히 진행할 수 있다.")
+              && sayLine2.Contains("요즘 뭐 하는지 한마디 나누고 싶을 때 say로 전한다.")
+              && sayLine2.Contains("앞선 동료가 대화에서 이미 같은 사실을 알렸거나 답했을 때는 새 사실이나 다른 행동을 보탤 때 say로 전한다.")
               && directionLine.Contains("평소 스스로 목표를 정할 때 바탕")
               && !brief.Contains("최우선")
               && !brief.Contains("호스트 재지시 우선")
@@ -310,5 +314,10 @@ public static class BriefRuleTests
               && shareRuleLine.Contains($"(코드: {AIPlanCode.Label(AIPlanCode.Deposit)})")
               && shareRuleLine.Contains($"(코드: {AIPlanCode.Label(AIPlanCode.Tidy)})"),
             "BR-19 brief.md and brief-select.md match the store and lock rules, IsTidy (base/base:main), bag gear move timing, and AIPlanCode.Label");
+
+        // Multi-count hunger food early completion on full hunger documented in brief.md and brief-select.md
+        Check(invRuleLine.Contains("배고픔 음식 count>1은 1개 이상 먹은 뒤 배고픔 100에 도달하고 즉시 체력·마나 회복 여지도 없으면 남은 횟수를 먹지 않고 정상 완료")
+              && briefSelect.Contains("배고픔 음식 count>1은 배고픔 100 도달·즉시 회복 여지 없음 시 조기 정상 완료"),
+            "BR-20 brief.md and brief-select.md document full-hunger early completion for multi-count use");
     }
 }

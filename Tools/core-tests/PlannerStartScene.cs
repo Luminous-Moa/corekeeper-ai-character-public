@@ -20,6 +20,7 @@ static partial class PlannerStartScene
             public static PlanStep Current;
             public static PlanStep Advance() { Mark("advance"); return Current; }
             public static PlanStep RestartStep => null;   // 막힘 결과: the held step to start again (none here)
+            public static int RestartDone => 0;
             public static void ClearRestart() { }
             public static bool IsFirst(PlanStep st) => ahead;
             public static string KindOf(PlanStep st) => scenario == "soft" || scenario == "tidy-code" ? AIPlanShare.Deposit : null;
@@ -37,8 +38,10 @@ static partial class PlannerStartScene
     {
         public static class Goal { public static bool IsReal; }
         public static void CancelPendingChoices(string why) => Mark(why);
+        public static bool IsIdleDepositInFlight() => false;
     }
-    private static class AIGoals { public static void ClearGoal(GoalEnd end) => Mark(end.Why + "-" + end.Outcome); }
+    private static class AIGoals { public static object Goal => null; public static void ClearGoal(GoalEnd end) => Mark(end.Why + "-" + end.Outcome); }
+    private static class AIInventory { public static void CarryUseProgress(object goal, int done) { } }
     private static class AIBody { public static void Stop(World w, Entity e, float now, string why, bool hard) => Mark(why + "-" + hard); }
     private static class AIAgent { internal class Agent { public string Name => "Claude"; } public static Agent Cur = new Agent(); }
     private static class AIDetonate { public static bool LockedFor(object agent) => false; }
@@ -97,6 +100,7 @@ static partial class PlannerStartScene
         => Mark("blocked-" + block.Kind + "-" + block.MoveBlocked);
     private static void SetGoalFrom(World w, Entity e, PlanStep st, int count, string source) => Mark("goal-" + st.Item + (st.Do == "take" ? "-" + count : ""));
     private static void ApplyStepExtras(PlanStep st) { }
+    private static void FacilityClaimSpills(string src, int fromIndex = -1) { }
 
     // take CopperBar 6 base:main with covered of it brought by the preparation in front of it
     static PlanStep Take(int covered) => new PlanStep("take", "CopperBar", 6, "base:main") { Covered = covered };

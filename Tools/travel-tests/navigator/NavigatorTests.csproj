@@ -13,6 +13,7 @@
 <Compile Include="../../../Assets/AIPlayerSpike/Scripts/Core/AINoWay.cs" Link="Core/AINoWay.cs" />
 <Compile Include="../../../Assets/AIPlayerSpike/Scripts/Core/AIBaseWalls.cs" Link="Core/AIBaseWalls.cs" />
 <Compile Include="../../../Assets/AIPlayerSpike/Scripts/Core/AITravelRules.cs" Link="AITravelRules.cs" />
+<Compile Include="../../../Assets/AIPlayerSpike/Scripts/Core/AIWalkSearch.cs" Link="Core/AIWalkSearch.cs" />
 <Compile Include="../../../Assets/AIPlayerSpike/Scripts/Core/AIWayRules.Reach.cs" Link="Core/AIWayRules.Reach.cs" />
 <Compile Include="../../../Assets/AIPlayerSpike/Scripts/Core/AIViewRect.cs" Link="Core/AIViewRect.cs" />
 <Compile Include="../../../Assets/AIPlayerSpike/Scripts/Core/AIExploreJudge.cs" Link="AIExploreJudge.cs" />

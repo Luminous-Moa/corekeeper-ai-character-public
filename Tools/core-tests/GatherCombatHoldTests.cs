@@ -73,14 +73,6 @@ public static class GatherCombatHoldTests
         Program.Check(h.Held("z") && h2.Held("z") && aways2.Count == 1, "another listener's registration does not take this one off");
         AICombatEvents.RaiseReleased(Rl("z"), out _);
         AICombatEvents.ClearForTests();
-
-        // the place kept by the brain: the later note wins, an earlier or equal one changes nothing
-        float at = 10f, x = 1f, y = 2f;
-        bool early = GatherCombatHold.Later(ref at, ref x, ref y, 9f, 7f, 7f), same = GatherCombatHold.Later(ref at, ref x, ref y, 10f, 8f, 8f);
-        Program.Check(!early && !same && at == 10f && x == 1f && y == 2f, "place: an earlier or equal At changes nothing (FightAt never moves back)");
-        Program.Check(GatherCombatHold.Later(ref at, ref x, ref y, 12f, 5f, 6f) && at == 12f && x == 5f && y == 6f, "place: a later At replaces At / X / Y");
-        float none = -999f, nx = 0f, ny = 0f;
-        Program.Check(GatherCombatHold.Later(ref none, ref nx, ref ny, 3f, 4f, 5f) && none == 3f, "place: the first one (FightAt -999) is taken");
     }
 
     // ---- 2. old wiring vs the events on the same scene frames ---------------------------------------------------------------
@@ -97,10 +89,17 @@ public static class GatherCombatHoldTests
     // one member: the gather run's fields (AIBrain.GatherScriptRun), its brain's all-killed time, its combat episode
     sealed class G
     {
-        public float FightAt = -999f, FightX, FightY; public bool Away; public bool HasSt = true;
+        public readonly AIWayMemory Mem = new AIWayMemory(); public float FightAt = -999f, FightX, FightY; public bool Away; public bool HasSt = true;
         public float CmAllKilledAt = -99f; public readonly CombatEpisode Ep = new CombatEpisode(); public int FightN;
         public CombatReleaseWhy LastWhy = CombatReleaseWhy.Dropped; public float PlaceFromRelease = -1f;   // only for the Why-rule variant
         public readonly List<string> Picks = new List<string>();
+    }
+    // the note through the member's danger memory (AIWayMemory.NoteFight), read back as the pick reads it
+    static bool Noted(G r, float at, float x, float y)
+    {
+        r.Mem.NoteFight(at, x, y);
+        if (!(at > r.FightAt)) return false;
+        r.FightAt = at; return r.Mem.FightPlace(at, 1f, at - 2f, out r.FightX, out r.FightY);
     }
     enum Way { Old, Events, EventsOverwrite, EventsWhyRule }
 
@@ -144,7 +143,7 @@ public static class GatherCombatHoldTests
                 {
                     if (!(gather && runs.TryGetValue(m ?? "", out var r))) return;
                     if (way == Way.EventsOverwrite) { r.FightAt = at; r.FightX = x; r.FightY = y; }
-                    else if (GatherCombatHold.Later(ref r.FightAt, ref r.FightX, ref r.FightY, at, x, y)) r.PlaceFromRelease = at;
+                    else if (Noted(r, at, x, y)) r.PlaceFromRelease = at;
                 });
             AICombatEvents.Released += r => { if (runs.TryGetValue(r.Member ?? "", out var g0)) g0.LastWhy = r.Why; };
         }
@@ -172,7 +171,7 @@ public static class GatherCombatHoldTests
             {
                 // GatherScriptFrame (unchanged): time outside the script, where the fight was
                 if (g.HasSt) g.Away = true;
-                if (gather && f.CmOn) { g.FightAt = f.T; g.FightX = f.X; g.FightY = f.Y; g.PlaceFromRelease = -1f; }
+                if (gather && f.CmOn) { Noted(g, f.T, f.X, f.Y); g.PlaceFromRelease = -1f; }
                 continue;
             }
             if (!f.Pick) continue;
@@ -286,10 +285,8 @@ public static class GatherCombatHoldTests
             "wiring: the gather script registers on the combat script's events once, when AIBrain's statics are made (before any brain tick, so before any Taken)");
         Program.Check(gs.Contains("private static void GatherScriptCombatAway(string member) { if (_gsRuns.TryGetValue(member ?? \"\", out var g) && g.St != null) g.St.Away(); }"),
             "wiring: Away — that member's gather state, as the removed per-frame part (St != null); no skill started");
-        Program.Check(gs.Contains("private static void GatherScriptCombatPlace(string member, float at, float x, float y) { if (GatherScriptGoal && _gsRuns.TryGetValue(member ?? \"\", out var g)) GatherCombatHold.Later(ref g.FightAt, ref g.FightX, ref g.FightY, at, x, y); }"),
+        Program.Check(gs.Contains("private static void GatherScriptCombatPlace(string member, float at, float x, float y) { if (GatherScriptGoal && _gsRuns.ContainsKey(member ?? \"\")) AIWayLayer.Memory.NoteFight(member, at, x, y); }"),
             "wiring: the place — at a gather step only (as the removed part), the later of it and the frame's note");
-        Program.Check(gs.Contains("if (now - run.FightAt < 15f && AICombatChoices.AllKilledAt < run.FightAt - 1f) r.FightDist ="),
-            "wiring: the pick's window and its all-killed comparison are unchanged (the events feed the same FightAt)");
         string core = Src("Core/AIGatherScript.cs");
         Program.Check(core.Contains("AICombatEvents.Taken -= OnTaken; AICombatEvents.Taken += OnTaken;") && core.Contains("AICombatEvents.Released -= OnReleased; AICombatEvents.Released += OnReleased;"),
             "wiring: the registration is -= then += (called again, still once)");

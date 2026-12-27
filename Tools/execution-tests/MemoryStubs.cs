@@ -17,6 +17,8 @@ internal static partial class RecordedExperience
     private static ExpRecorder Rec(World server, Entity player) => S.rec;
     private static ExpCond Cond(World server, Entity player) => new ExpCond();
     private static string BiomeAt(World server, int2 tile) => "";
+    private static List<string> PeopleNear(World server, Entity player) => new List<string>();
+    private static void BossLeft(State s, ExpRecorder r, State.SeenBoss b, string why) { }
     private static (int miss, int st) CraftState(World server, Entity player, ObjectID item) => (-1, -1);
 }
 
@@ -36,6 +38,7 @@ public static class AIExperience
     public static ExpRun FacilityRun(AIGoal goal) => RecordedExperience.Enabled ? RecordedExperience.FacilityRun(goal) : null;
     public static ExpRun OpenRun(World w, Entity p) => RecordedExperience.Enabled ? RecordedExperience.OpenRun(w, p) : null;
     public static long Act(World w, Entity p, string run, AIActFact f) => RecordedExperience.Enabled ? RecordedExperience.Act(w, p, run, f) : -1;
+    internal static void ActAround(World w, Entity p, AIActFact f) { if (RecordedExperience.Enabled) RecordedExperience.ActAround(w, p, f); }
     public static void NoteFacilityNoPath(AIGoal goal, (int id, int x, int y) way, long actId)
     {
         if (RecordedExperience.Enabled) RecordedExperience.NoteFacilityNoPath(goal, way, actId);
@@ -62,6 +65,10 @@ public static class AIExperience
     public static void GoalStarting(World w, Entity p, AIGoal oldGoal, AIGoal newGoal, long endSeq = 0, long timelineSeq = 0)
     {
         if (RecordedExperience.Enabled) RecordedExperience.GoalStarting(w, p, oldGoal, newGoal, endSeq, timelineSeq);
+    }
+    public static void NoteUseCarried(AIGoal g, int carried)
+    {
+        if (RecordedExperience.Enabled) RecordedExperience.NoteUseCarried(g, carried);
     }
     public static void StepNotStarted(World w, Entity p, PlanStep st, StepResult r)
     {

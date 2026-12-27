@@ -1,5 +1,5 @@
-// memgraph.mjs — one AI character's memory graph (an index rebuilt from its own event log), the low-resolution index
-// ("memory_index") the upper LLM always sees, and the seven queries it can send through the bridge (recall).
+// memgraph.mjs — one AI character's memory graph (an index rebuilt from its own event log): the list of what it
+// lived ("memory_index", the answer to an about without a target) and the seven queries the LLM can send (recall).
 // Design: work/2026-11/2026-11-04-기억-그래프-검색/1-설계.md (session 코어키퍼-AI-캐릭터), revision 2 + re-check R2/R3.
 //
 // - The source is the character's events*.jsonl only (written by the mod, AIExpCore.cs). Nothing here writes there.
@@ -23,7 +23,7 @@ import * as query from './memquery.mjs';
 export { AIPLAYERS, DEFAULT_KG, END_STATE, FileStore, MemIndex, _chatReadSizes, findGame, isJoinEnd, kgCandidates, loadGame } from './memstore.mjs';
 export { BIOME_KO, FIND_NAMES, LINKS, LINKS_EXPLICIT, RARE_FIND_IDS, linksFollow, planGoalKeys, talkNames } from './memderive.mjs';
 export { B1_HEAD, ago, memName, objName, runLine } from './memrender.mjs';
-export { CAPS, LIMITS, NEAR_SHOW, NEAR_SPATIAL, QUERY_NAMES, freezeQueries, nearShow, sentenceNames } from './memquery.mjs';
+export { NEAR_SHOW, NEAR_SPATIAL, QUERY_NAMES, freezeQueries, nearShow, sentenceNames } from './memquery.mjs';
 
 export { context, openMemory } from './memctx.mjs';
 

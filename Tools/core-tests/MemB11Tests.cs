@@ -159,9 +159,9 @@ FROM event_entities ee JOIN events e ON e.event_id = ee.event_id JOIN entities z
         string mem = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIMemory.cs")), trav = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AITravel.cs"));
         C(mem.Contains("if (AIMemSql.On) AIMemSql.NoDamage(") && !mem.Contains("AIMemSql.Cell(")
           && trav.Contains("if (AIMemSql.On) AIMemSql.ExitTaken(gate.X, gate.Y, dir, key);")
-          && trav.Contains("if (memSql) AIMemSql.Cell(key.X, key.Y);")
+          && trav.Contains("if (memSql && !hadKey) AIMemSql.Cell(key.X, key.Y);")
           && trav.Contains("if (memSql) AIMemSql.FlushCells("),
-            "MDB-P15 hooks: AIMemory has zero AIMemSql.Cell calls; AITravel guards Cell and FlushCells behind memSql");
+            "MDB-P15 hooks: AIMemory has zero AIMemSql.Cell calls; AITravel guards Cell (tiles new to the map) and FlushCells behind memSql");
     }
 
     // MDB-P16: part travel carries exits and seen tile cells; takes and results are events

@@ -1,5 +1,5 @@
 // 안 쓰는 물건 정리 X7a (design.md 5-1 · 3-3 · 4-4, 7-2 X7a 1 ~ 8, HEAD 결정 '표시가 그 칸에 없을 때' · 'NoRoom 까닭 말'): the marked bag gear moved —
-// Core/AIUnusedMove.cs (BagMoves, the [안 씀] room and the spare, Q5 (a), the 나눔 chest piece), GearJudged.Look's H4 rule for marks, PlaceAllowed's
+// Core/AIUnusedMove.cs (BagMoves, the [안 씀] room and the spare, Q5 (a)), GearJudged.Look's rule for marks, PlaceAllowed's
 // [안 씀] want, Sync's placed [안 씀], Expand's NoRoom words — by value; the game wiring by its calls.
 using System;
 using System.Collections.Generic;
@@ -28,7 +28,7 @@ public static partial class UnusedTests
         // ---- 1 the four the same → a move into the nearest [안 씀] with room
         var j = new GearJudged(); var u = Bag("CopperMiningPick", 7, 12); j.Answer(u, Judge.Unused, 60, "Grok", t0);
         var ev = new List<string>(); var pieces = new List<GearPiece> { Bag("CopperMiningPick", 7, 12), Bag("CopperMiningPick", 8, 100) };
-        j.Look(pieces, "Grok", false, null, t0 + 1);
+        j.Look(pieces, "Grok", null, t0 + 1);
         var mv = Moves(j, pieces, To(), gearChest, ev, out int w1);
         Check(mv.Count == 1 && mv[0].Slot == 7 && mv[0].Dur == 12 && mv[0].To == "chest:5,3" && mv[0].ToKey == K(5, 3) && mv[0].Value == Judge.Unused && w1 == 0 && ev.Count == 0,
             $"X7a-1 the four the same (slot 7 · item · variation · 12%): a move into [안 씀] 5,3 ({string.Join(" | ", mv.Select(m => m.Text))})");
@@ -36,12 +36,12 @@ public static partial class UnusedTests
         // ---- 2 the hotbar swapped a better piece of the name into the slot (durability up): no move, the mark goes; used since (down): 씀, no move
         j = new GearJudged(); j.Answer(Bag("CopperMiningPick", 7, 12), Judge.Unused, 60, "Grok", t0);
         pieces = new List<GearPiece> { Bag("CopperMiningPick", 7, 100) }; ev = new List<string>();
-        ev.AddRange(j.Look(pieces, "Grok", false, null, t0 + 1)); mv = Moves(j, pieces, To(), gearChest, ev, out _);
-        Check(mv.Count == 0 && j.Get(GearJudged.BagKey("Grok", 7, "CopperMiningPick", 0)) == null && ev.Count == 1 && ev[0].Contains("표시 지움 — 다른 조각"),
-            $"X7a-2 H4 a better piece came into the marked slot (12 → 100): not moved, the mark goes ({string.Join(" | ", ev)})");
+        ev.AddRange(j.Look(pieces, "Grok", null, t0 + 1)); mv = Moves(j, pieces, To(), gearChest, ev, out _);
+        Check(mv.Count == 0 && j.Get(GearJudged.BagKey("Grok", 7, "CopperMiningPick", 0))?.Value == Judge.Asked && ev.Count == 1 && ev[0].Contains("표시 지움 — 다른 조각"),
+            $"X7a-2 H4 a better piece came into the marked slot (12 → 100): not moved, the mark goes, the better one is a new piece ({string.Join(" | ", ev)})");
         j = new GearJudged(); j.Answer(Bag("CopperMiningPick", 7, 50), Judge.Unused, 60, "Grok", t0);
         pieces = new List<GearPiece> { Bag("CopperMiningPick", 7, 40) }; ev = new List<string>();
-        ev.AddRange(j.Look(pieces, "Grok", false, null, t0 + 1)); mv = Moves(j, pieces, To(), gearChest, ev, out _);
+        ev.AddRange(j.Look(pieces, "Grok", null, t0 + 1)); mv = Moves(j, pieces, To(), gearChest, ev, out _);
         Check(mv.Count == 0 && j.Get(GearJudged.BagKey("Grok", 7, "CopperMiningPick", 0))?.Value == Judge.Use && ev.Count == 1 && ev[0].Contains("표시 뒤 씀 — 옮기지 않음"),
             "X7a-2 H4 used since the mark (50 → 40): not moved, taken back as 씀");
 
@@ -49,22 +49,22 @@ public static partial class UnusedTests
         j = new GearJudged(); j.Answer(Bag("CopperMiningPick", 7, 12), Judge.Unused, 60, "Grok", t0);
         var hand = Bag("CopperMiningPick", 2, 12); hand.Guard = true;
         pieces = new List<GearPiece> { hand, Bag("CopperMiningPick", 4, 12), Bag("CopperMiningPick", 5, 100) }; ev = new List<string>();
-        ev.AddRange(j.Look(pieces, "Grok", false, null, t0 + 1)); mv = Moves(j, pieces, To(), gearChest, ev, out _);
+        ev.AddRange(j.Look(pieces, "Grok", null, t0 + 1)); mv = Moves(j, pieces, To(), gearChest, ev, out _);
         Check(mv.Count == 1 && mv[0].Slot == 4 && j.Get(GearJudged.BagKey("Grok", 4, "CopperMiningPick", 0))?.Value == Judge.Unused && j.Get(GearJudged.BagKey("Grok", 7, "CopperMiningPick", 0)) == null && ev.Count == 0,
             "X7a-3 the slot changed (7 → 4): the mark follows the same three (the hand's 12% left out, the 100% not ≤ 12) and that slot moves");
         j = new GearJudged(); j.Answer(Bag("CopperMiningPick", 7, 50), Judge.Share, 60, "Grok", t0);
         pieces = new List<GearPiece> { Bag("CopperMiningPick", 3, 45) }; ev = new List<string>();
-        ev.AddRange(j.Look(pieces, "Grok", false, null, t0 + 1)); mv = Moves(j, pieces, To(), gearChest, ev, out _);
+        ev.AddRange(j.Look(pieces, "Grok", null, t0 + 1)); mv = Moves(j, pieces, To(), gearChest, ev, out _);
         Check(mv.Count == 0 && j.Get(GearJudged.BagKey("Grok", 3, "CopperMiningPick", 0))?.Value == Judge.Use && ev.Count == 1 && ev[0].Contains("표시 뒤 씀"),
             "X7a-3 HEAD 결정: found in another slot with less durability (50 → 45, used since) — followed, then the mark taken back (씀), no move");
         j = new GearJudged(); j.Answer(Bag("CopperMiningPick", 7, 12), Judge.Unused, 60, "Grok", t0);
         pieces = new List<GearPiece> { hand }; ev = new List<string>();
-        ev.AddRange(j.Look(pieces, "Grok", false, null, t0 + 1));
-        Check(j.Count == 0 && ev.Count == 1 && ev[0].Contains("표시 지움 — 그 칸에도 다른 칸에도 없음(다음 보고에서 다시 물음)") && j.Due(Bag("CopperMiningPick", 9, 12), 60, t0 + 2),
+        ev.AddRange(j.Look(pieces, "Grok", null, t0 + 1));
+        Check(j.Count == 1 && j.Get(hand.Key)?.Value == Judge.Asked && ev.Count == 1 && ev[0].Contains("표시 지움 — 그 칸에도 다른 칸에도 없음(다음 보고에서 다시 물음)") && j.Due(Bag("CopperMiningPick", 9, 12), 60, t0 + 2),
             $"X7a-3 HEAD 결정: not found (only in the hand) — the mark goes with an event; the piece is new again (asked at the next report) ({string.Join(" | ", ev)})");
-        // a 씀 record found nowhere is left (30 days), as X4
+        // a 씀 record found nowhere goes too, without an event
         j = new GearJudged(); j.Answer(Bag("CopperMiningPick", 7, 12), Judge.Use, 60, "Grok", t0);
-        Check(j.Look(new List<GearPiece>(), "Grok", false, null, t0 + 1).Count == 0 && j.Count == 1, "X7a-3 a 씀 record not found stays (L3-2: 30 days) — only marks go");
+        Check(j.Look(new List<GearPiece>(), "Grok", null, t0 + 1).Count == 0 && j.Count == 0, "X7a-3 a 씀 record not found goes with no event (the same item got later is asked)");
 
         // ---- 4 the spare (3-3): far from the stations first, then more slots, then key; one per base at a time (B11)
         var sp = new List<SortChest> { C(1, 1), C(2, 2), C(3, 3), C(0, 9, ("Fiber", 1)) };
@@ -90,7 +90,7 @@ public static partial class UnusedTests
         var (rn, tn) = Base(); rn.Find(c => c.X == 5 && c.Y == 3).Free = 0; rn.RemoveAll(c => c.Empty);
         var dn = new List<string>();
         mv = Moves(j, pieces, AIUnusedMove.UnusedTo(new UnusedRoom(rn, tn, 0, 0), () => AIUnusedMove.PickSpare(rn, tn)), gearChest, new List<string>(), out int w5, dn);
-        Check(mv.Count == 0 && w5 == 2 && j.Get(GearJudged.BagKey("Grok", 7, "CopperMiningPick", 0))?.Value == Judge.Unused && AIUnusedMove.WaitEvent(w5, false) == "unused: 안 쓰는 장비 2개는 [안 씀] 상자에 빈칸이 없어 지금 상자에 그대로 있음"
+        Check(mv.Count == 0 && w5 == 2 && j.Get(GearJudged.BagKey("Grok", 7, "CopperMiningPick", 0))?.Value == Judge.Unused && AIUnusedMove.WaitEvent(w5, false) == "unused: 안 쓰는 장비 2개는 [안 씀] 상자에 빈칸이 없어 지금 상자에 그대로 있음. 옮기지 않아도 maintain salvage from:\"unused\"가 [안 씀]의 것과 함께 분해함(분해 가능한 장비만)"
             && AIUnusedMove.WaitEvent(w5, false, inBag: true) == "unused: 안 쓰는 장비 2개는 [안 씀] 상자에 빈칸이 없어 지금 가방에 그대로 있음",
             "X7a-5 [안 씀] full and no empty spare — nothing moves, 2 wait (the marks stay), the event says where they are");
 
@@ -121,17 +121,6 @@ public static partial class UnusedTests
         // another member's marks are not mine
         j = new GearJudged(); j.Answer(Bag("CopperMiningPick", 7, 12, "Gemini"), Judge.Unused, 60, "Gemini", t0);
         Check(Moves(j, new List<GearPiece> { Bag("CopperMiningPick", 7, 12, "Gemini") }, To(), gearChest, new List<string>(), out _).Count == 0, "X7a-1 D1: only my own bag's marks move");
-
-        // ---- 9 the 나눔 done: the chest's piece (same three, no record first) is 씀(나눔), the bag record goes
-        j = new GearJudged(); var shp = Bag("CopperMiningPick", 8, 100); j.Answer(shp, Judge.Share, 60, "Grok", t0);
-        var c4 = P("CopperMiningPick", "MiningPick", 40, GearAt.Chest, "", 4, 100, 100, K(-5, -1), -5, -1); var c5 = P("CopperMiningPick", "MiningPick", 40, GearAt.Chest, "", 5, 100, 100, K(-5, -1), -5, -1);
-        var c6 = P("CopperMiningPick", "MiningPick", 40, GearAt.Chest, "", 6, 70, 100, K(-5, -1), -5, -1);
-        j.Answer(c4, Judge.Use, 60, "Gemini", t0);
-        var into = AIUnusedMove.SharedPiece(new[] { c6, c4, c5 }, -5, -1, "CopperMiningPick", 0, 100, j);
-        j.SharedInto(shp.Key, into, 60, t0 + 5);
-        Check(into == c5 && j.Get(shp.Key) == null && j.Get(c5.Key)?.Value == Judge.UseShared && j.Get(c4.Key)?.By == "Gemini" && AIUnusedMove.SharedPiece(new[] { c6 }, -5, -1, "CopperMiningPick", 0, 100, j) == null,
-            "X7a-6 2-7 the 나눔 done: the chest piece of the same three with no record (slot 5, not the judged slot 4, not the 70%) is 씀(나눔); the bag record goes");
-
     }
 
     static void X7aPlace()

@@ -1,0 +1,17 @@
+{
+  "cases": [
+    {"name":"a set alone","goal":{"do":"equip","set":"전투용"},"valid":true},
+    {"name":"a set alone, count 1 and empty selectors","goal":{"do":"equip","set":"전투용","item":null,"where":null,"slot":null,"count":1},"valid":true},
+    {"name":"an item into a set","goal":{"do":"equip","item":"SteelHelm","set":"전투용"},"valid":true},
+    {"name":"an item into a set's part from a slot","goal":{"do":"equip","item":"RingOfRock","set":"전투용","where":"ring2","slot":12},"valid":true},
+    {"name":"set null is no set","goal":{"do":"equip","item":"SteelHelm","set":null},"valid":true},
+    {"name":"another verb with set null","goal":{"do":"hold","item":"CopperMiningPick","set":null},"valid":true},
+    {"name":"set null and no item","goal":{"do":"equip","set":null},"valid":false},
+    {"name":"a set alone with where","goal":{"do":"equip","set":"전투용","where":"head"},"valid":false},
+    {"name":"a set alone with slot","goal":{"do":"equip","set":"전투용","slot":3},"valid":false},
+    {"name":"a blank set","goal":{"do":"equip","item":"SteelHelm","set":"  "},"valid":false},
+    {"name":"a set that is no text","goal":{"do":"equip","set":1},"valid":false},
+    {"name":"unequip with a set","goal":{"do":"unequip","item":"SteelHelm","set":"전투용"},"valid":false},
+    {"name":"store with a set","goal":{"do":"store","item":"SteelHelm","set":"전투용"},"valid":false}
+  ]
+}

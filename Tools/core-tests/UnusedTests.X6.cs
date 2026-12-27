@@ -42,6 +42,45 @@ public static partial class UnusedTests
         var r3 = AIUnusedAsk.Take(asked, 41, new Dictionary<string, string> { [uBag7] = "unused", [uWood] = "unused" }, null, ap => f3.Pieces.Find(p => p.Key == ap.Key && (ap.AtChest ? p.At == GearAt.Chest : p.At == GearAt.Bag)));
         Check(r3.Taken.Count == 0 && r3.Refused.Any(x => x.U == uBag7 && x.Why == "그 칸에 없음") && r3.Refused.Any(x => x.U == uWood && x.Why.StartsWith("다른 조각")) && r3.NoAnswer.Count == 3,
             $"X6-3 the piece gone or its durability up: refused; the shown ones not answered are 'no answer' ({r3.NoAnswer.Count})");
+        // 3b a sort between the report and its answer: the answer goes to the piece where it is now
+        {
+            GearPiece B(int slot, int dur, string item = "CopperMiningPick", string owner = "Grok") => P(item, "MiningPick", 40, GearAt.Bag, owner, slot, dur, 100);
+            GearPiece C(string chest, int slot) => P("CopperMiningPick", "MiningPick", 40, GearAt.Chest, "", slot, 70, 100, chest, -5, -1);
+            AIUnusedAsk.Result Sorted(GearPiece[] shown, Dictionary<string, string> say, params GearPiece[] after)
+            {
+                var a = new AIUnusedAsked(); a.Asked(60, new GearLines { Asked = shown.ToList(), Sig = "s" }, 0f);
+                var at = AIUnusedAsk.Locate(a.Shown.Values, after, null, 0);
+                return AIUnusedAsk.Take(a, 60, say, null, ap => at.TryGetValue(ap, out var p) ? p : null);
+            }
+            Dictionary<string, string> Say(params string[] v) { var d = new Dictionary<string, string>(); for (int i = 0; i < v.Length; i++) if (v[i] != null) d["u" + (i + 1)] = v[i]; return d; }
+            var moved = Sorted(new[] { B(12, 80) }, Say("unused"), B(20, 80));
+            Check(moved.Refused.Count == 0 && moved.Taken.Single().p.Slot == 20 && moved.Taken[0].v == Judge.Unused, "X6-3b a sorted piece: the answer goes to its new slot");
+            var swapped = Sorted(new[] { B(1, 90), B(2, 50) }, Say("keep", "unused"), B(1, 50), B(2, 90));
+            Check(swapped.Refused.Count == 0 && swapped.Taken.First(t => t.u == "u1").p.Slot == 2 && swapped.Taken.First(t => t.u == "u2").p.Slot == 1, "X6-3b two of one item swapped by the sort: each answer follows its durability, not its slot");
+            var twins = Sorted(new[] { B(1, 90), B(2, 90) }, Say("unused", "unused"), B(7, 90));
+            Check(twins.Taken.Count == 1 && twins.Refused.Single().Why == "그 칸에 없음", "X6-3b two alike and one left: one piece takes one answer, the other is refused");
+            var other = Sorted(new[] { B(1, 90) }, Say("unused"), B(7, 60), B(8, 90, "TinMiningPick"), B(9, 90, owner: "Claude"));
+            Check(other.Taken.Count == 0 && other.Refused.Single().Why == "그 칸에 없음", "X6-3b gone: another durability, item or member's piece is not taken for it");
+            var silent = Sorted(new[] { B(1, 90) }, Say((string)null), B(7, 90));
+            Check(silent.NoAnswer.Single().Slot == 7, "X6-3b a moved piece with no answer is 'no answer' at its new slot");
+            // 12-25 Claude #44: three alike at 21 · 27 · 38, two judged before and only 38 asked; the sort puts them at 21 · 22 · 23
+            var led3 = new GearJudged(); led3.Answer(B(21, 100), Judge.Use, 40, "Grok", 1000); led3.Answer(B(27, 100), Judge.Use, 40, "Grok", 1000);
+            var ask3 = new AIUnusedAsked(); ask3.Asked(61, new GearLines { Asked = new List<GearPiece> { B(38, 100) }, Sig = "s3" }, 0f);
+            var after3 = new List<GearPiece> { B(21, 100), B(22, 100), B(23, 100) };
+            led3.LookNotes(after3, "Grok", null, 1010);
+            var at3 = AIUnusedAsk.Locate(ask3.Shown.Values, after3, led3, 1010);
+            Check(at3.Single().Value.Slot == 22 && led3.Get(after3[0].Key).Value == Judge.Use && led3.Get(after3[2].Key).Value == Judge.Use,
+                "X6-3b pieces alike and judged before keep their records: the answer goes to the one not judged");
+            // TPC BST1 #36: the record of the helm at slot 10 (45 when judged, 34 now) lies on the asked helm the sort put there
+            var led4 = new GearJudged(); led4.Answer(B(10, 45), Judge.Use, 40, "Grok", 1000);
+            var ask4 = new AIUnusedAsked(); ask4.Asked(62, new GearLines { Asked = new List<GearPiece> { B(20, 45) }, Sig = "s4" }, 0f);
+            var after4 = new List<GearPiece> { B(10, 45), B(14, 34) };
+            led4.LookNotes(after4, "Grok", null, 1010);
+            var at4 = AIUnusedAsk.Locate(ask4.Shown.Values, after4, led4, 1010);
+            Check(!led4.Due(after4[0], 40, 1010) && at4.Single().Value.Slot == 10, "X6-3b another piece's record on the asked piece's new slot does not hide it");
+            var chest = Sorted(new[] { C(Box, 1), C(Box, 2) }, Say("unused", "unused"), C(Box, 5), C("chest:99,99", 2));
+            Check(chest.Taken.Single().p.Slot == 5 && chest.Refused.Count == 1, "X6-3b a chest piece is followed inside its own chest only");
+        }
         // 4 a guarded piece (now in hand) or a plan's piece: keep only; keep taken
         var f4 = Scene3(); f4.Pieces.Add(P("TinMiningPick", "MiningPick", 60, GearAt.Chest, "", 4, 100, 100, Box, -5, -1));
         f4.Pieces.Find(p => p.At == GearAt.Bag && p.Slot == 8 && p.Owner == "Grok").Guard = true; f4.Pieces.Find(p => p.At == GearAt.Bag && p.Slot == 9 && p.Owner == "Grok").PlanUse = GearPlanUse.Step("give", "WoodMiningPick");
@@ -75,7 +114,7 @@ public static partial class UnusedTests
         string bt = BagTidyTests.Src("AIPlanner.BagTidy.cs"), un = BagTidyTests.Src("AIPlanner.Unused.cs"), pr = BagTidyTests.Src("AIPlanReport.cs"), pl = BagTidyTests.Src("AIPlanner.cs");
         int rep = bt.IndexOf("internal static BagTidyDraft BagTidyGather(", StringComparison.Ordinal), cond = bt.IndexOf("if (!ask) return null;", rep, StringComparison.Ordinal);
         int lines = bt.IndexOf("var gear = UnusedGearGather(server, player, reportId, trigger, retry, asker, now);", rep, StringComparison.Ordinal), askedAt = bt.IndexOf("led.Asked(reportId, trigger);", rep, StringComparison.Ordinal);
-        Check(rep > 0 && bt.IndexOf("string kind = led.TakeAsk(", rep, StringComparison.Ordinal) < cond && cond < lines && lines < askedAt && bt.Substring(rep, cond - rep).Contains("bool ask = inMain && !HostHoldOpen && kind != null;\n            bool asker = UnusedAsker(inMain, ask);"),
+        Check(rep > 0 && bt.IndexOf("string kind = led.TakeAsk(", rep, StringComparison.Ordinal) < cond && cond < lines && lines < askedAt && bt.Substring(rep, cond - rep).Contains("bool ask = inMain && !HostHoldOpen && kind != null;\n            bool asker = UnusedAsker(inMain, ask && !S.DeepOn);"),
             "X6-7 · Q6: the gear lines on the same two triggers (and the retry) in the main base, never while the host's stop is open; the asking member looked at on every report");
         string rg = BagTidyTests.Src("Core/AIReportGear.cs");
         Check(!bt.Contains("AIBagTidy.HowFor(") && !bt.Contains("OpenGraves")
@@ -87,7 +126,7 @@ public static partial class UnusedTests
             && un.Contains("private static void UnusedGearPending(PlanAnswer an, bool talkOnly)\n    {\n        if (!AITestSwitches.ChestSortActive) return;")
             && end > 0 && bt.IndexOf("UnusedAnswerEnd(report, taken);", end, StringComparison.Ordinal) > end,
             "X6-6 the answer's gear held at Apply (TalkOnly / refusedAll reach it too) and taken at the answer's end (BagTidyAnswerEnd: taken, or put back)");
-        Check(un.Contains("if (action == AskEndAct.Drop)") && un.Contains("asked.Dropped();") && un.Contains("AIUnusedAsk.Take(asked, report, gear, bad, Now)") && un.Contains("j.Answer(t.p, t.v,") && un.Contains("j.NoAnswer(p,") && un.Contains("UNUSED-ASK #{report} gear={pieces} answered={answered}"),
+        Check(un.Contains("if (action == AskEndAct.Drop)") && un.Contains("asked.Dropped();") && un.Contains("AIUnusedAsk.Take(asked, report, gear, bad, Now, judged)") && un.Contains("j.Answer(t.p, t.v,") && un.Contains("j.NoAnswer(p,") && un.Contains("UNUSED-ASK #{report} gear={pieces} answered={answered}"),
             "X6-6 · 9 the answer's end: not taken or stale twice → lines back; taken → judged (no value: no answer); one UNUSED-ASK line per report with gear lines");
         Check(un.Contains("asker && p.At == GearAt.Chest") && un.Contains("p.At == GearAt.Bag && p.Owner == f.Me") && un.Contains("j.Due(p, AIUnusedGear.KindBest(f.Pieces, p.Kind), unix)") && un.Contains("!retry && !asked.Shows(draft.Sig, now)"),
             "X6 the lines: my bag pieces, the chest pieces for the asking member only, due by the ledger (Q2 (a)), the 30-minute signature (not for the retry)");

@@ -2,7 +2,7 @@ using System.Linq;
 using Unity.Entities;
 using Unity.Mathematics;
 using Unity.Transforms;
-// 2026-11-08 빈 선택지 구현(가방·장비): pouch inventory, carried move/split/merge/swap, worn-slot direct store/unequip,
+// 2026-11-08 빈 선택지 구현(가방·장비): pouch inventory, carried move/split/merge/swap, worn-slot unequip,
 // chest gear direct equip, use, bag/chest bulk requests and the equipment preset switch. Fixture adapters only.
 static partial class Program {
 static (World,Entity,DynamicBuffer<ContainedObjectsBuffer>) PouchSetup(){var(w,p,b)=Setup();for(int i=0;i<10;i++)b.Add(default);var iv=w.EntityManager.GetBuffer<InventoryBuffer>(p);iv.Add(new(){startIndex=70,size=5,sizeX=10,sizeY=0,maxSize=10,extraSize=5,extraInventorySizeSlot=49});b[49]=Item(ObjectID.Pouch);return(w,p,b);}
@@ -26,15 +26,8 @@ static void GapCases(){
 
  (w,p,b)=PouchSetup();b[40]=Item(ObjectID.CopperHelm);
  Check(AIInventory.MenuMoves(w,p,p,40,"unequip",default,default,"",1).Any(m=>m.to==70),"gap B7: unequip may go to an empty pouch slot");
- var(chest,box)=Chest(w);AIInventory.Opened(chest);
- var store=AIInventory.MenuMoves(w,p,p,40,"store",chest,default,"",1);
- Check(store.Count==8&&store.All(m=>m.swap&&m.toEntity==chest),"gap B7: a worn item is stored directly as a whole-slot swap into each empty chest slot");
- skill=Start(w,p,store[0]);
- Check(AICraft.Requests.Last().mode=="swap"&&AICraft.Requests.Last().fromEntity==p&&AICraft.Requests.Last().toEntity==chest,"gap B7: direct store queues one player→chest Swap");
- Swap(w,store[0]);skill.Tick(w,p,1);
- Check(skill.Status==SkillStatus.Done&&skill.ConfirmedWork==1&&b[40].objectID==ObjectID.None,"gap B7: observed exchange completes the direct store");
 
- (w,p,b)=Setup();(chest,box)=Chest(w);AIInventory.Opened(chest);box[3]=Item(ObjectID.CopperHelm);
+ (w,p,b)=Setup();var(chest,box)=Chest(w);AIInventory.Opened(chest);box[3]=Item(ObjectID.CopperHelm);
  var wear=AIInventory.MenuMoves(w,p,chest,3,"equip",chest,default,"",1);
  Check(wear.Count==1&&wear[0].to==40&&wear[0].swap&&wear[0].fromEntity==chest,"gap B7: chest gear can be worn directly");
  // 가방상자 실기3 결함 8: a hold only of a hand tool / tool — the chest helm is worn, never held; a chest sword is held directly
@@ -77,13 +70,8 @@ static void GapCases(){
  Check(skill.Status==SkillStatus.Done&&skill.ConfirmedWork==20,"gap B2: moved carried units are counted from the observed change");
 
  (w,p,b)=Setup();var presets=new DynamicBuffer<EquipmentPresetsBuffer>();var e0=w.EntityManager.GetComponentData<EquipmentCD>(p);var e1=e0;e1.helmSlotIndex=60;presets.Add(new(){equipment=e0});presets.Add(new(){equipment=e1});presets.Add(new(){equipment=e0});w.EntityManager.PutBuffer(p,presets);w.EntityManager.Put(p,new ActiveEquipmentPresetCD{Value=0});b[60]=Item(ObjectID.CopperHelm);
- var ps=AIInventoryBulk.Moves(w,p,"presets",default);
- Check(ps.Count==2&&ps.Any(m=>m.preset==1&&m.label.Contains("CopperHelm")),"gap B3: other presets are offered with their worn items visible");
- skill=Start(w,p,ps.First(m=>m.preset==1));input=skill.Tick(w,p,0.1f);
- Check(input.presetAsk==2,"gap B3: the switch is the preset input, not an inventory request");
- w.EntityManager.Put(p,new ActiveEquipmentPresetCD{Value=1});skill.Tick(w,p,0.3f);
- Check(skill.Status==SkillStatus.Done,"gap B3: observed active preset completes the switch");
- Check(AIInventory.GearSlots(w,p).Exists(x=>x.name=="head"&&x.slot==60),"gap B3: after the switch the active gear list reads the new preset");
+ w.EntityManager.Put(p,new ActiveEquipmentPresetCD{Value=1});
+ Check(AIInventory.SlotsFor(w,p,SlotAct.Wear).Exists(x=>x.name=="head"&&x.slot==60),"gap B3: after the switch the active gear list reads the new preset");
 
  (w,p,b)=Setup();b[12]=Item(ObjectID.UnknownThing,0,3);(chest,box)=Chest(w);AIInventory.Opened(chest);
  Check(AIInventory.MenuMoves(w,p,p,12,"move",default,default,"",1).Any(m=>m.swap&&m.to==13)&&AIInventory.MenuMoves(w,p,p,12,"store",chest,default,"",1).Any(m=>m.swap&&m.toEntity==chest),"gap B9: an item without DB info still moves and stores as a whole slot");

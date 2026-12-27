@@ -23,7 +23,8 @@
     "use",
     "look",
     "sort_chest",
-    "hunt"
+    "hunt",
+    "pickup"
   ],
   "hostWords": {
     "None": [],
@@ -102,7 +103,8 @@
       "사냥",
       "보스",
       "hunt"
-    ]
+    ],
+    "Pickup": []
   },
   "cases": [
     {
@@ -601,7 +603,7 @@
         "count": 1
       },
       "bridgeError": null,
-      "max": 1
+      "max": 2147483647
     },
     {
       "name": "sleep rejects an item",
@@ -678,13 +680,13 @@
       "bridgeError": "use needs item"
     },
     {
-      "name": "use rejects count 2",
+      "name": "use accepts positive integer count 2",
       "goal": {
         "do": "use",
         "item": "HealingPotion",
         "count": 2
       },
-      "bridgeError": "use count must be 1"
+      "bridgeError": null
     },
     {
       "name": "use rejects count 0",
@@ -693,7 +695,16 @@
         "item": "HealingPotion",
         "count": 0
       },
-      "bridgeError": "use count must be 1"
+      "bridgeError": "use count must be positive integer"
+    },
+    {
+      "name": "use rejects negative count",
+      "goal": {
+        "do": "use",
+        "item": "HealingPotion",
+        "count": -1
+      },
+      "bridgeError": "use count must be positive integer"
     },
     {
       "name": "use rejects a string count",
@@ -702,7 +713,7 @@
         "item": "HealingPotion",
         "count": "1"
       },
-      "bridgeError": "use count must be 1"
+      "bridgeError": "use count must be positive integer"
     },
     {
       "name": "use rejects a negative slot",
@@ -936,6 +947,47 @@
         "count": 1
       },
       "bridgeError": "hunt does not accept count/keep/slot/slots/all"
+    },
+    {
+      "name": "valid pickup at tile",
+      "goal": {
+        "do": "pickup",
+        "where": "tile:4,5"
+      },
+      "bridgeError": null,
+      "max": 0
+    },
+    {
+      "name": "valid pickup at negative tile",
+      "goal": {
+        "do": "pickup",
+        "where": "tile:-3,12"
+      },
+      "bridgeError": null
+    },
+    {
+      "name": "pickup requires where",
+      "goal": {
+        "do": "pickup"
+      },
+      "bridgeError": "pickup needs where: tile:x,y"
+    },
+    {
+      "name": "pickup rejects non-tile where",
+      "goal": {
+        "do": "pickup",
+        "where": "base"
+      },
+      "bridgeError": "pickup where must be tile:x,y"
+    },
+    {
+      "name": "pickup rejects extra field",
+      "goal": {
+        "do": "pickup",
+        "where": "tile:4,5",
+        "item": "Wood"
+      },
+      "bridgeError": "pickup takes where only"
     }
   ],
   "experience": [
@@ -1046,6 +1098,12 @@
       "item": "None",
       "hasItem": false,
       "key": "hunt"
+    },
+    {
+      "kind": 26,
+      "item": "None",
+      "hasItem": false,
+      "key": "pickup"
     }
   ]
 }

@@ -23,11 +23,11 @@ const keys = (o) => Object.keys(o);
 
 // ---- the contract, as bridge.mjs had it (rf-S0)
 const ENVELOPE_KEYS = ['ok', 'member', 'cli', 'model', 'effort', 'ms', 'report_id', 'goal_rev', 'answer', 'raw', 'error', 'detail',
-  'prompt_chars', 'turn_chars', 'answer_chars', 'usage', 'usage_last', 'stderr_api_override', 'calls', 'searches', 'index_chars', 'prefetch_used', 'recall_summary'];
+  'prompt_chars', 'turn_chars', 'answer_chars', 'usage', 'usage_last', 'stderr_api_override', 'calls', 'searches', 'prefetch_used', 'recall_summary'];
 // 기억 SQLite B10: memdb_note (only when the read switch on changed a member's state) goes just before recall_summary
 const ENVELOPE_KEYS_NOTE = [...ENVELOPE_KEYS.slice(0, -1), 'memdb_note', 'recall_summary'];
 const PLAN_LOG_KEYS = ['member', 'cli', 'model', 'ms', 'ok', 'error', 'world', 'report_id', 'goal_rev', 'trigger', 'turn_chars', 'prompt_chars', 'answer_chars', 'sys_chars', 'sys_hash', 'usage',
-  'rounds', 'recall', 'calls', 'prefetch_used', 'index_chars', 'select', 'total_ms', 'deadline_hit', 'cap_hit', 'no_search', 'mem_note', 'answer', 'prefetch'];   // mem_note/prefetch only when set
+  'rounds', 'recall', 'calls', 'prefetch_used', 'select', 'total_ms', 'recall_end', 'no_search', 'mem_note', 'answer', 'prefetch'];   // mem_note/prefetch only when set
 const ERRORS = {   // name -> [status, body] for given inputs
   unknownMember: [errUnknownMember({ claude: {}, gpt: {}, gemini: {}, grok: {} }), 400, { ok: false, error: 'unknown member', detail: 'members: claude, gpt, gemini, grok' }],
   busy: [errBusy(), 409, { ok: false, error: 'busy' }],
@@ -63,6 +63,18 @@ const SHAPE = [
   [{ decision: 'set', goal: { do: 'place', item: 'WoodBridge', where: 'line:3,4,7,4', count: 5 } }, null], [{ decision: 'set', goal: { do: 'place', where: 'base' } }, 'place needs item (where a string, count an integer when given)'],
   [{ decision: 'set', goal: { do: 'place', item: 'Torch', where: 3 } }, 'place needs item (where a string, count an integer when given)'],
   [{ decision: 'set', plan: [{ do: 'place', item: 'CopperAnvil', where: 'base' }, { do: 'craft', item: 'CopperSword', count: 1 }] }, null],
+  // pickup: where tile:x,y (int32) required, shared where-only keys
+  [{ decision: 'set', goal: { do: 'pickup', where: 'tile:4,5' } }, null],
+  [{ decision: 'set', goal: { do: 'pickup', where: ' tile:-3,12 ' } }, null],
+  [{ decision: 'set', goal: { do: 'pickup', where: 'tile:4,5', count_is: 'total' } }, null],
+  [{ decision: 'set', goal: { do: 'pickup' } }, 'pickup needs where: tile:x,y'],
+  [{ decision: 'set', goal: { do: 'pickup', where: '' } }, 'pickup needs where: tile:x,y'],
+  [{ decision: 'set', goal: { do: 'pickup', where: 'base' } }, 'pickup where must be tile:x,y'],
+  [{ decision: 'set', goal: { do: 'pickup', where: 'chest:4,5' } }, 'pickup where must be tile:x,y'],
+  [{ decision: 'set', goal: { do: 'pickup', where: 'tile:2147483648,0' } }, 'pickup where must be tile:x,y'],
+  [{ decision: 'set', goal: { do: 'pickup', where: 'tile:4,5', item: 'Wood' } }, 'pickup takes where only'],
+  [{ decision: 'set', goal: { do: 'pickup', where: 'tile:4,5', count: 1 } }, 'pickup takes where only'],
+  [{ decision: 'set', goal: { do: 'pickup', where: 'tile:4,5', note: 'x' } }, 'pickup takes where only'],
 ];
 for (const step of [{ do: 'store' }, { do: 'store', where: 'base' }, { do: 'store', where: 'base:main' }, { do: 'store', item: 'Wood' }]) {
   const a = { decision: 'set', plan: [{ do: 'home' }, step, { do: 'use', item: 'Mushroom' }], lock: { Mushroom: 1 } };
@@ -437,7 +449,7 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
   ok(!bad.length, `follow.where shape table (${F.length} cases)`, bad.join('; '));
 }
 
-// coop: 8 ops, single object or array <= 2, to string or array, bad entries dropped non-fatally into drops
+// coop: 7 ops, single object or array <= 2, to string or array, bad entries (including retired start) dropped non-fatally into drops
 {
   const validOps = [
     { op: 'open', kind: 'escort', what: '무덤 같이 가자', to: 'Claude', need: 2, where: 'tile:10,-5' },
@@ -446,8 +458,6 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
     { op: 'propose', id: 'c1', note: '1분 뒤 가능' },
     { op: 'propose', id: 'c1', note: '그럼 1분 뒤 보자', to: 'Grok' },
     { op: 'decline', id: 'c1', note: '지금 멀리 있음' },
-    { op: 'start', id: 'c1', to: ['Claude'] },
-    { op: 'start', id: 'c1' },
     { op: 'notify', id: 'c1', note: '북쪽으로 우회하자' },
     { op: 'notify', id: 'c1', note: '기지에서 재정비하자', to: 'Gemini' },
     { op: 'notify', id: 'c1', note: '준비됐어', to: ['Gemini', 'Grok', 'Gemini'] },
@@ -460,7 +470,15 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
     const err = shape(a, [], drops);
     if (err !== null || drops.length !== 0 || !Array.isArray(a.coop) || a.coop.length !== 1) badValid.push(`${JSON.stringify(op)} -> err=${err} drops=${JSON.stringify(drops)}`);
   }
-  ok(!badValid.length, `coop valid 8 ops (${validOps.length} cases) normalize cleanly with 0 drops`, badValid.join('; '));
+  ok(!badValid.length, `coop valid 7 ops (${validOps.length} cases) normalize cleanly with 0 drops`, badValid.join('; '));
+  {
+    const a = { decision: 'keep', say: '같이 가자', coop: [{ op: 'start', id: 'c1' }, { op: 'notify', id: 'c1', note: '출발!' }] }, drops = [];
+    const err = shape(a, [], drops);
+    ok(err === null && a.decision === 'keep' && a.say === '같이 가자'
+      && same(a.coop, [{ op: 'notify', id: 'c1', note: '출발!' }])
+      && drops.length === 1 && drops[0].includes('op는 open·accept·propose·decline·notify·done·cancel'),
+      'retired coop op start is dropped non-fatally while keeping decision, say, and other valid coop entries', JSON.stringify({ coop: a.coop, drops }));
+  }
   {
     const a = { decision: 'keep', coop: { op: 'open', kind: 'escort', what: '동행', to: 'Claude' } };
     shape(a);
@@ -494,7 +512,7 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
       { op: 'notify', id: 'c1', note: '   ' },
       { op: 'notify', id: 'c1', note: '우회', to: [] },
       { op: 'accept' },
-      { op: 'start', id: 'c1', to: [''] },
+      { op: 'start', id: 'c1', to: ['Claude'] },
     ] };
     const drops = [];
     const err = shape(a, [], drops);
@@ -537,6 +555,10 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
     [{ do: 'sleep', item: null, count: null, slot: null, where: null, keep: null, slots: null, all: null }, null],
     [{ do: 'use', item: 'HealingPotion', slot: null, count: null, where: null, keep: null, slots: null, all: null }, null],
     [{ do: 'use', item: 'HealingPotion', slot: 2147483647, count: 1 }, null],
+    [{ do: 'use', item: 'HealingPotion', count: 5 }, null],
+    [{ do: 'use', item: 'HealingPotion', count: 2147483647 }, null],
+    [{ do: 'use', item: 'HealingPotion', count: 2147483648 }, 'use count must be positive integer'],
+    [{ do: 'use', item: 'HealingPotion', count: 1.5 }, 'use count must be positive integer'],
     [{ do: 'use', item: 'HealingPotion', slot: 2147483648 }, 'use slot must be a nonnegative integer'],
     [{ do: 'use', item: null }, 'use needs item'],
     [{ do: 'use', item: '' }, 'use needs item'],
@@ -731,6 +753,11 @@ console.log('cliErr()');
         'shared maintenance selector (goal & plan[]): ' + row.name, `${gotGoal} | ${gotPlan}`);
     }
   }
+  // equip's gear set: the same cases as core-tests (InventoryGoalTests)
+  for (const row of JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures/equip-set-contract.json'), 'utf8')).cases) {
+    const gotGoal = shape({ decision: 'set', goal: structuredClone(row.goal) }), gotPlan = shape({ decision: 'set', plan: [structuredClone(row.goal)] });
+    ok((gotGoal === null) === row.valid && (gotPlan === null) === row.valid, 'shared equip set (goal & plan[]): ' + row.name, `${gotGoal} | ${gotPlan}`);
+  }
   const normNull = { decision: 'set', goal: { do: 'maintain', mode: 'repair', slots: null, all: null } };
   const normFalse = { decision: 'set', plan: [{ do: 'maintain', mode: 'repair', slots: [4, 51], all: false }] };
   ok(shape(normNull) === null && !('slots' in normNull.goal) && !('all' in normNull.goal)
@@ -746,6 +773,19 @@ console.log('cliErr()');
   ok(shape({ decision: 'set', goal: { do: 'maintain', mode: 'repair', slots: s64 } }) === null
     && shape({ decision: 'set', goal: { do: 'maintain', mode: 'repair', slots: s65 } }) !== null,
     'maintain repair slots length cap is 64 (64 accepted, 65 refused)');
+
+  // maintain reinforce: one item in its slot, or slots, or all:true (an item beside it)
+  for (const wrap of [(g) => ({ decision: 'set', goal: g }), (g) => ({ decision: 'set', plan: [{ do: 'home' }, g] })]) {
+    for (const good of [{ slot: 3 }, { slot: 0, count: 1 }, { slot: 3, where: 'station:SalvageAndRepairStation@-1,-2' }, { all: true }, { item: null, all: true }, { item: null, slots: [3] }]) {
+      const e = shape(wrap({ do: 'maintain', mode: 'reinforce', item: 'CopperSword', ...good }));
+      ok(e === null, 'maintain reinforce accepted: ' + JSON.stringify(good), e);
+    }
+    for (const bad of [{ item: 'CopperSword' }, { slot: 3 }, { item: 'null', slot: 3 }, { item: 'CopperSword', slots: [3] }, { slots: [3], all: true }, { all: true, count: 1 }, { all: false }, { item: 'CopperSword', slot: 3, all: true },
+      { item: 'CopperSword', slot: 3, slots: [3] }, { item: 'CopperSword', slot: 3, from: 'unused' }, { item: 'CopperSword', slot: 3, count: 2 }])
+      ok(shape(wrap({ do: 'maintain', mode: 'reinforce', ...bad })) !== null, 'maintain reinforce refused: ' + JSON.stringify(bad));
+  }
+  ok(shape({ decision: 'set', goal: { do: 'maintain', mode: 'reinforce', item: 'CopperSword' } }) === 'maintain reinforce needs both item and slot, or slots, or all:true'
+    && shape({ decision: 'set', goal: { do: 'maintain', mode: 'strengthen' } }) === 'maintain mode must be repair/reinforce/upgrade/recover/salvage', 'maintain reinforce says what is missing');
 
   // maintain salvage batch forms: (1) single item+slot, (2) bag slots:[...], (3) [안 씀] from:"unused" + optional item/count,
   // plus mutual exclusions and rejection of `from` on all non-salvage maintain modes and every other verb.
@@ -912,6 +952,17 @@ console.log('cliErr()');
     ok(e1 === want && e2 === `plan[0]: ${want}`, 'explore refused (goal & plan[]): ' + JSON.stringify(g), `${e1} | ${e2}`);
   }
 }
+{ // an explore's angle goes to the mod as its where; a wrong one is taken out with a warning and the goal stays
+  const of = (g) => { const a = { decision: 'set', goal: structuredClone(g) }, b = { decision: 'set', plan: [{ do: 'home' }, structuredClone(g)] }, w = [], w2 = []; return { bad: [shape(a, w), shape(b, w2)], goal: a.goal, step: b.plan[1], w, w2 }; };
+  for (const [angle, where] of [[0, 'angle:0'], [359, 'angle:359'], [null, undefined], [360, undefined], ['90', undefined], [90.5, undefined], [-1, undefined]]) {
+    const r = of({ do: 'explore', angle }), warned = angle !== null && where === undefined;
+    ok(same(r.bad, [null, null]) && r.goal.where === where && r.step.where === where && !('angle' in r.goal) && !('angle' in r.step)
+      && same(r.w, warned ? [{ at: 'goal', do: 'explore', field: 'angle', value: angle }] : []) && same(r.w2, warned ? [{ at: 'plan[1]', do: 'explore', field: 'angle', value: angle }] : []),
+      `explore angle ${JSON.stringify(angle)} (goal & plan[]): where ${where}${warned ? ', warned' : ''}`, JSON.stringify(r));
+  }
+  const others = [{ do: 'home', angle: 90 }, { do: 'look', where: 'chest:1,2', angle: 90 }].map(of);
+  ok(others.every((r) => same(r.bad, [null, null]) && !('angle' in r.goal) && !r.w.length) && !others[0].goal.where && others[1].goal.where === 'chest:1,2', 'an angle on another goal is taken out', JSON.stringify(others));
+}
 const CLIERR = [
   ['', 'spawn'], ['spawn ENOENT', 'spawn'], ['timeout after 90 s', 'timeout'], ['Timeout', 'spawn'], ['not logged in', 'login'],
   ['You hit your usage limit', 'limit'], ['rate_limit_error', 'limit'], ['Rate-limit', 'limit'], ['HTTP 429', 'limit'], ['402 Payment', 'limit'], ['quota exhausted', 'limit'],
@@ -923,11 +974,11 @@ ok(!cliBad.length, `cliErr() table (${CLIERR.length} cases)`, cliBad.map(([d, w]
 console.log('200 envelope');
 const loopOk = { calls: [{ ms: 20, ok: true, chars: 900 }, { ms: 20, ok: true, chars: 1200 }], searches: 1, rounds: [{ log: [{ q: 'about', target: 'o:3050', hits: 2 }] }] };
 const rOk = { ok: true, text: '{"decision":"hold"}', model: 'm', effort: 'low', detail: '', usage: { input: 10 } };
-const base = { member: 'claude', cli: 'claude', r: rOk, totalMs: 1234, body: { report_id: 7, goal_rev: 3 }, loop: loopOk, brief: 'b'.repeat(100), lastTurnChars: 1200, usage: { input: 20 }, index: 'i'.repeat(50), pfUsed: { queries: [] } };
+const base = { member: 'claude', cli: 'claude', r: rOk, totalMs: 1234, body: { report_id: 7, goal_rev: 3 }, loop: loopOk, brief: 'b'.repeat(100), lastTurnChars: 1200, usage: { input: 20 }, pfUsed: { queries: [] } };
 const eOk = envelope({ ...base, error: null, answer: { decision: 'hold' }, bad: null });
 ok(same(keys(eOk), ENVELOPE_KEYS), 'success: keys and order as bridge.mjs:280-288', keys(eOk).join(','));
 ok(same(eOk, { ok: true, member: 'claude', cli: 'claude', model: 'm', effort: 'low', ms: 1234, report_id: 7, goal_rev: 3, answer: { decision: 'hold' }, raw: '{"decision":"hold"}', error: null, detail: null,
-  prompt_chars: 1300, turn_chars: 1200, answer_chars: 19, usage: { input: 20 }, usage_last: { input: 10 }, stderr_api_override: false, calls: 2, searches: 1, index_chars: 50, prefetch_used: true,
+  prompt_chars: 1300, turn_chars: 1200, answer_chars: 19, usage: { input: 20 }, usage_last: { input: 10 }, stderr_api_override: false, calls: 2, searches: 1, prefetch_used: true,
   recall_summary: '미리 찾음 씀; about o:3050(2)' }), 'success: values');
 const txt = JSON.stringify(eOk);
 ok(txt.indexOf('"answer":') < txt.indexOf('"error":') && txt.indexOf('"error":') < txt.indexOf('"recall_summary":') && txt.endsWith(`"recall_summary":"${eOk.recall_summary}"}`), 'serialized: answer, then error, recall_summary last');
@@ -985,9 +1036,8 @@ const fake = async (member, brief, turn) => {
   return { ok: true, text: JSON.stringify({ decision: 'hold', why: 'w', say: 's' }), ms: 20, detail: '', usage: { input: 5, output: 1 }, model: 'fake-model', effort: 'low' };
 };
 const busy = new Set();
-const plan = createPlan({ MEMBERS, cfg: { prefetchTtlMin: 30, aiPlayers: T, memoryIndex: true, recall: true, recallBudget: {} }, call: fake, game: null,
-  briefFor: () => 'BRIEF', busy, preflight: { check: async (id) => health[id] }, log: (o) => logs.push(o), recallLog: (o) => recalls.push(o),
-  lat: { claude: [], gpt: [] }, p90Sec: () => 10, DEADLINE_SEC: 120 });
+const plan = createPlan({ MEMBERS, cfg: { prefetchTtlMin: 30, aiPlayers: T, recall: true }, call: fake, game: null,
+  briefFor: () => 'BRIEF', busy, preflight: { check: async (id) => health[id] }, log: (o) => logs.push(o), recallLog: (o) => recalls.push(o) });
 const req = (trigger, extra = {}) => ({ member: 'claude', world: 'not-a-world', report_id: 11, goal_rev: 2, report: { wake: { trigger } }, ...extra });
 const p400 = await plan(req('x', { member: 'nobody' }));
 ok(p400.status === 400 && same(p400.out, { ok: false, error: 'unknown member', detail: 'members: claude, gpt' }), 'unknown member: 400');
@@ -1003,7 +1053,7 @@ const asLine = (o) => JSON.parse(JSON.stringify(o));   // what log() writes: und
 const l200 = asLine(logs.at(-1));
 ok(same(keys(l200), PLAN_LOG_KEYS.filter((k) => k !== 'prefetch')) && l200.mem_note === 'memory: world id not usable' && l200.no_search === true && l200.trigger === 'goal_done',
   'plan.jsonl line: keys in order (mem_note set, no prefetch)', keys(l200).join(','));
-ok(recalls.length === 0, 'no recall.jsonl line without index, rounds or prefetch');
+ok(recalls.length === 0, 'no recall.jsonl line without rounds or prefetch');
 const pPref = await plan(req('pref_log'));
 const lPref = asLine(logs.at(-1));
 ok(pPref.status === 200 && pPref.out.ok && same(pPref.out.answer.plan_pref, { add: ['북쪽에 밭 넓게'], redesign: 'base' }) && same(lPref.answer.plan_pref, { add: ['북쪽에 밭 넓게'], redesign: 'base' }),
@@ -1040,16 +1090,17 @@ const pre = createPreflight({ MEMBERS: PM, llm: mockLlm, busy: pb, fake: false, 
 const mc = await pre.check('claude');
 ok(mc.found && mc.login && mc.subscriptionOk && !('skip' in mc) && !('maxPct' in mc) && mc.ok && checkCalls === 1, 'claude: ready, llm.check() runs once, no legacy skip/maxPct');
 const mg = await pre.check('gpt');
-ok(mg.found && mg.login && !mg.subscriptionOk && mg.error === 'auth' && mg.detail === 'codex가 ChatGPT 로그인이 아님 — setup.cmd login codex' && !mg.ok && checkCalls === 1, 'gpt: auth error maps to subscriptionOk false and keeps layer detail');
+ok(mg.found && mg.login && !mg.subscriptionOk && mg.error === 'auth' && mg.detail === 'codex가 ChatGPT 로그인이 아님 — setup.cmd login codex' && !mg.ok && checkCalls === 2, 'gpt: auth error maps to subscriptionOk false, keeps layer detail, and triggers R5 way recheck');
 const ma = await pre.check('gemini');
-ok(ma.found && !ma.login && ma.error === 'login' && /OpenAI API 키 없음/.test(ma.detail) && !ma.ok, 'gemini: login error maps to login false');
+ok(ma.found && !ma.login && ma.error === 'login' && /OpenAI API 키 없음/.test(ma.detail) && !ma.ok && checkCalls === 3, 'gemini: login error maps to login false and triggers R5 way recheck');
 const mk = await pre.check('grok');
-ok(!mk.found && !mk.login && mk.error === 'spawn' && /codex 실행 파일 없음/.test(mk.detail) && !mk.ok, 'grok: spawn error maps to found false');
+ok(!mk.found && !mk.login && mk.error === 'spawn' && /codex 실행 파일 없음/.test(mk.detail) && !mk.ok && checkCalls === 3, 'grok: spawn error maps to found false without recheck');
 const hh = pre.health();
-ok(hh.ok === true && same(hh.busy, ['gpt']) && same(keys(hh.members), ['claude', 'gpt', 'gemini', 'grok']) && hh.cli_versions['claude-cli'] === '2.1.335' && /순정 확인 안 된 판/.test(hh.version_warning || ''), 'health: ok when one member is, busy listed, cli_versions and version_warning', JSON.stringify(hh));
+ok(hh.ok === true && same(hh.busy, ['gpt']) && same(keys(hh.members), ['claude', 'gpt', 'gemini', 'grok']) && hh.cli_versions['claude-cli'] === '2.1.335' && /확인된 판과 다름/.test(hh.version_warning || ''), 'health: ok when one member is, busy listed, cli_versions and version_warning', JSON.stringify(hh));
+const callsBeforeFake = checkCalls;
 const pf = createPreflight({ MEMBERS: PM, llm: mockLlm, busy: pb, fake: true });
 const mf = await pf.check('grok');
-ok(mf.found && mf.login && mf.subscriptionOk && !('skip' in mf) && !('maxPct' in mf) && checkCalls === 1, 'fake mode: no llm.check(), fixed ready health');
+ok(mf.found && mf.login && mf.subscriptionOk && !('skip' in mf) && !('maxPct' in mf) && checkCalls === callsBeforeFake, 'fake mode: no llm.check(), fixed ready health');
 fs.rmSync(T, { recursive: true, force: true });
 
 // ---- fixture envelopes (refactor S1, test/fixtures/plan/*.json): checked when present

@@ -180,7 +180,7 @@ for (const [what, input, warn] of [
   const seen = [];
   const makePlan = (selector) => createPlan({
     MEMBERS: { claude: { cli: 'claude', name: 'Claude' } },
-    cfg: { prefetchTtlMin: 30, aiPlayers: '', memoryIndex: false, recall: false, recallBudget: {} },
+    cfg: { prefetchTtlMin: 30, aiPlayers: '', recall: false },
     call: async () => ({ ok: true, text: JSON.stringify({ decision: 'keep', why: 'ok' }), ms: 1, detail: '' }),
     game: null,
     briefFor: () => 'brief',
@@ -188,9 +188,6 @@ for (const [what, input, warn] of [
     preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) },
     log: () => {},
     recallLog: () => {},
-    lat: { claude: [] },
-    p90Sec: () => 10,
-    DEADLINE_SEC: 60,
     selector,
     onSideWarnings: (ws) => seen.push(ws),
   });

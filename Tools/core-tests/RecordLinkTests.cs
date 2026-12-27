@@ -300,7 +300,7 @@ public static class RecordLinkTests
             "RL-P2. ExitResult: in its own try, a failure logged once per character (as Ate, 검수 1 F5), no file write");
         int iAv = exp.IndexOf("public static void AvoidChanged(", StringComparison.Ordinal);
         int iLoop = iAv < 0 ? -1 : exp.IndexOf("foreach (var c in changes)", iAv, StringComparison.Ordinal);
-        int iTry2 = iLoop < 0 ? -1 : exp.IndexOf("try", iLoop, StringComparison.Ordinal), iEv = iLoop < 0 ? -1 : exp.IndexOf("r.Event(c.Kind, r.Open?.run, ents, \"llm\", AvoidChange.Json(c, zonesAfter, report, nowUnix, r.ClockText()));", iLoop, StringComparison.Ordinal);
+        int iTry2 = iLoop < 0 ? -1 : exp.IndexOf("try", iLoop, StringComparison.Ordinal), iEv = iLoop < 0 ? -1 : exp.IndexOf("r.Event(c.Kind, r.Open?.run, ents, \"llm\", AvoidChange.Json(c, zonesAfter, report, nowUnix, r.ClockText(), spot));", iLoop, StringComparison.Ordinal);
         Program.Check(iAv > 0 && iLoop > iAv && iTry2 > iLoop && iTry2 < iEv, "RL-P3. AvoidChanged: one event per zone change, each in its own try (one failing does not keep the others out)");
         int iApply = planner.IndexOf("private static void ApplyAvoid(", StringComparison.Ordinal);
         int iBefore = iApply < 0 ? -1 : planner.IndexOf("var before = new List<AvoidZone>(list.Zones);", iApply, StringComparison.Ordinal);

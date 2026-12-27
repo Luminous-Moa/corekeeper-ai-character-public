@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createItemNames, normKey } from '../item-names.mjs';
+import { createItemNames, gradeMark, normKey } from '../item-names.mjs';
 import { DEFAULT_KG, FileStore, MemIndex, loadGame } from '../memstore.mjs';
 import { heardLine, evLine } from '../memrender.mjs';
 import { openView } from '../../knowledge/kg.mjs';
@@ -56,6 +56,13 @@ assert.equal(off.decodeAnswer({ decision: 'set', goal: { item: '미등록' } }).
   assert.ok(shown.startsWith('f12 ' + displayOf('IronAnvil') + ' — 본 기지 tile:16,-4에서') && shown.includes('ChatGPT 가방 1') && !/IronAnvil|Furnace/.test(shown), shown);
   const a = decodeAnswer({ decision: 'keep', gone: { f12: 'forget' } });
   assert.deepEqual([a.error, a.drops, a.answer.gone], [null, [], { f12: 'forget' }]);
+  const spillRow = 'f14 InventoryChest 내용물 — 본 기지 tile:4,-7 상자는 다시 섰으나 안에 있던 것 중 2종이 둘레 바닥에 남음(CopperOre 3·Wood 5). 줍기를 맡은 멤버: 없음.';
+  const shownSpill = translateReport({ state: { world: { base_gone: [spillRow] } } }).state.world.base_gone[0];
+  assert.ok(shownSpill.startsWith('f14 ' + displayOf('InventoryChest') + ' 내용물 — 본 기지 tile:4,-7')
+    && shownSpill.includes(displayOf('CopperOre') + ' 3') && shownSpill.includes(displayOf('Wood') + ' 5')
+    && !/InventoryChest|CopperOre|Wood/.test(shownSpill), shownSpill);
+  const ap = decodeAnswer({ decision: 'set', goal: { do: 'pickup', where: 'tile:4,-7' } });
+  assert.deepEqual([ap.error, ap.drops, ap.answer.goal], [null, [], { do: 'pickup', where: 'tile:4,-7' }]);
 }
 
 const oreIds = ['CopperOre', 'TinOre', 'IronOre', 'GoldOre', 'ScarletOre', 'OctarineOre', 'GalaxiteOre', 'SolariteOre', 'PandoriumOre', 'ReluciteOre'];
@@ -156,12 +163,24 @@ const report = {
       can_do: { craft: { Slime: 1 }, gather: ['Slime'], smelt: { 'station:Furnace@1,2': 1 } },
     },
     work: { host_orders: [{ text: 'Wood', note: 'CopperOre' }], avoid: [{ why: 'CopperOre' }], extra: [{ why: 'CopperOre' }] },
-    body: { me: { bag: { Slime: 2, Wood: 1 } }, open_requests: [{ reply: 'CopperOre' }], lost_on_down: [{ items: { Larva: 1 } }],
+    body: { me: { bag: { Slime: 2, Wood: 1 } }, open_requests: [{ reply: 'CopperOre' }], lost_on_down: [{ items: { Larva: 1 }, picked_by: [{ who: 'Claude', items: { Larva: 2, CopperOre: 5 } }, { who: 'Wood', items: { TinOre: 3 } }] }],
       inventory_actions: { chest_ids: [{ desc: 'Slime' }], bag_slots: [{ item: 'Slime' }] } },
   },
   timeline: [{ kind: 'chat', ...speech }, { kind: 'my_decision', why: 'CopperOre' }, { ended_counts: { item: 'Slime' } }],
   recent: { chat: [speech], ended: [{ item: 'Slime' }] },
 };
+// a name written back with the grade a list shows after it is the name alone; 푸딩(희귀) is a name of its own
+{
+  const eye = game.nodes[game.byName.get('SlimeBossCrystal')], about = target => normalizeRecall([{ q: 'about', target }])[0].target;
+  assert.equal(gradeMark(eye), ' (전설)');
+  assert.equal(gradeMark(game.nodes[game.byName.get('Wood')]), '');
+  for (const name of ['글러치 눈', 'SlimeBossCrystal']) assert.equal(about(name + ' (전설)'), 'SlimeBossCrystal');
+  assert.equal(about('글러치 눈(SlimeBossCrystal) (전설)'), '글러치 눈(SlimeBossCrystal)');
+  for (const name of ['푸딩(희귀)', '푸딩(희귀) (희귀)']) assert.equal(about(name), 'CookedPuddingRare');
+  assert.deepEqual(normalizeRecall([{ q: 'find', text: '글러치 눈 (전설)' }, { q: 'find', text: '푸딩(희귀)' }, { q: 'find', text: '전설' }]).map(q => q.text),
+    ['글러치 눈', '푸딩(희귀)', '전설']);
+  assert.equal(resolveOne('글러치 눈 (전설)').id, 'SlimeBossCrystal');
+}
 const original = structuredClone(report);
 const shown = translateReport(report);
 assert.deepEqual(report, original);
@@ -179,22 +198,86 @@ assert.deepEqual(world.base, report.state.world.base);
 assert.deepEqual(world.visible_players, [{ name: 'Wood', doing: '구리 광석' }]);
 assert.deepEqual(body.me.bag, { 슬라임: 2, 나무: 1 });
 assert.deepEqual(body.lost_on_down[0].items, { 애벌레: 1 });
+assert.deepEqual(body.lost_on_down[0].picked_by, [
+  { who: 'Claude', items: { 애벌레: 2, '구리 광석': 5 } },
+  { who: 'Wood', items: { '주석 광석': 3 } },
+]);
 assert.deepEqual(world.can_do, { craft: { 슬라임: 1 }, gather: ['슬라임'], smelt: { 'station:용광로@1,2': 1 } });
-// PO-C1: short craft summary lines translate every item ID including biome-clash IDs like Slime while general biome prose stays protected
+// Structured craft_short translates every item ID including biome-clash IDs like Slime while general biome prose stays protected
 {
   const craftShown = translateReport({
     state: {
       world: {
-        can_do: { craft: { DistilleryTable: ['Slime: GroundSlime 0/10', '재료 부족: Slime, PoisonSlime'], 손: ['재료 부족: Slime'] } },
+        can_do: {
+          craft: { DistilleryTable: ['Slime: GroundSlime 0/10'] },
+          craft_short: { DistilleryTable: ['Slime', 'PoisonSlime'], 손: ['Slime'] },
+        },
       },
       work: { note: 'Slime, PoisonSlime' },
     },
   });
   assert.deepEqual(craftShown.state.world.can_do.craft, {
-    [displayOf('DistilleryTable')]: [`${displayOf('Slime')}: ${displayOf('GroundSlime')} 0/10`, `재료 부족: ${displayOf('Slime')}, ${displayOf('PoisonSlime')}`],
-    손: [`재료 부족: ${displayOf('Slime')}`],
+    [displayOf('DistilleryTable')]: [`${displayOf('Slime')}: ${displayOf('GroundSlime')} 0/10`],
+  });
+  assert.deepEqual(craftShown.state.world.can_do.craft_short, {
+    [displayOf('DistilleryTable')]: [displayOf('Slime'), displayOf('PoisonSlime')],
+    손: [displayOf('Slime')],
   });
   assert.equal(craftShown.state.work.note, `Slime, ${displayOf('PoisonSlime')}`);
+}
+// Empty functional gear slot names in equipment stay untranslated lowercase identifiers while worn item IDs translate
+{
+  const eqShown = translateReport({
+    state: {
+      body: {
+        inventory_actions: {
+          equipment: '착용: head[51]=WoodHelm(변형 0, 새것(내구도 45/45), 개수 1) · 빈 칸: chest, legs, necklace, ring1, ring2, offhand, bag, lantern, pouch1, pouch2, pouch3, pouch4, pet. 가방 조작 가능',
+        },
+      },
+    },
+  });
+  assert.equal(
+    eqShown.state.body.inventory_actions.equipment,
+    `착용: head[51]=${displayOf('WoodHelm')}(변형 0, 새것(내구도 45/45), 개수 1) · 빈 칸: chest, legs, necklace, ring1, ring2, offhand, bag, lantern, pouch1, pouch2, pouch3, pouch4, pet. 가방 조작 가능`,
+  );
+}
+// Boss reward chest lines translate chest ID while preserving Korean reward status phrases across chests, chest_ids, and places
+{
+  const bossName = displayOf('ShamanBossChest');
+  const bossShown = translateReport({
+    state: {
+      body: {
+        inventory_actions: {
+          chest_ids: [
+            { id: 'chest:-295,10', desc: 'ShamanBossChest, 처치 보상, 안 열어 봄' },
+            { id: 'chest:-294,10', desc: 'ShamanBossChest, 처치 보상' },
+          ],
+        },
+      },
+      world: {
+        chests: [
+          'ShamanBossChest (-295,10) 1칸: 처치 보상, 아직 안 열어 봄',
+          'ShamanBossChest (-294,10) 1칸: 처치 보상, 0초 전에 열었을 때 빈 칸 12/20, 든 것 CopperOre 2',
+        ],
+        places: [
+          'chest:ShamanBossChest@-295,10 처치 보상 상자, 1칸, 아직 안 열어 봄, 0초 전에 봄',
+          'chest:ShamanBossChest@-294,10 처치 보상 상자, 1칸, 0초 전에 봄',
+        ],
+      },
+    },
+  });
+  assert.deepEqual(bossShown.state.body.inventory_actions.chest_ids, [
+    { id: 'chest:-295,10', desc: `${bossName}, 처치 보상, 안 열어 봄` },
+    { id: 'chest:-294,10', desc: `${bossName}, 처치 보상` },
+  ]);
+  assert.deepEqual(bossShown.state.world.chests, [
+    `${bossName} (-295,10) 1칸: 처치 보상, 아직 안 열어 봄`,
+    `${bossName} (-294,10) 1칸: 처치 보상, 0초 전에 열었을 때 빈 칸 12/20, 든 것 ${displayOf('CopperOre')} 2`,
+  ]);
+  assert.deepEqual(bossShown.state.world.places, [
+    `chest:${bossName}@-295,10 처치 보상 상자, 1칸, 아직 안 열어 봄, 0초 전에 봄`,
+    `chest:${bossName}@-294,10 처치 보상 상자, 1칸, 0초 전에 봄`,
+  ]);
 }
 for (const v of [body.inventory_actions.bag_slots[0].item, body.inventory_actions.chest_ids[0].desc,
   world.farm.hoe, shown.recent.ended[0].item, shown.timeline[2].ended_counts.item]) assert.equal(v, '슬라임');
@@ -204,10 +287,10 @@ assert.deepEqual(JSON.parse(JSON.stringify(translateReport({ items: quoted.map(n
 
 const a = assemble({ body: { report }, brief: '"Wood"', itemNames: names, lasting: 'lasting CopperOre',
   blocks: { front: 'front n:CopperOre', pf: 'pf g:gather:CopperOre', lastjoin: 'lastjoin "CopperOre" CopperOre#v2' },
-  resultChain: 'boss:SlimeBoss@1,2', searchNote: 'note CopperOre', index: 'index CopperOre' });
+  resultChain: 'boss:SlimeBoss@1,2', searchNote: 'note CopperOre' });
 assert.equal(a.brief, '"나무"');
 for (const s of ['lasting CopperOre', 'front n:구리 광석', 'pf g:gather:구리 광석', 'lastjoin "CopperOre" 구리 광석#v2',
-  'boss:혐오스러운 덩어리 글러치@1,2', 'note 구리 광석', 'index 구리 광석']) assert.ok(a.turn.includes(s), s);
+  'boss:혐오스러운 덩어리 글러치@1,2', 'note 구리 광석']) assert.ok(a.turn.includes(s), s);
 assert.equal(a.turnBody.report, report);
 assert.equal(a.facts, 'boss:SlimeBoss@1,2');
 assert.ok(a.prefetched.includes('n:CopperOre'));
@@ -292,13 +375,13 @@ assert.deepEqual(decodeAnswer({ decision: 'keep', base: [{ at: 'ore:없는물건
   const salvageReport = translateReport({
     state: {
       body: {
-        maintain_options: ['[안 씀] 상자 분해 후보: 5개(예상 ScrapPart +15, CopperSword 등) — maintain salvage from:"unused"로 꺼내 분해'],
+        maintain_options: ['본 기지 상자의 안 씀 장비 분해 후보: 5개(예상 ScrapPart +15, CopperSword 등) — maintain salvage from:"unused"로 꺼내 분해'],
       },
     },
   });
   assert.equal(
     salvageReport.state.body.maintain_options[0],
-    `[안 씀] 상자 분해 후보: 5개(예상 ${displayOf('ScrapPart')} +15, ${displayOf('CopperSword')} 등) — maintain salvage from:"unused"로 꺼내 분해`,
+    `본 기지 상자의 안 씀 장비 분해 후보: 5개(예상 ${displayOf('ScrapPart')} +15, ${displayOf('CopperSword')} 등) — maintain salvage from:"unused"로 꺼내 분해`,
   );
 
   const coopSingleOk = decodeAnswer({ decision: 'keep', coop: { op: 'open', kind: 'help', what: '구리 좀', item: '구리 광석', count: 3 } });

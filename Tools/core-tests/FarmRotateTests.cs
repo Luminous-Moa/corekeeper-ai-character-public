@@ -254,13 +254,14 @@ public static class FarmRotateTests
     }
 
     // FF37: without a rotate the input is the base's — the input path's text (route A, route B, AIBody.Emit, DropPress)
-    // without the rotate's lines is the base's (f1e55448) byte for byte (as code lines); the rotate's lines where the design
+    // without the rotate's lines is the base's (f1e55448; Emit's first read of the worn preset goes through AIInventory.Slots.cs, no input asks for another preset)
+    // byte for byte (as code lines); the rotate's lines where the design
     // puts them (the bit after ciOff's copy, route B's on i == 0, DropRotate with the five drops); an idle gate changes no
     // input and sets no bit
     static void FF37()
     {
         var p = InputPath();
-        bool same = Hash(NoRotate(p.a)) == "6d6716b71b035811" && Hash(NoRotate(p.b)) == "182c2fbcfec6bbf5" && Hash(NoRotate(NoRail(p.emit))) == "a627afb43f4967de" && Hash(NoRotate(p.drop)) == "1482df6e9021809e";
+        bool same = Hash(NoRotate(p.a)) == "6d6716b71b035811" && Hash(NoRotate(p.b)) == "182c2fbcfec6bbf5" && Hash(NoRotate(NoRail(p.emit))) == "6cbe0026ac162ba2" && Hash(NoRotate(p.drop)) == "1482df6e9021809e";
         string body = Src("AIBody.cs");
         int copy = p.a.IndexOf("var ciOff = ci;", StringComparison.Ordinal), bit = p.a.IndexOf("if (rot) ci.SetButtonState(CommandInputButtonStateNames.Rotate_Pressed, true);", StringComparison.Ordinal);
         int drops = 0; for (int i = body.IndexOf("DropPress(", StringComparison.Ordinal); i >= 0; i = body.IndexOf("DropPress(", i + 1, StringComparison.Ordinal)) drops++;

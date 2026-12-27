@@ -44,7 +44,8 @@ try {
     'Tools/ai-bridge-setup/setup/kg-build.mjs', 'Tools/ai-bridge-setup/setup/port-cmd.mjs'])
     check(fs.existsSync(path.join(bridge, file)));
   for (const excluded of ['Tools/knowledge/names-extra.json', 'Tools/knowledge/README.md', 'Tools/knowledge/gear-words.mjs',
-    'Tools/ai-bridge/README.md', 'Tools/ai-bridge-setup/CLI-UPGRADE-CHECKLIST.md'])
+    'Tools/ai-bridge/README.md', 'Tools/ai-bridge-setup/CLI-UPGRADE-CHECKLIST.md',
+    'Tools/ai-bridge-setup/verify.mjs', 'Tools/ai-bridge-setup/setup/proxy.mjs'])
     check(!fs.existsSync(path.join(bridge, excluded)));
   for (const file of ['logs/a.log', 'Tools/ai-bridge/install-mark.json', 'secrets.dat', 'Tools/knowledge/data/a.json', 'Tools/knowledge/names-extra.json']) {
     const injected = put(bridge, file, '');

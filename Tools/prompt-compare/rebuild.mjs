@@ -297,11 +297,18 @@ export async function loadTree(tree, kg) {
   return t;
 }
 
-// bridge.mjs briefMode: the [[index]] / [[noindex]] parts by the memory index setting, the t sentence while memTime is on
-function briefRaw(t, memoryIndex, memTime) {
-  const b = t.tpl.replace(/\[\[index\]\]([\s\S]*?)\[\[\/index\]\]/g, memoryIndex ? '$1' : '').replace(/\[\[noindex\]\]([\s\S]*?)\[\[\/noindex\]\]/g, memoryIndex ? '' : '$1');
-  return memTime ? t.mq.withTimeHelp(b, '- when ago_min:') : b;
+// The brief as that tree's bridge.mjs makes it, and the memory index its plan.mjs put in the turn. A tree with withQueryGuide
+// (memquery.mjs) fills the query guide in and has no index. An earlier one (0b1faee2b in test/rebuild-9b2.test.mjs) wrote the
+// queries in brief.md itself, with [[index]] / [[noindex]] parts, and its index is the scene's or built from its memory
+// (rebuildIndex, or a scene recorded by a bridge that had none).
+function briefRaw(t, si) {
+  if (t.mq.withQueryGuide) return t.mq.withQueryGuide(t.tpl);
+  const on = si.memoryIndex !== false;
+  const b = t.tpl.replace(/\[\[index\]\]([\s\S]*?)\[\[\/index\]\]/g, on ? '$1' : '').replace(/\[\[noindex\]\]([\s\S]*?)\[\[\/noindex\]\]/g, on ? '' : '$1');
+  return si.memTime ? t.mq.withTimeHelp(b, '- when ago_min:') : b;
 }
+const indexOf = (t, sc, ctx, rebuildIndex) => (t.mq.withQueryGuide || sc.select_in.memoryIndex === false ? ''
+  : !rebuildIndex && typeof sc.blocks.index === 'string' ? sc.blocks.index : ctx ? t.mem.memoryIndex(ctx) : '');
 
 // the member's memory context at the scene: the cut folder opened as the bridge's files path, the scene's clock on it
 function openCut(t, run, id, sc) {
@@ -364,7 +371,7 @@ export async function rebuildScene(t, run, id, sc, form = 'new', { strip = [], r
   const worldFacts = form === 'old' && body.world_facts_old != null ? body.world_facts_old : body.world_facts;
   const obsFacts = form === 'old' && body.obs_facts_old != null ? body.obs_facts_old : body.obs_facts;
   applyLinks(t, si.links);
-  const raw = briefRaw(t, si.memoryIndex, si.memTime);
+  const raw = briefRaw(t, si);
   const whole = raw.split('{{name}}').join(sc.name);
   let brief = t.sb.isSlim(report) ? t.sb.slimBrief(whole) : whole;
   const opened = sc.mem_state ? openCut(t, run, id, sc) : null;
@@ -391,7 +398,7 @@ export async function rebuildScene(t, run, id, sc, form = 'new', { strip = [], r
         : t.ret.viewForCall(t.game, view0, report, goalFacts, eventsFacts, obsFacts))
       : view0;
   }
-  const index = rebuildIndex ? (si.memoryIndex && ctx ? t.mem.memoryIndex(ctx) : '') : b.index;
+  const index = indexOf(t, sc, ctx, rebuildIndex);
   const pk = `${sc.world}/${sc.member}`;
   const nowBody = form === 'old' && body.report_unix_old != null ? { ...body, report_unix: body.report_unix_old } : body;
   const nowSec = nowOf(t, sc, nowBody);
@@ -738,8 +745,8 @@ export async function build9b(run, { a, b, revA, revB, kg = null, drops } = {}) 
 
 // ---------------------------------------------------------------- build --stage 9b2
 // Per-side rebuild and comparison for diffs across versions. Each tree receives its own report, stock and all side-fact
-// payloads as a pair (never borrowing from the other side), rebuilds its own memory index from openCut + view0 +
-// viewForCall + memoryIndex (empty when memoryIndex is off or ctx is null), and first verifies exact reproduction of
+// payloads as a pair (never borrowing from the other side), its own view from openCut + view0 + viewForCall and, on a tree
+// that has one, its own memory index, and first verifies exact reproduction of
 // the recorded out.brief/out.turn on the scene's originating side. Scenes with missing pairs, cut mismatches, failed
 // origin reproduction, or report-dependent front/pf without per-side reproduction basis are separated out with reasons
 // and counts instead of entering full-turn comparison. Original scene files are never modified.

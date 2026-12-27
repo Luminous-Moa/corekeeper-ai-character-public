@@ -288,6 +288,7 @@ foreach ($decl in @(
 {
     $planner += Get-Member $coopLines $decl 'coop member'
 }
+$planner += Get-SourceMembers 'AIPlanner.GravePickup' @('public const string GravePickupTrigger\b', 'private static bool GravePickupSendNow\(')
 # Exercise the production escort lifecycle with the harness's test agents and positions.
 $escortStart = [Array]::FindIndex([string[]]$coopLines, [Predicate[string]]{param($line) $line.StartsWith('    internal static void OnCoopDown(')})
 if ($escortStart -lt 0) { throw 'Missing escort lifecycle' }
@@ -320,7 +321,9 @@ if ($pendingLine -match '^\s*else\s') {
     if ($plannerAll[$pendingAt[0] - 1] -notmatch '^\s*if \(_pendingTrigger != null && AITestControl\.ReturnHoldsReport\) \{ \}') { throw 'Actual pending report scheduler changed (the branch before it is not the arena-return hold)' }
     $pendingLine = $pendingLine -replace '^(\s*)else\s+', '$1'
 }
-$planner = $planner.Substring(0, $planner.LastIndexOf('}')) + "public static void TickPending(World server, Entity player, float now) { if (S.Delivery == null) {`n" + $pendingLine + "`n} }`n}"
+$turnLine = @($plannerAll | Where-Object { $_ -match '^\s*if \(ReportTurnTaken\) return;' })
+if ($turnLine.Count -ne 1) { throw 'Actual one-report-a-frame check in Tick changed' }
+$planner = $planner.Substring(0, $planner.LastIndexOf('}')) + "public static void TickPending(World server, Entity player, float now) { if (S.Delivery == null) {`n" + $turnLine[0] + "`n" + $pendingLine + "`n} }`n}"
 $orderApplyLines = $plannerSource -split "`n" | Where-Object {
     $_.Contains('bool refusedAll = ') -or
     $_.Contains('completionConflict == null ? cutNote : cutNote') -or $_.Contains('ReportCompletionConflict(server, player, completionConflict, completionConflictKey);')
@@ -361,10 +364,10 @@ $releaseAt = Get-BindLine '^\s*finally\b' 'end of order transfer'
 if ($captureAt -le $setAt -or $sourceAt -le $captureAt -or $recheckAt -le $sourceAt -or $startGoal -le $recheckAt -or $goalFrom -le $startGoal -or $goalOwn -le $goalFrom -or $goalTo -le $goalOwn -or $releaseAt -le $goalTo) {
     throw 'Actual accepted-plan order changed. Keep the previous goal, carry, the step 1 recheck, both SetGoalFrom paths and finally together before Applied++'
 }
-# the lines not taken (the side work) may end the answer early or refuse it: only the seven known early returns, else stop
+# the lines not taken (the side work) may end the answer early or refuse it: only the eight known early returns, else stop
 $taken = @(0..$headEnd) + $setAt + @($captureAt..$sourceAt) + @($startGoal..($bindLines.Count - 1))
 $exits = @(for ($i = 0; $i -lt $bindLines.Count; $i++) { if ($taken -notcontains $i -and (($bindLines[$i] -replace '//.*$', '') -match '\breturn\b|(AppendRejected|NotePartialReject)\(|_pendingTrigger\s*=')) { $bindLines[$i].Trim() } })
-if ($exits.Count -ne 7 -or @($exits | Where-Object { $_ -notmatch '^return;' }).Count -ne 0) { throw "Actual accepted-plan side branches changed ($($exits.Count) return/refusal lines not taken, 7 known): $($exits -join ' | ')" }
+if ($exits.Count -ne 8 -or @($exits | Where-Object { $_ -notmatch '^return;' }).Count -ne 0) { throw "Actual accepted-plan side branches changed ($($exits.Count) return/refusal lines not taken, 8 known): $($exits -join ' | ')" }
 $bind = $bindLines[$taken] -join "`n"
 $planner = $planner.Substring(0, $planner.LastIndexOf('}')) + "public static void ApplyPlanForTest(World server, Entity player, float now, List<PlanStep> steps, List<HostOrder> followed, string src) { bool askedBefore = _askedAgain; _askedAgain = false; var a = new {why = `"fixture accepted reasoning`", decision = `"set`"}; if (S.LastDecision == null) S.LastDecision = new DecisionFacts { Decision = `"set`", Why = a.why, Report = _reqReport, At = now, Unix = UnixNow, AppliedSeq = AITimelineSeq.Next() };`n" + $bind + "`n}`n}"
 # The keep / ask answer branch from AIPlanner.cs: order application (OnOrder), HeldAnswer, bindSrc selection, and BindKeepFollow.
@@ -393,6 +396,7 @@ $stepScriptPart = Get-SourceMembers 'AIBrain.StepScript' @(
     'internal static void ClearDebtPicks\(', 'internal static void InvalidateDebtReady\(',
     'internal static bool DebtWorkReady\(', 'private static bool TryPickBaseFill\(', 'private static void ApplyDebtPick\(',
     'private static bool StepScriptPickSafe\(', 'private static float RecordScriptDecision\(',
+    'private static void StopSkillForDangerWait\(',
     'private static void StepScriptFrame\(', 'private static void StepScriptApply\(', 'private static bool StepScriptBlockedByCombat\b',
     'private static void ClearUnappliedCommit\(', 'internal static void StepScriptDropPicks\(',
     'internal static bool StepScriptHasPendingPick\(', 'private static bool StepScriptHasSafetyPick\(', 'private static void StepScriptEnded\(',
@@ -409,6 +413,8 @@ $stepScriptPart += Get-SourceMembers 'AIBrain.BlindDig' @('internal static bool 
 . (Join-Path $testRoot 'ExtractMaintenance.ps1')
 $maintBoundary = "using System;`nusing System.Collections.Generic;`nusing Unity.Entities;`nusing Unity.Mathematics;`npublic static partial class AIMaintenance {`n" + $maintProdPart + "`n}"
 Set-Content -LiteralPath (Join-Path $generated 'MaintenanceBoundary.cs') -Value $maintBoundary -Encoding utf8
+$maintTake = "using System;`nusing System.Collections.Generic;`nusing Unity.Entities;`nusing Unity.Mathematics;`nnamespace MaintTakeScene {`n" + $maintTakeSkill + "public static partial class AIMaintenance {`n" + $maintTakePart + "}`n}"
+Set-Content -LiteralPath (Join-Path $generated 'MaintenanceTake.cs') -Value $maintTake -Encoding utf8
 $farmBoundary = "using System;`nusing System.Collections.Generic;`nusing System.Runtime.CompilerServices;`nusing System.Text;`nusing Unity.Entities;`nusing Unity.Mathematics;`nusing UnityEngine;`npublic static partial class AIFarm {`n" + $farmStepPart + $farmMemPart + $farmSrcPart + "`n}`npublic static partial class AIBrain {`n" + $stepScriptPart + $farmBrainPart + $moveBrainPart + $maintBrainPart + "`n}"
 # the farm and maintenance retry clears share one body: it is taken once, from the file that declares it (AIBrain.StepScript.cs)
 $retryClears = [regex]::Matches($farmBoundary, '(?m)^\s*private static void ClearRetryUntil\(').Count

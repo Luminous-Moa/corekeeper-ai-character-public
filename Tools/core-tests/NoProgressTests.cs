@@ -104,7 +104,7 @@ public static class NoProgressTests
             "NP review 3 (공식 순서): the goal chest's direct errand keeps its place after the combat choices (a repeated choice, not sent back); the dig-out way comes after it: " + string.Join(" | ", official));
         string np = Src("AIBrain.NoProgress.cs");
         Program.Check(np.Contains("|| AIInventoryMenu.IsGoalChestDirect(c), AIInventoryMenu.IsGoalChestDirect);"), "NP review 3 wiring (공식 순서): the brain passes the direct errand as staying ahead and keeping its place");
-        Program.Check(np.Contains("AINoProgress.Surface(candidates, v, DigOutWanted, c => c.kind, c => c.key, c => c.digOut,") && np.Contains("return AINoProgress.DigOutWanted(NoProgressNow, Goal.kind);"), "NP review 3 wiring: the brain's last build step and its dig-out condition are these rules");
+        Program.Check(np.Contains("AINoProgress.Surface(candidates, v, DigOutWanted, c => c.kind, c => c.key, c => c.digOut,") && np.Contains("return AINoProgress.DigOutWanted(NoProgressNow, Goal.kind, followOffScreen);"), "NP review 3 wiring: the brain's last build step and its dig-out condition are these rules");
 
         // 4: a long batch that works without the bag changing (a field tilled or watered tile by tile)
         var wf = new NoProgressWatch(); bool anyF = false;
@@ -195,7 +195,9 @@ public static class NoProgressTests
         Program.Check(AINoProgress.Shape("wait", "") == "wait" && AINoProgress.Shape("travel_turn", "travel:turn:21:4#21#7:5,1") == "travel:turn:#:#####:#,#", "NP shape: a choice without a key is its kind; an exit choice");
         Program.Check(!AINoProgress.Counted("wait") && !AINoProgress.Counted("smeltwait") && !AINoProgress.Counted("cookwait")
             && AINoProgress.Counted("dig") && AINoProgress.Counted("travel_turn") && AINoProgress.Counted("continue"), "NP: waits are not counted as a repeated choice");
-        Program.Check(!AINoProgress.Watched(GoalKind.None) && !AINoProgress.Watched(GoalKind.Follow) && AINoProgress.Watched(GoalKind.Explore) && AINoProgress.Watched(GoalKind.Store), "NP: no goal and a follow goal are not judged");
+        Program.Check(!AINoProgress.Watched(GoalKind.None) && !AINoProgress.Watched(GoalKind.Follow) && !AINoProgress.Watched(GoalKind.Follow, false)
+            && AINoProgress.Watched(GoalKind.Follow, true) && AINoProgress.Watched(GoalKind.Explore) && AINoProgress.Watched(GoalKind.Store),
+            "NP: no goal and visible/near follow are not judged; off-screen follow is judged");
         Program.Check(AINoProgress.MoveGoal(GoalKind.Explore) && AINoProgress.MoveGoal(GoalKind.Goto) && AINoProgress.MoveGoal(GoalKind.Home) && !AINoProgress.MoveGoal(GoalKind.Place) && !AINoProgress.MoveGoal(GoalKind.Gather), "NP: the exploration / movement goals");
     }
 
@@ -238,6 +240,20 @@ public static class NoProgressTests
         var w3 = new NoProgressWatch();
         for (int i = 0; i < 14; i++) w3.Note(i * 1f, 3f, 3f, "retreat", "retreat:55", F(1, GoalKind.Explore, combat: true));
         Program.Check(!w3.Verdict(13f).Stalled && w3.Count == 0, "NP: a fight is not judged");
+        // Off-screen follow is watched and detects repeated loops; switching to visible/near follow resets the window.
+        var wFollow = new NoProgressWatch();
+        for (int i = 0; i < AINoProgress.MinDecisions; i++)
+        {
+            var ff = F(2, GoalKind.Follow, seen: 10);
+            ff.followOffScreen = true;
+            wFollow.Note(i * 2f, 3f, 3f, "explore", "travel:area:1:5,0", ff);
+        }
+        var vfStalled = wFollow.Verdict(AINoProgress.MinDecisions * 2f);
+        var ffVis = F(2, GoalKind.Follow, seen: 10);
+        ffVis.followOffScreen = false;
+        var vfCleared = wFollow.Verdict(AINoProgress.MinDecisions * 2f + 1f, ffVis);
+        Program.Check(vfStalled.Stalled && vfStalled.TravelLike && !vfCleared.Stalled && wFollow.Count == 0,
+            "NP: off-screen follow detects stall and visible/near follow clears window");
         // a long gather whose bag grows is never caught; the same picks without a gain are
         var w4 = new NoProgressWatch(); bool any = false;
         for (int i = 0; i < 40; i++) { w4.Note(i * 3.3f, 2f + i % 5, 1f, "continue", "gather:root:2,1|root:3,1", F(1, GoalKind.Gather, "Wood", new Dictionary<string, int> { ["Wood"] = i / 2 })); any |= w4.Verdict(i * 3.3f).Stalled; }

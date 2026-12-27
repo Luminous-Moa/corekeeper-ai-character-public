@@ -306,11 +306,14 @@ public static class SharePlanTests
         var held = AIPlanMaterials.Fill(plan, w1);
         string ht = AIPlanMaterials.ShortText(held.After);
         Program.Check(!free.After.Short && free.Inserts.Count == 1 && free.Inserts[0].steps[0].Text == "take CopperBar 4 chest:20,20"
-            && held.Inserts.Count == 1 && held.Inserts[0].steps.Count == 1 && held.Inserts[0].steps[0].Text == "take CopperBar 4 chest:20,20" && held.After.DirectByItem["CopperBar"] == 4 && ht.Contains("4/8 — 가방 4, 제작대 10칸 안 상자 4(그중 남의 계획 몫 4)"),
-            "SPW R7: with no one else holding it the far chest's 4 are taken and nothing is short (as before); with Claude's earlier claim 4 of the shared 8, Grok may use 4 — it takes those 4 and the chests beside the anvil are Claude's: still short 4 (no 'nothing short'): " + ht);
-        Program.Check(held.After.ShareWalk.Draws.Count == 1 && held.After.ShareWalk.Draws[0].Source == ShareDraw.Chest && held.After.ShareWalk.Draws[0].N == 4 && held.After.ShareWalk.Draws[0].Where == "chest:20,20" && held.After.ShareLeft.Left("CopperBar", ShareSource.Now) == 0
-            && held.Before.ShareWalk.Draws.Count == 0,
-            "SPW R7: the draws are recorded where they come from (the take's chest 4) and spend the budget (Now 0 left); a craft that cannot make one call draws nothing");
+            && held.Inserts.Count == 0 && held.After.Short && held.After.DirectByItem["CopperBar"] == 4 && ht.Contains("4/8 — 가방 0, 제작대 10칸 안 상자 4"),
+            "SPW R7: with no one else holding it the far chest's 4 are taken and nothing is short (as before); with Claude's earlier claim 4 of the shared 8, Grok has only 4 usable (< 8 needed) so no wasted take is inserted and it stays short 4: " + ht);
+        // When Grok holds 4 own CopperBar in bag + 4 shared budget in far chest (with near 4 committed to Claude), the far 4 cover the call and spend the budget
+        var w1Cover = Helm(); w1Cover.BagMaterial["CopperBar"] = 4; w1Cover.NearStation.Clear(); Share(w1Cover, reg, "Grok", new ShareStock { ChestNow = 8 }, "llm:grok#5", "CopperBar", "CopperOre");
+        var covered = AIPlanMaterials.Fill(plan, w1Cover);
+        Program.Check(!covered.After.Short && covered.Inserts.Count == 1 && covered.After.ShareWalk.Draws.Count == 1 && covered.After.ShareWalk.Draws[0].Source == ShareDraw.Chest && covered.After.ShareWalk.Draws[0].N == 4 && covered.After.ShareWalk.Draws[0].Where == "chest:20,20" && covered.After.ShareLeft.Left("CopperBar", ShareSource.Now) == 0
+            && held.Before.ShareWalk.Draws.Count == 0 && held.After.ShareWalk.Draws.Count == 0,
+            "SPW R7: a covered far take records its chest draw (4) and spends the budget (Now 0 left); a craft that cannot make one call draws nothing");
         // the walk's budget is a copy per walk: walking again gives the same
         var again = AIPlanMaterials.Walk(plan, w1);
         Program.Check(again.DirectByItem["CopperBar"] == 4 && w1.Share.Left("CopperBar", ShareSource.Now) == 4, "SPW: each walk spends its own copy of the budget (Fill walks many times; the world's budget is untouched)");
@@ -634,6 +637,7 @@ public static class SharePlanTests
         var pl = RoslynRules.Parse("AIPlanner.cs");
         var ps = RoslynRules.Parse("AIPlanner.Share.cs");
         var depRecheck = RoslynRules.FindMethod(ps, "DepositFirstRecheck", "AIPlanner");
+        var depStep = RoslynRules.FindMethod(ps, "DepositFirstStep", "AIPlanner");
         var plannerTick = RoslynRules.FindMethod(pl, "Tick", "AIPlanner");
         bool tickOrder = RoslynRules.OrderOk(plannerTick,
             n => RoslynRules.CallSpan(n, "StartCurrentStep"),
@@ -646,7 +650,7 @@ public static class SharePlanTests
         Program.Check(tickOrder && blkDepOrder
             && RoslynRules.HasCall(depRecheck, "AIShare.DepositFirstWanted") && RoslynRules.HasCall(depRecheck, "AtAnyBase")
             && RoslynRules.HasCall(depRecheck, "AIShare.DepositSteps") && RoslynRules.HasCall(depRecheck, "S.Plan.InsertBefore")
-            && RoslynRules.HasCall(depRecheck, "StartCurrentStep") && RoslynRules.HasCall(depRecheck, "AIPlanShare.DepositFirstBefore")
+            && RoslynRules.HasCall(depRecheck, "StartCurrentStep") && RoslynRules.HasCall(depRecheck, "DepositFirstStep") && RoslynRules.HasCall(depStep, "AIPlanShare.DepositFirstBefore")
             && RoslynRules.CountCalls(pl, "S._depFirstUsed.Clear") >= 2,
             "SPD queue AST wiring: tick & blocked hook order, DepositFirstRecheck calls Wanted/AtAnyBase/DepositSteps/InsertBefore/StartCurrentStep, _depFirstUsed cleared on new plan");
 
@@ -658,7 +662,7 @@ public static class SharePlanTests
         Program.Check(!fightTick && afterFight && used2.Count == 0 && !AIPlanShare.DepositFirstDefer(AIPlanShare.FromBlocked, true) && AIPlanShare.FromTick == "tick" && AIPlanShare.FromBlocked == "blocked",
             "SPD 검수 7-5 combat: in a fight the tick's hook waits (once per step not used up) and goes in after it; the ① blocked branch is not deferred");
         bool deferOrder = RoslynRules.OrderOk(depRecheck,
-            n => RoslynRules.CallSpan(n, "AIPlanShare.DepositFirstBefore"),
+            n => RoslynRules.CallSpan(n, "DepositFirstStep"),
             n => RoslynRules.CallSpan(n, "AIPlanShare.DepositFirstDefer"),
             n =>
             {
@@ -667,7 +671,7 @@ public static class SharePlanTests
                 return a == null ? -1 : a.SpanStart;
             },
             n => RoslynRules.CallSpan(n, "S._depFirstUsed.Add"));
-        Program.Check(deferOrder, "SPD 검수 7-5 AST wiring: DepositFirstBefore -> DepositFirstDefer -> S._depFirstAt -> S._depFirstUsed.Add");
+        Program.Check(deferOrder, "SPD 검수 7-5 AST wiring: DepositFirstStep (DepositFirstBefore) -> DepositFirstDefer -> S._depFirstAt -> S._depFirstUsed.Add");
 
         // 검수 7-5 (the facts mark)
         var reg3 = new ShareRegistry(); reg3.AddOwed("Grok", "CopperBar", 4, "Claude", "chest:-2,1", "Claude 몫", 1000);
@@ -741,5 +745,183 @@ public static class SharePlanTests
             n => RoslynRules.CallSpan(n, "AIIdleWork.OreRows"));
         Program.Check(idleOrder && RoslynRules.HasAssignmentTo(bc, "HasTile"),
             "SPK R-b AST wiring: idle pick orders st.NoteHome -> AIIdleWork.OreRows and sets HasTile");
+
+        // Craft far-chest P2 rules: anchor tile excludes 10-tile chests, CraftChestAllowed blocks outside-base return,
+        // CraftBagFits blocks takes with no room for output, partial <1 call inserts 0 takes, multi-call inserts maxCalls.
+        var torchCost = new PlanCraftCost { Costs = { ("Wood", 3) }, OutPerCall = 3 };
+        var pickCost = new PlanCraftCost { Costs = { ("Wood", 2), ("CopperBar", 3) }, OutPerCall = 1 };
+        var wAnchor = new PlanWorld
+        {
+            ChestRange = 10f,
+            Craft = (it, _) => it == "Torch" ? torchCost : it == "CopperMiningPick" ? pickCost : null,
+            Smelt = (_, __) => null,
+            CraftAnchorTile = (_, __) => (0, 0),
+        };
+        wAnchor.BagMaterial["Wood"] = 0; wAnchor.BagTotal["Wood"] = 0;
+        wAnchor.Chests.Add(new PlanChest { Key = "5,0", X = 5, Y = 0, Items = { ["Wood"] = 9 } });
+        var fNearOnly = AIPlanMaterials.Fill(new List<PlanStep> { S("craft", "Torch", 3, null) }, wAnchor);
+        Program.Check(!fNearOnly.Inserted, "SPF craft far-chest: CraftAnchorTile excludes chests within 10 tiles when where is omitted");
+
+        var wOutBase = new PlanWorld
+        {
+            ChestRange = 10f,
+            Craft = (it, _) => it == "Torch" ? torchCost : null,
+            Smelt = (_, __) => null,
+            CraftAnchorTile = (_, __) => (50, 50),
+            CraftChestAllowed = (_, __) => false,
+        };
+        wOutBase.BagMaterial["Wood"] = 0; wOutBase.BagTotal["Wood"] = 0;
+        wOutBase.Chests.Add(new PlanChest { Key = "0,0", X = 0, Y = 0, Items = { ["Wood"] = 9 } });
+        var fOutBase = AIPlanMaterials.Fill(new List<PlanStep> { S("craft", "Torch", 3, "hand") }, wOutBase);
+        Program.Check(!fOutBase.Inserted, "SPF craft far-chest: CraftChestAllowed blocks long-range base return when outside base");
+
+        var wUnderOne = new PlanWorld
+        {
+            ChestRange = 10f,
+            Craft = (it, _) => it == "CopperMiningPick" ? pickCost : null,
+            Smelt = (_, __) => null,
+            CraftAnchorTile = (_, __) => (0, 0),
+        };
+        wUnderOne.BagMaterial["Wood"] = 0; wUnderOne.BagMaterial["CopperBar"] = 0;
+        wUnderOne.Chests.Add(new PlanChest { Key = "15,0", X = 15, Y = 0, Items = { ["Wood"] = 2, ["CopperBar"] = 2 } });
+        var fUnderOne = AIPlanMaterials.Fill(new List<PlanStep> { S("craft", "CopperMiningPick", 1, null) }, wUnderOne);
+        Program.Check(!fUnderOne.Inserted, "SPF craft far-chest: missing 1 unit of a multi-material call inserts 0 takes (no wasted walk)");
+
+        var wBagNoRoom = new PlanWorld
+        {
+            ChestRange = 10f,
+            Craft = (it, _) => it == "Torch" ? torchCost : null,
+            Smelt = (_, __) => null,
+            CraftAnchorTile = (_, __) => (0, 0),
+            CraftBagFits = (_, __, ___) => false,
+        };
+        wBagNoRoom.BagMaterial["Wood"] = 0;
+        wBagNoRoom.Chests.Add(new PlanChest { Key = "15,0", X = 15, Y = 0, Items = { ["Wood"] = 9 } });
+        var fNoRoom = AIPlanMaterials.Fill(new List<PlanStep> { S("craft", "Torch", 3, null) }, wBagNoRoom);
+        Program.Check(!fNoRoom.Inserted, "SPF craft far-chest: CraftBagFits=false blocks takes when bag lacks room for output");
+
+        int observedOutCount = -1;
+        var wMulti = new PlanWorld
+        {
+            ChestRange = 10f,
+            Craft = (it, _) => it == "Torch" ? torchCost : null,
+            Smelt = (_, __) => null,
+            CraftAnchorTile = (_, __) => (0, 0),
+            CraftBagFits = (_, __, outCnt) => { observedOutCount = outCnt; return true; },
+        };
+        wMulti.BagMaterial["Wood"] = 0;
+        wMulti.Chests.Add(new PlanChest { Key = "15,0", X = 15, Y = 0, Items = { ["Wood"] = 7 } });
+        var fMultiShort = AIPlanMaterials.Fill(new List<PlanStep> { S("craft", "Torch", 9, null) }, wMulti);
+        Program.Check(!fMultiShort.Inserted,
+            "SPF craft far-chest: multi-call craft (3 calls wanted, 7 Wood in far chest) inserts 0 takes when full remaining calls cannot be met");
+        wMulti.Chests[0].Items["Wood"] = 9;
+        var fMultiFull = AIPlanMaterials.Fill(new List<PlanStep> { S("craft", "Torch", 9, null) }, wMulti);
+        Program.Check(fMultiFull.Inserts.Count == 1 && fMultiFull.Inserts[0].steps.Count == 1 && fMultiFull.Inserts[0].steps[0].Do == "take" && fMultiFull.Inserts[0].steps[0].Count == 9 && observedOutCount == 9,
+            $"SPF craft far-chest: multi-call craft inserts full 9 Wood take and passes total output count ({observedOutCount}) to CraftBagFits");
+
+        // Mixed smelt (CopperOre -> CopperBar) + far-chest (Wood) craft succeeds end-to-end.
+        var smeltBar = new PlanSmeltCost { Station = "station:Furnace@0,0", Input = "CopperOre", Per = 5, Seconds = 6f };
+        var wMixed = new PlanWorld
+        {
+            ChestRange = 10f,
+            Craft = (it, _) => it == "CopperMiningPick" ? pickCost : null,
+            Smelt = (outItem, _) => outItem == "CopperBar" ? smeltBar : null,
+            CraftAnchorTile = (_, __) => (0, 0),
+            CraftChestAllowed = (_, __) => true,
+            CraftBagFits = (_, __, ___) => true,
+        };
+        wMixed.BagMaterial["Wood"] = 0; wMixed.BagMaterial["CopperBar"] = 0; wMixed.BagMaterial["CopperOre"] = 15;
+        wMixed.Chests.Add(new PlanChest { Key = "15,0", X = 15, Y = 0, Items = { ["Wood"] = 2 } });
+        var fMixed = AIPlanMaterials.Fill(new List<PlanStep> { S("craft", "CopperMiningPick", 1, "station:Workbench@0,0") }, wMixed);
+        Program.Check(fMixed.Inserted && !fMixed.After.Short
+            && fMixed.Steps.Exists(x => x.Do == "take" && x.Item == "Wood" && x.Count == 2)
+            && fMixed.Steps.Exists(x => x.Do == "smelt" && x.Mode == "put" && x.Item == "CopperBar" && x.Count == 3)
+            && fMixed.Steps.Exists(x => x.Do == "smelt" && x.Mode == "take" && x.Item == "CopperBar" && x.Count == 3),
+            "SPF craft mixed smelt + far-chest: inserts both Wood take and CopperBar smelt put/take when combined stock meets full call");
+
+        // Partial smelt + blocked/short far chest must not insert far-chest takes or bypass CraftChestAllowed.
+        var wPartBlocked = new PlanWorld
+        {
+            ChestRange = 10f,
+            Craft = (it, _) => it == "CopperMiningPick" ? pickCost : null,
+            Smelt = (outItem, _) => outItem == "CopperBar" ? smeltBar : null,
+            CraftAnchorTile = (_, __) => (0, 0),
+            CraftChestAllowed = (_, __) => false,
+            CraftBagFits = (_, __, ___) => true,
+        };
+        wPartBlocked.BagMaterial["Wood"] = 0; wPartBlocked.BagMaterial["CopperBar"] = 0; wPartBlocked.BagMaterial["CopperOre"] = 5;
+        wPartBlocked.Chests.Add(new PlanChest { Key = "15,0", X = 15, Y = 0, Items = { ["Wood"] = 2, ["CopperBar"] = 2 } });
+        var fPartBlocked = AIPlanMaterials.Fill(new List<PlanStep> { S("craft", "CopperMiningPick", 1, "station:Workbench@0,0") }, wPartBlocked);
+        Program.Check(!fPartBlocked.Steps.Exists(x => x.Do == "take"),
+            "SPF craft partial smelt + disallowed far chest: emits zero far-chest takes (never falls through to legacy take)");
+
+        // Prior take drains chest stock (walk.ChestRest), and uncommitted near shared budget prevents double counting.
+        var wDrain = new PlanWorld
+        {
+            ChestRange = 10f,
+            Craft = (it, _) => it == "Torch" ? torchCost : null,
+            Smelt = (_, __) => null,
+            CraftAnchorTile = (_, __) => (0, 0),
+            CraftBagFits = (_, __, ___) => true,
+        };
+        wDrain.BagMaterial["Wood"] = 0;
+        wDrain.Chests.Add(new PlanChest { Key = "15,0", X = 15, Y = 0, Items = { ["Wood"] = 2 } });
+        var fDrain = AIPlanMaterials.Fill(new List<PlanStep> { S("take", "Wood", 2, "chest:15,0"), S("craft", "Torch", 3, null) }, wDrain);
+        Program.Check(!fDrain.Inserted,
+            "SPF craft ChestRest: prior take emptying chest 15,0 leaves 0 Wood for subsequent craft (no duplicate take)");
+
+        var wShareDbl = new PlanWorld
+        {
+            ChestRange = 10f,
+            Craft = (it, _) => it == "Torch" ? torchCost : null,
+            Smelt = (_, __) => null,
+            CraftAnchorTile = (_, __) => (0, 0),
+            Share = new ShareBudget(new Dictionary<string, int> { ["Wood"] = 2 }, new Dictionary<string, int> { ["Wood"] = 2 }),
+            ShareHeld = it => it == "Wood",
+            CraftBagFits = (_, __, ___) => true,
+        };
+        wShareDbl.BagMaterial["Wood"] = 0;
+        wShareDbl.NearStation["station:Workbench@0,0|Wood"] = 2;
+        wShareDbl.Chests.Add(new PlanChest { Key = "15,0", X = 15, Y = 0, Items = { ["Wood"] = 2 } });
+        var fShareDbl = AIPlanMaterials.Fill(new List<PlanStep> { S("craft", "Torch", 3, "station:Workbench@0,0") }, wShareDbl);
+        Program.Check(!fShareDbl.Inserted,
+            "SPF craft uncommitted near share: 2 near shared + 2 far shared with total budget 2 inserts 0 takes (no double counting)");
+
+        // Hand craft walking to a far chest loses initial 10-tile near chests and must cover full bag shortfall from far chests.
+        var wHandWalk = new PlanWorld
+        {
+            ChestRange = 10f,
+            Craft = (it, _) => it == "Torch" ? torchCost : null,
+            Smelt = (_, __) => null,
+            CraftAnchorTile = (_, __) => (0, 0),
+            CraftIsHand = (_, __) => true,
+            CraftBagFits = (_, __, ___) => true,
+        };
+        wHandWalk.BagMaterial["Wood"] = 0;
+        wHandWalk.NearStation["tile:0,0|Wood"] = 2;
+        wHandWalk.Chests.Add(new PlanChest { Key = "15,0", X = 15, Y = 0, Items = { ["Wood"] = 1 } });
+        var fHandShort = AIPlanMaterials.Fill(new List<PlanStep> { S("craft", "Torch", 3, "hand") }, wHandWalk);
+        wHandWalk.Chests[0].Items["Wood"] = 3;
+        var fHandFull = AIPlanMaterials.Fill(new List<PlanStep> { S("craft", "Torch", 3, "hand") }, wHandWalk);
+        Program.Check(!fHandShort.Inserted
+            && fHandFull.Inserts.Count == 1 && fHandFull.Inserts[0].steps[0].Count == 3,
+            "SPF hand craft far-chest: ignores initial 10-tile chest when walking to far chest (1 short -> 0 takes; 3 available -> take 3)");
+
+        // Two omitted-where crafts at distinct anchor tiles keep separate tile:x,y near-station keys without overwriting.
+        var wTwoOmit = new PlanWorld
+        {
+            ChestRange = 10f,
+            Craft = (it, _) => it == "Torch" ? torchCost : it == "CopperMiningPick" ? pickCost : null,
+            Smelt = (_, __) => null,
+            CraftAnchorTile = (it, _) => it == "Torch" ? ((int, int)?)(0, 0) : ((int, int)?)(20, 20),
+        };
+        wTwoOmit.NearStation["tile:0,0|Wood"] = 3;
+        wTwoOmit.NearStation["tile:20,20|Wood"] = 2;
+        wTwoOmit.NearStation["tile:20,20|CopperBar"] = 3;
+        var wTwoWalk = AIPlanMaterials.Walk(new List<PlanStep> { S("craft", "Torch", 3, null), S("craft", "CopperMiningPick", 1, null) }, wTwoOmit);
+        Program.Check(!wTwoWalk.Short
+            && wTwoWalk.ShareWalk.Draws.Exists(d => d.Where == "tile:0,0" && d.Item == "Wood" && d.N == 3)
+            && wTwoWalk.ShareWalk.Draws.Exists(d => d.Where == "tile:20,20" && d.Item == "Wood" && d.N == 2),
+            "SPF omitted-where NearStation keys: distinct CraftAnchorTile keys tile:0,0 and tile:20,20 stay isolated and publish tile-scoped Near draws");
     }
 }

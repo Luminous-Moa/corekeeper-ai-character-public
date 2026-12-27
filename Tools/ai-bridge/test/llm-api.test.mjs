@@ -16,6 +16,8 @@ import { loadSdk } from '../llm/api-common.mjs';
 import { SETUP_DIR } from '../llm/home.mjs';
 import * as A from '../llm/anthropic-api.mjs';
 import * as O from '../llm/openai-api.mjs';
+import * as G from '../llm/gemini-api.mjs';
+import * as D from '../llm/decision-api.mjs';
 
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'llm-api-test-'));
 // the temporary folder goes even when the run stops early (a failed check that throws, Ctrl+C)
@@ -29,10 +31,12 @@ const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`
 
 const AKEY = 'sk-ant-api03-FAKEapi_test_key_0123456789abcdefghij';
 const OKEY = 'sk-proj-FAKEapi_test_openai_0123456789abcdefghij';
+const GKEY = 'AIzaSyFAKEapi_test_gemini_0123456789abcdef';
 const ENV_NOISE = {
   ANTHROPIC_API_KEY: 'sk-ant-api03-FAKE-env-key-00000000000000', ANTHROPIC_AUTH_TOKEN: 'fake-env-auth-token', ANTHROPIC_BASE_URL: 'http://127.0.0.1:9/evil',
   OPENAI_API_KEY: 'sk-proj-FAKE-env-key-000000000000000000', OPENAI_BASE_URL: 'http://127.0.0.1:9/evil', OPENAI_ORG_ID: 'org-fake', OPENAI_PROJECT_ID: 'proj_fake', OPENAI_ADMIN_KEY: 'sk-admin-fake-00000000000000000000',
   ANTHROPIC_CUSTOM_HEADERS: 'X-Env-Header: from-env\nanthropic-beta: env-beta', OPENAI_CUSTOM_HEADERS: 'X-Env-Header: from-env\nOpenAI-Beta: env-beta',
+  GEMINI_API_KEY: 'AIzaSyFAKE_env_gemini_key_000000000000000', GOOGLE_API_KEY: 'AIzaSyFAKE_env_google_key_000000000000000',
 };
 const withEnv = async (on, f) => { const old = {}; for (const k of Object.keys(ENV_NOISE)) { old[k] = process.env[k]; if (on) process.env[k] = ENV_NOISE[k]; else delete process.env[k]; } try { return await f(); } finally { for (const [k, v] of Object.entries(old)) if (v === undefined) delete process.env[k]; else process.env[k] = v; } };
 
@@ -40,7 +44,7 @@ const SYSTEM = '# 브리프\r\n규칙 한 줄\n' + '가나다 brief 줄\r\n'.rep
 const TURN = '## 지금\n' + '보고 줄 라마바\r\n'.repeat(3000) + '마지막';
 const sha = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
 const json = (status, o, headers = {}) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json', ...headers } });
-const fakeFetch = (reply) => { const seen = []; const f = async (url, init = {}) => { seen.push({ url: String(url), method: init.method, headers: Object.fromEntries(new Headers(init.headers).entries()), body: init.body ? JSON.parse(init.body) : null, rawBody: init.body }); return reply(init); }; f.seen = seen; return f; };
+const fakeFetch = (reply) => { const seen = []; const f = async (url, init = {}) => { seen.push({ url: String(url), method: init.method, redirect: init.redirect, headers: Object.fromEntries(new Headers(init.headers).entries()), body: init.body ? JSON.parse(init.body) : null, rawBody: init.body }); return reply(init); }; f.seen = seen; return f; };
 const hang = (init) => new Promise((_, rej) => { const s = init.signal; const go = () => rej(s.reason ?? new Error('aborted')); if (s?.aborted) go(); else s?.addEventListener('abort', go, { once: true }); });
 const results = [];
 const keep = (r) => { results.push(r); return r; };
@@ -112,6 +116,38 @@ if (!haveA || !haveO) console.log(`  SKIPPED: fake-fetch checks (${[!haveA && '@
     && oPref1.prompt_cache_key !== oPrefOther.prompt_cache_key
     && O.cacheKey(SYSTEM) === 'ckai-' + sha(SYSTEM).slice(0, 16),
     'openai body(): non-empty turnPrefix adds 2nd explicit cache breakpoint and cacheKeyHint stabilizes prompt_cache_key across rounds');
+
+  // OpenAI multi-turn session: stateless session(persist:false) stays byte-identical (1 breakpoint),
+  // persistent Turn 1 caches developer + Turn 1 (2 breakpoints), and Turn 2+ caches developer + last prior user + current user (3 breakpoints <= 4)
+  const oSessOff = O.body({ model: 'gpt-6.1-terra', effort: 'high', system: SYSTEM, turn: TURN, session: { persist: false, messages: [] } });
+  const oSessTurn1 = O.body({ model: 'gpt-6.1-terra', effort: 'high', system: SYSTEM, turn: TURN, session: { persist: true, messages: [] } });
+  const oSessHist = O.body({
+    model: 'gpt-6.2-sol', effort: 'medium', system: SYSTEM, turn: 'TURN_3',
+    session: {
+      persist: true,
+      cacheTtl: '1h',
+      messages: [
+        { role: 'user', content: 'TURN_1' },
+        { role: 'assistant', content: '{"goal":"g1"}' },
+        { role: 'user', content: 'TURN_2' },
+        { role: 'assistant', content: '{"goal":"g2"}' },
+      ],
+    },
+  });
+  ok(JSON.stringify(oSessOff) === JSON.stringify(oLegacy)
+    && oSessTurn1.input[1].content[0].prompt_cache_breakpoint?.mode === 'explicit'
+    && (JSON.stringify(oSessTurn1).match(/prompt_cache_breakpoint/g) || []).length === 2,
+    'openai body(): stateless session stays 1-breakpoint byte-identical while persistent Turn 1 caches current user turn immediately (2 breakpoints)');
+  ok(oSessHist.input.length === 6
+    && oSessHist.input[0].role === 'developer' && oSessHist.input[0].content[0].prompt_cache_breakpoint?.mode === 'explicit'
+    && oSessHist.input[1].role === 'user' && !('prompt_cache_breakpoint' in oSessHist.input[1].content[0])
+    && oSessHist.input[2].role === 'assistant' && oSessHist.input[2].content === '{"goal":"g1"}'
+    && oSessHist.input[3].role === 'user' && oSessHist.input[3].content[0].text === 'TURN_2' && oSessHist.input[3].content[0].prompt_cache_breakpoint?.mode === 'explicit'
+    && oSessHist.input[4].role === 'assistant' && oSessHist.input[4].content === '{"goal":"g2"}'
+    && oSessHist.input[5].role === 'user' && oSessHist.input[5].content[0].text === 'TURN_3' && oSessHist.input[5].content[0].prompt_cache_breakpoint?.mode === 'explicit'
+    && (JSON.stringify(oSessHist).match(/prompt_cache_breakpoint/g) || []).length === 3
+    && JSON.stringify(oSessHist.prompt_cache_options) === '{"mode":"explicit","ttl":"30m"}',
+    'openai body(): multi-turn session.messages formats assistant as string EasyInputMessage and places 3 explicit cache breakpoints (developer, last prior user, current user)');
 }
 
 // ---------------------------------------------------------------- Anthropic
@@ -162,7 +198,7 @@ if (haveA) {
   const nk = keep(await go(fakeFetch(() => json(200, OKBODY)), { key: '' }));
   ok(nk.error === 'login' && nk.detail === 'not logged in: Anthropic API 키 없음 — setup.cmd key anthropic' && cliErr(nk.detail) === 'login', 'anthropic: no key → login, setup.cmd key anthropic');
   const nt = keep(await go(fakeFetch(() => json(200, OKBODY)), { timeoutMs: NaN }));
-  ok(nt.error === 'spawn' && /시간 한도 없음/.test(nt.detail), 'anthropic: timeoutMs NaN → spawn before any request');
+  ok(nt.error === 'spawn' && /시간 한도가 올바르지 않음/.test(nt.detail), 'anthropic: timeoutMs NaN → spawn before any request');
   const rOk = await A.ready({ key: AKEY }), rNo = await A.ready({ key: '' });
   ok(rOk.ok && rOk.error === null && !rNo.ok && rNo.error === 'login', 'anthropic ready(): key and SDK there → ok/null, no key → not/login', `${rOk.error} / ${rNo.error}`);
 }
@@ -236,11 +272,132 @@ if (process.platform === 'win32' && haveO) {
   fs.rmSync(jx, { recursive: false, force: true });
 }
 
+// ---------------------------------------------------------------- Gemini (built-in fetch, no external SDK)
+{
+  const PREFIX = '# 불변 접두부\n지도 스냅샷\n';
+  const gLegacy = G.body({ effort: 'low', system: SYSTEM, turn: TURN });
+  const gPref = G.body({ effort: 'low', system: SYSTEM, turn: TURN, turnPrefix: PREFIX });
+  const sigParts = [{ text: 'hidden', thought: true }, { text: '{"goal":"g1"}', thoughtSignature: 'sig-turn-1' }];
+  const gHist = G.body({
+    effort: 'medium', system: SYSTEM, turn: 'TURN_3',
+    session: {
+      persist: true,
+      messages: [
+        { role: 'user', content: 'TURN_1' },
+        { role: 'assistant', content: '{"goal":"g1"}', parts: sigParts },
+        { role: 'user', content: 'TURN_2' },
+        { role: 'assistant', content: '{"goal":"g2"}' },
+      ],
+    },
+  });
+  ok(sha(gLegacy.systemInstruction.parts[0].text) === sha(SYSTEM)
+    && gLegacy.contents.length === 1 && gLegacy.contents[0].role === 'user' && sha(gLegacy.contents[0].parts[0].text) === sha(TURN)
+    && gLegacy.generationConfig?.thinkingConfig?.thinkingLevel === 'low',
+    'gemini body(): systemInstruction, single user content, thinkingLevel');
+  ok(gPref.contents[0].parts.length === 2 && gPref.contents[0].parts[0].text === PREFIX && sha(gPref.contents[0].parts[1].text) === sha(TURN),
+    'gemini body(): non-empty turnPrefix adds leading part before turn');
+  ok(gHist.contents.length === 5
+    && gHist.contents[0].role === 'user' && gHist.contents[0].parts[0].text === 'TURN_1'
+    && gHist.contents[1].role === 'model' && JSON.stringify(gHist.contents[1].parts) === JSON.stringify(sigParts)
+    && gHist.contents[2].role === 'user' && gHist.contents[2].parts[0].text === 'TURN_2'
+    && gHist.contents[3].role === 'model' && JSON.stringify(gHist.contents[3].parts) === JSON.stringify([{ text: '{"goal":"g2"}' }])
+    && gHist.contents[4].role === 'user' && gHist.contents[4].parts[0].text === 'TURN_3'
+    && gHist.generationConfig?.thinkingConfig?.thinkingLevel === 'medium',
+    'gemini body(): multi-turn session.messages preserves assistant raw parts (thoughtSignature) and falls back to [{text}]');
+
+  const OKBODY = {
+    candidates: [{
+      content: { role: 'model', parts: [{ text: 'hidden thought', thought: true }, { text: '{"say":"안녕"}', thoughtSignature: 'sig' }] },
+      finishReason: 'STOP',
+    }],
+    usageMetadata: { promptTokenCount: 6000, cachedContentTokenCount: 5200, candidatesTokenCount: 28, thoughtsTokenCount: 45, totalTokenCount: 6073 },
+  };
+  const go = (fetch, o = {}) => G.call({ model: 'gemini-4-helium', effort: 'low', system: SYSTEM, turn: TURN, timeoutMs: 5000, key: GKEY, fetch, ...o });
+  const f1 = fakeFetch(() => json(200, OKBODY));
+  const r = keep(await withEnv(true, () => go(f1)));
+  const q = f1.seen[0];
+  ok(r.ok && r.text === '{"say":"안녕"}' && r.error === null && r.detail === '' && r.detail_raw === ''
+    && JSON.stringify(r.raw_parts) === JSON.stringify(OKBODY.candidates[0].content.parts),
+    'gemini: ok, excludes thought:true from text while returning raw_parts');
+  ok(JSON.stringify(r.usage) === JSON.stringify({ input: 6000, cached: 5200, cache_write: 0, output: 73, reasoning: 45 }), 'gemini usage: input, cached, cache_write 0, output = candidates+thoughts (73), reasoning (45)', JSON.stringify(r.usage));
+  ok(f1.seen.length === 1 && q.url === 'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-helium:generateContent' && !q.url.includes(GKEY) && q.method === 'POST' && q.redirect === 'error', 'gemini: one POST to generativelanguage.googleapis.com with redirect:error (key not in URL)', `${q?.url} redirect=${q?.redirect}`);
+  ok(q.headers['x-goog-api-key'] === GKEY && q.headers['content-type'] === 'application/json', 'gemini headers: x-goog-api-key = stored key (env GEMINI_API_KEY/GOOGLE_API_KEY ignored)');
+  const f0 = fakeFetch(() => json(200, OKBODY));
+  await withEnv(false, () => go(f0));
+  ok(JSON.stringify(f0.seen[0].headers) === JSON.stringify(q.headers) && f0.seen[0].url === q.url && f0.seen[0].rawBody === q.rawBody, 'gemini: address, headers and body identical with or without env vars');
+
+  const gErr = (status, message, errStatus, details) => () => json(status, { error: { code: status, message, status: errStatus, ...(details ? { details } : {}) } });
+  const cases = [
+    ['400 API_KEY_INVALID', gErr(400, `API key not valid: ${GKEY}`, 'INVALID_ARGUMENT', [{ reason: 'API_KEY_INVALID' }]), 'login', 'login'],
+    ['401', gErr(401, `Unauthorized ${GKEY}`, 'UNAUTHENTICATED'), 'login', 'login'],
+    ['403', gErr(403, 'Permission denied', 'PERMISSION_DENIED'), 'login', 'login'],
+    ['402', gErr(402, 'Billing limit', 'FAILED_PRECONDITION'), 'limit', 'limit'],
+    ['429', gErr(429, 'Quota exceeded', 'RESOURCE_EXHAUSTED'), 'limit', 'limit'],
+    ['500', gErr(500, 'Internal error', 'INTERNAL'), 'server', 'spawn'],
+    ['bad json', () => new Response('not json', { status: 200, headers: { 'content-type': 'text/plain' } }), 'server', 'spawn'],
+    ['lost connection', () => { throw new TypeError(`fetch failed (${GKEY})`, { cause: { code: 'ECONNRESET' } }); }, 'server', 'spawn'],
+    ['prompt block', () => json(200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: OKBODY.usageMetadata }), 'refusal', 'spawn'],
+    ['candidate safety', () => json(200, { candidates: [{ finishReason: 'SAFETY', content: { parts: [] } }], usageMetadata: OKBODY.usageMetadata }), 'refusal', 'spawn'],
+    ['candidate safety non-array parts', () => json(200, { candidates: [{ finishReason: 'SAFETY', content: { parts: 'not-an-array' } }], usageMetadata: OKBODY.usageMetadata }), 'refusal', 'spawn'],
+    ['missing finishReason', () => json(200, { candidates: [{ content: { parts: [{ text: '{"say":"잘림"}' }] } }], usageMetadata: OKBODY.usageMetadata }), 'server', 'spawn'],
+    ['STOP non-array parts', () => json(200, { candidates: [{ finishReason: 'STOP', content: { parts: 'not-an-array' } }], usageMetadata: OKBODY.usageMetadata }), 'empty', 'spawn'],
+    ['truncated MAX_TOKENS', () => json(200, { candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: '{"say":"중간에 잘' }] } }], usageMetadata: OKBODY.usageMetadata }), 'server', 'spawn'],
+    ['empty answer', () => json(200, { candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: '  ' }] } }], usageMetadata: OKBODY.usageMetadata }), 'empty', 'spawn'],
+  ];
+  for (const [name, reply, error, word] of cases) {
+    const f = fakeFetch(reply);
+    const e = keep(await go(f));
+    ok(e.ok === false && e.error === error && cliErr(e.detail) === word && f.seen.length === 1 && e.detail.length <= 120 && e.detail_raw.length <= 600,
+      `gemini ${name}: ${error}, cliErr → ${word}, one request`, `${e.error} | ${e.detail} | ${e.detail_raw.slice(0, 120)} | requests ${f.seen.length}`);
+    if (error === 'login' || error === 'limit') ok(chatLine(e).length <= 80, `gemini ${name}: the chat line within 80 (${chatLine(e).length}) "${chatLine(e)}"`);
+    if (name === '500') ok(e.detail === 'server error: Gemini API 오류(500 INTERNAL)', 'gemini 500: detail includes errStatus', e.detail);
+    if (name === 'bad json') ok(e.detail_raw === 'not json', 'gemini bad json: detail_raw is rawText only (no JS parse exception message)', e.detail_raw);
+    if (name === 'lost connection') ok(e.detail_raw.includes('(ECONNRESET)'), 'gemini lost connection: detail_raw includes cause.code', e.detail_raw);
+    if (name === 'candidate safety non-array parts') ok(e.usage?.output === 73, 'gemini SAFETY with non-array parts: refusal with usage preserved', JSON.stringify(e));
+    if (name === 'missing finishReason') ok(e.detail === 'server error: Gemini API 응답이 중간에 끊김 (none)' && e.usage?.output === 73, 'gemini missing finishReason: server error (none) with usage preserved', JSON.stringify(e));
+    if (name === 'truncated MAX_TOKENS') ok(e.detail === 'server error: Gemini API 응답이 중간에 끊김 (MAX_TOKENS)' && e.usage?.output === 73, 'gemini MAX_TOKENS truncated text: server error with usage preserved', JSON.stringify(e));
+  }
+  const to = keep(await go(fakeFetch(hang), { timeoutMs: 300 }));
+  ok(to.error === 'timeout' && cliErr(to.detail) === 'timeout', 'gemini: time limit → timeout', `${to.error} ${to.detail}`);
+  const ac = new AbortController(); setTimeout(() => ac.abort(), 100);
+  const ab = keep(await go(fakeFetch(hang), { signal: ac.signal }));
+  ok(ab.error === 'aborted', 'gemini: caller signal → aborted', `${ab.error} ${ab.detail}`);
+  const nk = keep(await go(fakeFetch(() => json(200, OKBODY)), { key: '' }));
+  ok(nk.error === 'login' && /setup\.cmd key gemini/.test(nk.detail), 'gemini: no key → login, setup.cmd key gemini');
+  const nt = keep(await go(fakeFetch(() => json(200, OKBODY)), { timeoutMs: NaN }));
+  ok(nt.error === 'spawn' && /시간 한도가 올바르지 않음/.test(nt.detail), 'gemini: timeoutMs NaN → spawn before any request');
+  const rOk = await G.ready({ key: GKEY }), rNo = await G.ready({ key: '' });
+  ok(rOk.ok && rOk.error === null && !rNo.ok && rNo.error === 'login', 'gemini ready(): key there → ok/null, no key → not/login');
+}
+
+// ---------------------------------------------------------------- decision models: one multiple-choice question
+for (const [way, model, url, field, header, value, keyCmd] of [
+  ['gemini-decision', 'gemini-decision-1', 'https://generativelanguage.googleapis.com/v1beta/decisions', 'input', 'x-goog-api-key', GKEY, 'gemini'],
+  ['liquid-decision', 'd1.3-ultra', 'https://api.liquid.ai/decisions/v1/systemone', 'state', 'authorization', `Bearer ${GKEY}`, 'liquid']]) {
+  const choices = [{ code: 'c1', text: '북' }, { code: 'c3', text: '동' }];
+  const go = (fetch, o = {}) => D.call({ way, model, effort: 'none', system: '하나 고른다', turn: '상황', choices, timeoutMs: 5000, key: GKEY, fetch, ...o });
+  const f = fakeFetch(() => json(200, { answers: { m: { choice: 'c3', probabilities: { c1: 0.29, c3: 0.7142 } } } })), r = keep(await go(f)), q = f.seen[0];
+  ok(r.ok && r.text === '{"pick":"c3","why":"확률 0.71"}' && r.usage === null, `${way}: the choice and its probability as text`, JSON.stringify(r));
+  ok(f.seen.length === 1 && q.url === url && q.method === 'POST' && q.redirect === 'error' && q.headers[header] === value
+    && JSON.stringify(JSON.parse(q.rawBody)) === JSON.stringify({ model, [field]: '상황', questions: { m: { type: 'choice', instructions: '하나 고른다', criteria: { c1: '북', c3: '동' } } } }), `${way}: one POST, the key in its header, the body`, q?.rawBody);
+  const errors = [['401', () => json(401, { error: `bad ${GKEY}` }), 'login'], ['400 with a wrong key', () => json(400, { error: { message: 'API key not valid' } }), 'login'], ['429', () => json(429, {}), 'limit'], ['500', () => json(500, {}), 'server'],
+    ['not JSON', () => new Response('x', { status: 200 }), 'server'], ['no choice', () => json(200, { answers: {} }), 'empty'], ['a lost connection', () => { throw new TypeError(`fetch failed ${GKEY}`); }, 'server']];
+  const alive = setInterval(() => {}, 1000);   // the time limit's own timer does not keep a process running
+  const got = []; for (const [, reply] of errors) got.push(keep(await go(fakeFetch(reply))).error);
+  got.push(keep(await go(fakeFetch(hang), { timeoutMs: 200 })).error);
+  const ac = new AbortController(); setTimeout(() => ac.abort(), 100);
+  got.push(keep(await go(fakeFetch(hang), { signal: ac.signal })).error);
+  clearInterval(alive);
+  ok(JSON.stringify(got) === JSON.stringify([...errors.map((e) => e[2]), 'timeout', 'aborted']), `${way}: the layer's error words (${got.join(', ')})`);
+  const none = keep(await go(f, { key: '' })), no = keep(await go(f, { choices: undefined }));
+  ok(none.error === 'login' && none.detail.endsWith(`setup.cmd key ${keyCmd}`) && no.error === 'spawn' && f.seen.length === 1 && D.ready({ way, key: 'k' }).ok, `${way}: no key → login, no choices → spawn, no request`);
+}
+
 // ---------------------------------------------------------------- the keys never show
 const all = JSON.stringify(results);
-ok(!all.includes(AKEY) && !all.includes(OKEY), `results (${results.length}): the fake keys 0 times in text, detail, detail_raw`);
+ok(!all.includes(AKEY) && !all.includes(OKEY) && !all.includes(GKEY), `results (${results.length}): the fake keys 0 times in text, detail, detail_raw`);
 fs.rmSync(T, { recursive: true, force: true });
 const out = printed.join('');
-ok(!out.includes(AKEY) && !out.includes(OKEY), 'all printed output: the fake keys 0 times');
+ok(!out.includes(AKEY) && !out.includes(OKEY) && !out.includes(GKEY), 'all printed output: the fake keys 0 times');
 console.log(fails ? `${fails}/${checks} FAILED` : `LLM API: ALL ${checks} CHECKS OK`);
 process.exit(fails ? 1 : 0);

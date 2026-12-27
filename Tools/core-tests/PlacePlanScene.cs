@@ -97,9 +97,13 @@ namespace PlacePlanScene
     {
         public static readonly HashSet<FacilityDrop> Lying = new HashSet<FacilityDrop>();
         public static bool SpareInBase;   // a chest of the base holds the item
+        public static int SyncSpillCalls;
         public static bool InBaseChest(ObjectID item, int2 at) => SpareInBase;
         public static ObjectID IdOf(string item) => Enum.TryParse(item, out ObjectID id) ? id : ObjectID.None;
         public static bool Alive(World w, FacilityDrop d, out float3 at) { at = new float3(d.X, 0f, d.Y); return Lying.Contains(d); }
+        public static bool CanCarryDrop(World w, Entity p, FacilityDrop d, out float3 at) => Alive(w, d, out at) && AIBody.BagHasRoomFor(w, p, IdOf(d.Item));
+        public static List<FacilityDrop> LiveContentsDrops(World w, List<FacilityEvent> chests) => new List<FacilityDrop>(Lying);
+        public static void SyncSpillsAfterContents(World w, List<FacilityEvent> chests) => SyncSpillCalls++;
         public static string ChestBack(World w, List<FacilityEvent> chests) => $" · {chests.Count} chest(s), {Lying.Count} left";
     }
 
@@ -122,6 +126,10 @@ namespace PlacePlanScene
     public static class AIBrain
     {
         public static AIGoal Goal = new AIGoal();
+        public static bool AutoBagTidyRunning;
+        public static bool AutoBagTidyPendingNow;
+        public static bool AutoBagTidyRunningNow() => AutoBagTidyRunning;
+        public static bool AutoBagTidyPending(World w, Entity p) => AutoBagTidyPendingNow;
         public static readonly Dictionary<int2, TunnelPlan> Plans = new Dictionary<int2, TunnelPlan>();
         public static readonly Dictionary<int2, TunnelPlan> WalkOnlyPlans = new Dictionary<int2, TunnelPlan>();
         public static TunnelPlan PlanC(World w, Entity p, int2 tile, out string why, bool walkOnly = false)
@@ -488,6 +496,9 @@ namespace PlacePlanScene
         }
 
         private static bool Arrived(World w, Entity p, PlaceTarget t, out float d) { d = 0f; return false; }
+        private static bool PickupDone(World w, Entity p, out string text) { text = ""; return false; }
+        private static void PickupCandidates(World w, Entity p, AIObservation o, string curKey, List<AICandidate> res) { }
+        public static GoalTargetVerdict EvaluateGotoTarget(World w, Entity p) => GoalTargetVerdict.Valid();
         public static readonly List<(FacilityDrop drop, FacilityGone line)> Drops = new List<(FacilityDrop, FacilityGone)>();   // the drops round the lines the place is for
         private static List<(FacilityDrop drop, FacilityGone line)> DropsOf(World w, ObjectID item, PlaceTarget t) => Drops;
         private static int DropCount(World w, ObjectID item, PlaceTarget t) => DropsLying;
@@ -552,8 +563,11 @@ namespace PlacePlanScene
             AIPlanner.Events.Clear();
             AIPlanner.HostEventNotes = 0;
             AIPlanner.NextPutsBackNow = AIFacilityBook.SpareInBase = false;
+            AIFacilityBook.SyncSpillCalls = 0;
             AITestSwitches.ChestSortActive = false;
             AIBrain.Goal = new AIGoal();
+            AIBrain.AutoBagTidyRunning = false;
+            AIBrain.AutoBagTidyPendingNow = false;
             AIBrain.Plans.Clear();
             AIBrain.WalkOnlyPlans.Clear();
             AIBody.PosValue = float3.zero;

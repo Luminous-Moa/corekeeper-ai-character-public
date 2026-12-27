@@ -36,9 +36,9 @@ const EVENT_WORD_TO_OUTCOME = {
 
 const WORK_DIRECT_KEYS = ['step', 'extra', 'avoid', 'craft_needed'];
 const BODY_DIRECT_KEYS = [
-  'me', 'hp_note', 'hunger_note', 'maintain_options',
+  'me', 'hp_note', 'hunger_note', 'maintain_options', 'reinforce_options',
   'first_repair_station', 'repair_station_note', 'inventory_actions',
-  'tidy_ask', 'tidy_put', 'lock', 'lost_on_down', 'open_requests',
+  'tidy_ask', 'tidy_put', 'lock', 'gear_sets', 'lost_on_down', 'open_requests',
 ];
 const WORLD_DIRECT_KEYS = [
   'base', 'base_boundary', 'chests', 'bag_storable', 'team',

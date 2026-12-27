@@ -15,9 +15,10 @@ import { readEventsFacts, sliceEventsFacts } from '../eventsfacts.mjs';
 import { cutReport } from '../select-report.mjs';
 import { retrieve, viewForCall, reportKeys, hostTexts, linkOrderRecords, loadTable } from '../select-retrieve.mjs';
 import { dropRules } from '../select-brief.mjs';
-import { createFront, goalKeyOf, chatLines, decisionLine, hostUtterance, codeQueries, fallbackQueries } from '../front.mjs';
+import { createFront, chatLines, decisionLine, hostUtterance } from '../front.mjs';
 import { readVitalsFacts, tileOf } from '../vitalsfacts.mjs';
 import { createPlan } from '../plan.mjs';
+import { withQueryGuide } from '../memory.mjs';
 import { findGame } from '../memgraph.mjs';
 import * as kg from '../../knowledge/kg.mjs';
 import {
@@ -32,7 +33,7 @@ const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`
 const { game } = findGame();
 if (!game) { console.log('ALL 0 CHECKS OK — WARNING: SKIPPED (no KG data: set KG_DATA)'); process.exit(0); }
 const briefTpl = fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8');
-const briefRaw = briefTpl.replace(/\[\[index\]\]([\s\S]*?)\[\[\/index\]\]/g, '$1').replace(/\[\[noindex\]\]([\s\S]*?)\[\[\/noindex\]\]/g, '');
+const briefRaw = withQueryGuide(briefTpl);
 const table = loadTable();
 const key = (n) => game.byName.get(n);
 const id = (n) => +key(n).slice(2);
@@ -110,7 +111,7 @@ console.log('1. wire known spoofing fails closed across all formerly guessing pa
   const linkedSpoof = linkOrderRecords(rep, game, [{ id: 9, text: '@Gemini CopperBar 만들어 줘', state: '받음', ago_s: 3 }], spoofWorld);
   ok(Array.isArray(linkedSpoof) && linkedSpoof.length === 0, 'linkOrderRecords rejects spoofed known:true world_facts');
 
-  // 1b. front: goalKeyOf, chatLines, decisionLine, hostUtterance, codeQueries, fallbackQueries (spoofed vs valid controls)
+  // 1b. front: chatLines, decisionLine, hostUtterance (spoofed vs valid controls)
   const spoofGoalStep = {
     known: true,
     now: { do: 'gather', item: 'CopperOre', count: 10, mode: '', slot: -1 },
@@ -131,8 +132,6 @@ console.log('1. wire known spoofing fails closed across all formerly guessing pa
   const validGear = gearFacts({ hand: { item: 'WoodMiningPick', slot: 0, wear: 'worn', broken: false, worn: true }, alert: { has: true, trigger: 'gear_worn', items: ['WoodMiningPick'] } });
   const validVitals = vitalsFacts({ hp: { now: 10, max: 100, tile: [3, -4] }, fights: [{ top_enemy: 'Slime' }], losses: [{ fell: [1, 2], down: 1, ago_s: 5, items_count: 1, grave: { found: false, gone: false, state: '', at: null } }], downs: [{ killer: 'Slime' }] });
 
-  ok(goalKeyOf(spoofGoalStep) === '' && goalKeyOf(validGoal) === 'g:gather:CopperOre',
-    'front.goalKeyOf rejects spoofed known:true goal_facts while accepting valid goal_facts');
   ok(chatLines(spoofEvents).length === 0 && chatLines(validEvents, '').length === 1,
     'front.chatLines rejects spoofed known:true events_facts while accepting valid events_facts');
   ok(decisionLine(spoofGoalStep) === '' && decisionLine(validGoal) === 'set — 구리 캐기',
@@ -147,57 +146,6 @@ console.log('1. wire known spoofing fails closed across all formerly guessing pa
   ok(hostUtterance(rep, 'gemini', undefined, { goalFacts: noOrderGoal, eventsFacts: spoofEvents }) === ''
     && hostUtterance(rep, 'gemini', undefined, { goalFacts: noOrderGoal, eventsFacts: validEvents }) === '@Gemini 구리 작업대 만들어 줘',
     'front.hostUtterance chat fallback rejects spoofed eventsFacts and accepts valid eventsFacts');
-
-  // codeQueries(report, opts): exercise actual CODE_TRIGGERS (goal_stalled, action_replan, back_up) + valid controls
-  const repStalled = mkReport({ wake: { trigger: 'goal_stalled' } });
-  const cqStalledSpoof = codeQueries(repStalled, { game, goalFacts: spoofGoalStep });
-  const cqStalledValid = codeQueries(repStalled, { game, goalFacts: validGoal });
-  ok(cqStalledSpoof.length === 0
-    && cqStalledValid.some((q) => q.q === 'goal' && q.key === 'g:gather:CopperOre')
-    && cqStalledValid.some((q) => q.q === 'near' && q.place === 'here'),
-    `front.codeQueries(goal_stalled) rejects spoofed goalFacts (${cqStalledSpoof.length}) and emits goal+near for valid (${cqStalledValid.length})`);
-
-  const repReplan = mkReport({ wake: { trigger: 'action_replan' } });
-  const cqReplanSpoof = codeQueries(repReplan, { game, goalFacts: spoofGoalStep, gearFacts: spoofGear });
-  const cqReplanValid = codeQueries(repReplan, { game, goalFacts: validGoal, gearFacts: validGear });
-  ok(cqReplanSpoof.length === 0
-    && cqReplanValid.some((q) => q.q === 'about' && q.target === 'SalvageAndRepairStation')
-    && cqReplanValid.some((q) => q.q === 'game' && q.target === 'CopperOre'),
-    `front.codeQueries(action_replan) rejects spoofed goal/gear (${cqReplanSpoof.length}) and emits gear+game queries for valid (${cqReplanValid.length})`);
-
-  const repBackUp = mkReport({ wake: { trigger: 'back_up' } });
-  const cqBackUpSpoof = codeQueries(repBackUp, { game, goalFacts: spoofGoalStep, vitalsFacts: spoofVitals });
-  const cqBackUpValid = codeQueries(repBackUp, { game, goalFacts: validGoal, vitalsFacts: validVitals });
-  const cqBackUpGoalValid = codeQueries(repBackUp, { game, goalFacts: validGoal, vitalsFacts: vitalsFacts({ hp: { now: 10, max: 100, tile: [3, -4] } }) });
-  ok(cqBackUpSpoof.every((q) => q.place !== 'tile:1,2' && q.target !== 'Slime' && q.q !== 'goal')
-    && cqBackUpValid.some((q) => q.q === 'near' && q.place === 'tile:1,2')
-    && cqBackUpValid.some((q) => q.q === 'about' && q.target === 'Slime')
-    && cqBackUpGoalValid.some((q) => q.q === 'goal' && q.key === 'g:gather:CopperOre'),
-    'front.codeQueries(back_up) ignores spoofed vitals/goal and uses tile:1,2, Slime, and goal key for valid');
-
-  // fallbackQueries(report, opts): pass opts as 2nd arg across periodic, fight_end, gear_worn + valid controls
-  const repPeriodic = mkReport({ wake: { trigger: 'periodic' } });
-  const fqPeriodicSpoof = fallbackQueries(repPeriodic, { host: 'Luminous', goalFacts: spoofGoalStep, vitalsFacts: spoofVitals, gearFacts: spoofGear });
-  const fqPeriodicValid = fallbackQueries(repPeriodic, { host: 'Luminous', goalFacts: validGoal });
-  ok(fqPeriodicSpoof.length === 0
-    && fqPeriodicValid.some((q) => q.q === 'goal' && q.key === 'g:gather:CopperOre')
-    && fqPeriodicValid.some((q) => q.q === 'about' && q.target === 'p:Luminous'),
-    `front.fallbackQueries(periodic) rejects spoofed goalFacts (${fqPeriodicSpoof.length}) and emits goal+host for valid (${fqPeriodicValid.length})`);
-
-  const repFight = mkReport({ wake: { trigger: 'fight_end' } });
-  const fqFightSpoof = fallbackQueries(repFight, { goalFacts: spoofGoalStep, vitalsFacts: spoofVitals });
-  const fqFightValid = fallbackQueries(repFight, { goalFacts: validGoal, vitalsFacts: validVitals });
-  ok(fqFightSpoof.length === 0
-    && fqFightValid.some((q) => q.q === 'about' && q.target === 'Slime'),
-    `front.fallbackQueries(fight_end) rejects spoofed vitals (${fqFightSpoof.length}) and emits enemy query for valid (${fqFightValid.length})`);
-
-  const repGearWorn = mkReport({ wake: { trigger: 'gear_worn' } });
-  const fqGearSpoof = fallbackQueries(repGearWorn, { gearFacts: spoofGear });
-  const fqGearValid = fallbackQueries(repGearWorn, { gearFacts: validGear });
-  ok(!fqGearSpoof.some((q) => q.q === 'game' || q.q === 'goal')
-    && fqGearValid.some((q) => q.q === 'goal' && q.key === 'g:craft:WoodMiningPick')
-    && fqGearValid.some((q) => q.q === 'game' && q.target === 'WoodMiningPick'),
-    'front.fallbackQueries(gear_worn) ignores spoofed gearFacts and emits craft/how queries for valid gearFacts');
 
   // 1b-tile. vitals_facts missing hp.tile with top-level tile only keeps tile unknown (null)
   const vitalsNoHpTile = { v: 1, hp: { now: 100, max: 100 }, tile: [3, -4], can_recover_grave: false, fights: [], downs: [], losses: [], open_requests: [] };
@@ -347,13 +295,13 @@ console.log('3. single validation per raw kind across plan, select, front; raw b
     fs.writeFileSync(path.join(dir, 'exp_state.json'), JSON.stringify({ play: 10 }));
     fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ seenId: [], heldId: [] }));
     const front = createFront({
-      cfg: { memFront: true, memFrontCode: true },
+      cfg: { memFront: true },
       logsDir: path.join(T, 'logs'),
-      call: async () => ({ ok: true, ms: 1, text: '{"need":false}' }),
+      open: () => ({ say: async () => ({ ok: true, ms: 1, text: '{"decision":"answer"}' }) }),
     });
     const wrapped = {};
     const reads = {};
-    for (const k of ['goal_facts', 'events_facts', 'gear_facts', 'vitals_facts']) {
+    for (const k of ['goal_facts', 'events_facts']) {
       const c = countReads(rawSides[k]);
       wrapped[k] = c.wrapped;
       reads[k] = c.counts;
@@ -366,14 +314,12 @@ console.log('3. single validation per raw kind across plan, select, front; raw b
       report: rep,
       goalFacts: wrapped.goal_facts,
       eventsFacts: wrapped.events_facts,
-      gearFacts: wrapped.gear_facts,
-      vitalsFacts: wrapped.vitals_facts,
       member: 'gemini',
       world: 'w'.repeat(32),
       reportId: 1,
     });
     const bad = Object.entries(reads).filter(([, c]) => c.v !== 1);
-    ok(!bad.length, `standalone front.run validates all 4 front side kinds once (${JSON.stringify(reads)})`, JSON.stringify(bad));
+    ok(!bad.length, `standalone front.run validates both front side kinds once (${JSON.stringify(reads)})`, JSON.stringify(bad));
     try { fs.rmSync(T, { recursive: true, force: true }); } catch { /* ignore */ }
   }
 
@@ -404,14 +350,14 @@ console.log('3. single validation per raw kind across plan, select, front; raw b
       run: async ({ noPathLive }) => { seenNoPath.push(noPathLive); return null; },
     };
     const fakeFront = createFront({
-      cfg: { memFront: true, memFrontCode: true },
+      cfg: { memFront: true },
       logsDir: path.join(T, 'logs'),
-      call: async () => ({ ok: true, ms: 1, text: '{"need":false}' }),
+      open: () => ({ say: async () => ({ ok: true, ms: 1, text: '{"decision":"answer"}' }) }),
     });
     const selector = createSelector({ game, briefRaw });
     const plan = createPlan({
       MEMBERS: { gemini: { cli: 'codex', name: 'Gemini' } },
-      cfg: { prefetchTtlMin: 30, aiPlayers: T, memoryIndex: true, recall: true, recallBudget: {} },
+      cfg: { prefetchTtlMin: 30, aiPlayers: T, recall: true },
       call: async (m, brief, turn) => {
         seenTurns.push(turn);
         if (turn.includes('검색 결과:')) return { ok: true, ms: 1, detail: '', text: '{"decision":"set","goal":{"do":"smelt","mode":"put","item":"CopperBar","count":1,"where":"station:Furnace@3,-7"},"why":"w"}' };
@@ -423,9 +369,6 @@ console.log('3. single validation per raw kind across plan, select, front; raw b
       preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) },
       log: () => {},
       recallLog: () => {},
-      lat: { gemini: [] },
-      p90Sec: () => 10,
-      DEADLINE_SEC: 1e9,
       selector,
       front: fakeFront,
       failRecheck: fakeFailRecheck,
@@ -489,7 +432,7 @@ console.log('3. single validation per raw kind across plan, select, front; raw b
     const rawSnapshot = JSON.stringify(rawBody);
     const planRec = createPlan({
       MEMBERS: { gemini: { cli: 'codex', name: 'Gemini' } },
-      cfg: { prefetchTtlMin: 30, aiPlayers: T, memoryIndex: true, recall: false, recallBudget: {} },
+      cfg: { prefetchTtlMin: 30, aiPlayers: T, recall: false },
       call: async () => ({ ok: true, ms: 1, detail: '', text: '{"decision":"hold","why":"w"}' }),
       game,
       briefFor: () => 'brief',
@@ -497,9 +440,6 @@ console.log('3. single validation per raw kind across plan, select, front; raw b
       preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) },
       log: () => {},
       recallLog: () => {},
-      lat: { gemini: [] },
-      p90Sec: () => 10,
-      DEADLINE_SEC: 1e9,
       selector,
       sceneRecord: { on: () => true, write: ({ body }) => { recordedBody = body; } },
     });

@@ -4,8 +4,8 @@
 //   off      memsql-read.mjs never imported, plan.jsonl without mem_src, the reply without memdb_note, the turn the same bytes
 //            as without the switch at all; nothing logged or printed
 //   shadow   the answer from the files (the same turn), the database read and compared (G1 G2 G3 mismatch 0), mem_src file
-//   on       LINKS off and on (B11): the answer from the database (mem_src db) and the same turn as the files'; rejected_shared
-//            and pre_line send a LINKS.heard decision to the files
+//   on       the answer from the database (mem_src db) and the same turn as the files'; rejected_shared and pre_line send the
+//            decision to the files (the heard lines are read for every decision)
 //   checks   stale (a line the database lacks: waited 4 x 250 ms) / gap / rejected / schema 3 / generation / missing / pre_b1
 //            send that decision only to the files; a gap or a rejected batch accepted by logs/memsql-gap-accept goes back to
 //            the database; the +2 exception only for the join's session_end or the Load's unknown end (B1 review S4)
@@ -18,7 +18,7 @@ import { registerHooks } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { buildCoreTests } from './core-build.mjs';
-import { makeWorld, replayWorld, tmpDir } from './memdb-equal.mjs';
+import { makeWorld, replayWorld, stripNew, tmpDir } from './memdb-equal.mjs';
 import { createMemoryOpener, findGame } from '../memory.mjs';
 import { runQuery } from '../memquery.mjs';
 import { createPlan } from '../plan.mjs';
@@ -55,10 +55,10 @@ const turns = [], logLines = [];
 const fake = async (member, brief, turn) => { turns.push(turn); return { ok: true, text: JSON.stringify({ decision: 'hold', why: 'w', say: 's' }), ms: 5, detail: '', usage: { input: 1, output: 1 }, model: 'fake', effort: 'low' }; };
 let mode = 'off', compare = false, frontOn = false;
 const memRead = { mode: () => mode, compare: () => compare, logsDir: logs, state: new Map() };
-const front = { on: () => frontOn, newOn: () => true, run: async () => ({ log: { need: false }, block: '' }), skip: () => {} };
-const mk = (read, lastJoin = null) => createPlan({ MEMBERS: { claude: { cli: 'claude', name: 'Claude' } }, cfg: { prefetchTtlMin: 30, aiPlayers: root, memoryIndex: true, recall: false, recallBudget: {} }, call: fake, game,
+const front = { on: () => frontOn, newOn: () => true, run: async () => ({ log: { need: false }, place: () => ({ block: '', failRefs: [] }) }), skip: () => {} };
+const mk = (read, lastJoin = null) => createPlan({ MEMBERS: { claude: { cli: 'claude', name: 'Claude' } }, cfg: { prefetchTtlMin: 30, aiPlayers: root, recall: false }, call: fake, game,
   briefFor: () => 'BRIEF', busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: (o) => logLines.push(JSON.parse(JSON.stringify(o))), recallLog: () => {},
-  lat: { claude: [] }, p90Sec: () => 10, DEADLINE_SEC: 120, front, memRead: read, lastJoin });
+  front, memRead: read, lastJoin });
 const plain = mk(null), plan = mk(memRead);
 let rid = 0;
 const said = [];
@@ -82,19 +82,15 @@ ok(!('mem_src' in off.line) && !('memdb_note' in off.out) && JSON.stringify(Obje
 ok(!imported.size && !readLog().length && !off.said.length, `off: memsql-read.mjs / memstore-db.mjs not imported, nothing logged or printed (${[...imported].join(',') || 'none'})`);
 const offTurn = off.turn;
 const sameTurn = (t) => t.replace(/보고 번호 \d+/g, '') === offTurn.replace(/보고 번호 \d+/g, '');
-// memsql 읽기 기본 켬 (d): the database's turn says when its records start (once, in the memory index head; the result heads and
-// "no record" lines too) — the rest is the files' turn byte for byte. DB_SINCE: exactly that note; dbTurn: the turn without it
-// (null unless it is there once)
-// (review-chatinc-2 중요-1, r5fix D1: "기억 DB의 겪은 일" from then; the report's downs and heard lines may be older)
-const DB_SINCE = /\. 기억 DB의 겪은 일은 \d+\/\d+ \d\d:\d\d부터\("기록 없음"은 그때부터 0건 — 보고의 쓰러짐 기록·들은 말은 그 전 것도 있음\)/g;
-const dbTurn = (t) => ((t.match(DB_SINCE) || []).length === 1 ? t.replace(DB_SINCE, '') : null);
+// the turn holds no memory index: without a search the database's turn is the files' byte for byte (when its records start is
+// said in the results, below)
 
 // ---- shadow
 mode = 'shadow';
 const sh = await decide();
 let L = readLog().at(-1);
 ok(sameTurn(sh.turn) && sh.line.mem_src === 'file' && !('memdb_note' in sh.out), `shadow: answered from the files (the same turn), mem_src ${sh.line.mem_src}`);
-ok(imported.has("memsql-read.mjs") && L && L.mode === "shadow" && L.src === "files" && !L.fallback && L.cmp && L.cmp.mismatch === 0 && L.cmp.g1.common > 0 && L.cmp.g1.index === true && /not read for this decision/.test(L.cmp.g4?.skip || ''),
+ok(imported.has("memsql-read.mjs") && L && L.mode === "shadow" && L.src === "files" && !L.fallback && L.cmp && L.cmp.mismatch === 0 && L.cmp.g1.common > 0 && L.cmp.g1.index === true && L.cmp.g4?.compared > 0 && L.cmp.g4.mismatch === 0,
   `shadow: one log line, the database compared — G1 ${JSON.stringify(L?.cmp?.g1)}, G2 ${JSON.stringify(L?.cmp?.g2)}, G3 ${JSON.stringify(L?.cmp?.g3)}, G4 (B11) ${JSON.stringify(L?.cmp?.g4)}`);
 ok(sh.said.some((s) => /memory sqlite read shadow/.test(s)), `shadow: "ai-bridge: memory sqlite read shadow" once (${sh.said.join(' | ')})`);
 
@@ -102,8 +98,7 @@ ok(sh.said.some((s) => /memory sqlite read shadow/.test(s)), `shadow: "ai-bridge
 mode = 'on';
 const on1 = await decide();
 L = readLog().at(-1);
-ok(on1.line.mem_src === 'db' && L.src === 'db' && !L.fallback && dbTurn(on1.turn) != null && sameTurn(dbTurn(on1.turn)) && !sameTurn(on1.turn),
-  `on (LINKS off): the database answers (mem_src ${on1.line.mem_src}) with the same turn byte for byte but for the one note "${(on1.turn.match(DB_SINCE) || [])[0]}" (d)`);
+ok(on1.line.mem_src === 'db' && L.src === 'db' && !L.fallback && sameTurn(on1.turn), `on: the database answers (mem_src ${on1.line.mem_src}) with the same turn byte for byte`);
 ok(L.boundary && L.boundary.schema === 6 && L.checks.F === L.checks.D && L.n.db_ev === L.n.files_ev && L.n.rel_diff === 0 && typeof L.ms.db_open === 'number',
   `on: the log line — boundary ${JSON.stringify(L.boundary)}, checks ${JSON.stringify(L.checks)}, n ${JSON.stringify(L.n)}, ms ${JSON.stringify(L.ms)}`);
 ok(!on1.said.some((s) => /fallback|back to db/.test(s)), 'on: nothing said while the state stays db');
@@ -135,8 +130,8 @@ ok(!on1.said.some((s) => /fallback|back to db/.test(s)), 'on: nothing said while
 frontOn = true;
 const baseL = await decide(plain), lk1 = await decide(), lk2 = await decide();
 L = readLog().at(-1);
-{ const a = (dbTurn(lk1.turn) ?? '(no DB_SINCE note)').replace(/보고 번호 \d+/g, ''), b = baseL.turn.replace(/보고 번호 \d+/g, ''), i = [...a].findIndex((ch, k) => ch !== b[k]);
-  ok(lk1.line.mem_src === 'db' && L.src === 'db' && !L.fallback && L.boundary && a === b && /들은 말/.test(a), `on (LINKS on): the database answers (mem_src ${lk1.line.mem_src}) with the turn of the files' LINKS path byte for byte (heard row and all)`,
+{ const a = lk1.turn.replace(/보고 번호 \d+/g, ''), b = baseL.turn.replace(/보고 번호 \d+/g, ''), i = [...a].findIndex((ch, k) => ch !== b[k]);
+  ok(lk1.line.mem_src === 'db' && L.src === 'db' && !L.fallback && L.boundary && a === b, `on, the front on: the database answers (mem_src ${lk1.line.mem_src}) with the files' turn byte for byte`,
     `at ${i}: ${JSON.stringify(a.slice(Math.max(0, i - 40), i + 60))} / ${JSON.stringify(b.slice(Math.max(0, i - 40), i + 60))}`); }
 ok(!lk1.said.length && !lk2.said.length && !('memdb_note' in lk1.out) && !fs.readFileSync(path.join(logs, 'memsql-read.jsonl'), 'utf8').includes('"links"'), 'on (LINKS on): no fallback links any more, nothing said, no note');
 // review 사소-5: LINKS off — the LINKS sources are not read (shadow above: G4 skipped); on — read, G4 compares them
@@ -395,7 +390,7 @@ mode = 'on';
   ok(c?.final === true && c.g4?.saved?.mem > 0 && c.g3?.saved?.mem > 0 && !c.mismatch, `final shadow: cmp.final, the files' last saves on G3 / G4 (${JSON.stringify({ final: c?.final, g3: c?.g3?.saved, g4: c?.g4?.saved, m: c?.mismatch, nev: c?.file_never_saved })})`);
   mode = 'on';
 }
-// a rejected world talk batch since the attach: a hole while the heard lines are read (LINKS.heard), counted otherwise
+// a rejected world talk batch since the attach: a hole, as the heard lines are read
 resetDb((w) => w.exec(`INSERT INTO write_batches(batch_uuid, producer_epoch, source_seq, input_hash, committed_sequence, member_id, kind, records, status, reason, committed_utc) VALUES('rejected-utt', 'x', 1, 'h', 5000, NULL, 'utterance', 1, 'rejected', 'test', 1)`));
 const rs1 = await decide();
 L = readLog().at(-1);
@@ -404,11 +399,11 @@ ok(rs1.line.mem_src === 'file:rejected' && L.fallback === 'rejected@5000' && L.n
   `rejected_shared (LINKS.heard on): file:rejected (log fallback rejected@5000), the accept line given (${rs1.line.mem_src} ${L.fallback})`);
 ok(rs1.out.memdb_note?.startsWith('[기억] Claude: 기억 DB를 못 읽어 파일 기억으로 답함(기억 DB가 기록 묶음을 거부함: seq 5000 (utterance, shared))') && lastKeys(rs1.out) === 'memdb_note,recall_summary',
   `B10: memdb_note on the change, just before recall_summary ("${rs1.out.memdb_note}")`);
-frontOn = false;
+resetDb();
 const rs2 = await decide();
-ok(rs2.line.mem_src === 'db' && readLog().at(-1).n.rejected_shared === 1, `rejected_shared (LINKS.heard off): db, counted (${rs2.line.mem_src})`);
+ok(rs2.line.mem_src === 'db', `rejected_shared: without the batch the database again (${rs2.line.mem_src})`);
 ok(rs2.out.memdb_note === '[기억] Claude: 기억 DB 읽기 돌아옴' && !('memdb_note' in sh.out) && !('memdb_note' in on1.out) && !('memdb_note' in off.out), 'B10: "기억 DB 읽기 돌아옴" on the way back; never in off or shadow, nor while it stays db');
-// pre_line: a heard row from before schema 5 (no line_json) — the LINKS.heard decision from the files, the others from the database
+// pre_line: a heard row from before schema 5 (no line_json) — the decision from the files
 resetDb((w) => w.exec(`UPDATE utterances SET line_json = NULL WHERE utterance_id IN (SELECT utterance_id FROM utterance_audience WHERE member_id = 'claude' LIMIT 1)`));
 frontOn = true;
 // review 사소-3: a note whose reply the mod never got (it closed the connection) goes with the next decision, once
@@ -417,9 +412,6 @@ L = readLog().at(-1);
 ok(ab1.line.mem_src === 'file:pre_line' && L.fallback === 'pre_line' && L.n.pre_line === 1, `pre_line (LINKS.heard on): file:pre_line (${ab1.line.mem_src}, pre_line ${L.n.pre_line})`);
 ok(ab1.out.memdb_note && /스키마 5 전의 들은 말 기록/.test(ab1.out.memdb_note) && ab2.out.memdb_note === ab1.out.memdb_note && !('memdb_note' in ab3.out),
   `B10: the note of a decision whose connection closed rides on the next one, once ("${ab2.out.memdb_note}")`);
-frontOn = false;
-const pl2 = await decide();
-ok(pl2.line.mem_src === 'db', `pre_line (LINKS.heard off): db (${pl2.line.mem_src})`);
 // chatinc (memsql 읽기 기본 켬 준비 2.6, T6): the member's last talk part has not read chat.jsonl to its end yet (cursor.done false:
 // the first read of a long file, in chunks) — the LINKS.heard decision from the files (talk_pending); done: the database again
 const talkEv = (done) => (w) => w.exec(`UPDATE events SET payload_json = json_set(payload_json, '$.part', 'talk', '$.cursor', json('{"from":0,"bytes":4096,"line":10,"to":50000,"done":${done}}'))
@@ -442,10 +434,6 @@ ok(tp1.line.mem_src === 'file:talk_pending' && L.fallback === 'talk_pending' && 
 resetDb(talkEv(true));
 const tp2 = await decide();
 ok(tp2.line.mem_src === 'db' && !readLog().at(-1).fallback && tp2.out.memdb_note === '[기억] Claude: 기억 DB 읽기 돌아옴' && tp2.said.some((s) => /back to db/.test(s)), `talk part done (LINKS.heard on): db again, "back to db" on the console and "돌아옴" in the chat (${tp2.line.mem_src}, "${tp2.out.memdb_note}")`);
-resetDb(talkEv(false));
-frontOn = false;
-const tp3 = await decide();
-ok(tp3.line.mem_src === 'db', `talk_pending (LINKS.heard off): db — the heard lines come from the files then (${tp3.line.mem_src})`);
 resetDb();
 await decide();
 LINKS.spatial = LINKS.text = LINKS.heard = false;
@@ -574,12 +562,6 @@ fs.rmSync(path.join(logs, 'memsql-gap-accept'));
   const LcpMid = readLog().at(-1);
   ok(cpMid.line.mem_src === 'file:cells_pending' && LcpMid.fallback === 'cells_pending' && LcpMid.detail === '50/130 cells' && String(cpMid.out.memdb_note || '').includes('탐색한 지도'),
     `MS-C6 cells_pending (LINKS.spatial on): travel_cells done=false triggers file:cells_pending (${cpMid.line.mem_src}, note=${cpMid.out.memdb_note})`);
-  // LINKS.spatial off: cells_pending does not block non-spatial DB reads
-  frontOn = false;
-  const cpOff = await decide();
-  ok(cpOff.line.mem_src === 'db', `MS-C6 cells_pending (LINKS.spatial off): db (${cpOff.line.mem_src})`);
-  frontOn = true;
-  await decide();
   const cpDb = new DatabaseSync(dbFile);
   try {
     cpDb.exec(`INSERT INTO events(scope, member_id, session_id, source, source_event_id, kind, src, occurred_utc, known_utc, committed_sequence, payload_schema, payload_json)
@@ -803,10 +785,14 @@ console.log(`  (database read per decision on this world: median ${ms[ms.length 
       for (const [i, [plain, located]] of answers.entries()) {
         ok(!plain.err && !located.err && plain.hits > 0 && located.hits === plain.hits
           && [plain, located].every(a => a.text.includes('수확 목표 12/15칸, 목표 기준 3칸 남음') && a.text.includes('다른 목표로 바뀜'))
-          && !plain.text.includes('x=14') && located.text.includes(places), 'B6 ' + queries[i].q + ': progress, replacement and requested locations', located.text);
+          && plain.text.includes('x=14') === (queries[i].q === 'follow') && located.text.includes(places), 'B6 ' + queries[i].q + ': progress, replacement and locations (an opened event says them unasked)', located.text);
       }
       ok(answers[1][0].text.includes('호스트가 취소'), 'B6 about: the store run was stopped by the host', answers[1][0].text);
-    } else ok(equal(answers, baseline), 'B6 ' + label + ': exact goal/about/follow answers, with and without locations');
+    } else {
+      // (what only the database keeps, the people near, is taken out: memdb-equal stripNew)
+      const kept = (l) => l.map((pair) => pair.map((r) => [stripNew(r.text), r.err]));
+      ok(equal(kept(answers), kept(baseline)), 'B6 ' + label + ': the same goal/about/follow answers, with and without locations');
+    }
   }
 }
 

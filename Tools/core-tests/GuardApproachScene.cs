@@ -220,7 +220,7 @@ namespace GuardApproachScene
 
     public static class AICombatSense
     {
-        public sealed class KindInfo { public bool Boss, Known; public bool Melee = true; public bool Jump; public bool Charge; public bool Range; public bool Beam; public bool Mortar; public float RangeMax; public float Chase = 3f; public float Reach = 1.5f; public JumpProfile JumpP; public CommitProfile CommitP; public RangeProfile RangeP; }
+        public sealed class KindInfo { public bool Boss, Known; public bool Melee = true; public bool Jump; public bool Charge; public bool Range; public bool Beam; public bool Mortar; public float RangeMax; public float Chase = 3f; public float Reach = 1.5f; public JumpProfile JumpP; public CommitProfile CommitP; public RangeProfile RangeP; public bool IsRanged => Range || Beam || Mortar || RangeMax > 0f; }
         public sealed class Foe
         {
             public Unity.Entities.Entity E;
@@ -233,6 +233,8 @@ namespace GuardApproachScene
             public bool Blocked;
             public bool TargetsMe;
             public float TargetsMeAt = -999f;
+            public bool TargetsMate;
+            public float TargetsMateAt = -999f;
             public float HitMeAt = -999f;
             public int Phase;
             public float PhaseLeft = -1f;
@@ -246,6 +248,7 @@ namespace GuardApproachScene
             public float2 RangeFrom, RangeDir, ShotFrom, ShotDir; public int ShotN; public float ShotAt = -99f; public bool ShotHasLine;
             public KindInfo Kind = new KindInfo();
         }
+        public static bool IsBossEntity(Unity.Entities.EntityManager em, Unity.Entities.Entity e, ObjectID id) => false;
         public static CombatGround Ground(Unity.Entities.World w, Unity.Entities.Entity p, Reads s, float now) => s.Ground;
         public static Reads Cur = new Reads();
         public static float RealWalkValue = 5.7f;
@@ -263,7 +266,7 @@ namespace GuardApproachScene
             public bool HurtNow;
             public float LastHurtAt = -999f;
             public int Drop, DotSeen, ActiveDotTick;
-            public long Tick; public float TickRate = 20f, BodyRadius = 0.3f;
+            public long Tick; public float TickRate = 20f, BodyRadius = 0.3f, ProjHitLagSec;
             public readonly ShotTrail Trail = new ShotTrail();
             public readonly CombatGround Ground = new CombatGround(7);
             public readonly CombatMeasure Measure = new CombatMeasure();
@@ -379,6 +382,7 @@ namespace GuardApproachScene
         public static class Memory
         {
             public static bool InRespawnGrace(float now) => false;
+            public static bool InBase(float x, float y) => false;
         }
     }
 
@@ -386,6 +390,8 @@ namespace GuardApproachScene
     {
         public static void ClearRangedQuiet(Unity.Entities.Entity e) { }
         public static bool IsPreStrike(Unity.Entities.Entity e) => false;
+        public static bool IsStuckPassed(Unity.Entities.Entity e, float now) => false;
+        public static void MarkStuckPass(Unity.Entities.Entity e, float now, float seconds) { }
     }
 
     // MateThreatInView and GuardThreat are the real ones (srccut.g.cs).
@@ -459,11 +465,13 @@ namespace GuardApproachScene
         public static int PickAtTake(Unity.Entities.World w, Unity.Entities.Entity p, Unity.Entities.Entity held, CombatScriptState st, float now, out string name) { name = "TinSword"; return 0; }
         public static bool Ranged(Unity.Entities.World w, Unity.Entities.Entity p, out int slot) { slot = -1; return false; }
         public static bool OddArm(Unity.Entities.World w, Unity.Entities.Entity p) => false;
+        public static bool IsBareHandSlot(Unity.Entities.World w, Unity.Entities.Entity p, int slot) => false;
+        public static int PickBareHand(Unity.Entities.World w, Unity.Entities.Entity p, int keepRangedSlot, out string name) { name = ""; return -1; }
     }
 
-    public struct CombatGuardEval { public bool Allow; public int ArmSlot; public bool UseRanged; public bool RangedKiteOnly; public GuardBreachPlan BreachPlan; public string Why; }
+    public struct CombatGuardEval { public bool Allow; public int ArmSlot; public bool UseRanged; public bool RangedKiteOnly; public bool BareHand; public string Rule; public GuardBreachPlan BreachPlan; public string Why; }
     public struct CombatTakenStub { public int OneHit; public int Dot; }
-    public struct CombatFactsStub { public bool Ok; public int HitsICanTake; public CombatTakenStub Taken; }
+    public struct CombatFactsStub { public bool Ok; public int HitsICanTake; public CombatTakenStub Taken; public CombatDealt Dealt; }
 
     public static class AICombatRules
     {
@@ -503,7 +511,13 @@ namespace GuardApproachScene
         }
         public static readonly List<int> Reckoned = new List<int>();   // whose facts or one hit was reckoned, in order
         public static (bool Ok, CombatTakenStub Taken) TakenOf(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Foe foe, CombatScriptState st, float now, int seenMax = -1)
-        { var f = Of(w, p, foe, null, st, now, seenMax); return (f.Ok, f.Taken); }
+        {
+            var f = Of(w, p, foe, null, st, now, seenMax);
+            var t = f.Taken;
+            if (f.Ok && t.OneHit <= 0 && f.HitsICanTake > 0 && f.HitsICanTake < int.MaxValue)
+                t.OneHit = (int)Math.Ceiling(Math.Max(1, AICombatSense.Cur.Hp) / (double)f.HitsICanTake);
+            return (f.Ok, t);
+        }
         public static CombatFactsStub Of(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Foe target, AICombatSense.Reads sense, CombatScriptState st, float now, int seenOverride = -1)
         {
             if (target != null) Reckoned.Add(target.E.Index);
@@ -511,7 +525,7 @@ namespace GuardApproachScene
         }
         public static bool Engage(Unity.Entities.World w, Unity.Entities.Entity p, float now, CombatScriptState st, Unity.Entities.Entity held, bool noMelee, out string passWhy, out bool flee, out bool fleeHealth, out bool fleeUnwinnable, out string fleeFoeName, CombatEpisode ep = null)
         { passWhy = ""; flee = false; fleeHealth = false; fleeUnwinnable = false; fleeFoeName = ""; return false; }
-        public static void NoteGuardEngage(Unity.Entities.World w, Unity.Entities.Entity p, float now, CombatScriptState st, Unity.Entities.Entity held, CombatEpisode ep = null) { }
+        public static void NoteGuardEngage(Unity.Entities.World w, Unity.Entities.Entity p, float now, CombatScriptState st, Unity.Entities.Entity held, CombatEpisode ep = null, string rule = "guard-help") { }
         public static bool CannotFleeNow(AICombatSense.Reads sense, CombatScriptState st, float now, bool quiet = false) => false;
         public static CombatCall Escape(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Foe target, AICombatSense.Reads sense, CombatScriptState st, float now, List<AICombatSense.Foe> others = null, Func<int, int> seen = null, bool overlapFatal = false, string overlapWhy = null, bool exitClosing = false, string exitClosingWhy = null, bool imminentHit = false)
             => CombatCall.None;
@@ -553,7 +567,7 @@ namespace GuardApproachScene
     }
     public static class AIDoorFacts
     {
-        public static DoorFact? FirstAt(Unity.Entities.World w, int2 t, bool withCircuit = false, int2? reachFrom = null)
+        public static DoorFact? FirstAt(Unity.Entities.World w, int2 t, bool withCircuit = false, int2? reachFrom = null, float3? viewerPos = null, Unity.Entities.Entity player = default)
             => AIEdge.LiveDoors.TryGetValue(t, out var d) ? new DoorFact { Id = ObjectID.WoodDoor, Variation = d.variation, Kind = d.kind, IsOpen = AIDoorPass.IsOpen(d.variation) } : (DoorFact?)null;
         public static void ApplyAutoState(DoorPassState st, in DoorFact df) { }
     }
@@ -589,6 +603,10 @@ namespace GuardApproachScene
         private float3 _lastWalkMovePos, _lastProgressPos;
         private StallPolicy _stall;
         private List<int2> _path;
+        private float _stepAt;
+        private void ClearPath() => _path = null;
+        private void ForgetReach() { }
+        public bool Searching;
         private int _pathIdx, _doorUse, _doorsPassed, _doorDetourAttempts;
         private DoorPassState _doorStep;
         private int2 _doorTile, _doorFrom, _doorTriggerTile;
@@ -654,7 +672,7 @@ namespace GuardApproachScene
                 while (cur.x != Target.x) { cur.x += cur.x < Target.x ? 1 : -1; _path.Add(cur); }
             }
             while (_pathIdx < _path.Count - 1 && math.distance(pos.xz, (float2)_path[_pathIdx]) < 0.3f) _pathIdx++;
-            if (_doorsPassable && TryStartDoorStep(w, pos) && RunDoorStep(w, p, pos, now, false, false, -1, out bi, out var ds)) return ds;
+            if (_doorsPassable && TryStartDoorStep(w, p, pos) && RunDoorStep(w, p, pos, now, false, false, -1, out bi, out var ds)) return ds;
             bi = new BodyInput { slot = -1, move = AIBody.DirTo(pos, (float2)_path[_pathIdx]) };
             return WalkStatus.Moving;
         }
@@ -742,11 +760,12 @@ namespace GuardApproachScene
         private float2 Walk(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Reads s, float2 want, float now, int alts = 5) => WalkTurn != null && math.lengthsq(want) > 1e-6f ? WalkTurn(math.normalize(want)) : math.normalizesafe(want);
         public Func<float2, float2> WalkTurn;   // the walk turned aside, as a shut step or an earlier walk's turn does
         private void StopWalk() { }
+        private bool TrySideTellDodge(Unity.Entities.World server, Unity.Entities.Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, EatOut eat, float now, out BodyInput outIn, bool onlyNonMine = false) { outIn = BodyInput.Idle; return false; }
         private bool HoldRetryGo(AICombatSense.Reads s, AICombatSense.Foe t, float now, Unity.Entities.World w, Unity.Entities.Entity p) => false;
         private BodyInput Flee(Unity.Entities.World w, Unity.Entities.Entity p, float now) => BodyInput.Idle;
         private BodyInput BossFight(Unity.Entities.World w, Unity.Entities.Entity p, float now, AICombatSense.Reads s, AICombatSense.Foe t) => BodyInput.Idle;
         private static bool IsBossFoe(Unity.Entities.EntityManager em, AICombatSense.Foe f) => f != null && f.Kind != null && f.Kind.Boss;
-        internal static bool FleeCanStart(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Reads s, AICombatSense.Foe fallback, CombatScriptState st, float now, bool quiet = false) => true;
+        internal static bool FleeCanStart(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Reads s, AICombatSense.Foe fallback, CombatScriptState st, float now, bool quiet = false, bool requireExit = false) => true;
         internal static bool LastResortPick(Unity.Entities.World w, Unity.Entities.Entity p, CombatScriptState st, float now, string why) => false;
         // the whole many body: its start, the part before the frame, then the frame to the input it returns
         private BodyInput ManyFight(Unity.Entities.World w, Unity.Entities.Entity p, float now, AICombatSense.Reads s, AICombatSense.Foe t)
@@ -768,16 +787,23 @@ namespace GuardApproachScene
         private int _mShots0, _mHits0, _mWalk;
         private int _slot = -1, _mSwitches, _mGuessSwingSeq;
         private float _mGuessPressAt = -99f;
-        private bool _mMeleeWalked, _mLiveRangeDodge;
+        private bool _mMeleeWalked, _mLiveRangeDodge, _mReposActive;
         private float2 _mLiveRangeMove;
-        private (float2 move, float2 face, bool primary, float walkInReach) ManyMeleeStep(Unity.Entities.World w, Unity.Entities.Entity p, float now, AICombatSense.Reads s, AICombatSense.Foe tf, bool handReady, float swingLeft, bool hurt)
+        private void LogSafeCombatChange(bool on, bool cornered) { }
+        private (float2 move, float2 face, bool primary, float walkInReach) ManyMeleeStep(Unity.Entities.World w, Unity.Entities.Entity p, float now, AICombatSense.Reads s, AICombatSense.Foe tf, bool handReady, float swingLeft, bool hurt, bool safeRetreat = false, float2 fallbackAway = default)
         {
             var P = CombatScriptParams.Default;
             var o = AICombatBody.Step(new CombatBodyIn
             {
                 Now = now, MeX = s.Me.x, MeY = s.Me.z, HasTarget = true, FoeX = tf.Pos.x, FoeY = tf.Pos.z, Zone = tf.Zone, SwingLen = 0.4f, HandReady = handReady, Ground = GroundNow(w, p, s, now),
+                SafeRetreat = safeRetreat,
                 Foe = new CombatFoeRead { SinceTellEnd = -1f, CooldownLeft = 2f, Anticipation = 0.5f, CooldownMin = 1f, Range = 1.5f, Dist = tf.Dist, HitMeAgo = -1f },
             }, _body, P);
+            if (safeRetreat)
+            {
+                if (o.Primary && o.State == CombatBodyState.Strike) return (float2.zero, new float2(o.FaceX, o.FaceY), true, 0f);
+                return (math.lengthsq(fallbackAway) > 1e-6f ? fallbackAway : new float2(o.MoveX, o.MoveY), new float2(o.FaceX, o.FaceY), false, 0f);
+            }
             return (new float2(o.MoveX, o.MoveY), new float2(o.FaceX, o.FaceY), o.Primary, WalksIn(w, p, s, tf, o.State, now) ? P.SwingReach : 0f);
         }
         private bool ManyArmOk(Unity.Entities.World w, Unity.Entities.Entity p) => _st.RangedSlot >= 0;
@@ -827,9 +853,12 @@ namespace GuardApproachScene
             return BodyInput.Idle;
         }
 
-        private BodyInput Leave(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Reads s, AICombatSense.Foe t, string why, float now, bool health = false, bool fightOn = false, bool unwinnable = false, string unwinnableFoe = "")
+        private BodyInput Leave(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Reads s, AICombatSense.Foe t, string why, float now, bool health = false, bool fightOn = false, bool unwinnable = false, string unwinnableFoe = "", bool noDamage = false, bool stuck = false, bool bossRetreat = false)
         {
             LeaveCalls++;
+            if (noDamage) _st.FleeByNoDamage = true;
+            if (stuck) _st.FleeByStuck = true;
+            if (bossRetreat) _st.FleeByBoss = true;
             _st.FleeOrder = true;
             return BodyInput.Idle;
         }
@@ -849,6 +878,10 @@ namespace GuardApproachScene
         private string KeepRanged(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Reads s, AICombatSense.Foe t, float now) => null;
         private string KeepRanged(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Reads s, AICombatSense.Foe t, float now, out bool lost) { lost = RangedLost; return RangedNoProg; }
         private bool ToMelee(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Foe t, float now, string why) => true;
+        private bool AllowBareHand(AICombatSense.Foe target)
+            => _st.BaseFight && !_st.BossAllowed && (target == null || target.Kind == null || !target.Kind.Boss);
+        private void NewWeapon() { _st.MyHitSum = 0; _st.MyHitN = 0; _st.PerSwingSeen = 0; }
+        private bool ManyTrackMeleeAndMisses(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Reads s, AICombatSense.Foe tf, float now, out BodyInput missOut) { missOut = BodyInput.Idle; return false; }
         private static string ResolveBossName(Unity.Entities.World w, Unity.Entities.Entity e, string fallback) => fallback ?? "Boss";
     }
 
@@ -862,10 +895,12 @@ namespace GuardApproachScene
             public Unity.Entities.Entity Held = Unity.Entities.Entity.Null;
             public int HeldHp;
             public readonly HashSet<Unity.Entities.Entity> Threats = new HashSet<Unity.Entities.Entity>();
+            public readonly List<ObjectID> ThreatIds = new List<ObjectID>(); public bool ThreatBoss;
             public readonly List<CombatThreatInfo> Mine = new List<CombatThreatInfo>();
             public readonly List<string> Names = new List<string>();
             public int Others;
             public readonly List<Unity.Entities.Entity> MineFoes = new List<Unity.Entities.Entity>();
+            public readonly List<(Unity.Entities.Entity e, ObjectID id, float3 pos, float dist)> BaseIdleFoes = new List<(Unity.Entities.Entity, ObjectID, float3, float)>();
             public Unity.Entities.Entity MineEntity = Unity.Entities.Entity.Null;
             public readonly Dictionary<int, int> SeenBy = new Dictionary<int, int>();
             public string WeaponName = "", ManyWhy = "", LastPassWhy = "";
@@ -876,7 +911,7 @@ namespace GuardApproachScene
             public int HealthEscCountFoe = -1, HealthEscCount;
             public float HealthEscFirstAt = -99f;
             public GuardBreachPlan GuardPlan;
-            public readonly Dictionary<Unity.Entities.Entity, (int frame, bool ok, CombatGuardEval eval)> GuardEvals = new Dictionary<Unity.Entities.Entity, (int, bool, CombatGuardEval)>();
+            public readonly Dictionary<Unity.Entities.Entity, (int frame, float at, bool ok, CombatGuardEval eval)> GuardEvals = new Dictionary<Unity.Entities.Entity, (int, float, bool, CombatGuardEval)>();
         }
         private static readonly Dictionary<string, CombatScriptRun> _cbRuns = new Dictionary<string, CombatScriptRun>(StringComparer.Ordinal);
         public static readonly HashSet<Unity.Entities.Entity> _seenEnemies = new HashSet<Unity.Entities.Entity>();
@@ -902,10 +937,13 @@ namespace GuardApproachScene
         public static CombatEntityKey EntityKey(Unity.Entities.Entity e) => new CombatEntityKey(e.Index, e.Version);
         public static CombatScriptRun Run => _cbRuns[AIAgent.Cur.Id];
         public static bool CombatScriptIsThreat(Unity.Entities.Entity e) => Run.Threats.Contains(e);
+        public static bool CombatScriptIsBaseFoe(Unity.Entities.Entity e) => false;
+        public static bool CombatScriptBaseFoeEngaged(Unity.Entities.Entity e, float now) => false;
+        private static void CombatScriptSyncObserveBaseLatch(Unity.Entities.EntityManager em, CombatScriptRun run, float now, bool taking) { }
         public static Unity.Entities.Entity CombatScriptHeld => Run.Held;
         public static void CombatScriptClearHeldIfBoss(Unity.Entities.Entity e) { }
-        public static bool TryReadNonCombatTellSidestep(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Reads s, float now, out float2 move, out int id, out string name)
-        { move = TellMove ?? float2.zero; id = -1; name = ""; return TellMove.HasValue; }
+        public static bool TryReadNonCombatTellSidestep(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Reads s, float now, out float2 move, out int id, out string name, out bool blocked)
+        { move = TellMove ?? float2.zero; id = -1; name = ""; blocked = false; return TellMove.HasValue; }
         public static float2? TellMove;
         private static readonly List<AIHazardStep.NonCombatTellThreat> _tellScratch = new List<AIHazardStep.NonCombatTellThreat>();
         // a guard fight taken against one enemy, as the take leaves it (the tests that begin inside one)
@@ -1035,6 +1073,8 @@ namespace GuardRulesScene
         public int ArmSlot;
         public bool UseRanged;
         public bool RangedKiteOnly;
+        public bool BareHand;
+        public string Rule;
         public int PerSwing;
         public int HitsICanTake;
         public int MaxHpHitsICanTake;
@@ -1061,6 +1101,7 @@ namespace GuardRulesScene
         public static int SeenDamage;
         public static CombatEntityKey EntityKey(Unity.Entities.Entity e) => new CombatEntityKey(e.Index, e.Version);
         public static int CombatScriptSeen(int idx) => SeenDamage;
+        public static bool CombatScriptIsBaseFoe(Unity.Entities.Entity e) => false;
         public static void HostDoorLookNow(Unity.Entities.World w, Unity.Entities.Entity p) { }
     }
     public static class AICombatSense
@@ -1084,6 +1125,7 @@ namespace GuardRulesScene
             public bool Range;
             public float RangeMax;
             public bool BurnShot;
+            public bool IsRanged => Range || Beam || Mortar || RangeMax > 0f;
         }
         public sealed class Foe
         {
@@ -1120,6 +1162,7 @@ namespace GuardRulesScene
     }
     public static class AICombatArms
     {
+        public const int BareHandBaseDamage = 10;
         public static List<CombatArm> Arms = new List<CombatArm>();
         public static int RangedSlot = -1;
         public static readonly Dictionary<int, int> SlotGearLevels = new Dictionary<int, int>();
@@ -1128,6 +1171,7 @@ namespace GuardRulesScene
         public static CombatDealtIn ReductionOf(Unity.Entities.World w, AICombatSense.Foe f) => default;
         public static List<CombatArm> Read(Unity.Entities.World w, Unity.Entities.Entity p, object unused) => Arms;
         public static int PickRangedQuiet(Unity.Entities.World w, Unity.Entities.Entity p, int skip) => RangedSlot;
+        public static int PeekBareHand(Unity.Entities.World w, Unity.Entities.Entity p, int keepRangedSlot = -1) => -1;
         public static int GearLevel(Unity.Entities.World w, Unity.Entities.Entity p, int slot) => SlotGearLevels.TryGetValue(slot, out int lv) ? lv : 1;
         public static bool PeekPick(Unity.Entities.World w, Unity.Entities.Entity p, int m, int r, out int slot, out int dmg)
         {
@@ -1218,6 +1262,10 @@ namespace GuardRulesScene
     }
     public static class AIWayLayer
     {
+        public static class Memory
+        {
+            public static bool InBase(float x, float y) => false;
+        }
         public static readonly HashSet<int2> PlacedWalls = new HashSet<int2>();
         public static Func<int2, ObjectID, PlacedWallInfo> ClassifyWall(Unity.Entities.World w, Unity.Entities.Entity p)
             => (t, obj) => new PlacedWallInfo(PlacedWalls.Contains(t), PlacedWalls.Contains(t) ? PlacedWallSource.Ledger : PlacedWallSource.None);

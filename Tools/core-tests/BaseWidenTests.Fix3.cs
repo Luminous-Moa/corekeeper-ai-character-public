@@ -59,6 +59,8 @@ public static partial class BaseWidenTests
             ("received 1 s ago", true, AIBaseWiden.HostWorkOf(false, null, false, null, O(H(1, "받음")), 101f, 0)),
             ("received 179 s ago", true, AIBaseWiden.HostWorkOf(false, null, false, null, O(H(1, "받음")), 279f, 0)),
             ("received 180 s ago", false, AIBaseWiden.HostWorkOf(false, null, false, null, O(H(1, "받음")), 280f, 0)),
+            ("received 15 min ago, a report on its way", true, AIBaseWiden.HostWorkOf(false, null, false, null, O(H(1, "받음")), 1000f, 0, true)),
+            ("received, its answer came, the next report on its way", false, AIBaseWiden.HostWorkOf(false, null, false, null, O(H(1, "받음")), 101f, 1, true)),
             ("received, its answer came (no order)", false, AIBaseWiden.HostWorkOf(false, null, false, null, O(H(1, "받음")), 101f, 1)),
             ("received after the answered report", true, AIBaseWiden.HostWorkOf(false, null, false, null, O(H(2, "받음")), 101f, 1)),
             ("put off (미룸)", false, AIBaseWiden.HostWorkOf(true, Llm, false, null, O(H(1, "미룸", Llm)), 101f, 0)),
@@ -66,7 +68,7 @@ public static partial class BaseWidenTests
             ("closed (끝남 / 멈춤 / 답함)", false, AIBaseWiden.HostWorkOf(true, Llm, true, Llm, O(H(1, "끝남", Llm), H(2, "멈춤", Llm), H(3, "답함", Llm)), 101f, 0)),
         };
         var bad = rows.Where(r => r.want != r.got).Select(r => r.name).ToList();
-        Program.Check(bad.Count == 0, $"BASEWIDENFIX3 하5 the host-work table ({rows.Length} rows: host goal, an llm goal of its own not, followed instructions on a goal / plan, received in / past 180 s or answered, put off / stuck / closed not){(bad.Count > 0 ? " — wrong: " + string.Join(", ", bad) : "")}");
+        Program.Check(bad.Count == 0, $"BASEWIDENFIX3 하5 the host-work table ({rows.Length} rows: host goal, an llm goal of its own not, followed instructions on a goal / plan, received in / past 180 s, with a report on its way or answered, put off / stuck / closed not){(bad.Count > 0 ? " — wrong: " + string.Join(", ", bad) : "")}");
     }
 
     // 하2: 받음 ends with the answer (the planner's AnsweredOrderSeq: the report's _reqOrderSeq, set when any answer is applied)

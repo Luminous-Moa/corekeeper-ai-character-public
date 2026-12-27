@@ -290,7 +290,7 @@ public static class NlChatTests
         var fl = new FightRecord { Downs = 0, EndHp = 30, MaxHp = 100 };
         Program.Check(AIFightLog.ShouldReport(fl, true), "a low fight without a down calls whatever back_up did");
         var fdl = new AIFightLog(); fdl.Add(new FightRecord { At = 0f, Downs = 1, EndHp = 100, MaxHp = 100 });
-        Program.Check(fdl.ReportJson(1f, x => x).Contains("끝 체력 100/100(다시 일어난 뒤)"), "end health after a down is marked (작은 지적 9)");
+        Program.Check(fdl.ReportJson(1f, x => x).Contains("끝 체력 100/100. 이 월드 전적"), "end health is that of the last engaged moment: nothing added to it after a down");
 
         // English aliases need a word end (작은 지적 6); Korean particles still fine
         Program.Check(AIMention.Parse("@allright 가자", M, out bool allA).Count == 0 && !allA, "@allright is not @all");

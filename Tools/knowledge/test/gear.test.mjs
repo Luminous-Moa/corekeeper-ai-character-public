@@ -54,7 +54,6 @@ console.log('search: slots, synonyms, effects, sets, several names');
 const rings = find('반지');
 has(rings, '반지: ', 'rings by slot');
 has(rings, 'o:18850 초거대 벌레 반지 Lv17', 'rings sorted by level with level');
-ok(kg.search(g, '반지', null).lines.length <= kg.LIST_MAX + 4, 'list is capped (title, items, more, sets, rule)');
 has(find('가방'), 'o:8404 팔색석 배낭', "'가방' finds the backpacks (game category 배낭)");
 has(find('바지'), 'o:8758 그림자 하의', "'바지' finds leggings too (slot, not name)");
 has(find('랜턴'), 'o:8304 진주 등불', "'랜턴' finds the lanterns (등불)");

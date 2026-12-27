@@ -108,9 +108,9 @@ namespace CombatCloseoutScene
         public bool Secondary;
     }
 
-    public struct CombatGuardEval { public bool UseRanged; public bool RangedKiteOnly; public int ArmSlot; public GuardBreachPlan BreachPlan; public string Why; }
+    public struct CombatGuardEval { public bool UseRanged; public bool RangedKiteOnly; public bool BareHand; public string Rule; public int ArmSlot; public GuardBreachPlan BreachPlan; public string Why; }
 
-    public static class Time { public static int frameCount = 1; }
+    public static class Time { public static int frameCount = 1; public static float realtimeSinceStartup = 1f; }
 
     public static class AIVision
     {
@@ -185,6 +185,25 @@ namespace CombatCloseoutScene
         }
     }
 
+    public static class AIContinuousHazard
+    {
+        public static Func<int, int, bool> TileHazardFn;
+        private static readonly List<TileCD> _layers = new List<TileCD>(8);
+        public static bool IsTileInHazard(World server, int tx, int ty, AITileReader tr = null, bool useNonCombatRadius = true, bool checkWallOcclusion = true)
+            => TileHazardFn != null && TileHazardFn(tx, ty);
+        public static bool IsTileHazardous(World server, AITileReader tr, int tx, int ty)
+        {
+            if (tr != null && tr.Ok)
+            {
+                _layers.Clear();
+                tr.Read(new int2(tx, ty), out _, _layers);
+                for (int k = 0; k < _layers.Count; k++)
+                    if (AIHazardStep.IsDamageFloor((int)_layers[k].tileType, _layers[k].tileset)) return true;
+            }
+            return IsTileInHazard(server, tx, ty, tr, true, true);
+        }
+    }
+
     public sealed class AIObservation
     {
         public static AIObservation Next = new AIObservation();
@@ -232,6 +251,7 @@ namespace CombatCloseoutScene
             public bool Boss, Jump, Charge, Known = true, Melee = true, Range, Beam, Mortar;
             public RangeProfile RangeP;
             public float RangeMax, Chase, Reach;
+            public bool IsRanged => Range || Beam || Mortar || RangeMax > 0f;
         }
         public sealed class Foe
         {
@@ -241,6 +261,8 @@ namespace CombatCloseoutScene
             public float3 Pos;
             public float Dist;
             public bool TargetsMe;
+            public bool TargetsMate;
+            public float TargetsMateAt = -999f;
             public bool RangedAttackingMe;
             public float RangedAttackAt = -999f;
             public float HitMeAt = -999f;
@@ -264,6 +286,7 @@ namespace CombatCloseoutScene
             public readonly Dictionary<Entity, Foe> By = new Dictionary<Entity, Foe>();
         }
 
+        public static bool IsBossEntity(EntityManager em, Entity e, ObjectID id) => false;
         public static Reads Cur = new Reads();
         public static Func<Entity, ObjectID, CombatThreatInfo> ThreatOfFn;
         public static CombatThreatInfo ThreatOf(EntityManager em, Entity e, ObjectID id)
@@ -277,6 +300,14 @@ namespace CombatCloseoutScene
                 BodyRadius = 0.5f, Dist = target.Dist, Blocked = target.Blocked,
                 HitMeAgo = target.HitMeAt > -900f ? now - target.HitMeAt : -1f,
             };
+    }
+
+    public static class AIWayLayer
+    {
+        public static class Memory
+        {
+            public static bool InBase(float x, float y) => false;
+        }
     }
 
     public static class AICombatChoices
@@ -382,7 +413,13 @@ namespace CombatCloseoutScene
             => NextPursued;
 
         public static CombatFightFacts Of(World server, Entity player, AICombatSense.Foe target, AICombatSense.Reads sense, CombatScriptState st, float now, int seenOverride = -1) => NextFacts;
-        public static (bool Ok, CombatHitTaken Taken) TakenOf(World server, Entity player, AICombatSense.Foe foe, CombatScriptState st, float now, int seenMax = -1) => (NextFacts.Ok, NextFacts.Taken);
+        public static (bool Ok, CombatHitTaken Taken) TakenOf(World server, Entity player, AICombatSense.Foe foe, CombatScriptState st, float now, int seenMax = -1)
+        {
+            var t = NextFacts.Taken;
+            if (NextFacts.Ok && t.OneHit <= 0 && NextFacts.HitsICanTake > 0 && NextFacts.HitsICanTake < int.MaxValue)
+                t.OneHit = (int)Math.Ceiling(Math.Max(1, AICombatSense.Cur.Hp) / (double)NextFacts.HitsICanTake);
+            return (NextFacts.Ok, t);
+        }
         public static CombatMyEffects MyEffects(World server, Entity player, float now) => default;
         public static CombatTakenIn TakenIn(World server, Entity player, AICombatSense.Foe foe, CombatMyEffects me, int maxHp, int seen, int slot, float now)
             => new CombatTakenIn { Field = foe.OneHitDamage, Data = foe.OneHitDamage, Me = me, MyMaxHp = maxHp, SeenMax = seen };
@@ -404,7 +441,7 @@ namespace CombatCloseoutScene
             return false;
         }
 
-        public static void NoteGuardEngage(World server, Entity player, float now, CombatScriptState st, Entity held, CombatEpisode ep = null)
+        public static void NoteGuardEngage(World server, Entity player, float now, CombatScriptState st, Entity held, CombatEpisode ep = null, string rule = "guard-help")
         {
             GuardEngageCalls++;
             if (st == null) return;
@@ -420,7 +457,8 @@ namespace CombatCloseoutScene
                 if (AICombatDecide.CloseEngageStretch(st, closingPrior: true, taken, -1f, st.FightSeenAt, hp, hits, downed: false, fled, escaped, released, rwhy, out string key, out string json))
                     EngageNotes.Add(key + "|" + json);
             }
-            AICombatDecide.BeginEngageStretch(st, now, hp, hits, "guard-help:fight", "");
+            string r = string.IsNullOrEmpty(rule) ? "guard-help" : rule;
+            AICombatDecide.BeginEngageStretch(st, now, hp, hits, r + ":fight", "");
         }
 
         public static void NoteLeaveEngage(World server, Entity player, float now, CombatScriptState st, Entity held, string rule, bool boss, string why, CombatEpisode ep = null)
@@ -477,6 +515,7 @@ namespace CombatCloseoutScene
         public readonly HashSet<Entity> Threats = new HashSet<Entity>();
         public readonly List<CombatThreatInfo> Mine = new List<CombatThreatInfo>();
         public readonly List<Entity> MineFoes = new List<Entity>();
+        public readonly List<(Entity e, ObjectID id, float3 pos, float dist)> BaseIdleFoes = new List<(Entity, ObjectID, float3, float)>();
         public readonly Dictionary<int, int> SeenBy = new Dictionary<int, int>();
         public Entity MineEntity = Entity.Null;
         public int Others;
@@ -509,7 +548,7 @@ namespace CombatCloseoutScene
         public readonly Dictionary<Entity, (float firstAt, int count, float reportedAt)> FleeLimitRepeats = new Dictionary<Entity, (float, int, float)>();
         public GuardBreachPlan GuardPlan;
         public readonly GuardBreachCooldowns GuardBreachCooldowns = new GuardBreachCooldowns();
-        public readonly Dictionary<Entity, (int frame, bool ok, CombatGuardEval eval)> GuardEvals = new Dictionary<Entity, (int, bool, CombatGuardEval)>();
+        public readonly Dictionary<Entity, (int frame, float at, bool ok, CombatGuardEval eval)> GuardEvals = new Dictionary<Entity, (int, float, bool, CombatGuardEval)>();
     }
 
     public static class AICombatArms
@@ -598,6 +637,8 @@ namespace CombatCloseoutScene
         }
 
         public static bool OddArm(World server, Entity player) => OddArmFlag;
+        public static bool IsBareHandSlot(World server, Entity player, int slot) => false;
+        public static int PickBareHand(World server, Entity player, int keepRangedSlot, out string name) { name = ""; return -1; }
     }
 
     public static class AIPlayerSpikeMod
@@ -650,10 +691,13 @@ namespace CombatCloseoutScene
             AICombatSense.Cur = new AICombatSense.Reads();
             AICombatSense.ThreatOfFn = null;
             AITileReader.TileFn = null;
+            AIContinuousHazard.TileHazardFn = null;
             AIPlayerSpikeMod.Logs.Clear();
         }
 
         internal static CombatEntityKey EntityKey(Entity e) => e == Entity.Null ? CombatEntityKey.Null : new CombatEntityKey(e.Index, e.Version);
+        internal static bool CombatScriptIsBaseFoe(Entity e) => false;
+        private static void CombatScriptSyncObserveBaseLatch(EntityManager em, CombatScriptRun run, float now, bool taking) { }
         private static int CombatScriptMyMaxHp(World server, Entity player) => MaxHp;
         internal static void SetCombatRecoveryWait(bool value, string why = "")
         {
@@ -669,8 +713,8 @@ namespace CombatCloseoutScene
         internal static void CombatScriptSetHeld(Entity e) { if (ActiveRun != null) { ActiveRun.Held = e; if (ActiveRun.St != null) ActiveRun.St.HeldId = e.Index; } }
         internal static Entity CombatScriptHeld => ActiveRun != null ? ActiveRun.Held : Entity.Null;
         internal static bool CombatScriptRecoveryWait => ActiveRun != null && ActiveRun.RecoveryWait;
-        internal static bool TryReadNonCombatTellSidestep(World server, Entity player, AICombatSense.Reads sense, float now, out float2 move, out int id, out string name)
-        { move = float2.zero; id = -1; name = ""; return false; }
+        internal static bool TryReadNonCombatTellSidestep(World server, Entity player, AICombatSense.Reads sense, float now, out float2 move, out int id, out string name, out bool blocked)
+        { move = float2.zero; id = -1; name = ""; blocked = false; return false; }
         internal static void CombatScriptSetBossName(string name) { if (!string.IsNullOrEmpty(name) && ActiveRun != null) ActiveRun.BossName = name; }
         internal static string CombatScriptBossName => ActiveRun != null && !string.IsNullOrEmpty(ActiveRun.BossName) ? ActiveRun.BossName : "보스";
         internal static string CombatScriptBossNameRaw => ActiveRun != null ? ActiveRun.BossName : null;
@@ -726,11 +770,10 @@ namespace CombatCloseoutScene
         public SkillStatus Status = SkillStatus.Running;
         private NoThreatStepState _nth;
         private int _nthEats0;
-        private readonly List<TileCD> _nthLayers = new List<TileCD>(8);
         private float _interimAt = -99f, _armAt = -99f, _shKeepAt = -99f, _shSwapAt = -99f, _shLrAt = -99f, _shReachAt = -99f, _shStretchAt = -1f, _ceRuleAt = -99f;
         private float _swingLen, _shLastShotAt = -99f, _shUnderSince = -1f, _shUnderDist, _shBodyAt = -99f;
         private int _slot = -1, _shStretchShots, _ceStage, _turn, _swingSeqSaid, _shSeekX, _shSeekY;
-        private bool _shFarSaid, _shLastWeaponLost, _fActive, _bodyStarted, _shStarted, _fPending, _fBack, _fFollowWay;
+        private bool _shFarSaid, _shLastWeaponLost, _fActive, _bodyStarted, _shStarted, _fPending, _fBack, _fFollowWay, _fDetourWay, _fThroughHazard, _mReposActive;
         private int _fWayIdx;
         private string _shWhySaid = "";
         private float3 _fFrom;
@@ -761,7 +804,7 @@ namespace CombatCloseoutScene
         public NoThreatStage NoThreatStageNow => _nth.Stage;
         public void SetRangedStretch(int shots, float stretchAt) { _shStretchShots = shots; _shStretchAt = stretchAt; }
 
-        internal static bool FleeCanStart(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe fallback, CombatScriptState st, float now, bool quiet = false) => NextFleeCanStart;
+        internal static bool FleeCanStart(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe fallback, CombatScriptState st, float now, bool quiet = false, bool requireExit = false) => NextFleeCanStart;
         internal static bool LastResortPick(World server, Entity player, CombatScriptState st, float now, string why) => false;
 
         private CombatGround GroundNow(World server, Entity player, AICombatSense.Reads sense, float now)
@@ -782,9 +825,10 @@ namespace CombatCloseoutScene
         private void DropEat(string why, float now) { }
         private void EatLock(World server, Entity player, CombatBodyOut o, bool handReady, float swingLeft, float swingLen, float now) { }
         private void RangeOver(World server, Entity player, float now, AICombatSense.Reads sense, AICombatSense.Foe target, ref CombatBodyOut o, string body) { }
+        private void GuardFinalRangeHold(AICombatSense.Reads sense, AICombatSense.Foe target, bool bodyDodging, ref float2 move) { }
         private bool JumpKind(AICombatSense.Foe target) => target != null && target.Kind != null && target.Kind.Jump;
-        private BodyInput CommitFight(World server, Entity player, float now, AICombatSense.Reads sense, AICombatSense.Foe target, object cview, int chargeN, EatOut eat, bool handReady, float swingLeft, float swingLen, bool hurt) => BodyInput.Idle;
-        private BodyInput JumpFight(World server, Entity player, float now, AICombatSense.Reads sense, AICombatSense.Foe target, EatOut eat, bool handReady, float swingLeft, bool hurt) => BodyInput.Idle;
+        private BodyInput CommitFight(World server, Entity player, float now, AICombatSense.Reads sense, AICombatSense.Foe target, object cview, int chargeN, EatOut eat, bool handReady, float swingLeft, float swingLen, bool hurt, bool safeCombat = false) => BodyInput.Idle;
+        private BodyInput JumpFight(World server, Entity player, float now, AICombatSense.Reads sense, AICombatSense.Foe target, EatOut eat, bool handReady, float swingLeft, bool hurt, bool safeCombat = false) => BodyInput.Idle;
         private float RangedLeft(World server, Entity player, out uint start) { start = 0; return 0f; }
         private void ShotWatch(World server, Entity player, float now, AICombatSense.Reads sense, AICombatSense.Foe target, uint start, bool handReady, FireLineOut line, CombatBodyOut o) { }
         private FireLineOut FireNow(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, float now) => new FireLineOut { Open = true, Why = "" };
@@ -808,11 +852,14 @@ namespace CombatCloseoutScene
             return BodyInput.Idle;
         }
 
-        private BodyInput Leave(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, string why, float now, bool health = false, bool fightOn = false, bool unwinnable = false, string unwinnableFoe = "")
+        private BodyInput Leave(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, string why, float now, bool health = false, bool fightOn = false, bool unwinnable = false, string unwinnableFoe = "", bool noDamage = false, bool stuck = false, bool bossRetreat = false)
         {
             LeaveCalls++;
             LastLeaveWhy = why ?? "";
             LastLeaveHealth = health;
+            if (noDamage) _st.FleeByNoDamage = true;
+            if (stuck) _st.FleeByStuck = true;
+            if (bossRetreat) _st.FleeByBoss = true;
             _st.FleeOrder = true;
             _st.FleeHealth = health;
             _st.FleeUnwinnable = !_st.BossFlee && unwinnable;
@@ -824,6 +871,9 @@ namespace CombatCloseoutScene
 
         private string KeepWeapon(World server, Entity player, AICombatSense.Foe target, float now) => NextKeepWeaponReturn;
         private bool ToMelee(World server, Entity player, AICombatSense.Foe target, float now, string why) => NextToMeleeOk;
+        private bool AllowBareHand(AICombatSense.Foe target)
+            => _st.BaseFight && !_st.BossAllowed && (target == null || target.Kind == null || !target.Kind.Boss);
+        private void NewWeapon() { _st.MyHitSum = 0; _st.MyHitN = 0; _st.PerSwingSeen = 0; }
 
         private static bool CommitKind(AICombatSense.Foe f) => f != null && f.Kind != null && f.Kind.Charge && !f.Kind.Boss;
         // the breach executor's stand-in (the real one: GuardApproachScene); the target, its change, the failure and the quiet are real
@@ -903,12 +953,55 @@ namespace CombatGuardScene
 
     public class AISkill { public SkillStatus Status = SkillStatus.Running; public string Key = "work", Name = "work", Reason = ""; public float StartTime; public virtual bool IsWalkSkill => false; public virtual bool SuppressFailureReport => false; }
     public class SkillStub : AISkill { }
+    public sealed class EatSkill : SkillStub { }
     public sealed class HazardStepSkill : SkillStub
     {
+        public bool IsRangedClearMode { get; private set; }
+        public bool IsProjDodgeMode { get; private set; }
+        public bool IsPassByMode { get; private set; }
+        public bool IsTellStepMode { get; private set; }
+        public bool IsContHazardMode { get; private set; }
+        public static Func<int2?> PickContHazardDestFn;
         public HazardStepSkill() { Key = "hazard_step"; Name = "위험 바닥 비킴"; }
-        public HazardStepSkill(Entity passByBoss, string passByName) { Key = "hazard_step"; Name = "보스 통과 횡회피"; }
-        public HazardStepSkill(string tellName) { Key = "hazard_step"; Name = "적 전조 비킴"; }
+        public HazardStepSkill(Entity passByBoss, string passByName) { Key = "hazard_step"; Name = "보스 통과 횡회피"; IsPassByMode = true; }
+        public HazardStepSkill(string tellName, bool tellBlocked = false) { Key = "hazard_step"; Name = "적 전조 비킴"; IsTellStepMode = true; }
+        public static HazardStepSkill ForProjectileDodge() => new HazardStepSkill { Key = "hazard_step", Name = "비전투 탄 비킴", IsProjDodgeMode = true };
+        public static HazardStepSkill ForRangedClear(string foeName) => new HazardStepSkill { Key = "hazard_step", Name = "원거리 사선 이탈", IsRangedClearMode = true };
+        public static bool TryPickContHazardDest(World server, Entity player, AICombatSense.Reads sense, AITileReader tr, float now, out int2 dest)
+        {
+            if (PickContHazardDestFn != null)
+            {
+                var r = PickContHazardDestFn();
+                if (r.HasValue) { dest = r.Value; return true; }
+                dest = default;
+                return false;
+            }
+            dest = new int2(2, 0);
+            return true;
+        }
+        public static HazardStepSkill ForContinuousHazard(int2 dest) => new HazardStepSkill { Key = "hazard_step", Name = "지속 피해 비킴", IsContHazardMode = true };
         public override bool SuppressFailureReport => true;
+    }
+    public static class AIContinuousHazard
+    {
+        public static Func<float2, bool> PointHazardFn;
+        public static Func<int, int, bool> TileHazardFn;
+        private static readonly List<TileCD> _layers = new List<TileCD>(8);
+        public static bool IsPointInHazard(World server, float2 pt, AITileReader tr = null, bool useNonCombatRadius = true, bool checkWallOcclusion = true)
+            => PointHazardFn != null && PointHazardFn(pt);
+        public static bool IsTileInHazard(World server, int tx, int ty, AITileReader tr = null, bool useNonCombatRadius = true, bool checkWallOcclusion = true)
+            => TileHazardFn != null ? TileHazardFn(tx, ty) : (PointHazardFn != null && PointHazardFn(new float2(tx, ty)));
+        public static bool IsTileHazardous(World server, AITileReader tr, int tx, int ty)
+        {
+            if (tr != null && tr.Ok)
+            {
+                _layers.Clear();
+                tr.Read(new int2(tx, ty), out _, _layers);
+                for (int k = 0; k < _layers.Count; k++)
+                    if (AIHazardStep.IsDamageFloor((int)_layers[k].tileType, _layers[k].tileset)) return true;
+            }
+            return IsTileInHazard(server, tx, ty, tr, true, true);
+        }
     }
     public static class AICombatBossRead
     {
@@ -1012,6 +1105,7 @@ namespace CombatGuardScene
             public bool Known = true, Melee = true, Range, Beam, Mortar;
             public RangeProfile RangeP;
             public float RangeMax = 10f;
+            public bool IsRanged => Range || Beam || Mortar || RangeMax > 0f;
         }
         public sealed class Foe
         {
@@ -1021,6 +1115,8 @@ namespace CombatGuardScene
             public float3 Pos;
             public float Dist;
             public bool TargetsMe;
+            public bool TargetsMate;
+            public float TargetsMateAt = -999f;
             public bool RangedAttackingMe;
             public float RangedAttackAt = -999f;
             public float HitMeAt = -999f;
@@ -1147,6 +1243,12 @@ namespace CombatGuardScene
         public CombatScriptState St = new CombatScriptState(1);
         public float NoThreatCooldownUntil = -99f;
         public float NoThreatSuppressUntil = -99f;
+        public float NonCombatRangedClearRetryAt = -99f;
+        public float NonCombatContHazardRetryAt = -99f;
+        public int NonCombatContHazardRepeats;
+        public float NonCombatContHazardLastAt = -99f;
+        public int2 NonCombatContHazardLastTile;
+        public int NonCombatLiveSide;
         public NonCombatHazardTracker NonCombatHazard;
     }
 
@@ -1193,12 +1295,37 @@ namespace CombatGuardScene
         public static int CancelPrepCalls, StepPrepCalls, PickAttempts;
         public static string LastCancelWhy = "";
 
-        internal static bool TryReadNonCombatTellSidestep(World server, Entity player, AICombatSense.Reads sense, float now, out float2 dodgeMove, out int threatId, out string threatName)
+        private static readonly List<AIHazardStep.UnguardedRangedFoe> _ncRangedScratch = new List<AIHazardStep.UnguardedRangedFoe>(8);
+        public static Func<AIHazardStep.NonCombatDodgeOut> ImmediateDodgeFn;
+        public static string ImmediateDodgeName = "Enemy";
+        public static readonly List<AIHazardStep.UnguardedRangedFoe> NextRangedHazards = new List<AIHazardStep.UnguardedRangedFoe>();
+
+        internal static bool TryReadNonCombatTellSidestep(World server, Entity player, AICombatSense.Reads sense, float now, out float2 dodgeMove, out int threatId, out string threatName, out bool threatBlocked)
         {
             dodgeMove = float2.zero;
             threatId = -1;
             threatName = "";
+            threatBlocked = false;
             return false;
+        }
+        internal static bool EvaluateNonCombatImmediateDodge(World server, Entity player, AICombatSense.Reads sense, float now, out AIHazardStep.NonCombatDodgeOut result, out string threatName)
+        {
+            result = ImmediateDodgeFn != null ? ImmediateDodgeFn() : default;
+            threatName = ImmediateDodgeName ?? "Enemy";
+            return result.Kind != AIHazardStep.NonCombatDodgeKind.None;
+        }
+        internal static int TryFindUnguardedRangedHazards(World server, Entity player, AICombatSense.Reads sense, float now, List<AIHazardStep.UnguardedRangedFoe> into)
+        {
+            into.Clear();
+            into.AddRange(NextRangedHazards);
+            return into.Count;
+        }
+        internal static void SetNonCombatRangedClearRetry(float until) => ActiveRun.NonCombatRangedClearRetryAt = until;
+        internal static void SetNonCombatContHazardRetry(float until) => ActiveRun.NonCombatContHazardRetryAt = until;
+        internal static bool HasUnguardedRangedHazardAt(World server, Entity player, float2 checkPos, float now, out string why)
+        {
+            why = NextRangedHazards.Count > 0 ? "돕지 않는 원거리 적 사선 안" : "";
+            return NextRangedHazards.Count > 0;
         }
         public static void Reset(bool combatModeOn = false, bool inCombat = false)
         {
@@ -1228,8 +1355,12 @@ namespace CombatGuardScene
             UpperReports.Clear();
             ReobserveCalls = 0; StepScriptDropPicksCalls = 0;
             AIDetonate.Locked = false; AIDetonate.Waiting = false;
+            ImmediateDodgeFn = null; ImmediateDodgeName = "Enemy"; NextRangedHazards.Clear();
             AIApproachRules.IsStuckPassedFn = null;
             AITileReader.LayersFn = null;
+            AIContinuousHazard.PointHazardFn = null;
+            AIContinuousHazard.TileHazardFn = null;
+            HazardStepSkill.PickContHazardDestFn = null;
             AICombatSense.Cur = new AICombatSense.Reads();
             AIBody.PlayerPos = float3.zero;
             AIBody.StartSkillCalls = 0; AIBody.StopCalls = 0; AIBody.LastStopWhy = ""; AIBody.FailNextStart = false; AIBody.ThrowNextStart = false;
@@ -1343,8 +1474,10 @@ namespace HazardSkillScene
     public sealed class AITileReader
     {
         public static Func<int, int, TileCD[]> LayersFn;
+        public static Func<int, int, bool> ShutsLineFn;
+        public static int NewCalls;
         public bool Ok = true;
-        public AITileReader(World server) { }
+        public AITileReader(World server) { NewCalls++; }
         public void Read(int2 pos, out int dummy, List<TileCD> layers)
         {
             dummy = 0;
@@ -1356,9 +1489,39 @@ namespace HazardSkillScene
         }
     }
 
+    public static class AIContinuousHazard
+    {
+        public static Func<float2, bool> PointHazardFn;
+        public static Func<int, int, bool> TileHazardFn;
+        private static readonly List<TileCD> _layers = new List<TileCD>(8);
+        public static bool IsPointInHazard(World server, float2 pt, AITileReader tr = null, bool useNonCombatRadius = true, bool checkWallOcclusion = true)
+            => PointHazardFn != null && PointHazardFn(pt);
+        public static bool IsTileInHazard(World server, int tx, int ty, AITileReader tr = null, bool useNonCombatRadius = true, bool checkWallOcclusion = true)
+            => TileHazardFn != null ? TileHazardFn(tx, ty) : (PointHazardFn != null && PointHazardFn(new float2(tx, ty)));
+        public static bool IsTileHazardous(World server, AITileReader tr, int tx, int ty)
+        {
+            if (tr != null && tr.Ok)
+            {
+                _layers.Clear();
+                tr.Read(new int2(tx, ty), out _, _layers);
+                for (int k = 0; k < _layers.Count; k++)
+                    if (AIHazardStep.IsDamageFloor((int)_layers[k].tileType, _layers[k].tileset)) return true;
+            }
+            return IsTileInHazard(server, tx, ty, tr, true, true);
+        }
+    }
+
     public static class AICombatSense
     {
-        public sealed class Reads { public float3 Me; public int Hp = 100; }
+        public struct TileFireCellReader : AICombatFire.IFireCellReader
+        {
+            private readonly AITileReader _tr;
+            public TileFireCellReader(AITileReader tr) => _tr = tr;
+            public FireCell Read(int x, int y)
+                => AITileReader.ShutsLineFn != null && AITileReader.ShutsLineFn(x, y) ? FireCell.Wall : FireCell.Clear;
+        }
+        public sealed class Foe { public Entity E; public int Hp = 100; public float3 Pos; public float Dist; public float Zone = 2f; }
+        public sealed class Reads { public float3 Me; public int Hp = 100; public readonly List<Foe> Foes = new List<Foe>(); }
         public static Reads Next = new Reads();
         public static CombatGround NextGround;
         public static Reads Frame(World server, Entity player, float now) => Next;
@@ -1434,11 +1597,13 @@ namespace HazardSkillScene
         public static int NextEatSlot = -1;
         public static int ItemCount;
         public static int WalkCalls;
+        public static int LastAlts = -1;
         public static bool RealWalk;   // walk by the cut WalkOnGround instead of straight
 
         public static float2 WalkOnGround(ref CombatWalkState wk, World server, CombatGround g, float3 me, float2 want, float now, int alts = 5)
         {
             WalkCalls++;
+            LastAlts = alts;
             if (RealWalk) return RealWalkOnGround(ref wk, server, g, me, want, now, alts);
             if (math.lengthsq(want) < 1e-6f) return float2.zero;
             return math.normalize(want);
@@ -1471,13 +1636,39 @@ namespace HazardSkillScene
         public sealed class GoalStub { public GoalKind kind = GoalKind.None; }
         public static readonly GoalStub Goal = new GoalStub();
         public static int NoteNoneReobserveCalls;
-        public static bool TryReadNonCombatTellSidestep(World server, Entity player, AICombatSense.Reads sense, float now, out float2 dodgeMove, out int threatId, out string threatName)
+        public static Func<AIHazardStep.NonCombatDodgeOut> ImmediateDodgeFn;
+        public static readonly List<AIHazardStep.UnguardedRangedFoe> NextRangedHazards = new List<AIHazardStep.UnguardedRangedFoe>();
+        public static readonly List<AIHazardStep.UnguardedRangedFoe> NextRangedAllFoes = new List<AIHazardStep.UnguardedRangedFoe>();
+        public static float LastRangedClearRetryAt = -99f;
+        public static float LastContHazardRetryAt = -99f;
+        public static bool TryReadNonCombatTellSidestep(World server, Entity player, AICombatSense.Reads sense, float now, out float2 dodgeMove, out int threatId, out string threatName, out bool threatBlocked)
         {
             dodgeMove = float2.zero;
             threatId = -1;
             threatName = "";
+            threatBlocked = false;
             return false;
         }
+        public static bool EvaluateNonCombatImmediateDodge(World server, Entity player, AICombatSense.Reads sense, float now, out AIHazardStep.NonCombatDodgeOut result, out string threatName)
+        {
+            result = ImmediateDodgeFn != null ? ImmediateDodgeFn() : default;
+            threatName = "Enemy";
+            return result.Kind != AIHazardStep.NonCombatDodgeKind.None;
+        }
+        public static int TryFindUnguardedRangedHazards(World server, Entity player, AICombatSense.Reads sense, float now, List<AIHazardStep.UnguardedRangedFoe> into)
+        {
+            into.Clear();
+            into.AddRange(NextRangedHazards);
+            return into.Count;
+        }
+        public static int TryFindUnguardedRangedInRange(World server, Entity player, AICombatSense.Reads sense, float now, List<AIHazardStep.UnguardedRangedFoe> into)
+        {
+            into.Clear();
+            into.AddRange(NextRangedAllFoes.Count > 0 ? NextRangedAllFoes : NextRangedHazards);
+            return into.Count;
+        }
+        public static void SetNonCombatRangedClearRetry(float until) => LastRangedClearRetryAt = until;
+        public static void SetNonCombatContHazardRetry(float until) => LastContHazardRetryAt = until;
         public static void NoteNoneReobserveAfterCombat() => NoteNoneReobserveCalls++;
     }
 
@@ -1486,6 +1677,10 @@ namespace HazardSkillScene
         public static void Reset()
         {
             AITileReader.LayersFn = null;
+            AITileReader.ShutsLineFn = null;
+            AITileReader.NewCalls = 0;
+            AIContinuousHazard.PointHazardFn = null;
+            AIContinuousHazard.TileHazardFn = null;
             AICombatSense.Next = new AICombatSense.Reads();
             AICombatSense.NextGround = null;
             AIBody.HeldSlot = 0;
@@ -1502,12 +1697,18 @@ namespace HazardSkillScene
             CombatScriptSkill.NextEatSlot = -1;
             CombatScriptSkill.ItemCount = 0;
             CombatScriptSkill.WalkCalls = 0;
+            CombatScriptSkill.LastAlts = -1;
             CombatScriptSkill.RealWalk = false;
             AICombatBossRead.NextPassByDodge = false;
             AICombatBossRead.PassByWalks.Clear();
             AIPlayerSpikeMod.Logs.Clear();
             AIBrain.Goal.kind = GoalKind.None;
             AIBrain.NoteNoneReobserveCalls = 0;
+            AIBrain.ImmediateDodgeFn = null;
+            AIBrain.NextRangedHazards.Clear();
+            AIBrain.NextRangedAllFoes.Clear();
+            AIBrain.LastRangedClearRetryAt = -99f;
+            AIBrain.LastContHazardRetryAt = -99f;
         }
     }
 }

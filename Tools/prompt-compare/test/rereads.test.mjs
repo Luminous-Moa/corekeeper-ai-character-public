@@ -34,9 +34,9 @@ test('every anchor of rereads.json is in this checkout (absent items named)', ()
   assert.deepEqual(au.anchors.missing, []);
   assert.deepEqual(au.revived, []);
   assert.deepEqual(au.guards_failed, []);
-  assert.ok(au.anchors.checked >= 168, `${au.anchors.checked} anchors`);
-  assert.deepEqual(ACTIVE_FLOOR, { bridge: 14, csharp: 3, effects: 55, calls: 52 });
-  assert.ok(au.counts.c.ids.length >= 14, `bridge active rows ${au.counts.c.ids.length} < 14`);
+  assert.ok(au.anchors.checked >= 167, `${au.anchors.checked} anchors`);
+  assert.deepEqual(ACTIVE_FLOOR, { bridge: 13, csharp: 3, effects: 55, calls: 52 });
+  assert.ok(au.counts.c.ids.length >= 13, `bridge active rows ${au.counts.c.ids.length} < 13`);
   assert.ok(au.counts.d.rows >= 3, `csharp active rows ${au.counts.d.rows} < 3`);
   assert.ok(au.counts.e.places >= 55, `effects active places ${au.counts.e.places} < 55`);
   assert.ok(au.counts.e.calls >= 52, `effects active call anchors ${au.counts.e.calls} < 52`);
@@ -44,8 +44,8 @@ test('every anchor of rereads.json is in this checkout (absent items named)', ()
   for (const id of au.anchors.absent) assert.ok(loadList().bridge.concat(loadList().csharp, loadList().effects).find((x) => x.id === id)?.why, `${id} says why it is absent`);
   const c = au.counts;
   for (const id of ['M1', 'W1', 'W2', 'W3', 'W5', 'W6']) assert.ok(c.c.ids.includes(id), `${id} present in bridge counts`);
-  for (const id of ['R15', 'R20', 'R22', 'R23', 'R27', 'R28', 'R29', 'R30', 'M3', 'W4']) assert.ok(!c.c.ids.includes(id), `${id} absent from bridge counts`);
-  assert.equal(c.c.cells, 30, `bridge cells should drop from 33 to 30 after R30 removal, got ${c.c.cells}`);
+  for (const id of ['R15', 'R17', 'R20', 'R22', 'R23', 'R27', 'R28', 'R29', 'R30', 'M3', 'W4']) assert.ok(!c.c.ids.includes(id), `${id} absent from bridge counts`);
+  assert.equal(c.c.cells, 29, `bridge cells should be 29 after R30 and R17 removal, got ${c.c.cells}`);
   assert.equal(c.d.rows, 3, `csharp active rows should be 3 after C6/C7 removal (9b-1 A07), got ${c.d.rows}`);
   assert.equal(c.d.places, 3, `csharp active places should be 3, got ${c.d.places}`);
   for (const id of ['C2', 'C12', 'C20']) assert.ok(c.d.ids.includes(id), `${id} present in csharp counts`);
@@ -185,12 +185,12 @@ test('revival guards: catches R22/R23 tokens and evLines(r, 1)[0] in front.mjs, 
   assert.equal(r23?.cells, 2);
   assert.equal(r23?.absent, true);
   const liveCounts = counts(readerOf({ root: REPO }), list);
-  assert.equal(liveCounts.c.cells, 30);
+  assert.equal(liveCounts.c.cells, 29);
   const restoredList = { ...list, bridge: list.bridge.map((x) => (x.id === 'R22' || x.id === 'R23' ? { ...x, absent: false } : x)) };
   const frontLive = fs.readFileSync(path.join(REPO, 'Tools/ai-bridge/front.mjs'), 'utf8');
   const frontWithBothAnchors = `${frontLive}\n${r22.files[0].anchors[0]}\n${r23.files[0].anchors[0]}\n`;
   const readWithBoth = (rel) => (rel === 'Tools/ai-bridge/front.mjs' ? frontWithBothAnchors : readerOf({ root: REPO })(rel));
-  assert.equal(counts(readWithBoth, restoredList).c.cells, 34);
+  assert.equal(counts(readWithBoth, restoredList).c.cells, 33);
 
   // 1) front.mjs revival of evLines(r, 1)[0], stopWhy, MOVE_RE, or namedItems must fail audit(tmpDir)
   for (const [id, snippet] of [
@@ -371,18 +371,16 @@ test('stage 9b A07: restoring C7 failure-key anchors in AIFailureReport.cs fails
   assert.equal(res.revived.filter((r) => r.id === 'C7').length, 3, JSON.stringify(res.revived));
 });
 
-test('stage 9b B1: W4 revival guard catches re-inserted text-present / stripFarmTileFails / withoutFarmSummaries / report JSON reverse-parse while preserving R30 goalSelectors, facilityWhy, front reserveFailureRows, fresh and left', () => {
+test('stage 9b B1: W4 revival guard catches re-inserted text-present / stripFarmTileFails / withoutFarmSummaries / report JSON reverse-parse while preserving R30 goalSelectors, facilityWhy, fresh and left', () => {
   const list = loadList();
   const w4 = list.bridge.find((x) => x.id === 'W4');
   assert.ok(w4 && w4.absent === true && w4.files[0].anchors.length === 4, 'W4 must be absent with 4 text-inspection anchors');
   const cur = fs.readFileSync(path.join(REPO, 'Tools/ai-bridge/fail-recheck.mjs'), 'utf8');
-  const frontCur = fs.readFileSync(path.join(REPO, 'Tools/ai-bridge/front.mjs'), 'utf8');
 
   // Positive preservation checks
   assert.ok(cur.includes('const facilityWhy ='), 'facilityWhy stays in fail-recheck.mjs');
   assert.ok(cur.includes('const fresh = groups.filter(g => !seen.has(g));'), 'fresh selection line stays in fail-recheck.mjs');
   assert.ok(cur.includes('const left = groups.filter(g => selected.has(g));'), 'left selection line stays in fail-recheck.mjs');
-  assert.ok(frontCur.includes('function reserveFailureRows(') && frontCur.includes('row.spans'), 'front.mjs preserves spans and reserveFailureRows');
   assert.equal(audit(REPO).ok, true);
 
   // R30 anchor revival check

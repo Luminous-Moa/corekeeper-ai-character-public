@@ -27,7 +27,8 @@ namespace Unity.Entities
     public struct ComponentType { public Type Type; public static ComponentType ReadOnly<T>() => new ComponentType { Type = typeof(T) }; }
     public struct EntityQuery : IDisposable
     {
-        public int CalculateEntityCount() => 0;
+        public static bool Physics;   // an empty physics world is there: every probe is clear
+        public int CalculateEntityCount() => Physics ? 1 : 0;
         public T GetSingleton<T>() => default;
         public void Dispose() { }
     }
@@ -166,6 +167,28 @@ public static class AIBody
     public static Unity.Mathematics.float3 Pos(Unity.Entities.World w, Unity.Entities.Entity p) => Position;
     public static Unity.Mathematics.int2 TileOf(Unity.Mathematics.float3 p) => new Unity.Mathematics.int2((int)Math.Round(p.x), (int)Math.Round(p.z));
 }
+// The shared path worker: a search gets SpotCells cells as it begins, then FrameCells at each Frame.
+internal static class AIBodyPlans
+{
+    public static int SpotCells = int.MaxValue, FrameCells = int.MaxValue, Begun, Cancelled;
+    private static readonly List<Ticket> _jobs = new List<Ticket>();
+    internal sealed class Ticket
+    {
+        public IWalkSearch Walk; public string Site; public bool Combat, Failed, Cancelled; public string Error = "";
+        public bool Done => Failed || Cancelled || Walk.Done;
+    }
+    internal static Ticket Begin(string site, IWalkSearch walk, Unity.Mathematics.int2 start, Unity.Mathematics.int2 target, bool combat)
+    {
+        var t = new Ticket { Walk = walk, Site = site, Combat = combat }; Begun++;
+        walk.Step(SpotCells);
+        if (!t.Done) _jobs.Add(t);
+        return t;
+    }
+    internal static void Cancel(Ticket t) { if (t == null || t.Done) return; t.Cancelled = true; Cancelled++; t.Walk.Abandon(); _jobs.Remove(t); }
+    internal static void Frame() { foreach (var t in _jobs.ToArray()) if (t.Walk.Step(FrameCells)) _jobs.Remove(t); }
+    internal static int Running => _jobs.Count;
+    internal static void Reset() { SpotCells = FrameCells = int.MaxValue; Begun = Cancelled = 0; _jobs.Clear(); }
+}
 public static class AIVision
 {
     public static float Half = 1f;
@@ -202,7 +225,9 @@ public static class AIObjects
     public static readonly HashSet<Unity.Mathematics.int2> Blocked = new HashSet<Unity.Mathematics.int2>();
     public static HashSet<Unity.Mathematics.int2> BlockedInView(Unity.Entities.World w, Unity.Entities.Entity p, out string note) { note = ""; var result = new HashSet<Unity.Mathematics.int2>(); foreach (var t in Blocked) if (AIVision.CanSee(AIBody.Position, t)) result.Add(t); return result; }
     public static HashSet<Unity.Mathematics.int2> BlockedStaticInView(Unity.Entities.World w, Unity.Entities.Entity p) => BlockedInView(w, p, out _);
-    public static bool BodyNear(Unity.Entities.World w, Unity.Entities.Entity p, Unity.Mathematics.int2 t) => false;
+    public static Func<Unity.Mathematics.int2, bool> Bodies;   // tiles another body stands on
+    public static bool BodyNear(Unity.Entities.World w, Unity.Entities.Entity p, Unity.Mathematics.int2 t) => Bodies != null && Bodies(t);
+    public static bool BodyAtTile(Unity.Entities.World w, Unity.Entities.Entity p, Unity.Mathematics.int2 t) => Bodies != null && Bodies(t);
     public static bool CritterOnly(Unity.Entities.Entity p, Unity.Mathematics.int2 t) => false;
     public static string BlockWhat(Unity.Entities.Entity p, Unity.Mathematics.int2 t, HashSet<Unity.Mathematics.int2> inView) => "object";
     public static bool ObjectAt(Unity.Entities.Entity p, Unity.Mathematics.int2 t, out ObjectID id) { id = ObjectID.None; return Blocked.Contains(t); }
@@ -248,6 +273,8 @@ public sealed class AIReadAhead<T> where T : class
     public double WriterMs, ReadMs, ParseMs;
     public static AIReadAhead<T> Start(AIRecordWriterStub writer, string key, string path, Func<string, T> parse) => null;
     public bool TryTake(AIRecordWriterStub writer, int waitMs, out double waited, out string why) { waited = 0; why = "stub"; return false; }
+    public bool GaveUp => false;
+    public static bool Settle(ref AIReadAhead<T> a, AIRecordWriterStub writer, out string why) { why = null; return true; }
 }
 public static class AIMemSql
 {

@@ -3,6 +3,7 @@
 // Run: node test/lowhp.test.mjs
 import fs from 'node:fs';
 import path from 'node:path';
+import { withQueryGuide } from '../memory.mjs';
 import { fileURLToPath } from 'node:url';
 import { splitBrief, dropRules } from '../select-brief.mjs';
 import { STATES, situationsOf, loadTable } from '../select-retrieve.mjs';
@@ -14,7 +15,7 @@ let fails = 0, checks = 0;
 const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`  [FAIL] ${what}${extra ? `\n         ${extra}` : ''}`); } else console.log(`  [OK] ${what}`); };
 
 console.log('the brief');
-const S = splitBrief(fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8'));
+const S = splitBrief(withQueryGuide(fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8')));
 const wake = S.chunks.find((c) => c.id === 'b.f.wake');
 ok(S.ok && S.notes.length === 0, `LHB2 the brief splits as its table says (${S.why || ''}${S.notes.join('; ')})`);
 ok(wake && wake.text.includes('low_hp 체력이 최대의 35% 이하인데 가방에 규칙 단계가 먹을 회복 음식이 없음'), 'LHB2 the trigger list names low_hp and what it means');

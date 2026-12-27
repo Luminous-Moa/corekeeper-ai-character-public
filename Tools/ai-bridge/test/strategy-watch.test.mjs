@@ -13,7 +13,7 @@ import { createStrategy, formatStateDelta, extractSnapshot } from '../strategy.m
 import { createSurfaceMultiturn } from '../surface-multiturn.mjs';
 import { createPlan } from '../plan.mjs';
 import {
-  parseRawWatch, normalizeMemoWatch, isWatchActive, extractAnswerStepTargets, matchWatchMemos,
+  parseRawWatch, normalizeMemoWatch, isWatchActive, renderRelatedWatches, extractAnswerStepTargets, matchWatchMemos,
 } from '../strategy-watch.mjs';
 
 const foundKg = findGame();
@@ -79,8 +79,53 @@ test('watch lifecycle: unbounded count, goal scope, ttl expiry, and spoiler targ
 
   // Spoiler explicit target drops cleanly rather than falling back to broad memo links
   const spoilerRaw = parseRawWatch({ do: ['hunt'], targets: ['HydraBossDesert'], scope: 'always' });
-  const spoilerNorm = normalizeMemoWatch(spoilerRaw, [openMush], linkFn, {}, { goalId: 's1', playSec: 100 });
+  const spoilerNorm = normalizeMemoWatch(spoilerRaw, linkFn, {}, { goalId: 's1', playSec: 100 });
   assert.equal(spoilerNorm, null);
+
+  // Empty targets ([]) and omitted targets stay target-unrestricted without inheriting memo links
+  const emptyTargetsNorm = normalizeMemoWatch(
+    parseRawWatch({ do: ['hunt', 'explore'], targets: [], note: '출발 전 회복 음식 확인', scope: 'always' }),
+    linkFn, {}, { goalId: 's1', playSec: 100 },
+  );
+  assert.deepEqual(emptyTargetsNorm, { do: ['hunt', 'explore'], note: '출발 전 회복 음식 확인', scope: 'always' });
+  assert.equal('keys' in emptyTargetsNorm, false, 'targets:[] must stay keyless');
+
+  const omittedTargetsNorm = normalizeMemoWatch(
+    parseRawWatch({ do: ['explore'], scope: 'always' }),
+    linkFn, {}, { goalId: 's1', playSec: 100 },
+  );
+  assert.deepEqual(omittedTargetsNorm, { do: ['explore'], scope: 'always' });
+  assert.equal('keys' in omittedTargetsNorm, false, 'omitted targets must stay keyless');
+
+  // Action-only watch (no keys) matches hunt/explore for any target, and does not match gather
+  const broadMemo = { id: 'mBroad', text: '보스·탐험 전 물약 확인', links: [openMush], watch: emptyTargetsNorm };
+  const huntAnySteps = extractAnswerStepTargets({ decision: 'set', goal: { do: 'hunt', item: 'BossLarva' } }, { game });
+  const exploreAnySteps = extractAnswerStepTargets({ decision: 'set', goal: { do: 'explore', where: 'tile:320,320' } }, { game });
+  const gatherAnySteps = extractAnswerStepTargets({ decision: 'set', goal: { do: 'gather', item: 'Mushroom', count: 5 } }, { game });
+  assert.deepEqual(matchWatchMemos([broadMemo], huntAnySteps).map((m) => m.id), ['mBroad']);
+  assert.deepEqual(matchWatchMemos([broadMemo], exploreAnySteps).map((m) => m.id), ['mBroad']);
+  assert.deepEqual(matchWatchMemos([broadMemo], gatherAnySteps), []);
+
+  // renderRelatedWatches exposes active target-unrestricted watches even with empty or disjoint seedKeys, and hides expired ones
+  const expiredBroadTtl = {
+    id: 'mBroadExpiredTtl',
+    text: '시한 지난 광역 조건',
+    links: [],
+    watch: normalizeMemoWatch(parseRawWatch({ do: ['explore'], targets: [], ttl_min: 5 }), linkFn, {}, { goalId: 's1', playSec: 100 }),
+  };
+  const expiredBroadGoal = {
+    id: 'mBroadExpiredGoal',
+    text: '지난 목표 광역 조건',
+    links: [],
+    watch: normalizeMemoWatch(parseRawWatch({ do: ['hunt'], targets: [], scope: 'goal' }), linkFn, {}, { goalId: 's1', playSec: 100 }),
+  };
+  const renderedEmptySeed = renderRelatedWatches([broadMemo, expiredBroadTtl, expiredBroadGoal], new Set(), { currentGoalId: 's2', playSec: 500 });
+  assert.match(renderedEmptySeed, /mBroad\b/, 'active broad watch rendered when seedKeys is empty');
+  assert.ok(!renderedEmptySeed.includes('mBroadExpiredTtl'), 'expired ttl broad watch excluded');
+  assert.ok(!renderedEmptySeed.includes('mBroadExpiredGoal'), 'expired goal broad watch excluded');
+  const renderedDisjointSeed = renderRelatedWatches([broadMemo, expiredBroadTtl], new Set(['cell:99,99']), { currentGoalId: 's2', playSec: 500 });
+  assert.match(renderedDisjointSeed, /mBroad\b/, 'active broad watch rendered when seedKeys has no overlap');
+  assert.ok(!renderedDisjointSeed.includes('mBroadExpiredTtl'));
 
   // Create 25 watches (verifying no 20-slot cap) + goal-scoped + ttl-scoped watches
   const memos = [];
@@ -96,13 +141,13 @@ test('watch lifecycle: unbounded count, goal scope, ttl expiry, and spoiler targ
     id: 'm26',
     text: '이번 목표 동안만 보스 보류',
     links: [openBoss],
-    watch: normalizeMemoWatch(parseRawWatch({ do: ['hunt'], targets: ['BossLarva'], scope: 'goal' }), [openBoss], linkFn, {}, { goalId: 's1', playSec: 100 }),
+    watch: normalizeMemoWatch(parseRawWatch({ do: ['hunt'], targets: ['BossLarva'], scope: 'goal' }), linkFn, {}, { goalId: 's1', playSec: 100 }),
   });
   memos.push({
     id: 'm27',
     text: '잠깐 위험 구역',
     links: ['cell:-8,5'],
-    watch: normalizeMemoWatch(parseRawWatch({ do: ['explore'], targets: ['tile:-128,80'], ttl_min: 5 }), ['cell:-8,5'], linkFn, {}, { goalId: 's1', playSec: 100 }),
+    watch: normalizeMemoWatch(parseRawWatch({ do: ['explore'], targets: ['tile:-128,80'], ttl_min: 5 }), linkFn, {}, { goalId: 's1', playSec: 100 }),
   });
 
   assert.equal(isWatchActive(memos[24], { currentGoalId: 's2', playSec: 9999 }), true, '25th watch active without cap');
@@ -176,7 +221,7 @@ test('E2E 2-tier multiturn: 0-token memo prompt, lookup("memos"), stalled_streak
   ];
 
   const cfg = {
-    aiPlayers: aiRoot, memoryIndex: false, recall: true, recallBudget: { claude: 2 },
+    aiPlayers: aiRoot, recall: true,
     prefetchTtlMin: 30, memSqlRead: 'off',
     upperStrategy: { on: true, members: ['claude'] }, // uses new defaults: 6m & 180k
   };
@@ -211,9 +256,6 @@ test('E2E 2-tier multiturn: 0-token memo prompt, lookup("memos"), stalled_streak
     preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true }) },
     log: (e) => planLogs.push(e),
     recallLog: () => {},
-    lat: { claude: [1000] },
-    p90Sec: () => 2,
-    DEADLINE_SEC: 60,
     lasting,
     strategy,
     surface,
@@ -229,10 +271,11 @@ test('E2E 2-tier multiturn: 0-token memo prompt, lookup("memos"), stalled_streak
     },
   });
 
-  // Turn 1 (auto_on): sync Opus runs -> no [기억 목차] or [연상된 기억] in Opus prompt!
+  // Turn 1 (auto_on): zero sync wait for Surface, background Opus runs s1 -> no [기억 목차] or [연상된 기억] in Opus prompt!
   sonnetQueue.push(() => ({ decision: 'set', for: { report: 1, goal_rev: 1 }, goal: { do: 'home' }, say: '기지로 갈게!' }));
   const r1 = await plan({ member: 'claude', world: W, report_id: 1, goal_rev: 1, report: makeReport(1, { trigger: 'auto_on' }) }, fakeClock);
   assert.equal(r1.status, 200);
+  await new Promise((r) => setTimeout(r, 60));
   assert.ok(!opusTurns[0].includes('[기억 목차]'), 'Opus turn has zero-token memo index');
   assert.ok(!opusTurns[0].includes('[연상된 기억]'), 'Opus turn has zero-token auto-recall');
 
