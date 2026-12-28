@@ -860,6 +860,8 @@ public static partial class AITunnel
     {
         PlanBatch.TileScratch.ClearPool();
         FrontierJob.FrontierScratch.ClearPool();
+        PlanJob.JobScratch.ClearPool();
+        AITunnelSearch.FindJob.Scratch.ClearPool();
     }
 
 }

@@ -29,6 +29,8 @@ public sealed partial class CombatScriptSkill
     private float _bossWeaponCheckAt = -99f;
     private float _bossRecoveryCheckAt = -99f;
     private bool _bossHasEmergencyRecoveryCache = true;
+    private int _bossInstantPotionsCache;
+    private float _bossLastInstantPotionAteAt = -99f;
     private bool _bossWantEatCache;
     private float _bossAllowCheckAt = -99f;
 
@@ -54,6 +56,9 @@ public sealed partial class CombatScriptSkill
         _bossSaid = BossAction.None;
         _bossAllowCheckAt = -99f;
         _bossAllowSource = BossAllowSource.None;
+        _bossRecoveryCheckAt = -99f;
+        _bossInstantPotionsCache = 0;
+        _bossLastInstantPotionAteAt = -99f;
         _bossPrioLineEntity = Entity.Null;
         _st.BossBody.Reset();
     }
@@ -114,6 +119,8 @@ public sealed partial class CombatScriptSkill
             _st.BossAllowNoGrace = false;
             _st.BossAllowGraceUntil = -1f;
             _st.BossAllowedId = -1;
+            _st.BossFlee = true;
+            if (_st.BossFleeStartAt < 0f) _st.BossFleeStartAt = now;
             return Leave(server, player, sense, boss, "미지원 보스 — 물러남", now, bossRetreat: true);
         }
 
@@ -122,6 +129,7 @@ public sealed partial class CombatScriptSkill
             _bossStarted = true;
             _bossPrevHp = boss.Hp;
             _st.Stance = "보스전";
+            AICombatBossRead.CaptureBossEntryTile(server, player, boss.Id, boss.E, _bossArenaTile, in spec, sense.Me, now);
             AIPlayerSpikeMod.Log($"COMBAT-SCRIPT program fight=#{_st.FightN} body=boss boss={boss.Name} safeR={spec.SafeRadius:F1} ranged=slot{_st.RangedSlot} melee=slot{_st.MeleeSlot}");
         }
 
@@ -139,6 +147,8 @@ public sealed partial class CombatScriptSkill
             if (!stillAllowed)
             {
                 BossAllowSource droppedSource = _bossAllowSource;
+                bool explicitRetreat = AICombatBossRead.IsExplicitlyRetreated(server, boss.Id, _bossArenaTile, boss.E, boss.Pos, now);
+                AICombatBossRead.ClearActiveBossStatus();
                 ResetBossTargetState();
                 _st.BossAllowed = false;
                 _st.BossAllowNoGrace = false;
@@ -146,18 +156,30 @@ public sealed partial class CombatScriptSkill
                 _st.BossAllowedId = -1;
                 AIBrain.CombatScriptClearHeldIfBoss(boss.E);
                 AICombatBossRead.ClearAllowGrace(boss.E);
-                if (droppedSource == BossAllowSource.AllyHunt)
+                if (explicitRetreat)
+                    AIBrain.CombatScriptSuppressBossFleeReport(boss.E, now);
+                else if (droppedSource == BossAllowSource.AllyHunt)
                     AIBrain.CombatScriptSuppressAssistEndFleeForBoss(boss.E.Index, now);
                 if (!AICombatBossRead.IsAttemptGaveUp(boss.Id, _bossArenaTile, now, out _, boss.E))
                     AICombatBossRead.ClearAttempt(boss.Id, _bossArenaTile);
-                AIPlayerSpikeMod.Log($"COMBAT-SCRIPT boss assist end fight=#{_st.FightN} {boss.Name}: leader hunt/host engagement ended (src={droppedSource})");
+                AIPlayerSpikeMod.Log($"COMBAT-SCRIPT boss assist end fight=#{_st.FightN} {boss.Name}: {(explicitRetreat ? "explicit retreat" : "leader hunt/host engagement ended")} (src={droppedSource})");
+                bool inArenaNow = math.distance(sense.Me.xz, (float2)_bossArenaTile) <= spec.ResetRadius;
+                if (explicitRetreat && (inArenaNow || boss.TargetsMe || hurt))
+                {
+                    _st.BossFlee = true;
+                    if (_st.BossFleeStartAt < 0f) _st.BossFleeStartAt = now;
+                    return Leave(server, player, sense, boss, "상위 명시적 보스전 철수", now, bossRetreat: true);
+                }
                 if (!boss.TargetsMe && !hurt)
                 {
                     StopWalk();
-                    AICombatChoices.End("보스 동행 교전 종료");
+                    string endWhy = explicitRetreat ? "상위 명시적 보스전 철수" : "보스 동행 교전 종료";
+                    AICombatChoices.End(endWhy);
                     AIBrain.SyncCombatModeOff();
-                    return EndSelf(CombatSelfEnd.ModeEnded, "보스 동행 교전 종료");
+                    return EndSelf(CombatSelfEnd.ModeEnded, endWhy);
                 }
+                _st.BossFlee = true;
+                if (_st.BossFleeStartAt < 0f) _st.BossFleeStartAt = now;
                 return Leave(server, player, sense, boss, "보스 동행 교전 종료", now, bossRetreat: true);
             }
             _bossAllowSource = resolvedAllowSource;
@@ -197,25 +219,33 @@ public sealed partial class CombatScriptSkill
         catch { }
         float hpFrac = myMaxHp > 0 ? math.clamp((float)myHp / myMaxHp, 0f, 1f) : 1f;
 
-        if (now - _bossRecoveryCheckAt >= P.RuleSeconds)
+        if (_bossRecoveryCheckAt < 0f || now - _bossRecoveryCheckAt >= P.RuleSeconds)
         {
             _bossRecoveryCheckAt = now;
             try
             {
                 var foods = AICombatArms.Foods(server, player, myMaxHp, AICombatArms.HealEffectiveness(server, player));
-                _bossHasEmergencyRecoveryCache = AICombatBoss.HasEmergencyRecovery(foods, myMaxHp, P);
+                _bossInstantPotionsCache = AICombatBoss.CountInstantHealPotions(foods);
+                _bossHasEmergencyRecoveryCache = AICombatBoss.HasEmergencyRecovery(foods, myMaxHp, P, 0f);
                 var eatFacts = BuildEatFacts(server, player, sense, boss, now, out _, out _, out _, out _, checkAttached: true);
                 var eatCall = AICombatDecide.EatRule(eatFacts, P);
                 _bossWantEatCache = eatCall.Eat || eatCall.Wait;
             }
             catch
             {
+                _bossInstantPotionsCache = 0;
                 _bossHasEmergencyRecoveryCache = false;
                 _bossWantEatCache = false;
             }
         }
 
+        bool wasStage1Instant = _ceStage == 1 && _ceIsInstantPotion;
         var eat = EatStep(server, player, sense, boss, now);
+        if (wasStage1Instant && _ceStage == 2)
+        {
+            _bossLastInstantPotionAteAt = now;
+            _bossRecoveryCheckAt = -99f;
+        }
 
         var ground = GroundNow(server, player, sense, now);
         AICombatBossRead.FillBossFrame(
@@ -243,8 +273,24 @@ public sealed partial class CombatScriptSkill
 
         frame.HpFrac = hpFrac;
         frame.WantEatNow = eat.Active || (hpFrac <= AICombatBoss.HealPriorityHpFrac && _bossWantEatCache);
-        frame.HasEmergencyRecovery = _bossHasEmergencyRecoveryCache;
+        bool drinkingInstant = eat.Active && _ceStage == 1 && _ceIsInstantPotion;
+        float potCdNow = (hpFrac <= AICombatBoss.GiveUpHpFrac + 1e-4f || drinkingInstant)
+            ? AICombatArms.HealingPotionCooldownLeft(server, player)
+            : 0f;
+        bool inPotionSettle = (drinkingInstant && potCdNow <= AICombatBoss.PotionCooldownBlockSeconds)
+            || (now - _bossLastInstantPotionAteAt < P.BuffReadSeconds);
+        bool hasEmerg = _bossHasEmergencyRecoveryCache && potCdNow <= AICombatBoss.PotionCooldownBlockSeconds;
+        frame.HasEmergencyRecovery = inPotionSettle || hasEmerg;
         frame.ConsecutiveDowns = AICombatBossRead.GetAttemptDowns(boss.Id, _bossArenaTile, boss.E);
+        bool arenaBoundNow = AICombatBoss.IsArenaBound(in frame);
+        bool inArena = arenaBoundNow
+            ? math.distance(sense.Me.xz, new float2(frame.ArenaX, frame.ArenaY)) <= frame.Spec.ResetRadius
+            : effBossDist <= frame.Spec.SenseRange;
+        AICombatBossRead.UpdateActiveBossStatus(
+            boss.Id, boss.Name ?? boss.Id.ToString(), boss.E, boss.Hp,
+            _bossMaxHp > 0 ? _bossMaxHp : boss.Hp,
+            _bossInstantPotionsCache, frame.ConsecutiveDowns, _bossAllowSource,
+            inArena, _bossArenaTile, _st.FightN, now);
         frame.HasRanged = hasRanged;
         frame.HasMelee = hasMelee;
         frame.ShootMax = spec.MinRangedShootMax > 0f
@@ -379,8 +425,10 @@ public sealed partial class CombatScriptSkill
         float arenaMax = math.max(frame.Spec.SafeRadius, frame.Spec.ResetRadius - 0.5f);
         float2 want = new float2(bo.MoveX, bo.MoveY);
         bool inHazard = AICombatBoss.CountHazardsAt(sense.Me.x, sense.Me.z, _bossHazards, hazCount) > 0;
-        bool allowOutwardEscape = (bo.Action == BossAction.EvadeHazard && inHazard) || bo.IsLocalDetour;
-        if (math.lengthsq(want) > 1e-6f) bi.move = WalkBoss(server, player, sense, want, now, arenaBound, new float2(frame.ArenaX, frame.ArenaY), arenaMax, allowOutwardEscape: allowOutwardEscape);
+        bool inDmgFloor = ground != null && ground.Built && ground.DamageFloorCount > 0 && ground.IsDamageFloorAt(sense.Me.x, sense.Me.z);
+        bool allowOutwardEscape = (bo.Action == BossAction.EvadeHazard && (inHazard || inDmgFloor)) || bo.IsLocalDetour;
+        bool avoidDmgFloor = ground != null && ground.Built && ground.DamageFloorCount > 0 && !inHazard && !bo.AllowDamageFloorStep;
+        if (math.lengthsq(want) > 1e-6f) bi.move = WalkBoss(server, player, sense, want, now, arenaBound, new float2(frame.ArenaX, frame.ArenaY), arenaMax, allowOutwardEscape: allowOutwardEscape, avoidDamageFloor: avoidDmgFloor);
         else StopWalk();
 
         return bi;
@@ -563,6 +611,7 @@ public sealed partial class CombatScriptSkill
     {
         string reason = string.IsNullOrEmpty(why) ? "전투 지속 불가" : why;
         int2 arenaTile = _bossArenaTile;
+        AICombatBossRead.ClearActiveBossStatus();
         ResetBossTargetState();
         AIPlayerSpikeMod.Log($"COMBAT-SCRIPT boss retreat fight=#{_st.FightN} {boss.Name}: {reason}");
         AICombatBossRead.MarkAttemptGaveUp(boss.Id, arenaTile, now, reason, boss.E);
@@ -582,6 +631,8 @@ public sealed partial class CombatScriptSkill
         _st.BossAllowNoGrace = false;
         _st.BossAllowGraceUntil = -1f;
         _st.BossAllowedId = -1;
+        _st.BossFlee = true;
+        if (_st.BossFleeStartAt < 0f) _st.BossFleeStartAt = now;
         return Leave(server, player, sense, boss, "보스전 포기 — " + reason, now, health: true, bossRetreat: true);
     }
 
@@ -590,7 +641,11 @@ public sealed partial class CombatScriptSkill
         if (!_bossSawAlive)
         {
             ResetBossTargetState();
-            if (!preserveAllowedForSwitch) _st.BossAllowedId = -1;
+            if (!preserveAllowedForSwitch)
+            {
+                AICombatBossRead.ClearActiveBossStatus();
+                _st.BossAllowedId = -1;
+            }
             return;
         }
         _bossSawAlive = false;
@@ -621,6 +676,7 @@ public sealed partial class CombatScriptSkill
             AICombatBossRead.ClearAllowGrace(_bossEntity);
             AICombatBossRead.ClearApproachBlocked(_bossEntity);
             AICombatBossRead.ClearHostEngagement(_bossEntity);
+            AICombatBossRead.ClearBossEntryTilesForBoss(_bossId, _bossArenaTile, _bossEntity);
             AIWayLayer.Memory.ClearBossFledNear(_bossLastPos.x, _bossLastPos.z, 35f);
             AIPlayerSpikeMod.Log($"COMBAT-SCRIPT boss killed fight=#{_st.FightN} {_bossId} at ({_bossLastPos.x:F1},{_bossLastPos.z:F1})");
             Entity expPlayer = player != Entity.Null ? player : _bossPlayer;
@@ -649,6 +705,7 @@ public sealed partial class CombatScriptSkill
         ResetBossTargetState();
         if (!preserveAllowedForSwitch)
         {
+            AICombatBossRead.ClearActiveBossStatus();
             _st.BossAllowed = false;
             _st.BossAllowNoGrace = false;
             _st.BossAllowGraceUntil = -1f;

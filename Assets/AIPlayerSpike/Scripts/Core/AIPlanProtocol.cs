@@ -39,7 +39,7 @@ public sealed class PlanReply
 //         an item stay in the base's chests (at: when the list it saw was made); with "sets":"{\"sets\":[…]}" when it wrote its gear sets, the whole
 //         list as a text (GearSetBook.Receive)
 //   Angle the direction it set for exploring, "explore_angle":{"v":90,"at":<ms>} (null: none — not set, or no angle in the value)
-public sealed class DeepReply { public bool On; public long SeenAt; public int SeenNext; public List<DeepBatch> Gear = new List<DeepBatch>(); public int? Angle; public long AngleAt; }
+public sealed class DeepReply { public bool On; public long SeenAt; public int SeenNext; public List<DeepBatch> Gear = new List<DeepBatch>(); public int? Angle; public long AngleAt; public long FarmReqAt; public string FarmReqWhy = ""; }
 public sealed class DeepBatch { public long At; public List<DeepPieceAnswer> Pieces = new List<DeepPieceAnswer>(); public long StockAt; public List<DeepStockAnswer> Stock = new List<DeepStockAnswer>(); public string Sets; }   // Sets null: none
 // one piece: its ledger number, the item it was shown as, keep / share / unused, the deep thought's words
 public sealed class DeepPieceAnswer { public int N; public string Item = "", Do = "", Why = ""; }
@@ -326,6 +326,13 @@ public static class AIPlanProtocol
             }
         var angle = ExpJson.GetO(o, "explore_angle");
         if (angle != null && ExpJson.TryInt32(angle.TryGetValue("v", out var av) ? av : null, out int degrees) && degrees >= 0 && degrees <= 359) { r.Angle = degrees; r.AngleAt = ExpJson.GetL(angle, "at"); }
+        var farmReq = ExpJson.GetO(o, "farm_request");
+        if (farmReq != null)
+        {
+            long at = ExpJson.GetL(farmReq, "at");
+            string why = ExpJson.GetS(farmReq, "why").Trim();
+            if (at > 0 && !string.IsNullOrEmpty(why)) { r.FarmReqAt = at; r.FarmReqWhy = why; }
+        }
         return r;
     }
     // "g412" → 412

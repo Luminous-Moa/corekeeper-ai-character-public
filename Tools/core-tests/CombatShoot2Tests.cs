@@ -241,6 +241,11 @@ public static class CombatShoot2Tests
                 "CSR R2 Keep shot: never in a side step / back-off / its wind-up or charge");
             Program.Check(!AICombatFire.CommitShot(CommitBodyState.Punish, vuln, 1.2f, true, true, 10f, P, out _, out w) && w == "melee" && AICombatFire.CommitShot(CommitBodyState.Close, vuln, 3f, false, true, 10f, P, out stand, out _) && stand,
                 "CSR R2 the window: with the sword it is struck (Close / Punish); the bow only — shot standing (no walk in)");
+            var recClose = new ChargeView { phase = ChargePhase.Recover, recoverLeft = 1.0f, capKnown = false };
+            Program.Check(AICombatFire.CommitShot(CommitBodyState.Close, recClose, 4.5f, true, true, 10f, P, out stand, out w) && !stand
+                && !AICombatFire.CommitShot(CommitBodyState.Close, vuln, 4.5f, true, true, 10f, P, out _, out w) && w == "melee"
+                && !AICombatFire.CommitShot(CommitBodyState.Punish, recClose, 1.2f, true, true, 10f, P, out _, out w) && w == "melee",
+                "CSR C21-5 CommitShot pursuit: non-vulnerable Close with melee allows walking bow shot; vulnerable Close and Punish stay melee");
             int worst = 0; string runs = "";
             foreach (float y in new[] { -2f, -4f })
             {

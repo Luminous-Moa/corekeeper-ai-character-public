@@ -33,6 +33,8 @@ public static partial class CombatManyTests
         Orbit();
         Golden();
         Strike();
+        Batch2GateAndStand();
+        Batch2OneShot();
         Wiring();
     }
 
@@ -666,5 +668,190 @@ public static partial class CombatManyTests
             "CMY wiring: combatmanyranged.off removed (always enabled); the escape with the other threats only from the many body (others = null elsewhere)");
         Program.Check(many.Contains("_st.Progress(-2,") && many.Contains("RangedStuckSeconds") && many.Contains("ManyAllOff(now, P)"),
             "CMY wiring 3.8: the progress over every threat (id −2), 8 s no damage → leave, OffTarget = all threats");
+    }
+
+    static void Batch2GateAndStand()
+    {
+        var open = Ground(0f, 0f, (x, y) => false);
+        AIGameFacts.Monster(3009, 0, out var gm3009);
+        var cp3009 = CommitProfile.FromFacts(gm3009);
+
+        // S12-1: wall-behind charger + open slime -> global gate opens, slime is targeted and shot
+        var vWall = new ChargeView { phase = ChargePhase.Ready, cooldownLeft = 0.2f, aimAtMe = true, targetKnown = true };
+        bool gWall = AICombatMany.ChargeGlobalShotGateOk(vWall, cp3009, 12.6f, false, false, P);
+        var tS12_1 = new List<ManyThreat>
+        {
+            new ManyThreat { Id = 1, Name = "MushroomEnemy", Kind = ManyKind.Charge, X = 12.6f, Y = 0f, Dist = 12.6f, Zone = P.KeepChargeMin, Danger = P.KeepShotMinTiles, Band = AICombatMany.ManyBand(ManyKind.Charge, 1.5f, 0f, P), Hp = 100, HitsLeft = 4, LineOpen = false, TargetsMe = true, HitIn = 99f, ShotGateOk = false, HasGlobalGate = true, GlobalShotGateOk = gWall, MeleeQuiet = true },
+            Melee(2, 6f, 0f, 0f, 0f, 1.5f, 1.5f),
+        };
+        var oS12_1 = AICombatMany.Frame(new ManyFrameIn { Now = 1f, MeX = 0f, MeY = 0f, WalkEff = P.Walk, T = tS12_1, G = open, CanShoot = true, ShootMax = 10f }, new ManyMemory(), P);
+        Program.Check(gWall && oS12_1.TargetId == 2 && oS12_1.Shoot,
+            $"CMY S12-1: wall-behind charger allows shooting open slime (global={gWall}, target={oS12_1.TargetId}, shoot={oS12_1.Shoot}, why='{oS12_1.ShotWhy}')");
+
+        // S12-2: near imminent !NeedsCapOff charger blocks shooting other targets even when ShotGateOk is true
+        float nearDist = Math.Min(2.0f, cp3009.SafeStart - 0.1f);
+        var vNear = new ChargeView { phase = ChargePhase.Ready, cooldownLeft = 0.2f, aimAtMe = true, targetKnown = true };
+        bool sNear = AICombatMany.ChargeShotGateOk(CommitBodyState.Keep, vNear, cp3009, nearDist, true, 10f, P);
+        bool gNear = AICombatMany.ChargeGlobalShotGateOk(vNear, cp3009, nearDist, false, true, P);
+        var slime2 = Melee(2, 6f, 0f, 0f, 0f, 1.5f, 1.5f); slime2.HitsLeft = 1;
+        var tS12_2 = new List<ManyThreat>
+        {
+            new ManyThreat { Id = 1, Name = "MushroomEnemy", Kind = ManyKind.Charge, X = nearDist, Y = 0f, Dist = nearDist, Zone = P.KeepChargeMin, Danger = P.KeepShotMinTiles, Band = 1.5f, Hp = 100, HitsLeft = 4, LineOpen = true, TargetsMe = true, HitIn = 99f, ShotGateOk = sNear, HasGlobalGate = true, GlobalShotGateOk = gNear, MeleeQuiet = true },
+            slime2,
+        };
+        var oS12_2 = AICombatMany.Frame(new ManyFrameIn { Now = 1f, MeX = 0f, MeY = 0f, WalkEff = P.Walk, T = tS12_2, G = open, CanShoot = true, ShootMax = 10f }, new ManyMemory(), P);
+        Program.Check(sNear && !gNear && oS12_2.TargetId == 2 && !oS12_2.Shoot && oS12_2.ShotWhy == "gate:MushroomEnemy",
+            $"CMY S12-2: near imminent !NeedsCapOff charger blocks other target (shot={sNear}, global={gNear}, target={oS12_2.TargetId}, shoot={oS12_2.Shoot}, why='{oS12_2.ShotWhy}')");
+
+        // S12-3: own target blocked stays blocked even when GlobalShotGateOk is true; passed charger opens global gate
+        var vChgAim = new ChargeView { phase = ChargePhase.Charging, aimAtMe = true, targetKnown = true };
+        bool gChgLive = AICombatMany.ChargeGlobalShotGateOk(vChgAim, cp3009, 5f, false, true, P, chargePassed: false);
+        bool gChgPassed = AICombatMany.ChargeGlobalShotGateOk(vChgAim, cp3009, 5f, false, true, P, chargePassed: true);
+        var tS12_3 = new List<ManyThreat>
+        {
+            new ManyThreat { Id = 1, Name = "MushroomBrute", Kind = ManyKind.Charge, X = 6f, Y = 0f, Dist = 6f, Zone = P.KeepChargeMin, Danger = P.KeepShotMinTiles, Band = AICombatMany.ManyBand(ManyKind.Charge, 1.5f, 0f, P), Hp = 200, HitsLeft = 4, LineOpen = true, TargetsMe = true, HitIn = 99f, ShotGateOk = false, HasGlobalGate = true, GlobalShotGateOk = true, MeleeQuiet = true },
+        };
+        var oS12_3 = AICombatMany.Frame(new ManyFrameIn { Now = 1f, MeX = 0f, MeY = 0f, WalkEff = P.Walk, T = tS12_3, G = open, CanShoot = true, ShootMax = 10f }, new ManyMemory(), P);
+        Program.Check(oS12_3.TargetId == 1 && !oS12_3.Shoot && oS12_3.ShotWhy == "gate:MushroomBrute" && !gChgLive && gChgPassed,
+            $"CMY S12-3: charger target obeys ShotGateOk (shoot={oS12_3.Shoot}, why='{oS12_3.ShotWhy}') and ChargePassed opens global gate (live={gChgLive}, passed={gChgPassed})");
+
+        // C20-1: Stand + !line finds line spot via FindLineSpot, holds spot across frames, clears when LineOpen becomes true
+        var gPillar = Ground(0f, 0f, (x, y) => x == 3 && y == 0);
+        var mLine = new ManyMemory();
+        var foeBlocked = Melee(1, 6f, 0f, 0f, 0f, 1.5f, 1.5f); foeBlocked.LineOpen = false; foeBlocked.Band = 3.5f;
+        var oL1 = AICombatMany.Frame(new ManyFrameIn { Now = 1.0f, MeX = 0f, MeY = 0f, WalkEff = P.Walk, T = new List<ManyThreat> { foeBlocked }, G = gPillar, CanShoot = true, ShootMax = 10f }, mLine, P);
+        int sx1 = mLine.LineSpotX, sy1 = mLine.LineSpotY;
+        bool step1Ok = oL1.Mode == ManyMode.Stand && !oL1.Shoot && Math.Abs(oL1.MoveY) > 0.3f && oL1.MoveAsIs && mLine.LineSpotOn;
+        float mx2 = oL1.MoveX * 0.25f, my2 = oL1.MoveY * 0.25f;
+        var foeBlocked2 = foeBlocked; foeBlocked2.Dist = (float)Math.Sqrt((6f - mx2) * (6f - mx2) + my2 * my2);
+        var oL2 = AICombatMany.Frame(new ManyFrameIn { Now = 1.1f, MeX = mx2, MeY = my2, WalkEff = P.Walk, T = new List<ManyThreat> { foeBlocked2 }, G = gPillar, CanShoot = true, ShootMax = 10f }, mLine, P);
+        bool holdOk = mLine.LineSpotOn && mLine.LineSpotX == sx1 && mLine.LineSpotY == sy1 && oL2.MoveAsIs && oL2.MoveY * oL1.MoveY > 0f;
+        var foeOpen = foeBlocked2; foeOpen.LineOpen = true;
+        var oL3 = AICombatMany.Frame(new ManyFrameIn { Now = 1.2f, MeX = mx2, MeY = my2, WalkEff = P.Walk, T = new List<ManyThreat> { foeOpen }, G = gPillar, CanShoot = true, ShootMax = 10f }, mLine, P);
+        Program.Check(step1Ok && holdOk && !mLine.LineSpotOn && oL3.Shoot,
+            $"CMY C20-1: Stand !line seeks spot ({sx1},{sy1}), holds without flipping, clears on open (step1={step1Ok}, hold={holdOk}, on={mLine.LineSpotOn}, shoot={oL3.Shoot})");
+
+        // C20-2: Stand !line safety guards (SafeRetreat/Reposition/NoStrike/ShotCost/band/damageFloor) and PickStandApproachDir damage-floor avoidance
+        bool ZeroMove(ManyFrameIn fi) { var mm = new ManyMemory(); var oo = AICombatMany.Frame(fi, mm, P); return oo.MoveX == 0f && oo.MoveY == 0f && !mm.LineSpotOn; }
+        var baseIn = new ManyFrameIn { Now = 1f, MeX = 0f, MeY = 0f, WalkEff = P.Walk, T = new List<ManyThreat> { foeBlocked }, G = gPillar, CanShoot = true, ShootMax = 10f };
+        var inSafe = baseIn; inSafe.SafeRetreat = true;
+        var inRepo = baseIn; inRepo.Reposition = true;
+        var inNoSt = baseIn; inNoSt.NoStrike = true;
+        var inCost = baseIn; inCost.ShotCost = (dx, dy) => 1;
+        var gNorthDmg = new CombatGround(7);
+        gNorthDmg.Build(0f, 0f, 0f, (x, y) => x == 3 && y == 0 ? CombatGround.Tile : CombatGround.Open, null, null, (x, y) => y > 0);
+        var mDmg = new ManyMemory();
+        var oDmg = AICombatMany.Frame(new ManyFrameIn { Now = 1f, MeX = 0f, MeY = 0f, WalkEff = P.Walk, T = new List<ManyThreat> { foeBlocked }, G = gNorthDmg, CanShoot = true, ShootMax = 10f }, mDmg, P);
+        var foeNorthBand = Melee(2, 0f, 4.0f, 0f, 0f, 1.5f, 1.5f); foeNorthBand.Band = 3.5f; foeNorthBand.NoTarget = true;
+        var mBand = new ManyMemory();
+        var oBand = AICombatMany.Frame(new ManyFrameIn { Now = 1f, MeX = 0f, MeY = 0f, WalkEff = P.Walk, T = new List<ManyThreat> { foeBlocked, foeNorthBand }, G = gPillar, CanShoot = true, ShootMax = 10f }, mBand, P);
+        var gFrontDmg = new CombatGround(7);
+        gFrontDmg.Build(0f, 0f, 0f, (x, y) => x == 3 && y == 0 ? CombatGround.Tile : CombatGround.Open, null, null, (x, y) => x >= 1 && y == 0);
+        var foeFar = Melee(1, 12f, 0f, 0f, 0f, 1.5f, 1.5f); foeFar.LineOpen = false; foeFar.Band = 3.5f;
+        var oFarDmg = AICombatMany.Frame(new ManyFrameIn { Now = 1f, MeX = 0f, MeY = 0f, WalkEff = P.Walk, T = new List<ManyThreat> { foeFar }, G = gFrontDmg, CanShoot = true, ShootMax = 7f }, new ManyMemory(), P);
+        Program.Check(ZeroMove(inSafe) && ZeroMove(inRepo) && ZeroMove(inNoSt) && ZeroMove(inCost)
+            && oDmg.MoveY < -0.3f && mDmg.LineSpotOn && mDmg.LineSpotY < 0
+            && oBand.MoveY < -0.3f && mBand.LineSpotOn && mBand.LineSpotY < 0
+            && oFarDmg.MoveAsIs && Math.Abs(oFarDmg.MoveY) > 0.2f && !gFrontDmg.IsDamageFloor(CombatGround.TileOf(oFarDmg.MoveX * P.StepLook), CombatGround.TileOf(oFarDmg.MoveY * P.StepLook)),
+            $"CMY C20-2: Stand !line guards + band/damage floor avoided (dmgY={oDmg.MoveY:F2}, bandY={oBand.MoveY:F2}, farMove=({oFarDmg.MoveX:F2},{oFarDmg.MoveY:F2}))");
+
+        // C20-3: wall-gap detour uses BFS first walkable step instead of blocked direct vector + 0.25s fail cooldown
+        var gGap = Ground(0f, 0f, (x, y) => (x <= 2 && y <= 0 && !(x == 0 && y == 0)) || x == -1 || y == 2);
+        var foeGap = Melee(1, 5f, -2f, 0f, 0f, 1.5f, 1.5f); foeGap.LineOpen = false; foeGap.Band = 3.5f;
+        var mGap = new ManyMemory();
+        var oGap1 = AICombatMany.Frame(new ManyFrameIn { Now = 1.0f, MeX = 0f, MeY = 0f, WalkEff = P.Walk, T = new List<ManyThreat> { foeGap }, G = gGap, CanShoot = true, ShootMax = 10f }, mGap, P);
+        bool directBlocked = !gGap.StepOk(0f, 0f, mGap.LineSpotX, mGap.LineSpotY, P.StepLook, out _, out _, out _);
+        var foeGap2 = foeGap; foeGap2.Dist = (float)Math.Sqrt(25f + 9f);
+        var oGap2 = AICombatMany.Frame(new ManyFrameIn { Now = 1.1f, MeX = 0f, MeY = 1f, WalkEff = P.Walk, T = new List<ManyThreat> { foeGap2 }, G = gGap, CanShoot = true, ShootMax = 10f }, mGap, P);
+        int failCalls = 0;
+        var mCool = new ManyMemory();
+        Func<int, float, float, bool> alwaysBlocked = (tid, fx, fy) => { failCalls++; return false; };
+        AICombatMany.Frame(new ManyFrameIn { Now = 1.0f, MeX = 0f, MeY = 0f, WalkEff = P.Walk, T = new List<ManyThreat> { foeBlocked }, G = gPillar, CanShoot = true, ShootMax = 10f, LineFrom = alwaysBlocked }, mCool, P);
+        int c1 = failCalls;
+        AICombatMany.Frame(new ManyFrameIn { Now = 1.1f, MeX = 0f, MeY = 0f, WalkEff = P.Walk, T = new List<ManyThreat> { foeBlocked }, G = gPillar, CanShoot = true, ShootMax = 10f, LineFrom = alwaysBlocked }, mCool, P);
+        int c2 = failCalls;
+        AICombatMany.Frame(new ManyFrameIn { Now = 1.3f, MeX = 0f, MeY = 0f, WalkEff = P.Walk, T = new List<ManyThreat> { foeBlocked }, G = gPillar, CanShoot = true, ShootMax = 10f, LineFrom = alwaysBlocked }, mCool, P);
+        int c3 = failCalls;
+        AICombatMany.Frame(new ManyFrameIn { Now = 1.35f, MeX = 0f, MeY = 1f, WalkEff = P.Walk, T = new List<ManyThreat> { foeBlocked }, G = gPillar, CanShoot = true, ShootMax = 10f, LineFrom = alwaysBlocked }, mCool, P);
+        int c4 = failCalls;
+        Program.Check(mGap.LineSpotOn && mGap.LineSpotX >= 2 && mGap.LineSpotY == 1 && directBlocked && oGap1.MoveY > 0.9f && oGap1.MoveAsIs && oGap2.MoveX > 0.9f
+            && c1 > 0 && c2 == c1 && c3 > c2 && c4 > c3,
+            $"CMY C20-3: wall-gap detour first step ({oGap1.MoveX:F2},{oGap1.MoveY:F2}) -> corner ({oGap2.MoveX:F2},{oGap2.MoveY:F2}) to ({mGap.LineSpotX},{mGap.LineSpotY}), fail cooldown calls {c1}/{c2}/{c3}/{c4}");
+
+        string many = Src("AICombatScriptSkill.Many.cs");
+        Program.Check(many.Contains("t.HasGlobalGate = true;") && many.Contains("t.GlobalShotGateOk = AICombatMany.ChargeGlobalShotGateOk(")
+            && many.Contains("AICombatCommit.ChargePassed(") && many.Contains("FireLineFrom(server, player, sense,") && many.Contains("ManyLineFrom("),
+            "CMY S12/C20 wiring: GlobalShotGateOk (with ChargePassed) and FireLineFrom/ManyLineFrom wired in Many.cs");
+    }
+
+    static void Batch2OneShot()
+    {
+        var open = Ground(0f, 0f, (x, y) => false);
+
+        // C18-1: GuessShotGateOk opens on Ready/After, closes on Windup when targeting me, stays overridden by ApplyRangeDodgeThreat
+        var gThreat = new ManyThreat { Id = 1, Name = "CavelingSkirmisher", Kind = ManyKind.Guess, NoOneShot = true, ShotGateOk = AICombatMany.GuessShotGateOk(RangePhase.Ready, false) };
+        bool readyOpen = gThreat.ShotGateOk;
+        bool afterOpen = AICombatMany.GuessShotGateOk(RangePhase.After, false);
+        bool windupShut = !AICombatMany.GuessShotGateOk(RangePhase.Windup, false);
+        bool windupNotOnMe = AICombatMany.GuessShotGateOk(RangePhase.Windup, true);
+        AICombatMany.ApplyRangeDodgeThreat(ref gThreat, true, true, false, 0f, 1f);
+        Program.Check(readyOpen && afterOpen && windupShut && windupNotOnMe && !gThreat.ShotGateOk && gThreat.Hazard,
+            $"CMY C18-1: GuessShotGateOk ready={readyOpen}, after={afterOpen}, windupShut={windupShut}, notOnMe={windupNotOnMe}, dodgeOverrides={!gThreat.ShotGateOk}");
+
+        // C18-2: OneShotFinishOk allows Melee and plain Guess (HitsLeft==1, HitsICanTake>=3) to bypass own gate/kite while blocking special kinds and unsafe other threats
+        var mOne = Melee(1, 5f, 0f, 0f, 0f, 3.0f, 2.0f); mOne.HitsLeft = 1; mOne.ShotGateOk = false; mOne.Band = 3.5f;
+        var oStand = AICombatMany.Frame(new ManyFrameIn { Now = 1f, MeX = 0f, MeY = 0f, WalkEff = P.Walk, T = new List<ManyThreat> { mOne }, G = open, CanShoot = true, ShootMax = 10f, HitsICanTake = 3 }, new ManyMemory(), P);
+        var gPlain = mOne; gPlain.Kind = ManyKind.Guess; gPlain.NoOneShot = false;
+        var oGuess = AICombatMany.Frame(new ManyFrameIn { Now = 1f, MeX = 0f, MeY = 0f, WalkEff = P.Walk, T = new List<ManyThreat> { gPlain }, G = open, CanShoot = true, ShootMax = 10f, HitsICanTake = 3 }, new ManyMemory(), P);
+
+        // Kite mode: target itself fails KiteShotOk margin, other threat is far and safe -> one-shot bypass shoots
+        var mKiteOne = Melee(1, 2.5f, 0f, 0f, 0f, 4.8f, 2.0f); mKiteOne.HitsLeft = 1; mKiteOne.ShotGateOk = false;
+        var mFarSafe = Melee(2, 8f, 0f, 0f, 0f, 1.5f, 1.5f); mFarSafe.HitsLeft = 4; mFarSafe.ShotGateOk = true;
+        var oKiteOk = AICombatMany.Frame(new ManyFrameIn { Now = 1f, MeX = 0f, MeY = 0f, WalkEff = P.Walk, T = new List<ManyThreat> { mKiteOne, mFarSafe }, G = open, CanShoot = true, ShootMax = 10f, HitsICanTake = 3 }, new ManyMemory(), P);
+
+        // Special kinds blocked: Charge (vuln end), Jump, Shooter, Guess with NoOneShot (GuessJump/GuessCharge/GuessShot)
+        var chg = new ManyThreat { Id = 1, Name = "MushroomBrute", Kind = ManyKind.Charge, X = 5f, Y = 0f, Dist = 5f, Zone = 3f, Danger = 2.5f, Band = 4f, Hp = 10, HitsLeft = 1, LineOpen = true, TargetsMe = true, HitIn = 99f, ShotGateOk = false };
+        var jmp = chg; jmp.Kind = ManyKind.Jump;
+        var sht = chg; sht.Kind = ManyKind.Shooter;
+        var gNo = gPlain; gNo.NoOneShot = true;
+        ManyFrameIn MkIn(List<ManyThreat> list, int hits = 3, Func<float, float, int> cost = null)
+            => new ManyFrameIn { Now = 1f, MeX = 0f, MeY = 0f, WalkEff = P.Walk, T = list, G = open, CanShoot = true, ShootMax = 10f, HitsICanTake = hits, ShotCost = cost };
+        bool noSpecial = !AICombatMany.OneShotFinishOk(MkIn(new List<ManyThreat> { chg }), 0, P)
+            && !AICombatMany.OneShotFinishOk(MkIn(new List<ManyThreat> { jmp }), 0, P)
+            && !AICombatMany.OneShotFinishOk(MkIn(new List<ManyThreat> { sht }), 0, P)
+            && !AICombatMany.OneShotFinishOk(MkIn(new List<ManyThreat> { gNo }), 0, P);
+
+        // Safety blocks: HitsICanTake <= 2 / 0, other gate shut, other in Danger (Stand/StandFast/Cornered), other kite shortfall, ShotCost(0,0) > 0
+        var oCareful = AICombatMany.Frame(MkIn(new List<ManyThreat> { mOne }, hits: 2), new ManyMemory(), P);
+        var oUnknown = AICombatMany.Frame(MkIn(new List<ManyThreat> { mOne }, hits: 0), new ManyMemory(), P);
+        var oShotCost = AICombatMany.Frame(MkIn(new List<ManyThreat> { mOne }, hits: 3, cost: (x, y) => 1), new ManyMemory(), P);
+        var mOtherGateShut = Melee(2, 6f, 0f, 0f, 0f, 1.5f, 1.5f); mOtherGateShut.HitsLeft = 4; mOtherGateShut.ShotGateOk = false;
+        var oOtherGate = AICombatMany.Frame(MkIn(new List<ManyThreat> { mOne, mOtherGateShut }), new ManyMemory(), P);
+        var mStandDanger = Melee(2, 4.0f, 0f, 0f, 0f, 1.5f, 1.5f); mStandDanger.HitsLeft = 4; mStandDanger.ShotGateOk = true; mStandDanger.Band = 3.5f; mStandDanger.Danger = 4.5f; mStandDanger.TargetsMe = true;
+        var oStandDanger = AICombatMany.Frame(MkIn(new List<ManyThreat> { mOne, mStandDanger }), new ManyMemory(), P);
+        var mOtherDanger = Melee(2, 1.8f, 0f, 0f, 0f, 6.0f, 2.0f); mOtherDanger.HitsLeft = 4; mOtherDanger.ShotGateOk = true; mOtherDanger.TargetsMe = true;
+        var oOtherDanger = AICombatMany.Frame(MkIn(new List<ManyThreat> { mOne, mOtherDanger }), new ManyMemory(), P);
+        var gBox = Ground(0f, 0f, (x, y) => Math.Abs(x) >= 1 || Math.Abs(y) >= 1);
+        var mCornerDanger = Melee(2, 1.8f, 0f, 0f, 0f, 3.0f, 2.0f); mCornerDanger.HitsLeft = 4; mCornerDanger.ShotGateOk = true; mCornerDanger.TargetsMe = true;
+        var mCornerMem = new ManyMemory();
+        var cornerIn = new ManyFrameIn { Now = 0f, MeX = 0f, MeY = 0f, WalkEff = P.Walk, T = new List<ManyThreat> { mKiteOne, mCornerDanger }, G = gBox, CanShoot = true, ShootMax = 10f, HitsICanTake = 3, HasMelee = false };
+        AICombatMany.Frame(cornerIn, mCornerMem, P);
+        cornerIn.Now = P.ManyCornerSeconds + 0.1f;
+        var oCornerDanger = AICombatMany.Frame(cornerIn, mCornerMem, P);
+        var mOtherKiteBad = Melee(2, 2.6f, 0f, 0f, 0f, 4.8f, 2.0f); mOtherKiteBad.HitsLeft = 4; mOtherKiteBad.ShotGateOk = true;
+        var oOtherKite = AICombatMany.Frame(MkIn(new List<ManyThreat> { mKiteOne, mOtherKiteBad }), new ManyMemory(), P);
+
+        Program.Check(oStand.Shoot && oGuess.Shoot && oKiteOk.Mode == ManyMode.Kite && oKiteOk.Shoot && noSpecial
+            && !oCareful.Shoot && !oUnknown.Shoot && !oShotCost.Shoot
+            && oOtherGate.Mode == ManyMode.Stand && !oOtherGate.Shoot
+            && oStandDanger.Mode == ManyMode.Stand && !oStandDanger.Shoot
+            && oOtherDanger.Mode == ManyMode.StandFast && !oOtherDanger.Shoot
+            && oCornerDanger.Mode == ManyMode.Cornered && !oCornerDanger.Shoot
+            && !oOtherKite.Shoot,
+            $"CMY C18-2: one-shot finish melee={oStand.Shoot}, guess={oGuess.Shoot}, kite={oKiteOk.Shoot}, noSpecial={noSpecial}, standBlock={!oOtherGate.Shoot && !oStandDanger.Shoot}, standFastBlock={!oOtherDanger.Shoot}, corneredBlock={oCornerDanger.Mode == ManyMode.Cornered && !oCornerDanger.Shoot}");
+
+        string many = Src("AICombatScriptSkill.Many.cs");
+        Program.Check(many.Contains("AICombatMany.GuessShotGateOk(") && many.Contains("t.NoOneShot = true;") && many.Contains("f.Kind != null && !f.Kind.Melee") && many.Contains("_st.HitsICanTakeNow"),
+            "CMY C18 wiring: GuessShotGateOk, NoOneShot (incl. non-melee Guess), and _st.HitsICanTakeNow wired in Many.cs");
     }
 }

@@ -174,6 +174,8 @@ public static class AIActions
     {
         AIBody.InventoryCounts(server, player).TryGetValue(c.itemId, out int have);
         if (have <= 0) return "먹을 것이 이미 없음";
+        if (AIVitals.IsInstantHealingPotionOnCooldown(server, player, c.itemId, c.itemVariation, out float cd))
+            return $"치유 물약 재사용 대기 중({cd:F1}초 남음)";
         return null;
     }
 

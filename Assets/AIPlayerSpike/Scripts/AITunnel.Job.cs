@@ -104,9 +104,25 @@ public static partial class AITunnel
         private readonly Func<int2, FillKind, bool> banFill;
         private readonly Dictionary<ObjectID, bool> explosiveObj = new Dictionary<ObjectID, bool>();
         private readonly TunnelPlan plan = new TunnelPlan();
-        private readonly HashSet<int2> visited = new HashSet<int2>();
-        private readonly HashSet<int2> toolShort = new HashSet<int2>();
-        private readonly HashSet<int2> immuneWalls = new HashSet<int2>();
+        // The tile sets of this job's own single search (NewSearch); null before it and after ReleaseSearch.
+        private HashSet<int2> visited, toolShort, immuneWalls;
+        private JobScratch scratch;
+        private static readonly HashSet<int2> NoTiles = new HashSet<int2>();
+        internal sealed class JobScratch
+        {
+            internal readonly HashSet<int2> Visited = new HashSet<int2>(), ToolShort = new HashSet<int2>(), ImmuneWalls = new HashSet<int2>();
+            internal const int PoolMax = 8, KeepMaxTiles = 1 << 14;
+            static readonly Stack<JobScratch> _pool = new Stack<JobScratch>();
+            internal static int Pooled => _pool.Count;
+            internal static JobScratch Take() => _pool.Count > 0 ? _pool.Pop() : new JobScratch();
+            internal static void Give(JobScratch s)
+            {
+                if (s.Visited.Count > KeepMaxTiles || _pool.Count >= PoolMax || _pool.Contains(s)) return;
+                s.Visited.Clear(); s.ToolShort.Clear(); s.ImmuneWalls.Clear();
+                _pool.Push(s);
+            }
+            internal static void ClearPool() => _pool.Clear();
+        }
         private readonly System.Diagnostics.Stopwatch searchTime = new System.Diagnostics.Stopwatch();
         private int unknown, toolShortN, immuneWallN, phase, fillIndex;
         private string reason = "", reasonShape = "", fillRisk = "";
@@ -134,6 +150,17 @@ public static partial class AITunnel
             finishedValidationCompleted = batch.ValidationCompleted;
             batch.Release();
         }
+        // The single search's tables back to their pools, once: at the job's end, Abandon or the batch's Release, whichever comes first.
+        internal void ReleaseSearch()
+        {
+            var s = scratch; if (s == null) return;
+            scratch = null;
+            batch.SearchReturned(this);
+            search.Release();
+            if (PlanBatch.KeepVisited) return;
+            visited = null; toolShort = null; immuneWalls = null;
+            JobScratch.Give(s);
+        }
         public void Abandon()
         {
             try
@@ -143,6 +170,7 @@ public static partial class AITunnel
             }
             finally
             {
+                ReleaseSearch();
                 ReleaseOwnedBatch();
             }
         }
@@ -268,7 +296,7 @@ public static partial class AITunnel
                     bool validated = StepValidation(Math.Min(32, workBudget - LastStepWork));
                     LastStepWork += LastValidationWork;
                     if (!validated) return false;
-                    if (Changed) { Result = null; BlockKind = AITunnelSearch.PlanBlockKind.None; UnseenBlocked = false; ReleaseOwnedBatch(); IsCompleted = true; return true; }
+                    if (Changed) { Result = null; BlockKind = AITunnelSearch.PlanBlockKind.None; UnseenBlocked = false; ReleaseSearch(); ReleaseOwnedBatch(); IsCompleted = true; return true; }
                     phase = 10;
                     continue;
                 }
@@ -352,6 +380,7 @@ public static partial class AITunnel
                         LastBlockKind = BlockKind;
                         Result = found == null ? null : plan;
                         if (noFillJob != null) FillShortResult();
+                        ReleaseSearch();
                         ReleaseOwnedBatch();
                         IsCompleted = true;
                         break;
@@ -362,10 +391,15 @@ public static partial class AITunnel
 
         private int Hits(PlanBatch.TileFact f) => batch.HitsOf(f, plan.damage);
 
-        private AITunnelSearch.FindAvoidingEdgeJob NewSearch() =>
-            new AITunnelSearch.FindAvoidingEdgeJob((batch.Start.x, batch.Start.y), (target.x, target.y),
+        private AITunnelSearch.FindAvoidingEdgeJob NewSearch()
+        {
+            var s = batch.Pooled ? JobScratch.Take() : new JobScratch();
+            visited = s.Visited; toolShort = s.ToolShort; immuneWalls = s.ImmuneWalls;
+            if (batch.Pooled) { scratch = s; batch.SearchTaken(this); }
+            return new AITunnelSearch.FindAvoidingEdgeJob((batch.Start.x, batch.Start.y), (target.x, target.y),
                 batch.WinLo, batch.WinHi,
-                (x, y) => Cost(new int2(x, y)), OpensEdgeAt, strictEdge: strictEdge);
+                (x, y) => Cost(new int2(x, y)), OpensEdgeAt, strictEdge: strictEdge, pooled: batch.Pooled);
+        }
 
         // ---- 모드성능 S4 (설계 2-A, AIWindowLeg): the window's first leg
         public static string WindowCutWords(int r) => $"; 판단 창(반경 {r}칸) 안에서 본 것이며 창 밖으로 돌아오는 길은 계산하지 않음";
@@ -681,11 +715,12 @@ public static partial class AITunnel
         // order). A merged search: its separate search's set, built once from the shared expansion's records when the
         // search finished (mergesearch-review 1: a HashSet, no allocation per call). Read only.
         // alloc1 A3: built at the first read (the shared expansions only grow: the prefix it reads is the one at the finish)
+        // A pooled single search's set can be read until ReleaseSearch; after it a read throws.
         internal IReadOnlyCollection<int2> Visited
         {
             get
             {
-                if (merged == null || !mergedFinished) return visited;
+                if (merged == null || !mergedFinished) return search == null ? NoTiles : visited ?? throw new ObjectDisposedException(nameof(PlanJob));
                 if (mergedVisited == null)
                 {
                     mergedVisited = new HashSet<int2>();

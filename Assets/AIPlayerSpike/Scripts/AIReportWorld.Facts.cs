@@ -293,6 +293,7 @@ internal static class AIReportWorldGather
                 PlanText = f.FarmPlanText ?? "",
                 FixNotes = FarmFacts.CopyFixNotes(f.FarmFixNotes),
                 TileFails = f.FarmTileFails ?? new List<FarmTileFailFact>(),
+                Deep = f.FarmDeep,
             };
         }
         else
@@ -303,7 +304,8 @@ internal static class AIReportWorldGather
                 f.CanFarmWhy == null,
                 f.FarmPlanText,
                 f.FarmFixNotes,
-                f.FarmTileFails);
+                f.FarmTileFails,
+                f.FarmDeep);
         }
 
         return new ReportWorldFacts

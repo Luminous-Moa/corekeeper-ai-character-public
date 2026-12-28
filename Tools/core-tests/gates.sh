@@ -87,6 +87,7 @@ gate bridge-wiring 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/bridge-wiring.te
 if [ -f "$KG_DATA/current.txt" ]; then gate strategy 'STRATEGY: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/strategy.test.mjs"; else line strategy "SKIPPED (no KG data at $KG_DATA)"; fi
 if [ -f "$KG_DATA/current.txt" ]; then gate surface-multiturn '# pass [1-9][0-9]*' node --test --test-reporter=tap "$ROOT/Tools/ai-bridge/test/surface-multiturn.test.mjs"; else line surface-multiturn "SKIPPED (no KG data at $KG_DATA)"; fi
 if [ -f "$KG_DATA/current.txt" ]; then gate strategy-watch '# pass [1-9][0-9]*' node --test --test-reporter=tap "$ROOT/Tools/ai-bridge/test/strategy-watch.test.mjs"; else line strategy-watch "SKIPPED (no KG data at $KG_DATA)"; fi
+gate explore-dir 'EXPLORE DIR: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/explore-dir.test.mjs"
 gate llm-run 'LLM RUN: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/llm-run.test.mjs"
 gate llm-secrets 'LLM SECRETS: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/llm-secrets.test.mjs"
 gate llm-api 'LLM API: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/llm-api.test.mjs"
@@ -102,6 +103,7 @@ if [ -f "$KG_DATA/current.txt" ]; then gate role-check-wiring 'ROLE CHECK WIRING
 if [ -f "$KG_DATA/current.txt" ]; then gate fail-recheck-wiring 'FAIL RECHECK WIRING CHECKS OK' node "$ROOT/Tools/ai-bridge/test/fail-recheck-wiring.test.mjs"; else line fail-recheck-wiring "SKIPPED (no KG data at $KG_DATA)"; fi   # fail-recheck.mjs in bridge.mjs: asked once more before the role check, the role turn with the facts only, the mark file, members
 if [ -f "$KG_DATA/current.txt" ]; then gate lastjoin 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/lastjoin.test.mjs"; else line lastjoin "SKIPPED (no KG data at $KG_DATA)"; fi   # 접속 끝 지시 처리 (lastjoin.mjs): the hint rules, the index's switch, off = the base commit's bytes
 gate bridge-judge 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/judge.test.mjs"   # 기지범위LLM S3: POST /v1/judge with a fake CLI (shape, busy per world, time limit, bad / late answers)
+if [ -f "$KG_DATA/current.txt" ]; then gate farm-plan '# pass [1-9][0-9]*' node --test --test-reporter=tap "$ROOT/Tools/ai-bridge/test/farm-plan.test.mjs"; else line farm-plan "SKIPPED (no KG data at $KG_DATA)"; fi
 gate judge-run 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/judge-run.test.mjs"   # 기지범위LLM S3: judge-run.mjs end to end with a fake CLI, the C# score, the JS/C# answer reading parity
 gate front-default 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/front-default.test.mjs"   # the memory front on by default (2026-11-17), the off paths
 gate memdb-reader 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/memdb.test.mjs"   # 기억 통합 SQLite A: the bridge read-only reader (node:sqlite) while the C# writer (core-tests --memdb-stream) writes in WAL; e2e restart; R3

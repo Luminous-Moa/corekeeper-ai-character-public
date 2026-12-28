@@ -488,6 +488,29 @@ public static class AICombatArms
         return true;
     }
 
+    private static List<CombatSlotItem> ReadHotbarSlots(DynamicBuffer<ContainedObjectsBuffer> buf)
+    {
+        var bar = new List<CombatSlotItem>(10);
+        for (int i = 0; i < 10 && i < buf.Length; i++)
+        {
+            var it = new CombatSlotItem { Empty = buf[i].objectID == ObjectID.None };
+            if (!it.Empty)
+            {
+                var info = PugDatabase.GetObjectInfo(buf[i].objectID, buf[i].variation);
+                string type = info != null ? info.objectType.ToString() : "";
+                it.Arm = info != null && (AIHandCapabilities.IsHandTool(type, buf[i].objectID.ToString()) || AICombatDecide.DamagingTool(type));
+                it.Weapon = info != null && AIHandCapabilities.IsWeapon(type);
+                it.Gear = info != null && AIHandCapabilities.IsGearKind(type);
+                it.Broken = PlayerController.ItemIsBroken(buf[i].objectData);
+            }
+            bar.Add(it);
+        }
+        return bar;
+    }
+
+    private static void NoteSlotSwap(int hot, ContainedObjectsBuffer a, int from, ContainedObjectsBuffer b)
+        => AIMaintenance.NoteSwap(hot, a, from, b);
+
     // ---- one bag slot into the hotbar, as a player drags it (the slots' contents are swapped, the way AIBody's weapon swap
     // does): the slot is Core's AICombatDecide.HotbarRoom (prefer → empty → last plain slot → last broken weapon / tool;
     // never keep / keep2, the held slot or gear). A hotbar slot is returned as it is. -1: no room.
@@ -500,28 +523,56 @@ public static class AICombatArms
         var buf = em.GetBuffer<ContainedObjectsBuffer>(player);
         if (from >= buf.Length || buf[from].objectID == ObjectID.None) return -1;
         int held = AIBody.HeldHotbarSlot(em, player);
-        // 검수 S4 / S5: the choice is Core's (AICombatDecide.HotbarRoom); here only the slots are read
-        var bar = new List<CombatSlotItem>(10);
-        for (int i = 0; i < 10 && i < buf.Length; i++)
-        {
-            var it = new CombatSlotItem { Empty = buf[i].objectID == ObjectID.None };
-            if (!it.Empty)
-            {
-                var info = PugDatabase.GetObjectInfo(buf[i].objectID, buf[i].variation);
-                string type = info != null ? info.objectType.ToString() : "";
-                it.Arm = info != null && (AIHandCapabilities.IsHandTool(type, buf[i].objectID.ToString()) || AICombatDecide.DamagingTool(type));
-                it.Gear = info != null && AIHandCapabilities.IsGearKind(type);
-                it.Broken = PlayerController.ItemIsBroken(buf[i].objectData);
-            }
-            bar.Add(it);
-        }
+        var bar = ReadHotbarSlots(buf);
         int hot = AICombatDecide.HotbarRoom(bar, keep, keep2, held, prefer);
         if (hot < 0) return -1;
         var a = buf[hot]; var b = buf[from];
         AIQuickStack.SwapSlots(em, player, buf, hot, from);
-        AIMaintenance.NoteSwap(hot, a, from, b);
+        NoteSlotSwap(hot, a, from, b);
         swap = $"moved {b.objectID} from bag slot {from} into hotbar slot {hot} ({(a.objectID == ObjectID.None ? "it was empty" : a.objectID + " went to slot " + from)})";
         return hot;
+    }
+
+    // Moves a bag food slot into a temporarily borrowed hotbar slot when HotbarRoom finds no room.
+    public static int ToHotbarTempEat(World server, Entity player, int from, int keep, int keep2, out InventoryStamp displacedStamp, out string swap)
+    {
+        displacedStamp = default;
+        swap = "";
+        if (server == null || !server.IsCreated) return -1;
+        var em = server.EntityManager;
+        if (from < 0 || !em.Exists(player) || !em.HasBuffer<ContainedObjectsBuffer>(player)) return -1;
+        if (from < 10) return from;
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(player);
+        if (from >= buf.Length || buf[from].objectID == ObjectID.None) return -1;
+        int held = AIBody.HeldHotbarSlot(em, player);
+        var bar = ReadHotbarSlots(buf);
+        int hot = AICombatDecide.HotbarTempEatRoom(bar, keep, keep2, held);
+        if (hot < 0) return -1;
+        var a = buf[hot]; var b = buf[from];
+        displacedStamp = AIInventory.Stamp(a);
+        AIQuickStack.SwapSlots(em, player, buf, hot, from);
+        NoteSlotSwap(hot, a, from, b);
+        swap = $"temp-eat {b.objectID} bag{from}<->hot{hot} ({a.objectID})";
+        return hot;
+    }
+
+    // Restores a temporarily displaced hotbar item after verifying both slots via InventoryStamp.
+    public static bool RestoreTempEatSlot(World server, Entity player, int hotbarSlot, int bagSlot, in InventoryStamp expectedDisplaced, ObjectID foodId, int foodVar, out string note)
+    {
+        note = "";
+        if (server == null || !server.IsCreated) { note = "no-world"; return false; }
+        var em = server.EntityManager;
+        if (player == Entity.Null || !em.Exists(player) || !em.HasBuffer<ContainedObjectsBuffer>(player)) { note = "no-player"; return false; }
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(player);
+        if (hotbarSlot < 0 || hotbarSlot >= 10 || hotbarSlot >= buf.Length || bagSlot < 10 || bagSlot >= buf.Length) { note = "slot-range"; return false; }
+        var curBag = AIInventory.Stamp(buf[bagSlot]);
+        var curHot = AIInventory.Stamp(buf[hotbarSlot]);
+        if (!AICombatDecide.TempEatRestoreOk(curBag, expectedDisplaced, curHot, (int)foodId, foodVar, out string why)) { note = why; return false; }
+        var a = buf[hotbarSlot]; var b = buf[bagSlot];
+        AIQuickStack.SwapSlots(em, player, buf, hotbarSlot, bagSlot);
+        NoteSlotSwap(hotbarSlot, a, bagSlot, b);
+        note = $"restored {(ObjectID)expectedDisplaced.Id} bag{bagSlot}->hot{hotbarSlot}";
+        return true;
     }
 
     // ---- the eat (the user's no-waste rule): the healing foods on hand, one entry per kind (its first slot, hotbar first),
@@ -537,34 +588,75 @@ public static class AICombatArms
         var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
         int end = AIBody.MainEnd(em, player, buf.Length);
         bool poisoned = IsPoisonedHealingReduced(server, player);
-        var seen = new HashSet<long>();
+        var seenIdx = new Dictionary<long, int>();
         for (int k = 0; k < end; k++)
         {
             var it = buf[k];
             if (it.objectID == ObjectID.None) continue;
             long key = ((long)it.objectID << 16) | (uint)(it.variation & 0xffff);
-            if (seen.Contains(key)) continue;
+            if (seenIdx.TryGetValue(key, out int existingIdx))
+            {
+                if (existingIdx >= 0)
+                {
+                    var prev = res[existingIdx];
+                    prev.Amount += Math.Max(1, it.amount);
+                    res[existingIdx] = prev;
+                }
+                continue;
+            }
             var info = PugDatabase.GetObjectInfo(it.objectID, it.variation);
-            if (info == null || info.objectType != ObjectType.Eatable) continue;
-            seen.Add(key);
-            // 재확인 S7: the conditions the game gives on eating — raw: the food's conditionData; cooked: Core's
-            // CookedConditions over the dish and its two ingredients (GameConds). Not readable → left out, said once.
+            if (info == null || info.objectType != ObjectType.Eatable) { seenIdx[key] = -1; continue; }
             var conds = GameConds(server, player, it.objectID, it.variation, out string skip);
-            if (conds == null) { if (_skipSaid.Add(it.objectID + ":" + it.variation)) AIPlayerSpikeMod.Log($"COMBAT-SCRIPT eat food {it.objectID}:{it.variation} left out of the eat candidates: {skip}"); continue; }
+            if (conds == null)
+            {
+                seenIdx[key] = -1;
+                if (_skipSaid.Add(it.objectID + ":" + it.variation)) AIPlayerSpikeMod.Log($"COMBAT-SCRIPT eat food {it.objectID}:{it.variation} left out of the eat candidates: {skip}");
+                continue;
+            }
             bool hot = false, hurts = false;
             foreach (var c in conds)
             {
                 if ((c.id == "HealOverTime" || c.id == "HealOverTimePercentage") && c.value > 0) hot = true;
                 if (c.value < 0 && (c.id == "HealthAddition" || c.id == "HealthAdditionPercentage" || c.id == "HealOverTime")) hurts = true;
             }
-            if (hurts) continue;
+            if (hurts) { seenIdx[key] = -1; continue; }
             int heal = AICombatDecide.FoodHeal(conds, maxHp, effectivenessPct, CombatScriptParams.Default.EatHotExtraTicks, poisoned);
-            if (heal <= 0) continue;
-            // 재검수 N2: a drink that heals and fills no hunger (HeartberrySoda, DistilledSlime) is a potion too
-            res.Add(new CombatFood { Slot = k, Id = it.objectID.ToString(), Variation = it.variation, Heal = heal, HealsOverTime = hot,
-                Medicine = StepHealRule.IsMedicine(it.objectID.ToString(), true, AIFood.HungerAdd(server, it.objectID, it.variation)) });
+            if (heal <= 0) { seenIdx[key] = -1; continue; }
+            seenIdx[key] = res.Count;
+            res.Add(new CombatFood
+            {
+                Slot = k,
+                Id = it.objectID.ToString(),
+                Variation = it.variation,
+                Heal = heal,
+                HealsOverTime = hot,
+                Medicine = StepHealRule.IsMedicine(it.objectID.ToString(), true, AIFood.HungerAdd(server, it.objectID, it.variation)),
+                Amount = Math.Max(1, it.amount),
+            });
         }
         return res;
+    }
+
+    // Returns remaining seconds on the shared healing potion cooldown timer, or 0 when ready/unavailable.
+    public static float HealingPotionCooldownLeft(World server, Entity player)
+    {
+        if (server == null || !server.IsCreated || player == Entity.Null) return 0f;
+        try
+        {
+            if (!AIMotion.TryServerTick(server, out var tick)) return 0f;
+            uint rate = AIMotion.TickRate(server);
+            if (rate == 0) return 0f;
+            var em = server.EntityManager;
+            if (!em.Exists(player) || !em.HasBuffer<SyncedPlayerSharedCooldownTimersCD>(player)) return 0f;
+            var b = em.GetBuffer<SyncedPlayerSharedCooldownTimersCD>(player, true);
+            int idx = (int)SyncedSharedCooldownType.HealingPotion;
+            if (idx < 0 || idx >= b.Length) return 0f;
+            var t = b[idx].cooldown;
+            if (!t.isRunning) return 0f;
+            int rem = (int)t.targetTicks - t.GetElapsedTicks(tick);
+            return rem > 0 ? rem / (float)rate : 0f;
+        }
+        catch { return 0f; }
     }
     // Returns true when live Poisoned reduces all healing (instant and over-time) to 25% without poison immunity.
     public static bool IsPoisonedHealingReduced(World server, Entity player)

@@ -1711,6 +1711,7 @@ public static partial class AIPlanner
         if (code == 409) { _pendingTrigger = d.Trigger; if (_pendingTrigger == d.Trigger) { S._pendingIsReask = d.IsReask; S._pendingIsBackoff = d.IsBackoff; } _retryAt = now + 5f; return; }
         DeepGearApply(server, player, reply.Deep);
         AIFarExplore.TakeDeep(reply.Deep);
+        AIBasePlan.TakeDeepFarmRequest(server, AIAgent.Cur?.Id, reply.Deep);
         if (!string.IsNullOrEmpty(error) && error != "null")
         {
             Failed++;

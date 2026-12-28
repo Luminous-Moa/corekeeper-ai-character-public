@@ -222,8 +222,8 @@ public static class RecWriterTests
             Program.Check(exp.Contains("Writer = AIRecords.Writer, Prof = AIRecords.Prof") && exp.Contains("AIRecords.WaitUnder(r.Dir, \"fight tally\")"),
                 "RW7b. the mod's recorders use the shared writer; the first fight tally read waits for the folder's writes");
             Program.Check(!mem.Contains("File.Delete(_path)") && mem.Contains("AIRecords.Writer.Replace(_path, json") && !known.Contains("File.Delete(s.path)") && known.Contains("AIRecords.Writer.Replace(s.path, json")
-                && travel.Contains("AIRecords.Writer.Replace(s.Path, SerializeTravel(d)") && travel.Contains("() => JsonUtility.ToJson(d)") && !travel.Contains("File.WriteAllText(s.Path"),
-                "RW7c. memory.json, known.json, travel-memory.json: snapshot on the main thread, travel JSON serialized lazily on the writer with isolated closure, file swapped in by the writer (no delete+move gap)");
+                && travel.Contains("AIRecords.Writer.Replace(s.Path, WriteTravel(snap, d), Encoding.UTF8, null, MarkTravelDirty(s, savedGen, hadExitDirty), GiveBack(snap));") && travel.Contains("w => AITravelSave.Write(w, snap, JsonUtility.ToJson(rest))") && !travel.Contains("File.WriteAllText(s.Path"),
+                "RW7c. memory.json, known.json, travel-memory.json: snapshot on the main thread, travel JSON written on the writer from a snapshot it gives back, file swapped in by the writer (no delete+move gap)");
             Program.Check(mem.IndexOf("_dirty = false;", mem.IndexOf("string json = JsonUtility.ToJson(d);", StringComparison.Ordinal), StringComparison.Ordinal) > 0
                 && known.Contains("s.dirty = false;\r\n            s.lastSave") | known.Contains("s.dirty = false;\n            s.lastSave"),
                 "RW7d. the dirty flag goes down with the snapshot");
@@ -251,6 +251,7 @@ public static class RecWriterTests
 
         Impl2();
         Impl3();
+        StreamedReplace();
     }
 
     // 구현 2 (impl-1-review.md 1-4): locked files, the move-aside swap, append retries and failures, the barrier, a dead
@@ -529,6 +530,94 @@ public static class RecWriterTests
             Program.Check(rec.Contains("if (ok && path != null && !System.IO.File.Exists(path) && System.IO.File.Exists(path + \".old\"))"),
                 "RW17b. review R2: the .old put-back only after a wait that finished");
             Program.Check(pl.Contains("buildMs={reportMs:F1}{buildExtra}\"") && pl.Contains("AIPlanReport.Lap.Top(3)"), "RW17c. the sent line carries cpuMs, gc and (from 50 ms) the largest parts");
+        }
+    }
+
+    // a replace whose text is written straight into the file: what it reads is given back once, after its last use, on every way
+    static void StreamedReplace()
+    {
+        var log = new List<string>();
+        void Log(string t) { lock (log) log.Add(t); }
+        string Said() { lock (log) { string t = string.Join(",", log); log.Clear(); return t; } }
+        // writes text; the first `failures` runs fail half way with an IO error
+        Func<TextWriter, long> Body(string text, int failures = 0, string name = "write")
+        {
+            int runs = 0;
+            return o => { Log(name); o.Write(text); if (runs++ < failures) { o.Flush(); throw new IOException("test: half way"); } return text.Length; };
+        }
+
+        // ---------------------------------------------------------------- RW18 the snapshot is given back once
+        {
+            string d = NewDir("stream");
+            string p = Path.Combine(d, "travel-memory.json"), whole = Path.Combine(d, "whole.json");
+            var w = new AIRecordWriter(true) { RetryDelaysMs = new[] { 1, 1 }, BeforeSwap = _ => Log("swap") };
+            Action Done(AIRecordWriter by) => () => Log(by.Done < by.Posted ? "done" : "done after the item was");
+            w.Replace(p, Body("{\"a\":\"가나\"}"), System.Text.Encoding.UTF8, null, null, Done(w));
+            string ok = Said();
+            File.WriteAllText(whole, "{\"a\":\"가나\"}", System.Text.Encoding.UTF8);
+            Program.Check(ok == "write,swap,done" && File.ReadAllBytes(p).SequenceEqual(File.ReadAllBytes(whole)) && File.ReadAllBytes(p)[0] == 0xEF,
+                $"RW18a. sync: written, swapped in, then given back; the bytes (with the byte order mark) are those of a write of the whole text ({ok})");
+            w.BeforeSwap = _ => { Log("swap"); throw new IOException("test: no swap"); };
+            w.Replace(p, Body("new"), System.Text.Encoding.UTF8, null, _ => Log("failed"), Done(w));
+            string noSwap = Said();
+            Program.Check(noSwap == "write,swap,swap,swap,failed,done" && File.ReadAllBytes(p).SequenceEqual(File.ReadAllBytes(whole)),
+                $"RW18b. sync, the swap fails for good: the text is written once, handed back failed, given back once; the file is as it was ({noSwap})");
+        }
+        {
+            string d = NewDir("stream-thread");
+            string p = Path.Combine(d, "travel-memory.json"), other = Path.Combine(d, "other.json");
+            int swapFails = 1;
+            var gate = new ManualResetEventSlim(false);
+            var w = new AIRecordWriter(false) { RetryDelaysMs = new[] { 1, 1 } };
+            w.BeforeSwap = t => { if (t != p + ".tmp") return; Log("swap"); if (swapFails-- > 0) throw new IOException("test: once"); };
+            w.BeforeWrite = (path, t) => { if (path == other) gate.Wait(5000); };
+            Action Done(string name = "done") => () => Log(w.Done < w.Posted ? name : name + " after the item was");
+            w.Replace(p, Body("one", 1), null, null, null, Done()); w.Flush(5000);
+            string retried = Said();
+            Program.Check(retried == "write,write,swap,swap,done" && File.ReadAllText(p) == "one" && w.Retries == 2 && w.Failures == 0,
+                $"RW18c. an IO error half way through the text, then one at the swap: written again from the start, given back after the last retry only ({retried})");
+            w.Append(other, "x");
+            SpinUntil(() => w.Queued == 0);   // the writer took it and waits at the gate
+            w.Replace(p, Body("two", 0, "write2"), null, null, null, Done("done2"));
+            w.Replace(p, Body("three", 0, "write3"), null, null, null, Done("done3"));
+            string held = Said();
+            gate.Set(); w.Flush(5000);
+            string overtaken = Said();
+            Program.Check(held == "" && overtaken == "done2,write3,swap,done3" && w.Skipped == 1 && File.ReadAllText(p) == "three",
+                $"RW18d. overtaken in the queue: never written, given back once ({overtaken})");
+            w.Replace(p, Body("four", 9), null, null, _ => Log("failed"), Done()); w.Flush(5000);
+            w.Pump(null);
+            string failed = Said();
+            Program.Check(failed == "write,write,write,done,failed" && File.ReadAllText(p) == "three" && w.Failures == 1,
+                $"RW18e. fails for good: given back once after the last try, handed back failed at Pump; the file is as it was ({failed})");
+            w.Replace(p, (TextWriter o) => { Log("write"); o.Write("{"); throw new FormatException("test: not a text"); }, null, null, _ => Log("failed"), Done()); w.Flush(5000);
+            var notes = new List<string>(); w.Pump(notes.Add);
+            string thrown = Said();
+            Program.Check(thrown == "write,done,failed" && File.ReadAllText(p) == "three" && notes.Exists(n => n.Contains("serializing")),
+                $"RW18f. a text that cannot be made is not tried again ({thrown}; {string.Join(" | ", notes)})");
+            w.Stop(2000);
+        }
+        {
+            string d = NewDir("stream-dead");
+            string p = Path.Combine(d, "travel-memory.json");
+            var w = new AIRecordWriter(false) { MaxRestarts = 1, OnDequeue = () => throw new InvalidOperationException("test: the thread dies"), BeforeSwap = _ => Log("swap") };
+            w.Replace(p, Body("one"), null, null, null, () => Log("done")); w.Flush(5000);
+            string died = Said();
+            w.Replace(p, Body("two"), null, null, null, () => Log("done")); w.Flush(5000);
+            SpinUntil(() => w.Degraded);
+            string diedAgain = Said();
+            w.Replace(p, Body("three"), null, null, null, () => Log("done"));
+            string posting = Said();
+            Program.Check(died == "write,swap,done" && diedAgain == "write,swap,done" && w.Degraded && posting == "write,swap,done" && File.ReadAllText(p) == "three",
+                $"RW18g. the writer thread dies with the item in hand, and the writes on the posting thread after it: given back once each ({died} / {diedAgain} / {posting})");
+        }
+        {
+            string p = Path.Combine(NewDir("stream-size"), "travel-memory.json");
+            var w = new AIRecordWriter(true) { RetryDelaysMs = new[] { 1 } };
+            w.Replace(p, Body(new string('가', 2048), 1), System.Text.Encoding.UTF8);
+            string line = w.WindowLine();
+            Said();
+            Program.Check(line.StartsWith("ops 1 (2 KB,") && new FileInfo(p).Length == 3 + 3 * 2048, "RW18h. the window's size is the characters of the write that went, once (not its bytes, not the failed try): " + line);
         }
     }
 

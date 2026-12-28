@@ -240,18 +240,23 @@ internal static class HazardStepNonCombatTests
                 && CombatGuardScene.AIBrain.CombatScriptNoThreatCooling(59.5f)
                 && !CombatGuardScene.AIBrain.CombatScriptNoThreatCooling(60.1f);
 
-            // Continuous acid damage during 30s cooldown (t=45, t=55), then 4th (t=61) & 5th (t=67) starts -> 0 extra reports
+            // During 30s cooldown: boxed (no safe tile) stays blocked with 0 reports, while underfoot floor with open safe tile steps off via priority-3 (0 extra reports)
+            CombatGuardScene.HazardStepSkill.PickContHazardDestFn = () => null;
             CombatGuardScene.AICombatSense.Cur.LastHurtAt = 45f; CombatGuardScene.AIVitals.LastHurtAt = 45f;
-            bool cool45 = !CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 45f);
+            bool cool45Boxed = !CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 45f);
+            CombatGuardScene.HazardStepSkill.PickContHazardDestFn = null;
+            CombatGuardScene.AIBrain.ActiveRun.NonCombatContHazardRetryAt = -99f;
             CombatGuardScene.AICombatSense.Cur.LastHurtAt = 55f; CombatGuardScene.AIVitals.LastHurtAt = 55f;
-            bool cool55 = !CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 55f);
+            bool cool55OpenEscape = CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 55f)
+                && CombatGuardScene.AIBody.Current is CombatGuardScene.HazardStepSkill hsCool && hsCool.IsContHazardMode;
+            CombatGuardScene.AIBody.Current = null;
             CombatGuardScene.AICombatSense.Cur.LastHurtAt = 61f; CombatGuardScene.AIVitals.LastHurtAt = 61f;
             bool s4 = CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 61f);
             CombatGuardScene.AIBody.Current = null;
             CombatGuardScene.AICombatSense.Cur.LastHurtAt = 67f; CombatGuardScene.AIVitals.LastHurtAt = 67f;
             bool s5 = CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 67f);
             CombatGuardScene.AIBody.Current = null;
-            bool contZeroExtra = cool45 && cool55 && s4 && s5 && CombatGuardScene.AIBrain.UpperReports.Count == 1;
+            bool contZeroExtra = cool45Boxed && cool55OpenEscape && s4 && s5 && CombatGuardScene.AIBrain.UpperReports.Count == 1;
 
             // Quiet interval (>30s no damage: t=67 -> t=105), then new 3-hit burst (105, 115, 125) -> 2nd report
             CombatGuardScene.AICombatSense.Cur.LastHurtAt = 105f; CombatGuardScene.AIVitals.LastHurtAt = 105f;
@@ -310,12 +315,18 @@ internal static class HazardStepNonCombatTests
             Program.Check(shooterBlocksEntry && started && heldNoThreat && stoppedOnShooter,
                 $"HSN G14 open-line shooter: blocksEntry={shooterBlocksEntry}, started={started}, held={heldNoThreat}, stoppedImmediate={stoppedOnShooter}");
 
-            // Lazy threat check on quiet frames, immediate stop on combat flags while running, and exception seal.
+            // Lazy threat check on quiet frames (safe ground), proactive detection on underfoot acid, immediate stop on combat flags, and exception seal.
             int observeCalls = 0;
-            SetupNonCombatScene(gw, GoalKind.None, hurtAt: -999f, tiles: onAcid);
+            SetupNonCombatScene(gw, GoalKind.None, hurtAt: -999f, tiles: null);
             CombatGuardScene.AIEdge.ObserveThreatFn = (e, d) => { observeCalls++; return false; };
             CombatGuardScene.AICombatSense.Cur.Foes.Add(MakeOpenRangedFoe(503));
             bool quietZeroObserve = !CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 10f) && observeCalls == 0;
+
+            int acidObserveCalls = 0;
+            SetupNonCombatScene(gw, GoalKind.None, hurtAt: -999f, tiles: onAcid);
+            CombatGuardScene.AIEdge.ObserveThreatFn = (e, d) => { acidObserveCalls++; return false; };
+            CombatGuardScene.AICombatSense.Cur.Foes.Add(MakeOpenRangedFoe(504));
+            bool acidProactiveObserve = !CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 10f) && acidObserveCalls >= 1;
 
             SetupNonCombatScene(gw, GoalKind.None, hurtAt: 10f, tiles: onAcid);
             CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 10f);
@@ -333,29 +344,40 @@ internal static class HazardStepNonCombatTests
             bool exceptionSealed = !CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 10f)
                 && CombatGuardScene.AIPlayerSpikeMod.Logs.Any(l => l.Contains("ERR:noncombat hazard tick failed"));
 
-            Program.Check(quietZeroObserve && stopOnCombatChoices && stopOnInCombat && exceptionSealed,
-                $"HSN lazy threat & combat stop & exception seal: quietZero={quietZeroObserve}, cbOn={stopOnCombatChoices}, inCb={stopOnInCombat}, sealed={exceptionSealed}");
+            Program.Check(quietZeroObserve && acidProactiveObserve && stopOnCombatChoices && stopOnInCombat && exceptionSealed,
+                $"HSN lazy threat & combat stop & exception seal: quietZero={quietZeroObserve}, acidProactive={acidProactiveObserve}, cbOn={stopOnCombatChoices}, inCb={stopOnInCombat}, sealed={exceptionSealed}");
         }
 
-        // ---- 7. G11 a hit on cooldown does not start defence, a hazard step or preparation
+        // ---- 7. G11 cooldown boundary: safe-underfoot/boxed stays blocked; underfoot damage floor with open safe exit escapes via priority-3
         {
             var gw = new CombatGuardScene.World();
             var gp = new CombatGuardScene.Entity { Index = 1, Version = 1 };
             var acid = new[] { new CombatGuardScene.TileCD { tileType = CombatGuardScene.TileType.groundSlime, tileset = 6 } };
-            SetupNonCombatScene(gw, GoalKind.None, hurtAt: 12f, hp: 70, maxHp: 100, tiles: (x, y) => x == 0 && y == 0 ? acid : null);
+            // Safe underfoot (acid only at adjacent (1,1), residual DoT) -> stays blocked during cooldown
+            SetupNonCombatScene(gw, GoalKind.None, hurtAt: 12f, hp: 70, maxHp: 100, tiles: (x, y) => x == 1 && y == 1 ? acid : null);
             CombatGuardScene.AIBrain.SetCombatNoThreatCooldown(15f);
-            CombatGuardScene.AIBrain.SetCombatNoThreatSuppress(-99f); // suppress already expired, still cooling
+            CombatGuardScene.AIBrain.SetCombatNoThreatSuppress(-99f);
             CombatGuardScene.AIBrain._hpAtLastCall = 70;
             CombatGuardScene.AIObservation.Next.health = 70;
             CombatGuardScene.AIObservation.Next.maxHealth = 100;
 
-            bool hazardDuringCool = CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 12f);
+            bool adjHazardDuringCool = CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 12f);
             bool sdDuringCool = CombatGuardScene.AIBrain.CallSelfDefence(gw, gp, 12f);
             CombatGuardScene.AIBrain.RunIdleWatchAndPrepare(gw, gp, 12f, hpNow: 70, running: false);
-            Program.Check(!hazardDuringCool && !sdDuringCool && !CombatGuardScene.AIBrain._sd
+            bool safeFootBlocked = !adjHazardDuringCool && !sdDuringCool && !CombatGuardScene.AIBrain._sd
                 && CombatGuardScene.AIBrain.StepPrepCalls == 0 && CombatGuardScene.AIBrain.S.Preparation == null
-                && !CombatGuardScene.AIBrain._issuePending && CombatGuardScene.AIBody.StartSkillCalls == 0,
-                $"HSN G11 cooldown hurt: hazard={hazardDuringCool}, sd={sdDuringCool}, preparations={CombatGuardScene.AIBrain.StepPrepCalls}");
+                && !CombatGuardScene.AIBrain._issuePending && CombatGuardScene.AIBody.StartSkillCalls == 0;
+
+            // Underfoot (0,0) acid + open safe tile during 30s cooldown -> escapes via priority-3 without triggering upper reports or prep
+            SetupNonCombatScene(gw, GoalKind.None, hurtAt: 12f, hp: 70, maxHp: 100, tiles: (x, y) => x == 0 && y == 0 ? acid : null);
+            CombatGuardScene.AIBrain.SetCombatNoThreatCooldown(15f);
+            CombatGuardScene.AIBrain.SetCombatNoThreatSuppress(-99f);
+            bool footEscapesCool = CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 12f)
+                && CombatGuardScene.AIBody.Current is CombatGuardScene.HazardStepSkill hsG11 && hsG11.IsContHazardMode
+                && CombatGuardScene.AIBrain.UpperReports.Count == 0;
+
+            Program.Check(safeFootBlocked && footEscapesCool,
+                $"HSN G11 cooldown hurt: safeFootBlocked={safeFootBlocked}, footEscapesCool={footEscapesCool}");
         }
 
         // ---- 8. K2 real production HazardStepSkill (HazardSkillScene): metadata, StepOff, EatOnce 3 exit paths (!eatActive / ateNow / GiveUp), Cleanup
@@ -635,6 +657,58 @@ internal static class HazardStepNonCombatTests
             Program.Check(contStartsNoHurt && contYieldsToProj && rcYieldsToCont && floorYieldsToCont
                 && boxedNoInterrupt && rep3BackedOff && avoidsSecondTrap && contClearedRetry && boxedPickFalse,
                 $"HSN proactive continuous hazard: startNoHurt={contStartsNoHurt}, yieldProj={contYieldsToProj}, yieldRc={rcYieldsToCont}, yieldFloor={floorYieldsToCont}, boxedNoInt={boxedNoInterrupt}, repBackoff={rep3BackedOff}, avoidTrap2={avoidsSecondTrap}, clearRetry={contClearedRetry}, boxedPick={boxedPickFalse}");
+        }
+
+        // ---- 10. Bundle 1 Item B: standing damage-floor proactive step-off, cooldown repeat escape without corridor backoff, walking non-interference, and auto bag tidy guard
+        {
+            var gw = new CombatGuardScene.World();
+            var gp = new CombatGuardScene.Entity { Index = 1, Version = 1 };
+            var acid = new[] { new CombatGuardScene.TileCD { tileType = CombatGuardScene.TileType.groundSlime, tileset = 6 } };
+            Func<int, int, CombatGuardScene.TileCD[]> onAcid = (x, y) => x == 0 && y == 0 ? acid : null;
+
+            bool StandingStarts(CombatGuardScene.SkillStub cur)
+            {
+                SetupNonCombatScene(gw, GoalKind.None, hurtAt: -999f, tiles: onAcid);
+                CombatGuardScene.AIBody.Current = cur;
+                return CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 10f)
+                    && CombatGuardScene.AIBody.Current is CombatGuardScene.HazardStepSkill hs && hs.IsContHazardMode;
+            }
+            bool standingAll = StandingStarts(null)
+                && StandingStarts(new CombatGuardScene.WaitSkill())
+                && StandingStarts(new CombatGuardScene.HostWatchSkill())
+                && StandingStarts(new CombatGuardScene.EatSkill())
+                && StandingStarts(new CombatGuardScene.TravelSkill { Moving = false });
+
+            // Moving TravelSkill and FollowSkill must NOT trigger standing damage-floor step-off
+            bool movingTravelBlocked = !StandingStarts(new CombatGuardScene.TravelSkill { Moving = true });
+            bool followBlocked = !StandingStarts(new CombatGuardScene.FollowSkill());
+
+            // 3+ consecutive escapes from underfoot damage floor during 30s cooldown are NOT throttled by corridor repeat backoff
+            SetupNonCombatScene(gw, GoalKind.None, hurtAt: 20f, tiles: onAcid);
+            CombatGuardScene.AIBrain.SetCombatNoThreatCooldown(50f);
+            bool esc1 = CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 20f);
+            CombatGuardScene.AIBody.Current = null;
+            bool esc2 = CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 21f);
+            CombatGuardScene.AIBody.Current = null;
+            bool esc3 = CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 22f);
+            CombatGuardScene.AIBody.Current = null;
+            bool esc4 = CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 23f);
+            bool cooldownRepeatsUnthrottled = esc1 && esc2 && esc3 && esc4;
+
+            // Boxed during 30s cooldown stays blocked with boxed retry backoff
+            SetupNonCombatScene(gw, GoalKind.None, hurtAt: 20f, tiles: onAcid);
+            CombatGuardScene.AIBrain.SetCombatNoThreatCooldown(50f);
+            CombatGuardScene.HazardStepSkill.PickContHazardDestFn = () => null;
+            bool boxedCooldownBlocked = !CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 20f)
+                && CombatGuardScene.AIBody.StartSkillCalls == 0
+                && Math.Abs(CombatGuardScene.AIBrain.ActiveRun.NonCombatContHazardRetryAt - (20f + AIHazardStep.ContHazardBoxedRetrySeconds)) < 1e-3f;
+
+            // Auto bag tidy blocks on static damage floor
+            string loopSrc = Src("AIBrain.Loop.cs");
+            bool tidyGuarded = loopSrc.Contains("AIContinuousHazard.IsTileDamageFloor(tidyTr, meTile.x, meTile.y)");
+
+            Program.Check(standingAll && movingTravelBlocked && followBlocked && cooldownRepeatsUnthrottled && boxedCooldownBlocked && tidyGuarded,
+                $"HSN B1-B standing floor hazard: standingAll={standingAll}, movingTravelBlocked={movingTravelBlocked}, followBlocked={followBlocked}, cooldownRepeats={cooldownRepeatsUnthrottled}, boxedBlocked={boxedCooldownBlocked}, tidyGuarded={tidyGuarded}");
         }
     }
 }

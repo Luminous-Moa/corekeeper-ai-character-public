@@ -605,9 +605,9 @@ namespace BasePlanDeferSceneNS
         var bp = AIBasePlanFlow.BasePlan; var ba = AIBaseAreaFlow.BaseArea();
         string judge = BasePlanSources.Judge;
         Program.Check(AIBasePlanFlow.BasePlanBridgeSec == 240 && AIBasePlanFlow.BasePlanRequestSec == 260 && bp.LostMs == 280_000 && ba.LostMs == JudgeFlow.LostMs && JudgeFlow.LostMs == 180_000
-                      && AIBasePlanFlow.FarmPlan.LostMs == 180_000 && judge.Contains("_req.timeout = d.Send.Kind == AIBasePlanFlow.BasePlan.Name ? (int)AIBasePlanFlow.BasePlanRequestSec : 160;")
+                      && AIBasePlanFlow.FarmPlan.LostMs == AIBasePlanFlow.BasePlanLostMs && judge.Contains("_req.timeout = (d.Send.Kind == AIBasePlanFlow.BasePlan.Name || d.Send.Kind == AIBasePlanFlow.FarmPlan.Name) ? (int)AIBasePlanFlow.BasePlanRequestSec : 160;")
                       && bp.RetryMs.SequenceEqual(new[] { 60_000L, 60_000L, 120_000L, 300_000L }) && bp.RetryForever && bp.HourSends == 50 && AIBasePlanFlow.HourJudges == 50 && JudgeFlow.HourCalls == 50 && AIBasePlanFlow.DownRetryMs == 60_000,
-            "BASEPLANV3 times (2.1): base_plan 240 < 260 < 280 s (the runner's lost by its kind), the others 150 < 160 < 180 s; base_plan retried 1 → 1 → 2 → 5 min, 50 sends an hour");
+            "BASEPLANV3 times (2.1): base_plan and farm_plan 240 < 260 < 280 s (the runner's lost by its kind), base_area 150 < 160 < 180 s; base_plan retried 1 → 1 → 2 → 5 min, 50 sends an hour");
         var w = new BasePlanFlowTests.W("llm"); w.B.Look(null, w.Look, w.Now);
         var s = BasePlanFlowTests.ReadSend(w);
         w.Pass(200_000); w.Tick(); bool alive = w.F.InFlight == s;

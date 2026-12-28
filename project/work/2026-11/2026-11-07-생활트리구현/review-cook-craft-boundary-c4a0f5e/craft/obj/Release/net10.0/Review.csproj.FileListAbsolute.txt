@@ -1,0 +1,14 @@
+C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-11\2026-11-07-생활트리구현\review-cook-craft-boundary-c4a0f5e\craft\bin\Release\net10.0\Review.exe
+C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-11\2026-11-07-생활트리구현\review-cook-craft-boundary-c4a0f5e\craft\bin\Release\net10.0\Review.deps.json
+C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-11\2026-11-07-생활트리구현\review-cook-craft-boundary-c4a0f5e\craft\bin\Release\net10.0\Review.runtimeconfig.json
+C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-11\2026-11-07-생활트리구현\review-cook-craft-boundary-c4a0f5e\craft\bin\Release\net10.0\Review.dll
+C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-11\2026-11-07-생활트리구현\review-cook-craft-boundary-c4a0f5e\craft\bin\Release\net10.0\Review.pdb
+C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-11\2026-11-07-생활트리구현\review-cook-craft-boundary-c4a0f5e\craft\obj\Release\net10.0\Review.GeneratedMSBuildEditorConfig.editorconfig
+C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-11\2026-11-07-생활트리구현\review-cook-craft-boundary-c4a0f5e\craft\obj\Release\net10.0\Review.AssemblyInfoInputs.cache
+C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-11\2026-11-07-생활트리구현\review-cook-craft-boundary-c4a0f5e\craft\obj\Release\net10.0\Review.AssemblyInfo.cs
+C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-11\2026-11-07-생활트리구현\review-cook-craft-boundary-c4a0f5e\craft\obj\Release\net10.0\Review.csproj.CoreCompileInputs.cache
+C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-11\2026-11-07-생활트리구현\review-cook-craft-boundary-c4a0f5e\craft\obj\Release\net10.0\Review.dll
+C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-11\2026-11-07-생활트리구현\review-cook-craft-boundary-c4a0f5e\craft\obj\Release\net10.0\refint\Review.dll
+C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-11\2026-11-07-생활트리구현\review-cook-craft-boundary-c4a0f5e\craft\obj\Release\net10.0\Review.pdb
+C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-11\2026-11-07-생활트리구현\review-cook-craft-boundary-c4a0f5e\craft\obj\Release\net10.0\Review.genruntimeconfig.cache
+C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-11\2026-11-07-생활트리구현\review-cook-craft-boundary-c4a0f5e\craft\obj\Release\net10.0\ref\Review.dll

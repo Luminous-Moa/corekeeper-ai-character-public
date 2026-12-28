@@ -8,6 +8,7 @@ internal static partial class TestGroups
     {
         ("AR", ApproachSearchTests.Run),
         ("TUNNEL-JOB", TunnelSearchJobTests.Run),
+        ("TUNNEL-POOL", SearchPoolTests.Run),   // the single search on pooled tables = new tables; given back once; a whole window ≤ 50 KB
         ("TUNNEL-SHARED", SharedTunnelSearchTests.Run),
         ("TUNNEL-MERGE", TunnelMergeTests.Run),   // mergesearch-20261113: one continued expansion = the separate searches
     };

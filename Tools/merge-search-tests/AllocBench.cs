@@ -22,7 +22,7 @@ public static class AllocBench
         ("prep 200x200, 10 mixed (2 walk-only)", rr => Program.Open(rr, 200, 0.15), st => { var l = Program.Around(st, new[] { (20, 5), (-30, 12), (8, -40), (45, 40), (-50, -20), (3, 3), (70, -60), (-80, 75), (10, 10), (-5, 30) }); l[8] = new Program.Ask { T = l[8].T, WalkOnly = true, Damage = -1 }; l[9] = new Program.Ask { T = l[9].T, WalkOnly = true, Damage = -1 }; return l; }),
     };
 
-    static void ResetSim()
+    internal static void ResetSim()
     {
         Sim.Map = new Dictionary<int2, SimCell>(); Sim.Breakables = new Dictionary<int2, (int, int, ObjectID, int, int)>();
         Sim.Walls = new Dictionary<int, (bool, int, int, ObjectID)> { [1] = (true, 10, 0, ObjectID.DirtWall), [4] = (true, 80, 40, ObjectID.IronWall) };
@@ -130,6 +130,7 @@ public static class AllocBench
             Sim.ThrowAt = null;
             rs.Add(OneBatch(asks, lines, out int t)); rtiles += t;
         }
+        Type.GetType("BodyPlanBench")?.GetMethod("Run").Invoke(null, new object[] { lines });   // the walk's single searches over a whole window
         foreach (var x in all) Console.WriteLine($"ALLOC {x.name}: tiles {x.tiles} first {x.first} B, steady {x.steady} B");
         ulong h = 14695981039346656037UL; foreach (var l in lines) { foreach (char c in l) { h ^= c; h *= 1099511628211UL; } h ^= 10; h *= 1099511628211UL; }
         Console.WriteLine($"PLANS DIGEST {h:x16} lines {lines.Count}");

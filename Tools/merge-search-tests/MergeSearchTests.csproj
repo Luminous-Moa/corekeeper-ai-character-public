@@ -15,6 +15,8 @@
   <ItemGroup>
     <Compile Include="Program.cs;Stubs.cs;AllocBench.cs" />
     <Compile Include="MaterialPlanCheck.cs" Condition="Exists('$(TunnelSource)') And $([System.IO.File]::ReadAllText('$(TunnelSource)').Contains('PlanMaterial'))" />
+    <Compile Include="BodyPlanBench.cs" Condition="Exists('$(TunnelSource)') And $([System.IO.File]::ReadAllText('$(TunnelSource)').Contains('BeginBodyPlan')) And $([System.IO.File]::ReadAllText('$(TunnelSource)').Contains('banFill'))" />
+    <Compile Include="SearchPoolCheck.cs" Condition="'$(TunnelJobSource)' != '' And Exists('$(TunnelJobSource)') And $([System.IO.File]::ReadAllText('$(TunnelJobSource)').Contains('class JobScratch'))" />
     <Compile Include="ToolShortCheck.cs" Condition="Exists('$(TunnelSource)') And $([System.IO.File]::ReadAllText('$(TunnelSource)').Contains('PlannedMiningTool'))" />
     <Compile Include="$(TunnelSource)" Link="AITunnel.cut.cs" />
     <Compile Include="$(TunnelBatchSource)" Link="AITunnel.Batch.cs" Condition="'$(TunnelBatchSource)' != '' And Exists('$(TunnelBatchSource)')" />

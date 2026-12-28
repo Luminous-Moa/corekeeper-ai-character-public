@@ -503,6 +503,7 @@ public partial class AIPlayerSpikeMod : IMod
         AIWallData.ClearHostPlacementQuery();
         AIPlaceSpot.ClearRefused();
         AITunnel.ClearPools();
+        AITravelSave.ClearSpare();
         AIPlanner.DropReadAhead();
         AIPlanner.StationBoard.Clear();   // 시설 계획 겹침: the rows of base stations taken go with the world (whatever the switch)
         // the world's talk goes with the world (검수 F5); the line numbers keep counting, so "new" stays right

@@ -25,6 +25,14 @@ const NON_SWITCHING_DECISIONS = new Set(['talk-only', 'set-refused', 'hold-refus
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
 
+export function normalizeFarmOut(raw) {
+  if (!isObj(raw)) return null;
+  if (!Number.isSafeInteger(raw.at) || raw.at <= 0) return null;
+  const why = str(raw.why).slice(0, 300);
+  if (!why) return null;
+  return { at: raw.at, why };
+}
+
 export function atomicWrite(file, content) {
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true });
@@ -104,6 +112,7 @@ function extractDurableStateFromLegacy(sess) {
     latest_brief: isObj(sess.latest_brief) ? sess.latest_brief : null,
     ...(isObj(sess.gear_seen) ? { gear_seen: sess.gear_seen } : {}),
     ...(Array.isArray(sess.gear_out) && sess.gear_out.length ? { gear_out: sess.gear_out } : {}),
+    ...(normalizeFarmOut(sess.farm_out) ? { farm_out: normalizeFarmOut(sess.farm_out) } : {}),
     ...(isObj(sess.explore_angle) ? { explore_angle: sess.explore_angle } : {}),
     ...(typeof sess.explore_angle_bad === 'string' && sess.explore_angle_bad ? { explore_angle_bad: sess.explore_angle_bad } : {}),
     host_mentioned_keys: Array.isArray(sess.host_mentioned_keys) ? sess.host_mentioned_keys : [],
@@ -125,7 +134,13 @@ export function ensureDurableStateAt(root, world, member) {
   const stFile = path.join(dir, STATE_FILE);
   const stRes = readJsonDetailed(stFile);
   if (stRes.kind === 'ok') {
-    return { ok: true, state: stRes.value, migrated: false, sessionCorruptRecovered: false, allowDiskMaxRev: false };
+    const val = stRes.value;
+    if ('farm_out' in val) {
+      const norm = normalizeFarmOut(val.farm_out);
+      if (norm) val.farm_out = norm;
+      else delete val.farm_out;
+    }
+    return { ok: true, state: val, migrated: false, sessionCorruptRecovered: false, allowDiskMaxRev: false };
   }
   if (stRes.kind === 'io_error') {
     return { ok: false, error: 'store_read', detail: `${STATE_FILE}: ${stRes.code}` };
@@ -706,6 +721,7 @@ export function createStrategyStore({ root }) {
     hadUncommittedHistory = false,
     hadCorruptHistory = false,
     nextStateFields = {},
+    farmApplied = 0,
     pausedOps = [],
     snapshotPausedSeq = 0,
     validMemoIds = null,
@@ -793,6 +809,14 @@ export function createStrategyStore({ root }) {
         paused_seq: mergedPaused.pausedSeq,
         paused_work: mergedPaused.pausedWork,
       };
+      if ('farm_out' in stateDoc) {
+        const normFarm = normalizeFarmOut(stateDoc.farm_out);
+        if (normFarm && !(Number.isSafeInteger(farmApplied) && farmApplied > 0 && normFarm.at <= farmApplied)) {
+          stateDoc.farm_out = normFarm;
+        } else {
+          delete stateDoc.farm_out;
+        }
+      }
 
       const sessionDoc = {
         ...nextSession,

@@ -1362,7 +1362,7 @@ public class EatSkill : AISkill
     private int _slot, _countBefore, _hpBefore;
     private float _ateAt, _pressAt = -1f;
     private bool _enemyNear;   // 검수 고칠 것-2
-    public bool CombatOwned;
+    public bool CombatOwned; public bool FailedByCooldown { get; private set; } public bool Consumed => _ateAt > 0f;
     public EatSkill(ObjectID id, int variation) { Name = "먹기"; _id = id; _variation = variation; Key = $"eat:{id}"; }
 
     private static int Count(World server, Entity player, ObjectID id)
@@ -1373,6 +1373,7 @@ public class EatSkill : AISkill
 
     public override bool Start(World server, Entity player, float now)
     {
+        FailedByCooldown = false; if (AIVitals.IsInstantHealingPotionOnCooldown(server, player, _id, _variation, out float cd)) { FailedByCooldown = true; Status = SkillStatus.Failed; Reason = $"{_id} 재사용 대기 중({cd:F1}초 남음)"; return false; }
         _slot = AIItems.ToHotbar(server, player, _id, _variation, out string swap);
         if (_slot < 0) { Status = SkillStatus.Failed; Reason = $"{_id}이(가) 가방에 없거나 손 칸에 놓을 수 없음"; return false; }
         if (!string.IsNullOrEmpty(swap)) Facts.Add(swap);
@@ -1868,7 +1869,7 @@ public static class AIMotion
         return _tickRate;
     }
 
-    private static bool ServerTick(World server, out Unity.NetCode.NetworkTick tick)
+    internal static bool TryServerTick(World server, out Unity.NetCode.NetworkTick tick)
     {
         if (_tickFrame != Time.frameCount)
         {
@@ -1889,7 +1890,7 @@ public static class AIMotion
     public static bool Swing(World server, Entity player, out float left, out float length, out uint startTick)
     {
         left = 0f; length = 0f; startTick = 0;
-        if (!ServerTick(server, out var tick)) return false;
+        if (!TryServerTick(server, out var tick)) return false;
         uint rate = TickRate(server);
         var em = server.EntityManager;
         bool any = false;

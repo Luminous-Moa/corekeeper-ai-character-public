@@ -121,6 +121,7 @@ public struct CombatEatFacts
     public string PotionWhy;         // 전투 물약 (2026-11-25): why a potion was drunk or kept (AICombatDecide.PickFoodOrPotion; null / "": no potion on hand fits)
     public float BuffLeft;           // seconds left of the chosen food's heal condition running on me (0: none)
     public bool FoodHot;             // 실기 결함 5: the chosen food heals over time (its BuffLeft was read); an instant one's BuffLeft is 0 by design (not read)
+    public bool FoodMed;             // whether the chosen food is a potion or medicine drink
     public bool Attached;            // the nearest threat is within EatNearTiles with no wall between
     public bool ChargeDanger; public string ChargeDangerWhy;   // an unblocked charger threat is in anticipation or charging
     public bool Gap; public string GapWhy;   // EatGap
@@ -130,6 +131,7 @@ public struct CombatSlotItem
 {
     public bool Empty;
     public bool Arm;                 // a weapon (any) or a tool (pick, sledge, drill, shovel, hoe, beam weapon)
+    public bool Weapon;              // an actual *Weapon item (as opposed to non-weapon hand tools)
     public bool Broken;
     public bool Gear;                // helm, armour, ring, shield, bag, lantern, pouch, pet …
 }
@@ -143,6 +145,7 @@ public struct CombatFood
     public int Heal;                 // its full heal (AICombatDecide.FoodHeal)
     public bool HealsOverTime;       // it gives HealOverTime / HealOverTimePercentage (the buff row looks at those)
     public bool Medicine;            // 전투 물약 (2026-11-25, the user): a potion, or a drink that heals and fills no hunger (StepHealRule.IsMedicine) — kept, PickFoodOrPotion
+    public int Amount;               // total carried count across hotbar and main bag slots for this (Id, Variation)
 }
 public struct CombatEatCall
 {
@@ -488,6 +491,27 @@ public static class AICombatDecide
         for (int i = n - 1; i >= 0; i--) if (!kept(i) && i != held && !hotbar[i].Empty && !hotbar[i].Arm && !hotbar[i].Gear) return i;
         for (int i = n - 1; i >= 0; i--) if (!kept(i) && i != held && !hotbar[i].Empty && hotbar[i].Arm && hotbar[i].Broken && !hotbar[i].Gear) return i;
         return -1;
+    }
+
+    // Picks a temporary hotbar slot for in-combat eating when HotbarRoom finds no free slot (Gear -> non-weapon tool -> spare weapon).
+    public static int HotbarTempEatRoom(IReadOnlyList<CombatSlotItem> hotbar, int keep, int keep2, int held)
+    {
+        if (hotbar == null) return -1;
+        int n = Math.Min(10, hotbar.Count);
+        bool skip(int i) => i == keep || i == keep2 || i == held || hotbar[i].Empty;
+        for (int i = n - 1; i >= 0; i--) if (!skip(i) && hotbar[i].Gear) return i;
+        for (int i = n - 1; i >= 0; i--) if (!skip(i) && hotbar[i].Arm && !hotbar[i].Weapon) return i;
+        for (int i = n - 1; i >= 0; i--) if (!skip(i) && hotbar[i].Weapon) return i;
+        return -1;
+    }
+
+    // Verifies the displaced item is still intact in the bag slot and the hotbar slot holds either the eaten food or is empty.
+    public static bool TempEatRestoreOk(in InventoryStamp curBag, in InventoryStamp expectedDisplaced, in InventoryStamp curHot, int foodId, int foodVar, out string why)
+    {
+        if (expectedDisplaced.Id == 0 || !curBag.Exact(expectedDisplaced)) { why = "bag-mismatch"; return false; }
+        if (curHot.Id != 0 && (curHot.Id != foodId || curHot.Variation != foodVar)) { why = "hot-mismatch"; return false; }
+        why = "ok";
+        return true;
     }
 
     // ---- 2b 실기 중-2 (2026-11-15): the GAME swapped the held weapon. When the held one breaks, the game itself

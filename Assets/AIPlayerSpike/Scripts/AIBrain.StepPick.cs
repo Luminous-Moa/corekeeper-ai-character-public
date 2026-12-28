@@ -27,7 +27,11 @@ public static partial class AIBrain
             if (stale == null) return true;
 
             const int excludeSeconds = 5;
-            St.Leave(row?.ExKey ?? "", excludeSeconds, "고른 뒤 다시 보니 못 함: " + stale, now);
+            if (c != null && c.kind == "eat") St.RollbackUnappliedEat(c.key);
+            if (c != null && c.kind == "eat" && stale.Contains("재사용 대기 중"))
+                St.ClearCommit();
+            else
+                St.Leave(row?.ExKey ?? "", excludeSeconds, "고른 뒤 다시 보니 못 함: " + stale, now);
             AIPlayerSpikeMod.Log($"DECISION #{Id} SCRIPT DISCARD: {stale} (left out {excludeSeconds}s){words.Area}");
             _needCall = true; _needReason = words.Retry + stale + ")";
             return false;

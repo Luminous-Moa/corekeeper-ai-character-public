@@ -1874,6 +1874,65 @@ public static class CombatCommitTests
             Program.Check(ok1 && ok2 && ok3 && ok4,
                 $"CMT 22.9 GuessBlindStep multi-tick: delaySwing={ok1}, reSwing={ok2}, syncNoFalseBack={ok3}, nonSwingIgnored={ok4}");
         }
+
+        // 10. C21: ChargePassed early pursuit, Forced>=ForcedLimit no-flee during Charging, EndOfCharge preservation, KeepsHeldPursuit (18 tiles & cd > 0)
+        {
+            AIGameFacts.Monster(3009, 0, out var g3009p);
+            var cp3009 = CommitProfile.FromFacts(g3009p);
+            var gOpen = new CombatGround(7); gOpen.Build(0f, 0f, 0f, (x, y) => CombatGround.Open);
+            var gTight = new CombatGround(7); gTight.Build(0f, 0f, 0f, (x, y) => Math.Abs(x) >= 1 ? CombatGround.Tile : CombatGround.Open);
+
+            // C21-1: passed behind me beyond HitReach + 0.5 -> early Keep pursuit in Fight, Idle in DodgeOnly
+            var vPassed = new ChargeView { phase = ChargePhase.Charging, phaseElapsed = 1.0f, pos = new V2(0f, -5.5f), dir = new V2(0f, -1f), aimAtMe = true, targetKnown = true };
+            bool passed = AICombatCommit.ChargePassed(vPassed, new V2(0f, 0f), cp3009);
+            var mFight = new CommitBodyMemory { SideN = 1, SideFoe = 3009, SideDir = new V2(1f, 0f) };
+            var oFight = AICombatCommit.Step(new CommitBodyIn { Now = 2f, Me = new V2(0f, 0f), HasTarget = true, Foe = vPassed.pos, View = vPassed, ChargeN = 1, Ground = gOpen, Mode = CommitMode.Fight, FoeId = 3009 }, mFight, cp3009);
+            var mDodge = new CommitBodyMemory { SideN = 1, SideFoe = 3009, SideDir = new V2(1f, 0f) };
+            var oDodge = AICombatCommit.Step(new CommitBodyIn { Now = 2f, Me = new V2(0f, 0f), HasTarget = true, Foe = vPassed.pos, View = vPassed, ChargeN = 1, Ground = gOpen, Mode = CommitMode.DodgeOnly, FoeId = 3009 }, mDodge, cp3009);
+            Program.Check(passed && oFight.State == CommitBodyState.Keep && !oFight.Dodge && oFight.MoveY < -0.5f && oDodge.State == CommitBodyState.Idle && !oDodge.Dodge,
+                $"CMT 22.10 C21-1 ChargePassed: passed={passed}, fight={oFight.State}(my={oFight.MoveY:F2}), dodgeOnly={oDodge.State}(dodge={oDodge.Dodge})");
+
+            // C21-2: Forced >= ForcedLimit and active Relocating failure while Charging defer NoPlace and keep pursuing
+            var mForced = new CommitBodyMemory { SideN = 1, SideFoe = 3009, SideDir = new V2(1f, 0f), Forced = cp3009.ForcedLimit };
+            var oForced = AICombatCommit.Step(new CommitBodyIn { Now = 2f, Me = new V2(0f, 0f), HasTarget = true, Foe = vPassed.pos, View = vPassed, ChargeN = 1, Ground = gTight, Mode = CommitMode.Fight, FoeId = 3009 }, mForced, cp3009);
+            var mReloc = new CommitBodyMemory { SideN = 1, SideFoe = 3009, SideDir = new V2(1f, 0f), Relocating = true, RelX = 0, RelY = 5, RelAt = -99f, RelPath = new List<(int x, int y)> { (0, 5) } };
+            var oReloc = AICombatCommit.Step(new CommitBodyIn { Now = 2f, Me = new V2(0f, 0f), HasTarget = true, Foe = vPassed.pos, View = vPassed, ChargeN = 1, Ground = gTight, Mode = CommitMode.Fight, FoeId = 3009 }, mReloc, cp3009);
+            Program.Check(!oForced.NoPlace && oForced.State == CommitBodyState.Keep && mForced.Forced == cp3009.ForcedLimit
+                && !oReloc.NoPlace && oReloc.State == CommitBodyState.Keep && mReloc.Relocating,
+                $"CMT 22.10 C21-2 Forced/Relocating during Charging: forcedNoPlace={oForced.NoPlace}/{oForced.State}, relocNoPlace={oReloc.NoPlace}/{oReloc.State}");
+
+            // C21-3: ahead (Dot > 0) or within clear distance stays in Side (EndOfCharge preserved)
+            var vAhead = new ChargeView { phase = ChargePhase.Charging, phaseElapsed = 0.8f, pos = new V2(0f, 2.0f), dir = new V2(0f, -1f), aimAtMe = true, targetKnown = true };
+            var vTooClose = new ChargeView { phase = ChargePhase.Charging, phaseElapsed = 0.8f, pos = new V2(0f, -1.0f), dir = new V2(0f, -1f), aimAtMe = true, targetKnown = true };
+            var oAhead = AICombatCommit.Step(new CommitBodyIn { Now = 2f, Me = new V2(0f, 0f), HasTarget = true, Foe = vAhead.pos, View = vAhead, ChargeN = 1, Ground = gOpen, Mode = CommitMode.Fight, FoeId = 3009 }, new CommitBodyMemory(), cp3009);
+            Program.Check(!AICombatCommit.ChargePassed(vAhead, new V2(0f, 0f), cp3009) && !AICombatCommit.ChargePassed(vTooClose, new V2(0f, 0f), cp3009) && oAhead.State == CommitBodyState.Side && oAhead.Dodge,
+                $"CMT 22.10 C21-3 EndOfCharge/ahead preserved: aheadState={oAhead.State}");
+
+            // C21-4: KeepsHeldPursuit extends to RangedSenseTiles (18f) during Charging/Recover/Vulnerable/active Ready cooldown and rejects cd==0 / >18 / targetsOther
+            var vChg = new ChargeView { phase = ChargePhase.Charging };
+            var vRec = new ChargeView { phase = ChargePhase.Recover, recoverLeft = 0.5f };
+            var vVul = new ChargeView { phase = ChargePhase.Vulnerable, vulnLeft = 1.0f };
+            var vCdOn = new ChargeView { phase = ChargePhase.Ready, cooldownLeft = 0.8f };
+            var vCdZero = new ChargeView { phase = ChargePhase.Ready, cooldownLeft = 0f };
+            var vOther = new ChargeView { phase = ChargePhase.Charging, targetsOther = true };
+            bool pChg = AICombatCommit.KeepsHeldPursuit(true, true, 13.5f, P.RangedSenseTiles, 2f, vChg, cp3009);
+            bool pRec = AICombatCommit.KeepsHeldPursuit(true, true, 17.5f, P.RangedSenseTiles, 2f, vRec, cp3009);
+            bool pVul = AICombatCommit.KeepsHeldPursuit(true, true, 13.5f, P.RangedSenseTiles, 2f, vVul, cp3009);
+            bool pCdOn = AICombatCommit.KeepsHeldPursuit(true, true, 13.5f, P.RangedSenseTiles, 2f, vCdOn, cp3009);
+            bool pCdZero = AICombatCommit.KeepsHeldPursuit(true, true, 13.5f, P.RangedSenseTiles, 2f, vCdZero, cp3009);
+            bool pFar = AICombatCommit.KeepsHeldPursuit(true, true, 18.5f, P.RangedSenseTiles, 2f, vChg, cp3009);
+            bool pOther = AICombatCommit.KeepsHeldPursuit(true, true, 10f, P.RangedSenseTiles, 2f, vOther, cp3009);
+            bool baseKeepsHeld = !AICombatCommit.KeepsHeld(true, true, 15.5f, 8f, 1f, false, cp3009);
+            Program.Check(pChg && pRec && pVul && pCdOn && !pCdZero && !pFar && !pOther && baseKeepsHeld,
+                $"CMT 22.10 C21-4 KeepsHeldPursuit: chg={pChg}, rec={pRec}, vul={pVul}, cdOn={pCdOn}, cdZero={pCdZero}, far={pFar}, other={pOther}, base8={baseKeepsHeld}");
+
+            string se = Src("AICombatSense.cs"), cb = Src("AIBrain.CombatScript.cs"), mn = Src("AICombatScriptSkill.Many.cs");
+            Program.Check(se.Contains("bool keepCommitPursuit = d <= P.RangedSenseTiles && AIBrain.CombatScriptIsHeldCommit(ents[i], player, d, now);")
+                && cb.Contains("internal static bool CombatScriptIsHeldCommit(Entity e, Entity player, float dist, float now)")
+                && cb.Contains("AICombatCommit.KeepsHeldPursuit(true, true, f.Dist, P.RangedSenseTiles")
+                && mn.Contains("bool heldCommitPursuit = f.E == AIBrain.CombatScriptHeld && CommitKind(f) && AICombatCommit.KeepsHeldPursuit("),
+                "CMT 22.10 C21 wiring: Sense, CombatScriptLightThreat, and Many.cs preserve held charger pursuit up to RangedSenseTiles");
+        }
     }
     static int Count(string s, string sub) { int n = 0, i = 0; while ((i = s.IndexOf(sub, i, StringComparison.Ordinal)) >= 0) { n++; i += sub.Length; } return n; }
 }

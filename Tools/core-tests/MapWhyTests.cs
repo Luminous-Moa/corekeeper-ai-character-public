@@ -206,7 +206,7 @@ public static class MapWhyTests
             && tv.Contains("if (!walk && why == AIMapWhy.Critter) { walk = true; why = AIMapWhy.Unknown; }")
             && tv.Contains("s.Map[c] = walk; s.Grid.Set(c, walk && !og); s.MapRev++;")
             && tv.Contains("AIMapWhy.NoteTileset(s.Tileset, c, walk, why, AIMapWhy.TilesetAt(d.mat, d.walk, why, i));")
-            && tv.Contains("d.mat = count == 0 ? \"\" : new string(matBuf, 0, count);")
+            && tv.Contains("snap.Mat[i] = AIMapWhy.WriteTilesetChar(kv.Value, k, ts);")
             && tv.Contains("internal static bool TryGetObservedTile(int2 p, out ObservedTile tile)")
             && !tv.Contains("internal static byte MapTileset(")
             && !tv.Contains("internal static bool IsWaterOverGround("),

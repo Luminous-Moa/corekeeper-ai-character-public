@@ -191,17 +191,17 @@ namespace CombatCloseoutScene
         private static readonly List<TileCD> _layers = new List<TileCD>(8);
         public static bool IsTileInHazard(World server, int tx, int ty, AITileReader tr = null, bool useNonCombatRadius = true, bool checkWallOcclusion = true)
             => TileHazardFn != null && TileHazardFn(tx, ty);
-        public static bool IsTileHazardous(World server, AITileReader tr, int tx, int ty)
+        public static bool IsTileDamageFloor(AITileReader tr, int tx, int ty)
         {
-            if (tr != null && tr.Ok)
-            {
-                _layers.Clear();
-                tr.Read(new int2(tx, ty), out _, _layers);
-                for (int k = 0; k < _layers.Count; k++)
-                    if (AIHazardStep.IsDamageFloor((int)_layers[k].tileType, _layers[k].tileset)) return true;
-            }
-            return IsTileInHazard(server, tx, ty, tr, true, true);
+            if (tr == null || !tr.Ok) return false;
+            _layers.Clear();
+            tr.Read(new int2(tx, ty), out _, _layers);
+            for (int k = 0; k < _layers.Count; k++)
+                if (AIHazardStep.IsDamageFloor((int)_layers[k].tileType, _layers[k].tileset)) return true;
+            return false;
         }
+        public static bool IsTileHazardous(World server, AITileReader tr, int tx, int ty)
+            => IsTileDamageFloor(tr, tx, ty) || IsTileInHazard(server, tx, ty, tr, true, true);
     }
 
     public sealed class AIObservation
@@ -549,6 +549,7 @@ namespace CombatCloseoutScene
         public GuardBreachPlan GuardPlan;
         public readonly GuardBreachCooldowns GuardBreachCooldowns = new GuardBreachCooldowns();
         public readonly Dictionary<Entity, (int frame, float at, bool ok, CombatGuardEval eval)> GuardEvals = new Dictionary<Entity, (int, float, bool, CombatGuardEval)>();
+        public CombatFleeStatus ActiveFleeStatus;
     }
 
     public static class AICombatArms
@@ -954,6 +955,9 @@ namespace CombatGuardScene
     public class AISkill { public SkillStatus Status = SkillStatus.Running; public string Key = "work", Name = "work", Reason = ""; public float StartTime; public virtual bool IsWalkSkill => false; public virtual bool SuppressFailureReport => false; }
     public class SkillStub : AISkill { }
     public sealed class EatSkill : SkillStub { }
+    public sealed class WaitSkill : SkillStub { }
+    public sealed class HostWatchSkill : SkillStub { }
+    public sealed class FollowSkill : SkillStub { }
     public sealed class HazardStepSkill : SkillStub
     {
         public bool IsRangedClearMode { get; private set; }
@@ -991,17 +995,17 @@ namespace CombatGuardScene
             => PointHazardFn != null && PointHazardFn(pt);
         public static bool IsTileInHazard(World server, int tx, int ty, AITileReader tr = null, bool useNonCombatRadius = true, bool checkWallOcclusion = true)
             => TileHazardFn != null ? TileHazardFn(tx, ty) : (PointHazardFn != null && PointHazardFn(new float2(tx, ty)));
-        public static bool IsTileHazardous(World server, AITileReader tr, int tx, int ty)
+        public static bool IsTileDamageFloor(AITileReader tr, int tx, int ty)
         {
-            if (tr != null && tr.Ok)
-            {
-                _layers.Clear();
-                tr.Read(new int2(tx, ty), out _, _layers);
-                for (int k = 0; k < _layers.Count; k++)
-                    if (AIHazardStep.IsDamageFloor((int)_layers[k].tileType, _layers[k].tileset)) return true;
-            }
-            return IsTileInHazard(server, tx, ty, tr, true, true);
+            if (tr == null || !tr.Ok) return false;
+            _layers.Clear();
+            tr.Read(new int2(tx, ty), out _, _layers);
+            for (int k = 0; k < _layers.Count; k++)
+                if (AIHazardStep.IsDamageFloor((int)_layers[k].tileType, _layers[k].tileset)) return true;
+            return false;
         }
+        public static bool IsTileHazardous(World server, AITileReader tr, int tx, int ty)
+            => IsTileDamageFloor(tr, tx, ty) || IsTileInHazard(server, tx, ty, tr, true, true);
     }
     public static class AICombatBossRead
     {
@@ -1498,17 +1502,17 @@ namespace HazardSkillScene
             => PointHazardFn != null && PointHazardFn(pt);
         public static bool IsTileInHazard(World server, int tx, int ty, AITileReader tr = null, bool useNonCombatRadius = true, bool checkWallOcclusion = true)
             => TileHazardFn != null ? TileHazardFn(tx, ty) : (PointHazardFn != null && PointHazardFn(new float2(tx, ty)));
-        public static bool IsTileHazardous(World server, AITileReader tr, int tx, int ty)
+        public static bool IsTileDamageFloor(AITileReader tr, int tx, int ty)
         {
-            if (tr != null && tr.Ok)
-            {
-                _layers.Clear();
-                tr.Read(new int2(tx, ty), out _, _layers);
-                for (int k = 0; k < _layers.Count; k++)
-                    if (AIHazardStep.IsDamageFloor((int)_layers[k].tileType, _layers[k].tileset)) return true;
-            }
-            return IsTileInHazard(server, tx, ty, tr, true, true);
+            if (tr == null || !tr.Ok) return false;
+            _layers.Clear();
+            tr.Read(new int2(tx, ty), out _, _layers);
+            for (int k = 0; k < _layers.Count; k++)
+                if (AIHazardStep.IsDamageFloor((int)_layers[k].tileType, _layers[k].tileset)) return true;
+            return false;
         }
+        public static bool IsTileHazardous(World server, AITileReader tr, int tx, int ty)
+            => IsTileDamageFloor(tr, tx, ty) || IsTileInHazard(server, tx, ty, tr, true, true);
     }
 
     public static class AICombatSense

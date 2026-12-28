@@ -80,6 +80,7 @@ async function start() {
     { createNsObserve, MARK: MARK_NSOBS, MARK_OFF: MARK_NSOBS_OFF },
     { errNotFound, errBridge },
     { createJudge, checkJudgeEffort },
+    { checkFarmPlanConfig, resolveFarmPlanEntry },
     { createLasting },
     { createRoleCheck },
     { createFailRecheck, OFF_FILE: FAIL_RECHECK_OFF },
@@ -101,6 +102,7 @@ async function start() {
     import('./nonspeech-observe.mjs'),
     import('./protocol.mjs'),
     import('./judge.mjs'),
+    import('./farm-judge.mjs'),
     import('./lasting.mjs'),
     import('./role-check.mjs'),
     import('./fail-recheck.mjs'),
@@ -157,6 +159,7 @@ async function start() {
 
   try {
     checkJudgeEffort(cfg, table);
+    checkFarmPlanConfig(cfg, table);
   } catch (e) {
     console.error(`ai-bridge: ${e.message}`);
     process.exit(1);
@@ -318,13 +321,17 @@ async function start() {
   });
   if (!FAKE_CHAT && llm) {
     const tableWays = new Set(waysOf(table));
-    const extraStratWays = [...new Set(
-      Object.keys(MEMBERS)
+    const farmWays = [
+      cfg.farmPlan?.way,
+      ...Object.keys(MEMBERS).map((id) => resolveFarmPlanEntry(id, cfg, table).way),
+    ];
+    const extraWays = [...new Set([
+      ...Object.keys(MEMBERS)
         .filter((id) => strategy.on(id))
-        .map((id) => strategy.settings(id).way)
-        .filter((w) => WAYS.includes(w) && !tableWays.has(w)),
-    )];
-    if (extraStratWays.length) await llm.check(extraStratWays);
+        .map((id) => strategy.settings(id).way),
+      ...farmWays,
+    ].filter((w) => WAYS.includes(w) && !tableWays.has(w)))];
+    if (extraWays.length) await llm.check(extraWays);
   }
   const activeStratMembers = Object.keys(MEMBERS).filter((id) => strategy.on(id));
   if (activeStratMembers.length) {
@@ -340,7 +347,7 @@ async function start() {
   }
   const plan = createPlan({ MEMBERS, cfg, call, game, briefFor, busy, preflight, log, recallLog, selector, promptDump, front, lastJoin, nsobs, memRead, memTime: true, lasting, roleCheck, failRecheck, strategy, surface, sceneRecord, onSideWarnings, multiMember });
   const judgeLog = (o) => fs.appendFileSync(path.join(LOGS, 'judge.jsonl'), JSON.stringify({ t: new Date().toISOString(), ...o }) + '\n');
-  const judge = createJudge({ MEMBERS, cfg, table, call, busy, preflight, log: judgeLog });
+  const judge = createJudge({ MEMBERS, cfg, table, call, llm, game, itemNames, home: HOME, aiPlayers: cfg.aiPlayers, busy, preflight, log: judgeLog });
   const exploreLog = (o) => fs.appendFileSync(path.join(LOGS, 'explore-dir.jsonl'), JSON.stringify({ t: new Date().toISOString(), ...o }) + '\n');
   const exploreDir = createExploreDir({ llm: llm || { call: async () => ({ ok: false, error: 'spawn', detail: 'no llm', text: '', usage: null }) }, table, strategy, itemNames, names: memberNames, log: exploreLog });
   { const e = table.roles.exploreDir, st = llm ? llm.status('role:exploreDir') : { ready: false, detail: 'fake' };
@@ -376,9 +383,15 @@ async function start() {
         const parts = [];
         for await (const c of req) parts.push(typeof c === 'string' ? Buffer.from(c) : c);
         const body = JSON.parse(Buffer.concat(parts).toString('utf8') || '{}');
+        const isFarmMulti = body?.kind === 'farm_plan' && body?.farm_snapshot && typeof body.farm_snapshot === 'object' && !Array.isArray(body.farm_snapshot);
+        const reqAc = isFarmMulti ? new AbortController() : null;
         let finished = false, gone = false;
-        res.on('close', () => { if (!finished) gone = true; });
-        const { status, out } = await judge(body, recvAt, () => gone);
+        res.on('close', () => {
+          if (finished) return;
+          gone = true;
+          reqAc?.abort();
+        });
+        const { status, out } = await judge(body, recvAt, () => gone, reqAc?.signal || null);
         finished = true;
         return send(status, out);
       }
@@ -434,9 +447,16 @@ async function start() {
   });
   server.listen(PORT, '127.0.0.1', () => {
     if (!FAKE_CHAT && llm) llm.pruneSeeds({ protectThreadIds: strategy.activeCliSessionIds() });
-    // a front conversation is not used past the bridge that opened it: the CLI's records of the earlier ones go
+    // a front or farm-plan conversation is not used past the bridge that opened it: remove residual work dirs and CLI project records
+    try { fs.rmSync(path.join(HOME, 'farm-work'), { recursive: true, force: true }); } catch { /* none yet, or held */ }
     const cliProjects = path.join(HOME, 'claude-config', 'projects');
-    try { for (const d of fs.readdirSync(cliProjects)) if (d.includes('-front-work-')) fs.rmSync(path.join(cliProjects, d), { recursive: true, force: true }); } catch { /* none yet, or held */ }
+    try {
+      for (const d of fs.readdirSync(cliProjects)) {
+        if (d.includes('-front-work-') || d.includes('-farm-work-')) {
+          fs.rmSync(path.join(cliProjects, d), { recursive: true, force: true });
+        }
+      }
+    } catch { /* none yet, or held */ }
     console.log(`ai-bridge listening on http://127.0.0.1:${server.address().port}`);
   });
 }

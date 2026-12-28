@@ -23,6 +23,7 @@
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AICritterWalk.cs" Link="Core/AICritterWalk.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIFarDest.cs" Link="Core/AIFarDest.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AITravel.cs" Link="AITravel.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AITravelSave.cs" Link="Core/AITravelSave.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIFastWalk.cs" Link="AIFastWalk.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AISkill.cs" Link="AISkill.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIFailureReport.cs" Link="Core/AIFailureReport.cs" />

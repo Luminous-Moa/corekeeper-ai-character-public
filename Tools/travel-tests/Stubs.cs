@@ -181,14 +181,14 @@ public sealed class AIRecordWriterStub
     public Func<string, Func<string>, Action<string>, bool> InterceptReplace;
     public bool IsDone(long seq) => _done >= seq;
     public void MarkAllDone() => _done = _seq;
-    public long Replace(string path, string text, Encoding enc, Action onDone = null, Action<string> onFail = null)
-        => Replace(path, () => text, enc, onDone, onFail);
-    public long Replace(string path, Func<string> makeText, Encoding enc, Action onDone = null, Action<string> onFail = null)
+    public long Replace(string path, Func<TextWriter, long> write, Encoding enc, string bak = null, Action<string> onFail = null, Action done = null)
     {
+        Func<string> makeText = () => { var w = new StringWriter(); write(w); return w.ToString(); };
         ReplaceCalls++;
         long s = ++_seq;
         if (InterceptReplace != null && InterceptReplace(path, makeText, onFail))
         {
+            done?.Invoke();
             if (!DeferDone) _done = s;
             return s;
         }
@@ -198,14 +198,10 @@ public sealed class AIRecordWriterStub
             string dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             File.WriteAllText(path, text, enc);
-            if (!DeferDone) _done = s;
-            onDone?.Invoke();
         }
-        catch
-        {
-            if (!DeferDone) _done = s;
-            onFail?.Invoke(path);
-        }
+        catch { onFail?.Invoke(path); }
+        done?.Invoke();
+        if (!DeferDone) _done = s;
         return s;
     }
 }
@@ -288,7 +284,7 @@ public static class AIPlayerSpikeMod
     public static void Log(string s) { }
     public static void LogError(string s, Exception e) { throw new Exception(s, e); }
 }
-public enum GoalKind { None, Explore, Gather, Home, Goto, Follow, Grave, Farm, Maintenance, Place, Smelt, Cook, Craft, Hunt }
+public enum GoalKind { None, Explore, Gather, Home, Goto, Follow, Grave, Farm, Maintenance, Place, Smelt, Cook, Craft, Hunt, Pickup }
 public static class AITeammates
 {
     public static (float x, float z, bool live)? HostAt;

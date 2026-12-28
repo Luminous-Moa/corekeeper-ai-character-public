@@ -304,7 +304,11 @@ public static partial class AIBrain
             return false;
         if (AICombatBossRead.HasActiveCombatBossNear(server, mePos))
             return false;
-        if (AIContinuousHazard.IsPointInHazard(server, mePos.xz, null, useNonCombatRadius: true, checkWallOcclusion: true))
+        AITileReader tidyTr = null;
+        try { tidyTr = new AITileReader(server); } catch { tidyTr = null; }
+        var meTile = AIBody.TileOf(mePos);
+        if (AIContinuousHazard.IsPointInHazard(server, mePos.xz, tidyTr, useNonCombatRadius: true, checkWallOcclusion: true)
+            || AIContinuousHazard.IsTileDamageFloor(tidyTr, meTile.x, meTile.y))
             return false;
         const string why = "가방 가득 참 자동 정렬";
         CancelPendingChoices(why);

@@ -524,6 +524,7 @@ public static class CombatFleeTests
                 "D wiring: a handback line at every hand-back (also with nothing to drop, and the hook's sweep)");
         }
         RunFleeLive2();
+        RunBundle1Flee();
     }
 
     // ==== 2a 실기 2 (measure-2a-flee-result; user: "충분히 멀어지면 어그로 풀려서 안따라와"): the aggro drop ends the flight, the
@@ -611,6 +612,150 @@ public static class CombatFleeTests
             string fc = Code(Src("AICombatScriptSkill.Flee.cs"));
             Program.Check(fc.Contains("private bool _fRetreatDone { get => FEp.RetreatDone; set => FEp.RetreatDone = value; }") && fc.Contains("private (int x, int y) _fRetreatTile { get => FEp.RetreatTile; set => FEp.RetreatTile = value; }") && !fc.Contains("_fRetreatDone = false;"),
                 "G1 wiring: the three live on the episode (cleared by BeginFlight only), the skill does not reset them at a restart");
+        }
+    }
+
+    // 1st bundle Item A: TryAway/TryEmergencyGap visited & anchor-dir scoring with start/MinGain pre-exclusion,
+    // IsOppositeDetour, 3-tier anchor wiring, and read-only CombatFleeStatus contract.
+    public static void RunBundle1Flee()
+    {
+        var P = new CombatScriptParams();
+        // 1. Start tile (visited=+0.75) and sub-MinGain candidates are pre-excluded before scoring
+        {
+            Func<int, int, bool> step1 = (x, y) => y == 0 && (x == 0 || x == -1);
+            var fi = In((0, 0), 3f, 0f, 2.0f, step1);
+            fi.AwayOnly = true;
+            fi.Visited = (x, y) => x == 0 && y == 0; // start tile visited, (-1,0) unvisited
+            var r = AICombatFlee.PlanFlight(fi, P);
+            Program.Check(r.Ok && r.Kind == CombatFlightKind.Away && r.Dest == (-1, 0),
+                $"B1-A TryAway start pre-exclude: visited start (0,0) does not beat unvisited 1-step (-1,0): ok={r.Ok} dest={r.Dest}");
+
+            // Sub-MinGain tile (+0.75 visited, +0.6 anchor dir) cannot beat a valid gain > MinGain tile
+            Func<int, int, bool> fork = (x, y) => (x == 0 && y == 0) || (x == 0 && y == 1) || (x == -1 && y == 0);
+            var fi2 = In((0, 0), 3f, 0f, 2.0f, fork);
+            fi2.AwayOnly = true;
+            fi2.Visited = (x, y) => x == 0 && y == 1;
+            fi2.HasAnchorDir = true; fi2.AnchorDirX = 0f; fi2.AnchorDirY = 1f;
+            var r2 = AICombatFlee.PlanFlight(fi2, P);
+            Program.Check(r2.Ok && r2.Dest == (-1, 0),
+                $"B1-A TryAway MinGain pre-exclude: (0,1) gain 0.16 <= MinGain does not beat (-1,0) gain 1.0: ok={r2.Ok} dest={r2.Dest}");
+        }
+        // 2. Equal-distance symmetric fork: visited tiles and anchor direction break ties cleanly without breaking hard safety
+        {
+            Func<int, int, bool> sym = (x, y) => x == 0 && y >= -5 && y <= 5;
+            var fi = In((0, 0), 3f, 0f, 2.0f, sym);
+            fi.AwayOnly = true;
+            fi.Visited = (x, y) => y > 0;
+            var rVis = AICombatFlee.PlanFlight(fi, P);
+            Program.Check(rVis.Ok && rVis.Dest.y > 0, $"B1-A TryAway visited bias: prefers visited north ({rVis.Dest}) over unvisited south");
+
+            var fiDir = In((0, 0), 3f, 0f, 2.0f, sym);
+            fiDir.AwayOnly = true;
+            fiDir.HasAnchorDir = true; fiDir.AnchorDirX = 0f; fiDir.AnchorDirY = -1f;
+            var rDir = AICombatFlee.PlanFlight(fiDir, P);
+            Program.Check(rDir.Ok && rDir.Dest.y < 0, $"B1-A TryAway anchor dir bias: prefers south anchor dir ({rDir.Dest})");
+
+            // Hard safety filter (Hazard pass 1) still beats visited + anchor dir bonus
+            var fiHaz = In((0, 0), 3f, 0f, 2.0f, sym);
+            fiHaz.AwayOnly = true;
+            fiHaz.Visited = (x, y) => y > 0;
+            fiHaz.HasAnchorDir = true; fiHaz.AnchorDirX = 0f; fiHaz.AnchorDirY = 1f;
+            fiHaz.Hazard = (x, y) => y > 0;
+            var rHaz = AICombatFlee.PlanFlight(fiHaz, P);
+            Program.Check(rHaz.Ok && !rHaz.ThroughHazard && rHaz.Dest.y < 0,
+                $"B1-A TryAway safety dominance: safe unvisited south ({rHaz.Dest}) beats hazardous visited north");
+        }
+        // 3. TryEmergencyGap (actually reached when strict TryAway fails) respects visited + anchor direction tie-break when minClear is equal
+        {
+            // Two foes at (0, -2.6) and (0, 2.6) with r=3.8: step (±1,0) gains 0.1857 < AwayStepMin(0.2) inside zone, so strict TryAway fails and TryEmergencyGap runs.
+            Func<int, int, bool> cross = (x, y) => (y == 0 && x >= -5 && x <= 5) || (Math.Abs(x) == 4 && y >= -1 && y <= 1);
+            var foes = new List<KeepAwayFoe> { new KeepAwayFoe(0f, -2.6f, 3.8f), new KeepAwayFoe(0f, 2.6f, 3.8f) };
+            var fiWest = new CombatFlightIn
+            {
+                Start = (0, 0), MeX = 0f, MeY = 0f, Foes = foes, Open = cross,
+                ChaserDist = 2.6f, ChaserZone = 3.8f, AwayOnly = true,
+                Visited = (x, y) => x < 0,
+                HasAnchorDir = true, AnchorDirX = -1f, AnchorDirY = 0f,
+            };
+            var rWest = AICombatFlee.PlanFlight(fiWest, P);
+            var fiEast = fiWest;
+            fiEast.Visited = (x, y) => x > 0;
+            fiEast.AnchorDirX = 1f;
+            var rEast = AICombatFlee.PlanFlight(fiEast, P);
+            Program.Check(rWest.Ok && rWest.Label == "비상 틈새 탈출로" && rWest.FollowWay && rWest.Dest.x < 0
+                && rEast.Ok && rEast.Label == "비상 틈새 탈출로" && rEast.FollowWay && rEast.Dest.x > 0,
+                $"B1-A TryEmergencyGap real tie-break: west={rWest.Label}/{rWest.FollowWay}/{rWest.Dest}, east={rEast.Label}/{rEast.FollowWay}/{rEast.Dest}");
+        }
+        // 4. IsOppositeDetour pure judgment
+        {
+            Program.Check(!AICombatFlee.IsOppositeDetour(false, 1f, 0f, 0f, 0f, -5, 0)
+                && !AICombatFlee.IsOppositeDetour(true, 1f, 0f, 0f, 0f, 0, 0)
+                && !AICombatFlee.IsOppositeDetour(true, 1f, 0f, 0f, 0f, 5, 0)
+                && !AICombatFlee.IsOppositeDetour(true, 1f, 0f, 0f, 0f, 0, 5)
+                && AICombatFlee.IsOppositeDetour(true, 1f, 0f, 0f, 0f, -5, 0)
+                && AICombatFlee.IsOppositeDetour(true, 1f, 0f, 0f, 0f, -2, 3),
+                "B1-A IsOppositeDetour: fires strictly when HasLlmGoalDir, move >= 0.5, and dot < -0.25");
+        }
+        // 5. CombatEpisode anchor/detour flags reset on BeginFlight
+        {
+            var ep = new CombatEpisode();
+            ep.Take(1, 10, 0f, 0f, 0f);
+            ep.BeginFlight(1f, 0f, 0f, CombatFleeCause.Boss, "Boss");
+            ep.RetreatAnchorKind = CombatFleeAnchorKind.BossEntry;
+            ep.RetreatAnchorIsBase = false;
+            ep.BossEntryReached = true;
+            ep.LlmGoalReached = true;
+            ep.OppositeDetourReported = true;
+            ep.EndFlight(CombatFlightEnd.Escaped);
+            ep.BeginFlight(5f, 0f, 0f, CombatFleeCause.Health, "Mob");
+            Program.Check(ep.RetreatAnchorKind == CombatFleeAnchorKind.None && !ep.RetreatAnchorIsBase && !ep.BossEntryReached && !ep.LlmGoalReached && !ep.OppositeDetourReported,
+                "B1-A CombatEpisode: BeginFlight resets all anchor and opposite-detour flags");
+        }
+        // 6. Wiring checks across AITravel, AIWFields, AICombatScriptSkill.Flee, AIBrain.CombatScript
+        {
+            string tv = Code(Src("AITravel.cs"));
+            string wf = Src("Core/AIWFields.cs");
+            string fc = Code(Src("AICombatScriptSkill.Flee.cs"));
+            string cb = Code(Src("AIBrain.CombatScript.cs"));
+            int iBossEx = fc.IndexOf("if (pr.Kind == \"boss\") return false;", StringComparison.Ordinal);
+            int iHasTile = fc.IndexOf("if (pr.HasTile)", StringComparison.Ordinal);
+            Program.Check(tv.Contains("internal static void NoteVisited(int2 tile)") && tv.Contains("internal static bool HasVisited(int x, int y)")
+                && tv.Contains("s.Visited.Clear(); s.VisitedOrder.Clear(); s.HasLastVisitedTile = false;"),
+                "B1-A AITravel wiring: NoteVisited/HasVisited and world-switch clear");
+            Program.Check(wf.Contains("AITravel.State.Visited\\tX\\t") && wf.Contains("AITravel.State.VisitedOrder\\tX\\t")
+                && wf.Contains("AITravel.State.HasLastVisitedTile\\tX\\t") && wf.Contains("AITravel.State.LastVisitedTile\\tX\\t")
+                && wf.Contains("CombatScriptSkill._planNoHazardFallback\\tX\\t") && wf.Contains("CombatScriptSkill._planBossFlee\\tX\\t")
+                && wf.Contains("CombatScriptSkill._planRetreatToEnd\\tX\\t") && wf.Contains("CombatScriptSkill._planRespawnEvacuate\\tX\\t"),
+                "B1-A AIWFields wiring: all 4 AITravel.State and 4 CombatScriptSkill [ThreadStatic] fields registered");
+            Program.Check(iBossEx > 0 && iHasTile > iBossEx && fc.Contains("new int2(pr.X, pr.Y)")
+                && fc.Contains("AICombatBossRead.TryGetBossEntryTile(out entry)")
+                && fc.Contains("bool allowHomePath = cand.IsBase || (math.max(math.abs(rp.x - me.x), math.abs(rp.y - me.y)) <= 48 && AITravel.KnownWalkable(rp));")
+                && fc.Contains("if (plan.HasRetreat && !_fRetreatDone) { _fHasRetreat = true; _fRetreatTile = plan.RetreatTile; }")
+                && fc.Contains("if (FEp.RetreatAnchorIsBase)") && fc.Contains("FEp.BossEntryReached = true;") && fc.Contains("FEp.LlmGoalReached = true;")
+                && fc.Contains("if (plan.EmergencyOppositeDetour && ep != null && !ep.OppositeDetourReported)")
+                && fc.Contains("AIBrain.ReportCombatUpper(server, player, $\"도주 중 목표({goalLbl}) 방향이 막혀 반대쪽({plan.Dest.x},{plan.Dest.y})으로 비상 우회 중\", immediate: false);"),
+                "B1-A Flee wiring: 3-tier anchor chain, boss excluded before HasTile, Near-slot guard, non-base arrival advance, once-per-flight opposite detour report");
+            int iRo = cb.IndexOf("public static bool TryGetActiveFleeStatusForAgent(", StringComparison.Ordinal);
+            int iRoEnd = iRo > 0 ? cb.IndexOf("\n    }", iRo, StringComparison.Ordinal) : -1;
+            string roBody = iRo > 0 && iRoEnd > iRo ? cb.Substring(iRo, iRoEnd - iRo) : "";
+            Program.Check(cb.Contains("AITravel.NoteVisited(AIBody.TileOf(sense.Me));")
+                && cb.Contains("public static bool TryGetActiveFleeStatus(out CombatFleeStatus status)")
+                && roBody.Contains("AIAgent.Find(agentId)") && roBody.Contains("AICombatChoices.TryPeekForAgent(agent, out bool on, out int fightN)")
+                && roBody.Contains("_cbRuns.TryGetValue(agentId, out var r)") && roBody.Contains("UnityEngine.Time.realtimeSinceStartup")
+                && !roBody.Contains("_cbRuns[") && !roBody.Contains("_cbRuns.Remove") && !roBody.Contains("CbRun"),
+                "B1-A CombatScript wiring: NoteVisited and read-only TryGetActiveFleeStatus* (render-writes 0, realtimeSinceStartup)");
+            // Gate 2 regressions: RespawnEvacuate first-plan scope + Base retarget, active-flight-only ep isolation, status update before pass-by/RangedWalk, Pending & PreferRetreat preservation
+            int iUpd = fc.IndexOf("UpdateFleeStatusNow(now);", fc.IndexOf("private BodyInput Flee(", StringComparison.Ordinal), StringComparison.Ordinal);
+            int iPass = fc.IndexOf("if (bossPassBy && now - _fStartAt < limit)", StringComparison.Ordinal);
+            Program.Check(cb.Contains("CombatScriptSkill.SetPlanRespawnEvacuate(true)") && cb.Contains("CombatScriptSkill.SetPlanRespawnEvacuate(prevRespawn)")
+                && fc.Contains("if (_planRespawnEvacuate)\n        {\n            if (!awayOnly)")
+                && fc.Contains("var ep = rawEp != null && rawEp.FlightOn && rawEp.FightN == fightN ? rawEp : null;")
+                && iUpd > 0 && iPass > iUpd
+                && fc.Contains("r.AnchorTile = chosenAnchor.Kind != CombatFleeAnchorKind.None")
+                && fc.Contains("if (!retreatPlanned && _fPending) why = rwhy;")
+                && fc.Contains("if (_fPending) return false;")
+                && fc.Contains("fi.PreferRetreat = true;"),
+                "B1-A Gate 2 wiring: respawn scope+retarget, active-flight ep isolation, status refresh before pass-by/RangedWalk, AnchorTile, Pending & fallback PreferRetreat");
         }
     }
 }

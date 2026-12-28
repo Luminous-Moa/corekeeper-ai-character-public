@@ -858,6 +858,12 @@ public sealed partial class CombatScriptSkill : AISkill
         {
             _st.EngageClockPending = true;
             if (fightOn) ResetFightOnClocks(now);
+            if (_st.BossFlee && !_st.FleeRetry)
+            {
+                _st.FleeRetry = true;
+                _st.FleeRetryAt = now - CombatScriptParams.Default.FleeRetrySeconds;
+                _st.FleeRetryTries = 0;
+            }
             return BodyInput.Idle;
         }
         // P1a (전투 전종 설계 3.5.1-4, R2-B1): a health leave — or the leave of a fight the script did not hold, a boss's — that
@@ -993,6 +999,8 @@ public sealed partial class CombatScriptSkill : AISkill
     private BodyInput Step(World server, Entity player, float now)
     {
         _shPlayer = player;
+        if (_ceTempSwap && AICombatSense.Frame(server, player, now).Hp <= 0)
+            RestoreTempEatSlot(server, player, "down");
         var P = CombatScriptParams.Default;
         if (_firstTick < 0f)
         {
@@ -1100,6 +1108,8 @@ public sealed partial class CombatScriptSkill : AISkill
         }
         if (_st.GuardOnly && target != null && target.E != AIBrain.CombatScriptHeld) target = null;   // a guard fight strikes the held enemy only: the stand-in for one that is gone has neither its weapon nor its plan
         if (HoldRetryGo(sense, target, now, server, player)) return Flee(server, player, now);   // 재검수 I5
+        if (_st.BossFlee && _st.FleeRetry && !_st.FleePending(now) && FleeRetryGo(server, player, sense, target, now))
+            return Flee(server, player, now);
         if (_st.BossAllowed && !_st.BossFlee) return BossFight(server, player, now, sense, target);
         if (target != null && IsBossFoe(em, target) && !(_st.FleeRetry && _st.BossFlee))
         {
@@ -1127,10 +1137,11 @@ public sealed partial class CombatScriptSkill : AISkill
         // (검수 1 B1: a melee kind's wind-up is dodged by the melee body below, which never closes in while trying again)
         if (_st.FleeRetry)
         {
-            if (FleeRetryGo(server, player, sense, target, now)) return Flee(server, player, now);
+            if (!_st.FleePending(now))
+                if (FleeRetryGo(server, player, sense, target, now)) return Flee(server, player, now);
             if (_st.BossFlee) CheckBossBlockedReport(server, player, sense, target, now);
             // 검수 1 S9: the enemy turned away (not targeting me for HoldOffTargetSeconds) — the stretch ends, as the hold's
-            if (target != null && AICombatScript.OffTarget(target.TargetsMe, target.TargetsMeAt, StartTime, now, P))   // 결함 4: from this take on
+            if (!_st.BossFlee && target != null && AICombatScript.OffTarget(target.TargetsMe, target.TargetsMeAt, StartTime, now, P))   // 결함 4: from this take on
             {
                 _st.EscapeEnd(now, "다시 시도 끝: 적이 나를 노리지 않음", sense.Hp, sense.Measure.HitsCounted);
                 AIPlayerSpikeMod.Log($"COMBAT-SCRIPT fleeRetry end fight=#{_st.FightN} e={target.E.Index} why=offTarget — the enemy turned away for {P.HoldOffTargetSeconds:F0}s: the stretch ends (not a release)");
@@ -1815,11 +1826,19 @@ public sealed partial class CombatScriptSkill : AISkill
     }
 
     // Arena-clamped wall-avoidance walk for boss combat so rotated steps never cross ResetRadius (relaxed only outside arena during hazard/detour escape).
-    private float2 WalkBoss(World server, Entity player, AICombatSense.Reads sense, float2 want, float now, bool arenaBound, float2 arenaCenter, float arenaMaxRadius, int alts = 5, bool allowOutwardEscape = false)
+    private float2 WalkBoss(World server, Entity player, AICombatSense.Reads sense, float2 want, float now, bool arenaBound, float2 arenaCenter, float arenaMaxRadius, int alts = 5, bool allowOutwardEscape = false, bool avoidDamageFloor = false)
     {
         if (math.lengthsq(want) < 1e-6f) return float2.zero;
         if (!arenaBound || arenaMaxRadius <= 0f || !math.all(math.isfinite(arenaCenter)))
+        {
+            if (avoidDamageFloor)
+            {
+                var gFree = GroundNow(server, player, sense, now);
+                if (gFree != null && gFree.Built && gFree.DamageFloorCount > 0)
+                    return WalkOnGround(ref _wk, server, gFree, sense.Me, want, now, alts, (tx, ty) => gFree.IsDamageFloor(tx, ty));
+            }
             return Walk(server, player, sense, want, now, alts);
+        }
 
         var g = GroundNow(server, player, sense, now);
         var P = CombatScriptParams.Default;
@@ -1840,6 +1859,11 @@ public sealed partial class CombatScriptSkill : AISkill
         float curDist = math.distance(me.xz, arenaCenter);
         bool relaxOutward = allowOutwardEscape && curDist > arenaMaxRadius;
         float look = math.max(P.StepLook, 1.0f);
+        bool checkDmg = avoidDamageFloor && g.Built && g.DamageFloorCount > 0;
+        int meTx = CombatGround.TileOf(me.x), meTy = CombatGround.TileOf(me.z);
+        bool hasDmgFallback = false;
+        float2 dmgFallbackDir = float2.zero;
+        int dmgFallbackAlt = 0;
         for (int i = 0; i < AICombatScript.AltTurnsDeg.Length; i++)
         {
             int alt = (_wk.Turn + i) % AICombatScript.AltTurnsDeg.Length;
@@ -1849,10 +1873,32 @@ public sealed partial class CombatScriptSkill : AISkill
             if (!relaxOutward && nextDist > arenaMaxRadius && nextDist > curDist - 0.05f) continue;
             if (g.StepOk(me.x, me.z, x, y, P.StepLook, out int bx, out int by, out byte why))
             {
+                if (checkDmg)
+                {
+                    int nx = CombatGround.TileOf(me.x + x * P.StepLook);
+                    int ny = CombatGround.TileOf(me.z + y * P.StepLook);
+                    bool adjusted = nx == meTx && ny == meTy;
+                    if (adjusted)
+                    {
+                        nx = meTx + CombatGround.TileOf(x);
+                        ny = meTy + CombatGround.TileOf(y);
+                    }
+                    if ((adjusted && !g.IsOpen(nx, ny)) || g.IsDamageFloor(nx, ny))
+                    {
+                        if (!hasDmgFallback) { hasDmgFallback = true; dmgFallbackDir = new float2(x, y); dmgFallbackAlt = alt; }
+                        continue;
+                    }
+                }
                 if (alt != 0) _wk.Turned = true;
                 return new float2(x, y);
             }
             if (alt == 0 && string.IsNullOrEmpty(_wk.Refused)) _wk.Refused = AICombatSense.CellText(server, bx, by, why);
+        }
+
+        if (hasDmgFallback)
+        {
+            if (dmgFallbackAlt != 0) _wk.Turned = true;
+            return dmgFallbackDir;
         }
 
         float2 inward = math.normalizesafe(arenaCenter - me.xz);
@@ -2142,6 +2188,7 @@ public sealed partial class CombatScriptSkill : AISkill
     public override void Cleanup(World server)
     {
         float now = Time.realtimeSinceStartup;
+        try { RestoreTempEatSlot(server, Entity.Null, "cleanup"); } catch { }
         try { FlushSegment(now); } catch { }
         try { FleeCleanup(server); } catch { }   // 2a-2: the running-away walk's navigator
         try { CommitFlush(now, false, "the skill ends"); } catch { }   // live-2d1a-2 결함 C: before the round line

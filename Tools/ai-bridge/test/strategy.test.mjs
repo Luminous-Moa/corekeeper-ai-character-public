@@ -15,8 +15,8 @@ import { createPlan } from '../plan.mjs';
 import {
   BRIEF_TPL, STATE_FILE, SESSION_FILE, HISTORY_FILE, MEMOS_FILE, PENDING_FILE, LOG_FILE, MARK_ON, MARK_OFF,
   tileToCellKey, allowedObjectsOf, normalizeMemoLinks, activeMemos,
-  extractSnapshot, formatStateDelta, formatEventDigest, buildRecoveryPrefix,
-  renderStrategyBlock, renderSurfaceSystemTail, applyStrategyLasting, freezeStrategyInput, createStrategy,
+  extractSnapshot, formatStateDelta, formatEventDigest, buildRecoveryPrefix, parseStrategyJson,
+  renderStrategyBlock, renderStrategyCompactBlock, renderSurfaceSystemTail, applyStrategyLasting, freezeStrategyInput, createStrategy,
   estimateStrategyCostUsd, resolveLookupRound, renderGearBlock, unseenGear, normalizeAreaInQueryString, extractBlockedSurfaceRecalls,
 } from '../strategy.mjs';
 import { gearFacts, makePlanBody } from './report-fixture.mjs';
@@ -45,11 +45,19 @@ const itemNames = createItemNames(game);
     goal: '철 주괴로 방패를 만들고 서쪽 통로를 살핀다',
     why: '방패 칸이 비어 있어 원정 준비가 먼저다',
     done_when: '방패 착용 후 서쪽 경계 확인',
+    action_rules: ['출발 전 본 기지 상자에 암석 피부 물약이 있으면 2개 take'],
     cautions: ['주술사 화상 피해 유의'],
     free: '제련 대기 중 가방 정리를 곁들여도 좋다',
   });
+  const sampleCompact = renderStrategyCompactBlock({
+    id: 's2', rev: 2,
+    goal: '철 주괴로 방패를 만들고 서쪽 통로를 살핀다',
+    done_when: '방패 착용 후 서쪽 경계 확인',
+    action_rules: ['출발 전 본 기지 상자에 암석 피부 물약이 있으면 2개 take'],
+    cautions: ['주술사 화상 피해 유의'],
+  });
   const blockNoReport = renderStrategyBlock({ id: 's2', at_text: '12/25 14:46', goal: '정찰' });
-  const combined = `${BRIEF_TPL}\n${sampleBlock}`;
+  const combined = `${BRIEF_TPL}\n${sampleBlock}\n${sampleCompact}`;
   ok(!/하지\s*마|금지|절대\s|반드시\s|무조건\s|해라\b/.test(combined), 'prompts use descriptive phrasing without prohibitions or imperatives');
   ok(sampleBlock.startsWith('심층 생각 (s2 · 보고 #28 시점 상태 기준 · 12/25 14:46 정리):')
     && sampleBlock.includes('이 정리 이후 이미 끝나거나 바뀐 단계·부탁은 현재 보고의 timeline·state 사실이 최신이다.')
@@ -2822,6 +2830,118 @@ const itemNames = createItemNames(game);
     && !seenStratTurns[emptyPromptIdx].includes('[보류해 둔 내 일]') && bpEmpty.pausedLine === '',
     'concurrency, manual 4-slot cap & recovery cleanup: updated_seq > snapshotPausedSeq protects fresh p1 from stale pause overwrite, 4 manual slots block overflow in both layers, and recovery strips emptied notebook',
     JSON.stringify({ p1Survived, manualTitles: stateManualProtected.paused_work.map((x) => x.title), emptyPausedLine: bpEmpty.pausedLine }));
+}
+
+// ---- action_rules: parse cap/dedup/standalone guard, sameGoal inherit/rev bump/clear, recovery prefix, legacy state compat, render order
+{
+  const longRule = `출발 전 본 기지 상자에 암석 피부 물약과 수호자의 물약이 있으면 각각 2개씩 take하고 이미 외출 중이면 ${'가방 여유와 체력을 살피며 안전하게 복귀해 준비한다 '.repeat(6).trim()}`;
+  const parsedFull = parseStrategyJson(JSON.stringify({
+    goal: '보스 준비',
+    action_rules: [
+      `  ${longRule}  `,
+      longRule.toLowerCase(),
+      null,
+      123,
+      '   ',
+      '보스 구역 진입 직전 가방의 암석 피부 물약을 use',
+      '교전 중 체력 150 미만이면 안전지대로 goto 또는 home',
+      '네 번째 항목은 제외됨',
+    ],
+  }));
+  ok(parsedFull && parsedFull.hasExplicitActionRules
+    && parsedFull.action_rules.length === 3
+    && parsedFull.action_rules[0] === longRule && longRule.length > 180
+    && !parsedFull.action_rules.some((r) => r.includes('네 번째')),
+    'parseStrategyJson: deduplicates, drops non-strings/blanks, caps action_rules at 3 without arbitrary char truncation');
+
+  const standaloneRules = parseStrategyJson(JSON.stringify({ action_rules: ['체력 150 미만이면 home'] }));
+  ok(standaloneRules === null, 'parseStrategyJson: standalone action_rules without keep_goal or strategy fields returns null');
+
+  const keepWithRules = parseStrategyJson(JSON.stringify({ keep_goal: true, action_rules: ['체력 150 미만이면 home'] }));
+  ok(keepWithRules && keepWithRules.keepGoal && keepWithRules.hasExplicitActionRules && keepWithRules.action_rules.length === 1,
+    'parseStrategyJson: keep_goal:true with action_rules parses cleanly');
+
+  const recText = buildRecoveryPrefix({
+    history: [{ id: 's3', goal: '보스 공략 준비', done_when: '물약 확보', action_rules: ['출발 전 암석 피부 물약 2개 take', '체력 150 미만 시 home'] }],
+    latestBrief: null,
+    prevTurns: [],
+  });
+  ok(recText.includes('- 직전 행동 조건(s3): 출발 전 암석 피부 물약 2개 take / 체력 150 미만 시 home'),
+    'buildRecoveryPrefix includes active action_rules line', recText);
+
+  const renderedFull = renderStrategyBlock({
+    id: 's4', goal: '보스 공략', action_rules: ['규칙 A', '규칙 B'], cautions: ['유의 1', '유의 2'],
+  });
+  const renderedCompact = renderStrategyCompactBlock({
+    id: 's4', rev: 3, goal: '보스 공략', done_when: '보스 처치', action_rules: ['규칙 A', '규칙 B'], cautions: ['유의 1', '유의 2'],
+  });
+  ok(renderedFull.indexOf('- 지금 적용할 행동 조건:') < renderedFull.indexOf('- 지금 방향:')
+    && renderedFull.includes('  · 규칙 A\n  · 규칙 B')
+    && renderedFull.includes('- 경험 유의점:\n  · 유의 1\n  · 유의 2')
+    && renderedCompact.indexOf('- 지금 적용할 행동 조건:') < renderedCompact.indexOf('- 지금 방향:')
+    && renderedCompact.includes('  · 규칙 A\n  · 규칙 B')
+    && renderedCompact.includes('- 경험 유의점:\n  · 유의 1\n  · 유의 2'),
+    'renderStrategyBlock and renderStrategyCompactBlock place action_rules bullets first and render cautions as bullets');
+
+  // Legacy strategy-state.json (without action_rules key) loads cleanly; sameGoal inherits, updates brief_rev on change, clears on []
+  const arRoot = path.join(T, 'action-rules-e2e');
+  const arLogs = path.join(T, 'action-rules-logs');
+  const arHome = path.join(T, 'action-rules-home');
+  const arWorld = 'd'.repeat(32);
+  const arDir = path.join(arRoot, arWorld, 'claude');
+  fs.mkdirSync(arDir, { recursive: true });
+  fs.writeFileSync(path.join(arDir, STATE_FILE), JSON.stringify({
+    v: 1, rev: 1,
+    latest_brief: { id: 's1', rev: 1, brief_rev: 1, at_utc: '2026-12-28T00:00:00Z', at_ms: 1000, at_text: '12/28 00:00', turns_kept: 1, roadmap: ['북쪽 (31,444) 정찰'], goal: '북쪽 보스 준비', why: '준비', done_when: '완료', cautions: ['기존 유의'], free: '' },
+  }));
+  let arReply = () => ({ keep_goal: true });
+  const arStrat = createStrategy({
+    root: arRoot, logsDir: arLogs, home: arHome, game, itemNames,
+    cfg: { upperStrategy: { on: true, members: ['claude'] } },
+    table: makeTable({}),
+    llmCall: async (o) => ({ ok: true, text: JSON.stringify(arReply()), ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 'ar-1', usage: { input: 500, output: 50 } }),
+    now: () => 2000,
+  });
+
+  // Legacy load beforePlan works with empty action_rules and populates compactBlock & brief meta (goal + roadmap only)
+  const bpLegacy = await arStrat.beforePlan({
+    body: { world: arWorld, report_id: 1, report: { wake: { trigger: 'periodic' }, state: { work: {}, body: { me: { tile: '0,0' } }, world: {} } } },
+    ctx: null, member: 'claude', memberName: 'Claude',
+  });
+  ok(bpLegacy.active && bpLegacy.compactBlock.includes('심층 생각 요약 (s1:r1):')
+    && bpLegacy.brief?.goal === '북쪽 보스 준비' && bpLegacy.brief?.roadmap?.[0] === '북쪽 (31,444) 정찰'
+    && !('action_rules' in bpLegacy.brief),
+    'legacy state without action_rules loads cleanly and beforePlan exposes compactBlock + goal/roadmap brief meta');
+
+  // Set action_rules with keep_goal: true -> brief_rev bumps to 2
+  arReply = () => ({ keep_goal: true, action_rules: ['출발 전 암석 피부 물약 2개 take', '교전 중 체력 150 미만 시 home'] });
+  await arStrat.runOnce(freezeStrategyInput({
+    ctx: null, game, itemNames, root: arRoot, world: arWorld, member: 'claude', memberName: 'Claude',
+    report: { state: { body: { me: { tile: '0,0' } } } }, reportId: 2, recvAt: 3000, reasons: ['periodic'],
+  }), { sync: false, allowLookup: false });
+  const stAfterSet = JSON.parse(fs.readFileSync(path.join(arDir, STATE_FILE), 'utf8'));
+
+  // keep_goal: true omitting action_rules -> inherits previous and keeps brief_rev unchanged!
+  arReply = () => ({ keep_goal: true });
+  await arStrat.runOnce(freezeStrategyInput({
+    ctx: null, game, itemNames, root: arRoot, world: arWorld, member: 'claude', memberName: 'Claude',
+    report: { state: { body: { me: { tile: '0,0' } } } }, reportId: 3, recvAt: 4000, reasons: ['periodic'],
+  }), { sync: false, allowLookup: false });
+  const stAfterInherit = JSON.parse(fs.readFileSync(path.join(arDir, STATE_FILE), 'utf8'));
+
+  // keep_goal: true with explicit action_rules: [] -> clears and bumps brief_rev!
+  arReply = () => ({ keep_goal: true, action_rules: [] });
+  await arStrat.runOnce(freezeStrategyInput({
+    ctx: null, game, itemNames, root: arRoot, world: arWorld, member: 'claude', memberName: 'Claude',
+    report: { state: { body: { me: { tile: '0,0' } } } }, reportId: 4, recvAt: 5000, reasons: ['periodic'],
+  }), { sync: false, allowLookup: false });
+  const stAfterClear = JSON.parse(fs.readFileSync(path.join(arDir, STATE_FILE), 'utf8'));
+
+  ok(stAfterSet.latest_brief.brief_rev === 2 && stAfterSet.latest_brief.action_rules.length === 2
+    && stAfterInherit.latest_brief.brief_rev === 2 && stAfterInherit.latest_brief.action_rules.length === 2
+    && stAfterClear.latest_brief.brief_rev === 4 && stAfterClear.latest_brief.action_rules.length === 0,
+    'sameGoal action_rules lifecycle: updates brief_rev on change, inherits with invariant brief_rev when omitted, clears on explicit []',
+    JSON.stringify({ set: stAfterSet.latest_brief, inh: stAfterInherit.latest_brief, clr: stAfterClear.latest_brief }));
 }
 
 console.log(fails ? `${fails}/${checks} FAILED` : `STRATEGY: ALL ${checks} CHECKS OK`);

@@ -123,8 +123,37 @@ public static class FarmBedsTests
         AIBasePlanFlow.RefitFarm(savedFarmMissing, fMissingGround);
         bool missingWouldDrop = savedFarmMissing.Total == 0;
 
-        Program.Check(allPOk && noStealOk && refitKept && missingWouldDrop,
-            $"FB3b planted 'p' beds & zero-stock RefitFarm: all-p ({allPOk}), no-steal ({noStealOk}), zero-stock RefitFarm kept ({refitKept}), missing SeedGrounds drops ({missingWouldDrop})");
+        // 4) Planted 'p' tiles whose old crop is removed or shrunk out of its bed can schedule deferred ground fixes (runtime Mark still protects growing crops until harvested)
+        var fSwap = Fit((0, 0, 'p', "Dirt"), (1, 0, 'p', "Dirt"), (2, 0, 'p', "Dirt"), (3, 0, 'p', "Dirt"));
+        void SetSwap(int idx, string seed) { var z = fSwap.Zone[idx]; z.CropSeed = seed; fSwap.Zone[idx] = z; }
+        SetSwap(0, "GlowingTulipSeed"); // removed from plan
+        SetSwap(1, "GlowingTulipSeed"); // removed from plan
+        SetSwap(2, "HeartBerrySeed");   // shrunk out of HeartBerrySeed's new bed (only x=3 stays)
+        SetSwap(3, "HeartBerrySeed");   // stays in HeartBerrySeed's new bed
+        var rSwap = Run1(
+            V(("CarrockSeed", 3), ("HeartBerrySeed", 1)),
+            fSwap,
+            Stock(("Stone", 10, 0)),
+            Bed("CarrockSeed", "Stone", (0, 0, 2, 0)),
+            Bed("HeartBerrySeed", "Dirt", (3, 0, 3, 0)));
+        bool swapFixOk = Xs(rSwap.Fixes) == "0,1,2"
+            && Crop(rSwap, "CarrockSeed").Tiles == 3 && Crop(rSwap, "CarrockSeed").Taken.Count == 3
+            && Crop(rSwap, "HeartBerrySeed").Tiles == 1 && Crop(rSwap, "HeartBerrySeed").Taken.Contains((3, 0));
+
+        // 5) Planted 'p' tile belonging to another crop's own new bed is NOT stolen for a ground fix
+        var fProtect = Fit((0, 0, 'p', "Dirt"), (1, 0, 'p', "Dirt"));
+        { var z0 = fProtect.Zone[0]; z0.CropSeed = "HeartBerrySeed"; fProtect.Zone[0] = z0; }
+        { var z1 = fProtect.Zone[1]; z1.CropSeed = "GlowingTulipSeed"; fProtect.Zone[1] = z1; }
+        var rProtect = Run1(
+            V(("CarrockSeed", 2), ("HeartBerrySeed", 1)),
+            fProtect,
+            Stock(("Stone", 10, 0)),
+            Bed("CarrockSeed", "Stone", (0, 0, 1, 0)),
+            Bed("HeartBerrySeed", "Dirt", (0, 0, 0, 0)));
+        bool protectFixOk = Xs(rProtect.Fixes) == "1" && Crop(rProtect, "HeartBerrySeed").Taken.Contains((0, 0));
+
+        Program.Check(allPOk && noStealOk && refitKept && missingWouldDrop && swapFixOk && protectFixOk,
+            $"FB3b planted 'p' beds & deferred ground fixes: all-p ({allPOk}), no-steal ({noStealOk}), zero-stock RefitFarm kept ({refitKept}), missing SeedGrounds drops ({missingWouldDrop}), swap-fix ({swapFixOk}: {Xs(rSwap.Fixes)}), protect-own ({protectFixOk}: {Xs(rProtect.Fixes)})");
     }
 
     // overlap: the bed before wins

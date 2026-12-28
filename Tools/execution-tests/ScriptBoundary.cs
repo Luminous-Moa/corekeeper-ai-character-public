@@ -184,7 +184,7 @@ public static partial class AIBrain
 }
 
 // No remembered chests, recipes, pinned deliveries or shared deposits in the script selection fixture.
-public static partial class AIBasePlan { public static int WaitTicks; public static bool On; }
+public static partial class AIBasePlan { public static int WaitTicks; public static bool On; public static void TakeDeepFarmRequest(World server, string member, DeepReply deep) { } }
 public static partial class AIBase
 {
     public static int2 BaseTile;

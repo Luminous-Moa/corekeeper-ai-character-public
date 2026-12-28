@@ -1385,6 +1385,12 @@ public static partial class AIBrain
             run.WildSeedBagBefore = -1;
         }
 
+        if (s is EatSkill fmEs)
+        {
+            if (!fmEs.Consumed) run.St.RollbackUnappliedEat(s.Key);
+            else run.St.ClearEatCommit();
+            if (fmEs.FailedByCooldown) { run.St.ClearCommit(); return; }
+        }
         try { run.St.NoteEnd(s.Key, endStatus, s.Reason, noGain, now, FarmScriptParams.For(AIAgent.Cur.Id), s.End); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("farm script: end note failed", e); }
 

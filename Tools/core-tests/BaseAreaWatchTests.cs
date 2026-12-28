@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 
 public static class BaseAreaWatchTests
 {
-    public static void Run() { Maps(); Digs(); Guard(); Wider(); Review(); Wiring(); }
+    public static void Run() { Maps(); OpenedWallCoords(); Digs(); Guard(); Wider(); Review(); Wiring(); }
 
     static void Fill(AreaInput a, int x0, int y0, int x1, int y1, char c) { for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++) a.Set(x, y, c); }
     static void Ring(AreaInput a, int x0, int y0, int x1, int y1, char c) { Fill(a, x0, y0, x1, y0, c); Fill(a, x0, y1, x1, y1, c); Fill(a, x0, y0, x0, y1, c); Fill(a, x1, y0, x1, y1, c); }
@@ -78,8 +78,42 @@ public static class BaseAreaWatchTests
                       && wDoor.Cases.Count == 0 && !wDoor.Rejudge
                       && wRail.Cases.Count == 0 && wFloor.Cases.SequenceEqual(new[] { "b" }),
             $"BASEAREAWATCH maps (10장): none {S(same)} · a hole {S(wHole)} · a new room {S(wRoom)} · walled {S(wWall)} · widened {S(wWide)} · a cave {S(wCave)} · loaded {S(wQ)} · door kind {S(wDoor)} · rail tunnel {S(wRail)} / floor {S(wFloor)}");
-        Program.Check(wHole.Why.Single() == "기지 벽 3칸 열려 있음" && wRoom.Why.Single().StartsWith("새 사람 흔적 구역") && wWide.Why.Exists(x => x.StartsWith("범위 구역이 커짐(106 → 196칸")),
+        Program.Check(wHole.Why.Single() == "기지 벽 3칸 열려 있음 (예: (-1,5), (0,5), (1,5))"
+            && wHole.OpenedWallNote == wHole.Why.Single()
+            && wRoom.Why.Single().StartsWith("새 사람 흔적 구역") && wWide.Why.Exists(x => x.StartsWith("범위 구역이 커짐(106 → 196칸")),
             "BASEAREAWATCH maps: the report lines — " + string.Join(" / ", wHole.Why.Concat(wRoom.Why).Concat(wWide.Why)));
+    }
+
+    static void OpenedWallCoords()
+    {
+        var rec = Judged(Base());
+
+        // 4 opened edge tiles across south and north walls: sorted deterministically (y asc, x asc), no ellipsis
+        var hole4 = Base();
+        hole4.Set(1, 5, '.'); hole4.Set(-1, 5, '.'); hole4.Set(2, -5, '.'); hole4.Set(-2, -5, '.');
+        var w4 = W(rec, hole4);
+        string want4 = "기지 벽 4칸 열려 있음 (예: (-2,-5), (2,-5), (-1,5), (1,5))";
+        Program.Check(w4.Opened == 4 && w4.OpenedWallNote == want4 && w4.Why.Single() == want4,
+            $"BASEAREAWATCH opened wall coords (4 tiles deterministic): {w4.OpenedWallNote}");
+
+        // 6 opened edge tiles: capped to first 4 in (y asc, x asc) order with trailing ellipsis
+        var hole6 = Base();
+        Fill(hole6, -2, -5, 0, -5, '.');
+        Fill(hole6, -1, 5, 1, 5, '.');
+        var w6 = W(rec, hole6);
+        string want6 = "기지 벽 6칸 열려 있음 (예: (-2,-5), (-1,-5), (0,-5), (-1,5) …)";
+        Program.Check(w6.Opened == 6 && w6.OpenedWallNote == want6 && w6.Why.Single() == want6,
+            $"BASEAREAWATCH opened wall coords (6 tiles truncated with ellipsis): {w6.OpenedWallNote}");
+
+        // Exempt tiles (open dig job + 8 neighbours) and door tiles are excluded from opened coordinates
+        var holeMix = Base();
+        Fill(holeMix, -2, -5, 0, -5, '.');
+        Fill(holeMix, -1, 5, 1, 5, '.');
+        var openDig = new List<(int y, int x0, int x1)> { (6, -1, 1) };
+        var wMix = W(rec, holeMix, -1, openDig);
+        string wantMix = "기지 벽 3칸 열려 있음 (예: (-2,-5), (-1,-5), (0,-5))";
+        Program.Check(wMix.Opened == 3 && wMix.OpenedWallNote == wantMix && wMix.Why.Single() == wantMix,
+            $"BASEAREAWATCH opened wall coords (excludes exempt dig and door tiles): {wMix.OpenedWallNote}");
     }
 
     static void Digs()

@@ -414,6 +414,30 @@ ok(cliErr('server error: Anthropic API 오류(529)', 'server') === 'server'
      'A late direct rejection still gets one correction within the reserve and never opens an extra tool round');
 }
 
+// 15. farm_snapshot / retry_note validation & single-shot farm_plan backward compatibility
+{
+  const farmBads = [
+    ['farm_snapshot on base_area', body({ kind: 'base_area', farm_snapshot: { v: 1 } })],
+    ['farm_snapshot array', body({ kind: 'farm_plan', farm_snapshot: [] })],
+    ['farm_snapshot string', body({ kind: 'farm_plan', farm_snapshot: 'raw' })],
+    ['farm_snapshot over 256KB', body({ kind: 'farm_plan', farm_snapshot: { pad: 'x'.repeat(263000) } })],
+    ['retry_note non-string', body({ kind: 'farm_plan', retry_note: 123 })],
+    ['retry_note over 8000', body({ kind: 'farm_plan', retry_note: 'r'.repeat(8001) })],
+  ];
+  let fbOk = true;
+  const fbRes = [];
+  for (const [name, b] of farmBads) {
+    const r = await req('POST', '/v1/judge', b);
+    fbRes.push(`${name}:${r.status}`);
+    if (r.status !== 400 || r.j?.error !== 'bad request') fbOk = false;
+  }
+  const rLegacyFarm = await req('POST', '/v1/judge', body({ kind: 'farm_plan', map_text: '[밭 계획] 단발 하위호환', map_hash: 'farmlegacy00001' }));
+  const sLegacyFarm = seen().pop();
+  ok(fbOk && checkRequest(body({ kind: 'farm_plan', farm_snapshot: { v: 1 }, retry_note: '확인' })) === null
+    && rLegacyFarm.status === 200 && rLegacyFarm.j.ok && sLegacyFarm.brief === JUDGE_SYS && sLegacyFarm.turn === '[밭 계획] 단발 하위호환',
+    `farm_snapshot/retry_note invalid forms → 400 (${fbRes.join(', ')}); farm_plan without farm_snapshot keeps single-shot path`);
+}
+
 child.kill();
 console.log(fails === 0 ? `ALL ${checks} CHECKS OK` : `FAILED ${fails} of ${checks}`);
 process.exit(fails ? 1 : 0);

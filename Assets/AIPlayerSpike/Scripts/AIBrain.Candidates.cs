@@ -83,24 +83,37 @@ public static partial class AIBrain
         internal bool CanMine => canMine;
         internal List<string> GatherFactsBase => gfacts;
         readonly ExpeditionQuery query = AIExpedition.BeginBuild();
+        // A target whose way is planned later: what CompleteRoute needs to say it
         private sealed class DeferredRoute
         {
             public string Key;
             public int2 Target;
-            public Action<TunnelPlan, string> Complete;
+            public string Label;       // the dig choice's target label
+            public bool Remembered;    // a remembered ore (Ore); else a wall in view (Goal, Main, GoalWord)
+            public AIMemory.Ore Ore;
+            public bool Goal, Main;    // the wall is a goal item; it is the main step's
+            public string GoalWord;    // the goal's word for the wall ("" when it is no goal item)
         }
         readonly List<DeferredRoute> deferredRoutes = new List<DeferredRoute>();
-        private bool DirectRoute(string key) =>
-            lCraft.Exists(c => c.key == key) ||
-            lEdge.Exists(c => c.key == key) || lCont.Exists(c => c.key == key) ||
-            (lLife != null && lLife.Exists(c => c.key == key)) || lCombat.Exists(c => c.key == key) ||
-            lDig.Exists(c => c.key == key && (c.entity != Entity.Null || c.life != null));
-        private void DeferRoute(string key, int2 target, string label, Action<TunnelPlan, string> complete, bool pending = true)
+        // Asked for every registered target, so the lists are read by loops (no delegate per ask)
+        private bool DirectRoute(string key)
         {
+            if (HasKey(lCraft, key) || HasKey(lEdge, key) || HasKey(lCont, key) || (lLife != null && HasKey(lLife, key)) || HasKey(lCombat, key)) return true;
+            foreach (var c in lDig) if (c.key == key && (c.entity != Entity.Null || c.life != null)) return true;
+            return false;
+        }
+        private static bool HasKey(List<AICandidate> list, string key)
+        {
+            foreach (var c in list) if (c.key == key) return true;
+            return false;
+        }
+        // label: the target's line in the catalog
+        private void DeferRoute(DeferredRoute route, string label, bool pending = true)
+        {
+            string key = route.Key;
             if (DirectRoute(key)) return;
-            var route = new DeferredRoute { Key = key, Target = target, Complete = complete };
             deferredRoutes.Add(route);
-            query.Add(key, "travel", "dig", target.x, target.y, label, route);
+            query.Add(key, "travel", "dig", route.Target.x, route.Target.y, label, route);
             if (pending) query.MarkDeferred(key);
         }
         // The goal's items with their word — the step's item, its missing materials, unfilled secondary goals
@@ -171,7 +184,7 @@ public static partial class AIBrain
                 foreach (var step in PreparePlan(server, player, route.Target)) yield return step;
                 var plan = PlanC(server, player, route.Target, out string why);
                 var says = AIWayLayer.Memory.PlanResult(route.Target, plan, route.Key, ref why);
-                route.Complete(says == WayPlanSays.None ? null : plan, why);
+                CompleteRoute(route, says == WayPlanSays.None ? null : plan, why);
                 AIExpedition.RouteResult(route.Key, says, why, route.Target.x, route.Target.y, query.Find(route.Key)?.Description, says == WayPlanSays.None && (why ?? "").Contains("도구 부족") ? plan?.toolShortRed ?? AITunnel.LastToolShortRed : 0);   // (A) a dead end leaves the list while it holds
                 if (says == WayPlanSays.None) query.ClearDeferred(route.Key);
                 else query.MarkEvaluatedFound(route.Key);

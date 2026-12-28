@@ -1159,6 +1159,8 @@ public sealed class InvSkill : ProbeSkill { public InvSkill() : base("inv") { } 
 public sealed class EatSkill : ProbeSkill
 {
     public bool CombatOwned;
+    public bool FailedByCooldown;
+    public bool Consumed;
     public EatSkill(ObjectID id, int variation = 0, bool combatOwned = false) : base($"eat:{id}") { Name = "먹기"; CombatOwned = combatOwned; }
 }
 public sealed class BagTidySkill : ProbeSkill
@@ -1584,6 +1586,7 @@ public static class AICombatBossRead
 public static class AIContinuousHazard
 {
     public static bool IsPointInHazard(World server, float2 pos, object tr = null, bool useNonCombatRadius = true, bool checkWallOcclusion = true) => false;
+    public static bool IsTileDamageFloor(object tr, int tx, int ty) => false;
 }
 // the tool facts of a blocked step (AIToolFacts.cs reads the game data): fixed words here
 internal static class AIToolFacts

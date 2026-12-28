@@ -10,11 +10,12 @@ import { createMemoryOpener, extractJoinBoundary, runQueries, freezeQueries, lin
 import { wantTilesFor } from './front.mjs';
 import { recallLoop, roomChars, PrefetchStore, usageSum } from './recall-loop.mjs';
 import { RecentGameStore } from './recent-game.mjs';
-import { assemble } from './assemble.mjs';
+import { assemble, applyOneShotStrategy as applyOneShotStrategyBlock } from './assemble.mjs';
 import { createItemNames } from './item-names.mjs';
 import { collectShown } from './fail-recheck.mjs';
 import { createStrategyWatch } from './strategy-watch.mjs';
-import { stripSurfaceLastingAuthoring, updateMoveTrack } from './surface-multiturn.mjs';
+import { renderBearingFactLine } from './explore-dir.mjs';
+import { updateMoveTrack } from './surface-multiturn.mjs';
 import { asOfSec, readSideBundle } from './select.mjs';
 import { viewForCall } from './select-retrieve.mjs';
 import { baseChestKeysOf } from './stock.mjs';
@@ -206,9 +207,16 @@ export function createPlan({ MEMBERS, cfg, call, game, briefFor, busy, preflight
         if (worldValid) oneShotMoveTracks.set(pk, moveRes.nextTrack);
         return moveRes.line || '';
       };
+      const computeOneShotBearing = () => renderBearingFactLine({
+        report,
+        stock: side.stock,
+        goal: side.goal,
+        stratBrief: stratIn?.active ? (stratIn.brief || null) : null,
+      });
       let effectiveResultChain = surfOn
         ? resultChain
         : [resultChain, computeOneShotMoveLine()].filter(Boolean).join('\n');
+      if (!surfOn) blk.bearing = computeOneShotBearing();
       const runAssemble = (rc) => assemble(
         { selector, body, itemNames, brief: briefOf(), searchNote, ...((stratIn?.block && !stratIn?.active) ? { strategy: stratIn.block } : {}), lasting: surfaceLastingBlock, resultChain: rc, blocks: blk },
         { pk, report, view: ctx?.view || null, name: MEMBERS[member].name, hostName: ctx?.store.meta().hostName || '', recall: !noSearch, canRecall, mem: ctx, nowSec: asOfSec(body, recvAt), side, multiMember: callMultiMember },
@@ -217,14 +225,9 @@ export function createPlan({ MEMBERS, cfg, call, game, briefFor, busy, preflight
       let { sel, selErr, turnBody, facts, prefetched } = A;
       const applyOneShotStrategy = (b, t) => {
         if (!stratIn?.active) return [b, t];
-        const stripped = stripSurfaceLastingAuthoring(b).trimEnd();
-        const nextBrief = stratIn.systemTail ? `${stripped}\n\n${stratIn.systemTail.trim()}\n` : `${stripped}\n`;
         const pNames = new Set([...itemNames.protectedNames(report), ...Object.values(memberNames), ctx?.store.meta().hostName || ''].filter(Boolean));
-        const sBlock = stratIn.block
-          ? (itemNames?.enabled ? itemNames.translateText(stratIn.block, { protectedNames: pNames }) : stratIn.block)
-          : '';
-        const nextTurn = sBlock ? `${sBlock}\n\n${t}` : t;
-        return [nextBrief, nextTurn];
+        const res = applyOneShotStrategyBlock({ brief: b, turn: t, strategy: stratIn.block || '', systemTail: stratIn.systemTail || '', itemNames, protectedNames: pNames });
+        return [res.brief, res.turn];
       };
       let [brief, baseTurn] = surfOn ? [A.brief, A.turn] : applyOneShotStrategy(A.brief, A.turn);
       let surfPrep = null;
@@ -240,6 +243,7 @@ export function createPlan({ MEMBERS, cfg, call, game, briefFor, busy, preflight
           surfOn = false;
           surfPrep = null;
           effectiveResultChain = [resultChain, computeOneShotMoveLine()].filter(Boolean).join('\n');
+          blk.bearing = computeOneShotBearing();
           A = runAssemble(effectiveResultChain);
           ({ sel, selErr, turnBody, facts, prefetched } = A);
           [brief, baseTurn] = applyOneShotStrategy(A.brief, A.turn);
@@ -456,7 +460,7 @@ export function createPlan({ MEMBERS, cfg, call, game, briefFor, busy, preflight
       const memdbNote = ctx?.memdbNote ? `[기억] ${MEMBERS[member].name}: ${ctx.memdbNote}` : undefined;   // memSqlRead state-change notice (on mode only)
       const shapeDropped = !error ? dropsText(shapeDrops) : undefined;   // capped at 8 lines + '외 n개' by dropsText()
       let deep = null;
-      try { deep = strategy?.deepReply({ world: body.world, member, applied: side.gear?.deep?.applied ?? 0 }) ?? null; } catch (e) { console.error(`strategy.deepReply: ${String(e?.message || e).slice(0, 200)}`); }
+      try { deep = strategy?.deepReply({ world: body.world, member, applied: side.gear?.deep?.applied ?? 0, farmApplied: side.world?.farm?.deep?.applied ?? 0 }) ?? null; } catch (e) { console.error(`strategy.deepReply: ${String(e?.message || e).slice(0, 200)}`); }
       const out = envelope({ error, member, cli, r, totalMs, body, answer, bad, loop, brief, lastTurnChars, usage, pfUsed, memdbNote, shapeDropped, deep });
       // The envelope normally echoes the CLI's original text, even on a parse error.
       const rawHasExtra = loop.recallKeep != null || String(r.text || '').includes('recall_keep')

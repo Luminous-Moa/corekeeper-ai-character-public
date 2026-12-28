@@ -29,6 +29,9 @@ public static class Program
     static readonly FieldInfo PlanField = typeof(AITunnel.PlanJob).GetField("plan", BindingFlags.NonPublic | BindingFlags.Instance);
     // 모드성능 S4: the decision window's test switch (null on a tree before S4: always unbounded)
     internal static readonly FieldInfo WindowOffField = typeof(AITunnel.PlanBatch).GetField("WindowOff", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+    // the asked tiles of a finished single search stay readable (Describe); null on a tree that never gives them back
+    static readonly FieldInfo KeepVisitedField = typeof(AITunnel.PlanBatch).GetField("KeepVisited", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+    internal static void KeepVisited(bool on) => KeepVisitedField?.SetValue(null, on);
     static int failures;
 
     public static int Main(string[] args)
@@ -43,10 +46,17 @@ public static class Program
             if (args[i] == "--n") n = int.Parse(args[i + 1]);
             if (args[i] == "--seed") seed = int.Parse(args[i + 1]);
         }
+        KeepVisited(true);
+        var searchPool = Type.GetType("SearchPoolCheck")?.GetMethod("Run");
         if (cmd == "bench") return Bench();
         if (cmd == "alloc") return AllocBench.Run(n == 400 ? 40 : n, seed);   // 할당줄이기 alloc1 (impl-5.md): bytes per preparation batch
         if (cmd == "facts") return AllocBench.Facts();   // alloc1: the tile fact store's share of a batch (bytes, time)
-        if (cmd == "pool") return AllocBench.PoolCheck(seed, n == 400 ? 60 : n);   // alloc1: pooled batches do not mix
+        if (cmd == "pool")   // alloc1: pooled batches do not mix; the single search's tables (SearchPoolCheck.cs)
+        {
+            int bad = AllocBench.PoolCheck(seed, n == 400 ? 60 : n);
+            if (searchPool == null) { Console.WriteLine("SEARCH POOL CHECKS FAILED: this tree has no PlanJob.JobScratch"); return bad + 1; }
+            return bad + (int)searchPool.Invoke(null, new object[] { seed, n == 400 ? 60 : n });
+        }
         if (cmd == "dump") { int ds = n; foreach (var off in new[] { true, false }) { Console.WriteLine(off ? "== separate" : "== merged"); foreach (var l in RunScenario(seed, ds, off).Lines) Console.WriteLine(l.Length > 400 ? l.Substring(0, 400) : l); } return 0; }
         bool canMerge = MergeOffField != null;
         if (cmd == "lines")
@@ -128,6 +138,7 @@ public static class Program
         if (cmd == "check" && perfS2b1 != null) failures += (int)perfS2b1.Invoke(null, null);
         var perfS3a = Type.GetType("PerfStage3ACheck")?.GetMethod("Run");
         if (cmd == "check" && perfS3a != null) failures += (int)perfS3a.Invoke(null, null);
+        if (cmd == "check" && searchPool != null) failures += (int)searchPool.Invoke(null, new object[] { seed, 40 });
         var toolShort = Type.GetType("ToolShortCheck")?.GetMethod("Run");   // PlannedDamage on the tool the hand takes; a failed plan's tool-short reduction
         if (cmd == "check" && toolShort != null) failures += (int)toolShort.Invoke(null, null);
         // the game-data bonus is unknown (false) when AIMiningData is not wired in (no copy of its read here)

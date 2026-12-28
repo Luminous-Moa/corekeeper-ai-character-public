@@ -48,6 +48,19 @@ public static partial class AIVitals
         catch { return false; }
     }
 
+    // Delegates to the single shared healing potion cooldown reader in AICombatArms.
+    public static float HealingPotionCooldownLeft(World server, Entity player)
+        => AICombatArms.HealingPotionCooldownLeft(server, player);
+
+    // Returns true when id is an instant healing medicine whose shared healing potion cooldown is active.
+    public static bool IsInstantHealingPotionOnCooldown(World server, Entity player, ObjectID id, int variation, out float cd)
+    {
+        cd = 0f;
+        if (!StepHealRule.IsMedicine(id.ToString()) || AIItems.HealOverTime(server, id, variation)) return false;
+        cd = HealingPotionCooldownLeft(server, player);
+        return cd > 0f;
+    }
+
     public static List<DownEntry> RecentDownEntries(int n)
     {
         try
@@ -123,6 +136,24 @@ public static partial class AIVitals
                 var cf = f.BaseChestHealingFoods[i];
                 if (cf != null && cf.Count > 0)
                     hp.BaseChestHealingFoods.Add(new BaseChestHealFood { ItemId = cf.ItemId, Count = cf.Count });
+            }
+        }
+        if (f.BagBuffPotions != null)
+        {
+            for (int i = 0; i < f.BagBuffPotions.Count; i++)
+            {
+                var bp = f.BagBuffPotions[i];
+                if (bp != null && bp.Count > 0)
+                    hp.BagBuffPotions.Add(new BuffPotionFact { ItemId = bp.ItemId, Count = bp.Count, EffectText = bp.EffectText });
+            }
+        }
+        if (f.StandingBase.main && f.BaseChestBuffPotions != null)
+        {
+            for (int i = 0; i < f.BaseChestBuffPotions.Count; i++)
+            {
+                var bp = f.BaseChestBuffPotions[i];
+                if (bp != null && bp.Count > 0)
+                    hp.BaseChestBuffPotions.Add(new BuffPotionFact { ItemId = bp.ItemId, Count = bp.Count, EffectText = bp.EffectText });
             }
         }
 

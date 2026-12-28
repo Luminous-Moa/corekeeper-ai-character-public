@@ -62,9 +62,13 @@ public static class ReportBriefMoveTests
         string cand = Body(bas, "public static List<AICandidate> Candidates(World server, Entity player, AIObservation o, string curKey, List<AICandidate> combat)");
         Program.Check(cand.Contains("var food = InBag(server, player);") && cand.Contains("res.Add(new AICandidate { kind = \"eat\"") && !cand.Contains("Hurts"),
             "RB2c. AIFood.Candidates supplies the bag food rows before harm filtering");
-        Program.Check(Line(brief, "전투(").Contains("전투 규칙이 전담한다") && !brief.Contains("전투 규칙이 넘긴 싸움")
-            && Line(brief, "전투(").Contains("전투 중에는 배고픔으로 먹지 않고 잃은 체력에 맞는 회복 음식·물약만 먹는다") && !line.Contains("전투 중에는"),
-            "RB3. the fight sentence states combat script sole ownership and is in the opening fight paragraph (always carried), not again in the hunger_note line");
+        string fightLine = Line(brief, "전투(");
+        Program.Check(fightLine.Contains("전투 규칙이 맡는다")
+            && fightLine.Contains("방어·버프 물약(use)")
+            && fightLine.Contains("전략 철수(home·안전지대 goto")
+            && !brief.Contains("전투 규칙이 넘긴 싸움")
+            && fightLine.Contains("전투 중에는 배고픔으로 먹지 않고 잃은 체력에 맞는 회복 음식·물약만 먹는다") && !line.Contains("전투 중에는"),
+            "RB3. the fight sentence states combat script vs upper decision boundary and is in the opening fight paragraph (always carried), not again in the hunger_note line");
         string world = Src(Path.Combine("Core", "AIReportWorld.cs"));
         string rep = Body(world, "public static string FoodFields(ReportWorldFacts w, Func<string, string> esc)");
         Program.Check(rep.Contains("\\\"hunger_note\\\":\\\"{E(esc, $\"{HungerMeaning(food.Hunger)}.\")}\\\",") && !rep.Contains("지금 {") && !rep.Contains("{Rule}") && !rep.Contains("배고프면 먹기"),

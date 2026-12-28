@@ -398,7 +398,7 @@ $stepScriptPart = Get-SourceMembers 'AIBrain.StepScript' @(
     'private static bool StepScriptPickSafe\(', 'private static float RecordScriptDecision\(',
     'private static void StopSkillForDangerWait\(',
     'private static void StepScriptFrame\(', 'private static void StepScriptApply\(', 'private static bool StepScriptBlockedByCombat\b',
-    'private static void ClearUnappliedCommit\(', 'internal static void StepScriptDropPicks\(',
+    'private static void ClearUnappliedCommit\(', 'private static void StepScriptRollbackHeldEat\(', 'internal static void StepScriptDropPicks\(',
     'internal static bool StepScriptHasPendingPick\(', 'private static bool StepScriptHasSafetyPick\(', 'private static void StepScriptEnded\(',
     'private static StepArea StepScriptOwner\(', 'private static bool StepScriptInCharge\(',
     'private static bool StepScriptSuppressAfterBuildCheck\(')

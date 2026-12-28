@@ -96,7 +96,7 @@ public static class ToolPickTests
         string gather = Src("AIBrain.Candidates.Gather.cs"), exped = Src("AIExpedition.cs"), gs = Src("AIBrain.GatherScript.cs");
         string toolShortLine = Regex.Match(gs, @"f\.ToolShort = [^\n]*").Value;
         Program.Check(gather.Contains("((objMatch && obj == wantedFirst) || (oreMatch && ore == wantedFirst)) && est <= red")
-            && gather.Contains("r.o.ore == wantedFirst && why.Contains(\"도구 부족\")")
+            && gather.Contains("o.ore == wantedFirst && why.Contains(\"도구 부족\")")
             && Body(exped, "public static int ExcludedToolRed(").Contains("q.GoalItemOf(t) == AIGoals.Goal.item.ToString()")
             && toolShortLine.Contains("Goal.kind == GoalKind.Gather && _toolShortRed > 0") && !toolShortLine.Contains("ToolShortText") && !toolShortLine.Contains("ToolShortRule"),
             "TOOLPICK-13 _toolShortRed is the main goal item's; GatherFacts.ToolShort reads it (no words match)");

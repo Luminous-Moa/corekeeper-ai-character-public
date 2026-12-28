@@ -762,6 +762,7 @@ namespace GuardApproachScene
         private void StopWalk() { }
         private bool TrySideTellDodge(Unity.Entities.World server, Unity.Entities.Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, EatOut eat, float now, out BodyInput outIn, bool onlyNonMine = false) { outIn = BodyInput.Idle; return false; }
         private bool HoldRetryGo(AICombatSense.Reads s, AICombatSense.Foe t, float now, Unity.Entities.World w, Unity.Entities.Entity p) => false;
+        private bool FleeRetryGo(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Reads s, AICombatSense.Foe t, float now) => false;
         private BodyInput Flee(Unity.Entities.World w, Unity.Entities.Entity p, float now) => BodyInput.Idle;
         private BodyInput BossFight(Unity.Entities.World w, Unity.Entities.Entity p, float now, AICombatSense.Reads s, AICombatSense.Foe t) => BodyInput.Idle;
         private static bool IsBossFoe(Unity.Entities.EntityManager em, AICombatSense.Foe f) => f != null && f.Kind != null && f.Kind.Boss;
@@ -813,6 +814,7 @@ namespace GuardApproachScene
         private void EatLock(Unity.Entities.World w, Unity.Entities.Entity p, CombatBodyOut o, bool handReady, float swingLeft, float swingLen, float now) { }
         private void TrackMeleeSwing(Unity.Entities.World w, Unity.Entities.Entity p, bool eating, AICombatSense.Foe t, float now) { }
         private FireLineOut FireNow(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Reads s, AICombatSense.Foe t, float now) => new FireLineOut { Open = LineOpen, Why = "" };
+        private bool ManyLineFrom(Unity.Entities.World w, Unity.Entities.Entity p, AICombatSense.Reads s, float now, int tid, float fx, float fy) => LineOpen;
         private void ShotWatch(Unity.Entities.World w, Unity.Entities.Entity p, float now, AICombatSense.Reads s, AICombatSense.Foe t, uint start, bool handReady, FireLineOut line, CombatBodyOut o) { }
         public AICombatSense.Foe Fights;            // whom this frame's body fights (null: nobody)
         public bool BodyDodges;                     // the 1:1 body's own dodge on the frames it fights

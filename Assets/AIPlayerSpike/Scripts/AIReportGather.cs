@@ -116,12 +116,15 @@ internal sealed class ReportFacts
     public List<string> FarmFixNotes;
     public bool FarmFixNotesTaken;
     public string FarmPlanText;
+    public WorldFarmDeepFacts FarmDeep;
     public int FarmWaterKnown;
     public List<(int id, int x, int y)> NoPathLive;
     public PeerBaseLivePayload PeerBaseLive;
     public int MyPlannedDamage = -1;
     public List<ChestPeerSealFact> ChestPeerSeals;
     public List<BaseChestHealFood> BaseChestHealingFoods;
+    public List<BuffPotionFact> BagBuffPotions;
+    public List<BuffPotionFact> BaseChestBuffPotions;
     public RecoverySupplyFact Supply;
     public ReportFailRefSnapshot FailRefs;
     public List<FarmTileFailFact> FarmTileFails;
@@ -408,6 +411,7 @@ internal static class AIReportGather
         F.FarmFixNotes = AIBasePlan.FarmFixNotesTake(meId);
         F.FarmFixNotesTaken = F.FarmFixNotes != null && F.FarmFixNotes.Count > 0;
         F.FarmPlanText = AIBasePlan.FarmReportText(server);
+        F.FarmDeep = AIBasePlan.On ? AIBasePlan.FarmDeepStatus(meId) : null;
         F.FarmWaterKnown = AIFarm.KnownWaterCount;
         F.FarmTileFails = CaptureFarmTileFails(F);
         Lap.Mark("rg.food");
@@ -1033,21 +1037,84 @@ internal static class AIReportGather
         catch (Exception e) { AIPlayerSpikeMod.LogError("report: peer chest seal memory unavailable", e); return null; }
     }
 
+    // Scans carried usable inventory slots (hotbar, unlocked bag, active pouches) for timed positive buff potions,
+    // caching per-(ObjectID, variation) consumption evaluation to avoid repeated ECS reads in the same tick.
+    private static List<BuffPotionFact> CaptureBagBuffPotions(World server, Entity player,
+        Dictionary<(ObjectID, int), (bool safe, string buffEffect)> edibleCache)
+    {
+        var res = new List<BuffPotionFact>();
+        if (server == null) return res;
+        var condTable = ConditionsTable.GetTable();
+        if (condTable == null) return res;
+        try
+        {
+            var em = server.EntityManager;
+            if (!em.HasBuffer<ContainedObjectsBuffer>(player)) return res;
+            var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+            var carried = AIInventory.CarriedSlots(server, player);
+            var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (int ci = 0; ci < carried.Count; ci++)
+            {
+                int slot = carried[ci];
+                if (slot < 0 || slot >= buf.Length) continue;
+                var id = buf[slot].objectID;
+                if (id == ObjectID.None) continue;
+                int variation = buf[slot].variation;
+                ObjectInfo info = PugDatabase.GetObjectInfo(id, variation);
+                if (info == null || info.objectType != ObjectType.Eatable) continue;
+                if (AICook.IsCookedFood(server, id, variation)) continue;
+                var cacheKey = (id, variation);
+                if (!edibleCache.TryGetValue(cacheKey, out var eval))
+                {
+                    eval = AIBase.EvalUncookedEdible(server, id, variation, condTable);
+                    edibleCache[cacheKey] = eval;
+                }
+                if (string.IsNullOrEmpty(eval.buffEffect)) continue;
+                string itemName = id.ToString();
+                string key = itemName + "\n" + eval.buffEffect;
+                int n = info.isStackable ? buf[slot].amount : 1;
+                if (n <= 0) continue;
+                if (seen.TryGetValue(key, out int idx)) res[idx].Count += n;
+                else
+                {
+                    seen[key] = res.Count;
+                    res.Add(new BuffPotionFact { ItemId = itemName, Count = n, EffectText = eval.buffEffect });
+                }
+            }
+            res.Sort((a, b) =>
+            {
+                int d = b.Count.CompareTo(a.Count);
+                return d != 0 ? d : string.CompareOrdinal(a.ItemId, b.ItemId);
+            });
+        }
+        catch (Exception e)
+        {
+            AIPlayerSpikeMod.LogError("buff potions in inventory failed", e);
+            res.Clear();
+        }
+        return res;
+    }
+
     private static void CaptureBaseChestFoods(World server, Entity player, ReportFacts f)
     {
         if (f == null) return;
         f.BagSafeEdibleCount = 0;
         f.BaseChestHealingFoods = null;
         f.BaseChestEdibleFoods = null;
+        f.BagBuffPotions = null;
+        f.BaseChestBuffPotions = null;
         f.BaseChestEdibleChecked = false;
         try
         {
             if (server == null || f.O == null) return;
             if (!string.IsNullOrEmpty(f.StandingBaseId))
                 f.Supply = new RecoverySupplyFact { BaseId = f.StandingBaseId };
-            f.BagSafeEdibleCount = AIBase.CountSafeBagEdible(server, f.BagFood);
+            var edibleCache = new Dictionary<(ObjectID, int), (bool safe, string buffEffect)>();
+            f.BagBuffPotions = CaptureBagBuffPotions(server, player, edibleCache);
+            f.BagSafeEdibleCount = AIBase.CountSafeBagEdible(server, f.BagFood, edibleCache);
             bool wantHeal = f.O.health < f.O.maxHealth && AIItems.HealingInInventory(server, player).Count == 0;
             bool wantEdible = f.O.hunger >= 0 && f.O.hunger < AIFood.EatBelow && f.BagSafeEdibleCount == 0;
+            bool wantBuff = f.StandingBase.main && f.StandingBaseId == "base";
             AIBase.CaptureConfirmedBaseChestFoods(
                 server,
                 f.StockSnap?.Mems,
@@ -1056,9 +1123,11 @@ internal static class AIReportGather
                 f.BaseAreaHook,
                 wantHeal,
                 wantEdible,
+                wantBuff,
                 f.Supply,
                 out f.BaseChestHealingFoods,
                 out f.BaseChestEdibleFoods,
+                out f.BaseChestBuffPotions,
                 out f.BaseChestEdibleChecked);
         }
         catch (Exception e)
@@ -1066,6 +1135,8 @@ internal static class AIReportGather
             AIPlayerSpikeMod.LogError("report: base chest foods capture failed", e);
             f.BaseChestHealingFoods = null;
             f.BaseChestEdibleFoods = null;
+            f.BagBuffPotions = null;
+            f.BaseChestBuffPotions = null;
             f.BaseChestEdibleChecked = false;
         }
     }

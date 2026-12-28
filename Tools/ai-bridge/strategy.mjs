@@ -24,7 +24,7 @@ import { upperStrategyEntry, upperStrategyEntryProblem } from './llm/table.mjs';
 import { angleOf, isAngle, renderDeepBlock } from './explore-dir.mjs';
 import {
   STATE_FILE, SESSION_FILE, HISTORY_FILE, MEMOS_FILE, PENDING_FILE,
-  createStrategyStore, ensureDurableStateAt,
+  createStrategyStore, ensureDurableStateAt, normalizeFarmOut,
 } from './strategy-store.mjs';
 
 export { STATE_FILE, SESSION_FILE, HISTORY_FILE, MEMOS_FILE, PENDING_FILE };
@@ -432,7 +432,7 @@ export function keyLabel(k, game) {
 }
 
 // Extracts a compact, JSON-comparable strategic state snapshot from a 4-zone report.
-export function extractSnapshot(report = {}, { worldLasting = null, member = 'claude', names = DEFAULT_MEMBER_NAMES, hostName = '', answeredIds = null, recentHostSpeech = null } = {}) {
+export function extractSnapshot(report = {}, { worldLasting = null, member = 'claude', names = DEFAULT_MEMBER_NAMES, hostName = '', answeredIds = null, recentHostSpeech = null, farmDeep = null, pendingFarmOut = null, itemNames = null } = {}) {
   const work = report?.state?.work || {};
   const body = report?.state?.body || {};
   const world = report?.state?.world || {};
@@ -452,12 +452,41 @@ export function extractSnapshot(report = {}, { worldLasting = null, member = 'cl
 
   // Base stock & facilities summary: preserve mod notices without arbitrary slicing.
   const stockLines = Array.isArray(world?.team?.base) ? [...world.team.base] : [];
+  const trFarm = (v) => (itemNames?.enabled && typeof v === 'string' ? itemNames.translateText(v, { protectQuotes: false }) : v);
+  const f = isObj(world.farm) ? world.farm : null;
+  const fd = isObj(farmDeep) ? farmDeep : null;
+  const po = pendingFarmOut && str(pendingFarmOut.why) && (!fd || pendingFarmOut.at > (Number(fd.applied) || 0))
+    ? pendingFarmOut
+    : null;
+  const farmFacility = (f || fd || po) ? {
+    ...(f ? {
+      plots: f.plots,
+      ripe: f.ripe,
+      growing: f.growing,
+      empty: f.empty,
+      water_can: f.water_can,
+      next_ripe_s: f.next_ripe_s,
+      ...(f.plan !== undefined ? { plan: trFarm(f.plan) } : {}),
+      ...(f.seeds !== undefined ? { seeds: trFarm(f.seeds) } : {}),
+      ...(f.seeds_in_chests !== undefined ? { seeds_in_chests: trFarm(f.seeds_in_chests) } : {}),
+      ...(f.dry !== undefined ? { dry: f.dry } : {}),
+      ...(f.tile_fails !== undefined ? { tile_fails: trFarm(f.tile_fails) } : {}),
+    } : {}),
+    ...(fd ? {
+      ...(str(fd.plan_why) ? { plan_why: trFarm(str(fd.plan_why)) } : {}),
+      ...(Number.isSafeInteger(fd.plan_at) && fd.plan_at > 0 ? { plan_at: fd.plan_at } : {}),
+      ...(str(fd.expand_status) ? { expand_status: str(fd.expand_status) } : {}),
+      ...(str(fd.expand_why) ? { expand_why: str(fd.expand_why) === 'dig_off' ? '기지 땅 파기 설정 꺼짐' : trFarm(str(fd.expand_why)) } : {}),
+      ...(Number.isInteger(fd.cooldown_left_s) && fd.cooldown_left_s > 0 ? { cooldown_left_s: fd.cooldown_left_s } : {}),
+    } : {}),
+    ...(po ? { pending_request: str(po.why) } : {}),
+  } : null;
   const facilities = {
     base: world.base ?? null,
     memory: world.memory ?? null,
     smelt: world.smelt_stations ?? null,
     cook: world.cook ? { pots: world.cook.pots, ready: world.cook.ready, cooking: world.cook.cooking } : null,
-    farm: world.farm ? { plots: world.farm.plots, ripe: world.farm.ripe, growing: world.farm.growing, empty: world.farm.empty, water_can: world.farm.water_can, next_ripe_s: world.farm.next_ripe_s } : null,
+    farm: farmFacility,
   };
   const canDo = {
     hunt: world?.can_do?.hunt ?? null,
@@ -840,7 +869,12 @@ export function buildRecoveryPrefix({ history = [], memos = [], latestBrief = nu
   const latest = history.at(-1) || latestBrief;
   const anchorLines = ['[세션 복원 기준점]'];
   if (firstOpen) anchorLines.push(`- 출발 기록(${firstOpen.id}): ${cut(firstOpen.goal || '자율 생활 시작', 120)}`);
-  if (latest) anchorLines.push(`- 직전 방향(${latest.id}): ${cut(latest.goal || '쉬어 가는 흐름', 140)}${latest.done_when ? ` (마무리 기준: ${cut(latest.done_when, 90)})` : ''}`);
+  if (latest) {
+    anchorLines.push(`- 직전 방향(${latest.id}): ${cut(latest.goal || '쉬어 가는 흐름', 140)}${latest.done_when ? ` (마무리 기준: ${cut(latest.done_when, 90)})` : ''}`);
+    if (Array.isArray(latest.action_rules) && latest.action_rules.length > 0) {
+      anchorLines.push(`- 직전 행동 조건(${latest.id}): ${latest.action_rules.join(' / ')}`);
+    }
+  }
   if (currLasting) {
     const dirSuf = currLasting.isDefaultDirection === false ? '' : ((currLasting.direction && currLasting.direction !== DEFAULT_DIRECTION) ? '' : ' (기본값)');
     anchorLines.push(`- 현재 공동 방향(direction): ${currLasting.direction || DEFAULT_DIRECTION}${dirSuf}`);
@@ -888,10 +922,27 @@ function normalizeLookupItem(x) {
 
 const GEAR_DOS = new Set(['keep', 'share', 'unused']);
 
+function normActionRules(arr) {
+  if (!Array.isArray(arr)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const x of arr) {
+    if (typeof x !== 'string') continue;
+    const t = x.replace(/\s+/g, ' ').trim();
+    if (!t) continue;
+    const k = t.toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(t);
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
 export function parseStrategyJson(text) {
   const j = firstJson(text);
   if (!isObj(j)) return null;
-  const hasKnownKey = ['goal', 'roadmap', 'lookup', 'memos', 'keep_memos', 'drop_memos', 'paused_work', 'direction', 'standing', 'keep_goal', 'cautions', 'why', 'done_when', 'free', 'gear', 'gear_stock', 'gear_sets', 'explore_angle'].some((k) => k in j);
+  const hasKnownKey = ['goal', 'roadmap', 'lookup', 'memos', 'keep_memos', 'drop_memos', 'paused_work', 'direction', 'standing', 'keep_goal', 'cautions', 'action_rules', 'why', 'done_when', 'free', 'gear', 'gear_stock', 'gear_sets', 'explore_angle', 'farm_request'].some((k) => k in j);
   if (!hasKnownKey) return null;
   const arrStr = (v) => (Array.isArray(v) ? v.map((x) => str(x)).filter(Boolean) : []);
   const memos = Array.isArray(j.memos)
@@ -947,6 +998,9 @@ export function parseStrategyJson(text) {
   // { v } the angle or null; { bad } what was written when it is neither
   const angle = j.explore_angle;
   const exploreAngle = !('explore_angle' in j) ? null : (angle === null || isAngle(angle)) ? { v: angle } : { bad: JSON.stringify(angle).slice(0, 80) };
+  const farmRequest = isObj(j.farm_request) && str(j.farm_request.why)
+    ? { why: str(j.farm_request.why).slice(0, 300) }
+    : null;
   const rawLookupList = Array.isArray(j.lookup) ? j.lookup : (isObj(j.lookup) ? [j.lookup] : []);
   const lookup = rawLookupList.map(normalizeLookupItem).filter(Boolean);
 
@@ -976,6 +1030,8 @@ export function parseStrategyJson(text) {
   const hasExplicitDoneWhen = typeof j.done_when === 'string';
   const hasExplicitRoadmap = Array.isArray(j.roadmap);
   const hasExplicitCautions = Array.isArray(j.cautions);
+  const hasExplicitActionRules = Array.isArray(j.action_rules);
+  const actionRules = hasExplicitActionRules ? normActionRules(j.action_rules) : [];
   const hasExplicitFree = typeof j.free === 'string';
   const hasExplicitKeepGoal = typeof j.keep_goal === 'boolean';
   const hasExplicitMemos = Array.isArray(j.memos);
@@ -983,7 +1039,7 @@ export function parseStrategyJson(text) {
   const hasExplicitGearStock = gearStock.length > 0;
   const hasExplicitGearSets = j.gear_sets != null;
   const hasStrategyFields = hasExplicitGoal || hasExplicitRoadmap || hasExplicitKeepGoal || hasExplicitCautions || hasExplicitWhy || hasExplicitDoneWhen || hasExplicitFree;
-  const hasAuxFinalFields = hasExplicitMemos || keepMemos.length > 0 || dropMemos.length > 0 || pausedWork.length > 0 || hasExplicitGear || hasExplicitGearStock || hasExplicitGearSets || Boolean(exploreAngle);
+  const hasAuxFinalFields = hasExplicitMemos || keepMemos.length > 0 || dropMemos.length > 0 || pausedWork.length > 0 || hasExplicitGear || hasExplicitGearStock || hasExplicitGearSets || Boolean(exploreAngle) || Boolean(farmRequest);
   if (!hasStrategyFields && !hasExplicitDirection && !hasExplicitStanding && !hasAuxFinalFields && !hasExplicitKeepMemos && !hasExplicitDropMemos && !hasExplicitPausedWork && lookup.length === 0) return null;
   return {
     keepGoal: j.keep_goal === true,
@@ -993,6 +1049,7 @@ export function parseStrategyJson(text) {
     hasExplicitDoneWhen,
     hasExplicitRoadmap,
     hasExplicitCautions,
+    hasExplicitActionRules,
     hasExplicitFree,
     hasExplicitMemos,
     hasExplicitKeepMemos,
@@ -1013,6 +1070,7 @@ export function parseStrategyJson(text) {
     why: str(j.why),
     done_when: str(j.done_when),
     cautions: arrStr(j.cautions),
+    action_rules: actionRules,
     free: str(j.free),
     memos,
     keepMemos,
@@ -1022,6 +1080,7 @@ export function parseStrategyJson(text) {
     gearStock,
     gearSets: j.gear_sets,
     exploreAngle,
+    farmRequest,
     lookup,
   };
 }
@@ -1210,16 +1269,22 @@ export function applyStrategyLasting({
 // Renders the block injected at the head of Sonnet's Turn 1 (neutral descriptive style, fixed timestamp for prefix caching).
 export function renderStrategyBlock(brief, { settledNotes = [] } = {}) {
   if (!isObj(brief)) return '';
+  const actionRules = Array.isArray(brief.action_rules) ? brief.action_rules.map((x) => str(x)).filter(Boolean) : [];
+  const hasActionRules = actionRules.length > 0;
   const hasGoal = Boolean(str(brief.goal));
   const hasRoadmap = Array.isArray(brief.roadmap) && brief.roadmap.length > 0;
   const hasCautions = Array.isArray(brief.cautions) && brief.cautions.length > 0;
   const hasFree = Boolean(str(brief.free));
   const hasWhy = Boolean(str(brief.why));
-  if (!hasGoal && !hasRoadmap && !hasCautions && !hasFree && !hasWhy && !str(brief.id)) return '';
+  if (!hasActionRules && !hasGoal && !hasRoadmap && !hasCautions && !hasFree && !hasWhy && !str(brief.id)) return '';
   const when = str(brief.at_text);
   const basedOn = Number.isInteger(brief.based_on_report) && brief.based_on_report > 0 ? brief.based_on_report : null;
   const meta = [brief.id || 's1', ...(basedOn ? [`보고 #${basedOn} 시점 상태 기준`] : []), ...(when ? [`${when} 정리`] : [])];
   const lines = [`심층 생각 (${meta.join(' · ')}):`];
+  if (hasActionRules) {
+    lines.push('- 지금 적용할 행동 조건:');
+    for (const r of actionRules) lines.push(`  · ${r}`);
+  }
   if (hasRoadmap) {
     lines.push(`- 큰 흐름: ${brief.roadmap.map((s, i) => `${i + 1}) ${s}`).join(' → ')}`);
   }
@@ -1229,27 +1294,34 @@ export function renderStrategyBlock(brief, { settledNotes = [] } = {}) {
   }
   if (str(brief.done_when)) lines.push(`- 마무리 기준: ${brief.done_when}`);
   if (hasCautions) {
-    lines.push(`- 경험 유의점: ${brief.cautions.join(' / ')}`);
+    lines.push('- 경험 유의점:');
+    for (const c of brief.cautions) lines.push(`  · ${c}`);
   }
   if (hasFree) lines.push(`- 현장 여유: ${brief.free}`);
   if (settledNotes.length) lines.push(`- 이 방향 중 앞서 진행한 일: ${settledNotes.join(' → ')}`);
-  lines.push('(호스트의 부탁과 시스템 프롬프트 끝단의 공동 방향·맡은 역할이 바탕이 되며, 당장의 몸 상태와 동료 협동에 맞춰 유연하게 움직인다. 이 정리 이후 이미 끝나거나 바뀐 단계·부탁은 현재 보고의 timeline·state 사실이 최신이다. 현재 방향과의 관계나 마무리·막힘을 답 JSON에 "strategy_align": "follow" | "detour" | "done" | "blocked"(선택 메모 "strategy_note")로 함께 적을 수 있다.)');
+  lines.push('(호스트의 부탁과 시스템 프롬프트 끝단의 공동 방향·맡은 역할이 바탕이 되며, 당장의 몸 상태와 동료 협동에 맞춰 유연하게 움직인다. 이 정리 이후 이미 끝나거나 바뀐 단계·부탁은 현재 보고의 timeline·state 사실이 최신이다. 답 JSON 앞머리에 "strategy_align": "follow" | "detour" | "done" | "blocked"(선택 메모 "strategy_note")와 "why"를 먼저 정리한 뒤 그에 맞는 "decision"·"goal"/"plan"을 적는다.)');
   return lines.join('\n');
 }
 
-// Compact ~450-550 char core block kept at the tail of every incremental surface turn so direction stays in view.
+// Compact core block kept on incremental surface turns so action rules and direction stay in view.
 export function renderStrategyCompactBlock(brief) {
   if (!isObj(brief)) return '';
-  const hasContent = str(brief.goal) || str(brief.done_when) || (Array.isArray(brief.cautions) && brief.cautions.length);
+  const actionRules = Array.isArray(brief.action_rules) ? brief.action_rules.map((x) => str(x)).filter(Boolean) : [];
+  const hasContent = actionRules.length || str(brief.goal) || str(brief.done_when) || (Array.isArray(brief.cautions) && brief.cautions.length);
   if (!hasContent) return '';
   const ver = brief.id ? `${brief.id}${brief.rev ? `:r${brief.rev}` : ''}` : 's1';
   const lines = [`심층 생각 요약 (${ver}):`];
+  if (actionRules.length) {
+    lines.push('- 지금 적용할 행동 조건:');
+    for (const r of actionRules) lines.push(`  · ${r}`);
+  }
   if (str(brief.goal)) lines.push(`- 지금 방향: ${brief.goal}`);
   if (str(brief.done_when)) lines.push(`- 마무리 기준: ${brief.done_when}`);
   if (Array.isArray(brief.cautions) && brief.cautions.length) {
-    lines.push(`- 경험 유의점: ${brief.cautions.slice(0, 3).map((c) => cut(c, 110)).join(' / ')}`);
+    lines.push('- 경험 유의점:');
+    for (const c of brief.cautions.slice(0, 3)) lines.push(`  · ${cut(c, 110)}`);
   }
-  lines.push('(현재 방향과의 관계를 답 JSON에 "strategy_align": "follow" | "detour" | "done" | "blocked"(선택 "strategy_note")로 함께 적을 수 있다.)');
+  lines.push('(답 JSON 앞머리에 "strategy_align": "follow" | "detour" | "done" | "blocked"(선택 "strategy_note")와 "why"를 먼저 정리한 뒤 그에 맞는 행동을 적는다.)');
   return lines.join('\n');
 }
 
@@ -1463,7 +1535,7 @@ export function freezeStrategyInput({
 }) {
   const worldLasting = lastingEnabled ? readLastingState(root, world).state : null;
   const hostName = ctx?.store?.meta?.()?.hostName || report?.state?.world?.host?.name || '';
-  const currSnap = extractSnapshot(report, { worldLasting, member, names, hostName, answeredIds, recentHostSpeech });
+  const currSnap = extractSnapshot(report, { worldLasting, member, names, hostName, answeredIds, recentHostSpeech, farmDeep: side?.world?.farm?.deep || null, itemNames });
   const orderSig = orderSigOf(report, worldLasting, member, { answeredIds });
   const lastingDir = isObj(worldLasting?.direction) ? str(worldLasting.direction.text) : '';
   const lastingDirRev = Number.isInteger(worldLasting?.direction_rev) ? worldLasting.direction_rev : 0;
@@ -1970,7 +2042,8 @@ export function resolveLookupRound(lookupItems, {
       if (histById.has(id)) {
         const h = histById.get(id);
         const road = Array.isArray(h.roadmap) && h.roadmap.length ? h.roadmap.map((s, i) => `${i + 1}) ${s}`).join(' → ') : '-';
-        const body = `[심층 생각 ${h.id} 원문 · ${h.at_text || h.at_utc}] 방향: ${h.goal || '(휴식)'} / 흐름: ${road} / 배경: ${h.why || '-'} / 마무리: ${h.done_when || '-'} / 유의점: ${(h.cautions || []).join('; ') || '-'}${h.free ? ` / 여유: ${h.free}` : ''}`;
+        const rulesPart = Array.isArray(h.action_rules) && h.action_rules.length ? ` / 행동 조건: ${h.action_rules.join('; ')}` : '';
+        const body = `[심층 생각 ${h.id} 원문 · ${h.at_text || h.at_utc}] 방향: ${h.goal || '(휴식)'} / 흐름: ${road} / 배경: ${h.why || '-'} / 마무리: ${h.done_when || '-'}${rulesPart} / 유의점: ${(h.cautions || []).join('; ') || '-'}${h.free ? ` / 여유: ${h.free}` : ''}`;
         blocks.push(body);
         log.push({ q: raw, hits: 1, err: null, chars: body.length });
       } else {
@@ -2340,6 +2413,9 @@ export function createStrategy({
       ? extractSnapshot(frozen.report, {
         worldLasting: liveLasting, member: frozen.member, names: frozen.names || names,
         hostName: frozen.hostName, answeredIds: frozen.answeredIds, recentHostSpeech: mergedHostSpeech,
+        farmDeep: frozen.side?.world?.farm?.deep || null,
+        pendingFarmOut: normalizeFarmOut(prevState?.farm_out),
+        itemNames,
       })
       : {
         ...frozen.currSnap,
@@ -2653,6 +2729,7 @@ export function createStrategy({
       let draftGearStock = [...parsed1.gearStock];
       let draftGearSets = { has: parsed1.hasExplicitGearSets, val: parsed1.gearSets };
       let draftAngle = parsed1.exploreAngle;
+      let draftFarmRequest = parsed1.farmRequest;
       let draftDirection = parsed1.hasExplicitDirection ? { has: true, val: parsed1.direction } : { has: false, val: '' };
       let draftStanding = parsed1.hasExplicitStanding ? { has: true, val: parsed1.standing } : { has: false, val: [] };
       const absorbDraftFields = (p) => {
@@ -2678,6 +2755,7 @@ export function createStrategy({
         if (p.hasExplicitGearStock) draftGearStock = [...p.gearStock];
         if (p.hasExplicitGearSets) draftGearSets = { has: true, val: p.gearSets };
         if (p.exploreAngle) draftAngle = p.exploreAngle.bad ? { ...draftAngle, ...p.exploreAngle } : p.exploreAngle;   // a wrong one leaves the angle written before it
+        if (p.farmRequest) draftFarmRequest = p.farmRequest;
         if (p.hasExplicitDirection) draftDirection = { has: true, val: p.direction };
         if (p.hasExplicitStanding) draftStanding = { has: true, val: p.standing };
       };
@@ -2826,7 +2904,8 @@ export function createStrategy({
         || draftHasGear
         || draftGearStock.length > 0
         || draftGearSets.has
-        || Boolean(draftAngle);
+        || Boolean(draftAngle)
+        || Boolean(draftFarmRequest);
       let finalParsed = {
         ...curParsed,
         hasExplicitDirection: draftDirection.has,
@@ -2842,6 +2921,7 @@ export function createStrategy({
         hasExplicitGearSets: draftGearSets.has,
         gearSets: draftGearSets.val,
         exploreAngle: draftAngle,
+        farmRequest: draftFarmRequest,
         invalidFinal: !curParsed.hasCoreGoalFields && !draftDirection.has && !draftStanding.has && !finalHasAuxAction,
       };
 
@@ -2976,6 +3056,8 @@ export function createStrategy({
           const nextWhy = finalParsed.hasExplicitWhy ? (finalParsed.why || prevBrief.why) : prevBrief.why;
           const nextDoneWhen = (finalParsed.hasExplicitDoneWhen && str(finalParsed.done_when)) ? finalParsed.done_when : prevBrief.done_when;
           const nextCautions = finalParsed.hasExplicitCautions ? finalParsed.cautions : prevBrief.cautions;
+          const prevActionRules = Array.isArray(prevBrief.action_rules) ? prevBrief.action_rules : [];
+          const nextActionRules = finalParsed.hasExplicitActionRules ? finalParsed.action_rules : prevActionRules;
           const nextFree = finalParsed.hasExplicitFree ? finalParsed.free : prevBrief.free;
           const surfaceFieldsChanged = (
             str(nextGoal) !== str(prevBrief.goal)
@@ -2983,6 +3065,7 @@ export function createStrategy({
             || str(nextWhy) !== str(prevBrief.why)
             || str(nextDoneWhen) !== str(prevBrief.done_when)
             || JSON.stringify(nextCautions || []) !== JSON.stringify(prevBrief.cautions || [])
+            || JSON.stringify(nextActionRules) !== JSON.stringify(prevActionRules)
             || str(nextFree) !== str(prevBrief.free)
           );
           const prevBriefRev = prevBrief.brief_rev ?? prevBrief.rev ?? 1;
@@ -2998,6 +3081,7 @@ export function createStrategy({
             why: nextWhy,
             done_when: nextDoneWhen,
             cautions: nextCautions,
+            action_rules: nextActionRules,
             free: nextFree,
           };
           const hIdx = history.findLastIndex((h) => h?.id === latestBrief.id);
@@ -3018,11 +3102,12 @@ export function createStrategy({
               why: latestBrief.why,
               done_when: latestBrief.done_when,
               cautions: latestBrief.cautions,
+              action_rules: latestBrief.action_rules,
               free: latestBrief.free,
             };
             rewriteHistory = true;
           } else {
-            const hRow = { id: latestBrief.id, rev, at_utc: atUtc, at_text: atText, ...(basedOnReport !== null ? { based_on_report: basedOnReport } : {}), play_sec: Math.round(frozen.playSec || 0), reasons: frozen.reasons, turns_kept: latestBrief.turns_kept, roadmap: latestBrief.roadmap, goal: latestBrief.goal, why: latestBrief.why, done_when: latestBrief.done_when, cautions: latestBrief.cautions, free: latestBrief.free };
+            const hRow = { id: latestBrief.id, rev, at_utc: atUtc, at_text: atText, ...(basedOnReport !== null ? { based_on_report: basedOnReport } : {}), play_sec: Math.round(frozen.playSec || 0), reasons: frozen.reasons, turns_kept: latestBrief.turns_kept, roadmap: latestBrief.roadmap, goal: latestBrief.goal, why: latestBrief.why, done_when: latestBrief.done_when, cautions: latestBrief.cautions, action_rules: latestBrief.action_rules, free: latestBrief.free };
             history.push(hRow);
             newHistLine = JSON.stringify(hRow);
           }
@@ -3035,9 +3120,9 @@ export function createStrategy({
             ...(basedOnReport !== null ? { based_on_report: basedOnReport } : {}),
             turns_kept: 1,
             roadmap: finalParsed.roadmap, goal: finalParsed.goal, why: finalParsed.why,
-            done_when: finalParsed.done_when, cautions: finalParsed.cautions, free: finalParsed.free,
+            done_when: finalParsed.done_when, cautions: finalParsed.cautions, action_rules: finalParsed.action_rules, free: finalParsed.free,
           };
-          const hRow = { id, rev, at_utc: atUtc, at_text: atText, ...(basedOnReport !== null ? { based_on_report: basedOnReport } : {}), play_sec: Math.round(frozen.playSec || 0), reasons: frozen.reasons, turns_kept: 1, roadmap: finalParsed.roadmap, goal: finalParsed.goal, why: finalParsed.why, done_when: finalParsed.done_when, cautions: finalParsed.cautions, free: finalParsed.free };
+          const hRow = { id, rev, at_utc: atUtc, at_text: atText, ...(basedOnReport !== null ? { based_on_report: basedOnReport } : {}), play_sec: Math.round(frozen.playSec || 0), reasons: frozen.reasons, turns_kept: 1, roadmap: finalParsed.roadmap, goal: finalParsed.goal, why: finalParsed.why, done_when: finalParsed.done_when, cautions: finalParsed.cautions, action_rules: finalParsed.action_rules, free: finalParsed.free };
           history.push(hRow);
           newHistLine = JSON.stringify(hRow);
         }
@@ -3241,6 +3326,12 @@ export function createStrategy({
         badAngle = finalParsed.exploreAngle?.bad || '';
         const sessionAngle = newAngle || prevState?.explore_angle || null;
 
+        const farmApplied = Number(frozen.side?.world?.farm?.deep?.applied) || 0;
+        const prevFarmOut = normalizeFarmOut(prevState?.farm_out);
+        const nextFarmOut = finalParsed.farmRequest
+          ? { at: Math.max(atMs, (prevFarmOut?.at || 0) + 1), why: finalParsed.farmRequest.why }
+          : (prevFarmOut && prevFarmOut.at > farmApplied ? prevFarmOut : null);
+
         const lastEventId = execEvents.length ? execEvents.at(-1).id : Math.max(frozen.maxEventId || 0, prevState?.last_event_id || 0);
         const nextStateFields = {
           rev,
@@ -3248,6 +3339,7 @@ export function createStrategy({
           latest_brief: latestBrief,
           ...(gearSeen ? { gear_seen: gearSeen } : {}),
           ...(gearOut.length ? { gear_out: gearOut } : {}),
+          ...(nextFarmOut ? { farm_out: nextFarmOut } : {}),
           ...(sessionAngle ? { explore_angle: sessionAngle } : {}),
           ...(badAngle ? { explore_angle_bad: badAngle } : {}),
           host_mentioned_keys: [...execHostMentioned],
@@ -3286,6 +3378,7 @@ export function createStrategy({
           hadUncommittedHistory,
           hadCorruptHistory,
           nextStateFields,
+          farmApplied,
           pausedOps: finalParsed.pausedWork || [],
           snapshotPausedSeq,
           validMemoIds: allValidMemoIdsAfterTurn,
@@ -3533,7 +3626,7 @@ export function createStrategy({
 
     // The reply's `deep` for the mod: the list this member's deep thought last saw and its gear judgments newer than `applied` (the last batch the mod took).
     // The explore angle goes with every reply as it stands now, also while the deep thought is on but could not be called.
-    deepReply({ world, member, applied = 0 }) {
+    deepReply({ world, member, applied = 0, farmApplied = 0 }) {
       if (!isOn(member) || !WORLD_RE.test(String(world || ''))) return { on: false };
       const ens = store.ensureDurableState(world, member);
       const state = ens.ok ? ens.state : null;
@@ -3541,7 +3634,9 @@ export function createStrategy({
       const explore = angle ? { explore_angle: angle } : {};
       if (!isEntryReady(member)) return { on: false, ...explore };
       const out = Array.isArray(state?.gear_out) ? state.gear_out.filter((b) => b.at > applied) : [];
-      return { on: true, ...(state?.gear_seen ? { seen: state.gear_seen } : {}), gear: out, ...explore };
+      const farmOut = normalizeFarmOut(state?.farm_out);
+      const farmReq = farmOut && farmOut.at > farmApplied ? { farm_request: { at: farmOut.at, why: farmOut.why } } : {};
+      return { on: true, ...(state?.gear_seen ? { seen: state.gear_seen } : {}), gear: out, ...explore, ...farmReq };
     },
 
     // What the question of which way to explore (explore-dir.mjs) takes from this member's deep thought: its angle and its present course.
@@ -3646,10 +3741,12 @@ export function createStrategy({
       const brief = state?.latest_brief || null;
       const systemTail = renderSurfaceSystemTail(worldLasting, member);
       const block = renderStrategyBlock(brief);
+      const compactBlock = renderStrategyCompactBlock(brief);
+      const briefMeta = brief ? { id: brief.id || null, goal: str(brief.goal), roadmap: Array.isArray(brief.roadmap) ? [...brief.roadmap] : [] } : null;
       const pausedLine = renderPausedSurfaceLine(state?.paused_work);
       const briefRev = brief?.brief_rev ?? brief?.rev ?? state?.rev ?? null;
       const version = brief?.id ? `${brief.id}:${briefRev ?? 1}` : null;
-      return { active: true, systemTail, block, pausedLine, compactBlock: '', omitProject: true, omitLasting: true, syncMs: 0, briefId: brief?.id || null, briefRev, version };
+      return { active: true, systemTail, block, pausedLine, compactBlock, brief: briefMeta, omitProject: true, omitLasting: true, syncMs: 0, briefId: brief?.id || null, briefRev, version };
     },
 
     // Called at the end of /v1/plan: buffers any host conversation, rejected plans, and blocked Surface searches for the

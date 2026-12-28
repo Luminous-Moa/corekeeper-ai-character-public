@@ -9,7 +9,7 @@ using System.Linq;
 
 public static class FarmPlanTests
 {
-    public static void Run() { Rules(); RootSpreads(); RootSpreadFlow(); Text(); ToolCases(); G6Wall6(); ToolCheck(); Grounds(); Fit(); FitLines(); ApplyFit(); Triggers(); FirstField(); FirstFieldWait(); FarmDone(); CutWhy(); NotKnown(); FailRest(); RiseOnly(); LazySeen(); F6Rest(); StaleLast(); HostRefused(); UnfitFact(); MemberAsk(); MemberAskSame(); MemberAskWiring(); StuckNoRoom(); LiveFixWiring(); EmptyWordsRange(); EndsSeen(); LetGo(); }
+    public static void Run() { Rules(); RootSpreads(); RootSpreadFlow(); Text(); ToolCases(); G6Wall6(); ToolCheck(); Grounds(); Fit(); FitLines(); ApplyFit(); Triggers(); FirstField(); FirstFieldWait(); FarmDone(); CutWhy(); NotKnown(); FailRest(); RiseOnly(); LazySeen(); F6Rest(); StaleLast(); HostRefused(); UnfitFact(); MemberAsk(); MemberAskSame(); MemberAskWiring(); StuckNoRoom(); LiveFixWiring(); EmptyWordsRange(); EndsSeen(); LetGo(); ExpandRules(); DeepDataRoundTrip(); ApplyDesignCarryover(); UrgentExpandAndBlockLoop(); FarmDeepAcceptAndConsumed(); FarmExpandDoneF10(); ReviewGate2Fixes(); }
 
     // 밭 공용 T11: the fact of seeds that fit no plan tile also when the plan is all tilled and planted (Left 0) and the member's seeds
     // are past it — seeds of other crops (BombPepperSeed 1 tile done, HeartBerrySeed in hand) or more of its own crop; plan tiles left
@@ -1165,5 +1165,504 @@ public static class FarmPlanTests
         var w = CheckRaw("s2-widen", "{\"zones\":[{\"id\":\"craft\",\"kind\":\"craft\",\"rects\":[[3,3,6,4]]},{\"id\":\"store\",\"kind\":\"store\",\"rects\":[[4,-4,10,-3]]},{\"id\":\"farm1\",\"kind\":\"farm\",\"rects\":[[-1,12,9,13]]},{\"id\":\"path1\",\"kind\":\"path\",\"rects\":[[-5,-2,10,-2]]}],\"slots\":[],\"digs\":[],\"keep\":true,\"why\":\"t\"}", 2);
         // 3판 2.7 (J9): keep:true is the design before as it is — the answer's smaller zones are not used, nothing of the plan before lost
         Program.Check(ExpJson.GetI(w, "keep_lost", -1) == 0 && ExpJson.GetS(w, "result") == "Accept", $"FARMPLAN tool (3판 keep): a keep:true answer with smaller zones keeps the design before → keep_lost {ExpJson.GetI(w, "keep_lost", -1)} ({ExpJson.GetS(w, "keep_why")})");
+    }
+
+    static void ExpandRules()
+    {
+        var inp = Input();
+        var ok = AIFarmPlanRules.Check(inp,
+            "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":12,\"why\":\"체력\"}],\"keep_seeds\":[\"CarrockSeed\"],\"expand\":{\"need_tiles\":50,\"prefer_grounds\":[\"Stone\",\"Sea\",\"Stone\"],\"why\":\"보스전 공간 확보\"},\"why\":\"ok\"}", 1);
+        bool okExpand = ok.Result == FarmPlanVerdict.Kind.Accept && ok.Expand != null
+            && ok.Expand.NeedTiles == 50 && ok.Expand.PreferGrounds.SequenceEqual(new[] { "Stone", "Sea" }) && ok.Expand.Why == "보스전 공간 확보";
+
+        // Small first field (1~9 tiles) + expand.need_tiles >= MinTotal -> Accept
+        var smallOk = AIFarmPlanRules.Check(inp,
+            "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":4,\"why\":\"첫 밭\"}],\"keep_seeds\":[],\"expand\":{\"need_tiles\":24,\"prefer_grounds\":[\"Dirt\"],\"why\":\"좁은 첫 밭\"},\"why\":\"ok\"}", 1);
+        bool smallAccept = smallOk.Result == FarmPlanVerdict.Kind.Accept && smallOk.Total == 4 && smallOk.Expand != null && smallOk.Expand.NeedTiles == 24;
+
+        // Small field with expand.need_tiles < MinTotal -> rejected (AskAgain)
+        var smallBad = AIFarmPlanRules.Check(inp,
+            "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":4}],\"keep_seeds\":[],\"expand\":{\"need_tiles\":8,\"prefer_grounds\":[]},\"why\":\"t\"}", 1);
+        // Zero crops with expand -> rejected (AskAgain)
+        var zeroCrops = AIFarmPlanRules.Check(inp,
+            "{\"crops\":[],\"keep_seeds\":[],\"expand\":{\"need_tiles\":30,\"prefer_grounds\":[]},\"why\":\"t\"}", 1);
+        // Out-of-range need_tiles -> rejected (AskAgain)
+        var outRange = AIFarmPlanRules.Check(inp,
+            "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":12}],\"keep_seeds\":[],\"expand\":{\"need_tiles\":500,\"prefer_grounds\":[]},\"why\":\"t\"}", 1);
+        var badType = AIFarmPlanRules.Check(inp,
+            "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":12}],\"keep_seeds\":[],\"expand\":\"big\",\"why\":\"t\"}", 1);
+        var badGround = AIFarmPlanRules.Check(inp,
+            "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":12}],\"keep_seeds\":[],\"expand\":{\"need_tiles\":30,\"prefer_grounds\":[123]},\"why\":\"t\"}", 1);
+
+        // PlanLines expand line
+        var pf = new BasePlanFarm { Total = 4, Expand = smallOk.Expand };
+        pf.Crops.Add(new BasePlanCrop { Seed = "HeartBerrySeed", Tiles = 4 });
+        var lines = AIFarmPlanFacts.PlanLines(pf);
+        bool planLineOk = lines.Count == 2 && lines[1].Contains("확장 요청: 총 24칸 필요") && lines[1].Contains("선호 바닥: [Dirt]") && lines[1].Contains("이유: 좁은 첫 밭");
+
+        // ComputeZoneCoordHash ignores tileset/code changes, detects added coordinates
+        var fit1 = FitOf();
+        string h1 = AIFarmBeds.ComputeZoneCoordHash(fit1, out int c1);
+        var fit2 = FitOf();
+        var z0 = fit2.Zone[0]; z0.Ground = "Sea"; z0.Code = 'p'; fit2.Zone[0] = z0;
+        string h2 = AIFarmBeds.ComputeZoneCoordHash(fit2, out int c2);
+        var fit3 = FitOf();
+        fit3.Zone.Add(new FarmZoneTile { X = 10, Y = 0, Code = '.', Ground = "Dirt" });
+        string h3 = AIFarmBeds.ComputeZoneCoordHash(fit3, out int c3);
+        fit3.ZoneKnown = false;
+        string hUnk = AIFarmBeds.ComputeZoneCoordHash(fit3, out int cUnk);
+        bool hashOk = h1.Length == 16 && c1 == 10 && h1 == h2 && c2 == 10 && h3 != h1 && c3 == 11 && hUnk == "" && cUnk == 0;
+
+        // FarmSnapshotData JSON serialization + DeepReply + BridgeJson farm.deep
+        var snap = new FarmSnapshotData { Trigger = "F9 deep", MemberCount = 4, FarmRoom = 16, UnloadedChests = 1, BedMapText = "[밭 구역] x=0..1", PrevPlan = pf };
+        snap.Members.Add("claude");
+        snap.DeepRequests.Add(new BasePlanFarmDeepReq { Member = "claude", At = 1798400000123L, Why = "보스전 대비" });
+        snap.Cooked.Add(new FarmSnapshotCooked { Food = "CookedPudding", Primary = "HeartBerry", Secondary = "BombPepper", Rarity = 1, GoldenPair = false, Count = 4 });
+        snap.Blocks["Dirt"] = (10, 2, 0);
+        snap.PrevWarnings.Add("warn1");
+        var snapParsed = ExpJson.Parse(snap.ToJson()) as Dictionary<string, object>;
+        bool snapOk = snapParsed != null && ExpJson.GetI(snapParsed, "v") == 1 && ExpJson.GetS(snapParsed, "trigger") == "F9 deep"
+            && ExpJson.GetI(snapParsed, "unloaded_chests") == 1 && ExpJson.GetS(snapParsed, "bed_map_text") == "[밭 구역] x=0..1";
+
+        var deepReply = AIPlanProtocol.Read("{\"ok\":true,\"deep\":{\"on\":true,\"farm_request\":{\"at\":1798400000123,\"why\":\"치유 물약 보충\"}}}");
+        bool protoOk = deepReply.Deep != null && deepReply.Deep.FarmReqAt == 1798400000123L && deepReply.Deep.FarmReqWhy == "치유 물약 보충";
+
+        var wf = new ReportWorldFacts();
+        string jWithout = AIReportWorld.BridgeJson(wf, ExpJson.Esc);
+        wf.Farm.Deep = new WorldFarmDeepFacts { Applied = 1798400000123L, CooldownLeftS = 420, ExpandStatus = "stuck", ExpandWhy = "dig_off", PlanWhy = "방어 요리", PlanAt = 1798399820L };
+        string jWith = AIReportWorld.BridgeJson(wf, ExpJson.Esc);
+        bool worldJsonOk = !jWithout.Contains("\"deep\"") && jWith.Contains("\"applied\":1798400000123") && jWith.Contains("\"expand_status\":\"stuck\"") && jWith.Contains("\"plan_at\":1798399820");
+
+        Program.Check(okExpand && smallAccept
+            && smallBad.Result == FarmPlanVerdict.Kind.AskAgain && zeroCrops.Result == FarmPlanVerdict.Kind.AskAgain
+            && outRange.Result == FarmPlanVerdict.Kind.AskAgain && badType.Result == FarmPlanVerdict.Kind.AskAgain && badGround.Result == FarmPlanVerdict.Kind.AskAgain
+            && planLineOk && hashOk && snapOk && protoOk && worldJsonOk,
+            $"FARMPLAN expand/snapshot/protocol: okExpand={okExpand} smallAccept={smallAccept} planLine={planLineOk} hash={hashOk} snap={snapOk} proto={protoOk} worldJson={worldJsonOk}");
+    }
+
+    static void DeepDataRoundTrip()
+    {
+        var set = new AIBasePlanSet();
+        var rec = FarmRec();
+        rec.Farm = new BasePlanFarm
+        {
+            Unix = 1798399820, By = "claude", PromptRev = 5, Total = 12, Why = "방어 요리",
+            ZoneCoordHash = "0123456789abcdef", ZoneTileCount = 24, LastF10Hash = "fedcba9876543210",
+            Expand = new BasePlanFarmExpand { NeedTiles = 48, Why = "더 넓은 밭", Asked = true },
+        };
+        rec.Farm.Expand.PreferGrounds.AddRange(new[] { "Dirt", "Stone" });
+        rec.Farm.LastWarnings.Add("CarrockSeed: 블록 부족");
+        rec.Farm.Crops.Add(new BasePlanCrop { Seed = "HeartBerrySeed", Tiles = 12 });
+        rec.FarmDeep = new BasePlanFarmDeep { LastRunUnix = 1798400100, LastAttemptMaxAt = 1798400100750L };
+        rec.FarmDeep.Applied["claude"] = 1798400000123L;
+        rec.FarmDeep.Applied["gpt"] = 1798400005000L;
+        rec.FarmDeep.Pending.Add(new BasePlanFarmDeepReq { Member = "gpt", At = 1798400005000L, Why = "물약 보충" });
+        rec.FarmExpandBlock = new BasePlanFarmExpandBlock { Blocked = true, Why = AIBasePlanFlow.DigOffWhyKo, DigOff = true, Pick = 120 };
+        set.Put(rec);
+
+        string json = set.Write();
+        var warnings = new List<string>();
+        var res = AIBasePlanSet.TryRead(json, out var back, warnings);
+        var br = back?.Find("base");
+        bool rtOk = res == AIBasePlanSet.ReadResult.Ok && warnings.Count == 0 && br?.Farm != null
+            && br.Farm.Expand != null && br.Farm.Expand.NeedTiles == 48 && br.Farm.Expand.Asked && br.Farm.Expand.Why == "더 넓은 밭"
+            && br.Farm.Expand.PreferGrounds.SequenceEqual(new[] { "Dirt", "Stone" })
+            && br.Farm.ZoneCoordHash == "0123456789abcdef" && br.Farm.ZoneTileCount == 24 && br.Farm.LastF10Hash == "fedcba9876543210"
+            && br.Farm.LastWarnings.SequenceEqual(new[] { "CarrockSeed: 블록 부족" })
+            && br.FarmDeep != null && br.FarmDeep.LastRunUnix == 1798400100 && br.FarmDeep.LastAttemptMaxAt == 1798400100750L
+            && br.FarmDeep.Applied["claude"] == 1798400000123L && br.FarmDeep.Applied["gpt"] == 1798400005000L
+            && br.FarmDeep.Pending.Count == 1 && br.FarmDeep.Pending[0].Member == "gpt" && br.FarmDeep.Pending[0].Why == "물약 보충"
+            && br.FarmExpandBlock != null && br.FarmExpandBlock.Blocked && br.FarmExpandBlock.DigOff && br.FarmExpandBlock.Pick == 120 && br.FarmExpandBlock.Why == AIBasePlanFlow.DigOffWhyKo;
+
+        // Legacy v1 JSON without any new fields reads cleanly with 0 warnings
+        string legacyJson = "{\"v\":1,\"bases\":[{\"base\":{\"id\":\"base\",\"x\":0,\"y\":0},\"gen\":1,\"source\":\"llm\",\"by\":\"claude\",\"unix\":100,\"prompt_rev\":4,\"input\":{\"file\":\"\",\"map_hash\":\"\"},\"area_rev\":0,\"area_source\":\"llm\",\"zones\":[],\"slots\":[],\"farm_plan\":{\"unix\":100,\"by\":\"claude\",\"prompt_rev\":5,\"input_hash\":\"\",\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":10,\"why\":\"\",\"ground\":[]}],\"total\":10,\"keep_seeds\":[],\"why\":\"old\",\"patches\":[]},\"signals\":[],\"digs\":[],\"grounds\":[],\"walls_seen\":null,\"warnings\":[]}]}";
+        var legWarn = new List<string>();
+        var legRes = AIBasePlanSet.TryRead(legacyJson, out var legSet, legWarn);
+        var lr = legSet?.Find("base");
+        string legOut = legSet?.Write() ?? "";
+        bool legOk = legRes == AIBasePlanSet.ReadResult.Ok && legWarn.Count == 0 && lr?.Farm != null
+            && lr.Farm.Expand == null && lr.Farm.ZoneCoordHash == "" && lr.Farm.ZoneTileCount == 0 && lr.Farm.LastF10Hash == "" && lr.Farm.LastWarnings.Count == 0
+            && lr.FarmDeep == null && lr.FarmExpandBlock == null
+            && !legOut.Contains("farm_deep") && !legOut.Contains("farm_expand_blocked") && !legOut.Contains("zone_coord_hash");
+
+        Program.Check(rtOk && legOk, $"FARMPLAN data round-trip: rtOk={rtOk} legOk={legOk} warnings={warnings.Count}");
+    }
+
+    static void ApplyDesignCarryover()
+    {
+        var prev = FarmRec();
+        prev.FarmDeep = new BasePlanFarmDeep { LastRunUnix = 500 };
+        prev.FarmDeep.Applied["claude"] = 1798400000123L;
+        prev.FarmDeep.Pending.Add(new BasePlanFarmDeepReq { Member = "claude", At = 1798400000123L, Why = "재편" });
+        prev.FarmExpandBlock = new BasePlanFarmExpandBlock { Blocked = true, Why = "벽 없음", Pick = 80 };
+
+        var jobSame = new JudgeJob { Id = 1, Kind = AIBasePlanFlow.BasePlan, BaseId = "base", X = 0, Y = 0 };
+        var v = new BasePlanVerdict { Result = BasePlanVerdict.Kind.Accept };
+        v.Zones.Add(prev.Zones[0]);
+
+        // Turn 1 partial -> carries over FarmDeep and FarmExpandBlock
+        var part = AIBasePlanFlow.ApplyDesign(prev, jobSame, v, null, 200, "", partial: true);
+        // Turn 2 keepPlaced (and Close) -> carries over FarmDeep and FarmExpandBlock
+        var turn2 = AIBasePlanFlow.ApplyDesign(part, jobSame, v, null, 210, "", keepPlaced: true);
+        var closed = AIBasePlanFlow.ApplyDesign(part, jobSame, v, null, 220, "");
+        // Moved base point -> does NOT carry over FarmDeep or FarmExpandBlock
+        var jobMoved = new JudgeJob { Id = 2, Kind = AIBasePlanFlow.BasePlan, BaseId = "base", X = 100, Y = 100 };
+        var moved = AIBasePlanFlow.ApplyDesign(prev, jobMoved, v, null, 230, "");
+
+        bool ok = part.FarmDeep == prev.FarmDeep && part.FarmExpandBlock == prev.FarmExpandBlock
+            && turn2.FarmDeep == prev.FarmDeep && turn2.FarmExpandBlock == prev.FarmExpandBlock
+            && closed.FarmDeep == prev.FarmDeep && closed.FarmExpandBlock == prev.FarmExpandBlock
+            && moved.FarmDeep == null && moved.FarmExpandBlock == null;
+        Program.Check(ok, $"FARMPLAN ApplyDesign carryover: partial={part.FarmDeep != null} turn2={turn2.FarmDeep != null} closed={closed.FarmDeep != null} movedNull={moved.FarmDeep == null && moved.FarmExpandBlock == null}");
+    }
+
+    static void UrgentExpandAndBlockLoop()
+    {
+        var w = new BasePlanFlowTests.W("llm");
+        var rec = FarmRec();
+        rec.Farm = new BasePlanFarm { Unix = 100, Total = 6, Expand = new BasePlanFarmExpand { NeedTiles = 36, Why = "공간 부족" } };
+        rec.Farm.Expand.PreferGrounds.Add("Dirt");
+        rec.Farm.Crops.Add(new BasePlanCrop { Seed = "HeartBerrySeed", Tiles = 6 });
+        w.Set.Put(rec);
+
+        // Urgent expand bypasses N<2, !Worker, and 20-min auto gap -> immediately starts P3 farm (HostAgain) and consumes Asked=true
+        var sig = new[] { new SignalNow { Key = SignalNow.FarmKey, Stands = true, Short = 30, Worker = false, Urgent = true } };
+        var c1 = w.B.Signals(rec, w.Look, sig, w.Now, w.Unix);
+        bool firstUrgent = c1.SequenceEqual(new[] { SignalNow.FarmKey }) && rec.Farm.Expand.Asked
+            && w.F.Jobs.Any(j => j.Kind == AIBasePlanFlow.BasePlan && j.Why == JudgeWhy.HostAgain);
+
+        // After dig stops with no_worker, calling Signals again with Urgent=true must NOT re-trigger because Asked==true
+        w.F.Bump(AIBasePlanFlow.BasePlan.Name, "base", "test");
+        var dig = new BasePlanDig { Id = "d1", For = "farm1", State = BasePlanDig.Stopped, StopWhy = BasePlanDig.NoWorker };
+        rec.Digs.Add(dig);
+        rec.Signal(SignalNow.FarmKey).Wait = "d1";
+        rec.Signal(SignalNow.FarmKey).Judged = true;
+        w.Pass(120_000);
+        var c2 = w.B.Signals(rec, w.Look, sig, w.Now, w.Unix + 120);
+        bool noRepeatAfterNoWorker = c2.Count == 0 && w.F.Jobs.Count == 0;
+
+        // Judged with DigTiles==0 -> sets FarmExpandBlock.Blocked = true
+        w.B.Gear(rec, w.Look, 60);
+        var noDigVerdict = new BasePlanVerdict { Result = BasePlanVerdict.Kind.Accept, SignalSolved = false, SignalWhy = "벽 없음", DigOff = false };
+        w.B.Judged(rec, SignalNow.FarmKey, noDigVerdict, "");
+        bool blockedSet = rec.Signal(SignalNow.FarmKey).Stuck && rec.FarmExpandBlock != null && rec.FarmExpandBlock.Blocked && rec.FarmExpandBlock.Pick == 60;
+
+        // Accepting a new farm_plan calls Unstick(ByFarmPlan) -> signal.Stuck becomes false, BUT FarmExpandBlock.Blocked stays true!
+        w.B.Farm(w.Look, JudgeWhy.HostAgain, w.Now, "F5");
+        var dFarm = BasePlanFlowTests.Judge(w, "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":12,\"why\":\"체력\"}],\"keep_seeds\":[],\"expand\":{\"need_tiles\":40,\"prefer_grounds\":[\"Dirt\"],\"why\":\"재시도\"},\"why\":\"t\"}");
+        w.B.Done(w.Set, dFarm, w.Look, w.Unix + 200);
+        bool blockSurvivesFarmPlan = !rec.Signal(SignalNow.FarmKey).Stuck && rec.FarmExpandBlock != null && rec.FarmExpandBlock.Blocked && !rec.Farm.Expand.Asked;
+
+        // With FarmExpandBlock.Blocked == true, Urgent expand signal is ignored (breaks stuck -> expand -> stuck loop!)
+        w.Pass(120_000);
+        var cBlocked = w.B.Signals(rec, w.Look, sig, w.Now, w.Unix + 320);
+        bool urgentBlocked = cBlocked.Count == 0 && !rec.Farm.Expand.Asked && w.F.Jobs.Count == 0;
+
+        // Release checks: ByFarmPlan refuses, ByGear with same pick refuses, ByGear with higher pick releases
+        bool refFarm = !AIBasePlanFlow.ReleaseFarmExpandBlock(rec, AIBasePlanFlow.ByFarmPlan);
+        w.B.Gear(rec, w.Look, 60);
+        bool refSamePick = rec.FarmExpandBlock != null && rec.FarmExpandBlock.Blocked;
+        w.B.Gear(rec, w.Look, 90);
+        bool relBetterPick = rec.FarmExpandBlock == null;
+
+        // DigOff block only releases on ByDigOn or ByHostAgain (not ByGear / ByArea / ByGround)
+        rec.FarmExpandBlock = new BasePlanFarmExpandBlock { Blocked = true, Why = BasePlanSignal.DigOff, DigOff = true, Pick = 60 };
+        bool digOffStay = !AIBasePlanFlow.ReleaseFarmExpandBlock(rec, AIBasePlanFlow.ByGear, 120)
+            && !AIBasePlanFlow.ReleaseFarmExpandBlock(rec, AIBasePlanFlow.ByArea)
+            && !AIBasePlanFlow.ReleaseFarmExpandBlock(rec, AIBasePlanFlow.ByGround)
+            && rec.FarmExpandBlock != null && rec.FarmExpandBlock.Blocked;
+        bool digOffRel = AIBasePlanFlow.ReleaseFarmExpandBlock(rec, AIBasePlanFlow.ByDigOn) && rec.FarmExpandBlock == null;
+
+        // ByHostAgain, ByArea, ByGround release normal block
+        rec.FarmExpandBlock = new BasePlanFarmExpandBlock { Blocked = true, Why = "wall" };
+        bool relHost = AIBasePlanFlow.ReleaseFarmExpandBlock(rec, AIBasePlanFlow.ByHostAgain) && rec.FarmExpandBlock == null;
+        rec.FarmExpandBlock = new BasePlanFarmExpandBlock { Blocked = true, Why = "wall" };
+        bool relArea = AIBasePlanFlow.ReleaseFarmExpandBlock(rec, AIBasePlanFlow.ByArea) && rec.FarmExpandBlock == null;
+        rec.FarmExpandBlock = new BasePlanFarmExpandBlock { Blocked = true, Why = "wall" };
+        bool relGround = AIBasePlanFlow.ReleaseFarmExpandBlock(rec, AIBasePlanFlow.ByGround) && rec.FarmExpandBlock == null;
+
+        Program.Check(firstUrgent && noRepeatAfterNoWorker && blockedSet && blockSurvivesFarmPlan && urgentBlocked
+            && refFarm && refSamePick && relBetterPick && digOffStay && digOffRel && relHost && relArea && relGround,
+            $"FARMPLAN urgent expand & block loop: first={firstUrgent} noRep={noRepeatAfterNoWorker} blocked={blockedSet} survive={blockSurvivesFarmPlan} urgBlk={urgentBlocked} gear={relBetterPick} digOff={digOffStay && digOffRel}");
+    }
+
+    static void FarmDeepAcceptAndConsumed()
+    {
+        var w = new BasePlanFlowTests.W("llm");
+        var rec = FarmRec();
+        rec.Farm = new BasePlanFarm { Unix = 100, Total = 10 };
+        rec.Farm.Crops.Add(new BasePlanCrop { Seed = "HeartBerrySeed", Tiles = 10 });
+        w.Set.Put(rec);
+
+        long u0 = 1_798_400_000L;
+        long atClaude = u0 * 1000L;
+        var tr1 = w.B.FarmDeepAccept(rec, w.Look, "claude", atClaude, "보스전 방어 요리", w.Now, u0, out bool ch1);
+        bool firstRun = ch1 && (tr1 == JudgeTrig.Queued || tr1 == JudgeTrig.Later)
+            && rec.FarmDeep != null && rec.FarmDeep.LastRunUnix == u0
+            && rec.FarmDeep.Applied["claude"] == atClaude && rec.FarmDeep.Pending.Count == 1;
+
+        // Duplicate watermark ignored
+        var trDup = w.B.FarmDeepAccept(rec, w.Look, "claude", atClaude, "중복", w.Now + 1000, u0 + 1, out bool chDup);
+        bool dupIgnored = !chDup && trDup == null && rec.FarmDeep.Pending.Count == 1;
+
+        // Run the in-flight judge; meanwhile gpt sends a new request mid-flight!
+        var read = w.Until(30_000);
+        var jm = AIBasePlanFlow.MapOf(Input());
+        var fm = (FarmPlanJudgeMap)jm.Payload;
+        fm.DeepConsumed = new List<(string Member, long At)> { ("claude", atClaude) };
+        w.F.MapRead(read.Job, jm, w.Now);
+        var send = w.Tick();
+
+        long atGpt = (u0 + 60) * 1000L;
+        var trGpt = w.B.FarmDeepAccept(rec, w.Look, "gpt", atGpt, "치유 물약 보충", w.Now + 60_000, u0 + 60, out bool chGpt);
+        bool midQueued = chGpt && trGpt == null && rec.FarmDeep.Pending.Count == 2;
+
+        // Complete in-flight judge -> ONLY claude's consumed entry is removed; gpt stays in Pending!
+        w.Pass(5000);
+        w.F.Replied(send.Send, BasePlanFlowTests.Ok(send.Send, "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":12}],\"keep_seeds\":[],\"why\":\"done\"}"), w.Now);
+        var done = w.Tick();
+        w.B.Done(w.Set, done, w.Look, u0 + 65);
+        bool partialConsume = rec.FarmDeep.Pending.Count == 1 && rec.FarmDeep.Pending[0].Member == "gpt" && rec.FarmDeep.Pending[0].At == atGpt;
+
+        // Within 10-min cooldown: FarmDeepLook does not fire; after 10-min cooldown: fires and updates LastRunUnix
+        w.Pass(5 * 60_000);
+        var waitCd = w.B.FarmDeepLook(rec, w.Look, w.Now, u0 + 365);
+        w.Pass(6 * 60_000);
+        long u2 = u0 + 725;
+        var afterCd = w.B.FarmDeepLook(rec, w.Look, w.Now, u2);
+        bool cooldownOk = waitCd == null && (afterCd == JudgeTrig.Queued || afterCd == JudgeTrig.Later) && rec.FarmDeep.LastRunUnix == u2;
+
+        // Non-F9 trigger (e.g. F5 host) does NOT overwrite LastRunUnix
+        w.F.Bump(AIBasePlanFlow.FarmPlan.Name, "base", "test");
+        w.Pass(120_000);
+        w.B.Farm(w.Look, JudgeWhy.HostAgain, w.Now, "F5 host", host: true);
+        bool f5NoTouch = rec.FarmDeep.LastRunUnix == u2;
+
+        // Failed F9 (StandIn) holds same pending entry during 60-min rest, but allows a newer request after LastRunUnix
+        var dFail = BasePlanFlowTests.Judge(w, "not json", "not json");
+        w.B.Done(w.Set, dFail, w.Look, u2 + 125);
+        w.Pass(11 * 60_000);
+        var stillHeld = w.B.FarmDeepLook(rec, w.Look, w.Now, u2 + 785);
+        long atGemini = (u2 + 800) * 1000L;
+        var newWakes = w.B.FarmDeepAccept(rec, w.Look, "gemini", atGemini, "새 요청", w.Now + 15_000, u2 + 800, out bool chGem);
+        bool failRestOk = stillHeld == null && chGem && (newWakes == JudgeTrig.Queued || newWakes == JudgeTrig.Later) && rec.FarmDeep.LastRunUnix == u2 + 800;
+
+        Program.Check(firstRun && dupIgnored && midQueued && partialConsume && cooldownOk && f5NoTouch && failRestOk,
+            $"FARMPLAN F9 deep: first={firstRun} dup={dupIgnored} mid={midQueued} consume={partialConsume} cd={cooldownOk} f5={f5NoTouch} failRest={failRestOk}");
+    }
+
+    static void FarmExpandDoneF10()
+    {
+        var w = new BasePlanFlowTests.W("llm");
+        var rec = FarmRec();
+        rec.Farm = new BasePlanFarm { Unix = 100, Total = 10 };
+        rec.Farm.Crops.Add(new BasePlanCrop { Seed = "HeartBerrySeed", Tiles = 10 });
+        w.Set.Put(rec);
+
+        // 1) Legacy empty ZoneCoordHash -> silent init, no F10 fired
+        var fit1 = FitOf();
+        string h1 = AIFarmBeds.ComputeZoneCoordHash(fit1, out int c1);
+        var initTr = w.B.FarmExpandDone(rec, w.Look, h1, c1, hasOpenFarmDig: false, w.Now);
+        bool legacyInit = initTr == null && rec.Farm.ZoneCoordHash == h1 && rec.Farm.ZoneTileCount == c1 && w.F.Jobs.Count == 0;
+
+        // 2) Soil/tileset replacement (same hash & count) -> no F10
+        var sameTr = w.B.FarmExpandDone(rec, w.Look, h1, c1, hasOpenFarmDig: false, w.Now + 10_000);
+        // 3) Shrunk count with new hash -> no F10
+        var shrinkTr = w.B.FarmExpandDone(rec, w.Look, "aaaaaaaaaaaaaaaa", c1 - 1, hasOpenFarmDig: false, w.Now + 20_000);
+        // 4) Open farm dig -> blocked
+        var fit2 = FitOf();
+        fit2.Zone.Add(new FarmZoneTile { X = 10, Y = 0, Code = '.', Ground = "Dirt" });
+        string h2 = AIFarmBeds.ComputeZoneCoordHash(fit2, out int c2);
+        var digTr = w.B.FarmExpandDone(rec, w.Look, h2, c2, hasOpenFarmDig: true, w.Now + 30_000);
+
+        // 5) Pending BasePlan or partial turn 1 -> blocked
+        w.B.Host(rec, w.Look, w.Now + 40_000);
+        var bpPendTr = w.B.FarmExpandDone(rec, w.Look, h2, c2, hasOpenFarmDig: false, w.Now + 45_000);
+        w.F.Bump(AIBasePlanFlow.BasePlan.Name, "base", "test");
+
+        var wPart = new BasePlanFlowTests.W("llm");
+        var recPart = FarmRec();
+        recPart.Farm = new BasePlanFarm { Unix = 100, Total = 10, ZoneCoordHash = h1, ZoneTileCount = c1 };
+        recPart.Farm.Crops.Add(new BasePlanCrop { Seed = "HeartBerrySeed", Tiles = 10 });
+        wPart.Set.Put(recPart);
+        int bpGen = wPart.F.Gen(AIBasePlanFlow.BasePlan.Name, "base");
+        var pJob = new JudgeJob { Id = 99, Kind = AIBasePlanFlow.BasePlan, BaseId = "base", X = 0, Y = 0, Gen = bpGen };
+        var pVerdict = new BasePlanVerdict { Result = BasePlanVerdict.Kind.Accept };
+        pVerdict.Zones.Add(recPart.Zones[0]);
+        var pRec = wPart.B.Done(wPart.Set, new JudgeDo { Act = JudgeAct.Accept, Partial = true, Job = pJob, Gen = bpGen, Verdict = pVerdict }, wPart.Look, wPart.Unix);
+        var partTr = wPart.B.FarmExpandDone(pRec, wPart.Look, h2, c2, hasOpenFarmDig: false, wPart.Now);
+        bool partialBlocked = wPart.B.IsPartial("base") && partTr == null && wPart.F.Jobs.Count == 0;
+
+        // 6) Limited (hourly cap) -> LastF10Hash NOT recorded (preserves retry)
+        var wCap = new BasePlanFlowTests.W("llm");
+        var recCap = FarmRec();
+        recCap.Farm = new BasePlanFarm { Unix = 100, Total = 10, ZoneCoordHash = h1, ZoneTileCount = c1 };
+        recCap.Farm.Crops.Add(new BasePlanCrop { Seed = "HeartBerrySeed", Tiles = 10 });
+        wCap.Set.Put(recCap);
+        for (int i = 0; i < AIBasePlanFlow.HourJudges; i++)
+        {
+            wCap.B.Farm(wCap.Look, JudgeWhy.HostAgain, wCap.Now, "fill");
+            wCap.F.Bump(AIBasePlanFlow.FarmPlan.Name, "base", "clear");
+        }
+        var limTr = wCap.B.FarmExpandDone(recCap, wCap.Look, h2, c2, hasOpenFarmDig: false, wCap.Now);
+        bool limitedPreserves = limTr == JudgeTrig.Limited && recCap.Farm.LastF10Hash == "";
+
+        // 7) Expanded zone with no blockers -> fires F10 once and records LastF10Hash; second call does not re-fire
+        var goTr = w.B.FarmExpandDone(rec, w.Look, h2, c2, hasOpenFarmDig: false, w.Now + 50_000);
+        bool firedOnce = (goTr == JudgeTrig.Queued || goTr == JudgeTrig.Later) && rec.Farm.LastF10Hash == h2;
+        w.F.Bump(AIBasePlanFlow.FarmPlan.Name, "base", "done");
+        var dupTr = w.B.FarmExpandDone(rec, w.Look, h2, c2, hasOpenFarmDig: false, w.Now + 120_000);
+        bool noDup = dupTr == null && w.F.Jobs.Count == 0;
+
+        Program.Check(legacyInit && sameTr == null && shrinkTr == null && digTr == null && bpPendTr == null && partialBlocked && limitedPreserves && firedOnce && noDup,
+            $"FARMPLAN F10 expand_done: init={legacyInit} same={sameTr == null} shrink={shrinkTr == null} dig={digTr == null} bpPend={bpPendTr == null} part={partialBlocked} lim={limitedPreserves} fired={firedOnce} noDup={noDup}");
+    }
+
+    static void ReviewGate2Fixes()
+    {
+        // 1) Two successful expansions cleared via Stands=false -> third expansion still fires normally without accumulating Tries/Stuck
+        var w1 = new BasePlanFlowTests.W("llm");
+        var r1 = FarmRec();
+        r1.Farm = new BasePlanFarm { Unix = 100, Total = 10, Expand = new BasePlanFarmExpand { NeedTiles = 20, Why = "1차 확장" } };
+        w1.Set.Put(r1);
+        var urgSig = new[] { new SignalNow { Key = SignalNow.FarmKey, Stands = true, Short = 10, Worker = true, Urgent = true } };
+        var clearSig = new[] { new SignalNow { Key = SignalNow.FarmKey, Stands = false, Worker = true } };
+
+        var call1 = w1.B.Signals(r1, w1.Look, urgSig, w1.Now, w1.Unix);
+        w1.F.Bump(AIBasePlanFlow.BasePlan.Name, "base", "done1");
+        r1.Digs.Add(new BasePlanDig { Id = "d1", For = "farm1", State = BasePlanDig.Done });
+        w1.B.Judged(r1, SignalNow.FarmKey, new BasePlanVerdict { Result = BasePlanVerdict.Kind.Accept, SignalSolved = true }, "d1");
+        w1.Pass(120_000);
+        w1.B.Signals(r1, w1.Look, clearSig, w1.Now, w1.Unix + 120);
+        bool cleared1 = r1.Signal(SignalNow.FarmKey) == null;
+
+        r1.Farm.Expand = new BasePlanFarmExpand { NeedTiles = 36, Why = "2차 확장" };
+        var call2 = w1.B.Signals(r1, w1.Look, urgSig, w1.Now, w1.Unix + 180);
+        w1.F.Bump(AIBasePlanFlow.BasePlan.Name, "base", "done2");
+        r1.Digs.Add(new BasePlanDig { Id = "d2", For = "farm1", State = BasePlanDig.Done });
+        w1.B.Judged(r1, SignalNow.FarmKey, new BasePlanVerdict { Result = BasePlanVerdict.Kind.Accept, SignalSolved = true }, "d2");
+        w1.Pass(120_000);
+        w1.B.Signals(r1, w1.Look, clearSig, w1.Now, w1.Unix + 300);
+        bool cleared2 = r1.Signal(SignalNow.FarmKey) == null;
+
+        r1.Farm.Expand = new BasePlanFarmExpand { NeedTiles = 52, Why = "3차 확장" };
+        var call3 = w1.B.Signals(r1, w1.Look, urgSig, w1.Now, w1.Unix + 360);
+        var s3 = r1.Signal(SignalNow.FarmKey);
+        bool thirdOk = call1.SequenceEqual(new[] { SignalNow.FarmKey }) && cleared1
+            && call2.SequenceEqual(new[] { SignalNow.FarmKey }) && cleared2
+            && call3.SequenceEqual(new[] { SignalNow.FarmKey }) && s3 != null && s3.Tries == 0 && !s3.Stuck && r1.FarmExpandBlock == null;
+
+        // 2) FarmExpandBlock.Blocked blocks ordinary waiting-worker S-farm too (even after Unstick(ByFarmPlan) clears signal.Stuck)
+        var w2 = new BasePlanFlowTests.W("llm");
+        var r2 = FarmRec();
+        r2.Farm = new BasePlanFarm { Unix = 100, Total = 24 };
+        r2.FarmExpandBlock = new BasePlanFarmExpandBlock { Blocked = true, Why = "벽 없음", Pick = 60 };
+        w2.Set.Put(r2);
+        var normalFarmSig = new[] { SignalNow.Farm(24, 10, true) };
+        var n1 = w2.B.Signals(r2, w2.Look, normalFarmSig, w2.Now, w2.Unix);
+        w2.Pass(60_000);
+        var n2 = w2.B.Signals(r2, w2.Look, normalFarmSig, w2.Now, w2.Unix + 60);
+        bool normalBlocked = n1.Count == 0 && n2.Count == 0 && w2.F.Jobs.Count == 0 && r2.Signal(SignalNow.FarmKey) == null;
+
+        // 3) Small first field (1..9 tiles) + ExpandBlocked accepts Total=4 without expand and adjusts retry ranges to 1..FarmRoom
+        var smallBlockedIn = new FarmPlanInput { Members = 2, FarmRoom = 6, ExpandBlocked = true };
+        smallBlockedIn.Seeds.Add(new FarmSeedFact { Seed = "HeartBerrySeed", Crop = "HeartBerry", Bag = 8 });
+        smallBlockedIn.Seeds.Add(new FarmSeedFact { Seed = "RootPlantSeed", Crop = "RootPlant", Bag = 4, RootSpreads = true });
+        var sbAccept = AIFarmPlanRules.Check(smallBlockedIn, "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":4,\"why\":\"현 구역\"}],\"keep_seeds\":[],\"why\":\"ok\"}", 1);
+        var sbOverRoom = AIFarmPlanRules.Check(smallBlockedIn, "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":8}],\"keep_seeds\":[],\"why\":\"t\"}", 1);
+        var sbBadJson = AIFarmPlanRules.Check(smallBlockedIn, "not json", 1);
+        var sbRoot = AIFarmPlanRules.Check(smallBlockedIn, "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":2},{\"seed\":\"RootPlantSeed\",\"tiles\":2}],\"keep_seeds\":[],\"why\":\"t\"}", 1);
+        var smallUnblockedIn = new FarmPlanInput { Members = 2, FarmRoom = 6, ExpandBlocked = false };
+        smallUnblockedIn.Seeds.Add(new FarmSeedFact { Seed = "HeartBerrySeed", Crop = "HeartBerry", Bag = 8 });
+        var suReject = AIFarmPlanRules.Check(smallUnblockedIn, "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":4}],\"keep_seeds\":[],\"why\":\"t\"}", 1);
+        bool smallBlockedOk = sbAccept.Result == FarmPlanVerdict.Kind.Accept && sbAccept.Total == 4 && sbAccept.Expand == null
+            && sbOverRoom.Result == FarmPlanVerdict.Kind.AskAgain && sbOverRoom.RetryNote.Contains("합계 1~6칸")
+            && sbBadJson.Result == FarmPlanVerdict.Kind.AskAgain && sbBadJson.RetryNote.Contains("합계 1~6칸")
+            && sbRoot.Result == FarmPlanVerdict.Kind.AskAgain && sbRoot.RootConfirmAsked && sbRoot.RetryNote.Contains("합계 1~6칸")
+            && suReject.Result == FarmPlanVerdict.Kind.AskAgain && suReject.Error.Contains("합계 4칸 < 10");
+
+        // 4) F9 failure with same-second ms request (at = unix*1000 + 750) does NOT re-trigger as a "new" request after 10 min
+        var w4 = new BasePlanFlowTests.W("llm");
+        var r4 = FarmRec();
+        r4.Farm = new BasePlanFarm { Unix = 100, Total = 10 };
+        r4.Farm.Crops.Add(new BasePlanCrop { Seed = "HeartBerrySeed", Tiles = 10 });
+        w4.Set.Put(r4);
+        long u0 = 1_798_400_000L;
+        long atSameSec = u0 * 1000L + 750L;
+        var f9Start = w4.B.FarmDeepAccept(r4, w4.Look, "claude", atSameSec, "방어 요리", w4.Now, u0, out bool f9Ch);
+        long maxAtAfterF9 = r4.FarmDeep.LastAttemptMaxAt;
+        var f9Fail = BasePlanFlowTests.Judge(w4, "not json", "not json");
+        w4.B.Done(w4.Set, f9Fail, w4.Look, u0 + 30);
+        w4.Pass(11 * 60_000);
+        var noRefire = w4.B.FarmDeepLook(r4, w4.Look, w4.Now, u0 + 660);
+        long atNew = atSameSec + 100L;
+        var realNew = w4.B.FarmDeepAccept(r4, w4.Look, "gpt", atNew, "새 요청", w4.Now + 1000, u0 + 661, out bool newCh);
+        bool sameSecOk = f9Ch && (f9Start == JudgeTrig.Queued || f9Start == JudgeTrig.Later)
+            && maxAtAfterF9 == atSameSec && noRefire == null
+            && newCh && (realNew == JudgeTrig.Queued || realNew == JudgeTrig.Later) && r4.FarmDeep.LastAttemptMaxAt >= atNew;
+
+        // 5) ApplyFarm preserves v.Warnings -> LastWarnings and inherits LastF10Hash; PrevBeds carries done + zone filter; dig_off localized
+        var warnIn = Input();
+        var warnVerdict = AIFarmPlanRules.Check(warnIn,
+            "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":10}],\"beds\":[{\"seed\":\"HeartBerrySeed\",\"ground\":\"Dirt\",\"rects\":[[0,0,1,0],[2,0,3,0],[4,0,4,0],[5,0,5,0],[6,0,6,0]]}],\"keep_seeds\":[],\"why\":\"ok\"}", 1);
+        var r5 = FarmRec();
+        r5.Farm = new BasePlanFarm { Unix = 100, Total = 10, LastF10Hash = "1234567890abcdef" };
+        var applyWarn = AIBasePlanFlow.ApplyFarm(r5, warnVerdict, "h", 200, FitOf());
+        bool warnAndF10Ok = warnVerdict.Warnings.Count > 0
+            && applyWarn.Exists(x => x.Contains("앞 4개만 씀"))
+            && r5.Farm.LastWarnings.Exists(x => x.Contains("앞 4개만 씀"))
+            && r5.Farm.LastF10Hash == "1234567890abcdef";
+
+        // PrevBeds done & zone filter in FarmSnapshotData.ToJson()
+        var snap = new FarmSnapshotData { PrevPlan = r5.Farm, HasPrevBeds = true };
+        var inZoneBed = new FarmBed { Seed = "HeartBerrySeed", Ground = "Dirt" };
+        inZoneBed.Rects.Add((0, 0, 3, 0));
+        var outZoneBed = new FarmBed { Seed = "CarrockSeed", Ground = "Stone" };
+        outZoneBed.Rects.Add((99, 99, 100, 100));
+        r5.Farm.Beds.Add(outZoneBed);
+        snap.PrevBeds.Add((inZoneBed, 3));
+        var snapJson = snap.ToJson();
+        bool prevBedsOk = snapJson.Contains("\"done\":3") && snapJson.Contains("\"HeartBerrySeed\"") && !snapJson.Contains("\"CarrockSeed\"");
+
+        // DigOff why Korean in Judged and ExpandStatusOf (including legacy "dig_off")
+        var wDig = new BasePlanFlowTests.W("llm");
+        var rDig = FarmRec();
+        wDig.B.Judged(rDig, SignalNow.FarmKey, new BasePlanVerdict { Result = BasePlanVerdict.Kind.Accept, SignalSolved = false, DigOff = true }, "");
+        bool initDigWhyOk = rDig.FarmExpandBlock != null && rDig.FarmExpandBlock.Why == AIBasePlanFlow.DigOffWhyKo;
+        AIBasePlanFlow.ExpandStatusOf(rDig, wDig.B, "base", out string st1, out string why1);
+        rDig.FarmExpandBlock.Why = BasePlanSignal.DigOff;
+        AIBasePlanFlow.ExpandStatusOf(rDig, wDig.B, "base", out string st2, out string why2);
+        bool digOffKoOk = initDigWhyOk
+            && st1 == "stuck" && why1 == AIBasePlanFlow.DigOffWhyKo
+            && st2 == "stuck" && why2 == AIBasePlanFlow.DigOffWhyKo;
+
+        // AIBasePlanWrites.OnSaved fires only on disk save success (never on failure)
+        var savedEvents = new List<string>();
+        var memDisk = new Dictionary<string, string>();
+        bool failNext = false;
+        var memIo = new AIBaseAreaFiles
+        {
+            Exists = memDisk.ContainsKey,
+            Read = p => memDisk[p],
+            Write = (p, t) => { if (failNext) throw new IOException("disk full"); memDisk[p] = t; },
+            Move = (tmp, p) => { memDisk[p] = memDisk[tmp]; memDisk.Remove(tmp); },
+            Replace = (tmp, p) => { memDisk[p] = memDisk[tmp]; memDisk.Remove(tmp); },
+            Log = _ => { },
+        };
+        var writes = new AIBasePlanWrites(() => memIo, _ => { }, (_, __) => { });
+        writes.OnSaved = (p, t) => savedEvents.Add(p + ":" + t);
+        failNext = true;
+        writes.Save(null, null, "w/base-plan.json", "{\"ok\":false}");
+        System.Threading.SpinWait.SpinUntil(() => { writes.Pump(); return writes.Settled; }, 5000);
+        writes.Pump();
+        int afterFail = savedEvents.Count;
+        failNext = false;
+        writes.Save(null, null, "w/base-plan.json", "{\"ok\":true}");
+        System.Threading.SpinWait.SpinUntil(() => { writes.Pump(); return writes.Settled; }, 5000);
+        writes.Pump();
+        bool onSavedOk = afterFail == 0 && savedEvents.Count == 1 && savedEvents[0] == "w/base-plan.json:{\"ok\":true}";
+
+        Program.Check(thirdOk && normalBlocked && smallBlockedOk && sameSecOk && warnAndF10Ok && prevBedsOk && digOffKoOk && onSavedOk,
+            $"FARMPLAN Gate 2 fixes: thirdExpand={thirdOk} normalBlk={normalBlocked} smallBlk={smallBlockedOk} sameSec={sameSecOk}(f9={f9Start},max={r4.FarmDeep?.LastAttemptMaxAt},noRe={noRefire},new={realNew}) warnF10={warnAndF10Ok} prevBeds={prevBedsOk} digOffKo={digOffKoOk} onSaved={onSavedOk}");
     }
 }

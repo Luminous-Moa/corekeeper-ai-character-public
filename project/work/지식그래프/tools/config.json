@@ -2370,6 +2370,10 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AITravelSave.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AITrip.cs"
     },
     {
@@ -2592,5 +2596,5 @@
   "decompRoot": "C:/Dev/_ref/corekeeper-decomp",
   "out": "graph/graph.json",
   "summary": "graph/요약.md",
-  "codeRevision": "5be4839a50993dabfaac61a8d74f420d9b9c41e6"
+  "codeRevision": "56f005f20d33f1b1cf1c3d107dbccdb421a579c8"
 }

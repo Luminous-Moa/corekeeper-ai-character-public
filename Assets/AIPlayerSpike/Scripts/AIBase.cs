@@ -1391,14 +1391,25 @@ public static partial class AIBase
 
     // Evaluates whether an edible item's consumed conditions are free of negative debuffs and HP harm.
     internal static bool IsSafeEdibleConditions(World server, ObjectID id, int variation, ConditionsTable condTable, out bool heals)
-        => CheckEdibleEffects(server, id, variation, condTable, false, out heals, out _, out _);
+        => CheckEdibleEffects(server, id, variation, condTable, false, out heals, out _, out _, out _);
+
+    // Evaluates an uncooked edible item once for both safety and timed buff potion effect text.
+    internal static (bool safe, string buffEffect) EvalUncookedEdible(World server, ObjectID id, int variation, ConditionsTable condTable)
+    {
+        if (server == null || condTable == null) return (false, "");
+        if (!CheckEdibleEffects(server, id, variation, condTable, false, out bool heals, out _, out int hunger, out var buffConds, collectBuffs: true))
+            return (false, "");
+        AIReportVitals.TryFormatBuffPotionSpec(true, false, hunger, heals, false, buffConds, out string effectText);
+        return (true, effectText ?? "");
+    }
 
     private static bool CheckEdibleEffects(World server, ObjectID id, int variation, ConditionsTable condTable,
-        bool cooked, out bool heals, out bool known, out int hunger)
+        bool cooked, out bool heals, out bool known, out int hunger, out List<BuffCondInput> buffConds, bool collectBuffs = false)
     {
         heals = false;
         known = false;
         hunger = 0;
+        buffConds = null;
         if (server == null || condTable == null) return false;
         var raw = cooked
             ? new List<(ConditionID id, int value, float duration)>()
@@ -1409,14 +1420,20 @@ public static partial class AIBase
         if (raw == null || raw.Count == 0) return true;
         known = true;
         var conds = new List<(string id, int value, float duration)>(raw.Count);
+        List<BuffCondInput> collected = collectBuffs && !cooked ? new List<BuffCondInput>(raw.Count) : null;
         for (int ci = 0; ci < raw.Count; ci++)
         {
             var (condition, value, duration) = raw[ci];
-            if (condTable.GetConditionInfo(condition).isNegative) return false;
+            var cinfo = condTable.GetConditionInfo(condition);
+            if (cinfo.isNegative) return false;
             if (condition == ConditionID.HungerAddition) hunger += value;
-            conds.Add((condition.ToString(), value, duration));
+            string cname = condition.ToString();
+            conds.Add((cname, value, duration));
+            if (collected != null)
+                collected.Add(new BuffCondInput((int)condition, cname, value, duration, cinfo.isNegative, cinfo.isPermanent));
         }
         StepFeedRule.Effects(conds, out _, out _, out heals, out bool hurts);
+        if (!hurts && collected != null) buffConds = collected;
         return !hurts;
     }
 
@@ -1436,14 +1453,15 @@ public static partial class AIBase
             if (!AICook.IsIngredient(server, primary, out var dish) || !AICook.MatchesDishVariant(server, dish, id)
                 || !AICook.IsIngredient(server, secondary)) return default;
         }
-        if (!CheckEdibleEffects(server, id, variation, table, cooked, out bool heals, out bool known, out int hunger) || !heals)
+        if (!CheckEdibleEffects(server, id, variation, table, cooked, out bool heals, out bool known, out int hunger, out _) || !heals)
             return (known, false, false);
         if (!cooked && !healCandidate) return default;
         return (true, true, hunger > 0);
     }
 
     // Counts carried edible items that are safe to eat (excludes harmful or negative-condition foods).
-    internal static int CountSafeBagEdible(World server, IList<(ObjectID id, int variation, int count, int hunger, string heal)> bagFood)
+    internal static int CountSafeBagEdible(World server, IList<(ObjectID id, int variation, int count, int hunger, string heal)> bagFood,
+        Dictionary<(ObjectID, int), (bool safe, string buffEffect)> edibleCache = null)
     {
         if (bagFood == null || bagFood.Count == 0) return 0;
         var condTable = ConditionsTable.GetTable();
@@ -1458,12 +1476,22 @@ public static partial class AIBase
         {
             var f = bagFood[i];
             if (f.count <= 0) continue;
-            if (IsSafeEdibleConditions(server, f.id, f.variation, condTable, out _)) safeTotal += f.count;
+            bool safe;
+            if (edibleCache != null && edibleCache.TryGetValue((f.id, f.variation), out var cached))
+            {
+                safe = cached.safe;
+            }
+            else
+            {
+                safe = IsSafeEdibleConditions(server, f.id, f.variation, condTable, out _);
+                if (edibleCache != null) edibleCache[(f.id, f.variation)] = (safe, "");
+            }
+            if (safe) safeTotal += f.count;
         }
         return safeTotal;
     }
 
-    // Single read-only scan over confirmed base chests for both healing foods and safe raw edible foods.
+    // Single read-only scan over confirmed base chests for healing foods, safe raw edible foods, and timed buff potions.
     internal static void CaptureConfirmedBaseChestFoods(
         World server,
         IList<ChestMem> mems,
@@ -1472,22 +1500,27 @@ public static partial class AIBase
         Func<ShareBase, float, float, bool?> baseAreaHook,
         bool wantHeal,
         bool wantEdible,
+        bool wantBuff,
         RecoverySupplyFact supply,
         out List<BaseChestHealFood> healFoods,
         out List<BaseChestHealFood> edibleFoods,
+        out List<BuffPotionFact> buffPotions,
         out bool baseChestEdibleChecked)
     {
         healFoods = null;
         edibleFoods = null;
+        buffPotions = null;
         baseChestEdibleChecked = false;
-        if (server == null || (!wantHeal && !wantEdible && supply == null)) return;
+        if (server == null || (!wantHeal && !wantEdible && !wantBuff && supply == null)) return;
         if (mems == null || mems.Count == 0 || bases == null || bases.Count == 0) return;
 
         var condTable = ConditionsTable.GetTable();
-        var itemCache = new Dictionary<ObjectID, (bool safeHeal, bool safeEdible, bool isCooked)>();
+        var itemCache = new Dictionary<ObjectID, (bool safeHeal, bool safeEdible, bool isCooked, string buffEffect)>();
         var healEntries = wantHeal ? new List<BaseChestHealInput>() : null;
         var edibleEntries = wantEdible ? new List<BaseChestHealInput>() : null;
         var supplyEntries = supply != null ? new List<BaseChestHealInput>() : null;
+        var buffEntries = wantBuff ? new List<BaseChestHealInput>() : null;
+        var buffEffects = wantBuff ? new Dictionary<string, string>(StringComparer.Ordinal) : null;
         bool anyConfirmedChest = false;
         bool hasUncheckedEdible = condTable == null;
 
@@ -1513,24 +1546,28 @@ public static partial class AIBase
                 if (!itemCache.TryGetValue(id, out var eval))
                 {
                     bool safeHeal = false, safeEdible = false, isCooked = false;
+                    string buffEffect = "";
                     var info = PugDatabase.GetObjectInfo(id, 0);
                     if (info != null && info.objectType == ObjectType.Eatable)
                     {
                         isCooked = AICook.IsCookedFood(server, id, 0);
-                        if (!isCooked && CheckEdibleEffects(server, id, 0, condTable, false, out bool heals, out _, out int hunger))
+                        if (!isCooked && CheckEdibleEffects(server, id, 0, condTable, false, out bool heals, out _, out int hunger, out var buffConds, collectBuffs: wantBuff))
                         {
                             safeHeal = heals;
                             safeEdible = hunger > 0;
+                            if (wantBuff)
+                                AIReportVitals.TryFormatBuffPotionSpec(true, false, hunger, heals, false, buffConds, out buffEffect);
                         }
                     }
-                    eval = (safeHeal, safeEdible, isCooked);
+                    eval = (safeHeal, safeEdible, isCooked, buffEffect);
                     itemCache[id] = eval;
                 }
                 if (eval.isCooked) { hasUncheckedEdible = true; continue; }
                 bool addHeal = wantHeal && eval.safeHeal;
                 bool addEdible = wantEdible && eval.safeEdible;
                 bool addSupply = supplyHere && eval.safeHeal;
-                if (!addHeal && !addEdible && !addSupply) continue;
+                bool addBuff = wantBuff && supplyHere && !string.IsNullOrEmpty(eval.buffEffect);
+                if (!addHeal && !addEdible && !addSupply && !addBuff) continue;
                 string itemName = id.ToString();
                 var input = new BaseChestHealInput { ItemId = itemName, InChest = kv.Value, OpenedUnix = m.openedUnix, Food = eval.safeEdible };
                 try
@@ -1545,11 +1582,36 @@ public static partial class AIBase
                 if (addHeal) healEntries.Add(input);
                 if (addEdible) edibleEntries.Add(input);
                 if (addSupply) supplyEntries.Add(input);
+                if (addBuff)
+                {
+                    buffEntries.Add(input);
+                    if (!buffEffects.ContainsKey(itemName)) buffEffects[itemName] = eval.buffEffect;
+                }
             }
         }
         if (supply != null) supply.Chests = AIReportVitals.ChestSupply(supplyEntries);
         if (wantHeal) healFoods = AIReportVitals.SumBaseChestHealingFoods(healEntries, maxItems: 6);
         if (wantEdible) edibleFoods = AIReportVitals.SumBaseChestHealingFoods(edibleEntries, maxItems: 6);
+        if (wantBuff && buffEntries.Count > 0)
+        {
+            var totals = AIReportVitals.SumConfirmedBaseChestItems(buffEntries);
+            if (totals.Count > 0)
+            {
+                buffPotions = new List<BuffPotionFact>(totals.Count);
+                foreach (var kv in totals)
+                    buffPotions.Add(new BuffPotionFact
+                    {
+                        ItemId = kv.Key,
+                        Count = kv.Value,
+                        EffectText = buffEffects.TryGetValue(kv.Key, out var ef) ? ef : "",
+                    });
+                buffPotions.Sort((a, b) =>
+                {
+                    int d = b.Count.CompareTo(a.Count);
+                    return d != 0 ? d : string.CompareOrdinal(a.ItemId, b.ItemId);
+                });
+            }
+        }
         baseChestEdibleChecked = wantEdible && anyConfirmedChest && !hasUncheckedEdible;
     }
 }

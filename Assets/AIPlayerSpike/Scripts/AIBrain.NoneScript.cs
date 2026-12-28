@@ -214,7 +214,14 @@ public static partial class AIBrain
             ConsumeNoneIssue(obsSeq, pickRev);
             return;
         }
-        if (run.St != null) run.St.Leave(exKey, 5f, "시작 거절", now);
+        if (run.St != null)
+        {
+            if (c != null && c.kind == "eat") run.St.RollbackUnappliedEat(c.key);
+            if (c != null && c.kind == "eat" && after is EatSkill cdEs && cdEs.FailedByCooldown)
+                run.St.ClearCommit();
+            else
+                run.St.Leave(exKey, 5f, "시작 거절", now);
+        }
         _needCall = true;
         _needReason = "무목표 스크립트 시작 거절 재관측";
     }
@@ -332,6 +339,11 @@ public static partial class AIBrain
         if (run.ActiveRun <= 0 || s.Run != run.ActiveRun) return;
         run.ActiveRun = 0;
         int endStatus = s.Status == SkillStatus.Done ? 0 : s.Status == SkillStatus.Failed ? 1 : 2;
+        if (s is EatSkill es)
+        {
+            if (!es.Consumed) run.St?.RollbackUnappliedEat(s.Key);
+            else run.St?.ClearEatCommit();
+        }
         try { if (run.St != null) run.St.NoteEnd(s.Key, endStatus, s.End == SkillEnd.Down, now, NoneScriptParams.Default); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("none script: end note failed", e); }
         if (run.ReplacingSelf) return;

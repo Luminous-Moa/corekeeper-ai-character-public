@@ -19,7 +19,7 @@ public static class HpEatTests
     {
         Program.Check(P.EatFitShare == 0.85f && P.EatHpStart == 0.35f && P.HotWaitSeconds == 0f && P.HealEatGapSeconds == 8f && P.DangerTiles == 8f,
             "HPE params: eat at 85 % of a food's heal, the emergency at 35 %, a heal over time only when none runs, 8 s between healing eats, 8 tiles");
-        Trigger(); Choice(); Pending(); Emergency(); EnemyNear(); Gap(); PendingNumbers(); Craft(); ReviewFix();
+        Trigger(); Choice(); Pending(); Emergency(); EnemyNear(); Gap(); PendingNumbers(); Craft(); ReviewFix(); EmergencyPotion();
     }
 
     // 검수 고침 (2026-11-25, the user): M1 no potion in R3 (fit or emergency), M2 no heal-over-time food while one runs in the
@@ -33,7 +33,8 @@ public static class HpEatTests
         var potionOnly = new List<GatherRow> { Potion(30), Mine() };
         Program.Check(!Look(potionOnly, F(0, hp: 60)).Rule.StartsWith("R3", StringComparison.Ordinal), "HPE M1: a potion alone is not drunk by the fit rule");
         p = Look(potionOnly, F(0, hp: 10));
-        Program.Check(!p.Rule.StartsWith("R3", StringComparison.Ordinal), "HPE M1: … nor in the emergency (10 %): " + p.Rule);
+        Program.Check(p.Rule == StepHealRule.EmergencyPotionRule && K(potionOnly, p) == "eat:HealingPotion",
+            "HPE M1 (1228-S13): at emergency low HP (10%) with no food and ready cooldown, instant healing potion is drunk: " + p.Rule + " " + K(potionOnly, p));
         Program.Check(StepHealRule.IsMedicine("HealingPotion") && StepHealRule.IsMedicine("GreaterHealingPotion") && !StepHealRule.IsMedicine("HeartBerry") && !StepHealRule.IsMedicine(""),
             "HPE M1: a medicine is told by its name (Potion / Salve / Bandage, as the bag tidy's 회복약)");
         // M2: the emergency with a heal over time running and only heal-over-time foods → waits
@@ -196,5 +197,85 @@ public static class HpEatTests
         f.Hp = 70;
         p = new CraftScriptState(1).Decide(rows, f, CraftScriptParams.Default);
         Program.Check(p.Index != 1, "HPE craft: missing 30 < 34 → the craft goes on: " + p.Rule);
+    }
+
+    // 1228-S13: out-of-combat emergency instant healing potion, cooldown gates, rollback, and low_hp preservation.
+    static void EmergencyPotion()
+    {
+        GatherRow Pot(string id, int heal, bool hot = false)
+            => new GatherRow { Kind = "eat", Key = "eat:" + id, ExKey = "eat:" + id, Heal = true, HealHp = heal, HealsOverTime = hot, HungerAdd = 0, Medicine = true };
+        var potOnly = new List<GatherRow> { Pot("SmallPotion", 30), Pot("BigPotion", 80), Mine() };
+
+        // 1. Low-HP emergency (<=35%) picks max useful heal (tie-break least waste); cooldown blocks; HoT medicine excluded
+        var pLow = Look(potOnly, new GatherFacts { Now = 0f, Hp = 30, MaxHp = 100, Hunger = 80, SeenCells = 100 });
+        var pCool = Look(potOnly, new GatherFacts { Now = 0f, Hp = 20, MaxHp = 100, Hunger = 80, SeenCells = 100, PotionCooldownLeft = 4f });
+        var hotMedOnly = new List<GatherRow> { Pot("HeartberrySoda", 40, hot: true), Mine() };
+        var pHotMed = Look(hotMedOnly, new GatherFacts { Now = 0f, Hp = 20, MaxHp = 100, Hunger = 80, SeenCells = 100 });
+        Program.Check(pLow.Rule == StepHealRule.EmergencyPotionRule && K(potOnly, pLow) == "eat:BigPotion"
+            && !pCool.Rule.StartsWith("R3", StringComparison.Ordinal)
+            && !pHotMed.Rule.StartsWith("R3", StringComparison.Ordinal),
+            $"HPE S13 low-HP emergency: low={pLow.Rule}/{K(potOnly, pLow)}, coolBlocked={!pCool.Rule.StartsWith("R3", StringComparison.Ordinal)}, hotMedExcluded={!pHotMed.Rule.StartsWith("R3", StringComparison.Ordinal)}");
+
+        // 2. Active DoT / recent hurt below PotionLine (0.8*100 - 30 = 50) drinks potion; above line or calm spares potion
+        var singlePot = new List<GatherRow> { Pot("HealingPotion", 30), Mine() };
+        var pDot = Look(singlePot, new GatherFacts { Now = 0f, Hp = 45, MaxHp = 100, Hunger = 80, SeenCells = 100, DotPending = 12 });
+        var pHurt = Look(singlePot, new GatherFacts { Now = 0f, Hp = 45, MaxHp = 100, Hunger = 80, SeenCells = 100, HurtRecent = true });
+        var pAboveLine = Look(singlePot, new GatherFacts { Now = 0f, Hp = 55, MaxHp = 100, Hunger = 80, SeenCells = 100, DotPending = 12 });
+        var pCalm45 = Look(singlePot, new GatherFacts { Now = 0f, Hp = 45, MaxHp = 100, Hunger = 80, SeenCells = 100 });
+        Program.Check(pDot.Rule == StepHealRule.EmergencyPotionRule && pHurt.Rule == StepHealRule.EmergencyPotionRule
+            && !pAboveLine.Rule.StartsWith("R3", StringComparison.Ordinal) && !pCalm45.Rule.StartsWith("R3", StringComparison.Ordinal),
+            $"HPE S13 DoT/hurt line: dot={pDot.Rule}, hurt={pHurt.Rule}, aboveLine={pAboveLine.Rule}, calm45={pCalm45.Rule}");
+
+        // 3. hotBusy with only HoT food + instant potion -> bypasses blocked HoT food with instant emergency potion
+        var hotAndPot = new List<GatherRow> { Food("LarvaMeat", 58, true), Pot("HealingPotion", 30), Mine() };
+        var pHotBypass = Look(hotAndPot, new GatherFacts { Now = 0f, Hp = 20, MaxHp = 100, Hunger = 80, SeenCells = 100, HotPending = 30, HotLeft = 10f });
+        Program.Check(pHotBypass.Rule == StepHealRule.EmergencyPotionRule && K(hotAndPot, pHotBypass) == "eat:HealingPotion",
+            $"HPE S13 hotBusy bypass: {pHotBypass.Rule} {K(hotAndPot, pHotBypass)}");
+
+        // 4. RollbackUnappliedEat restores LastHealEatAt/LastEatAt only on matching key and clears on non-eat decision
+        var st = new GatherScriptState(2);
+        var f1 = new GatherFacts { Now = 10f, Hp = 20, MaxHp = 100, Hunger = 80, SeenCells = 100 };
+        var first = st.Decide(singlePot, f1, P);
+        bool committed = first.Rule == StepHealRule.EmergencyPotionRule && st.LastHealEatAt == 10f && st.LastEatAt == 10f;
+        st.RollbackUnappliedEat("eat:OtherFood"); // mismatched key does not roll back
+        bool mismatchIgnored = st.LastHealEatAt == 10f && st.LastEatAt == 10f;
+        st.RollbackUnappliedEat("eat:HealingPotion");
+        bool rolledBack = st.LastHealEatAt < 0f && st.LastEatAt < 0f;
+        var retry = st.Decide(singlePot, new GatherFacts { Now = 11f, Hp = 20, MaxHp = 100, Hunger = 80, SeenCells = 100 }, P);
+        // After a non-eat decision runs, _eatCommitted is cleared so a stale rollback cannot corrupt LastHealEatAt
+        st.Decide(singlePot, new GatherFacts { Now = 12f, Hp = 80, MaxHp = 100, Hunger = 80, SeenCells = 100 }, P);
+        st.RollbackUnappliedEat("eat:HealingPotion");
+        bool nonEatClearsCommit = st.LastHealEatAt == 11f;
+        Program.Check(committed && mismatchIgnored && rolledBack && retry.Rule == StepHealRule.EmergencyPotionRule && nonEatClearsCommit,
+            $"HPE S13 rollback: committed={committed}, mismatchIgnored={mismatchIgnored}, rolledBack={rolledBack}, immediateRetry={retry.Rule}, nonEatClears={nonEatClearsCommit}");
+
+        // 5. LowHpFoods still counts potion-only bag as 0 healing foods (pol.low-hp-llm-decides preserved)
+        int foodCnt = LowHpFoods.Count(new[] { new CombatFood { Id = "HealingPotion", Heal = 30, Medicine = true } }, out int potCnt);
+        Program.Check(foodCnt == 0 && potCnt == 1, $"HPE S13 LowHpFoods preserved: foods={foodCnt}, potions={potCnt}");
+
+        // 6. Wiring checks for Kit, EatStale, EatSkill, Vitals delegation, StepFoodFill, ClearUnappliedCommit, DropHeld, StepPick, NoneScript, CraftScript, QuietEat
+        string Read(string f) => System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f));
+        string kit = Read("AICombatScriptSkill.Kit.cs");
+        string act = Read("AIActions.cs");
+        string cmb = Read("AICombat.cs");
+        string vf = Read("AIVitals.Facts.cs");
+        string stp = Read("AIBrain.StepScript.cs");
+        string mot = Read("AIBrain.Loop.Motion.cs");
+        string pk = Read("AIBrain.StepPick.cs");
+        string ns = Read("AIBrain.NoneScript.cs");
+        string cs = Read("AIBrain.CraftScript.cs");
+        string cb = Read("AIBrain.CombatScript.cs");
+        Program.Check(kit.Contains("AICombatArms.HealingPotionCooldownLeft(server, player) > 0f") && kit.Contains("list.RemoveAll(x => StepHealRule.IsMedicine(x.Id) && !x.HealsOverTime);")
+            && vf.Contains("=> AICombatArms.HealingPotionCooldownLeft(server, player);")
+            && act.Contains("AIVitals.IsInstantHealingPotionOnCooldown(server, player, c.itemId, c.itemVariation, out float cd)")
+            && cmb.Contains("public bool FailedByCooldown { get; private set; }") && cmb.Contains("public bool Consumed => _ateAt > 0f;") && cmb.Contains("FailedByCooldown = true;")
+            && stp.Contains("AIVitals.MaxActiveDotValue(server.EntityManager, player)") && stp.Contains("RecentHurtNow(f.Now)") && stp.Contains("AIVitals.HealingPotionCooldownLeft(server, player)")
+            && stp.Contains("if (pick?.kind == \"eat\") st.RollbackUnappliedEat(pick.key);")
+            && mot.Contains("StepScriptRollbackHeldEat(_held);")
+            && pk.Contains("if (c != null && c.kind == \"eat\") St.RollbackUnappliedEat(c.key);") && pk.Contains("stale.Contains(\"재사용 대기 중\")")
+            && ns.Contains("if (!es.Consumed) run.St?.RollbackUnappliedEat(s.Key);")
+            && cs.Contains("if (!rEs.Consumed) rrun.ReflexSt?.RollbackUnappliedEat(s.Key);")
+            && cb.Contains("foods.RemoveAll(x => StepHealRule.IsMedicine(x.Id) && !x.HealsOverTime);"),
+            "HPE S13 wiring: single-source cooldown delegation, BuildEatFacts/QuietEat/EatStale/EatSkill.Start guards, Consumed/held/reflex rollback without 45s FailRest");
     }
 }

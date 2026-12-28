@@ -407,11 +407,19 @@ export async function rebuildScene(t, run, id, sc, form = 'new', { strip = [], r
   const lastjoinOf = () => (si.joinEnd && ctx && sc.lastjoin_in ? t.lj.lastJoinHint({ ev: ctx.store.rows(), report, nowSec, maxGapHours: sc.lastjoin_in.maxGapHours, hostName: si.hostName, skipWords: sc.lastjoin_in.skipWords }).block || '' : '');
   if (!t.asm) throw new Error(`tree ${t.tree} has no ${ASSEMBLE_MODULE}`);
   const lastjoin = lastjoinOf();
-  const a = t.asm.assemble({ selector: si.on ? selectorOf() : null, body: { report_id: sc.report_id, goal_rev: sc.goal_rev, report }, brief, index, searchNote: b.searchNote, ...(b.strategy ? { strategy: b.strategy } : {}), lasting: b.lasting, resultChain: b.resultChain || '',
-    itemNames: t.itemNames, blocks: { pf: b.pf, front: b.front, recentGame: b.recentGame || '', lastjoin, failCarried: b.failCarried } },
+  const hasActiveOneShotStrategy = Boolean(b.strategy_system_tail && !sc.out?.surface);
+  const a = t.asm.assemble({ selector: si.on ? selectorOf() : null, body: { report_id: sc.report_id, goal_rev: sc.goal_rev, report }, brief, index, searchNote: b.searchNote, ...((b.strategy && !hasActiveOneShotStrategy) ? { strategy: b.strategy } : {}), lasting: b.lasting, resultChain: b.resultChain || '',
+    itemNames: t.itemNames, blocks: { pf: b.pf, front: b.front, recentGame: b.recentGame || '', lastjoin, failCarried: b.failCarried, ...(b.bearing ? { bearing: b.bearing } : {}) } },
     { pk, report, view: ctx?.view || null, name: sc.name, hostName: si.hostName || '', recall: !!si.recall, ...(typeof si.canRecall === 'boolean' ? { canRecall: si.canRecall } : {}), ...(typeof si.multiMember === 'boolean' ? { multiMember: si.multiMember } : {}), mem: ctx, nowSec, stock, goalFacts, eventsFacts, gearFacts, vitalsFacts, worldFacts, obsFacts, ...(side ? { side } : {}) });
   if (a.error) throw a.error;   // a selection that throws stops the rebuild (the scene's own selection did not throw: select_in.on)
-  return { brief: a.brief, turn: a.turn, sys_hash: sysHashOf(a.brief), report, index, view: ctx?.view || null, cut, chunks: a.sel ? a.sel.log?.varying_ids || a.sel.log?.sections || null : null };
+  let outBrief = a.brief, outTurn = a.turn;
+  if (hasActiveOneShotStrategy && t.asm.applyOneShotStrategy) {
+    const protectedNames = new Set([...(t.itemNames?.protectedNames?.(report) || []), si.hostName, sc.name].filter(Boolean));
+    ({ brief: outBrief, turn: outTurn } = t.asm.applyOneShotStrategy({
+      brief: a.brief, turn: a.turn, strategy: b.strategy || '', systemTail: b.strategy_system_tail || '', itemNames: t.itemNames, protectedNames,
+    }));
+  }
+  return { brief: outBrief, turn: outTurn, sys_hash: sysHashOf(outBrief), report, index, view: ctx?.view || null, cut, chunks: a.sel ? a.sel.log?.varying_ids || a.sel.log?.sections || null : null };
 }
 // plan.mjs's sys_hash of a brief: the first 8 hex of its SHA-256
 export const sysHashOf = (brief) => crypto.createHash('sha256').update(brief).digest('hex').slice(0, 8);

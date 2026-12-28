@@ -245,18 +245,16 @@ public sealed class AIRecordWriterStub
 {
     private long _seq;
     public bool IsDone(long seq) => true;
-    public long Replace(string path, Func<string> build, Encoding enc, Action onDone = null, Action<string> onFail = null)
-        => Replace(path, build != null ? build() : "", enc, onDone, onFail);
-    public long Replace(string path, string text, Encoding enc, Action onDone = null, Action<string> onFail = null)
+    public long Replace(string path, Func<TextWriter, long> write, Encoding enc, string bak = null, Action<string> onFail = null, Action done = null)
     {
         try
         {
             string dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllText(path, text, enc);
-            onDone?.Invoke();
+            using (var w = new StreamWriter(path, false, enc)) write(w);
         }
         catch { onFail?.Invoke(path); }
+        done?.Invoke();
         return ++_seq;
     }
 }

@@ -75,6 +75,7 @@ public static partial class AIBrain
     private static void DropHeld(string why)
     {
         if (_held == null) return;
+        StepScriptRollbackHeldEat(_held);
         FarmScriptClearPendingStartIf(_held);
         HeldDropped++;
         AIPlayerSpikeMod.Log($"DECISION #{_heldId} held switch dropped ({why}): {Trim(Summary(_held), 60)}");

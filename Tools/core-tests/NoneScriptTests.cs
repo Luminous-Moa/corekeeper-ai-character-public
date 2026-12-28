@@ -58,6 +58,7 @@ public static class NoneScriptTests
         F4IssueConsumptionBoundaries();
         F5ExceptionSealing();
         Q2IdleNonInterference();
+        EmergencyPotionDeferAndCooldown();
     }
 
     static void RegistryAndWFields()
@@ -700,5 +701,63 @@ public static class NoneScriptTests
             && nsSrc.Contains("Goal.kind == GoalKind.None && !IdleInCharge")
             && AIRunGate.IdleHold(false, true, false, false, false, false, false),
             "NONE non-interference: debt precedes _stepAreas, NoneIssueInCharge excludes idle/combat, and issue-free idle stays held");
+    }
+
+    static void EmergencyPotionDeferAndCooldown()
+    {
+        var potRow = new NoneRow
+        {
+            Kind = "eat",
+            Key = "eat:HealingPotion",
+            ExKey = "eat:HealingPotion",
+            Heal = true,
+            HealHp = 30,
+            HealsOverTime = false,
+            HungerAdd = 0,
+            Medicine = true,
+        };
+        var rows = L(potRow, Row("wait", "wait"));
+
+        // Ready cooldown at low HP (20/100) drinks immediately with R3-비상물약
+        var stReady = new NoneIssueState(301);
+        var fReady = Facts(now: 10f, hp: 20, maxHp: 100);
+        fReady.PotionCooldownLeft = 0f;
+        var pReady = stReady.Decide(rows, fReady, P);
+        Program.Check(pReady.Index == 0 && pReady.Rule == StepHealRule.EmergencyPotionRule && !pReady.ClearIssue,
+            $"NONE S13 ready potion: rule={pReady.Rule}, idx={pReady.Index}");
+
+        // On cooldown (5s left) with no regular food: defers reobserve instead of clearing issue
+        var stCool = new NoneIssueState(302);
+        var fCool = Facts(now: 10f, hp: 20, maxHp: 100);
+        fCool.PotionCooldownLeft = 5f;
+        var pCool = stCool.Decide(rows, fCool, P);
+        Program.Check(pCool.Index == -1 && !pCool.ClearIssue && pCool.DeferSeconds >= 5f && pCool.Why.Contains("비상 치유 물약"),
+            $"NONE S13 cooldown defer (potion only): defer={pCool.DeferSeconds:F1}s, clear={pCool.ClearIssue}, why='{pCool.Why}'");
+
+        // Eat-gap wait (3s left) with potion only and 0s cooldown: hoisted gapWait defers reobserve
+        var stGap = new NoneIssueState(303);
+        stGap.LastHealEatAt = 5f;
+        stGap.LastEatAt = 5f;
+        var fGap = Facts(now: 10f, hp: 20, maxHp: 100);
+        var pGap = stGap.Decide(rows, fGap, P);
+        Program.Check(pGap.Index == -1 && !pGap.ClearIssue && pGap.DeferSeconds >= 3f && pGap.Why.Contains("비상 치유 물약"),
+            $"NONE S13 gapWait defer (potion only): defer={pGap.DeferSeconds:F1}s, clear={pGap.ClearIssue}, why='{pGap.Why}'");
+
+        // Even if the potion key was left out temporarily, active cooldown still schedules deferred reobserve instead of ClearIssue
+        var stEx = new NoneIssueState(305);
+        stEx.Leave("eat:HealingPotion", 5f, "시작 거절", 10f);
+        var fEx = Facts(now: 10.5f, hp: 20, maxHp: 100);
+        fEx.PotionCooldownLeft = 4f;
+        var pEx = stEx.Decide(rows, fEx, P);
+        Program.Check(pEx.Index == -1 && !pEx.ClearIssue && pEx.DeferSeconds >= 4f && pEx.Why.Contains("비상 치유 물약"),
+            $"NONE S13 excluded-but-cooling preserves defer: defer={pEx.DeferSeconds:F1}s, clear={pEx.ClearIssue}");
+
+        // Non-emergency HP (60/100) with potion only on cooldown: 0 defer
+        var stCalm = new NoneIssueState(304);
+        var fCalm = Facts(now: 10f, hp: 60, maxHp: 100);
+        fCalm.PotionCooldownLeft = 5f;
+        var pCalm = stCalm.Decide(rows, fCalm, P);
+        Program.Check(pCalm.Index == -1 && pCalm.DeferSeconds == 0f,
+            $"NONE S13 calm HP schedules no potion defer: defer={pCalm.DeferSeconds:F1}s");
     }
 }

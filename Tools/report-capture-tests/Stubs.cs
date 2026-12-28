@@ -542,6 +542,7 @@ internal sealed class ReportFacts
     public FirstRepairSnapshot FirstRepair;
     public BagTidyDraft BagTidyDraft;
     public DeepGearFacts DeepGear;
+    public WorldFarmDeepFacts FarmDeep;
     public GoalFacts Goal;
     public List<GearItem> GearItems;
     public GearSlotHistorySnapshot GearSlotHistory;

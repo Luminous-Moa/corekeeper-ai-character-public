@@ -492,6 +492,12 @@ public static partial class AIBrain
             run.TidyDoneRev = AIGoals.GoalRevision; AIGoals.CheckSoon();
             AIPlayerSpikeMod.Log($"SCRIPT move grave tidy: {s.Status} — {Trim(s.Reason, 200)} area=move");
         }
+        if (s is EatSkill mvEs)
+        {
+            if (!mvEs.Consumed) run.St.RollbackUnappliedEat(s.Key);
+            else run.St.ClearEatCommit();
+            if (mvEs.FailedByCooldown) { run.St.ClearCommit(); return; }
+        }
         int endStatus = s.Status == SkillStatus.Done ? 0 : s.Status == SkillStatus.Failed ? 1 : 2;
         if (AIDetonateRules.HeldByBlast(endStatus, s.Key, AIDetonate.BlastBlockAt, now)) endStatus = 2;   // a failure the blast move filter just held is no failure of the rules (as the gather script's)
         try { run.St.NoteEnd(AIWayLayer.EndOf(s, now), endStatus, now, MoveRunParams.For(AIAgent.Cur.Id)); }

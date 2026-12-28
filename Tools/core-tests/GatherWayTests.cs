@@ -440,7 +440,7 @@ public static class GatherWayTests
 
         bool gather = RoslynRules.HasCall(gat, "AIWayLayer.Memory.PlanResult")
             && RoslynRules.HasCall(gat, "AIWayLayer.Memory.Planned")
-            && RoslynRules.HasCall(gat, "complete");
+            && RoslynRules.HasCall(gat, "CompleteRoute");
         bool route = RoslynRules.HasCall(cand, "AIWayLayer.Memory.PlanResult")
             && RoslynRules.HasCall(cand, "AIExpedition.RouteResult")
             && RoslynRules.HasMemberAccess(cand, "AITunnel.LastToolShortRed")

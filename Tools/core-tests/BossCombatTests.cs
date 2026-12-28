@@ -352,11 +352,11 @@ public static class BossCombatTests
 
         // 10. Give-up criteria
         {
-            Program.Check(AICombatBoss.ShouldGiveUp(false, 0.25f, 0)
+            Program.Check(AICombatBoss.ShouldGiveUp(false, 0.35f, 0)
                 && !AICombatBoss.ShouldGiveUp(true, 0.20f, 0)
                 && AICombatBoss.ShouldGiveUp(true, 1.0f, 2)
-                && !AICombatBoss.ShouldGiveUp(false, 0.30f, 1),
-                "BOS10a. ShouldGiveUp triggers only on (!hasEmergencyRecovery && hpFrac <= 0.25) or consecutiveDowns >= 2");
+                && !AICombatBoss.ShouldGiveUp(false, 0.40f, 1),
+                "BOS10a. ShouldGiveUp triggers only on (!hasEmergencyRecovery && hpFrac <= 0.35) or consecutiveDowns >= 2");
 
             var m = new BossMemory();
             var f = new BossFrameIn
@@ -1746,6 +1746,243 @@ public static class BossCombatTests
             Program.Check(losDetourOk && approachDetourOk && wallNotPicked && outsideEscapesOutward && insideKeepsBound
                 && bossFirstEvadeOk && bossFirstOrbitOk && addTellStillEvades,
                 $"BOS35. BFS detour (los={losDetourOk}, approach={approachDetourOk}), wall-run guard ({wallNotPicked}), outside/inside hazard bound ({outsideEscapesOutward}/{insideKeepsBound}), lexicographic boss-first (evade={bossFirstEvadeOk}, orbit={bossFirstOrbitOk}, addOnly={addTellStillEvades})");
+        }
+
+        // 36. Instant-heal potion only HasEmergencyRecovery, stack counting, and cooldown gate
+        {
+            var mushroom = new CombatFood { Slot = 0, Id = "Mushroom", Heal = 25, HealsOverTime = true, Medicine = false, Amount = 5 };
+            var heartberry = new CombatFood { Slot = 1, Id = "HeartBerry", Heal = 30, HealsOverTime = false, Medicine = false, Amount = 5 };
+            var soda = new CombatFood { Slot = 2, Id = "HeartberrySoda", Heal = 40, HealsOverTime = true, Medicine = true, Amount = 3 };
+            var nonInstant = new[] { mushroom, heartberry, soda };
+            bool nonInstantOk = !AICombatBoss.HasEmergencyRecovery(nonInstant, 100, P)
+                && AICombatBoss.CountInstantHealPotions(nonInstant) == 0;
+
+            var potSmall = new CombatFood { Slot = 3, Id = "HealingPotion", Heal = 30, HealsOverTime = false, Medicine = true, Amount = 3 };
+            var potLarge = new CombatFood { Slot = 4, Id = "GreaterHealingPotion", Heal = 40, HealsOverTime = false, Medicine = true, Amount = 2 };
+            var withPotions = new[] { mushroom, potSmall, potLarge };
+            bool countOk = AICombatBoss.CountInstantHealPotions(withPotions) == 5;
+            bool cd0Ok = AICombatBoss.HasEmergencyRecovery(withPotions, 100, P, 0f);
+            bool cd15Ok = AICombatBoss.HasEmergencyRecovery(withPotions, 100, P, 1.5f);
+            bool cd16Block = !AICombatBoss.HasEmergencyRecovery(withPotions, 100, P, 1.6f);
+            bool cd12Block = !AICombatBoss.HasEmergencyRecovery(withPotions, 100, P, 12f);
+
+            Program.Check(nonInstantOk && countOk && cd0Ok && cd15Ok && cd16Block && cd12Block,
+                $"BOS36. instant-heal HasEmergencyRecovery & cooldown (nonInstant={nonInstantOk}, count={countOk}, cd0={cd0Ok}, cd1.5={cd15Ok}, cd1.6={cd16Block}, cd12={cd12Block})");
+        }
+
+        // 37. Explicit retreat release rule (arena exit latch, hold window, goal, recovery, boss death)
+        {
+            bool leftArena = false;
+            float markedAt = 100f;
+            float resetR = 20f;
+            bool stayInside = !AICombatBoss.UpdateAndCheckExplicitRetreatReleased(ref leftArena, markedAt, 115f, 15f, resetR, false, false, true)
+                && !leftArena;
+            bool latchTooSoon = !AICombatBoss.UpdateAndCheckExplicitRetreatReleased(ref leftArena, markedAt, 104f, 31f, resetR, false, false, true)
+                && leftArena;
+            bool holdGoal = !AICombatBoss.UpdateAndCheckExplicitRetreatReleased(ref leftArena, markedAt, 112f, 10f, resetR, true, false, true);
+            bool holdUnrecovered = !AICombatBoss.UpdateAndCheckExplicitRetreatReleased(ref leftArena, markedAt, 112f, 10f, resetR, false, false, false);
+            bool releasedOk = AICombatBoss.UpdateAndCheckExplicitRetreatReleased(ref leftArena, markedAt, 112f, 10f, resetR, false, false, true);
+            bool deadLeft = false;
+            bool deadReleaseOk = AICombatBoss.UpdateAndCheckExplicitRetreatReleased(ref deadLeft, markedAt, 100.1f, 5f, resetR, true, true, false);
+
+            Program.Check(stayInside && latchTooSoon && holdGoal && holdUnrecovered && releasedOk && deadReleaseOk,
+                $"BOS37. explicit retreat release (inside={stayInside}, soon={latchTooSoon}, goal={holdGoal}, unrec={holdUnrecovered}, rel={releasedOk}, dead={deadReleaseOk})");
+        }
+
+        // 38. PickBossEntryTile 4-tier priority, jump-gap cutoff, and 60s age cutoff
+        {
+            int ax = 301, ay = -22;
+            float safeR = 16f, resetR = 20f;
+            var trail1 = new[]
+            {
+                new BossWalkSample { X = 278, Y = -20, At = 90f },
+                new BossWalkSample { X = 285, Y = -20, At = 94f },
+                new BossWalkSample { X = 290, Y = -20, At = 98f },
+            };
+            bool p1Ok = AICombatBoss.PickBossEntryTile(trail1, 100f, ax, ay, safeR, resetR, false, 0, 0, out int e1x, out int e1y)
+                && e1x == 278 && e1y == -20;
+
+            var trail2 = new[]
+            {
+                new BossWalkSample { X = 284, Y = -20, At = 92f },
+                new BossWalkSample { X = 290, Y = -20, At = 98f },
+            };
+            bool p2Ok = AICombatBoss.PickBossEntryTile(trail2, 100f, ax, ay, safeR, resetR, false, 0, 0, out int e2x, out int e2y)
+                && e2x == 284 && e2y == -20;
+
+            var trail3 = new[]
+            {
+                new BossWalkSample { X = 287, Y = -20, At = 92f },
+                new BossWalkSample { X = 291, Y = -20, At = 95f },
+                new BossWalkSample { X = 295, Y = -20, At = 98f },
+            };
+            bool p3Ok = AICombatBoss.PickBossEntryTile(trail3, 100f, ax, ay, safeR, resetR, false, 0, 0, out int e3x, out int e3y)
+                && e3x == 287 && e3y == -20;
+
+            var trailJump = new[]
+            {
+                new BossWalkSample { X = 0, Y = 0, At = 90f },
+                new BossWalkSample { X = 287, Y = -20, At = 95f },
+                new BossWalkSample { X = 291, Y = -20, At = 98f },
+            };
+            bool jumpCutOk = AICombatBoss.PickBossEntryTile(trailJump, 100f, ax, ay, safeR, resetR, false, 0, 0, out int ejx, out int ejy)
+                && ejx == 287 && ejy == -20;
+
+            var trailOld = new[] { new BossWalkSample { X = 275, Y = -20, At = 39f } };
+            bool oldFallbackOk = AICombatBoss.PickBossEntryTile(trailOld, 100.5f, ax, ay, safeR, resetR, true, 292, -20, out int efx, out int efy)
+                && efx == 292 && efy == -20;
+            bool oldNoneOk = !AICombatBoss.PickBossEntryTile(trailOld, 100.5f, ax, ay, safeR, resetR, false, 0, 0, out _, out _);
+
+            Program.Check(p1Ok && p2Ok && p3Ok && jumpCutOk && oldFallbackOk && oldNoneOk,
+                $"BOS38. PickBossEntryTile (p1={p1Ok}, p2={p2Ok}, p3={p3Ok}, jumpCut={jumpCutOk}, oldFb={oldFallbackOk}, oldNone={oldNoneOk})");
+        }
+
+        // 39. CombatGround damage floor layer and single-pass CellReader
+        {
+            Func<int, int, byte> cellFn = (tx, ty) =>
+                (tx == 2 && ty == 0) ? CombatGround.Tile
+                : (tx == 3 && ty == 0) ? CombatGround.Object
+                : (tx == 4 && ty == 0) ? CombatGround.Door
+                : CombatGround.Open;
+            Func<int, int, bool> slowFn = (tx, ty) => tx == 1 && ty == 0;
+            Func<int, int, bool> dmgFn = (tx, ty) => ty == 0 && tx >= 0 && tx <= 4;
+
+            var g1 = new CombatGround(7);
+            g1.Build(0f, 0f, 1f, cellFn, slowFn, null, dmgFn);
+            var g2 = new CombatGround(7);
+            g2.Build(0f, 0f, 1f, (int tx, int ty, out byte c, out bool s, out bool sh, out bool d) =>
+            {
+                c = cellFn(tx, ty);
+                s = slowFn(tx, ty);
+                sh = c != CombatGround.Open;
+                d = dmgFn(tx, ty);
+            });
+
+            bool countMatch = g1.DamageFloorCount == 2 && g2.DamageFloorCount == 2
+                && g1.SlowCount == 1 && g2.SlowCount == 1;
+            bool openMatch = g1.IsDamageFloor(0, 0) && g1.IsDamageFloorAt(1.1f, 0.1f)
+                && g2.IsDamageFloor(0, 0) && g2.IsDamageFloorAt(1.1f, 0.1f);
+            bool nonOpenFalse = !g1.IsDamageFloor(2, 0) && !g1.IsDamageFloor(3, 0) && !g1.IsDamageFloor(4, 0)
+                && !g2.IsDamageFloor(2, 0) && !g2.IsDamageFloor(3, 0) && !g2.IsDamageFloor(4, 0);
+
+            bool threw = false;
+            try
+            {
+                g2.Build(0f, 0f, 2f, (int tx, int ty, out byte c, out bool s, out bool sh, out bool d) =>
+                {
+                    if (tx == 0 && ty == 0) throw new InvalidOperationException("sim");
+                    c = CombatGround.Open; s = false; sh = false; d = false;
+                });
+            }
+            catch (InvalidOperationException) { threw = true; }
+            bool preserved = threw && g2.DamageFloorCount == 2 && g2.IsDamageFloor(0, 0);
+
+            Program.Check(countMatch && openMatch && nonOpenFalse && preserved,
+                $"BOS39. CombatGround damage floor & CellReader (count={countMatch}, open={openMatch}, nonOpen={nonOpenFalse}, preserved={preserved})");
+        }
+
+        // 40. Boss combat damage floor avoidance, real groundSlime (slow+dmg), mortar priority, wall guard, BFS detour
+        {
+            // (a) Standing on acid floor with clean open tiles to the North -> EvadeHazard ("피해 바닥 회피") North
+            var gAcidA = new CombatGround(7);
+            gAcidA.Build(0f, 8f, 0f, (tx, ty) => CombatGround.Open, (tx, ty) => ty <= 8, null, (tx, ty) => ty <= 8);
+            var mA = new BossMemory();
+            var fA = new BossFrameIn
+            {
+                Now = 10f, Spec = hiveSpec, MeX = 0f, MeY = 8f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, BossLineOpen = true, ShootMax = 12f,
+            };
+            var oA = AICombatBoss.Step(fA, gAcidA, mA, P);
+            bool aOk = oA.Action == BossAction.EvadeHazard && oA.Why == "피해 바닥 회피" && oA.MoveY > 0.3f;
+
+            // (b) Real groundSlime (slow=true && damageFloor=true) West vs clean East covered by mortar -> picks West (mortar absolute priority)
+            var gAcidB = new CombatGround(7);
+            gAcidB.Build(0f, 0f, 0f,
+                (tx, ty) => ty == 0 ? CombatGround.Open : CombatGround.Tile,
+                (tx, ty) => ty == 0 && tx <= -1,
+                null,
+                (tx, ty) => ty == 0 && tx <= -1);
+            var hazB = new[] { BossHazard.Circle(1.5f, 0f, 1.8f) };
+            var mB = new BossMemory();
+            var fB = new BossFrameIn
+            {
+                Now = 10f, Spec = hiveSpec, MeX = 0f, MeY = 0f, BossX = 0f, BossY = -8f, ArenaX = 0f, ArenaY = -8f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, BossLineOpen = true, ShootMax = 12f,
+                Hazards = hazB, HazardCount = 1,
+            };
+            var oB = AICombatBoss.Step(fB, gAcidB, mB, P);
+            bool bOk = oB.Action == BossAction.EvadeHazard && oB.MoveX < -0.3f;
+
+            // (c) Wall-not-clean guard: all open tiles are acid, walls surround -> no fake clean escape (stays OrbitAttack with WantAttack=true); with mortar -> EvadeHazard picks 0-mortar fallback
+            var gAcidC = new CombatGround(7);
+            gAcidC.Build(0f, 0f, 0f,
+                (tx, ty) => (ty == 0 && tx >= -3 && tx <= 3) ? CombatGround.Open : CombatGround.Tile,
+                (tx, ty) => ty == 0,
+                null,
+                (tx, ty) => ty == 0);
+            var mC1 = new BossMemory();
+            var fC1 = new BossFrameIn
+            {
+                Now = 10f, Spec = hiveSpec, MeX = 0f, MeY = 0f, BossX = 0f, BossY = -8f, ArenaX = 0f, ArenaY = -8f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, BossLineOpen = true, ShootMax = 12f,
+            };
+            var oC1 = AICombatBoss.Step(fC1, gAcidC, mC1, P);
+            bool cNoFakeEvade = oC1.Action == BossAction.OrbitAttack && oC1.WantAttack;
+
+            var hazC = new[] { BossHazard.Circle(1.2f, 0f, 1.8f) };
+            var mC2 = new BossMemory();
+            var fC2 = fC1; fC2.Hazards = hazC; fC2.HazardCount = 1;
+            var oC2 = AICombatBoss.Step(fC2, gAcidC, mC2, P);
+            bool cMortarFallback = oC2.Action == BossAction.EvadeHazard && oC2.MoveX < -0.3f;
+
+            // (d) PickOrbitDir avoids acid slime (slow=true && damageFloor=true) to the North and orbits South
+            var gAcidD = new CombatGround(7);
+            gAcidD.Build(9f, 0f, 0f,
+                (tx, ty) => CombatGround.Open,
+                (tx, ty) => ty > 0,
+                null,
+                (tx, ty) => ty > 0);
+            var mD = new BossMemory { OrbitSign = 1, OrbitSignAt = 0f };
+            var fD = new BossFrameIn
+            {
+                Now = 10f, Spec = hiveSpec, MeX = 9f, MeY = 0f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, BossLineOpen = true, ShootMax = 12f,
+            };
+            var oD = AICombatBoss.Step(fD, gAcidD, mD, P);
+            bool dOk = oD.Action == BossAction.OrbitAttack && oD.MoveY < -0.1f;
+
+            // (e) FindLocalBossDetour Pass 1 avoids acid, Pass 2 falls back when acid is the only path
+            var gDet1 = new CombatGround(7);
+            gDet1.Build(0f, 6f, 0f,
+                (tx, ty) => (ty == 4 && tx >= -1 && tx <= 1) ? CombatGround.Tile : CombatGround.Open,
+                (tx, ty) => tx >= 1,
+                null,
+                (tx, ty) => tx >= 1);
+            var mDet1 = new BossMemory();
+            var fDet = new BossFrameIn
+            {
+                Now = 10f, Spec = hiveSpec, MeX = 0f, MeY = 6f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, BossLineOpen = false, ShootMax = 12f,
+            };
+            bool detPass1Ok = AICombatBoss.FindLocalBossDetour(in fDet, gDet1, mDet1, 0, false, 0f, 0f, 12f, 9.5f, out float d1x, out _, out bool fb1)
+                && d1x < -0.5f && !fb1;
+            var oDet1 = AICombatBoss.Step(fDet, gDet1, new BossMemory(), P);
+            bool stepDet1Ok = oDet1.IsLocalDetour && !oDet1.AllowDamageFloorStep && oDet1.MoveX < -0.5f;
+
+            var gDet2 = new CombatGround(7);
+            gDet2.Build(0f, 6f, 0f,
+                (tx, ty) => (tx < 0 || (ty == 4 && tx >= -1 && tx <= 1)) ? CombatGround.Tile : CombatGround.Open,
+                (tx, ty) => tx >= 1,
+                null,
+                (tx, ty) => tx >= 1);
+            var mDet2 = new BossMemory();
+            bool detPass2Ok = AICombatBoss.FindLocalBossDetour(in fDet, gDet2, mDet2, 0, false, 0f, 0f, 12f, 9.5f, out float d2x, out _, out bool fb2)
+                && d2x > 0.5f && fb2;
+            var oDet2 = AICombatBoss.Step(fDet, gDet2, new BossMemory(), P);
+            bool stepDet2Ok = oDet2.IsLocalDetour && oDet2.AllowDamageFloorStep && oDet2.MoveX > 0.5f;
+
+            Program.Check(aOk && bOk && cNoFakeEvade && cMortarFallback && dOk && detPass1Ok && stepDet1Ok && detPass2Ok && stepDet2Ok,
+                $"BOS40. damage floor evasion (a={aOk}, b={bOk}, cGuard={cNoFakeEvade}, cFb={cMortarFallback}, d={dOk}, det1={detPass1Ok}/{stepDet1Ok}, det2={detPass2Ok}/{stepDet2Ok})");
         }
     }
 }

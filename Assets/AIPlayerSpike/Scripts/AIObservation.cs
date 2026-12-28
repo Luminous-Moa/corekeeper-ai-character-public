@@ -86,10 +86,16 @@ public class AIObservation
         _seenFrame[player] = now;
         return again;
     }
+    // How many entries each list of the character's last observation had (walls, roots: of the last one with tiles)
+    private struct Counts { public int walls, roots, enemies, items, objects; }
+    private static readonly Dictionary<Entity, Counts> _lastCounts = new Dictionary<Entity, Counts>();
     private static AIObservation TakeImpl(World server, Entity player, bool withTiles, bool grid)
     {
         var em = server.EntityManager;
         var o = new AIObservation();
+        _lastCounts.TryGetValue(player, out var last);
+        o.enemies.Capacity = AIObjects.Room(last.enemies); o.items.Capacity = AIObjects.Room(last.items); o.objects.Capacity = AIObjects.Room(last.objects);
+        if (withTiles) { o.wallTiles.Capacity = AIObjects.Room(last.walls); o.rootTiles.Capacity = AIObjects.Room(last.roots); }
         if (grid && withTiles)
         {
             o.grid = _poolGrid ?? new List<(int2, int, int)>(1024); o.gridLayers = _poolLayers ?? new List<(int, int)>(2048);
@@ -188,6 +194,9 @@ public class AIObservation
             }
         }
         o.objects.Sort((a, b) => a.dist.CompareTo(b.dist));
+        if (withTiles) { last.walls = o.wallTiles.Count; last.roots = o.rootTiles.Count; }
+        last.enemies = o.enemies.Count; last.items = o.items.Count; last.objects = o.objects.Count;
+        _lastCounts[player] = last;
         return o;
     }
 

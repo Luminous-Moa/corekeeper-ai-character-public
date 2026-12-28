@@ -7,7 +7,39 @@ export const WORLD_FACTS_V = 5;
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const isIntMin = (v, min) => Number.isInteger(v) && v >= min;
 const isInt32 = (v) => isIntMin(v, -0x80000000) && v <= 0x7fffffff;
+const isSafeNonNegInt = (v) => Number.isSafeInteger(v) && v >= 0;
 const MEMBER_ID_RE = /^[a-z0-9_-]+$/;
+const FARM_EXPAND_STATUSES = new Set(['none', 'digging', 'waiting', 'stuck']);
+
+function parseFarmDeep(raw) {
+  if (!isObj(raw) || !isSafeNonNegInt(raw.applied)) return null;
+  let cooldown_left_s = 0;
+  if (raw.cooldown_left_s !== undefined) {
+    if (!isIntMin(raw.cooldown_left_s, 0)) return null;
+    cooldown_left_s = raw.cooldown_left_s;
+  }
+  let expand_status = 'none';
+  if (raw.expand_status !== undefined) {
+    if (typeof raw.expand_status !== 'string' || !FARM_EXPAND_STATUSES.has(raw.expand_status)) return null;
+    expand_status = raw.expand_status;
+  }
+  let expand_why = '';
+  if (raw.expand_why !== undefined) {
+    if (typeof raw.expand_why !== 'string') return null;
+    expand_why = raw.expand_why;
+  }
+  let plan_why = '';
+  if (raw.plan_why !== undefined) {
+    if (typeof raw.plan_why !== 'string') return null;
+    plan_why = raw.plan_why;
+  }
+  let plan_at = 0;
+  if (raw.plan_at !== undefined) {
+    if (!isSafeNonNegInt(raw.plan_at)) return null;
+    plan_at = raw.plan_at;
+  }
+  return { applied: raw.applied, cooldown_left_s, expand_status, expand_why, plan_why, plan_at };
+}
 
 function livePaths(rows) {
   if (!Array.isArray(rows)) return null;
@@ -224,7 +256,10 @@ function parseWorldV5(raw) {
         chestBase: cookChestBase,
       },
       food: { hunger: raw.food.hunger },
-      farm: { hasWork: raw.farm.has_work },
+      farm: {
+        hasWork: raw.farm.has_work,
+        ...(raw.farm.deep === undefined ? {} : { deep: parseFarmDeep(raw.farm.deep) }),
+      },
       experience: { recent },
       ...(raw.no_path_live === undefined ? {} : { noPathLive: livePaths(raw.no_path_live) }),
       ...(raw.peer_base_live === undefined ? {} : { peerBaseLive: parsePeerBaseLive(raw.peer_base_live) }),

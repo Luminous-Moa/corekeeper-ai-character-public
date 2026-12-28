@@ -223,18 +223,18 @@ public static partial class AllocTests
             Func<int, bool> nb = r.Next(3) == 0 ? (Func<int, bool>)(i => i % 7 == 0) : null;
             var via1 = new int[n * n]; var via2 = new int[n * n];
             var a1 = OldGuard57738.BfsOld(g, from, ok, via1, out bool b1);
-            var args = new object[] { g, from, ok, via2, false };
+            var args = new object[] { g, from, ok, via2, false, new int[n * n] };
             var a2 = (int[])bfs.Invoke(null, args); bool b2 = (bool)args[4];
             var s1 = OldGuard57738.SpreadOld(g, from, ok, nb);
-            var s2 = (bool[])spread.Invoke(null, new object[] { g, from, ok, nb });
+            var s2 = (bool[])spread.Invoke(null, new object[] { g, from, ok, nb, new bool[n * n] });
             total++;
             if (b1 == b2 && System.Linq.Enumerable.SequenceEqual(a1, a2) && System.Linq.Enumerable.SequenceEqual(via1, via2) && System.Linq.Enumerable.SequenceEqual(s1, s2)) same++;
         }
         Program.Check(same == total, $"AL6. the reach map's Bfs (distances, first door, border) and Spread (with the border rows and noBorder) on the thread's FIFO = the 57738b56 ones (Queue, an array per border row) copied as they were ({same}/{total} grids)");
         // AL7: bytes of one Spread of 49x49 after the first: the result only (old: a Queue grown to the region and 49 border arrays)
         var gg = GuardGrid.Make(0, 0, 49, GuardCell.Open); Func<GuardCell, bool> okk = c => c == GuardCell.Open;
-        spread.Invoke(null, new object[] { gg, (24, 24), okk, null });
-        long t0 = GC.GetAllocatedBytesForCurrentThread(); spread.Invoke(null, new object[] { gg, (24, 24), okk, null }); long nw = GC.GetAllocatedBytesForCurrentThread() - t0;
+        spread.Invoke(null, new object[] { gg, (24, 24), okk, null, new bool[49 * 49] });
+        long t0 = GC.GetAllocatedBytesForCurrentThread(); spread.Invoke(null, new object[] { gg, (24, 24), okk, null, new bool[49 * 49] }); long nw = GC.GetAllocatedBytesForCurrentThread() - t0;
         t0 = GC.GetAllocatedBytesForCurrentThread(); OldGuard57738.SpreadOld(gg, (24, 24), okk); long od = GC.GetAllocatedBytesForCurrentThread() - t0;
         Program.Check(nw < 2401 + 400 && od > 3 * nw, $"AL7. one Spread of 49x49: {nw} B now (the result and the call), {od} B in the 57738b56 copy");
     }

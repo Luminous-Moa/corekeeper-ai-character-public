@@ -562,7 +562,35 @@ public static partial class AIBrain
         var cur = AIBody.Current != null && AIBody.Current.Status == SkillStatus.Running ? AIBody.Current : null;
         // A pick can fail before posting a candidate. The live skill still owns its matching commit.
         if (cur == null || cur.Key != st.CommitRunKey || (pending && pick?.kind != "continue"))
+        {
+            if (pick?.kind == "eat") st.RollbackUnappliedEat(pick.key);
             st.ClearCommit();
+        }
+    }
+
+    private static void StepScriptRollbackHeldEat(AICandidate c)
+    {
+        if (c == null || c.kind != "eat") return;
+        string key = c.key;
+        if (S._heldReflexPreempt)
+        {
+            if (_csRuns.TryGetValue(MbWho, out var cr)) cr.ReflexSt?.RollbackUnappliedEat(key);
+            return;
+        }
+        if (S._heldFromNone)
+        {
+            if (_nsRuns.TryGetValue(MbWho, out var nr)) nr.St?.RollbackUnappliedEat(key);
+            return;
+        }
+        switch (S._heldOwner)
+        {
+            case "gather": if (_gsRuns.TryGetValue(MbWho, out var g)) g.St?.RollbackUnappliedEat(key); break;
+            case "craft": if (_csRuns.TryGetValue(MbWho, out var cs)) cs.St?.RollbackUnappliedEat(key); break;
+            case "move": if (_msRuns.TryGetValue(MbWho, out var m)) m.St?.RollbackUnappliedEat(key); break;
+            case "farm": if (_fsRuns.TryGetValue(MbWho, out var f)) f.St?.RollbackUnappliedEat(key); break;
+            case "maintenance": if (_mtsRuns.TryGetValue(MbWho, out var mt)) mt.St?.RollbackUnappliedEat(key); break;
+            case "none": if (_nsRuns.TryGetValue(MbWho, out var n)) n.St?.RollbackUnappliedEat(key); break;
+        }
     }
 
     internal static void StepScriptDropPicks(string why)
@@ -700,7 +728,20 @@ public static partial class AIBrain
             }
             catch (Exception e) { AIPlayerSpikeMod.LogError("step script: hot/food read failed", e); }
         }
-        f.DotPending = AIVitals.BurnDotNow;
+        f.DotPending = Math.Max(AIVitals.BurnDotNow, AIVitals.MaxActiveDotValue(server.EntityManager, player));
+        f.HurtRecent = AIVitals.HurtRecently(AIBaseGuard.HurtSeconds, f.Now) || RecentHurtNow(f.Now);
+        f.PotionCooldownLeft = 0f;
+        if (any)
+        {
+            bool hasInstantMed = false;
+            foreach (var r in rows)
+                if (r.Kind == "eat" && r.Medicine && !r.HealsOverTime && r.Heal) { hasInstantMed = true; break; }
+            if (hasInstantMed)
+            {
+                try { f.PotionCooldownLeft = AIVitals.HealingPotionCooldownLeft(server, player); }
+                catch (Exception e) { AIPlayerSpikeMod.LogError("step script: healing potion cooldown read failed", e); f.PotionCooldownLeft = 0f; }
+            }
+        }
         var runningDest = RunningWalkTarget(server, cands);
         TryLiveBodyPos(server, player, o, out float3 livePos);
         AIWayLayer.Memory.MarkDangerRows(livePos.x, livePos.z, f.Now, f, cands, rows, exemptGoal: Goal.kind == GoalKind.Hunt || Goal.kind == GoalKind.Follow, runningDest: runningDest, candTile: c => CandidateDangerTile(server, c));

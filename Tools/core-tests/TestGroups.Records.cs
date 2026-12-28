@@ -9,6 +9,7 @@ internal static partial class TestGroups
         ("BAGMATCH", BagMatchTests.Run),   // what came into a bag and out of what (Core/AIBagMatch.cs, Core/AILootMatch.cs)
         ("FM", FoodMemTests.Run),
         ("RW", RecWriterTests.Run),   // 기록쓰기분리 (2026-11-13): the record writer thread
+        ("TRAVELSAVE", TravelSaveTests.Run),   // travel-memory.json from a snapshot's arrays (Core/AITravelSave.cs)
         ("CHARSAVE", CharSaveTests.Run),   // charsave (2026-11-14): the AI character file through the record writer
         ("LQ", LogQueueTests.Run),   // logbg (2026-11-14): the Player.log writer thread and the switch file snapshot
         ("DOWNLOG", DownLogTests.Run),   // goals.check 대기 5.1 (2026-11-15): deaths.log in memory (Core/AIDownLog) — the old reads' results, no file access, a held writer

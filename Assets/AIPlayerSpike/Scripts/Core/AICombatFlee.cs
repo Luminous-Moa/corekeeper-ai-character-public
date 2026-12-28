@@ -37,6 +37,26 @@ public struct CombatFleeRoute
 // 실기 뒤 고침: where a flight goes (AICombatFlee.PlanFlight) and how it ends (one `flee end` line, CombatEpisode.EndFlight)
 public enum CombatFlightKind { None, Retreat, Toward, Away }
 public enum CombatFlightEnd { Escaped, Dropped, FoughtOn, Down }
+public enum CombatFleeAnchorKind { None, LlmGoal, BossEntry, Base }
+
+// Read-only active combat flee snapshot exposed for upper-layer reporting.
+public struct CombatFleeStatus
+{
+    public bool Active;
+    public int FightN;
+    public string Cause;
+    public CombatFleeAnchorKind AnchorKind;
+    public int AnchorX;
+    public int AnchorY;
+    public string AnchorLabel;
+    public int DestX;
+    public int DestY;
+    public CombatFlightKind FlightKind;
+    public bool ThroughHazard;
+    public bool EmergencyOppositeDetour;
+    public float ElapsedSec;
+    public float UpdatedAt;
+}
 
 public struct CombatFlightIn
 {
@@ -59,6 +79,12 @@ public struct CombatFlightIn
     public int HomeStartCost;
     public Func<int, int, bool> Hazard;
     public bool NoHazardFallback;
+    public Func<int, int, bool> Visited;
+    public bool HasAnchorDir;
+    public float AnchorDirX, AnchorDirY;
+    public bool HasLlmGoalDir;
+    public float LlmGoalDirX, LlmGoalDirY;
+    public string LlmGoalLabel;
 }
 
 public sealed class CombatFlightPlan
@@ -80,6 +106,12 @@ public sealed class CombatFlightPlan
     public bool FollowWay;                                 // when true, flee walks Way tiles step-by-step instead of enemy-blind A*
     public bool ThroughHazard;                             // when true, no hazard-free route existed and this plan crosses a hazard
     public bool HazardRejected;                            // when true, pass 1 rejected at least one walkable tile or retreat leg due to Hazard
+    public CombatFleeAnchorKind AnchorKind;
+    public bool AnchorIsBase;
+    public (int x, int y) AnchorTile;
+    public string AnchorLabel = "";
+    public string LlmGoalLabel = "";
+    public bool EmergencyOppositeDetour;
 }
 
 // "cannot flee" ④ (AICombatFlee.RangedPursuitCost): a ranged chaser's numbers and what a flight from it costs
@@ -796,14 +828,16 @@ public static class AICombatFlee
         if (a.Foes == null || a.Foes.Count == 0) { notes.Add("피할 적이 안 보임"); return false; }
         float nearNow = NearestFoe(a.MeX, a.MeY, a.Foes);
         float best = float.MinValue, bestNear = 0f, cap = AwayCap(P); (int x, int y) to = a.Start; bool ok = false; int cut = 0;
+        if (nearNow >= cap) { notes.Add(AIKeepAwayPick.NoTileReason); return false; }
         foreach (var kv in reach)
         {
-            if (kv.Value > (a.AwayWide ? P.FleeTowardSteps : AIKeepAwayPick.MaxSteps) || kv.Value > 0 && AIKeepAwayPick.InZone(kv.Key.x, kv.Key.y, a.Foes)) continue;   // the old pick's reach (wide: the dead end's try); B: not a tile still inside a zone
-            if (kv.Value > 0 && a.HasAvoid && Dist(kv.Key.x, kv.Key.y, a.AvoidTile.x, a.AvoidTile.y) < Dist(a.Start.x, a.Start.y, a.AvoidTile.x, a.AvoidTile.y) - 0.5f) continue;   // 2a 실기 2: never toward the base side
+            if (kv.Value <= 0) continue;
+            if (kv.Value > (a.AwayWide ? P.FleeTowardSteps : AIKeepAwayPick.MaxSteps) || AIKeepAwayPick.InZone(kv.Key.x, kv.Key.y, a.Foes)) continue;   // the old pick's reach (wide: the dead end's try); B: not a tile still inside a zone
+            if (a.HasAvoid && Dist(kv.Key.x, kv.Key.y, a.AvoidTile.x, a.AvoidTile.y) < Dist(a.Start.x, a.Start.y, a.AvoidTile.x, a.AvoidTile.y) - 0.5f) continue;   // 2a 실기 2: never toward the base side
             float near = NearestFoe(kv.Key.x, kv.Key.y, a.Foes);
+            if (near - nearNow <= AIKeepAwayPick.MinGain) continue;
             if (a.RequireExit)
             {
-                if (kv.Value <= 0) continue;
                 if (near < P.FleeClearTiles)
                 {
                     if (near < P.FleeMinTiles || near - nearNow < P.FleeTowardMinGain) continue;
@@ -811,8 +845,15 @@ public static class AICombatFlee
                 }
             }
             float score = Math.Min(near, cap) - 0.1f * kv.Value;   // flee 고침 (a): the cap is past the escape distance
+            if (a.Visited != null) score += a.Visited(kv.Key.x, kv.Key.y) ? 0.75f : -0.25f;
+            if (a.HasAnchorDir)
+            {
+                float dx = kv.Key.x - a.Start.x, dy = kv.Key.y - a.Start.y;
+                float dl = (float)Math.Sqrt(dx * dx + dy * dy);
+                if (dl > 1e-5f) score += ((dx / dl) * a.AnchorDirX + (dy / dl) * a.AnchorDirY) * 0.6f;
+            }
             if (score <= best) continue;
-            if (kv.Value > 0 && a.HasCharger && NearerCharger(a, AIKeepAwayPick.PathTo(a.Start, kv.Key, parent), P)) { cut++; continue; }   // flee 고침 (c)
+            if (a.HasCharger && NearerCharger(a, AIKeepAwayPick.PathTo(a.Start, kv.Key, parent), P)) { cut++; continue; }   // flee 고침 (c)
             best = score; bestNear = near; to = kv.Key; ok = true;
         }
         if (!ok || bestNear - nearNow <= AIKeepAwayPick.MinGain) { notes.Add(AIKeepAwayPick.NoTileReason + (cut > 0 ? $"; 돌진하는 적에게 다가가는 길 {cut}개 뺌" : "") + (InContact(a.ChaserDist, a.ChaserZone, P) ? $"; 붙어 있어 처음 {r.ContactSteps}걸음은 물러나는 칸만 허용" : "")); return false; }
@@ -1010,6 +1051,13 @@ public static class AICombatFlee
             float minClear = bestMinClear[t];
             if (minClear == float.MaxValue) minClear = near;
             float score = minClear * 3.0f + Math.Min(near, cap) - 0.15f * kv.Value;
+            if (a.Visited != null) score += a.Visited(t.x, t.y) ? 0.75f : -0.25f;
+            if (a.HasAnchorDir)
+            {
+                float dx = t.x - a.Start.x, dy = t.y - a.Start.y;
+                float dl = (float)Math.Sqrt(dx * dx + dy * dy);
+                if (dl > 1e-5f) score += ((dx / dl) * a.AnchorDirX + (dy / dl) * a.AnchorDirY) * 0.6f;
+            }
             if (score <= bestScore) continue;
 
             var candWay = AIKeepAwayPick.PathTo(a.Start, t, parent);
@@ -1055,6 +1103,20 @@ public static class AICombatFlee
             }
         }
         return true;
+    }
+
+    // Returns true when the chosen escape direction opposes the original LLM retreat goal direction.
+    public static bool IsOppositeDetour(bool hasLlmGoalDir, float gx, float gy, float startX, float startY, int destX, int destY)
+    {
+        if (!hasLlmGoalDir) return false;
+        float mx = destX - startX;
+        float my = destY - startY;
+        float len = (float)Math.Sqrt(mx * mx + my * my);
+        if (len < 0.5f) return false;
+        float gl = (float)Math.Sqrt(gx * gx + gy * gy);
+        if (gl < 1e-5f) return false;
+        float dot = (mx / len) * (gx / gl) + (my / len) * (gy / gl);
+        return dot < -0.25f;
     }
 
     static float Dist(float ax, float ay, float bx, float by) =>(float)Math.Sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by));

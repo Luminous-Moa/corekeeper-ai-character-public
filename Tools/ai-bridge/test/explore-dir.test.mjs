@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { choicesOf, createExploreDir, readFar, renderDeepBlock, RULE, SYSTEM } from '../explore-dir.mjs';
+import { angleDiffDeg, choicesOf, createExploreDir, extractDeepTargetCoord, extractGoalCoord, readFar, renderBearingFactLine, renderDeepBlock, RULE, SYSTEM } from '../explore-dir.mjs';
 import { readObsFacts } from '../obsfacts.mjs';
 import { makeTable } from '../llm/table.mjs';
 import { putSecret } from '../llm/secrets.mjs';
@@ -174,6 +174,69 @@ console.log('4. the deep thought\'s block');
   const badFar = readObsFacts({ v: 1, suppressed_craft_items: ['A'], far_explore: { ...raw, dirs: [] } }), none = readObsFacts({ v: 1, suppressed_craft_items: ['A'] });
   ok(badFar.known && same(badFar.suppressedCraftItems, ['A']) && badFar.farExplore === null && badFar.warning.startsWith('body.obs_facts far_explore bad dirs:') && none.farExplore === null && none.warning === '',
     'obs_facts: a wrong far_explore is left out with a warning, the rest stays; one without it has no warning');
+}
+
+console.log('4b. renderBearingFactLine');
+{
+  const mkRep = (tile, baseWhere = '코어 구역 (0,0) (기본값)', goalWhere = '') => ({
+    state: {
+      body: { me: { tile } },
+      world: { base: { where: baseWhere } },
+      work: goalWhere ? { goal_now: { where: goalWhere } } : {},
+    },
+  });
+  // Collinear north (r24) and off-axis (non-collinear) goto
+  const gNorth = renderBearingFactLine({
+    report: mkRep('0,350', '코어 구역 (0,0) (기본값)', 'tile:31,444'),
+    goal: { known: true, now: { do: 'goto' } },
+  });
+  ok(gNorth === '[방위 사실] 현재 위치 (0,350) · 목표 (31,444)은 현재에서 북쪽(18°), 99칸 (코어(0,0) 기준 북쪽 4°) (좌표축 +x=동, +y=북)',
+    'goto north collinear shows relative and core bearings', gNorth);
+
+  const gOffAxis = renderBearingFactLine({
+    report: mkRep('0,350', '코어 구역 (0,0) (기본값)', 'boss:SlimeBoss@150,300'),
+    goal: { known: true, plan_now: { do: 'hunt' } },
+  });
+  ok(gOffAxis === '[방위 사실] 현재 위치 (0,350) · 목표 (150,300)은 현재에서 동쪽(108°), 158칸 (코어(0,0) 기준 북동쪽 27°) (좌표축 +x=동, +y=북)',
+    'off-axis hunt distinguishes relative bearing (108°) from core bearing (27°)', gOffAxis);
+
+  // goto base without main base falls back to core (0,0); with main base uses main base coords
+  const gBaseFallback = renderBearingFactLine({
+    report: mkRep('0,-100', '코어 구역 (0,0) (기본값)', 'base'),
+    goal: { known: true, now: { do: 'goto' } },
+  });
+  ok(gBaseFallback === '[방위 사실] 현재 위치 (0,-100) · 목표 (0,0)은 현재에서 북쪽(0°), 100칸 (좌표축 +x=동, +y=북)',
+    'goto base without main base falls back to core (0,0) and omits redundant base-to-base paren', gBaseFallback);
+
+  const gGraveMain = renderBearingFactLine({
+    report: mkRep('10,20', '본 기지 (-40,10)', 'tile:10,-80'),
+    goal: { known: true, now: { do: 'recover_grave' } },
+  });
+  ok(gGraveMain.includes('목표 (10,-80)은 현재에서 남쪽(180°), 100칸 (본 기지(-40,10) 기준 남동쪽 151°)'),
+    'recover_grave with main base reports relative south and main-base bearing', gGraveMain);
+
+  // explore with angle:N + deep target from goal/roadmap + angleDiffDeg wraparound; action_rules excluded
+  ok(angleDiffDeg(0, 355) === 5 && angleDiffDeg(355, 0) === 5 && angleDiffDeg(180, 0) === 180,
+    'angleDiffDeg handles 0/355 wraparound');
+  ok(extractDeepTargetCoord({ goal: '기지 정비', roadmap: [], action_rules: ['위험 시 (99,99)로 이동'] }) === null
+    && same(extractDeepTargetCoord({ goal: '준비', roadmap: ['1단계', '북쪽 tile:31,444 이동'] }), [31, 444]),
+    'extractDeepTargetCoord scans goal -> roadmap only and ignores action_rules');
+
+  const gExplore = renderBearingFactLine({
+    report: mkRep('0,350', '코어 구역 (0,0) (기본값)', 'angle:355'),
+    goal: { known: true, now: { do: 'explore' } },
+    stratBrief: { goal: '북쪽 (31,444) 탐색', roadmap: [] },
+  });
+  ok(gExplore === '[방위 사실] 현재 위치 (0,350), 코어(0,0)에서 북쪽(0°), 350칸 · 탐험 희망 방향 355°(북쪽) · 심층 목표 (31,444)은 현재에서 북쪽(18°), 99칸 (코어 기준 북쪽 4°, 탐험 희망 방향과 9° 차이) (좌표축 +x=동, +y=북)',
+    'explore uses DIRS[dirOfAngle], same-base angleDiffDeg wraparound, and desired-direction wording', gExplore);
+
+  // Safe omissions: current == target (angle === null), missing coords, non-movement goals
+  ok(renderBearingFactLine({ report: mkRep('10,20', '코어 구역 (0,0) (기본값)', 'tile:10,20'), goal: { known: true, now: { do: 'goto' } } }) === ''
+    && renderBearingFactLine({ report: mkRep('10,20', '코어 구역 (0,0) (기본값)', ''), goal: { known: true, now: { do: 'goto' } } }) === ''
+    && renderBearingFactLine({ report: mkRep('10,20', '코어 구역 (0,0) (기본값)', 'station:Workbench@10,30'), goal: { known: true, now: { do: 'craft' } } }) === ''
+    && renderBearingFactLine({ report: mkRep(''), goal: { known: true, now: { do: 'explore' } } }) === ''
+    && extractGoalCoord('core') && same(extractGoalCoord('core'), [0, 0]),
+    'renderBearingFactLine safely returns empty string when current==target, coords missing, or non-movement goal');
 }
 
 if (process.platform !== 'win32') console.log('  SKIPPED: the bridge\'s endpoint (the key store needs Windows)');

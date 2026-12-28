@@ -9,6 +9,23 @@ using Unity.Mathematics;
 using Unity.Transforms;
 using UnityEngine;
 
+public struct BossCombatStatus
+{
+    public ObjectID BossId;
+    public string BossName;
+    public int Hp;
+    public int MaxHp;
+    public float HpPct;
+    public float ElapsedSec;
+    public int InstantHealPotionsLeft;
+    public int ConsecutiveDowns;
+    public BossAllowSource AllowSource;
+    public bool InArena;
+    public int2 ArenaTile;
+    public bool HasEntryTile;
+    public int2 EntryTile;
+}
+
 public static class AICombatBossRead
 {
     public struct ActiveBossMarker
@@ -16,6 +33,10 @@ public static class AICombatBossRead
         public ObjectID BossId;
         public float3 Pos;
     }
+
+    public const float ActiveBossSnapshotStaleSeconds = 2.0f;
+    private const float BossEntryTileStaleOutOfCombatSeconds = 300f;
+    private const int WalkTrailCapacity = 32;
 
     public static float MaxBossScanRange => AICombatBoss.MaxBossScanRange;
 
@@ -46,6 +67,44 @@ public static class AICombatBossRead
         public BossPatrolPassTracker PassTracker;
     }
 
+    private sealed class ActiveBossSnapshot
+    {
+        public Entity BossEntity;
+        public BossCombatStatus Status;
+        public float StartedAt;
+        public float UpdatedAt;
+        public int FightN;
+    }
+
+    private sealed class ExplicitRetreatRecord
+    {
+        public ObjectID BossId;
+        public int2 ArenaTile;
+        public Entity BossEntity;
+        public float MarkedAt;
+        public bool LeftArena;
+    }
+
+    private sealed class RecentSafeTrail
+    {
+        public readonly BossWalkSample[] Samples = new BossWalkSample[WalkTrailCapacity];
+        public int Head;
+        public int Count;
+        public int2 LastTile;
+        public bool HasLast;
+    }
+
+    private sealed class BossEntryRecord
+    {
+        public ObjectID BossId;
+        public Entity BossEntity;
+        public int2 ArenaTile;
+        public int2 EntryTile;
+        public bool HasEntryTile;
+        public float CapturedAt;
+        public float LastActiveAt;
+    }
+
     private static World _combatQWorld;
     private static EntityQuery _mortarQ;
     private static EntityQuery _projQ;
@@ -69,6 +128,12 @@ public static class AICombatBossRead
     private static readonly Dictionary<string, (float checkedAt, bool ok)> _recoveryRetryCache = new Dictionary<string, (float, bool)>(StringComparer.Ordinal);
     private static readonly Dictionary<string, (float checkedAt, bool alive, bool aliveRecovered, ExpCond cond)> _combatCondCache = new Dictionary<string, (float, bool, bool, ExpCond)>(StringComparer.Ordinal);
     private static readonly Dictionary<string, (float at, ExpCond cond)> _recentBossAliveCond = new Dictionary<string, (float, ExpCond)>(StringComparer.Ordinal);
+    private static readonly Dictionary<string, ActiveBossSnapshot> _activeBoss = new Dictionary<string, ActiveBossSnapshot>(StringComparer.Ordinal);
+    private static readonly Dictionary<string, List<ExplicitRetreatRecord>> _explicitRetreats = new Dictionary<string, List<ExplicitRetreatRecord>>(StringComparer.Ordinal);
+    private static readonly Dictionary<string, RecentSafeTrail> _walkTrails = new Dictionary<string, RecentSafeTrail>(StringComparer.Ordinal);
+    private static readonly Dictionary<string, BossEntryRecord> _bossEntryTiles = new Dictionary<string, BossEntryRecord>(StringComparer.Ordinal);
+    private static readonly List<TileCD> _trailLayersScratch = new List<TileCD>(8);
+    private static readonly List<BossWalkSample> _trailCopyScratch = new List<BossWalkSample>(WalkTrailCapacity);
 
     private static string AgentKey() => AIAgent.Cur != null ? (AIAgent.Cur.Id ?? "") : "";
 
@@ -92,6 +157,10 @@ public static class AICombatBossRead
         _recoveryRetryCache.Clear();
         _combatCondCache.Clear();
         _recentBossAliveCond.Clear();
+        _activeBoss.Clear();
+        _explicitRetreats.Clear();
+        _walkTrails.Clear();
+        _bossEntryTiles.Clear();
         _passByTrack.Clear();
         _passByMem.Clear();
     }
@@ -779,11 +848,15 @@ public static class AICombatBossRead
         return true;
     }
 
-    // Clears active patrol pass hysteresis when the player goes down.
+    // Clears active patrol pass hysteresis, boss snapshot, entry tile, and walk trail when the player goes down.
     public static void OnPlayerDowned()
     {
         EnsureWorldState();
-        if (!_attempts.TryGetValue(AgentKey(), out var list)) return;
+        string agent = AgentKey();
+        ClearActiveBossStatus(agent);
+        ClearBossEntryTile(agent);
+        _walkTrails.Remove(agent);
+        if (!_attempts.TryGetValue(agent, out var list)) return;
         for (int i = 0; i < list.Count; i++)
         {
             var rec = list[i];
@@ -793,12 +866,17 @@ public static class AICombatBossRead
         }
     }
 
-    // Releases gear-upgraded give-ups and clears patrol pass hysteresis when a new hunt starts while preserving unchanged give-up blocks.
+    // Releases gear-upgraded give-ups, explicit retreats for this boss, and patrol pass hysteresis when a new hunt starts.
     public static void OnHuntGoalStarted(ObjectID bossId)
     {
         if (bossId == ObjectID.None) return;
         EnsureWorldState();
         string agent = AgentKey();
+        if (_explicitRetreats.TryGetValue(agent, out var erList))
+        {
+            for (int i = erList.Count - 1; i >= 0; i--)
+                if (erList[i].BossId == bossId) erList.RemoveAt(i);
+        }
         float now = Time.realtimeSinceStartup;
         bool hasPatrol = AICombatBoss.HasCap((int)bossId, BossCapabilities.PatrolToEnrage);
         if (AICombatBoss.IsMobileSingle((int)bossId))
@@ -1222,6 +1300,446 @@ public static class AICombatBossRead
         var key = (boss.Index, boss.Version);
         _hostEngagedLatch.Remove(key);
         _hostHitAt.Remove(key);
+        foreach (var kv in _explicitRetreats)
+        {
+            var list = kv.Value;
+            for (int i = list.Count - 1; i >= 0; i--)
+                if (list[i].BossEntity == boss) list.RemoveAt(i);
+        }
+    }
+
+    // ------------------------------------------------------------------ active boss snapshot, explicit retreat, and entry tile
+
+    public static bool TryGetActiveBossStatus(out BossCombatStatus status)
+    {
+        EnsureWorldState();
+        string agent = AgentKey();
+        if (!_activeBoss.TryGetValue(agent, out var snap))
+        {
+            status = default;
+            return false;
+        }
+        float now = Time.realtimeSinceStartup;
+        if (!AIBrain.CombatScriptBossAllowedForAgent(agent) || now < snap.UpdatedAt || now - snap.UpdatedAt > ActiveBossSnapshotStaleSeconds)
+        {
+            _activeBoss.Remove(agent);
+            status = default;
+            return false;
+        }
+        status = snap.Status;
+        status.ElapsedSec = math.max(0f, now - snap.StartedAt);
+        return true;
+    }
+
+    public static bool TryGetActiveBossStatusForAgent(string agentId, out BossCombatStatus status)
+    {
+        EnsureWorldState();
+        string key = agentId ?? "";
+        if (string.IsNullOrEmpty(key) || !_activeBoss.TryGetValue(key, out var snap))
+        {
+            status = default;
+            return false;
+        }
+        float now = Time.realtimeSinceStartup;
+        if (!AIBrain.CombatScriptBossAllowedForAgent(key) || now < snap.UpdatedAt || now - snap.UpdatedAt > ActiveBossSnapshotStaleSeconds)
+        {
+            _activeBoss.Remove(key);
+            status = default;
+            return false;
+        }
+        status = snap.Status;
+        status.ElapsedSec = math.max(0f, now - snap.StartedAt);
+        return true;
+    }
+
+    internal static void UpdateActiveBossStatus(
+        ObjectID bossId,
+        string bossName,
+        Entity bossEntity,
+        int hp,
+        int maxHp,
+        int instantHealPotionsLeft,
+        int consecutiveDowns,
+        BossAllowSource allowSource,
+        bool inArena,
+        int2 arenaTile,
+        int fightN,
+        float now)
+    {
+        EnsureWorldState();
+        string agent = AgentKey();
+        if (!_activeBoss.TryGetValue(agent, out var snap))
+        {
+            snap = new ActiveBossSnapshot { StartedAt = now };
+            _activeBoss[agent] = snap;
+        }
+        else if (snap.FightN != fightN || snap.BossEntity != bossEntity || snap.Status.BossId != bossId)
+        {
+            snap.StartedAt = now;
+        }
+
+        bool hasEntry = _bossEntryTiles.TryGetValue(agent, out var entry) && entry.HasEntryTile;
+        if (hasEntry) entry.LastActiveAt = now;
+        int2 entryTile = hasEntry ? entry.EntryTile : default;
+        float hpPct = maxHp > 0 ? math.clamp((float)hp / maxHp, 0f, 1f) : 0f;
+
+        snap.BossEntity = bossEntity;
+        snap.FightN = fightN;
+        snap.UpdatedAt = now;
+        snap.Status = new BossCombatStatus
+        {
+            BossId = bossId,
+            BossName = bossName ?? bossId.ToString(),
+            Hp = hp,
+            MaxHp = maxHp,
+            HpPct = hpPct,
+            ElapsedSec = math.max(0f, now - snap.StartedAt),
+            InstantHealPotionsLeft = instantHealPotionsLeft,
+            ConsecutiveDowns = consecutiveDowns,
+            AllowSource = allowSource,
+            InArena = inArena,
+            ArenaTile = arenaTile,
+            HasEntryTile = hasEntry,
+            EntryTile = entryTile,
+        };
+    }
+
+    internal static void ClearActiveBossStatus(string agentId = null)
+    {
+        EnsureWorldState();
+        _activeBoss.Remove(agentId ?? AgentKey());
+    }
+
+    public static bool MarkExplicitRetreat(string reason = null)
+    {
+        EnsureWorldState();
+        if (TryGetActiveBossStatus(out var st))
+        {
+            Entity ent = _activeBoss.TryGetValue(AgentKey(), out var snap) && snap != null ? snap.BossEntity : Entity.Null;
+            return MarkExplicitRetreat(st.BossId, st.ArenaTile, ent, reason);
+        }
+        if (AIBrain.CombatScriptTryGetBossAttempt(out ObjectID attId, out int2 attArena, out Entity attEnt))
+            return MarkExplicitRetreat(attId, attArena, attEnt, reason);
+        return false;
+    }
+
+    public static bool MarkExplicitRetreat(ObjectID bossId, int2 arenaTile, Entity bossEntity = default, string reason = null)
+    {
+        if (bossId == ObjectID.None || !AICombatBoss.IsSupported((int)bossId)) return false;
+        EnsureWorldState();
+        string agent = AgentKey();
+        float now = Time.realtimeSinceStartup;
+        if (!_explicitRetreats.TryGetValue(agent, out var list))
+            _explicitRetreats[agent] = list = new List<ExplicitRetreatRecord>(4);
+
+        ExplicitRetreatRecord rec = null;
+        for (int i = 0; i < list.Count; i++)
+        {
+            var r = list[i];
+            if ((bossEntity != Entity.Null && r.BossEntity == bossEntity)
+                || AICombatBoss.AttemptMatches((int)bossId, arenaTile.x, arenaTile.y, (int)r.BossId, r.ArenaTile.x, r.ArenaTile.y, AttemptMatchRadius, out _))
+            {
+                rec = r;
+                break;
+            }
+        }
+        if (rec == null)
+        {
+            rec = new ExplicitRetreatRecord();
+            list.Add(rec);
+        }
+        rec.BossId = bossId;
+        rec.ArenaTile = arenaTile;
+        if (bossEntity != Entity.Null) rec.BossEntity = bossEntity;
+        rec.MarkedAt = now;
+        rec.LeftArena = false;
+
+        if (bossEntity != Entity.Null)
+        {
+            _allowGraceUntil.Remove((agent, bossEntity.Index));
+        }
+        else if (_allowGraceUntil.Count > 0)
+        {
+            var toRemove = new List<(string, int)>();
+            foreach (var kv in _allowGraceUntil)
+                if (string.Equals(kv.Key.agent, agent, StringComparison.Ordinal))
+                    toRemove.Add(kv.Key);
+            for (int i = 0; i < toRemove.Count; i++)
+                _allowGraceUntil.Remove(toRemove[i]);
+        }
+
+        AIBrain.CombatScriptOnExplicitBossRetreat(bossEntity, now);
+        AIPlayerSpikeMod.Log($"COMBAT-BOSS explicit retreat: agent={agent} boss={bossId} arena=({arenaTile.x},{arenaTile.y}) why='{reason ?? ""}'");
+        return true;
+    }
+
+    private static float ResolveExplicitRetreatResetRadius(World server, ObjectID bossId, Entity bossEntity)
+    {
+        if (!AICombatBoss.TryGetSpec((int)bossId, out var spec)) return 20f;
+        if (server != null && server.IsCreated)
+            spec = ResolveEffectiveSpec(server.EntityManager, bossEntity, in spec);
+        return spec.ResetRadius > 0f ? spec.ResetRadius : math.max(1f, spec.SafeRadius);
+    }
+
+    private static bool ShouldReleaseExplicitRetreat(
+        World server,
+        string agent,
+        ExplicitRetreatRecord rec,
+        Entity liveBossEntity,
+        bool hasLiveBossPos,
+        float3 liveBossPos,
+        bool hasMePos,
+        float3 mePos,
+        float now)
+    {
+        Entity evalEntity = liveBossEntity != Entity.Null ? liveBossEntity : rec.BossEntity;
+        float resetRadius = ResolveExplicitRetreatResetRadius(server, rec.BossId, evalEntity);
+        bool bossDeadOrGone = false;
+        float dist = hasMePos ? math.distance(mePos.xz, (float2)rec.ArenaTile) : 0f;
+        bool isMobile = AICombatBoss.IsMobileSingle((int)rec.BossId);
+
+        if (server != null && server.IsCreated && evalEntity != Entity.Null)
+        {
+            try
+            {
+                var em = server.EntityManager;
+                if (!IsSameLiveBoss(em, evalEntity, rec.BossId) || IsDespawnNoLoot(em, evalEntity))
+                {
+                    bossDeadOrGone = true;
+                }
+                else if (isMobile && hasMePos)
+                {
+                    if (hasLiveBossPos && math.all(math.isfinite(liveBossPos.xz)))
+                    {
+                        dist = math.distance(mePos.xz, liveBossPos.xz);
+                    }
+                    else if (em.HasComponent<LocalTransform>(evalEntity))
+                    {
+                        float3 bPos = em.GetComponentData<LocalTransform>(evalEntity).Position;
+                        if (math.all(math.isfinite(bPos.xz)))
+                            dist = math.distance(mePos.xz, bPos.xz);
+                    }
+                }
+            }
+            catch { }
+        }
+        else if (isMobile && hasMePos && hasLiveBossPos && math.all(math.isfinite(liveBossPos.xz)))
+        {
+            dist = math.distance(mePos.xz, liveBossPos.xz);
+        }
+
+        var g = AIGoals.Goal;
+        bool isRetreatGoal = g != null && (g.kind == GoalKind.Home || g.kind == GoalKind.Goto);
+        bool canReleaseNow = (rec.LeftArena || dist >= resetRadius + AICombatBoss.ExplicitRetreatExitMarginTiles)
+            && (now - rec.MarkedAt >= AICombatBoss.ExplicitRetreatMinHoldSeconds)
+            && !isRetreatGoal;
+        bool recovered = canReleaseNow && HasRecoveredForRetry(agent, now);
+        return AICombatBoss.UpdateAndCheckExplicitRetreatReleased(ref rec.LeftArena, rec.MarkedAt, now, dist, resetRadius, isRetreatGoal, bossDeadOrGone, recovered);
+    }
+
+    private static void EvaluateExplicitRetreatList(World server, string agent, List<ExplicitRetreatRecord> list, float3 mePos, float now)
+    {
+        bool hasMePos = math.all(math.isfinite(mePos.xz));
+        for (int i = list.Count - 1; i >= 0; i--)
+        {
+            if (ShouldReleaseExplicitRetreat(server, agent, list[i], Entity.Null, false, float3.zero, hasMePos, mePos, now))
+                list.RemoveAt(i);
+        }
+    }
+
+    internal static void TickExplicitRetreats(World server, Entity player, float3 mePos, float now)
+    {
+        EnsureWorldState();
+        string agent = AgentKey();
+        if (!_explicitRetreats.TryGetValue(agent, out var list) || list.Count == 0) return;
+        EvaluateExplicitRetreatList(server, agent, list, mePos, now);
+    }
+
+    internal static bool IsExplicitlyRetreated(World server, ObjectID bossId, int2 arenaTile, Entity bossEntity, float3 bossPos, float now)
+    {
+        EnsureWorldState();
+        string agent = AgentKey();
+        if (!_explicitRetreats.TryGetValue(agent, out var list) || list.Count == 0) return false;
+
+        int matchIdx = -1;
+        for (int i = 0; i < list.Count; i++)
+        {
+            var r = list[i];
+            if ((bossEntity != Entity.Null && r.BossEntity == bossEntity)
+                || AICombatBoss.AttemptMatches((int)bossId, arenaTile.x, arenaTile.y, (int)r.BossId, r.ArenaTile.x, r.ArenaTile.y, AttemptMatchRadius, out _))
+            {
+                matchIdx = i;
+                break;
+            }
+        }
+        if (matchIdx < 0) return false;
+
+        var rec = list[matchIdx];
+        if (bossEntity != Entity.Null && rec.BossEntity == Entity.Null) rec.BossEntity = bossEntity;
+
+        bool hasMePos = false;
+        float3 mePos = float3.zero;
+        try
+        {
+            var cur = AIAgent.Cur;
+            Entity player = cur != null ? AIPlayerSpikeMod.ServerPlayerOf(cur) : Entity.Null;
+            if (server != null && server.IsCreated && player != Entity.Null && server.EntityManager.Exists(player))
+            {
+                mePos = AIBody.Pos(server, player);
+                hasMePos = math.all(math.isfinite(mePos.xz));
+            }
+        }
+        catch { }
+
+        if (ShouldReleaseExplicitRetreat(server, agent, rec, bossEntity, true, bossPos, hasMePos, mePos, now))
+        {
+            list.RemoveAt(matchIdx);
+            return false;
+        }
+        return true;
+    }
+
+    private static bool IsAnyDamageFloor(List<TileCD> layers)
+    {
+        if (layers == null) return false;
+        for (int i = 0; i < layers.Count; i++)
+        {
+            var ly = layers[i];
+            if (AIHazardStep.IsDamageFloor((int)ly.tileType, ly.tileset)) return true;
+        }
+        return false;
+    }
+
+    internal static void NoteAgentWalkTile(World server, Entity player, float3 mePos, float now)
+    {
+        if (server == null || !server.IsCreated || player == Entity.Null || !math.all(math.isfinite(mePos.xz))) return;
+        EnsureWorldState();
+        string agent = AgentKey();
+        int2 cur = AIBody.TileOf(mePos);
+        if (!_walkTrails.TryGetValue(agent, out var trail))
+            _walkTrails[agent] = trail = new RecentSafeTrail();
+        if (trail.HasLast && trail.LastTile.x == cur.x && trail.LastTile.y == cur.y) return;
+        trail.LastTile = cur;
+        trail.HasLast = true;
+        try
+        {
+            var tr = new AITileReader(server);
+            _trailLayersScratch.Clear();
+            tr.Read(cur, out var cl, _trailLayersScratch);
+            if (!cl.Walkable || IsAnyDamageFloor(_trailLayersScratch)) return;
+            trail.Samples[trail.Head] = new BossWalkSample { X = cur.x, Y = cur.y, At = now };
+            trail.Head = (trail.Head + 1) % WalkTrailCapacity;
+            if (trail.Count < WalkTrailCapacity) trail.Count++;
+        }
+        catch { }
+    }
+
+    internal static void CaptureBossEntryTile(World server, Entity player, ObjectID bossId, Entity bossEntity, int2 arenaTile, in BossSpec spec, float3 mePos, float now)
+    {
+        EnsureWorldState();
+        string agent = AgentKey();
+        if (_bossEntryTiles.TryGetValue(agent, out var existing)
+            && existing.HasEntryTile
+            && now >= existing.LastActiveAt
+            && now - existing.LastActiveAt <= BossEntryTileStaleOutOfCombatSeconds)
+        {
+            bool sameBoss = (existing.BossEntity != Entity.Null && bossEntity != Entity.Null)
+                ? (existing.BossEntity == bossEntity)
+                : AICombatBoss.AttemptMatches((int)bossId, arenaTile.x, arenaTile.y, (int)existing.BossId, existing.ArenaTile.x, existing.ArenaTile.y, AttemptMatchRadius, out _);
+            if (sameBoss)
+            {
+                existing.LastActiveAt = now;
+                return;
+            }
+        }
+
+        _trailCopyScratch.Clear();
+        if (_walkTrails.TryGetValue(agent, out var trail) && trail.Count > 0)
+        {
+            int start = (trail.Head - trail.Count + WalkTrailCapacity) % WalkTrailCapacity;
+            for (int i = 0; i < trail.Count; i++)
+                _trailCopyScratch.Add(trail.Samples[(start + i) % WalkTrailCapacity]);
+        }
+
+        bool fallbackValid = false;
+        int2 fb = default;
+        try
+        {
+            if (server != null && server.IsCreated && math.all(math.isfinite(mePos.xz)))
+            {
+                fb = AIEdge.StandTile(server, mePos);
+                var tr = new AITileReader(server);
+                _trailLayersScratch.Clear();
+                tr.Read(fb, out var cl, _trailLayersScratch);
+                fallbackValid = cl.Walkable && !IsAnyDamageFloor(_trailLayersScratch);
+            }
+        }
+        catch
+        {
+            fallbackValid = false;
+        }
+
+        float safeR = spec.SafeRadius > 0f ? spec.SafeRadius : 10f;
+        float resetR = spec.ResetRadius > 0f ? spec.ResetRadius : math.max(safeR, 12f);
+        bool picked = AICombatBoss.PickBossEntryTile(
+            _trailCopyScratch, now, arenaTile.x, arenaTile.y, safeR, resetR,
+            fallbackValid, fb.x, fb.y, out int ex, out int ey);
+
+        if (!_bossEntryTiles.TryGetValue(agent, out var rec))
+            _bossEntryTiles[agent] = rec = new BossEntryRecord();
+        rec.BossId = bossId;
+        rec.BossEntity = bossEntity;
+        rec.ArenaTile = arenaTile;
+        rec.HasEntryTile = picked;
+        rec.EntryTile = picked ? new int2(ex, ey) : default;
+        rec.CapturedAt = now;
+        rec.LastActiveAt = now;
+    }
+
+    internal static float HealingPotionCooldownLeft(World server, Entity player)
+        => AICombatArms.HealingPotionCooldownLeft(server, player);
+
+    public static bool TryGetBossEntryTile(out int2 tile)
+    {
+        EnsureWorldState();
+        string agent = AgentKey();
+        if (!_bossEntryTiles.TryGetValue(agent, out var rec) || !rec.HasEntryTile)
+        {
+            tile = default;
+            return false;
+        }
+        float now = Time.realtimeSinceStartup;
+        if (!AICombatChoices.On && (now < rec.LastActiveAt || now - rec.LastActiveAt > BossEntryTileStaleOutOfCombatSeconds))
+        {
+            _bossEntryTiles.Remove(agent);
+            tile = default;
+            return false;
+        }
+        tile = rec.EntryTile;
+        return true;
+    }
+
+    internal static void ClearBossEntryTile(string agentId = null)
+    {
+        EnsureWorldState();
+        _bossEntryTiles.Remove(agentId ?? AgentKey());
+    }
+
+    internal static void ClearBossEntryTilesForBoss(ObjectID bossId, int2 arenaTile, Entity bossEntity)
+    {
+        EnsureWorldState();
+        if (_bossEntryTiles.Count == 0) return;
+        var toRemove = new List<string>();
+        foreach (var kv in _bossEntryTiles)
+        {
+            var rec = kv.Value;
+            bool match = (bossEntity != Entity.Null && rec.BossEntity != Entity.Null)
+                ? (rec.BossEntity == bossEntity)
+                : (bossId != ObjectID.None && AICombatBoss.AttemptMatches((int)bossId, arenaTile.x, arenaTile.y, (int)rec.BossId, rec.ArenaTile.x, rec.ArenaTile.y, AttemptMatchRadius, out _));
+            if (match) toRemove.Add(kv.Key);
+        }
+        for (int i = 0; i < toRemove.Count; i++)
+            _bossEntryTiles.Remove(toRemove[i]);
     }
 
     // Returns true only when this specific boss entity has a game-confirmed recent hit on the current AI.
@@ -1723,6 +2241,11 @@ public static class AICombatBossRead
         float now = Time.realtimeSinceStartup;
         int2 arenaTile = ResolveBossArenaTile(server, boss, bossPos);
         if (IsAttemptGaveUpCore(agent, bossId, arenaTile, now, out _, out _, boss))
+        {
+            if (boss != Entity.Null) _allowGraceUntil.Remove((agent, boss.Index));
+            return false;
+        }
+        if (IsExplicitlyRetreated(server, bossId, arenaTile, boss, bossPos, now))
         {
             if (boss != Entity.Null) _allowGraceUntil.Remove((agent, boss.Index));
             return false;

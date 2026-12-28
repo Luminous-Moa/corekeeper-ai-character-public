@@ -23,6 +23,7 @@ public static class ReportVitalsTests
         DownEntryAndSlim();
         GraveAskPurityAndBridgeJson();
         RecoverySupply();
+        BuffPotions();
         Wiring();
     }
 
@@ -299,6 +300,95 @@ public static class ReportVitalsTests
         allOwed = AIReportVitals.CaptureBagSupply(allOwed, slots, (item, variant) => (true, item == "Dish", true), item => 5);
         Program.Check(allOwed.BagComplete && allOwed.Bag.Count == 2 && allOwed.Bag.TrueForAll(x => x.Available == 0),
             "RV5-28: fully owed variants have a known zero available even without individual debt records");
+    }
+
+    static void BuffPotions()
+    {
+        // Positive timed buff specs pass and format with AIGearWords.Text
+        var stoneConds = new[] { new BuffCondInput(169, "ArmorIncreaseFromPotion", 58, 60f, false, false) };
+        bool okStone = AIReportVitals.TryFormatBuffPotionSpec(true, false, 0, false, false, stoneConds, out string stoneText);
+        Program.Check(okStone && stoneText == "방어력 +58, 60초",
+            $"RV5-29 TryFormatBuffPotionSpec StoneskinPotion: {okStone} / {stoneText}");
+
+        var guardConds = new[] { new BuffCondInput(168, "ReducedDamageFromBossesFromPotion", 12, 60f, false, false) };
+        bool okGuard = AIReportVitals.TryFormatBuffPotionSpec(true, false, 0, false, false, guardConds, out string guardText);
+        Program.Check(okGuard && guardText == "보스에게 받는 피해 +12% 감소, 60초",
+            $"RV5-30 TryFormatBuffPotionSpec GuardiansPotion: {okGuard} / {guardText}");
+
+        var multiDiffDur = new[]
+        {
+            new BuffCondInput(169, "ArmorIncreaseFromPotion", 58, 60f, false, false),
+            new BuffCondInput(166, "MeleeDamageIncreaseFromPotion", 300, 20f, false, false),
+        };
+        bool okMulti = AIReportVitals.TryFormatBuffPotionSpec(true, false, 0, false, false, multiDiffDur, out string multiText);
+        Program.Check(okMulti && multiText == "방어력 +58(60초)·물리 근접 피해 +30.0%(20초)",
+            $"RV5-31 TryFormatBuffPotionSpec multi-duration join: {okMulti} / {multiText}");
+
+        // Rejections: non-eatable, cooked, hunger>0, heals, hurts, negative, permanent (even mixed), instant duration==0
+        var negMixed = new[]
+        {
+            new BuffCondInput(169, "ArmorIncreaseFromPotion", 58, 60f, false, false),
+            new BuffCondInput(14, "Poisoned", 1, 10f, true, false),
+        };
+        var permMixed = new[]
+        {
+            new BuffCondInput(169, "ArmorIncreaseFromPotion", 58, 60f, false, false),
+            new BuffCondInput(199, "GiantMushroomBuff", 25, 60f, false, true),
+        };
+        var instantMana = new[] { new BuffCondInput(349, "ManaAdditionPercentage", 50, 0f, false, false) };
+        Program.Check(
+            !AIReportVitals.TryFormatBuffPotionSpec(false, false, 0, false, false, stoneConds, out _)
+            && !AIReportVitals.TryFormatBuffPotionSpec(true, true, 0, false, false, stoneConds, out _)
+            && !AIReportVitals.TryFormatBuffPotionSpec(true, false, 10, false, false, stoneConds, out _)
+            && !AIReportVitals.TryFormatBuffPotionSpec(true, false, 0, true, false, stoneConds, out _)
+            && !AIReportVitals.TryFormatBuffPotionSpec(true, false, 0, false, true, stoneConds, out _)
+            && !AIReportVitals.TryFormatBuffPotionSpec(true, false, 0, false, false, negMixed, out _)
+            && !AIReportVitals.TryFormatBuffPotionSpec(true, false, 0, false, false, permMixed, out _)
+            && !AIReportVitals.TryFormatBuffPotionSpec(true, false, 0, false, false, instantMana, out _),
+            "RV5-32 TryFormatBuffPotionSpec rejects non-eatable, cooked, hunger, heals, hurts, negative, permanent, and duration==0");
+
+        // HpNote 4 cases: empty (byte-identical), bag only, chest only, both
+        var baseEmpty = new ReportVitalsFacts { Hp = new HpFact { Hp = 200, MaxHp = 200 } };
+        string noteEmpty = AIReportVitals.HpNote(baseEmpty);
+        Program.Check(noteEmpty == "체력은 가만히 있거나 기지에 있어도 저절로 차지 않음(이 캐릭터에는 자연 회복이 없음). 가방의 회복 음식: 없음.",
+            $"RV5-33 HpNote empty buff lists stay byte-identical: {noteEmpty}");
+
+        var bagOnly = new ReportVitalsFacts
+        {
+            Hp = new HpFact
+            {
+                Hp = 200, MaxHp = 200,
+                BagBuffPotions = new List<BuffPotionFact> { new BuffPotionFact { ItemId = "StoneskinPotion", Count = 2, EffectText = "방어력 +58, 60초" } },
+            },
+        };
+        string noteBag = AIReportVitals.HpNote(bagOnly);
+        Program.Check(noteBag == noteEmpty + " 가방의 버프 물약(전투 규칙 자동 미사용, 직접 use): StoneskinPotion 2(방어력 +58, 60초).",
+            $"RV5-34 HpNote bag buff potions only: {noteBag}");
+
+        var chestOnly = new ReportVitalsFacts
+        {
+            Hp = new HpFact
+            {
+                Hp = 200, MaxHp = 200,
+                BaseChestBuffPotions = new List<BuffPotionFact> { new BuffPotionFact { ItemId = "StoneskinPotion", Count = 6, EffectText = "방어력 +58, 60초" } },
+            },
+        };
+        string noteChest = AIReportVitals.HpNote(chestOnly);
+        Program.Check(noteChest == noteEmpty + " 본 기지 상자 가용 버프 물약(동료 몫 제외, 전투 규칙 자동 미사용·직접 take 후 use): StoneskinPotion 6(방어력 +58, 60초).",
+            $"RV5-35 HpNote base chest buff potions only: {noteChest}");
+
+        var both = new ReportVitalsFacts
+        {
+            Hp = new HpFact
+            {
+                Hp = 200, MaxHp = 200,
+                BagBuffPotions = new List<BuffPotionFact> { new BuffPotionFact { ItemId = "StoneskinPotion", Count = 2, EffectText = "방어력 +58, 60초" } },
+                BaseChestBuffPotions = new List<BuffPotionFact> { new BuffPotionFact { ItemId = "GuardiansPotion", Count = 4, EffectText = "보스에게 받는 피해 +12% 감소, 60초" } },
+            },
+        };
+        string noteBoth = AIReportVitals.HpNote(both);
+        Program.Check(noteBoth == noteEmpty + " 가방의 버프 물약(전투 규칙 자동 미사용, 직접 use): StoneskinPotion 2(방어력 +58, 60초). 본 기지 상자 가용 버프 물약(동료 몫 제외, 직접 take 후 use): GuardiansPotion 4(보스에게 받는 피해 +12% 감소, 60초).",
+            $"RV5-36 HpNote bag and base chest buff potions: {noteBoth}");
     }
 
     static void Wiring()

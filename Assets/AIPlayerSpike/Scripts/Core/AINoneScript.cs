@@ -236,10 +236,10 @@ public sealed class NoneIssueState : StepScriptState
 
         if (!awareNear)
         {
+            float gapWait = Math.Max(P.HealEatGapSeconds - (now - LastHealEatAt), P.EatGapSeconds - (now - LastEatAt));
             var healFoods = HealFoods(rows, Usable);
             if (healFoods.Count > 0)
             {
-                float gapWait = Math.Max(P.HealEatGapSeconds - (now - LastHealEatAt), P.EatGapSeconds - (now - LastEatAt));
                 if (gapWait > 0f && StepHealRule.Pick(healFoods, f.Hp, f.MaxHp, hpFrac, f.HotPending, f.HotLeft, P.EatHpStart, P.EatFitShare, P.HotWaitSeconds, out _, out _) >= 0)
                     Offer(gapWait, "회복 먹기 간격이 끝난 뒤 다시 관측한다");
                 if (f.HotLeft > P.HotWaitSeconds)
@@ -249,6 +249,15 @@ public sealed class NoneIssueState : StepScriptState
                     if (StepHealRule.Pick(healFoods, hpAfter, f.MaxHp, fracAfter, 0, 0f, P.EatHpStart, P.EatFitShare, P.HotWaitSeconds, out _, out _) >= 0)
                         Offer(Math.Max(f.HotLeft - P.HotWaitSeconds, Math.Max(0f, gapWait)), "진행 중인 회복이 끝난 뒤 다시 관측한다");
                 }
+            }
+            Func<NoneRow, bool> potionUsable = f.PotionCooldownLeft > 0f
+                ? (Func<NoneRow, bool>)(r => r != null && !(running && r.Key == f.RunningKey) && (!r.InHotZone || r.Kind == "retreat"))
+                : Usable;
+            if (StepHealRule.PickEmergencyPotion(rows, potionUsable, f.Hp, f.MaxHp, hpFrac, f.DotPending, f.HurtRecent, 0f, P.EatHpStart, out _, out _) >= 0)
+            {
+                float pWait = Math.Max(gapWait, f.PotionCooldownLeft);
+                if (pWait > 0f)
+                    Offer(pWait, "비상 치유 물약 쿨다운·간격이 끝난 뒤 다시 관측한다");
             }
         }
 

@@ -217,13 +217,67 @@ public static class CombatKitTests
             if (System.Text.RegularExpressions.Regex.IsMatch(Code(System.IO.File.ReadAllText(f).Replace("\r\n", "\n")), @"AICombatArms\.[A-Z]")) callers.Add(System.IO.Path.GetFileName(f));
         callers.Sort(StringComparer.Ordinal);
         string reinforce = Code(Src("AIMaintenance.Reinforce.cs"));
-        Program.Check(string.Join(",", callers) == "AIBrain.CombatScript.cs,AIBrain.StepScript.cs,AICombatBossRead.cs,AICombatRules.cs,AICombatScriptSkill.Boss.cs,AICombatScriptSkill.GuardApproach.cs,AICombatScriptSkill.Kit.cs,AICombatScriptSkill.Many.cs,AICombatScriptSkill.Shoot.cs,AICombatScriptSkill.cs,AIGearSets.cs,AIMaintenance.Reinforce.cs,AIPlanner.LowHp.cs", "wiring: only the combat script's own files call AICombatArms (switch off: never reached) — and the step scripts' R3 (체력 먹기 2026-11-25) and low_hp (AIPlanner.LowHp.cs, also with the switch off), which read only the food heal numbers, and the gear a reinforcement of all takes (AIMaintenance.Reinforce.cs), which reads only the two quiet picks, and the gear sets (AIGearSets.cs), which count the unbroken ones of a weapon: " + string.Join(",", callers));
+        Program.Check(string.Join(",", callers) == "AIBrain.CombatScript.cs,AIBrain.StepScript.cs,AICombatBossRead.cs,AICombatRules.cs,AICombatScriptSkill.Boss.cs,AICombatScriptSkill.GuardApproach.cs,AICombatScriptSkill.Kit.cs,AICombatScriptSkill.Many.cs,AICombatScriptSkill.Shoot.cs,AICombatScriptSkill.cs,AIGearSets.cs,AIMaintenance.Reinforce.cs,AIPlanner.LowHp.cs,AIVitals.Facts.cs", "wiring: only the combat script's own files call AICombatArms (switch off: never reached) — and the step scripts' R3 (체력 먹기 2026-11-25) and low_hp (AIPlanner.LowHp.cs, also with the switch off), which read only the food heal numbers, and the gear a reinforcement of all takes (AIMaintenance.Reinforce.cs), which reads only the two quiet picks, and the gear sets (AIGearSets.cs), which count the unbroken ones of a weapon, and AIVitals.Facts.cs, which reads only the shared healing potion cooldown: " + string.Join(",", callers));
         Program.Check(System.Text.RegularExpressions.Regex.Matches(reinforce, @"AICombatArms\.").Count == 2 && reinforce.Contains("AICombatArms.Pick(") && reinforce.Contains("AICombatArms.PickRangedQuiet("), "wiring: the reinforcement's targets call the two picks that change and log nothing");
         string gearSets = Code(Src("AIGearSets.cs"));
         Program.Check(System.Text.RegularExpressions.Regex.Matches(gearSets, @"AICombatArms\.").Count == 1 && gearSets.Contains("AICombatArms.SpareCount("), "wiring: the gear sets call the count of the unbroken ones only");
+        string vitalsFacts = Code(Src("AIVitals.Facts.cs"));
+        Program.Check(System.Text.RegularExpressions.Regex.Matches(vitalsFacts, @"AICombatArms\.").Count == 1 && vitalsFacts.Contains("AICombatArms.HealingPotionCooldownLeft("), "wiring: AIVitals.Facts calls only AICombatArms.HealingPotionCooldownLeft (read only)");
         // 체력 먹기 2026-11-25: the step scripts read only the foods' heal numbers (Foods, HealEffectiveness) — no weapon pick, no hotbar move, no buff cache
         var stepUse = System.Text.RegularExpressions.Regex.Matches(Code(System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.StepScript.cs")).Replace("\r\n", "\n")), @"AICombatArms\.([A-Za-z]+)");
         var stepNames = new SortedSet<string>(StringComparer.Ordinal); foreach (System.Text.RegularExpressions.Match m in stepUse) stepNames.Add(m.Groups[1].Value);
         Program.Check(string.Join(",", stepNames) == "Foods,GameConds,HealEffectiveness", "wiring: the step scripts call only AICombatArms.Foods / GameConds / HealEffectiveness (read only: the foods' heal and effects): " + string.Join(",", stepNames));
+
+        // ---- F6: full-hotbar temporary eat swap & InventoryStamp-verified restore
+        {
+            CombatSlotItem SlW(bool arm = false, bool weapon = false, bool gear = false)
+                => new CombatSlotItem { Arm = arm, Weapon = weapon, Gear = gear };
+            var barGear = new List<CombatSlotItem>();
+            for (int i = 0; i < 10; i++) barGear.Add(i == 5 ? SlW(gear: true) : i == 8 ? SlW(arm: true) : SlW(arm: true, weapon: true));
+            int rGear = AICombatDecide.HotbarTempEatRoom(barGear, 0, 3, 0);
+            bool hrUnchanged = AICombatDecide.HotbarRoom(barGear, 0, 3, 0, -1) == -1;
+            var barTool = new List<CombatSlotItem>();
+            for (int i = 0; i < 10; i++) barTool.Add(i == 7 ? SlW(arm: true) : SlW(arm: true, weapon: true));
+            int rTool = AICombatDecide.HotbarTempEatRoom(barTool, 0, 3, 0);
+            var barWep = new List<CombatSlotItem>();
+            for (int i = 0; i < 10; i++) barWep.Add(SlW(arm: true, weapon: true));
+            int rWep = AICombatDecide.HotbarTempEatRoom(barWep, 0, 9, 8);
+            int rSkipKept = AICombatDecide.HotbarTempEatRoom(barGear, 5, 8, 9);
+            Program.Check(hrUnchanged && rGear == 5 && rTool == 7 && rWep == 7 && rSkipKept == 7,
+                $"F6-1 HotbarTempEatRoom priority: HotbarRoom=-1 ({hrUnchanged}), gear={rGear}, tool={rTool}, spareWep={rWep}, skipKept={rSkipKept}");
+
+            var disp = new InventoryStamp(101, 0, 7, 100, 1, false);
+            var food = new InventoryStamp(202, 3, 0, 4, 0, true);
+            var empty = default(InventoryStamp);
+            var wrongAux = new InventoryStamp(101, 0, 8, 100, 1, false);
+            var wrongState = new InventoryStamp(101, 0, 7, 99, 1, false);
+            var wrongId = new InventoryStamp(102, 0, 7, 100, 1, false);
+            var otherHot = new InventoryStamp(303, 0, 0, 1, 0, false);
+            bool okRemain = AICombatDecide.TempEatRestoreOk(disp, disp, food, 202, 3, out string w1) && w1 == "ok";
+            bool okEmpty = AICombatDecide.TempEatRestoreOk(disp, disp, empty, 202, 3, out string w2) && w2 == "ok";
+            bool badAux = !AICombatDecide.TempEatRestoreOk(wrongAux, disp, food, 202, 3, out string w3) && w3 == "bag-mismatch";
+            bool badState = !AICombatDecide.TempEatRestoreOk(wrongState, disp, food, 202, 3, out string w4) && w4 == "bag-mismatch";
+            bool badId = !AICombatDecide.TempEatRestoreOk(wrongId, disp, food, 202, 3, out string w5) && w5 == "bag-mismatch";
+            bool badHot = !AICombatDecide.TempEatRestoreOk(disp, disp, otherHot, 202, 3, out string w6) && w6 == "hot-mismatch";
+            int restoreHead = kit.IndexOf("private void RestoreTempEatSlot(World server, Entity player, string why)", StringComparison.Ordinal);
+            int restoreEnd = restoreHead >= 0 ? kit.IndexOf("\n    }", restoreHead, StringComparison.Ordinal) : -1;
+            string restoreBody = restoreHead >= 0 && restoreEnd > restoreHead ? kit.Substring(restoreHead, restoreEnd - restoreHead) : "";
+            int clearIdx = restoreBody.IndexOf("_ceTempSwap = false;", StringComparison.Ordinal);
+            int callIdx = restoreBody.IndexOf("AICombatArms.RestoreTempEatSlot(", StringComparison.Ordinal);
+            bool idempotentOrder = clearIdx > 0 && callIdx > clearIdx;
+            Program.Check(okRemain && okEmpty && badAux && badState && badId && badHot && idempotentOrder,
+                $"F6-2 TempEatRestoreOk: remain={okRemain}, empty={okEmpty}, badAux={badAux}, badState={badState}, badId={badId}, badHot={badHot}, idempotentOrder={idempotentOrder}");
+
+            Program.Check(kit.Contains("AICombatArms.ToHotbarTempEat(") && restoreHead > 0
+                && kit.Contains("private void DropEat(string why, float now)") && kit.Contains("RestoreTempEatSlot(server, player, \"eaten\");")
+                && kit.Contains("RestoreTempEatSlot(server, player, \"giveup\");") && kit.Contains("RestoreTempEatSlot(server, player, \"settle\");")
+                && kit.Contains("RestoreTempEatSlot(server, player, \"down\");")
+                && kit.Contains("RestoreTempEatSlot(_ceWorld, _cePlayer, \"drop:\" + why);")
+                && skill.Contains("RestoreTempEatSlot(server, player, \"down\");")
+                && skill.Contains("RestoreTempEatSlot(server, Entity.Null, \"cleanup\");")
+                && arms.Contains("private static List<CombatSlotItem> ReadHotbarSlots(") && arms.Contains("private static void NoteSlotSwap(")
+                && arms.Contains("public static int ToHotbarTempEat(") && arms.Contains("public static bool RestoreTempEatSlot("),
+                "F6-3 wiring: temp-eat swap and idempotent InventoryStamp restore wired across Kit (incl. down), Skill (Step down + Cleanup), and Arms");
+        }
     }
 }

@@ -593,5 +593,57 @@ if (!game) {
     'WF14 non-slim cut keeps index 25 solely via body.world_facts v5 linkOrderRecords and drops it without fallback when world_facts is missing');
 }
 
+// ---- 6. Optional world_facts.farm.deep (v5 compatible)
+{
+  const wNoDeep = readWorldFacts(WF({ farm: { has_work: true } }));
+  ok(wNoDeep.known && wNoDeep.farm.hasWork === true && !('deep' in wNoDeep.farm),
+    'WF15a omitted farm.deep keeps v5 farm object unchanged');
+
+  const wFull = readWorldFacts(WF({
+    farm: {
+      has_work: true,
+      deep: {
+        applied: 1798400000123,
+        cooldown_left_s: 420,
+        expand_status: 'digging',
+        expand_why: '밭 넓히는 중',
+        plan_why: '방어·원거리 요리 비축',
+        plan_at: 1798399820,
+      },
+    },
+  }));
+  ok(wFull.known && !wFull.warning
+    && wFull.farm.deep?.applied === 1798400000123
+    && wFull.farm.deep?.cooldown_left_s === 420
+    && wFull.farm.deep?.expand_status === 'digging'
+    && wFull.farm.deep?.expand_why === '밭 넓히는 중'
+    && wFull.farm.deep?.plan_why === '방어·원거리 요리 비축'
+    && wFull.farm.deep?.plan_at === 1798399820,
+    'WF15b parses full world_facts.farm.deep including plan_why and plan_at');
+
+  const wMin = readWorldFacts(WF({ farm: { has_work: false, deep: { applied: 0 } } }));
+  ok(wMin.known && wMin.farm.deep?.applied === 0 && wMin.farm.deep?.expand_status === 'none' && wMin.farm.deep?.plan_why === '' && wMin.farm.deep?.plan_at === 0,
+    'WF15c parses minimal world_facts.farm.deep with safe defaults');
+
+  const badDeeps = [
+    null,
+    42,
+    [],
+    {},
+    { applied: -1 },
+    { applied: 1.5 },
+    { applied: 100, cooldown_left_s: -1 },
+    { applied: 100, expand_status: 'unknown' },
+    { applied: 100, expand_why: 123 },
+    { applied: 100, plan_why: null },
+    { applied: 100, plan_at: -5 },
+  ];
+  for (const deep of badDeeps) {
+    const w = readWorldFacts(WF({ farm: { has_work: true, deep } }));
+    ok(w.known && !w.warning && w.farm.hasWork === true && w.farm.deep === null,
+      'WF15d malformed farm.deep yields farm.deep=null without warning: ' + JSON.stringify(deep));
+  }
+}
+
 console.log(fails ? `${fails} of ${checks} CHECKS FAILED` : `ALL ${checks} CHECKS OK`);
 process.exit(fails ? 1 : 0);

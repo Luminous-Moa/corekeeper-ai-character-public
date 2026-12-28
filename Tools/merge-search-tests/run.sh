@@ -7,7 +7,7 @@
 #   bash Tools/merge-search-tests/run.sh home [--n N] | homebench                 모드성능 S3: the home distance map against the real walk-only plans (HomeCheck.cs) / its times
 #   bash Tools/merge-search-tests/run.sh --compare-body <rev> [--n N]          farleg 검수 L2: the walk's plans (empty hint), old commit vs working tree
 #   bash Tools/merge-search-tests/run.sh --compare-alloc <rev> [--n N]        alloc1: bytes per preparation batch, old commit vs working tree
-#   bash Tools/merge-search-tests/run.sh pool                                   alloc1: pooled batches do not mix
+#   bash Tools/merge-search-tests/run.sh pool                                   alloc1: pooled batches do not mix; the single search's pooled tables (also in check)
 #   bash Tools/merge-search-tests/run.sh material                               validated chest routes (also in check)
 #   bash Tools/merge-search-tests/run.sh --mutant <k>                          a deliberately wrong copy (negative check):
 #                                                                              check must FAIL
@@ -34,7 +34,7 @@ build() { # name, rev ("" = working tree), mutant -> $OUT/<name>/bin
     -p:BaseIntermediateOutputPath="$(cygpath -w "$d/obj")/" -o "$(cygpath -w "$d/bin")" > "$d/build.log" 2>&1 || { tail -20 "$d/build.log"; echo "MERGE SEARCH FAILED: build ($name ${rev:-working tree})"; exit 1; }
 }
 # deliberately wrong copies: each must make check fail
-mutate() { local k="$1" d="$2" m="$2/core/AITunnelMerge.cs" t="$2/AITunnel.cut.cs" b="$2/AITunnel.Batch.cs"
+mutate() { local k="$1" d="$2" m="$2/core/AITunnelMerge.cs" t="$2/AITunnel.cut.cs" b="$2/AITunnel.Batch.cs" s="$2/core/AITunnelSearch.cs" j="$2/AITunnel.Job.cs"
   local mt="$t"; [ -f "$b" ] && mt="$b"
   case "$k" in
     1) sed -i 's/if (popIndex < 0) return _askTile.Count;/return _askTile.Count;/' "$m" ;;                                   # facts over the whole expansion, not the prefix
@@ -43,9 +43,11 @@ mutate() { local k="$1" d="$2" m="$2/core/AITunnelMerge.cs" t="$2/AITunnel.cut.c
     4) sed -i '0,/if (a1 >= 0 && a1 < _len1) continue;/s//if (false) continue;/' "$m" ;;   # pass 2 counts tiles pass 1 had asked
     5) sed -i 's/_pendingRec = ci; _pendingPop = _guard - 1;/_pendingRec = -1; Expand(ci, _guard - 1);/' "$m" ;;           # expands the target at once (reads past the separate search)
     6) sed -i 's/if (closedMode) closed = e; else open = e;/if (closedMode) closed = e; else open = e; if (!closedMode) closed = e;/' "$mt" ;;  # pass 2 on the closed graph
+    7) sed -i 's/s\.G\.Clear(); //' "$s" ;;         # the search's distances left in the pooled table
+    8) sed -i 's/s\.Visited\.Clear(); //' "$j" ;;   # the plan's asked tiles left in the pooled set
     *) echo "unknown mutant $k"; exit 1 ;;
   esac
-  cmp -s "$m" "$ROOT/$CORE/AITunnelMerge.cs" && cmp -s "$t" <(cut < "$ROOT/$SRC") && { [ ! -f "$b" ] || cmp -s "$b" "$ROOT/$SRC_BATCH"; } && { echo "MERGE SEARCH FAILED: mutant $k changed nothing"; exit 1; }
+  cmp -s "$m" "$ROOT/$CORE/AITunnelMerge.cs" && cmp -s "$t" <(cut < "$ROOT/$SRC") && { [ ! -f "$b" ] || cmp -s "$b" "$ROOT/$SRC_BATCH"; } && cmp -s "$s" "$ROOT/$CORE/AITunnelSearch.cs" && { [ ! -f "$j" ] || cmp -s "$j" "$ROOT/$SRC_JOB"; } && { echo "MERGE SEARCH FAILED: mutant $k changed nothing"; exit 1; }
 }
 run() { "$OUT/$1/bin/MergeSearchTests.exe" "${@:2}"; }
 

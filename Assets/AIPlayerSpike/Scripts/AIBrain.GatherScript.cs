@@ -136,6 +136,12 @@ public static partial class AIBrain
         if (!_applying) run.IdleSince = now;   // nothing runs from here until the next pick starts
         int endStatus = s.Status == SkillStatus.Done ? 0 : s.Status == SkillStatus.Failed ? 1 : 2;
         if (AIDetonateRules.HeldByBlast(endStatus, s.Key, AIDetonate.BlastBlockAt, now)) { endStatus = 2; AIPlayerSpikeMod.Log($"SCRIPT end of {s.Key} counted as cancelled (the blast move filter held it: {s.Reason})"); }   // 폭발 벽 2차 검수 반영 4
+        if (s is EatSkill gEs)
+        {
+            if (!gEs.Consumed) run.St.RollbackUnappliedEat(s.Key);
+            else run.St.ClearEatCommit();
+            if (gEs.FailedByCooldown) { run.St.ClearCommit(); return; }
+        }
         int obsNow = -1;
         try { obsNow = AITravel.ObservedCount; } catch { }
         try { run.St.NoteEnd(s.Key, endStatus, s.Reason, now, GatherScriptParams.For(AIAgent.Cur.Id), s.FailHead, s.End, s.EndValue?.WayId ?? -1, s.FailedUnseen, obsNow); }

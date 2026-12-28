@@ -40,6 +40,9 @@ internal static partial class TestGroups
         ("WS", WalkSearchTests.Run),
         ("P3B", PerfStage3BTests.Run),
         ("AL", AllocTests.Run),   // 할당줄이기 alloc1 (impl-5.md): the same results with less garbage per decision preparation
+        ("CNR", CandRouteTests.Run),   // the registered targets of the candidate build = those of 2318bf894, with less garbage
+        ("RRU", ReachReuseTests.Run),   // the reach map built in an earlier map's arrays = the one of 2318bf894
+        ("ORU", ObjectsReuseTests.Run),   // AIObjects.Compute on reused work sets = the one of 2318bf894
         ("R2", R2SplitTests.Run),   // 모드성능2 R2 (impl-7-r2.md): split points in the preparation's big blocks — without them the sources are 9dacf6f6's
         ("PF", PrepBudgetTests.Run),   // 모드성능 S0/S1 (2026-11-23): the frame period, the budgets tied to it, the BUDGET line, the sync-search site tallies
         ("WP", WaitProbeTests.Run),   // waitdiag (2026-11-14): the wait probe of the HITCH line (Core/AIBuildProbe.cs AIWaitProbe), rec.post, the wiring

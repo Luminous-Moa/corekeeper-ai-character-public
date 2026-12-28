@@ -45,8 +45,8 @@ ok(split.ok && split.whole.split('\n').length === 168 && split.chunks.length ===
 
 // ---- 1. the decisions against the 4-zone golden hashes on assemble-drive.mjs
 const GOLDEN = {
-  'host_said/none': '6736749ccc854e60', 'goal_done/none': '1e7cf539e2a5acaa', 'back_up/none': '5b42b8ed6ae3d0cf', 'periodic/none': '483222e9e70696d5',
-  'host_said/all': '71f652bf623e5c09', 'goal_done/all': '390b5f08b2e5a056', 'back_up/all': '82efb99fe72e58d1', 'periodic/all': '954ada67e236677b',
+  'host_said/none': 'ad609e455ec5d88f', 'goal_done/none': '4525d4f082987618', 'back_up/none': 'eb6d9b4eceb220c7', 'periodic/none': 'e67424fea7af574a',
+  'host_said/all': 'c35b56bdb5a04b09', 'goal_done/all': '7acd019c91b58832', 'back_up/all': '13637ec6794c42a1', 'periodic/all': '91cd5ef692dbcab9',
 };
 const hash = (x) => crypto.createHash('sha256').update(`${x.brief}\n===== TURN =====\n${x.turn}`).digest('hex').slice(0, 16);
 const hashText = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);

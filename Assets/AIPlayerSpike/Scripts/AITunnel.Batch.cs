@@ -169,6 +169,7 @@ public static partial class AITunnel
             avoidZones = null; capturedAvoidFor = null;
             foreach (var g in mergeGroups.Values) g.Release();
             foreach (var t in sharedTrees.Values) t.Release();
+            for (int i = searching.Count - 1; i >= 0; i--) searching[i].ReleaseSearch();
             if (scratch == null) return;
             capturedAtRelease = tileFacts.Count;
             var s = scratch; scratch = null;
@@ -176,6 +177,10 @@ public static partial class AITunnel
             if (forFrontier) TileScratch.GiveForFrontier(s);
             else TileScratch.Give(s);
         }
+        // The jobs whose pooled search tables are out: a job dropped before its end gives them back at Release.
+        private readonly List<PlanJob> searching = new List<PlanJob>();
+        internal void SearchTaken(PlanJob job) => searching.Add(job);
+        internal void SearchReturned(PlanJob job) => searching.Remove(job);
         internal static Func<int> FrameClock;
         private int capturedFrame = -1, capturedMapRev = -1, validatedCount;
         private int validationPhase, validationIndex;
@@ -464,6 +469,8 @@ public static partial class AITunnel
         // explosive walls closed) continue one expansion per graph (AITunnelMerge) instead of each searching from the
         // start again. Same results as the separate searches (Tools/merge-search-tests). MergeOff: TEST ONLY, the old way.
         public static bool MergeOff;
+        // TEST ONLY: a finished single search keeps its asked tiles (PlanJob.Visited) instead of giving their sets back.
+        public static bool KeepVisited;
         private readonly Dictionary<(int damage, bool walkOnly, bool noExplosive, bool noFill, bool allowEdge), MergeGroup> mergeGroups = new Dictionary<(int, bool, bool, bool, bool), MergeGroup>();   // crossfill X2 (M3): noFill its own group
         internal int MergeRequests, MergeExpansions, MergeFromExisting, MergeFallbacks;
         internal long MergeSingleExpanded;

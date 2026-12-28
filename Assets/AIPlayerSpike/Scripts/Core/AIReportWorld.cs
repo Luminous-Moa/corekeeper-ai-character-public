@@ -697,6 +697,16 @@ public sealed class FarmTileFailFact
     public bool InCurrentWhere;
 }
 
+public sealed class WorldFarmDeepFacts
+{
+    public long Applied;
+    public int CooldownLeftS;
+    public string ExpandStatus = "none";
+    public string ExpandWhy = "";
+    public string PlanWhy = "";
+    public long PlanAt;
+}
+
 public sealed class FarmFacts
 {
     private static readonly IReadOnlyList<string> EmptyFixNotes = Array.AsReadOnly(new string[0]);
@@ -720,6 +730,7 @@ public sealed class FarmFacts
     public string PlanText = "";
     public IReadOnlyList<string> FixNotes = EmptyFixNotes;
     public List<FarmTileFailFact> TileFails = new List<FarmTileFailFact>();
+    public WorldFarmDeepFacts Deep;
 
     public static IReadOnlyList<string> CopyFixNotes(IList<string> src)
     {
@@ -736,7 +747,8 @@ public sealed class FarmFacts
         bool canFarm,
         string planText,
         IList<string> fixNotes,
-        List<FarmTileFailFact> tileFails)
+        List<FarmTileFailFact> tileFails,
+        WorldFarmDeepFacts deep = null)
     {
         return new FarmFacts
         {
@@ -746,6 +758,7 @@ public sealed class FarmFacts
             PlanText = planText ?? "",
             FixNotes = CopyFixNotes(fixNotes),
             TileFails = tileFails ?? new List<FarmTileFailFact>(),
+            Deep = deep,
         };
     }
 }
@@ -1124,7 +1137,7 @@ public static class AIReportWorld
         return string.IsNullOrEmpty(text) ? "" : $"\"find_alert\":\"{E(esc, text)}\",";
     }
 
-    private static List<(int X, int Y)> SampleBoundaryTiles(IReadOnlyList<(int X, int Y)> tiles)
+    internal static List<(int X, int Y)> SampleBoundaryTiles(IReadOnlyList<(int X, int Y)> tiles)
     {
         var ordered = new List<(int X, int Y)>(tiles.Count);
         for (int i = 0; i < tiles.Count; i++) ordered.Add(tiles[i]);
@@ -1992,6 +2005,7 @@ public static class AIReportWorld
         if (w == null) return "{\"v\":0}";
         var recFacts = filteredExpRecent ?? w.Experience?.RecentFacts;
         string N(int n) => n.ToString(CultureInfo.InvariantCulture);
+        string L(long n) => n.ToString(CultureInfo.InvariantCulture);
         string B(bool b) => b ? "true" : "false";
         string S(string s) => "\"" + E(esc, s) + "\"";
 
@@ -2073,7 +2087,19 @@ public static class AIReportWorld
         }
         sb.Append("],\"chest_base\":").Append(S(chestBase)).Append('}');
         sb.Append(",\"food\":{\"hunger\":").Append(N(fd.Hunger)).Append('}');
-        sb.Append(",\"farm\":{\"has_work\":").Append(B(FarmHasWork(w.Farm))).Append('}');
+        sb.Append(",\"farm\":{\"has_work\":").Append(B(FarmHasWork(w.Farm)));
+        var fdDeep = w.Farm?.Deep;
+        if (fdDeep != null)
+        {
+            sb.Append(",\"deep\":{\"applied\":").Append(L(Math.Max(0L, fdDeep.Applied)))
+              .Append(",\"cooldown_left_s\":").Append(N(Math.Max(0, fdDeep.CooldownLeftS)))
+              .Append(",\"expand_status\":").Append(S(string.IsNullOrEmpty(fdDeep.ExpandStatus) ? "none" : fdDeep.ExpandStatus))
+              .Append(",\"expand_why\":").Append(S(fdDeep.ExpandWhy ?? ""))
+              .Append(",\"plan_why\":").Append(S(fdDeep.PlanWhy ?? ""))
+              .Append(",\"plan_at\":").Append(L(Math.Max(0L, fdDeep.PlanAt)))
+              .Append('}');
+        }
+        sb.Append('}');
         sb.Append(",\"experience\":{\"recent\":[");
         bool firstRec = true;
         if (recFacts != null)

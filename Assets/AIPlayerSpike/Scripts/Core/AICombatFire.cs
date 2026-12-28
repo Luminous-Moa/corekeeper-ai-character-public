@@ -499,12 +499,19 @@ public static class AICombatFire
         if (s == CommitBodyState.Side || s == CommitBodyState.Back || s == CommitBodyState.Hold || v.phase == ChargePhase.Anticipation || v.phase == ChargePhase.Charging) { why = "dodge"; return false; }
         if (s == CommitBodyState.Close || s == CommitBodyState.Punish)
         {
-            if (hasMelee) { why = "melee"; return false; }
-            stand = true;
-            if (v.phase == ChargePhase.Vulnerable && v.capKnown && !WindowLeftOk(v.vulnLeft, d, P)) { why = "windowEnd"; return false; }   // R2 실기 결함 1
-            if (!lineOpen) { why = "line"; return false; }
-            if (d > shootMax) { why = "far"; return false; }
-            return true;
+            bool vulnWindow = v.capKnown && v.capOff && v.phase == ChargePhase.Vulnerable;
+            if (hasMelee)
+            {
+                if (s == CommitBodyState.Punish || vulnWindow) { why = "melee"; return false; }
+            }
+            else
+            {
+                stand = true;
+                if (v.phase == ChargePhase.Vulnerable && v.capKnown && !WindowLeftOk(v.vulnLeft, d, P)) { why = "windowEnd"; return false; }   // R2 실기 결함 1
+                if (!lineOpen) { why = "line"; return false; }
+                if (d > shootMax) { why = "far"; return false; }
+                return true;
+            }
         }
         if (s == CommitBodyState.Relocate) { why = "relocate"; return false; }
         if (v.capKnown && !v.capOff) { why = "capOn"; return false; }
@@ -520,34 +527,38 @@ public static class AICombatFire
     // design-2c 6: a cell to shoot from when the line is shut — within LineSeekSteps walk-map steps (4-neighbour) of mine, the line open from
     // it (lineFrom: the cell's centre), KeepMin ≤ its distance ≤ ShootMax, not within zone + LineSeekZonePad of the foe (the cell nor the way);
     // the fewest steps, then the farther from the foe. false: none
-    public static bool FindLineSpot(CombatGround g, float meX, float meY, float foeX, float foeY, float zone, float keepMin, float shootMax, Func<float, float, bool> lineFrom, CombatScriptParams P, out int sx, out int sy, out int steps)
+    public static bool FindLineSpot(CombatGround g, float meX, float meY, float foeX, float foeY, float zone, float keepMin, float shootMax, Func<float, float, bool> lineFrom, CombatScriptParams P, out int sx, out int sy, out int steps, Func<int, int, bool> cellOk = null)
+        => FindLineSpot(g, meX, meY, foeX, foeY, zone, keepMin, shootMax, lineFrom, P, out sx, out sy, out steps, out _, out _, cellOk);
+
+    // Same BFS line-spot search, also returning the verified first walkable step cell along the BFS path.
+    public static bool FindLineSpot(CombatGround g, float meX, float meY, float foeX, float foeY, float zone, float keepMin, float shootMax, Func<float, float, bool> lineFrom, CombatScriptParams P, out int sx, out int sy, out int steps, out int firstX, out int firstY, Func<int, int, bool> cellOk = null)
     {
-        sx = 0; sy = 0; steps = -1;
+        sx = 0; sy = 0; steps = -1; firstX = 0; firstY = 0;
         if (g == null || !g.Built || lineFrom == null) return false;
         int mx = CombatGround.TileOf(meX), my = CombatGround.TileOf(meY);
         var seen = new HashSet<(int, int)> { (mx, my) };
-        var ring = new List<(int, int)> { (mx, my) };
+        var ring = new List<(int x, int y, int fx, int fy)> { (mx, my, mx, my) };
         int[] dx = { 1, -1, 0, 0 }, dy = { 0, 0, 1, -1 };
         float avoid = Math.Max(0f, zone) + P.LineSeekZonePad;
         for (int s = 1; s <= P.LineSeekSteps; s++)
         {
-            var next = new List<(int, int)>();
-            foreach (var (x, y) in ring)
+            var next = new List<(int x, int y, int fx, int fy)>();
+            foreach (var (x, y, fx, fy) in ring)
                 for (int k = 0; k < 4; k++)
                 {
                     int nx = x + dx[k], ny = y + dy[k];
-                    if (!seen.Add((nx, ny)) || !g.IsOpen(nx, ny)) continue;
+                    if (!seen.Add((nx, ny)) || !g.IsOpen(nx, ny) || (cellOk != null && !cellOk(nx, ny))) continue;
                     float fd = (float)Math.Sqrt((nx - foeX) * (nx - foeX) + (ny - foeY) * (ny - foeY));
                     if (fd < avoid) continue;
-                    next.Add((nx, ny));
+                    next.Add((nx, ny, s == 1 ? nx : fx, s == 1 ? ny : fy));
                 }
             float best = -1f;
-            foreach (var (x, y) in next)
+            foreach (var (x, y, fx, fy) in next)
             {
                 float fd = (float)Math.Sqrt((x - foeX) * (x - foeX) + (y - foeY) * (y - foeY));
                 if (fd < keepMin || fd > shootMax || fd <= best) continue;
                 if (!lineFrom(x, y)) continue;
-                best = fd; sx = x; sy = y; steps = s;
+                best = fd; sx = x; sy = y; steps = s; firstX = fx; firstY = fy;
             }
             if (steps > 0) return true;
             ring = next;

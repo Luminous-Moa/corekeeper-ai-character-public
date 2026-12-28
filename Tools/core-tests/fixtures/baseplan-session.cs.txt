@@ -55,9 +55,11 @@ public static class SessionReplay
     static void WidenEnded(BasePlanDig job) => trace.Add("ended " + job.Id);
     static class Writes
     {
+        public static Action<string, string> OnSaved;
         public static void FlushPending() => trace.Add("flush " + (_req != null) + " " + (_brain != null));
         public static void Pump() { }
     }
+    static void OnPlanSaved(string path, string text) { }
     static void Save(BasePlanJudgeMap map) => trace.Add("save");
 
     // The test-command frame has no world runner. Crossing that boundary is an error.
@@ -75,6 +77,7 @@ public static class SessionReplay
     static int BestPick(World server) => _allowLook ? 0 : throw new InvalidOperationException();
     static FarmSeen FarmSeenNow(World server) => _allowLook ? new FarmSeen() : throw new InvalidOperationException();
     static bool? FirstFarmSoil(World server, BasePlanRecord rec) => _allowLook ? (bool?)null : throw new InvalidOperationException();
+    static void FarmExpandDoneLook(World server, BasePlanRecord rec, BasePlanLook l) { if (!_allowLook) throw new InvalidOperationException(); }
     static void SayNotices() { if (!_allowLook) throw new InvalidOperationException(); }
 
     static UnityWebRequest Seed()

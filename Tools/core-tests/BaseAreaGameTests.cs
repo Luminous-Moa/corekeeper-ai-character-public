@@ -44,6 +44,7 @@ public static class BaseAreaGameTests
             "AIBaseInside.cs: AIBaseArea.ShareRangeNow();",   // 기지안-판정-기지범위 S2: the retreat point reads the shared S4 range (one snapshot read)
             "AIBasePlan.Moves.cs: AIBaseArea.AskOpen(rec.BaseId));",            // 기지 설계 ②단계 N7 (확인2): no move question opens while a base area question is open
             "AIBasePlan.Placement.cs: AIBaseArea.Covers(Main, x, y) : null;",       // 기지 설계 B9 (2.3 InMainBase): the place a base item is for is in S4's range (inside, edge, moat)
+            "AIBasePlan.Placement.cs: AIBaseArea.ReadPlayer(server, out _);",       // farm_plan expand urgent signal read
             "AIBasePlan.Widen.cs: AIBaseArea.DigEnded(Main, \"dig:\" + d.Id);",   // 기지 넓히기 W2 (6.6): a dig job ended — S4's dug tiles written at once
             "AIBasePlan.Widen.cs: AIBaseArea.PinTiles(Main, runs, \"dig:\" + d.Id); }",   // 기지 넓히기 W2 (6.6): a dug tile into S4's range at once (and once a session again)
             "AIBasePlan.Widen.cs: AIBaseArea.Range(Main) : null;",              // 기지 넓히기 W2: DigInput — a dig job's input after a restart takes the inside of now
@@ -55,6 +56,7 @@ public static class BaseAreaGameTests
             "AIBasePlan.Farm.cs: AIBaseArea.ReadPlayer(server, out string reader);",   // the farm plan's read
             "AIBasePlan.Farm.cs: AIBaseArea.ReadPlayer(server, out _);",   // the farm look's seeds (FarmSeenNow)
             "AIBasePlan.Farm.cs: AIBaseArea.ReadPlayer(server, out _);",   // the first field's soil (FirstFarmSoil)
+            "AIBasePlan.Farm.cs: AIBaseArea.ReadPlayer(server, out _);",   // the farm F10 expand done look (FarmExpandDoneLook)
             "AIBaseAreaStopApply.cs: AIBaseArea.StopArea(who?.Id ?? \"host\");",   // 묶음 4: the answer's area_stop
             "AIBaseAreaStopApply.cs: AIBaseArea.StartArea(who?.Id ?? \"host\");",   // 묶음 4: the answer's area_start
             "AIBaseAreaStopApply.cs: AIBaseArea.Redo(who?.Id, from, b?.Note);",   // the answer's area_redo (judged again with the host's words)

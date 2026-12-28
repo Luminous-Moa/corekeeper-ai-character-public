@@ -25,10 +25,11 @@ import { splitBrief } from '../select-brief.mjs';
 import { createPlan } from '../plan.mjs';
 import { createSelector, readSideBundle } from '../select.mjs';
 import { readStock } from '../stock.mjs';
-import { createStrategy, tileToCellKey, allowedObjectsOf, freezeStrategyInput, renderStrategyBlock } from '../strategy.mjs';
+import { createStrategy, tileToCellKey, allowedObjectsOf, freezeStrategyInput, renderStrategyBlock, renderStrategyCompactBlock } from '../strategy.mjs';
 import { withQueryGuide, findGame } from '../memory.mjs';
 import { createItemNames } from '../item-names.mjs';
-import { assemble } from '../assemble.mjs';
+import { assemble, applyOneShotStrategy } from '../assemble.mjs';
+import { loadTree, rebuildScene } from '../../prompt-compare/rebuild.mjs';
 import { resolveCliDir, resolveRuntimeCliDir } from '../llm/home.mjs';
 import { readGoalFacts } from '../goalfacts.mjs';
 import { createSceneRecord } from '../scene-record.mjs';
@@ -803,11 +804,13 @@ test('Review fixes: outpost chest summary & scope shrink, omitted maintain/promo
       const tailB = tailA.replace('기지 농사 챙기기', '기지 농사 챙기기 / 보스는 호스트와 함께 잡기');
       const stratA1 = {
         active: true, briefId: 's1', briefRev: 1, version: 's1:1', systemTail: tailA,
-        block: renderStrategyBlock({ id: 's1', based_on_report: 28, at_text: '12/25 00:30', goal: '밭 돌보기' }),
+        block: renderStrategyBlock({ id: 's1', based_on_report: 28, at_text: '12/25 00:30', goal: '밭 돌보기', action_rules: ['물 빠진 칸 있으면 farm water'] }),
+        compactBlock: renderStrategyCompactBlock({ id: 's1', rev: 1, goal: '밭 돌보기', action_rules: ['물 빠진 칸 있으면 farm water'] }),
       };
       const stratA2 = {
         ...stratA1, briefRev: 2, version: 's1:2',
         block: renderStrategyBlock({ id: 's1', based_on_report: 35, at_text: '12/25 00:36', goal: '밭 돌보기 및 비료 확인' }),
+        compactBlock: renderStrategyCompactBlock({ id: 's1', rev: 2, goal: '밭 돌보기 및 비료 확인' }),
       };
       const stratB2 = { ...stratA2, systemTail: tailB };
 
@@ -839,11 +842,13 @@ test('Review fixes: outpost chest summary & scope shrink, omitted maintain/promo
       assert.ok(!t1.turn.includes('오래 가는 것 (접속이 끝나도 남는다)'), 'Turn 1 must omit separate lasting block when upper strategy is active');
       surfP4.finishTurn(t1, { ok: true, accepted: true, answer: { decision: 'hold' }, cliSessionId: 'p4-sess-1', lastCallUsage: { input: 40000, output: 60 }, report: mkP4Body(1) });
 
-      // Turn 2 (unchanged s1:1 & unchanged tailA): same sysHash, delta turn, zero repeat of `심층 생각`!
+      // Turn 2 (unchanged s1:1 & unchanged tailA): same sysHash, delta turn, keeps compactBlock summary without repeating full refresh notice
       const t2 = surfP4.prepareTurn({ body: mkP4Body(2), member: 'claude', memberName: 'Claude', way: 'claude-cli', nowSec: 2060, stratIn: stratA1, lasting: '오래 가는 것', joinSess: 'jp4', sessionEndId: 1 });
       assert.equal(t2.isDelta, true);
       assert.equal(t2.sysHash, t1.sysHash);
-      assert.ok(!t2.turn.includes('심층 생각'), 'unchanged delta turn must not repeat [심층 생각] already cached at Turn 1 head');
+      assert.ok(t2.turn.includes('심층 생각 요약 (s1:r1):'), 'unchanged delta turn must retain compact strategy summary when compactBlock is provided');
+      assert.ok(t2.turn.includes('- 지금 적용할 행동 조건:\n  · 물 빠진 칸 있으면 farm water'), 'delta turn compactBlock keeps action_rules at top');
+      assert.ok(!t2.turn.includes('[방금 심층 생각이 새로 정리됨]'), 'unchanged delta turn must not emit full strategy refresh notice');
       assert.ok(!t2.turn.includes('오래 가는 것'), 'delta turn must omit separate lasting block');
       surfP4.finishTurn(t2, { ok: true, accepted: true, answer: { decision: 'hold' }, cliSessionId: 'p4-sess-1', lastCallUsage: { input: 41000, output: 60 }, report: mkP4Body(2) });
 
@@ -1231,6 +1236,139 @@ test('pausedLine: appended only on multiturn Turn 1 with invariant sysHash & str
     });
     await planOneShot(mkBody(1));
     assert.ok(oneShotSeen[0].includes('심층 생각 (s1') && !oneShotSeen[0].includes('보류해 둔 일(참고)'));
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('bearing fact line: Turn 1/Turn 2+ placement for movement goals, omitted for non-movement, and one-shot scene-record byte-identical rebuild', async () => {
+  const env = makeTmpEnv();
+  try {
+    const surface = createSurfaceMultiturn({
+      root: env.aiPlayers, logsDir: env.logsDir, home: env.home,
+      cfg: { surfaceMultiturn: { on: true, members: ['claude'] } },
+      table: {}, briefRaw,
+    });
+    const strat = {
+      active: true, briefId: 's1', briefRev: 1, version: 's1:1',
+      systemTail: '## 공동 방향과 맡은 역할·약속\n- 공동 방향: 기본\n- 맡은 역할·약속: 없음',
+      block: renderStrategyBlock({ id: 's1', goal: '북쪽 (31,444) 보스 정찰', action_rules: ['체력 150 미만 시 home'] }),
+      compactBlock: renderStrategyCompactBlock({ id: 's1', rev: 1, goal: '북쪽 (31,444) 보스 정찰', action_rules: ['체력 150 미만 시 home'] }),
+      brief: { id: 's1', goal: '북쪽 (31,444) 보스 정찰', roadmap: [] },
+      omitProject: true, omitLasting: true,
+    };
+    const mkBody = (id, tile, where = '') => ({
+      member: 'claude', world: WORLD_ID, report_id: id, goal_rev: id,
+      report: {
+        wake: { trigger: 'periodic' }, timeline: [], recent: {},
+        state: {
+          work: { goal_now: { text: where ? `이동(${where})` : '없음', by: 'me', ...(where ? { where } : {}) } },
+          body: { me: { tile } },
+          world: { base: { where: '코어 구역 (0,0) (기본값)' } },
+        },
+      },
+    });
+    const gfGotoRaw = goalFrom({}, { now: { do: 'goto', where: 'tile:31,444', item: '', count: 0, mode: '', slot: -1 } });
+    const gfExploreRaw = goalFrom({}, { now: { do: 'explore', where: 'angle:180', item: '', count: 0, mode: '', slot: -1 } });
+    const gfCraftRaw = goalFrom({}, { now: { do: 'craft', item: 'WoodHelm', count: 1, mode: '', slot: -1 } });
+    const gfGoto = readGoalFacts(gfGotoRaw);
+    const gfExplore = readGoalFacts(gfExploreRaw);
+    const gfCraft = readGoalFacts(gfCraftRaw);
+
+    const p1 = surface.prepareTurn({ body: mkBody(1, '0,350', 'tile:31,444'), member: 'claude', memberName: 'Claude', way: 'claude-cli', nowSec: 1000, goal: gfGoto, stratIn: strat });
+    assert.ok(p1.turn.includes('[보고 시각: ') && p1.turn.includes('\n[방위 사실] 현재 위치 (0,350) · 목표 (31,444)은 현재에서 북쪽(18°), 99칸 (코어(0,0) 기준 북쪽 4°) (좌표축 +x=동, +y=북)'), p1.turn);
+    assert.ok(p1.turn.indexOf('[보고 시각:') < p1.turn.indexOf('[방위 사실]') && p1.turn.indexOf('[방위 사실]') < p1.turn.indexOf('이번 구간 보고(JSON):'));
+    surface.finishTurn(p1, { ok: true, accepted: true, answer: { decision: 'keep' }, cliSessionId: 'b-sess-1', report: mkBody(1, '0,350', 'tile:31,444') });
+
+    const p2 = surface.prepareTurn({ body: mkBody(2, '0,350', 'angle:180'), member: 'claude', memberName: 'Claude', way: 'claude-cli', nowSec: 1060, goal: gfExplore, stratIn: strat });
+    assert.equal(p2.isDelta, true);
+    assert.ok(p2.turn.includes('\n[방위 사실] 현재 위치 (0,350), 코어(0,0)에서 북쪽(0°), 350칸 · 탐험 희망 방향 180°(남쪽) · 심층 목표 (31,444)은 현재에서 북쪽(18°), 99칸 (코어 기준 북쪽 4°, 탐험 희망 방향과 176° 차이) (좌표축 +x=동, +y=북)'), p2.turn);
+    assert.ok(p2.turn.indexOf('[방위 사실]') < p2.turn.indexOf('심층 생각 요약 (s1:r1):'));
+    surface.finishTurn(p2, { ok: true, accepted: true, answer: { decision: 'keep' }, cliSessionId: 'b-sess-1', report: mkBody(2, '0,350', 'angle:180') });
+
+    const p3 = surface.prepareTurn({ body: mkBody(3, '0,350'), member: 'claude', memberName: 'Claude', way: 'claude-cli', nowSec: 1120, goal: gfCraft, stratIn: strat });
+    assert.ok(!p3.turn.includes('[방위 사실]'), 'non-movement goal omits bearing fact line');
+
+    // One-shot path with scene-record: sc.blocks.bearing persists and assemble() rebuilds byte-for-byte
+    const sceneRecord = createSceneRecord({ logsDir: env.logsDir, cfg: { sceneRecord: true }, here: path.join(path.dirname(fileURLToPath(import.meta.url)), '..') });
+    const seenTurns = [];
+    const planOneShot = createPlan({
+      MEMBERS: { claude: { cli: 'claude', way: 'claude-cli', name: 'Claude' } },
+      cfg: { aiPlayers: env.aiPlayers, recall: false, prefetchTtlMin: 30, surfaceMultiturn: false },
+      call: async (_m, _sys, turn) => {
+        seenTurns.push(turn);
+        return { ok: true, text: JSON.stringify({ decision: 'keep', for: { report: 20, goal_rev: 20 } }), ms: 5, usage: { input: 500, output: 20 } };
+      },
+      game: null, briefFor: () => briefRaw, busy: new Set(),
+      preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true }) },
+      log: () => {}, recallLog: () => {},
+      sceneRecord,
+    });
+    const oneShotBody = {
+      ...mkBody(20, '0,350', 'tile:31,444'),
+      goal_facts: gfGotoRaw,
+    };
+    await planOneShot(oneShotBody);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(seenTurns.length, 1);
+    assert.ok(seenTurns[0].includes('[방위 사실] 현재 위치 (0,350) · 목표 (31,444)은 현재에서 북쪽(18°), 99칸'), seenTurns[0]);
+    const sceneFiles = fs.readdirSync(path.join(env.logsDir, 'scenes')).filter((f) => f.includes('-r20.json'));
+    assert.equal(sceneFiles.length, 1);
+    const sc20 = JSON.parse(fs.readFileSync(path.join(env.logsDir, 'scenes', sceneFiles[0]), 'utf8'));
+    assert.ok(typeof sc20.blocks.bearing === 'string' && sc20.blocks.bearing.startsWith('[방위 사실]'));
+    const rebuilt20 = assemble(
+      { selector: null, body: { report_id: sc20.report_id, goal_rev: sc20.goal_rev, report: sc20.body.report }, brief: briefRaw, searchNote: sc20.blocks.searchNote, lasting: sc20.blocks.lasting, resultChain: sc20.blocks.resultChain, blocks: sc20.blocks },
+      { pk: `${WORLD_ID}/claude`, report: sc20.body.report, name: 'Claude', nowSec: sc20.select_in.nowSec },
+    );
+    assert.equal(rebuilt20.turn, sc20.out.turn, 'one-shot scene-record with blocks.bearing rebuilds byte-for-byte via assemble()');
+
+    // Active upper strategy + one-shot (surfaceMultiturn: false) + bearing: rebuildScene() reproduces out.brief, out.turn, and out.sys_hash byte-for-byte
+    const seenStratOneShot = [];
+    const planStratOneShot = createPlan({
+      MEMBERS: { claude: { cli: 'claude', way: 'claude-cli', name: 'Claude' } },
+      cfg: { aiPlayers: env.aiPlayers, recall: false, prefetchTtlMin: 30, surfaceMultiturn: false },
+      call: async (_m, sys, turn) => {
+        seenStratOneShot.push({ sys, turn });
+        return { ok: true, text: JSON.stringify({ decision: 'keep', for: { report: 21, goal_rev: 21 } }), ms: 5, usage: { input: 500, output: 20 } };
+      },
+      game: null, briefFor: () => briefRaw.split('{{name}}').join('Claude'), busy: new Set(),
+      preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true }) },
+      log: () => {}, recallLog: () => {},
+      strategy: {
+        on: () => true,
+        beforePlan: async () => strat,
+        afterPlan: () => {},
+        deepReply: () => ({ on: true, gear: [] }),
+      },
+      sceneRecord,
+    });
+    const oneShotStratBody = {
+      ...mkBody(21, '0,350', 'angle:180'),
+      goal_facts: gfExploreRaw,
+    };
+    await planStratOneShot(oneShotStratBody);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(seenStratOneShot.length, 1);
+    const stratSceneFiles = fs.readdirSync(path.join(env.logsDir, 'scenes')).filter((f) => f.includes('-r21.json'));
+    assert.equal(stratSceneFiles.length, 1);
+    const sc21 = JSON.parse(fs.readFileSync(path.join(env.logsDir, 'scenes', stratSceneFiles[0]), 'utf8'));
+    assert.ok(sc21.blocks.strategy && sc21.blocks.strategy_system_tail && sc21.blocks.bearing);
+    assert.ok(sc21.out.turn.indexOf('심층 생각 (s1):') === 0 && sc21.out.turn.indexOf('[방위 사실]') > sc21.out.turn.indexOf('[보고 시각:'));
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+    const tree = await loadTree(repoRoot, null);
+    const rebuilt21 = await rebuildScene(tree, env.logsDir, 'r21', sc21, 'new');
+    assert.equal(rebuilt21.brief, sc21.out.brief, 'active-strategy one-shot rebuildScene brief matches sc.out.brief byte-for-byte');
+    assert.equal(rebuilt21.turn, sc21.out.turn, 'active-strategy one-shot rebuildScene turn matches sc.out.turn byte-for-byte');
+    assert.equal(rebuilt21.sys_hash, sc21.out.sys_hash, 'active-strategy one-shot rebuildScene sys_hash matches sc.out.sys_hash');
+    const direct21 = applyOneShotStrategy({
+      ...assemble(
+        { selector: null, body: { report_id: sc21.report_id, goal_rev: sc21.goal_rev, report: sc21.body.report }, brief: briefRaw, searchNote: sc21.blocks.searchNote, lasting: sc21.blocks.lasting, resultChain: sc21.blocks.resultChain, blocks: sc21.blocks },
+        { pk: `${WORLD_ID}/claude`, report: sc21.body.report, name: 'Claude', nowSec: sc21.select_in.nowSec },
+      ),
+      strategy: sc21.blocks.strategy,
+      systemTail: sc21.blocks.strategy_system_tail,
+    });
+    assert.equal(direct21.turn, sc21.out.turn);
   } finally {
     env.cleanup();
   }
