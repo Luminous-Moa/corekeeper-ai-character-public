@@ -128,12 +128,20 @@ public static class Combat2bFixTests
                 calls.Add(cx.Eat && AICombatDecide.EatJustAte(t - ateAt, P) ? "held" : cx.Eat ? "eat" : cx.Rule);
             }
             Program.Check(string.Join(",", calls) == "held,held,buff", "낮-9: an eat right after another (< BuffReadSeconds) waits for its buff — got " + string.Join(",", calls));
-            Program.Check(!AICombatDecide.EatJustAte(-1f, P) && !AICombatDecide.EatJustAte(P.BuffReadSeconds, P) && AICombatDecide.EatJustAte(0f, P),
-                "낮-9: no eat yet, or one BuffReadSeconds ago or more — not held");
+            Program.Check(!AICombatDecide.EatJustAte(-1f, P) && !AICombatDecide.EatJustAte(P.BuffReadSeconds, P) && AICombatDecide.EatJustAte(0f, P)
+                && !AICombatDecide.EatJustAteFor(true, 0.1f, -1f, P)
+                && !AICombatDecide.EatJustAteFor(true, 0.1f, P.BuffReadSeconds, P)
+                && AICombatDecide.EatJustAteFor(true, 0.1f, 0.1f, P)
+                && AICombatDecide.EatJustAteFor(false, 0.1f, -1f, P)
+                && AICombatDecide.EatJustAteFor(false, 0.1f, 0.1f, P),
+                "낮-9: EatJustAteFor allows instant potion right after normal food while holding regular food and holding instant potion during instant potion settle");
             string kit9 = Code(Src("AICombatScriptSkill.Kit.cs"));
-            int iE = kit9.IndexOf("if (!c.Eat) return eo;"), iJ = kit9.IndexOf("if (AICombatDecide.EatJustAte(ateAgo, P))"), iH = kit9.IndexOf("_ceSlot = AICombatArms.ToHotbar(");
-            Program.Check(iE > 0 && iJ > iE && iH > iJ && kit9.Contains("float ateAgo = AIVitals.LastAteAgo(now);"),
-                "낮-9 wiring: after the rows say eat, before the food moves — the last eat of any food (AIVitals.NoteAte: the model's and the script's)");
+            int iE = kit9.IndexOf("if (!c.Eat) return eo;"), iJ = kit9.IndexOf("if (AICombatDecide.EatJustAteFor(isInstantPot, ateAgo, potAgo, P))"), iH = kit9.IndexOf("_ceSlot = AICombatArms.ToHotbar(");
+            Program.Check(iE > 0 && iJ > iE && iH > iJ
+                && kit9.Contains("float ateAgo = AIVitals.LastAteAgo(now);")
+                && kit9.Contains("float potAgo = AIVitals.LastInstantPotionAteAgo(now);")
+                && kit9.Contains("AICombatDecide.EatJustAteFor(f.FoodMed && !f.FoodHot, AIVitals.LastAteAgo(now), AIVitals.LastInstantPotionAteAgo(now), P)"),
+                "낮-9 wiring: EatStep and PrepareNonCombatEat gate eats with EatJustAteFor using LastAteAgo and LastInstantPotionAteAgo");
         }
 
         string kit = Code(Src("AICombatScriptSkill.Kit.cs")), arms = Code(Src("AICombatArms.cs"));

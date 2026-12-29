@@ -18,7 +18,10 @@ import {
   extractSnapshot, formatStateDelta, formatEventDigest, buildRecoveryPrefix, parseStrategyJson,
   renderStrategyBlock, renderStrategyCompactBlock, renderSurfaceSystemTail, applyStrategyLasting, freezeStrategyInput, createStrategy,
   estimateStrategyCostUsd, resolveLookupRound, renderGearBlock, unseenGear, normalizeAreaInQueryString, extractBlockedSurfaceRecalls,
+  renderMemoIndex, renderWatchFeedbackBlock, renderStaleMemosReviewBlock, stripEphemeralStrategyBlocks,
 } from '../strategy.mjs';
+import { isWatchActive, isWatchDropped } from '../strategy-watch.mjs';
+import { createStrategyStore } from '../strategy-store.mjs';
 import { gearFacts, makePlanBody } from './report-fixture.mjs';
 import { readGearFacts } from '../gearfacts.mjs';
 import { readObsFacts } from '../obsfacts.mjs';
@@ -1030,8 +1033,9 @@ const itemNames = createItemNames(game);
         && BRIEF_TPL.includes('team.members') && BRIEF_TPL.includes('협동 게시판(coop)')
         && BRIEF_TPL.includes('lookup 배열에 묶어 조회')
         && !BRIEF_TPL.includes('말씀')
-        && BRIEF_TPL.includes('"direction"') && BRIEF_TPL.includes('"standing"') && BRIEF_TPL.includes(queryGuide()) && BRIEF_TPL.includes('"memos"(심층 메모 목차)'),
-        'strategy-brief.md uses peer tone (no 말씀), reflects bag_free/broad-watch rules, preserves 수리/강화/분해 +15% fact, team.members/coop boundary, batched lookup, and surface context/boundaries');
+        && BRIEF_TPL.includes('"direction"') && BRIEF_TPL.includes('"standing"') && BRIEF_TPL.includes(queryGuide()) && BRIEF_TPL.includes('"memos"(심층 메모 목차)')
+        && BRIEF_TPL.includes('"drop_watches"') && BRIEF_TPL.includes('{"q":"memos"') && BRIEF_TPL.includes('all":true'),
+        'strategy-brief.md uses peer tone (no 말씀), reflects bag_free/broad-watch/drop_watches/memo-search rules, preserves 수리/강화/분해 +15% fact, team.members/coop boundary, batched lookup, and surface context/boundaries');
 
       const W7 = 'f'.repeat(32);
       fs.mkdirSync(path.join(aiRoot, W7, 'claude'), { recursive: true });
@@ -1308,8 +1312,8 @@ const itemNames = createItemNames(game);
           || Object.entries(game.nodes).find(([k, n]) => k.startsWith('o:') && n.type === 'Creature' && n.hp > 0);
         if (unseenBossEntry) {
           const [ubKey, ubNode] = unseenBossEntry;
-          const makeCreatureTestCtx = (seenSet) => {
-            const v = { open: new Set([ubKey]), seen: seenSet, stations: new Set(), recipes: new Set(), drops: [] };
+          const makeCreatureTestCtx = (seenSet, foughtSet = undefined) => {
+            const v = { open: new Set([ubKey]), seen: seenSet, ...(foughtSet ? { fought: foughtSet } : {}), stations: new Set(), recipes: new Set(), drops: [] };
             const evRow = { id: 1, kind: 'chat', role: 'host', from: '<user>', text: `${ubNode.ko || ubNode.name} 조심해`, t: 1700000000, play: 50, keys: [ubKey], named: [ubKey] };
             const areaRow = { id: 2, kind: 'area_enter', area: 'Larva', first: true, t: 1700000010, play: 60, keys: ['area:Larva'] };
             return {
@@ -1335,7 +1339,8 @@ const itemNames = createItemNames(game);
           };
           linksFollow(false);   // (the stub store has events only: no places, no heard lines)
           const unseenCtx = makeCreatureTestCtx(new Set());
-          const seenCtx = makeCreatureTestCtx(new Set([ubKey]));
+          const seenOnlyCtx = makeCreatureTestCtx(new Set([ubKey]));   // manual view with no fought property: defensive chaining
+          const foughtCtx = makeCreatureTestCtx(new Set([ubKey]), new Set([ubKey]));
           const selfAboutRes = resolveLookupRound([{ q: 'about', key: ubKey }], {
             game, itemNames, queryCtx: unseenCtx,
             linkEnv: { game, allowedObjects: new Set(), hostMentionedObjects: new Set() },
@@ -1344,8 +1349,12 @@ const itemNames = createItemNames(game);
             game, itemNames, queryCtx: unseenCtx,
             linkEnv: { game, allowedObjects: new Set(), hostMentionedObjects: new Set([ubKey]) },
           });
-          const seenAboutRes = resolveLookupRound([{ q: 'about', target: ubKey }], {
-            game, itemNames, queryCtx: seenCtx,
+          const seenOnlyAboutRes = resolveLookupRound([{ q: 'about', target: ubKey }], {
+            game, itemNames, queryCtx: seenOnlyCtx,
+            linkEnv: { game, allowedObjects: new Set([ubKey]), hostMentionedObjects: new Set() },
+          });
+          const foughtAboutRes = resolveLookupRound([{ q: 'about', target: ubKey }], {
+            game, itemNames, queryCtx: foughtCtx,
             linkEnv: { game, allowedObjects: new Set([ubKey]), hostMentionedObjects: new Set() },
           });
           const clayAreaAboutRes = resolveLookupRound([{ q: 'about', target: 'area:점토 동굴' }], {
@@ -1357,10 +1366,11 @@ const itemNames = createItemNames(game);
             && !selfAboutRes.text.includes(String(ubNode.hp))
             && !hostNamedAboutRes.log[0]?.err && hostNamedAboutRes.log[0]?.hits >= 1
             && !hostNamedAboutRes.text.includes('(체력 ')
-            && seenAboutRes.text.includes('(체력 ') && seenAboutRes.text.includes(String(ubNode.hp))
+            && !seenOnlyAboutRes.log[0]?.err && !seenOnlyAboutRes.text.includes('(체력 ')
+            && foughtAboutRes.text.includes('(체력 ') && foughtAboutRes.text.includes(String(ubNode.hp))
             && !clayAreaAboutRes.log[0]?.blocked_why && clayAreaAboutRes.text.includes('area:Larva'),
-            'Creature about guard: blocks unseen alternate-key lookup, says no HP of an unseen one while keeping seen HP, and never blocks area:점토 동굴 (area:Larva)',
-            JSON.stringify({ self: selfAboutRes.text, hostNamed: hostNamedAboutRes.text, seen: seenAboutRes.text, clay: clayAreaAboutRes.text }));
+            'Creature about guard: blocks unseen alternate-key lookup, hides HP until fought (including manual view without fought), shows HP when fought, and never blocks area:점토 동굴 (area:Larva)',
+            JSON.stringify({ self: selfAboutRes.text, hostNamed: hostNamedAboutRes.text, seenOnly: seenOnlyAboutRes.text, fought: foughtAboutRes.text, clay: clayAreaAboutRes.text }));
         }
 
         // (5-4) Spoiler source separation + exact C# rejected-plan predicate + teammate-directed host chat + seq-based pending obs + API wrap-up + A->A->B lookup + draft memo replacement
@@ -1754,7 +1764,7 @@ const itemNames = createItemNames(game);
   });
   const run = async (deep, answer) => {
     reply = answer; clock += 60_000;
-    const side = { gear: readGearFacts(gearFacts(deep ? { deep } : {})) };
+    const side = { gear: readGearFacts(gearFacts({ ...(deep ? { deep } : {}), empty_slots: ['head', 'ring1', 'ring2'] })) };
     const frozen = freezeStrategyInput({ ctx: null, side, game, itemNames, root: aiRoot, world: W, member: 'claude', memberName: 'Claude',
       report: { state: { body: { me: { tile: '0,0' } } } }, reportId: 1, recvAt: clock, reasons: ['periodic'] });
     const rename = fs.renameSync;
@@ -1824,10 +1834,10 @@ const itemNames = createItemNames(game);
   const rStock = await run(deepOf({ at: 1410, applied: a3, new: [], stock }), (turn) => (turn.includes('[조회 결과]')
     ? { gear_stock: { g88: 2, g93: 0, g999: 1, 88: 1, g94: -1, g95: '2' } } : { lookup: ['gear:chest'] }));
   const kept4 = deepReply(a3), log4 = fs.readFileSync(path.join(logsDir, LOG_FILE), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).at(-1);
-  ok(rStock.ok && turns.at(-2).includes('[장비]\n기지 상자 자리 부족: 378칸 중 빈칸 27') && turns.at(-1).includes('[상자 장비 15개 · 품목 2가지]\ng88 ') && kept4.gear.length === 1
+  ok(rStock.ok && turns.at(-2).includes('[장비]\n빈 칸: 머리, 반지 2칸\n기지 상자 자리 부족: 378칸 중 빈칸 27') && turns.at(-1).includes('[상자 장비 15개 · 품목 2가지]\ng88 ') && kept4.gear.length === 1
     && JSON.stringify(kept4.gear[0].stock) === JSON.stringify({ at: 1410, keep: [{ id: 'g88', item: 'SnowmanHelm', n: 2 }, { id: 'g93', item: 'IronHelm', n: 0 }] })
     && kept4.gear[0].pieces.length === 0 && log4.gear_stock_saved === 2 && JSON.stringify(log4.gear_dropped) === '["g999"]',
-    'gear_stock alone is saved with the items and the time of the list; a number in no list and a bad form are left out; gear:chest gives the list', JSON.stringify(kept4));
+    'gear_stock alone is saved with the items and the time of the list; a number in no list and a bad form are left out; gear:chest gives the list; the empty slots stand before the lines of the lists', JSON.stringify(kept4));
   const a4 = kept4.gear[0].at;
   const rDraft = await run(deepOf({ at: 1420, applied: a4, new: [], stock }), (turn) => (turn.includes('[조회 결과]') ? { keep_goal: true, gear_stock: {} } : { lookup: ['gear:chest'], gear_stock: { g88: 1 } }));
   const drafted = deepReply(a4), a5 = drafted.gear[0]?.at;
@@ -1839,7 +1849,7 @@ const itemNames = createItemNames(game);
   await run(deepOf({ at: 1440, applied: a5 }), () => ({ keep_goal: true, gear: [keep412] }));
 
   await run(deepOf({ at: 1445, seen: 0, first: true, applied: a5 }), () => ({ keep_goal: true }));
-  ok(!turns.at(-1).includes('[장비]'), 'a queued turn whose report was made before the mod heard: the list shown last turn is not in it');
+  ok(!turns.at(-1).includes('\n- g412 '), 'a queued turn whose report was made before the mod heard: the list shown last turn is not in it');
 
   // the session not saved: nothing of that turn goes out
   const before = JSON.stringify(deepReply(a2)); failSave = true;
@@ -2942,6 +2952,1065 @@ const itemNames = createItemNames(game);
     && stAfterClear.latest_brief.brief_rev === 4 && stAfterClear.latest_brief.action_rules.length === 0,
     'sameGoal action_rules lifecycle: updates brief_rev on change, inherits with invariant brief_rev when omitted, clears on explicit []',
     JSON.stringify({ set: stAfterSet.latest_brief, inh: stAfterInherit.latest_brief, clr: stAfterClear.latest_brief }));
+}
+
+// ---- Deep retreat parameter: standalone update/clear, lookup carryover, deepReply watermark, death zero-clear & async race protection
+{
+  const rw = 'e'.repeat(32);
+  const rRoot = path.join(T, 'retreat-e2e', 'AIPlayers');
+  const rLogs = path.join(T, 'retreat-e2e', 'logs');
+  const rHome = path.join(T, 'retreat-e2e', 'home');
+  const rDir = path.join(rRoot, rw, 'claude');
+  const rStateFile = path.join(rDir, STATE_FILE);
+  fs.mkdirSync(rDir, { recursive: true });
+  fs.mkdirSync(rLogs, { recursive: true });
+
+  // parseStrategyJson: standalone retreat update, explicit null/{} clear, all-invalid ignored, {hits:null} not clear, drops recorded
+  const pStandalone = parseStrategyJson(JSON.stringify({ retreat: { hp_pct: 50, min_potions: 2, ally_down: 5 } }));
+  const pNull = parseStrategyJson(JSON.stringify({ retreat: null }));
+  const pEmpty = parseStrategyJson(JSON.stringify({ retreat: {} }));
+  const pAllNullKey = parseStrategyJson(JSON.stringify({ retreat: { hits: null } }));
+  const pKeepNullKey = parseStrategyJson(JSON.stringify({ keep_goal: true, retreat: { hits: null } }));
+  const pPartialDrop = parseStrategyJson(JSON.stringify({ retreat: { hp_pct: 50, bad_key: 1 } }));
+  const pAllBad = parseStrategyJson(JSON.stringify({ retreat: { hp_pct: 99, bogus: 1 } }));
+  ok(pStandalone && !pStandalone.invalidFinal && pStandalone.hasExplicitRetreat && !pStandalone.retreatClear
+    && pStandalone.retreatPatch.hp_pct === 50 && pStandalone.retreatPatch.min_potions === 2 && pStandalone.retreatPatch.ally_down === 5
+    && pNull && !pNull.invalidFinal && pNull.hasExplicitRetreat && pNull.retreatClear
+    && pEmpty && !pEmpty.invalidFinal && pEmpty.hasExplicitRetreat && pEmpty.retreatClear
+    && pAllNullKey === null
+    && pKeepNullKey && !pKeepNullKey.hasExplicitRetreat && !pKeepNullKey.retreatClear
+    && pPartialDrop && pPartialDrop.hasExplicitRetreat && pPartialDrop.retreatPatch.hp_pct === 50 && pPartialDrop.retreatDrops.length === 1
+    && pAllBad === null,
+    'parseStrategyJson accepts standalone retreat update and null/{} clear, treats {hits:null} as no-op, and records retreatDrops');
+
+  let clock = 1_766_931_600_000;
+  let llmResponder = async () => ({ ok: true, text: '{}', ms: 5, model: 'm', effort: 'low', way: 'claude-cli', session_id: 'ret-1', usage: { input: 100, output: 20 } });
+  const rTurns = [];
+  const rStrat = createStrategy({
+    root: rRoot, logsDir: rLogs, home: rHome, game, itemNames,
+    cfg: { upperStrategy: { on: true, members: ['claude'] } },
+    table: makeTable({}),
+    now: () => clock,
+    llmCall: async (o) => {
+      rTurns.push(o.turn);
+      return await llmResponder(o);
+    },
+  });
+  const mkFrozen = (recvAt, reportExtra = {}) => freezeStrategyInput({
+    ctx: null, game, itemNames, root: rRoot, world: rw, member: 'claude', memberName: 'Claude',
+    report: { state: { work: reportExtra, body: { me: { tile: '0,0' } }, world: {} } },
+    reportId: 1, recvAt, reasons: ['periodic'],
+  });
+
+  // 1. Seed initial brief, then standalone retreat update & lookup round carryover
+  llmResponder = async () => ({ ok: true, text: JSON.stringify({ keep_goal: false, goal: '보스 공략', roadmap: ['준비'], why: '도전', done_when: '처치', cautions: [] }), ms: 5, model: 'm', effort: 'low', way: 'claude-cli', session_id: 'ret-1', usage: { input: 100, output: 20 } });
+  await rStrat.runOnce(mkFrozen(clock), { sync: false, allowLookup: true });
+
+  clock += 60_000;
+  llmResponder = async (o) => ({
+    ok: true,
+    text: JSON.stringify(o.turn.includes('[조회 결과]') ? { keep_goal: true } : { lookup: ['memos'], retreat: { hp_pct: 0, hits: 0, potion_pct: 60 } }),
+    ms: 5, model: 'm', effort: 'low', way: 'claude-cli', session_id: 'ret-1', usage: { input: 100, output: 20 },
+  });
+  const rSet = await rStrat.runOnce(mkFrozen(clock), { sync: false, allowLookup: true });
+  const d1 = rStrat.deepReply({ world: rw, member: 'claude', retreatApplied: 0 });
+  const appliedAt1 = d1.retreat?.at || 0;
+  const d1After = rStrat.deepReply({ world: rw, member: 'claude', retreatApplied: appliedAt1 });
+  ok(rSet.ok && appliedAt1 > 0
+    && JSON.stringify(d1.retreat.patch) === JSON.stringify({ hp_pct: 0, hits: 0, potion_pct: 60 })
+    && !('retreat' in d1After),
+    'deep retreat written across lookup round is delivered by deepReply until retreatApplied catches up',
+    JSON.stringify({ d1, d1After }));
+
+  // 2. beforePlan receives mod death zero-clear: removes only hp_pct:0 / hits:0 from strategy-state.json while keeping potion_pct:60 (idempotent)
+  const deathMs = clock + 10_000;
+  await rStrat.beforePlan({
+    body: { world: rw, report_id: 2, report: { wake: { trigger: 'back_up' }, state: { work: {}, body: { me: { tile: '0,0' } }, world: {} } } },
+    side: { goal: { retreat_deep: { applied: appliedAt1, zero_cleared_at: deathMs, cleared_keys: ['hp_pct', 'hits'] } } },
+    ctx: null, member: 'claude', memberName: 'Claude',
+  });
+  const stAfterZero = JSON.parse(fs.readFileSync(rStateFile, 'utf8'));
+  const dAfterZero = rStrat.deepReply({ world: rw, member: 'claude', retreatApplied: 0 });
+  ok(JSON.stringify(stAfterZero.retreat_out.patch) === JSON.stringify({ potion_pct: 60 })
+    && stAfterZero.retreat_zero_cleared.at === deathMs
+    && JSON.stringify(stAfterZero.retreat_zero_cleared.keys) === '["hp_pct","hits"]'
+    && JSON.stringify(dAfterZero.retreat.patch) === JSON.stringify({ potion_pct: 60 }),
+    'beforePlan idempotently clears only hp_pct:0 and hits:0 from disk and keeps potion_pct:60',
+    JSON.stringify(stAfterZero));
+
+  // 3. formatStateDelta exposes both active deep retreat and unseen death zero-clear notice; after turn commits, seen_rev suppresses repeat
+  clock = deathMs + 30_000;
+  llmResponder = async () => ({ ok: true, text: JSON.stringify({ keep_goal: true }), ms: 5, model: 'm', effort: 'low', way: 'claude-cli', session_id: 'ret-1', usage: { input: 100, output: 20 } });
+  await rStrat.runOnce(mkFrozen(clock, { retreat: 'potion_pct=60 (심층 고정)' }), { sync: false, allowLookup: false });
+  const turnSeenZero = rTurns.at(-1);
+  clock += 30_000;
+  await rStrat.runOnce(mkFrozen(clock, { retreat: 'potion_pct=60 (심층 고정)' }), { sync: false, allowLookup: false });
+  const turnAfterSeen = rTurns.at(-1);
+  ok(turnSeenZero.includes('현재 도주·물약 고정 기준(retreat): potion_pct=60')
+    && turnSeenZero.includes('최근 쓰러짐 자동 해제(retreat):') && turnSeenZero.includes('hp_pct=0, hits=0 해제됨(기본값 복귀)')
+    && !turnAfterSeen.includes('최근 쓰러짐 자동 해제(retreat):'),
+    'formatStateDelta shows deep retreat and unseen death zero-clear once, then suppresses after seen_rev commit');
+
+  // 4. Async race guard:
+  //    (a) in-flight refresh started BEFORE death (sceneMs <= zero_cleared_at) returns hp_pct:0, hits:0, min_potions:1 -> 0 keys dropped, min_potions:1 kept
+  //    (b) in-flight refresh omitting retreat preserves disk-latest retreat_out after mid-flight beforePlan death zero-clear
+  clock += 30_000;
+  const preDeathScene = clock;
+  const midDeathMs = preDeathScene + 5_000;
+  llmResponder = async () => {
+    await rStrat.beforePlan({
+      body: { world: rw, report_id: 3, report: { wake: { trigger: 'back_up' }, state: { work: {}, body: { me: { tile: '0,0' } }, world: {} } } },
+      side: { goal: { retreat_deep: { applied: appliedAt1, zero_cleared_at: midDeathMs, cleared_keys: ['hp_pct', 'hits'] } } },
+      ctx: null, member: 'claude', memberName: 'Claude',
+    });
+    return { ok: true, text: JSON.stringify({ retreat: { hp_pct: 0, hits: 0, min_potions: 1 } }), ms: 5, model: 'm', effort: 'low', way: 'claude-cli', session_id: 'ret-1', usage: { input: 100, output: 20 } };
+  };
+  await rStrat.runOnce(mkFrozen(preDeathScene), { sync: false, allowLookup: false });
+  const stAfterRace1 = JSON.parse(fs.readFileSync(rStateFile, 'utf8'));
+  const raceLog = fs.readFileSync(path.join(rLogs, LOG_FILE), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).at(-1);
+  ok(JSON.stringify(stAfterRace1.retreat_out.patch) === JSON.stringify({ min_potions: 1 })
+    && JSON.stringify(raceLog.retreat_zero_race_dropped) === '["hp_pct","hits"]',
+    'executeRefresh drops hp_pct:0/hits:0 from stale pre-death scene response while preserving non-zero keys',
+    JSON.stringify({ st: stAfterRace1.retreat_out, log: raceLog.retreat_zero_race_dropped }));
+
+  // Race (b): seed hp_pct:0 on disk, start refresh omitting retreat, trigger beforePlan zero-clear mid-flight -> disk-latest cleared state preserved!
+  clock = midDeathMs + 20_000;
+  llmResponder = async () => ({ ok: true, text: JSON.stringify({ retreat: { hp_pct: 0, potion_pct: 55 } }), ms: 5, model: 'm', effort: 'low', way: 'claude-cli', session_id: 'ret-1', usage: { input: 100, output: 20 } });
+  await rStrat.runOnce(mkFrozen(clock), { sync: false, allowLookup: false });
+  const atBeforeOmitRace = JSON.parse(fs.readFileSync(rStateFile, 'utf8')).retreat_out.at;
+  clock += 10_000;
+  const omitDeathMs = clock + 2_000;
+  llmResponder = async () => {
+    await rStrat.beforePlan({
+      body: { world: rw, report_id: 4, report: { wake: { trigger: 'back_up' }, state: { work: {}, body: { me: { tile: '0,0' } }, world: {} } } },
+      side: { goal: { retreat_deep: { applied: atBeforeOmitRace, zero_cleared_at: omitDeathMs, cleared_keys: ['hp_pct'] } } },
+      ctx: null, member: 'claude', memberName: 'Claude',
+    });
+    return { ok: true, text: JSON.stringify({ keep_goal: true }), ms: 5, model: 'm', effort: 'low', way: 'claude-cli', session_id: 'ret-1', usage: { input: 100, output: 20 } };
+  };
+  await rStrat.runOnce(mkFrozen(clock), { sync: false, allowLookup: false });
+  const stAfterOmitRace = JSON.parse(fs.readFileSync(rStateFile, 'utf8'));
+  ok(JSON.stringify(stAfterOmitRace.retreat_out.patch) === JSON.stringify({ potion_pct: 55 }),
+    'executeRefresh omitting retreat preserves disk-latest retreat_out cleared mid-flight by beforePlan',
+    JSON.stringify(stAfterOmitRace.retreat_out));
+
+  // 5. Explicit standalone null clear persists tombstone patch: null with scene_at
+  clock = omitDeathMs + 20_000;
+  llmResponder = async () => ({ ok: true, text: JSON.stringify({ retreat: null }), ms: 5, model: 'm', effort: 'low', way: 'claude-cli', session_id: 'ret-1', usage: { input: 100, output: 20 } });
+  const rClear = await rStrat.runOnce(mkFrozen(clock), { sync: false, allowLookup: false });
+  const dClear = rStrat.deepReply({ world: rw, member: 'claude', retreatApplied: atBeforeOmitRace });
+  ok(rClear.ok && dClear.retreat && dClear.retreat.patch === null && dClear.retreat.at > atBeforeOmitRace && dClear.retreat.scene_at === clock,
+    'standalone retreat: null persists tombstone clear with scene_at and delivers patch: null via deepReply',
+    JSON.stringify(dClear));
+
+  // 6. Initial first-turn standalone retreat (no latest_brief yet) + retreat_dropped log + beforePlan scene_at strip with applied=0 (reconnect)
+  const rw2 = 'f'.repeat(32);
+  const rDir2 = path.join(rRoot, rw2, 'claude');
+  const rStateFile2 = path.join(rDir2, STATE_FILE);
+  fs.mkdirSync(rDir2, { recursive: true });
+  const initScene = clock + 10_000;
+  llmResponder = async () => ({ ok: true, text: JSON.stringify({ retreat: { hp_pct: 0, potion_pct: 65, typo_key: 7 } }), ms: 5, model: 'm', effort: 'low', way: 'claude-cli', session_id: 'ret-2', usage: { input: 100, output: 20 } });
+  const mkFrozen2 = (recvAt) => freezeStrategyInput({
+    ctx: null, game, itemNames, root: rRoot, world: rw2, member: 'claude', memberName: 'Claude',
+    report: { state: { work: {}, body: { me: { tile: '0,0' } }, world: {} } },
+    reportId: 1, recvAt, reasons: ['no_brief'],
+  });
+  const rInitAlone = await rStrat.runOnce(mkFrozen2(initScene), { sync: false, allowLookup: false });
+  const initLog = fs.readFileSync(path.join(rLogs, LOG_FILE), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).at(-1);
+  // Simulate reconnect with applied=0 and death after initScene: beforePlan must still strip hp_pct:0 via scene_at <= zero_cleared_at and preserve potion_pct:65
+  await rStrat.beforePlan({
+    body: { world: rw2, report_id: 2, report: { wake: { trigger: 'periodic' }, state: { work: {}, body: { me: { tile: '0,0' } }, world: {} } } },
+    side: { goal: { retreat_deep: { applied: 0, zero_cleared_at: initScene + 5_000, cleared_keys: ['hp_pct'] } } },
+    ctx: null, member: 'claude', memberName: 'Claude',
+  });
+  const st2AfterReconnect = JSON.parse(fs.readFileSync(rStateFile2, 'utf8'));
+  const d2Reconnect = rStrat.deepReply({ world: rw2, member: 'claude', retreatApplied: 0 });
+  ok(rInitAlone.ok && Array.isArray(initLog.retreat_dropped) && initLog.retreat_dropped.length === 1
+    && JSON.stringify(st2AfterReconnect.retreat_out.patch) === JSON.stringify({ potion_pct: 65 })
+    && JSON.stringify(d2Reconnect.retreat?.patch) === JSON.stringify({ potion_pct: 65 })
+    && d2Reconnect.retreat?.scene_at === initScene,
+    'initial standalone retreat without latest_brief succeeds, logs retreat_dropped, and reconnect beforePlan strips 0-key via scene_at while preserving non-zero keys',
+    JSON.stringify({ ok: rInitAlone.ok, dropped: initLog.retreat_dropped, st: st2AfterReconnect.retreat_out, deep: d2Reconnect.retreat }));
+}
+
+// ---- 12. Deep-Thought context limits (170k auto-compact / 196k lookup ceiling), room<=0 preemptive guard, usage:null estimate, custom compactTokens compatibility (S5-1~S5-4)
+{
+  const s5Root = path.join(T, 's5-context', 'AIPlayers');
+  const s5Logs = path.join(T, 's5-context', 'logs');
+  fs.mkdirSync(s5Logs, { recursive: true });
+
+  const mkS5World = (tag) => {
+    const w = tag.padEnd(32, '0').slice(0, 32);
+    fs.mkdirSync(path.join(s5Root, w, 'claude'), { recursive: true });
+    return w;
+  };
+  const mkS5Frozen = (w, recvAt, extra = {}) => freezeStrategyInput({
+    ctx: null, game, itemNames, root: s5Root, world: w, member: 'claude', memberName: 'Claude',
+    report: { state: { work: {}, body: { me: { tile: '0,0' } }, world: {} } },
+    reportId: 1, recvAt, reasons: ['periodic'], ...extra,
+  });
+
+  // S5-1: 170k compactLimit / 196k lookupLimit separation (168k -> 175k lookup succeeds -> 182k commits -> next turn auto-compacts)
+  const w1 = mkS5World('a51');
+  let clk1 = 1_800_400_000_000;
+  const s51Turns = [];
+  let s51Step = 0;
+  const stratS51 = createStrategy({
+    root: s5Root, logsDir: s5Logs, home: T,
+    cfg: { aiPlayers: s5Root, upperStrategy: { on: true, members: ['claude'] } },
+    table: makeTable({}), game, itemNames,
+    now: () => clk1,
+    llmCall: async (o) => {
+      s51Turns.push(o.turn);
+      s51Step++;
+      if (s51Step === 1) {
+        return {
+          ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 's51-a',
+          text: JSON.stringify({ keep_goal: false, roadmap: ['준비'], goal: '초기 목표', why: '시작', done_when: '완료', cautions: [], memos: [{ situation: '기록', text: '초기 메모', links: [] }] }),
+          usage: { input: 167900, output: 100 },
+        };
+      }
+      if (s51Step === 2) {
+        return {
+          ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 's51-a',
+          text: JSON.stringify({ lookup: ['memos'] }),
+          usage: { input: 174900, output: 100 },
+        };
+      }
+      if (s51Step === 3) {
+        return {
+          ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 's51-a',
+          text: JSON.stringify({ keep_goal: true }),
+          usage: { input: 181900, output: 100 },
+        };
+      }
+      return {
+        ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 's51-b',
+        text: JSON.stringify({ keep_goal: true }),
+        usage: { input: 12000, output: 100 },
+      };
+    },
+  });
+  const r51_1 = await stratS51.runOnce(mkS5Frozen(w1, clk1), { sync: false, allowLookup: true });
+  clk1 += 60_000;
+  const r51_2 = await stratS51.runOnce(mkS5Frozen(w1, clk1), { sync: false, allowLookup: true });
+  const sess51After2 = JSON.parse(fs.readFileSync(path.join(s5Root, w1, 'claude', SESSION_FILE), 'utf8'));
+  clk1 += 60_000;
+  const r51_3 = await stratS51.runOnce(mkS5Frozen(w1, clk1), { sync: false, allowLookup: true });
+  ok(r51_1.ok && r51_2.ok && r51_3.ok
+    && !s51Turns[1].includes('[세션 복원 기준점]')
+    && s51Turns[2].includes('[조회 결과]') && s51Turns[2].includes('초기 메모')
+    && sess51After2.last_context_tokens === 182000
+    && s51Turns[3].includes('[세션 복원 기준점]'),
+    'S5-1: 170k compactLimit / 196k lookupLimit separation allows 175k lookup commit at 182k and compacts on next turn',
+    JSON.stringify({ steps: s51Turns.length, t2HasLookup: s51Turns[2]?.includes('[조회 결과]'), t3Compact: s51Turns[3]?.includes('[세션 복원 기준점]'), tok: sess51After2.last_context_tokens }));
+
+  // S5-2: room <= 0 preemptively blocks both fresh and repeated lookups before gearAnswer/resolveLookupRound
+  const w2 = mkS5World('a52');
+  let clk2 = 1_800_410_000_000;
+  let gearTouched = 0;
+  const s52Turns = [];
+  let s52Mode = 'fresh_full';
+  let s52Call = 0;
+  const stratS52 = createStrategy({
+    root: s5Root, logsDir: s5Logs, home: T,
+    cfg: { aiPlayers: s5Root, upperStrategy: { on: true, members: ['claude'] } },
+    table: makeTable({}), game, itemNames,
+    now: () => clk2,
+    llmCall: async (o) => {
+      s52Turns.push(o.turn);
+      s52Call++;
+      if (s52Mode === 'fresh_full') {
+        if (s52Call === 1) {
+          return {
+            ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 's52-a',
+            text: JSON.stringify({ lookup: [{ q: 'gear', up: ['tough'] }] }),
+            usage: { input: 196500, output: 100 },
+          };
+        }
+        return {
+          ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 's52-a',
+          text: JSON.stringify({ keep_goal: false, roadmap: ['준비'], goal: '포화 뒤 정리 완료', why: '한도 도달', done_when: '완료', cautions: [], memos: [{ situation: '기록', text: '포화 테스트 메모', links: [] }] }),
+          usage: { input: 197000, output: 100 },
+        };
+      }
+      // repeat_full: round 1 succeeds at 150k, round 2 repeats the same query at 196.5k (room <= 0), round 3 finishes
+      if (s52Call === 1) {
+        return {
+          ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 's52-b',
+          text: JSON.stringify({ lookup: ['memos'] }),
+          usage: { input: 150000, output: 100 },
+        };
+      }
+      if (s52Call === 2) {
+        return {
+          ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 's52-b',
+          text: JSON.stringify({ lookup: ['memos'] }),
+          usage: { input: 196500, output: 100 },
+        };
+      }
+      return {
+        ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 's52-b',
+        text: JSON.stringify({ keep_goal: true }),
+        usage: { input: 197000, output: 100 },
+      };
+    },
+  });
+  const trapGearSide = { gear: { get calc() { gearTouched++; return { mine: [], last: {}, sets: [] }; } } };
+  const r52Fresh = await stratS52.runOnce(mkS5Frozen(w2, clk2, { side: trapGearSide }), { sync: false, allowLookup: true });
+  const logsAfterFresh = fs.readFileSync(path.join(s5Logs, LOG_FILE), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const freshLog = logsAfterFresh.at(-1);
+  const freshQLog = freshLog?.lookup_rounds?.[0]?.queries?.[0];
+
+  s52Mode = 'repeat_full';
+  s52Call = 0;
+  const repeatTurnStart = s52Turns.length;
+  clk2 += 60_000;
+  const r52Repeat = await stratS52.runOnce(mkS5Frozen(w2, clk2), { sync: false, allowLookup: true });
+  const repeatLog = fs.readFileSync(path.join(s5Logs, LOG_FILE), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).at(-1);
+  const repeatQLog = repeatLog?.lookup_rounds?.[1]?.queries?.[0];
+  ok(r52Fresh.ok && gearTouched === 0
+    && s52Turns[1].includes('196000 토큰') && !s52Turns[1].includes('더 좁게')
+    && freshQLog && typeof freshQLog.q === 'object' && freshQLog.q.q === 'gear' && freshQLog.sent === false && freshQLog.err === 'context_full'
+    && r52Repeat.ok
+    && s52Turns[repeatTurnStart + 2].includes('196000 토큰') && !s52Turns[repeatTurnStart + 2].includes('동일한 질의가 반복')
+    && repeatQLog && repeatQLog.q === 'memos' && repeatQLog.sent === false && repeatQLog.err === 'context_full',
+    'S5-2: room<=0 blocks fresh and repeated lookups preemptively without calling gearAnswer, preserves original q object and err:context_full, and avoids narrowNote',
+    JSON.stringify({ gearTouched, freshQLog, repeatQLog, repeatNotice: s52Turns[repeatTurnStart + 2]?.slice(0, 140) }));
+
+  // S5-3: usage: null updates lastContextTokens via meter.estimate() without double-counting system.length on resumed turn, and triggers auto-compact at >= 170k
+  const w3 = mkS5World('a53');
+  let clk3 = 1_800_420_000_000;
+  const s53Turns = [];
+  let s53SysLen = 0;
+  const s53R2Text = JSON.stringify({ keep_goal: true, free: 'x'.repeat(8000) });
+  let s53Step = 0;
+  const stratS53 = createStrategy({
+    root: s5Root, logsDir: s5Logs, home: T,
+    cfg: { aiPlayers: s5Root, upperStrategy: { on: true, members: ['claude'] } },
+    table: makeTable({}), game, itemNames,
+    now: () => clk3,
+    llmCall: async (o) => {
+      s53Turns.push(o.turn);
+      if (o.system) s53SysLen = o.system.length;
+      s53Step++;
+      if (s53Step === 1) {
+        return {
+          ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 's53-a',
+          text: JSON.stringify({ keep_goal: false, roadmap: ['준비'], goal: '추정 토큰 테스트', why: '시작', done_when: '완료', cautions: [] }),
+          usage: { input: 165000, output: 100 },
+        };
+      }
+      if (s53Step === 2) {
+        return {
+          ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 's53-a',
+          text: s53R2Text,
+          usage: null,
+        };
+      }
+      return {
+        ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 's53-b',
+        text: JSON.stringify({ keep_goal: true }),
+        usage: { input: 10000, output: 100 },
+      };
+    },
+  });
+  const r53_1 = await stratS53.runOnce(mkS5Frozen(w3, clk3), { sync: false, allowLookup: true });
+  clk3 += 60_000;
+  const r53_2 = await stratS53.runOnce(mkS5Frozen(w3, clk3), { sync: false, allowLookup: true });
+  const sess53After2 = JSON.parse(fs.readFileSync(path.join(s5Root, w3, 'claude', SESSION_FILE), 'utf8'));
+  const expectedS53Tok = 165100 + Math.ceil((s53Turns[1].length + s53R2Text.length) * 0.9);
+  clk3 += 60_000;
+  const r53_3 = await stratS53.runOnce(mkS5Frozen(w3, clk3), { sync: false, allowLookup: true });
+  ok(r53_1.ok && r53_2.ok && r53_3.ok
+    && s53SysLen > 500
+    && sess53After2.last_context_tokens === expectedS53Tok
+    && sess53After2.last_context_tokens >= 170000
+    && !s53Turns[1].includes('[세션 복원 기준점]')
+    && s53Turns[2].includes('[세션 복원 기준점]'),
+    'S5-3: usage:null accumulates lastContextTokens via meter.estimate() without double-counting system prompt on resume, and triggers auto-compact at >=170k',
+    JSON.stringify({ estTokens: sess53After2.last_context_tokens, expectedS53Tok, s53SysLen, t2Compact: s53Turns[2]?.includes('[세션 복원 기준점]') }));
+
+  // S5-4: custom compactTokens (55000) keeps compactLimit === lookupLimit === 55000 for backward compatibility
+  const w4 = mkS5World('a54');
+  let clk4 = 1_800_430_000_000;
+  const s54Turns = [];
+  let s54Step = 0;
+  const stratS54 = createStrategy({
+    root: s5Root, logsDir: s5Logs, home: T,
+    cfg: { aiPlayers: s5Root, upperStrategy: { on: true, members: ['claude'], compactTokens: 55000 } },
+    table: makeTable({}), game, itemNames,
+    now: () => clk4,
+    llmCall: async (o) => {
+      s54Turns.push(o.turn);
+      s54Step++;
+      if (s54Step === 1) {
+        return {
+          ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 's54-a',
+          text: JSON.stringify({ lookup: ['memos'] }),
+          usage: { input: 55500, output: 100 },
+        };
+      }
+      if (s54Step === 2) {
+        return {
+          ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 's54-a',
+          text: JSON.stringify({ keep_goal: false, roadmap: ['준비'], goal: '커스텀 한도 목표', why: '테스트', done_when: '완료', cautions: [] }),
+          usage: { input: 55600, output: 100 },
+        };
+      }
+      return {
+        ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 's54-b',
+        text: JSON.stringify({ keep_goal: true }),
+        usage: { input: 5000, output: 100 },
+      };
+    },
+  });
+  const r54_1 = await stratS54.runOnce(mkS5Frozen(w4, clk4), { sync: false, allowLookup: true });
+  clk4 += 60_000;
+  const r54_2 = await stratS54.runOnce(mkS5Frozen(w4, clk4), { sync: false, allowLookup: true });
+  ok(r54_1.ok && r54_2.ok
+    && s54Turns[1].includes('55000 토큰')
+    && s54Turns[2].includes('[세션 복원 기준점]'),
+    'S5-4: custom compactTokens applies identically to lookupLimit and compactLimit',
+    JSON.stringify({ notice: s54Turns[1]?.slice(0, 120), compacted: s54Turns[2]?.includes('[세션 복원 기준점]') }));
+}
+
+// ---- 1229-S8: 0-token watch prompt, lossless watchEvents 2-phase commit, drop_watches, sameActive dedup, unified memo search ----
+{
+  const s8Root = path.join(T, 's8-root');
+  const s8Logs = path.join(T, 's8-logs');
+  fs.mkdirSync(s8Logs, { recursive: true });
+  const mkS8World = (hex) => {
+    const w = hex.repeat(16).slice(0, 32);
+    fs.mkdirSync(path.join(s8Root, w, 'claude'), { recursive: true });
+    return w;
+  };
+  const mkS8Frozen = (world, clk, playSec = 1000, reasons = ['periodic']) => freezeStrategyInput({
+    ctx: { play: playSec, store: { meta: () => ({ play: playSec, hostName: 'Luminous' }), rows: () => [] } },
+    side: null, game, itemNames, root: s8Root, world, member: 'claude', memberName: 'Claude',
+    names: { claude: 'Claude' },
+    report: {
+      wake: { trigger: 'periodic' }, timeline: [],
+      state: { work: {}, body: { me: { hp: '200/200', tile: '0,0' } }, world: { host: { name: 'Luminous' } } },
+    },
+    reportId: 1, recvAt: clk, reasons, lastingEnabled: false,
+  });
+
+  // 1. 0-token dormant watch prompt (normal turn + compact recovery + legacy completed_exchanges stripping)
+  const wZero = mkS8World('b1');
+  const dormantMemos = Array.from({ length: 20 }, (_, i) => ({
+    id: `m${i + 1}`, rev: 1, at_utc: '2026-12-29T00:00:00Z', at_text: '12/29 00:00', play_sec: 100,
+    situation: '탐험', text: `휴면 조건 ${i + 1}`, links: [],
+    watch: { do: ['explore'], scope: 'always', note: `주의 ${i + 1}` },
+  }));
+  fs.writeFileSync(path.join(s8Root, wZero, 'claude', MEMOS_FILE), dormantMemos.map((m) => JSON.stringify(m)).join('\n') + '\n');
+  fs.writeFileSync(path.join(s8Root, wZero, 'claude', STATE_FILE), JSON.stringify({
+    v: 1, rev: 1, last_refresh_ms: 1000,
+    latest_brief: { id: 's1', rev: 1, brief_rev: 1, goal: '탐험', roadmap: ['탐험'] },
+  }, null, 1) + '\n');
+  fs.writeFileSync(path.join(s8Root, wZero, 'claude', SESSION_FILE), JSON.stringify({
+    v: 1, rev: 1, way: 'claude-cli', model: 'claude-opus-5-6', cli_session_id: 's8-z',
+    last_call_ms: 1000, last_context_tokens: 180000, turn_count: 2,
+    completed_exchanges: [{
+      user: '[시각·계기] 12/29\n\n[걸려 있는 재확인 조건]\n- m1 [행동:explore]: 옛 상시 표기\n\n[지난 구간 재확인 조건(watch) 반응 로그]\n- m1\n\n[상태]\n내 몸: 체력 200',
+      assistant: '{"keep_goal":true}',
+    }],
+  }, null, 1) + '\n');
+  const zeroTurns = [];
+  const stratZero = createStrategy({
+    root: s8Root, logsDir: s8Logs, home: T,
+    cfg: { aiPlayers: s8Root, upperStrategy: { on: true, members: ['claude'] } },
+    table: makeTable({}), game, itemNames, now: () => 2000,
+    llmCall: async (o) => {
+      zeroTurns.push(o.turn);
+      return { ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 's8-z2', text: '{"keep_goal":true}', usage: { input: 2000, output: 50 } };
+    },
+  });
+  const rZero1 = await stratZero.runOnce(mkS8Frozen(wZero, 2000, 500), { sync: false, allowLookup: false });
+  const rZero2 = await stratZero.runOnce(mkS8Frozen(wZero, 3000, 600), { sync: false, allowLookup: false });
+  const strippedCheck = stripEphemeralStrategyBlocks('[시각]\n\n[걸려 있는 재확인 조건]\nx\n\n[지난 구간 재확인 조건(watch) 반응 로그]\ny\n\n[상태]\nz');
+  ok(rZero1.ok && rZero2.ok
+    && zeroTurns[0].includes('[세션 복원 기준점]')
+    && !zeroTurns[0].includes('[걸려 있는 재확인 조건]')
+    && !zeroTurns[0].includes('[지난 구간 재확인 조건(watch) 반응 로그]')
+    && !zeroTurns[1].includes('[걸려 있는 재확인 조건]')
+    && strippedCheck === '[시각]\n\n[상태]\nz',
+    '1229-S8 zero-token watches: 20 dormant watches emit 0 chars on normal & compact recovery turns and strip legacy/ephemeral blocks');
+
+  // 2. watchEvents 2-phase commit lossless 7 paths
+  // Path 1 (fail/parse/stale preserves) + Path 2 (concurrent seq > takenMaxSeq preserved) + Path 3 (restart) + Path 4 (compact recovery + strip)
+  const wLoss = mkS8World('b2');
+  fs.writeFileSync(path.join(s8Root, wLoss, 'claude', MEMOS_FILE), JSON.stringify({
+    id: 'm58', rev: 1, at_utc: '2026-12-29T00:00:00Z', at_text: '12/29 00:00', play_sec: 100,
+    situation: '기지', text: '기지 벽 열림 10칸 확인 필요', links: [],
+    watch: { do: ['hunt', 'goto'], scope: 'always', expires_play_sec: 166600, note: '기지 벽 확인' },
+  }) + '\n');
+  fs.writeFileSync(path.join(s8Root, wLoss, 'claude', STATE_FILE), JSON.stringify({
+    v: 1, rev: 1, last_refresh_ms: 1000,
+    latest_brief: { id: 's1', rev: 1, brief_rev: 1, goal: '보스전', roadmap: ['보스전'] },
+  }, null, 1) + '\n');
+
+  let lossStep = 0;
+  const lossTurns = [];
+  let stratLoss = null;
+  const makeLossStrat = () => createStrategy({
+    root: s8Root, logsDir: s8Logs, home: T,
+    cfg: { aiPlayers: s8Root, upperStrategy: { on: true, members: ['claude'] } },
+    table: makeTable({}), game, itemNames, now: () => 5000 + lossStep * 1000,
+    llmCall: async (o) => {
+      lossTurns.push(o.turn);
+      lossStep++;
+      if (lossStep === 1) {
+        return { ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 'l-1', text: 'NOT_JSON', usage: { input: 1000, output: 20 } };
+      }
+      if (lossStep === 2) {
+        // Concurrent watch event arrives mid-flight while turn 2 is executing!
+        stratLoss.afterPlan({
+          body: { world: wLoss, report_id: 22, report: { wake: { trigger: 'periodic' }, timeline: [], state: { work: {}, body: { me: { tile: '0,0' } }, world: {} } } },
+          ctx: null, member: 'claude', memberName: 'Claude', recvAt: 9000, accepted: true,
+          answer: { decision: 'set', goal: { do: 'hunt', item: 'BossLarva' }, why: '동시 유입 유지' },
+          watchLog: { matched: ['m58'], reasked: true, reask_ok: true, changed: false, reask_ms: 3900 },
+        });
+        return { ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 'l-1', text: '{"keep_goal":true}', usage: { input: 180000, output: 50 } };
+      }
+      return { ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 'l-2', text: '{"keep_goal":true}', usage: { input: 2000, output: 50 } };
+    },
+  });
+  stratLoss = makeLossStrat();
+  stratLoss.afterPlan({
+    body: { world: wLoss, report_id: 20, report: { wake: { trigger: 'periodic' }, timeline: [], state: { work: {}, body: { me: { tile: '0,0' } }, world: {} } } },
+    ctx: null, member: 'claude', memberName: 'Claude', recvAt: 4000, accepted: true,
+    answer: { decision: 'set', goal: { do: 'hunt', item: 'BossLarva' }, why: '보스전 직후 확인' },
+    watchLog: { matched: ['m58'], reasked: true, reask_ok: true, changed: false, reask_ms: 3400, cooldown_skipped: ['m58'] },
+  });
+  // Turn 1 fails with parse error -> watchEvents MUST remain on disk!
+  const rLoss1 = await stratLoss.runOnce(mkS8Frozen(wLoss, 5000, 1000), { sync: false, allowLookup: false });
+  // Simulate bridge restart (fresh createStrategy instance) before Turn 2!
+  stratLoss = makeLossStrat();
+  const rLoss2 = await stratLoss.runOnce(mkS8Frozen(wLoss, 7000, 1000), { sync: false, allowLookup: false });
+  // Turn 2 had usage 180000 -> Turn 3 is compact recovery and MUST include the concurrent mid-flight event (seq > takenMaxSeq)!
+  const rLoss3 = await stratLoss.runOnce(mkS8Frozen(wLoss, 12000, 1000), { sync: false, allowLookup: false });
+  const sessAfterLoss3 = JSON.parse(fs.readFileSync(path.join(s8Root, wLoss, 'claude', SESSION_FILE), 'utf8'));
+  ok(!rLoss1.ok && rLoss1.error === 'parse'
+    && rLoss2.ok && rLoss3.ok
+    && lossTurns[1].includes('[지난 구간 재확인 조건(watch) 반응 로그]')
+    && lossTurns[1].includes('남은 46시간')
+    && lossTurns[1].includes('재질의 1회(계획 변경 0회 / 계획 유지 1회) · 쿨타임 스킵 1회 · 재질의 소요 3.4s')
+    && lossTurns[1].includes('표층 이유: "보스전 직후 확인"')
+    && lossTurns[2].includes('[세션 복원 기준점]')
+    && lossTurns[2].includes('표층 이유: "동시 유입 유지"')
+    && !sessAfterLoss3.completed_exchanges.some((ex) => ex.user.includes('[지난 구간 재확인 조건(watch) 반응 로그]')),
+    '1229-S8 watchEvents paths 1-4: parse fail preserves, restart restores, mid-flight seq>takenMaxSeq survives commit into compact recovery turn, and completed_exchanges strips ephemeral log');
+
+  // Path 5: 150 distinct memoId watchEvents (no 120-cap eviction) + legacy strategy-pending.json without watchEvents/epoch
+  const wCap = mkS8World('b3');
+  fs.writeFileSync(path.join(s8Root, wCap, 'claude', PENDING_FILE), JSON.stringify({
+    nextSeq: 3, hostSpeech: [{ seq: 3, text: '구버전 발화', count: 1 }], hostRawTexts: [], rejectedPlans: [], blockedRecalls: [],
+  }) + '\n');
+  const capStore = createStrategyStore({ root: s8Root });
+  const legSnap = capStore.loadPendingObs(wCap, 'claude');
+  const batch150 = Array.from({ length: 150 }, (_, i) => ({
+    memoId: `m${i + 1}`, changed: 0, unchanged: 1, failed: 0, cooldownSkipped: 0, minMs: 1000, maxMs: 1000, lastAction: 'explore', lastAtSec: 100 + i,
+  }));
+  capStore.appendPendingObs(wCap, 'claude', { watchEvents: batch150 });
+  const capStoreReload = createStrategyStore({ root: s8Root });
+  const after150 = capStoreReload.loadPendingObs(wCap, 'claude');
+  ok(Array.isArray(legSnap.watchEvents) && legSnap.watchEvents.length === 0
+    && after150.watchEvents.length === 150
+    && after150.watchEvents[0].memoId === 'm1' && after150.watchEvents[149].memoId === 'm150',
+    '1229-S8 watchEvents path 5: legacy pending.json loads watchEvents:[] and 150 distinct memoIds persist 150/150 without 120-cap eviction');
+
+  // Path 6: EBUSY disk write failure with warm pendingObs cache merges & recovers unflushedPending on takePendingSnapshot & next write
+  const wBusy = mkS8World('b4');
+  const busyStore = createStrategyStore({ root: s8Root });
+  busyStore.appendPendingObs(wBusy, 'claude', {
+    watchEvents: [{ memoId: 'm1', changed: 0, unchanged: 1, failed: 0, cooldownSkipped: 0, minMs: 1000, maxMs: 1000, lastAtSec: 10 }],
+  });
+  const origRename = fs.renameSync;
+  const busyPendPath = path.join(s8Root, wBusy, 'claude', PENDING_FILE);
+  let failPendingWrite = true;
+  fs.renameSync = (from, to) => {
+    if (failPendingWrite && path.resolve(to) === path.resolve(busyPendPath)) {
+      const err = new Error('EBUSY');
+      err.code = 'EBUSY';
+      throw err;
+    }
+    return origRename(from, to);
+  };
+  let busyAppOk, snapDuringBusy, busyRecoveredOk, afterRecover;
+  try {
+    busyAppOk = busyStore.appendPendingObs(wBusy, 'claude', {
+      watchEvents: [{ memoId: 'm2', changed: 1, unchanged: 0, failed: 0, cooldownSkipped: 0, minMs: 2000, maxMs: 2000, lastAtSec: 20 }],
+    });
+    snapDuringBusy = busyStore.takePendingSnapshot(wBusy, 'claude');
+    busyStore.releasePendingSnapshot(wBusy, 'claude');
+    failPendingWrite = false;
+    busyRecoveredOk = busyStore.appendPendingObs(wBusy, 'claude', {
+      watchEvents: [{ memoId: 'm3', changed: 0, unchanged: 0, failed: 0, cooldownSkipped: 1, lastAtSec: 30 }],
+    });
+    afterRecover = createStrategyStore({ root: s8Root }).loadPendingObs(wBusy, 'claude');
+  } finally {
+    fs.renameSync = origRename;
+  }
+  ok(busyAppOk === false
+    && snapDuringBusy.ok && snapDuringBusy.obsNow.watchEvents.map((e) => e.memoId).join(',') === 'm1,m2'
+    && busyRecoveredOk === true
+    && afterRecover.watchEvents.map((e) => e.memoId).join(',') === 'm1,m2,m3',
+    '1229-S8 watchEvents path 6: EBUSY on hot pendingObs cache never drops unflushedPending and recovers on snapshot & next write');
+
+  // Path 7: crash after strategy-state.json commit (consumed_watch_pending epoch+seq) before pending.json update -> 0 duplicate re-aggregation; new epoch after deletion works
+  const wCrash = mkS8World('b5');
+  const crashStore = createStrategyStore({ root: s8Root });
+  crashStore.appendPendingObs(wCrash, 'claude', {
+    watchEvents: [{ memoId: 'm10', changed: 0, unchanged: 2, failed: 0, cooldownSkipped: 0, minMs: 1200, maxMs: 1500, lastAtSec: 100 }],
+  });
+  const snapC = crashStore.takePendingSnapshot(wCrash, 'claude');
+  // Concurrent event arrives with seq > takenMaxSeq
+  crashStore.appendPendingObs(wCrash, 'claude', {
+    watchEvents: [{ memoId: 'm10', changed: 0, unchanged: 1, failed: 0, cooldownSkipped: 0, minMs: 1100, maxMs: 1100, lastAtSec: 110 }],
+  });
+  const preCrashPendingRaw = fs.readFileSync(path.join(s8Root, wCrash, 'claude', PENDING_FILE), 'utf8');
+  const commitC = crashStore.commitTurn(wCrash, 'claude', {
+    nextStateFields: { rev: 1, latest_brief: { id: 's1', rev: 1, goal: '테스트' } },
+    nextSession: { rev: 1, way: 'claude-cli', model: 'claude-opus-5-6' },
+    takenMaxSeq: snapC.takenMaxSeq,
+  });
+  crashStore.releasePendingSnapshot(wCrash, 'claude');
+  // Simulate crash right after strategy-state.json commit by restoring pre-commit strategy-pending.json!
+  fs.writeFileSync(path.join(s8Root, wCrash, 'claude', PENDING_FILE), preCrashPendingRaw);
+  const restartStore = createStrategyStore({ root: s8Root });
+  const afterCrashSnap = restartStore.takePendingSnapshot(wCrash, 'claude');
+  restartStore.releasePendingSnapshot(wCrash, 'claude');
+  // Now delete pending.json (simulating normal empty consume) and start fresh -> new epoch must allow seq=1
+  fs.rmSync(path.join(s8Root, wCrash, 'claude', PENDING_FILE), { force: true });
+  const freshEpochStore = createStrategyStore({ root: s8Root });
+  freshEpochStore.appendPendingObs(wCrash, 'claude', {
+    watchEvents: [{ memoId: 'm10', changed: 1, unchanged: 0, failed: 0, cooldownSkipped: 0, lastAtSec: 200 }],
+  });
+  const freshSnap = freshEpochStore.takePendingSnapshot(wCrash, 'claude');
+  freshEpochStore.releasePendingSnapshot(wCrash, 'claude');
+  ok(commitC.ok
+    && commitC.state.consumed_watch_pending?.seq === snapC.takenMaxSeq
+    && afterCrashSnap.ok && afterCrashSnap.obsNow.watchEvents.length === 1
+    && afterCrashSnap.obsNow.watchEvents[0].unchanged === 1
+    && freshSnap.ok && freshSnap.obsNow.watchEvents.length === 1 && freshSnap.obsNow.watchEvents[0].changed === 1,
+    '1229-S8 watchEvents path 7: consumed_watch_pending(epoch+seq) blocks post-state-crash re-aggregation while keeping seq>taken and fresh epoch seq=1');
+
+  // 3. drop_watches: parsing, standalone, multi-round merge, activeMemos preservation, no stale propagation, crash rollback, idempotency
+  const pDwStr = parseStrategyJson('{"drop_watches": "m58, M:35, m58"}');
+  const pDwArr = parseStrategyJson('{"drop_watches": ["m1", "m2"]}');
+  ok(pDwStr && !pDwStr.invalidFinal && JSON.stringify(pDwStr.dropWatches) === '["m58","m35"]'
+    && pDwArr && !pDwArr.invalidFinal && JSON.stringify(pDwArr.dropWatches) === '["m1","m2"]',
+    '1229-S8 parseStrategyJson parses drop_watches string/array and allows standalone aux reply');
+
+  const wDw = mkS8World('b6');
+  const dwMemosSeed = [
+    { id: 'm1', rev: 1, at_utc: '2026-12-29T00:00:00Z', at_text: '12/29 00:00', play_sec: 100, situation: '기지', text: '벽 열림 확인', links: [], watch: { do: ['hunt'], scope: 'always', note: '벽' } },
+    { id: 'm2', rev: 1, at_utc: '2026-12-29T00:00:00Z', at_text: '12/29 00:00', play_sec: 100, situation: '기지', text: 'm1 근거 하위 메모', links: [], based_on: ['m1'], watch: { do: ['goto'], scope: 'always' } },
+    { id: 'm3', rev: 1, at_utc: '2026-12-29T00:00:00Z', at_text: '12/29 00:00', play_sec: 100, situation: '기지', text: '순수 기록 메모', links: [] },
+    { id: 'm4', rev: 1, at_utc: '2026-12-29T00:00:00Z', at_text: '12/29 00:00', play_sec: 100, situation: '기지', text: '만료된 알람', links: [], watch: { do: ['explore'], scope: 'always', expires_play_sec: 200 } },
+  ];
+  fs.writeFileSync(path.join(s8Root, wDw, 'claude', MEMOS_FILE), dwMemosSeed.map((m) => JSON.stringify(m)).join('\n') + '\n');
+  // Rev=0 standalone drop_watches without latest_brief must be rejected as incomplete_lookup
+  const stratDwNoBrief = createStrategy({
+    root: s8Root, logsDir: s8Logs, home: T,
+    cfg: { aiPlayers: s8Root, upperStrategy: { on: true, members: ['claude'] } },
+    table: makeTable({}), game, itemNames, now: () => 1000,
+    llmCall: async (o) => ({ ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 'dw-0', text: '{"drop_watches":["m1"]}', usage: { input: 500, output: 20 } }),
+  });
+  const rDwNoBrief = await stratDwNoBrief.runOnce(mkS8Frozen(wDw, 1000, 500), { sync: false, allowLookup: false });
+
+  fs.writeFileSync(path.join(s8Root, wDw, 'claude', STATE_FILE), JSON.stringify({
+    v: 1, rev: 1, last_refresh_ms: 1000,
+    latest_brief: { id: 's1', rev: 1, brief_rev: 1, goal: '기지', roadmap: ['정비'] },
+  }, null, 1) + '\n');
+  let dwStep = 0;
+  const stratDw = createStrategy({
+    root: s8Root, logsDir: s8Logs, home: T,
+    cfg: { aiPlayers: s8Root, upperStrategy: { on: true, members: ['claude'] } },
+    table: makeTable({}), game, itemNames, now: () => 2000 + dwStep * 1000,
+    llmCall: async (o) => {
+      dwStep++;
+      if (dwStep === 1) {
+        // Multi-round lookup draft drop_watches: round 1 proposes m1 + m2, round 2 drops m1 only (plus idempotent no-ops m3, m4, m99)
+        return { ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 'dw-1', text: '{"lookup":["memos"],"drop_watches":["m2"]}', usage: { input: 500, output: 20 } };
+      }
+      if (dwStep === 2) {
+        return { ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 'dw-1', text: '{"drop_watches":[]}', usage: { input: 500, output: 20 } };
+      }
+      // Step 3: standalone drop_watches ["m1","m3","m4","m99"]
+      return { ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 'dw-1', text: '{"drop_watches":["m1","m3","m4","m99"]}', usage: { input: 500, output: 20 } };
+    },
+  });
+  // First run: round 1 sets draftDropWatches=[m2], round 2 clears with [] -> empty final is rejected as invalidFinal/incomplete_lookup
+  const rDwCleared = await stratDw.runOnce(mkS8Frozen(wDw, 2000, 500), { sync: false, allowLookup: true });
+  // Second run: standalone drop_watches ["m1","m3","m4","m99"] succeeds cleanly!
+  const rDwRun = await stratDw.runOnce(mkS8Frozen(wDw, 4000, 500), { sync: false, allowLookup: false });
+  // Third run: re-dropping already-dropped m1 is idempotent no-op
+  const rDwIdem = await stratDw.runOnce(mkS8Frozen(wDw, 6000, 500), { sync: false, allowLookup: false });
+  const dwActiveAfter = stratDw.activeMemosFor(wDw, 'claude');
+  const m1After = dwActiveAfter.find((m) => m.id === 'm1');
+  const m2After = dwActiveAfter.find((m) => m.id === 'm2');
+  const staleReviewDroppedWatch = renderStaleMemosReviewBlock([{ ...m1After, stale: { at_rev: 2, changes: [] } }], dwActiveAfter, game);
+  // Crash rollback test: inject uncommitted watch_dropped_at_rev > state.rev
+  const rawMemosDisk = fs.readFileSync(path.join(s8Root, wDw, 'claude', MEMOS_FILE), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const m2Row = rawMemosDisk.find((m) => m.id === 'm2');
+  m2Row.watch_dropped_at_rev = 99;
+  fs.writeFileSync(path.join(s8Root, wDw, 'claude', MEMOS_FILE), rawMemosDisk.map((m) => JSON.stringify(m)).join('\n') + '\n');
+  const m2RolledBack = createStrategyStore({ root: s8Root }).readCommittedMemos(wDw, 'claude').find((m) => m.id === 'm2');
+  ok(!rDwNoBrief.ok && rDwNoBrief.error === 'incomplete_lookup'
+    && !rDwCleared.ok && rDwCleared.error === 'incomplete_lookup'
+    && rDwRun.ok && JSON.stringify(rDwRun.droppedWatches) === '["m1"]'
+    && rDwIdem.ok && JSON.stringify(rDwIdem.droppedWatches) === '[]'
+    && m1After && isWatchDropped(m1After) && !isWatchActive(m1After, { currentGoalId: 's1', playSec: 500 })
+    && m2After && !m2After.stale && isWatchActive(m2After, { currentGoalId: 's1', playSec: 500 })
+    && !staleReviewDroppedWatch.includes('(watch:')
+    && !isWatchDropped(m2RolledBack),
+    '1229-S8 drop_watches: standalone/clear/idempotent, preserves activeMemo, no stale propagation, hides dropped watch in stale review, and rolls back uncommitted watch_dropped_at_rev');
+
+  // 4. sameActive dedup with watchDedupKey: +360s drift dedupes & merges based_on; ttl_min 60->2880 saves new; post-drop_watches re-register saves new
+  const wDedup = mkS8World('b7');
+  fs.writeFileSync(path.join(s8Root, wDedup, 'claude', STATE_FILE), JSON.stringify({
+    v: 1, rev: 1, last_refresh_ms: 1000,
+    latest_brief: { id: 's1', rev: 1, brief_rev: 1, goal: '정비', roadmap: ['정비'] },
+  }, null, 1) + '\n');
+  let ddStep = 0;
+  const stratDedup = createStrategy({
+    root: s8Root, logsDir: s8Logs, home: T,
+    cfg: { aiPlayers: s8Root, upperStrategy: { on: true, members: ['claude'] } },
+    table: makeTable({}), game, itemNames, now: () => 2000 + ddStep * 1000,
+    llmCall: async (o) => {
+      ddStep++;
+      if (ddStep === 1) {
+        return {
+          ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 'dd-1', usage: { input: 500, output: 30 },
+          text: JSON.stringify({
+            keep_goal: true,
+            memos: [
+              { situation: '기지', text: '근거 메모', links: [] },
+              { situation: '기지', text: '기지 벽 열림 확인', links: [], watch: { do: ['hunt'], targets: [], note: '벽', scope: 'always', ttl_min: 60 } },
+            ],
+          }),
+        };
+      }
+      if (ddStep === 2) {
+        // +360s later: identical text + ttl_min:60 + new based_on m1 -> MUST deduplicate into m2 and merge based_on!
+        return {
+          ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 'dd-1', usage: { input: 500, output: 30 },
+          text: JSON.stringify({
+            keep_goal: true,
+            memos: [{ situation: '기지', text: '기지 벽 열림 확인', links: [], based_on: ['m1'], watch: { do: ['hunt'], targets: [], note: '벽', scope: 'always', ttl_min: 60 } }],
+          }),
+        };
+      }
+      if (ddStep === 3) {
+        // Same text but ttl_min changed 60 -> 2880 -> MUST create m3!
+        return {
+          ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 'dd-1', usage: { input: 500, output: 30 },
+          text: JSON.stringify({
+            keep_goal: true,
+            memos: [{ situation: '기지', text: '기지 벽 열림 확인', links: [], watch: { do: ['hunt'], targets: [], note: '벽', scope: 'always', ttl_min: 2880 } }],
+          }),
+        };
+      }
+      if (ddStep === 4) {
+        return { ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 'dd-1', usage: { input: 500, output: 20 }, text: '{"drop_watches":["m2","m3"]}' };
+      }
+      // Step 5: after drop_watches, re-registering same text + watch MUST create m4!
+      return {
+        ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 'dd-1', usage: { input: 500, output: 30 },
+        text: JSON.stringify({
+          keep_goal: true,
+          memos: [{ situation: '기지', text: '기지 벽 열림 확인', links: [], watch: { do: ['hunt'], targets: [], note: '벽', scope: 'always', ttl_min: 60 } }],
+        }),
+      };
+    },
+  });
+  const rd1 = await stratDedup.runOnce(mkS8Frozen(wDedup, 2000, 1000), { sync: false, allowLookup: false });
+  const rd2 = await stratDedup.runOnce(mkS8Frozen(wDedup, 3000, 1360), { sync: false, allowLookup: false });
+  const rd3 = await stratDedup.runOnce(mkS8Frozen(wDedup, 4000, 1400), { sync: false, allowLookup: false });
+  const rd4 = await stratDedup.runOnce(mkS8Frozen(wDedup, 5000, 1500), { sync: false, allowLookup: false });
+  const rd5 = await stratDedup.runOnce(mkS8Frozen(wDedup, 6000, 1600), { sync: false, allowLookup: false });
+  const ddMemos = stratDedup.activeMemosFor(wDedup, 'claude');
+  const ddM2 = ddMemos.find((m) => m.id === 'm2');
+  ok(rd1.ok && rd2.ok && rd3.ok && rd4.ok && rd5.ok
+    && rd2.savedMemos.length === 0 && ddM2?.based_on?.includes('m1')
+    && JSON.stringify(rd3.savedMemos) === '["m3"]'
+    && JSON.stringify(rd4.droppedWatches) === '["m2","m3"]'
+    && JSON.stringify(rd5.savedMemos) === '["m4"]',
+    '1229-S8 sameActive watchDedupKey: +360s drift dedupes & merges based_on, ttl_min 60->2880 creates new memo, and post-drop_watches re-registration creates new memo');
+
+  // 5. Unified memo search {"q":"memos",...} + newest-first "memos" + normalizeLookupItem inference
+  const searchGame = game || {
+    nodes: {
+      'o:3003': { name: 'BossLarva', ko: '군집의 어머니', en: 'Hive Mother', type: 'Creature', alias: ['거대 애벌레'] },
+      'o:1001': { name: 'CopperOre', ko: '구리 광석', en: 'Copper Ore', type: 'Item' },
+      'o:3001': { name: 'SlimeBoss', ko: '글러치', en: 'Glurch', type: 'Creature' },
+      'o:3099': { name: 'HydraBossDesert', ko: '사막 히드라', en: 'Desert Hydra', type: 'Creature' },
+    },
+    byName: new Map([
+      ['BossLarva', 'o:3003'],
+      ['CopperOre', 'o:1001'],
+      ['SlimeBoss', 'o:3001'],
+      ['HydraBossDesert', 'o:3099'],
+    ]),
+  };
+  const bossLarvaKey = searchGame.byName.get('BossLarva');
+  const copperKey = searchGame.byName.get('CopperOre');
+  const hostBossKey = searchGame.byName.get('SlimeBoss');
+  const searchLinkEnv = {
+    game: searchGame,
+    allowedObjects: new Set([bossLarvaKey, copperKey].filter(Boolean)),
+    hostMentionedObjects: new Set([hostBossKey].filter(Boolean)),
+    knownPeople: new Set(['Luminous']),
+    knownBiomes: new Set(['area:Stone', 'area:Larva']),
+  };
+  const searchMemos = [
+    { id: 'm1', rev: 1, at_text: '12/28 10:00', situation: '전투', text: '화상 주술사 위험', links: [bossLarvaKey, 'area:Stone'], watch: { do: ['hunt'], keys: [bossLarvaKey], note: '물약 챙기기', scope: 'always' } },
+    { id: 'm2', rev: 2, at_text: '12/28 11:00', situation: '기지정비', text: '벽 열림 확인', links: ['cell:2,1', 'p:Luminous'], watch: { do: ['goto', 'hunt'], keys: ['cell:2,1'], note: '기지 벽', scope: 'always' }, watch_dropped_at_rev: 3 },
+    { id: 'm3', rev: 2, at_text: '12/28 12:00', situation: '약속', text: '호스트가 글러치 언급함', links: [hostBossKey], watch: { do: ['hunt'], keys: [hostBossKey], scope: 'goal', goal_id: 's1' } },
+    { id: 'm4', rev: 2, at_text: '12/28 13:00', situation: '채굴', text: '구리 광맥 발견', links: [copperKey] },
+    { id: 'm5', rev: 3, at_text: '12/28 14:00', situation: '보스', text: '과거 정리된 용암 보스 기록', links: [bossLarvaKey], dropped_at_rev: 4, watch: { do: ['hunt'], scope: 'always' } },
+    { id: 'm6', rev: 3, at_text: '12/28 15:00', situation: '탐험', text: '대체된 옛 동쪽 탐험 기록', links: ['area:Larva'] },
+    { id: 'm7', rev: 4, at_text: '12/28 16:00', situation: '탐험', text: '새 동쪽 탐험 기록', links: ['area:Larva'], supersedes: 'm6', watch: { do: ['explore'], scope: 'always', expires_play_sec: 4600 } },
+  ];
+  const rSearch = resolveLookupRound([
+    { q: 'memos', tag: '전투' },
+    { q: 'memos', situation: '기지' },
+    { q: 'memos', do: ['사냥'], watch: 'off' },
+    { q: 'memos', target: 'tile:32,16' },
+    { q: 'memos', target: 'area:잊힌 유적' },
+    { q: 'memos', target: 'p:Luminous' },
+    { q: 'memos', target: 'SlimeBoss' },
+    { q: 'memos', target: 'HydraBossDesert' },
+    { q: 'memos', watch: 'none' },
+    { q: 'memos', keyword: '용암' },
+    { q: 'memos', keyword: '용암', all: true },
+    { q: 'memos', watch: 'bogus' },
+    { q: 'memos', do: 'not_a_verb' },
+    { q: 'memos', page: 9 },
+    { q: 'memos', do: ['mine', 'HUNT'] },
+    { q: 'memos', do: 'toString' },
+  ], { memos: searchMemos, linkEnv: searchLinkEnv, game: searchGame, currentGoalId: 's2', playSec: 1000 });
+  // Tag "전투" matches m1 (situation:"전투"), NOT m2 (which has watch.do:hunt but situation:"기지정비")
+  const blk = rSearch.text.split('\n\n');
+  ok(rSearch.log[0].hits === 1 && blk[0].includes('m1') && !blk[0].includes('m2')
+    && rSearch.log[1].hits === 1 && blk[1].includes('m2') && blk[1].includes('알람 해제됨')
+    && rSearch.log[2].hits === 2 && blk[2].includes('m3') && blk[2].includes('m2') // m3 goal-expired on s2, m2 watch-dropped -> both watch:off & do:hunt
+    && rSearch.log[3].hits === 1 && blk[3].includes('m2')
+    && rSearch.log[4].hits === 1 && blk[4].includes('m1')
+    && rSearch.log[5].hits === 1 && blk[5].includes('m2')
+    && rSearch.log[6].hits === 1 && blk[6].includes('m3') // host-mentioned unseen boss allowed
+    && rSearch.log[7].hits === 0 && rSearch.log[7].blocked_why === 'unopened_game_knowledge' // unmentioned unseen boss blocked
+    && rSearch.log[8].hits === 1 && blk[8].includes('m4')
+    && rSearch.log[9].hits === 0 && blk[9].includes('과거 대체/정리된 기록 1건 있음') && blk[9].includes('"all":true')
+    && rSearch.log[10].hits === 1 && blk[10].includes('m5') && blk[10].includes('정리됨')
+    && rSearch.log[11].err === 'arg'
+    && rSearch.log[12].err === 'arg'
+    && rSearch.log[13].err === 'arg' && blk[13].includes('모두 1쪽(1부터)')
+    && rSearch.log[14].hits === 3 && blk[14].includes('m1') && blk[14].includes('m2') && blk[14].includes('m3')
+    && rSearch.log[15].err === 'arg',
+    '1229-S8 unified memo search: tag groups (no watch.do bleed), do aliases + watch orthogonality, target(tile/area/person/host-mentioned/unseen spoiler), watch 4 modes, all:false hint vs all:true, and arg errors',
+    JSON.stringify(rSearch.log.map((l, i) => ({ i, hits: l.hits, err: l.err, why: l.blocked_why }))));
+
+  // Newest-first ordering + PAGE_CHARS pagination (page 1 & page 2) + string "memos" cutList range
+  const bigMemos = Array.from({ length: 260 }, (_, i) => ({
+    id: `m${i + 1}`, rev: 1, at_text: '12/29 10:00', situation: '탐험',
+    text: `긴 기록 번호 ${i + 1} `.padEnd(155, '가'), links: [],
+  }));
+  const rPages = resolveLookupRound([{ q: 'memos', page: 1 }, { q: 'memos', page: 2 }, 'memos'], {
+    memos: bigMemos, linkEnv: searchLinkEnv, game: searchGame, currentGoalId: 's1', playSec: 1000, room: 100000,
+  });
+  const pBlocks = rPages.text.split('\n\n');
+  const firstMemoIdx = renderMemoIndex(bigMemos.slice(0, 3), searchGame);
+  ok(firstMemoIdx.indexOf('- m3 ') < firstMemoIdx.indexOf('- m1 ')
+    && rPages.log[0].page === 1 && rPages.log[0].pages >= 2 && pBlocks[0].includes('- m260 ') && pBlocks[0].includes('"page":2')
+    && rPages.log[1].page === 2 && !pBlocks[1].includes('- m260 ')
+    && pBlocks[2].includes('- m260 ') && /이어 보기는 "m1~m\d+"/.test(pBlocks[2]),
+    '1229-S8 newest-first ordering, PAGE_CHARS page 1/2 pagination, and string "memos" cutList range m1~mNewest');
+
+  // normalizeLookupItem non-conflicting inference
+  const pInf = parseStrategyJson(JSON.stringify({
+    lookup: [
+      { target: 'CopperOre' },
+      { text: '화상' },
+      { tag: '전투' },
+      { watch: 'active', target: 'CopperOre' },
+      { do: 'hunt' },
+      { all: true },
+      { keyword: '벽' },
+      { op: 'how', target: 'Torch' },
+    ],
+  }));
+  ok(JSON.stringify(pInf.lookup.map((x) => x.q)) === JSON.stringify(['about', 'find', 'memos', 'memos', 'memos', 'memos', 'memos', 'game']),
+    '1229-S8 normalizeLookupItem infers memos for tag/watch/do/all/keyword without conflicting with about/find/game',
+    JSON.stringify(pInf?.lookup?.map((x) => x.q)));
+
+  // renderWatchFeedbackBlock direct unit check (ordering + objective facts without judgmental labels)
+  const fbText = renderWatchFeedbackBlock([
+    { memoId: 'm1', changed: 1, unchanged: 0, failed: 0, cooldownSkipped: 0, minMs: 2000, maxMs: 2000, lastAction: 'home', lastSay: '물약 챙길게', lastAtSec: 10 },
+    { memoId: 'm7', changed: 0, unchanged: 3, failed: 1, cooldownSkipped: 2, minMs: 3400, maxMs: 4100, lastAction: 'hunt 군집의 어머니', lastWhy: '보스전 후 확인', lastError: 'timeout', lastAtSec: 20 },
+  ], searchMemos, searchGame, { currentGoalId: 's1', playSec: 1000 });
+  ok(fbText.indexOf('- m7 ') < fbText.indexOf('- m1 ')
+    && fbText.includes('재질의 4회(계획 변경 0회 / 계획 유지 3회 / 재질의 실패 1회) · 쿨타임 스킵 2회 · 재질의 소요 3.4~4.1s')
+    && fbText.includes('최근 실패: timeout')
+    && fbText.includes('표층 말: "물약 챙길게"')
+    && !/무시|헛알람|금지|하지\s*마/.test(fbText),
+    '1229-S8 renderWatchFeedbackBlock sorts by total count desc and emits objective facts without judgmental labels');
+
+  // EBUSY persistence: fixed seq across snapshot -> concurrent blockedRecalls -> commitTurn consumes m2 and preserves blockedRecalls
+  const wBusySeq = mkS8World('b8');
+  const busySeqStore = createStrategyStore({ root: s8Root });
+  busySeqStore.appendPendingObs(wBusySeq, 'claude', {
+    watchEvents: [{ memoId: 'm1', changed: 0, unchanged: 1, failed: 0, cooldownSkipped: 0, minMs: 1000, maxMs: 1000, lastAtSec: 10 }],
+  });
+  const origRenameSeq = fs.renameSync;
+  const busySeqPendPath = path.join(s8Root, wBusySeq, 'claude', PENDING_FILE);
+  let failSeqPend = true;
+  fs.renameSync = (from, to) => {
+    if (failSeqPend && path.resolve(to) === path.resolve(busySeqPendPath)) {
+      const err = new Error('EBUSY');
+      err.code = 'EBUSY';
+      throw err;
+    }
+    return origRenameSeq(from, to);
+  };
+  let seqSnap1, seqBlockedApp, seqCommit, seqSnap2, seqDiskAfter;
+  try {
+    busySeqStore.appendPendingObs(wBusySeq, 'claude', {
+      watchEvents: [{ memoId: 'm2', changed: 1, unchanged: 0, failed: 0, cooldownSkipped: 0, minMs: 2000, maxMs: 2000, lastAtSec: 20 }],
+    });
+    seqSnap1 = busySeqStore.takePendingSnapshot(wBusySeq, 'claude');
+    seqBlockedApp = busySeqStore.appendPendingObs(wBusySeq, 'claude', {
+      blockedRecalls: ['열린 지식 없음'],
+    });
+    failSeqPend = false;
+    seqCommit = busySeqStore.commitTurn(wBusySeq, 'claude', {
+      nextStateFields: { rev: 1, latest_brief: { id: 's1', rev: 1, goal: '테스트' } },
+      nextSession: { rev: 1, way: 'claude-cli', model: 'claude-opus-5-6' },
+      takenMaxSeq: seqSnap1.takenMaxSeq,
+    });
+    busySeqStore.releasePendingSnapshot(wBusySeq, 'claude');
+    seqSnap2 = busySeqStore.takePendingSnapshot(wBusySeq, 'claude');
+    busySeqStore.releasePendingSnapshot(wBusySeq, 'claude');
+    seqDiskAfter = createStrategyStore({ root: s8Root }).loadPendingObs(wBusySeq, 'claude');
+  } finally {
+    fs.renameSync = origRenameSeq;
+  }
+  ok(seqSnap1.ok && seqSnap1.takenMaxSeq === 2
+    && seqBlockedApp === false
+    && seqCommit.ok
+    && seqSnap2.ok && seqSnap2.obsNow.watchEvents.length === 0
+    && seqSnap2.obsNow.blockedRecalls.length === 1 && seqSnap2.obsNow.blockedRecalls[0].text === '열린 지식 없음'
+    && seqDiskAfter.watchEvents.length === 0
+    && seqDiskAfter.blockedRecalls.length === 1 && seqDiskAfter.blockedRecalls[0].text === '열린 지식 없음',
+    'pendingObs EBUSY continuity keeps monotonic seq so commitTurn consumes m2 and preserves concurrent blockedRecalls',
+    JSON.stringify({ snap1Seq: seqSnap1?.takenMaxSeq, snap2: seqSnap2?.obsNow, disk: seqDiskAfter }));
+
+  // Crash recovery: transient ensureDurableState read failure never caches unfiltered pendingObs or merges new watch events into unverified buckets
+  const wStateFail = mkS8World('b9');
+  const sfStatePath = path.join(s8Root, wStateFail, 'claude', STATE_FILE);
+  const sfPendPath = path.join(s8Root, wStateFail, 'claude', PENDING_FILE);
+  fs.writeFileSync(sfStatePath, JSON.stringify({
+    v: 1, rev: 1, latest_brief: { id: 's1', rev: 1, goal: '복구' },
+    consumed_watch_pending: { epoch: 'ep-crash-1', seq: 1 },
+  }, null, 1) + '\n');
+  fs.writeFileSync(sfPendPath, JSON.stringify({
+    epoch: 'ep-crash-1', nextSeq: 1,
+    hostSpeech: [], hostRawTexts: [], rejectedPlans: [], blockedRecalls: [],
+    watchEvents: [{ seq: 1, memoId: 'm10', changed: 0, unchanged: 2, failed: 0, cooldownSkipped: 0, minMs: 1200, maxMs: 1500, lastAction: 'explore', lastWhy: '이미 소비됨', lastSay: '', lastError: '', lastAtSec: 100 }],
+  }, null, 1) + '\n');
+  const sfStore = createStrategyStore({ root: s8Root });
+  const origReadFileSync = fs.readFileSync;
+  let failStateRead = true;
+  fs.readFileSync = (p, ...rest) => {
+    if (failStateRead && typeof p === 'string' && path.resolve(p) === path.resolve(sfStatePath)) {
+      const err = new Error('EBUSY');
+      err.code = 'EBUSY';
+      throw err;
+    }
+    return origReadFileSync(p, ...rest);
+  };
+  let sfAppOk, sfRecoveredSnap;
+  try {
+    sfAppOk = sfStore.appendPendingObs(wStateFail, 'claude', {
+      watchEvents: [{ memoId: 'm10', changed: 0, unchanged: 1, failed: 0, cooldownSkipped: 0, minMs: 900, maxMs: 900, lastAction: 'explore', lastWhy: '새 반응', lastAtSec: 150 }],
+    });
+    failStateRead = false;
+    sfRecoveredSnap = sfStore.takePendingSnapshot(wStateFail, 'claude');
+    sfStore.releasePendingSnapshot(wStateFail, 'claude');
+  } finally {
+    fs.readFileSync = origReadFileSync;
+  }
+  ok(sfAppOk === true
+    && sfRecoveredSnap.ok
+    && sfRecoveredSnap.obsNow.watchEvents.length === 1
+    && sfRecoveredSnap.obsNow.watchEvents[0].seq === 2
+    && sfRecoveredSnap.obsNow.watchEvents[0].unchanged === 1
+    && sfRecoveredSnap.obsNow.watchEvents[0].lastWhy === '새 반응',
+    'ensureDurableState transient read failure keeps new watchEvents separate from unverified buckets until consumed_watch_pending filters old seq',
+    JSON.stringify(sfRecoveredSnap?.obsNow?.watchEvents));
+
+  // renderWatchFeedbackBlock: mid-flight watch fire on m57 (dropped) and m58 (superseded) renders 정리됨 / 대체됨 without 만료 or 남은 시간
+  const wInact = mkS8World('ba');
+  const inactSeed = [
+    {
+      id: 'm57', rev: 1, at_utc: '2026-12-29T00:00:00Z', at_text: '12/29 00:00', play_sec: 100,
+      situation: '기지', text: '정리될 벽 알람', links: [],
+      watch: { do: ['goto'], scope: 'always', expires_play_sec: 166600, note: '정리 예정' },
+    },
+    {
+      id: 'm58', rev: 1, at_utc: '2026-12-29T00:00:00Z', at_text: '12/29 00:00', play_sec: 100,
+      situation: '기지', text: '대체될 벽 알람', links: [],
+      watch: { do: ['hunt'], scope: 'always', expires_play_sec: 166600, note: '대체 예정' },
+    },
+  ];
+  fs.writeFileSync(path.join(s8Root, wInact, 'claude', MEMOS_FILE), inactSeed.map((m) => JSON.stringify(m)).join('\n') + '\n');
+  fs.writeFileSync(path.join(s8Root, wInact, 'claude', STATE_FILE), JSON.stringify({
+    v: 1, rev: 1, last_refresh_ms: 1000,
+    latest_brief: { id: 's1', rev: 1, brief_rev: 1, goal: '보스전', roadmap: ['보스전'] },
+  }, null, 1) + '\n');
+  let inactStep = 0;
+  const inactTurns = [];
+  let stratInact = null;
+  stratInact = createStrategy({
+    root: s8Root, logsDir: s8Logs, home: T,
+    cfg: { aiPlayers: s8Root, upperStrategy: { on: true, members: ['claude'] } },
+    table: makeTable({}), game, itemNames, now: () => 5000 + inactStep * 1000,
+    llmCall: async (o) => {
+      inactTurns.push(o.turn);
+      inactStep++;
+      if (inactStep === 1) {
+        stratInact.afterPlan({
+          body: { world: wInact, report_id: 30, report: { wake: { trigger: 'periodic' }, timeline: [], state: { work: {}, body: { me: { tile: '0,0' } }, world: {} } } },
+          ctx: null, member: 'claude', memberName: 'Claude', recvAt: 5500, accepted: true,
+          answer: { decision: 'set', goal: { do: 'hunt' }, why: '진행 중 발동' },
+          watchLog: { matched: ['m57', 'm58'], reasked: true, reask_ok: true, changed: false, reask_ms: 1800 },
+        });
+        return {
+          ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 'inact-1', usage: { input: 1000, output: 50 },
+          text: JSON.stringify({
+            keep_goal: true,
+            drop_memos: ['m57'],
+            memos: [{ situation: '기지', text: '새 벽 알람', links: [], supersedes: 'm58' }],
+          }),
+        };
+      }
+      return {
+        ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 'inact-1', usage: { input: 1000, output: 30 },
+        text: '{"keep_goal":true}',
+      };
+    },
+  });
+  const rInact1 = await stratInact.runOnce(mkS8Frozen(wInact, 5000, 1000), { sync: false, allowLookup: false });
+  const rInact2 = await stratInact.runOnce(mkS8Frozen(wInact, 8000, 1000), { sync: false, allowLookup: false });
+  const m57Line = (inactTurns[1] || '').split('\n').find((l) => l.startsWith('- m57 '));
+  const m58Line = (inactTurns[1] || '').split('\n').find((l) => l.startsWith('- m58 '));
+  ok(rInact1.ok && rInact2.ok
+    && Boolean(m57Line) && m57Line.includes('[정리됨 |') && !m57Line.includes('만료') && !m57Line.includes('남은 46시간')
+    && Boolean(m58Line) && m58Line.includes('[대체됨 |') && !m58Line.includes('만료') && !m58Line.includes('남은 46시간'),
+    'renderWatchFeedbackBlock marks mid-flight dropped/superseded memos as 정리됨/대체됨 without 만료 or remaining TTL',
+    JSON.stringify({ m57Line, m58Line }));
 }
 
 console.log(fails ? `${fails}/${checks} FAILED` : `STRATEGY: ALL ${checks} CHECKS OK`);

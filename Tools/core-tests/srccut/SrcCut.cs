@@ -581,6 +581,9 @@ public class SrcCut : Task
                 string fleeCannot = Member(fl, "private BodyInput FleeCannot(") ?? throw new InvalidOperationException("CombatCloseoutScene FleeCannot");
                 string handleFleeLim = Member(fl, "private BodyInput HandleFleeLimit(") ?? throw new InvalidOperationException("CombatCloseoutScene HandleFleeLimit");
                 string fleeClk = Member(fl, "private void FleeCannotClock(") ?? throw new InvalidOperationException("CombatCloseoutScene FleeCannotClock");
+                string ccBossFleeHelpers = RequiredMember("AICombatScriptSkill.Many.cs", "private bool BossFleeEscapeDir(") + "\n"
+                    + RequiredMember("AICombatScriptSkill.Many.cs", "private static bool IsBossFleeBlockingMeleeAdd(") + "\n"
+                    + RequiredMember("AICombatScriptSkill.Many.cs", "private bool HasValidBossFleeMeleeArm(");
                 var sb = new StringBuilder();
                 sb.Append("namespace CombatCloseoutScene\n{\nusing System;\nusing System.Collections.Generic;\nusing global::Unity.Mathematics;\npublic static partial class AIBrain\n{\n")
                   .Append("    private static float _rangedOpenSaidAt = -99f;\n")
@@ -645,6 +648,7 @@ public class SrcCut : Task
                   .Append(fleeCannot).Append("\n")
                   .Append(handleFleeLim).Append("\n")
                   .Append(fleeClk).Append("\n")
+                  .Append(ccBossFleeHelpers).Append("\n")
                   .Append("    public BodyInput? RunNoThreatFront(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, float now)\n    {\n        var P = CombatScriptParams.Default;\n")
                   .Append(noThreatFront).Append("\n        return null;\n    }\n")
                   .Append("    public BodyInput RunFightEscapeOrder(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, float now)\n    {\n        var P = CombatScriptParams.Default;\n")
@@ -773,6 +777,12 @@ public class SrcCut : Task
                 string manyShift = Member(mn, "private bool ManyShiftSeen(") ?? throw new InvalidOperationException("GuardApproachScene ManyShiftSeen");
                 string oneMelee = Member(mn, "private bool OneMelee(") ?? throw new InvalidOperationException("GuardApproachScene OneMelee");
                 string manyStart = RequiredMember("AICombatScriptSkill.Many.cs", "private void ManyStart(");
+                string gaBossFleeHelpers = RequiredMember("AICombatScriptSkill.Many.cs", "private bool BossFleeManyActive(") + "\n"
+                    + RequiredMember("AICombatScriptSkill.Many.cs", "private bool BossFleeEscapeDir(") + "\n"
+                    + RequiredMember("AICombatScriptSkill.Many.cs", "private static bool IsBossFleeBlockingMeleeAdd(") + "\n"
+                    + RequiredMember("AICombatScriptSkill.Many.cs", "private bool HasValidBossFleeCounterArm(") + "\n"
+                    + RequiredMember("AICombatScriptSkill.Many.cs", "private bool HasValidBossFleeMeleeArm(") + "\n"
+                    + RequiredMember("AICombatScriptSkill.Many.cs", "private static bool BossBlocksLineToTarget(");
                 // the many body's frame to the input it returns; the scene sees whom it fights (Fights)
                 const string manyTargetEnd = "        // the switches (3.6)\n";
                 string manyFrame = Between(mn, "        // ---- the frame\n", "\n    }\n\n    // the threats of this frame (design 3.1)") ?? throw new InvalidOperationException("GuardApproachScene many frame");
@@ -855,6 +865,7 @@ public class SrcCut : Task
                   .Append(manyShift).Append("\n")
                   .Append(oneMelee).Append("\n")
                   .Append(manyStart).Append("\n")
+                  .Append(gaBossFleeHelpers).Append("\n")
                   .Append(kiteLineShut).Append("\n")
                   .Append(manyHits).Append("\n")
                   .Append(chargeOn).Append("\n")
@@ -865,7 +876,7 @@ public class SrcCut : Task
                   .Append("    public BodyInput RunGuardFrame(World server, Entity player, float now, AICombatSense.Reads sense)\n    {\n        Fights = null;\n        var em = server.EntityManager;\n        var target = TargetForFight(sense, em);\n        GuardApproachPreCheck(server, player, sense, target, now);\n")
                   .Append(fightGuardHead).Append(fightGuard)
                   .Append("\n        var eat = EatStep(server, player, sense, target, now);\n        if (GuardApproachTick(server, player, now, sense, target, eat, out var gaIn)) return gaIn;\n        if (TryPassByBossDodge(server, player, sense, eat, now, out var passOut)) return passOut;\n        _st.Dodging = BodyDodges;\n        Fights = target;\n        return BodyInput.Idle;\n    }\n")
-                  .Append("    private BodyInput RunManyFrame(World server, Entity player, float now, AICombatSense.Reads sense, AICombatSense.Foe target, EatOut eat)\n    {\n        var P = CombatScriptParams.Default;\n        var em = server.EntityManager;\n        bool hurt = false;\n")
+                  .Append("    private BodyInput RunManyFrame(World server, Entity player, float now, AICombatSense.Reads sense, AICombatSense.Foe target, EatOut eat)\n    {\n        var P = CombatScriptParams.Default;\n        var em = server.EntityManager;\n        bool hurt = false;\n        bool bossFleeRetry = _st.BossFlee && _st.FleeRetry;\n")
                   .Append(manyFrame).Append("\n    }\n")
                   .Append("    public void RunPreCheck(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, float now) => GuardApproachPreCheck(server, player, sense, target, now);\n")
                   .Append("    public bool RunApproachTick(World server, Entity player, float now, AICombatSense.Reads sense, AICombatSense.Foe target, EatOut eat, out BodyInput outIn) => GuardApproachTick(server, player, now, sense, target, eat, out outIn);\n")
@@ -874,9 +885,9 @@ public class SrcCut : Task
                   .Append("    public void RunFail(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, float now, string why, out BodyInput failOut) => FailGuardApproach(server, player, sense, target, now, why, out failOut);\n    public BodyInput RunHelpFail(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, float now, string why) => HandleGuardApproachFail(server, player, sense, target, why, now, allowAltDetour: false);\n")
                   .Append("    public void RunCleanup(World server, float now) => GuardApproachCleanup(server, now);\n")
                   .Append("    private void ManyThreats(World server, Entity player, float now, AICombatSense.Reads sense, bool hurt)\n    {\n        var P = CombatScriptParams.Default;\n        _mT.Clear(); _mF.Clear();\n")
-                  .Append(manyShot).Append("\n        int shotPer = 0;\n        foreach (var f in sense.Foes)\n        {\n")
+                  .Append(manyShot).Append("\n        int shotPer = 0;\n        bool bossFleeRetry = _st.BossFlee && _st.FleeRetry;\n        float2 escDir = float2.zero;\n        bool hasEscDir = bossFleeRetry && BossFleeEscapeDir(sense, out escDir);\n        foreach (var f in sense.Foes)\n        {\n")
                   .Append(manyThreatLoop).Append("\n            if (ThreatFill != null) t = ThreatFill(f, t);\n").Append(manyShooter).Append("\n            _mT.Add(t); _mF.Add(f);\n        }\n    }\n")
-                  .Append("    public BodyInput RunManyFightGuardApproach(World server, Entity player, float now, AICombatSense.Reads sense, AICombatSense.Foe target, out bool returnedEarly)\n    {\n        var P = CombatScriptParams.Default;\n        var em = server.EntityManager;\n        bool hurt = false;\n        returnedEarly = true;\n        ManyThreats(server, player, now, sense, hurt);\n")
+                  .Append("    public BodyInput RunManyFightGuardApproach(World server, Entity player, float now, AICombatSense.Reads sense, AICombatSense.Foe target, out bool returnedEarly)\n    {\n        var P = CombatScriptParams.Default;\n        var em = server.EntityManager;\n        bool hurt = false;\n        bool bossFleeRetry = _st.BossFlee && _st.FleeRetry;\n        returnedEarly = true;\n        ManyThreats(server, player, now, sense, hurt);\n")
                   .Append(manyGuardBody).Append("\n        returnedEarly = false;\n        return BodyInput.Idle;\n    }\n")
                   .Append("    public bool IsRestoringWeapon => _gRestoringWeapon;\n")
                   .Append("    public bool IsApproachActive => GuardApproachActive;\n")

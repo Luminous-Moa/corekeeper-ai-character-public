@@ -378,7 +378,7 @@ for (const [what, o] of [['stdin/stdout not a terminal', { isTTY: false }], ['a 
   ok(r.status === 2 && r.stdout.trim() === GATE_LINE, 'node setup.mjs key openai from a pipe with no agent marker: the terminal gate alone stops it, exit 2', `${r.status} ${r.stdout} ${r.stderr}`);
   const help = execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', path.join(SETUP, 'setup.cmd'), 'help'], { cwd: os.tmpdir(), encoding: 'utf8' });
   ok(Object.keys(COMMANDS).every((k) => help.includes(`setup.cmd ${k}`)), 'setup.cmd help from another folder (%~dp0): all commands listed');
-  ok(help.includes('role:exploreDir') && (help.match(/\| liquid/g) || []).length === 2, 'help names the role exploreDir and the key liquid (key, forget)');
+  ok(help.includes('role:exploreDir') && help.includes('role:bossTactic') && help.includes('role:moveTactic') && (help.match(/\| liquid/g) || []).length === 2, 'help names the roles exploreDir, bossTactic and moveTactic and the key liquid (key, forget)');
   ok(fs.readFileSync(path.join(SETUP, 'start-bridge.cmd'), 'utf8').replace(/\r\n/g, '\n') === '@echo off\nnode "%~dp0..\\ai-bridge\\bridge.mjs" %*\n' && fs.existsSync(path.join(SETUP, '..', 'ai-bridge', 'bridge.mjs')), 'start-bridge.cmd runs ..\\ai-bridge\\bridge.mjs from its own folder');
   ok(nodeProblem('23.11.0') === 'Node 24 이상이 필요합니다(지금 v23.11.0).' && nodeProblem('24.0.0') === null, 'Node 23 stops with the line, 24 passes');
   const doc = fs.readFileSync(path.join(SETUP, 'INSTALL.md'), 'utf8');

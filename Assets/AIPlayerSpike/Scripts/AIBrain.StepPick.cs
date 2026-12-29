@@ -28,6 +28,7 @@ public static partial class AIBrain
 
             const int excludeSeconds = 5;
             if (c != null && c.kind == "eat") St.RollbackUnappliedEat(c.key);
+            if (St is MoveScriptState ms) ms.RollbackUnappliedExitPick(row?.ExKey);
             if (c != null && c.kind == "eat" && stale.Contains("재사용 대기 중"))
                 St.ClearCommit();
             else
@@ -55,9 +56,14 @@ public static partial class AIBrain
             {
                 AIPlayerSpikeMod.Log($"{head} TURN");
                 Apply(server, player, now, c);
+                St.ConfirmExitPickApplied(row?.ExKey);
                 return;
             }
-            ApplyOrHold(server, player, now, c, head);
+            var outcome = ApplyOrHold(server, player, now, c, head);
+            if (outcome == AnswerOutcome.ApplyNow || outcome == AnswerOutcome.Continue)
+                St.ConfirmExitPickApplied(row?.ExKey);
+            else if (outcome != AnswerOutcome.Hold)
+                St.RollbackUnappliedExitPick(row?.ExKey);
         }
     }
 }

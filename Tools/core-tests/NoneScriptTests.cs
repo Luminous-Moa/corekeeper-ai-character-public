@@ -734,14 +734,21 @@ public static class NoneScriptTests
         Program.Check(pCool.Index == -1 && !pCool.ClearIssue && pCool.DeferSeconds >= 5f && pCool.Why.Contains("비상 치유 물약"),
             $"NONE S13 cooldown defer (potion only): defer={pCool.DeferSeconds:F1}s, clear={pCool.ClearIssue}, why='{pCool.Why}'");
 
-        // Eat-gap wait (3s left) with potion only and 0s cooldown: hoisted gapWait defers reobserve
-        var stGap = new NoneIssueState(303);
-        stGap.LastHealEatAt = 5f;
-        stGap.LastEatAt = 5f;
-        var fGap = Facts(now: 10f, hp: 20, maxHp: 100);
-        var pGap = stGap.Decide(rows, fGap, P);
-        Program.Check(pGap.Index == -1 && !pGap.ClearIssue && pGap.DeferSeconds >= 3f && pGap.Why.Contains("비상 치유 물약"),
-            $"NONE S13 gapWait defer (potion only): defer={pGap.DeferSeconds:F1}s, clear={pGap.ClearIssue}, why='{pGap.Why}'");
+        // Normal food eat-gap (8s/3s) does NOT block R3-비상물약; only EmergencyPotionGapSeconds (1.5s) defers reobserve
+        var stFoodGap = new NoneIssueState(303);
+        stFoodGap.LastHealEatAt = 5f;
+        stFoodGap.LastEatAt = 5f;
+        var fFoodGap = Facts(now: 10f, hp: 20, maxHp: 100);
+        var pFoodGap = stFoodGap.Decide(rows, fFoodGap, P);
+        Program.Check(pFoodGap.Index == 0 && pFoodGap.Rule == StepHealRule.EmergencyPotionRule && !pFoodGap.ClearIssue,
+            $"NONE S13 emergency potion bypasses regular food 8s/3s gap: rule={pFoodGap.Rule}, idx={pFoodGap.Index}");
+
+        var stPotGap = new NoneIssueState(306);
+        stPotGap.LastEmergencyPotionAt = 9.2f;
+        var fPotGap = Facts(now: 10f, hp: 20, maxHp: 100);
+        var pPotGap = stPotGap.Decide(rows, fPotGap, P);
+        Program.Check(pPotGap.Index == -1 && !pPotGap.ClearIssue && pPotGap.DeferSeconds >= 0.69f && pPotGap.DeferSeconds <= 0.8f && pPotGap.Why.Contains("비상 치유 물약"),
+            $"NONE S13 emergency potion gap defer (1.5s): defer={pPotGap.DeferSeconds:F2}s, clear={pPotGap.ClearIssue}, why='{pPotGap.Why}'");
 
         // Even if the potion key was left out temporarily, active cooldown still schedules deferred reobserve instead of ClearIssue
         var stEx = new NoneIssueState(305);
@@ -759,5 +766,23 @@ public static class NoneScriptTests
         var pCalm = stCalm.Decide(rows, fCalm, P);
         Program.Check(pCalm.Index == -1 && pCalm.DeferSeconds == 0f,
             $"NONE S13 calm HP schedules no potion defer: defer={pCalm.DeferSeconds:F1}s");
+
+        // Cross-area recent eat settle (0.5s): regular food defers while emergency potion after normal food still drinks immediately
+        var berryRow = Row("eat", "eat:HeartBerry", heal: true, healHp: 20, hungerAdd: 10);
+        var fCrossFood = Facts(now: 10f, hp: 35, maxHp: 100);
+        fCrossFood.LastAteAgo = 0.1f;
+        var pCrossFood = new NoneIssueState(307).Decide(L(berryRow, Row("wait", "wait")), fCrossFood, P);
+        var fCrossPotOk = Facts(now: 10f, hp: 20, maxHp: 100);
+        fCrossPotOk.LastAteAgo = 0.1f;
+        fCrossPotOk.LastInstantPotionAteAgo = -1f;
+        var pCrossPotOk = new NoneIssueState(308).Decide(rows, fCrossPotOk, P);
+        var fCrossPotDefer = Facts(now: 10f, hp: 20, maxHp: 100);
+        fCrossPotDefer.LastAteAgo = 0.1f;
+        fCrossPotDefer.LastInstantPotionAteAgo = 0.1f;
+        var pCrossPotDefer = new NoneIssueState(309).Decide(rows, fCrossPotDefer, P);
+        Program.Check(pCrossFood.Index == -1 && !pCrossFood.ClearIssue && pCrossFood.DeferSeconds >= 0.45f && pCrossFood.DeferSeconds <= 0.60f
+            && pCrossPotOk.Index == 0 && pCrossPotOk.Rule == StepHealRule.EmergencyPotionRule
+            && pCrossPotDefer.Index == -1 && !pCrossPotDefer.ClearIssue && pCrossPotDefer.DeferSeconds >= 0.45f && pCrossPotDefer.DeferSeconds <= 0.60f,
+            $"NONE S13 cross-area eat settle: foodDefer={pCrossFood.DeferSeconds:F2}s, potAfterFood={pCrossPotOk.Rule}, potDefer={pCrossPotDefer.DeferSeconds:F2}s");
     }
 }

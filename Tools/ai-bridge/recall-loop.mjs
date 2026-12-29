@@ -24,6 +24,7 @@ export function contextMeter({ tokens = 0, chars = 0, limit } = {}) {
       if (n > 0) { tokens = n; chars = 0; } else chars += sent + got;
     },
     room: (extra = 0) => roomChars(tokens, chars + extra, limit),
+    estimate: () => tokens + Math.ceil(chars * TOKENS_PER_CHAR),
   };
 }
 

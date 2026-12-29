@@ -85,6 +85,7 @@ internal static class ScriptExecutionTests
         Motion(check);
         FarmHandover(check);
         MoveDangerWaitStop(check);
+        FledDetourAndGraveExecution(check);
     }
 
     // R5t on the real gather script: no goal target and the build's tool-short reduction 40 — at apply, a planned damage at or below 40
@@ -890,6 +891,236 @@ internal static class ScriptExecutionTests
         bool eatKept = AIBody.Current == eatSkill && eatSkill.Status == SkillStatus.Running && AIBody.Stops == 0;
         check(awayKept && eatKept,
             $"Production StopSkillForDangerWait preserves away: and eat: skills (awayKept={awayKept}, eatKept={eatKept})");
+    }
+
+    static void FledDetourAndGraveExecution(Action<bool, string> check)
+    {
+        // 1) WalkOnly dest approach preserves running BreakSkill(IsGrave=true) while still stopping non-grave BreakSkill
+        Harness.Reset();
+        var dp = new Entity { Index = 1 };
+        AIBrain.RegisterDestApproachArea(new DestApproachArea { Id = "wo-grave", OwnsGoal = () => true });
+        AIGoals.SetGoal(W, dp, GoalKind.Place, ObjectID.Torch, "횃불", 1, "llm:g#1");
+        AIBody.PosValue = float3.zero;
+        AIBrain.SetCombatForTest(false);
+        AIDetonate.Waiting = false;
+        var woReq = new DestApproachProbe
+        {
+            X = 18, Y = 0, WalkOnly = true,
+            Prefix = "놓기 자리 접근", TargetLabel = "기지 계획 자리 (18,0)", TargetKey = "plan:g1@18,0",
+        };
+        bool woOn = AIBrain.RequestDestApproach(W, dp, "wo-grave", in woReq, triggerRebuild: false) && AIBrain.DestApproachWalkOnlyForBody;
+        var grBk = new BreakSkill("grave:10") { IsGrave = true };
+        AIBody.StartSkill(W, dp, grBk, 1f);
+        AIBrain.RunStopNonWalkOnlySkillForDestApproachForTest(W, dp);
+        bool gravePreserved = woOn && AIBody.Current == grBk && AIBody.Stops == 0;
+
+        var normBk = new BreakSkill("break:11") { IsGrave = false };
+        AIBody.StartSkill(W, dp, normBk, 2f);
+        AIBrain.RunStopNonWalkOnlySkillForDestApproachForTest(W, dp);
+        bool nonGraveStopped = AIBody.Current == null && AIBody.Stops == 1;
+        check(gravePreserved && nonGraveStopped,
+            $"StopNonWalkOnlySkillForDestApproach preserves BreakSkill(IsGrave) and stops non-grave (woOn={woOn}, grave={gravePreserved}, nonGrave={nonGraveStopped})");
+
+        // 2) NoteDangerWaitReport: 14.9s=0 -> 15.0s=1 replan -> 30.0s=still 1, pure fact wording without "우회 경로 없음"
+        void TickWait(string owner, int rev, string rule, int sid, bool transient, float from, float to, float step = 2f)
+        {
+            for (float t = from; t < to - 1e-4f; t += step)
+                AIBrain.RunNoteDangerWaitForTest(W, Player, owner, rev, rule, sid, transient, t);
+            AIBrain.RunNoteDangerWaitForTest(W, Player, owner, rev, rule, sid, transient, to);
+        }
+
+        Harness.Reset();
+        AIPlanner.Auto = true;
+        AIGoals.SetGoal(W, Player, GoalKind.Goto, ObjectID.None, "동굴", 1, "llm:d#1");
+        int rev1 = AIGoals.GoalRevision;
+        var spot = AIWayLayer.Memory.Of().NoteFlight(12f, 4f, CombatFleeCause.Unwinnable, 5f, FightSpotParams.Default);
+        TickWait("move", rev1, StepScriptState.RuleDangerWait, spot.Id, false, 10f, 24.9f);
+        int repBefore = AIPlanner.Replans;
+        AIBrain.RunNoteDangerWaitForTest(W, Player, "move", rev1, StepScriptState.RuleDangerWait, spot.Id, false, 25.0f);
+        int repAt15 = AIPlanner.Replans;
+        var inFlightAt15 = AIPlanner.InFlightEventRecordsForTest();
+        string obsAt15 = inFlightAt15.Count > 0 ? inFlightAt15[inFlightAt15.Count - 1].ObsText : "";
+        AIPlanner.CompleteTransport();
+        TickWait("move", rev1, StepScriptState.RuleDangerWait, spot.Id, false, 27.0f, 40.0f);
+        int repAt30 = AIPlanner.Replans;
+        check(repBefore == 0 && repAt15 == 1 && repAt30 == 1
+            && obsAt15.Contains("안전거리 대기") && !obsAt15.Contains("우회 경로 없음"),
+            $"NoteDangerWaitReport 15s cadence & pure fact text: before={repBefore}, at15={repAt15}, at30={repAt30}, obs='{obsAt15}'");
+
+        // 3) GoalRevision change & 4s continuity gap reset Since; stale ownerGoalRev / transientWait / follow-wait ignored
+        Harness.Reset();
+        AIPlanner.Auto = true;
+        AIGoals.SetGoal(W, Player, GoalKind.Goto, ObjectID.None, "첫목적지", 1, "llm:d#2a");
+        int revA = AIGoals.GoalRevision;
+        var spotGap = AIWayLayer.Memory.Of().NoteFlight(12f, 4f, CombatFleeCause.Unwinnable, 5f, FightSpotParams.Default);
+        TickWait("move", revA, StepScriptState.RuleDangerWait, spotGap.Id, false, 10f, 24f); // 14s under revA
+        AIGoals.SetGoal(W, Player, GoalKind.Goto, ObjectID.None, "새목적지", 1, "llm:d#2b");
+        int revB = AIGoals.GoalRevision;
+        AIBrain.RunNoteDangerWaitForTest(W, Player, "move", revA, StepScriptState.RuleDangerWait, spotGap.Id, false, 25f); // stale rev ignored
+        AIBrain.RunNoteDangerWaitForTest(W, Player, "move", revB, StepScriptState.RuleDangerWait, spotGap.Id, true, 25f);  // transientWait ignored
+        AIBrain.RunNoteDangerWaitForTest(W, Player, "move", revB, "M-따라가기위험대기", spotGap.Id, false, 25f);            // follow wait ignored
+        TickWait("move", revB, StepScriptState.RuleDangerWait, spotGap.Id, false, 26f, 40f); // 14s under revB -> 0 replan (Since reset on rev change)
+        int repRev14 = AIPlanner.Replans;
+        AIBrain.RunNoteDangerWaitForTest(W, Player, "move", revB, StepScriptState.RuleDangerWait, spotGap.Id, false, 41f); // 15s under revB -> 1 replan
+        int repRev15 = AIPlanner.Replans;
+        AIPlanner.CompleteTransport();
+
+        // 4s gap (50f -> 56f) resets Since to 56f under a fresh GoalRevision
+        AIGoals.SetGoal(W, Player, GoalKind.Goto, ObjectID.None, "공백목적지", 1, "llm:d#2c");
+        int revC = AIGoals.GoalRevision;
+        TickWait("move", revC, StepScriptState.RuleDangerWait, spotGap.Id, false, 42f, 50f); // 8s accumulated
+        TickWait("move", revC, StepScriptState.RuleDangerWait, spotGap.Id, false, 56f, 70f); // 6s gap (>4s) resets Since to 56f; at 70f only 14s
+        int repGap14 = AIPlanner.Replans;
+        AIBrain.RunNoteDangerWaitForTest(W, Player, "move", revC, StepScriptState.RuleDangerWait, spotGap.Id, false, 71f); // 15s since 56f -> +1
+        int repGap15 = AIPlanner.Replans;
+        check(repRev14 == 0 && repRev15 == 1 && repGap14 == 1 && repGap15 == 2,
+            $"NoteDangerWaitReport goalRev/gap/exclusions: rev14={repRev14}, rev15={repRev15}, gap14={repGap14}, gap15={repGap15}");
+
+        // 4) GoalKind.None uses AddEventRecord only (0 replans); Maintenance 15s wakes once
+        Harness.Reset();
+        AIPlanner.Auto = true;
+        var spotNone = AIWayLayer.Memory.Of().NoteFlight(8f, 0f, CombatFleeCause.Unwinnable, 5f, FightSpotParams.Default);
+        TickWait("none", AIGoals.GoalRevision, StepScriptState.RuleDangerWait, spotNone.Id, false, 10f, 25f);
+        var pendingNone = AIPlanner.PendingEventRecordsForTest();
+        bool noneEventOnly = AIPlanner.Replans == 0 && pendingNone.Count == 1
+            && pendingNone[0].Kind == EventKind.ExecutionObserved
+            && pendingNone[0].ObsText.Contains("안전거리 대기")
+            && !pendingNone[0].ObsText.Contains("우회 경로 없음");
+
+        Harness.Reset();
+        AIPlanner.Auto = true;
+        AIGoals.SetGoal(W, Player, GoalKind.Maintenance, ObjectID.None, "정비", 1, "llm:maint#1");
+        var spotMaint = AIWayLayer.Memory.Of().NoteFlight(8f, 0f, CombatFleeCause.Unwinnable, 5f, FightSpotParams.Default);
+        TickWait("maintenance", AIGoals.GoalRevision, StepScriptState.RuleDangerWait, spotMaint.Id, false, 10f, 25f);
+        bool maintWoke = AIPlanner.Replans == 1;
+        check(noneEventOnly && maintWoke,
+            $"NoteDangerWaitReport GoalKind.None event-only & Maintenance wake: noneOk={noneEventOnly}, maintWoke={maintWoke}");
+
+        // 5) 2nd flight MoveRunPick.SaySpotId duplicate suppression vs SaySpotId == -1
+        Harness.Reset();
+        AIPlanner.Auto = true;
+        AIGoals.SetGoal(W, Player, GoalKind.Goto, ObjectID.None, "동굴", 1, "llm:s#1");
+        var spotSay = AIWayLayer.Memory.Of().NoteFlight(10f, 0f, CombatFleeCause.Health, 5f, FightSpotParams.Default);
+        AIWayLayer.Memory.Of().NoteFlight(10f, 0f, CombatFleeCause.Health, 8f, FightSpotParams.Default);
+        AIBrain.PrepareMoveApplyForTest(new MoveRunPick { Index = -1, Rule = StepScriptState.RuleDangerWait, Why = "2차 도주", Replan = true, ReplanReason = "2차 도주", SaySpotId = spotSay.Id },
+            new AIObservation { pos = float3.zero }, partial: false, replanPending: false, pick: null);
+        AIBrain.RunMoveScriptApplyForTest(W, Player, 10f);
+        AIPlanner.CompleteTransport();
+        int replansAfterSay = AIPlanner.Replans;
+        TickWait("move", AIGoals.GoalRevision, StepScriptState.RuleDangerWait, spotSay.Id, false, 10f, 26f);
+        bool suppressedExactSpot = AIPlanner.Replans == replansAfterSay;
+
+        Harness.Reset();
+        AIPlanner.Auto = true;
+        AIGoals.SetGoal(W, Player, GoalKind.Goto, ObjectID.None, "동굴", 1, "llm:s#2");
+        var spotOther = AIWayLayer.Memory.Of().NoteFlight(10f, 0f, CombatFleeCause.Unwinnable, 5f, FightSpotParams.Default);
+        AIBrain.PrepareMoveApplyForTest(new MoveRunPick { Index = -1, Rule = "M-할일없음", Why = "다른 사유", Replan = true, ReplanReason = "다른 사유", SaySpotId = -1 },
+            new AIObservation { pos = float3.zero }, partial: false, replanPending: false, pick: null);
+        AIBrain.RunMoveScriptApplyForTest(W, Player, 10f);
+        AIPlanner.CompleteTransport();
+        int replansAfterOther = AIPlanner.Replans;
+        TickWait("move", AIGoals.GoalRevision, StepScriptState.RuleDangerWait, spotOther.Id, false, 10f, 26f);
+        bool unsuppressedMinusOne = AIPlanner.Replans == replansAfterOther + 1;
+        check(suppressedExactSpot && unsuppressedMinusOne,
+            $"MoveRunPick.SaySpotId dedup: exactSpotSuppressed={suppressedExactSpot}, minusOneStillWakes={unsuppressedMinusOne}");
+
+        // 6) MoveScriptEnded floor-hazard 2 types apply 30s cooldown; 4 non-floor types & plain cancel do not
+        string[] floorReasons = { HazardStepSkill.NameDamageFloor + "으로 중단", HazardStepSkill.NameContHazard + "으로 중단" };
+        bool floorCoolOk = true;
+        for (int i = 0; i < floorReasons.Length; i++)
+        {
+            Harness.Reset();
+            AIGoals.SetGoal(W, Player, GoalKind.Goto, ObjectID.None, "동굴", 1, "llm:hc#" + i);
+            string key = "grave:" + (70 + i);
+            AIBrain.CommitGraveFollowForTest(key);
+            var bk = new BreakSkill(key) { IsGrave = true, Status = SkillStatus.Cancelled, Reason = floorReasons[i] };
+            AIBrain.RunMoveScriptEndedForTest(bk, 100f);
+            if (!AIBrain.IsGraveHazardCoolingForTest(key, 129f) || AIBrain.IsGraveHazardCoolingForTest(key, 131f))
+                floorCoolOk = false;
+        }
+        string[] nonFloorReasons = { "비전투 탄 비킴", "원거리 사선 이탈", "근접 전조 비킴", "보스 통과 횡회피", "사용자 중단" };
+        bool nonFloorNoCoolOk = true;
+        for (int i = 0; i < nonFloorReasons.Length; i++)
+        {
+            Harness.Reset();
+            AIGoals.SetGoal(W, Player, GoalKind.Goto, ObjectID.None, "동굴", 1, "llm:nhc#" + i);
+            string key = "grave:" + (80 + i);
+            AIBrain.CommitGraveFollowForTest(key);
+            var bk = new BreakSkill(key) { IsGrave = true, Status = SkillStatus.Cancelled, Reason = nonFloorReasons[i] };
+            AIBrain.RunMoveScriptEndedForTest(bk, 100f);
+            if (AIBrain.IsGraveHazardCoolingForTest(key, 101f))
+                nonFloorNoCoolOk = false;
+        }
+        check(floorCoolOk && nonFloorNoCoolOk,
+            $"MoveScriptEnded grave hazard cancel filter: floor2Cool={floorCoolOk}, nonFloor5NoCool={nonFloorNoCoolOk}");
+
+        // 7) InvalidateMoveFledRound clears cache and records 15s guard block per (target, fledSig)
+        Harness.Reset();
+        var tile = new int2(12, 5);
+        AIBrain.SeedMoveFledRoundForTest(tile);
+        int beforeInv = AIBrain.MoveFledRoundCountForTest;
+        AIBrain.InvalidateMoveFledRound(tile, guardCancelled: true, fledSig: 12345L, now: 100f);
+        bool guardBlocked = AIBrain.IsMoveFledGuardBlockedForTest(tile, 12345L, 114.9f)
+            && !AIBrain.IsMoveFledGuardBlockedForTest(tile, 99999L, 110f)
+            && !AIBrain.IsMoveFledGuardBlockedForTest(tile, 12345L, 115.1f);
+        AIBrain.InvalidateMoveFledRound(tile, guardCancelled: true, fledSig: 12345L, now: 200f);
+        AIBrain.MoveFledRoundsClear();
+        bool clearedByReset = !AIBrain.IsMoveFledGuardBlockedForTest(tile, 12345L, 205f);
+        check(beforeInv == 1 && AIBrain.MoveFledRoundCountForTest == 0 && guardBlocked && clearedByReset,
+            $"InvalidateMoveFledRound cache & 15s guard block (before={beforeInv}, after={AIBrain.MoveFledRoundCountForTest}, blocked={guardBlocked}, cleared={clearedByReset})");
+
+        // 8) InspectOwnGraveHazard uses AIEdge.StandOk (excludes objects & shut doors), keeps SafeStand off on normal graves, and finds safe stand on hazardous graves
+        Harness.Reset();
+        var graveAt = new int2(10, 0);
+        var meAt = new int2(8, 0);
+        AITileReader.WalkableHook = p => true;
+        AIBrain.InspectOwnGraveHazardForTest(W, dp, meAt, graveAt, out bool nGraveHaz, out bool nAdjHaz, out bool nFound, out _);
+        bool normalOk = !nGraveHaz && !nAdjHaz && nFound;
+
+        // Adjacent hazard at (10,1), object at nearest (9,0), shut door at (10,-1) -> picks remaining safe StandOk tile (11,0)
+        AIContinuousHazard.TileHazardousHook = (x, y) => x == 10 && y == 1;
+        AIObjects.BlockedForTest.Add(new int2(9, 0));
+        AIEdge.ShutDoorsForTest.Add(new int2(10, -1));
+        AIBrain.InspectOwnGraveHazardForTest(W, dp, meAt, graveAt, out bool aGraveHaz, out bool aAdjHaz, out bool aFound, out int2 aStand);
+        bool standOkFilter = !aGraveHaz && aAdjHaz && aFound && aStand.Equals(new int2(11, 0));
+
+        // Hazardous grave tile itself with (11,0) safe -> graveTileHaz=true, foundSafeStand=true at (11,0)
+        AIContinuousHazard.TileHazardousHook = (x, y) => (x == 10 && y == 0) || (x == 10 && y == 1);
+        AIBrain.InspectOwnGraveHazardForTest(W, dp, meAt, graveAt, out bool hGraveHaz, out _, out bool hFound, out int2 hStand);
+        bool hazGraveWithSafeStand = hGraveHaz && hFound && hStand.Equals(new int2(11, 0));
+
+        // All 4 cardinals blocked/hazardous -> foundSafeStand=false
+        AIObjects.BlockedForTest.Add(new int2(11, 0));
+        AIBrain.InspectOwnGraveHazardForTest(W, dp, meAt, graveAt, out bool allGraveHaz, out _, out bool allFound, out _);
+        bool allBlockedOk = allGraveHaz && !allFound;
+        check(normalOk && standOkFilter && hazGraveWithSafeStand && allBlockedOk,
+            $"InspectOwnGraveHazard StandOk & hazard split: normal={normalOk}, filter={standOkFilter}({aStand}), hazSafe={hazGraveWithSafeStand}({hStand}), allBlocked={allBlockedOk}");
+
+        // 9) FledDetourCrossesAvoidZone rejects detours crossing LLM avoid_zone and exempts headed graves
+        var avoidList = new List<AvoidZone> { new AvoidZone { X = 10, Y = 12, R = 4, Why = "위험" } };
+        var badDetour = new List<int2> { new int2(0, 0), new int2(0, 12), new int2(20, 12), new int2(20, 0) };
+        var goodDetour = new List<int2> { new int2(0, 0), new int2(0, -12), new int2(20, -12), new int2(20, 0) };
+        bool azBad = AIBrain.FledDetourCrossesAvoidZoneForTest(avoidList, float3.zero, new int2(20, 0), badDetour, headedGrave: false);
+        bool azGood = !AIBrain.FledDetourCrossesAvoidZoneForTest(avoidList, float3.zero, new int2(20, 0), goodDetour, headedGrave: false);
+        bool azHeadedGrave = !AIBrain.FledDetourCrossesAvoidZoneForTest(avoidList, float3.zero, new int2(20, 0), badDetour, headedGrave: true);
+        check(azBad && azGood && azHeadedGrave,
+            $"FledDetourCrossesAvoidZone LLM avoid_zone recheck: bad={azBad}, good={azGood}, headedGraveExempt={azHeadedGrave}");
+
+        // 10) NoteDangerWaitReport live recheck suppresses stale report when 1st-flight gate is already open, and wakes when gate is closed
+        Harness.Reset();
+        AIPlanner.Auto = true;
+        AIGoals.SetGoal(W, Player, GoalKind.Goto, ObjectID.None, "동굴", 1, "llm:live#1");
+        var spotFirst = AIWayLayer.Memory.Of().NoteFlight(10f, 0f, CombatFleeCause.Health, 5f, FightSpotParams.Default);
+        AIBrain.LiveDangerHpForTest = 100; AIBrain.LiveDangerMaxHpForTest = 100; // gate open
+        TickWait("move", AIGoals.GoalRevision, StepScriptState.RuleDangerWait, spotFirst.Id, false, 10f, 26f);
+        bool staleSuppressed = AIPlanner.Replans == 0;
+        AIBrain.LiveDangerHpForTest = 50; // gate closed (50% < 80%, has heal food)
+        AIBrain.LiveDangerHasHealFoodForTest = true;
+        TickWait("move", AIGoals.GoalRevision, StepScriptState.RuleDangerWait, spotFirst.Id, false, 28f, 44f);
+        var inFlightClosed = AIPlanner.InFlightEventRecordsForTest();
+        bool closedWoke = AIPlanner.Replans == 1 && inFlightClosed.Count > 0 && inFlightClosed[inFlightClosed.Count - 1].ObsText.Contains("체력 회복 문 닫힘");
+        check(staleSuppressed && closedWoke,
+            $"NoteDangerWaitReport live gate recheck: staleOpenSuppressed={staleSuppressed}, closedGateWoke={closedWoke}");
     }
 
     static void Motion(Action<bool, string> check)

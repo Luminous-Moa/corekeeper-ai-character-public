@@ -76,6 +76,7 @@ namespace ApproachScene
         public readonly List<int2> path = new List<int2>();
         public readonly List<int2> walls = new List<int2>();
         public bool partial, ShutLeg, noCloser, FrontAtEdge, nearFront;
+        public AIWindowLeg.Gate front;
         public string frontWords = "";
         public float EstimatedSeconds = 3f;
         public string BlockSummary() => walls.Count + "개";
@@ -198,6 +199,8 @@ namespace ApproachScene
         }
         public static bool CanUseApproachPlan(TunnelPlan plan)
             => plan != null && AIDestApproachRules.CanUseApproachRoute(true, plan.partial, plan.ShutLeg, plan.noCloser, plan.FrontAtEdge, plan.nearFront);
+        public static bool CanUseDirectMovePlan(TunnelPlan plan)
+            => plan != null && AIDestApproachRules.CanUseDirectMoveRoute(true, plan.partial, plan.ShutLeg, plan.noCloser, plan.FrontAtEdge, plan.nearFront, plan.front.Unseen || plan.front.UnseenFound);
         public static string ApproachRouteRejectWhy(TunnelPlan plan, string fallbackWhy)
             => AIDestApproachRules.FormatRouteRejectWhy(plan != null, plan != null && plan.noCloser, plan != null && plan.ShutLeg, plan?.frontWords, fallbackWhy);
     }
@@ -493,6 +496,7 @@ namespace ApproachScene
             public bool LastWhyNoWay;
             public string RouteFact = "";
             public FacilityPile Contents;
+            public bool WalkToDirect;
         }
 
         private const string RouteKey = "route";

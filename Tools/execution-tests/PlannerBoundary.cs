@@ -184,6 +184,10 @@ public static partial class AIPlanner
         CoopOnlineForTest = null;
         S.CoopAlert.Clear();
         S.CoopNotices.Clear();
+        S.ItemReceived.Clear();
+        S.LightweightWake.Clear();
+        _mentionWake.Clear();
+        TestOnBossDownPeers = null;
         _coopExpireNextAt = 0;
         UnityWebRequest.ResetForTest();
     }
@@ -429,6 +433,82 @@ public static partial class AIPlanner
     public static Func<List<PlanStep>, int, string> TestDeepKeepHook;
     private static string DeepKeepConfirm(World server, Entity player, List<PlanStep> steps, int taken) => TestDeepKeepHook?.Invoke(steps, taken);
     internal static void UnusedRepaired(ObjectID item, int variation, int slot, int dur) { }
+    internal sealed class BossCrisisState { public void Reset() { } }
+    public static Action<string, HashSet<string>> TestOnBossDownPeers;
+    private static void NotifyPeersBossDown(string downId, string downName, float now, HashSet<string> activeCoopPeers)
+        => TestOnBossDownPeers?.Invoke(downId, activeCoopPeers);
+    internal static void TryApplyBossExplicitRetreatForGoal(World server, Entity player, AIGoal goal, string source) { }
+
+    // Retreat parameter hooks (pure in-memory mirror of AIPlanner.Retreat.cs; no disk I/O in offline execution tests).
+    internal static void TakeDeepRetreat(DeepReply deep)
+    {
+        if (deep != null && deep.HasRetreat)
+            S.Retreat.TakeDeep(deep.RetreatAt, deep.RetreatSceneAt, deep.RetreatClear, in deep.Retreat, out _);
+    }
+
+    internal static void ApplySurfaceRetreatOnSet(PlanAnswer an, string src, float meX, float meZ, InFlightReport delivery, int curDowns)
+    {
+        var store = S.Retreat;
+        if (delivery != null && (store.DownSeq != delivery.RetreatDownSeqAtGather || curDowns != delivery.Downs)) return;
+        bool inBase = AIWayLayer.Memory.InBase(meX, meZ);
+        bool hasRetreat = an != null && an.HasRetreat;
+        bool clear = an != null && an.RetreatClear;
+        var patch = an != null ? an.Retreat : default(CombatRetreatPatch);
+        store.ApplySurfaceOnSet(hasRetreat, clear, in patch, src, inBase, delivery != null ? delivery.RetreatDownSeqAtGather : -1);
+    }
+
+    internal static void ApplySurfaceRetreatOnKeep(PlanAnswer an, string bindSrc, float meX, float meZ, InFlightReport delivery, int curDowns)
+    {
+        if (an == null || !an.HasRetreat || string.IsNullOrEmpty(bindSrc)) return;
+        var store = S.Retreat;
+        if (delivery != null && (store.DownSeq != delivery.RetreatDownSeqAtGather || curDowns != delivery.Downs)) return;
+        bool inBase = AIWayLayer.Memory.InBase(meX, meZ);
+        store.ApplySurfaceOnKeep(true, an.RetreatClear, in an.Retreat, bindSrc, inBase, delivery != null ? delivery.RetreatDownSeqAtGather : -1);
+    }
+
+    internal static void OnGoalClearedRetreat(string clearedSource)
+    {
+        bool ownedByPlan = !string.IsNullOrEmpty(clearedSource)
+            && (S.Plan.Owns(clearedSource) || string.Equals(clearedSource, S.Plan.KeepsSource, StringComparison.Ordinal));
+        S.Retreat.OnGoalCleared(clearedSource, ownedByPlan);
+    }
+
+    internal static void OnGoalSetRetreat(string newSource)
+    {
+        bool ownedByPlan = !string.IsNullOrEmpty(newSource)
+            && (S.Plan.Owns(newSource) || string.Equals(newSource, S.Plan.KeepsSource, StringComparison.Ordinal));
+        S.Retreat.OnGoalSet(newSource, ownedByPlan);
+    }
+
+    internal static void OnPlanEndedRetreat(string endedSource = null) => S.Retreat.OnPlanEnded(endedSource);
+
+    internal static void OnPlayerDownRetreatReset(long downUnixMs)
+    {
+        if (S.Retreat.OnPlayerDown(downUnixMs, out var clearedKeys) && clearedKeys.Length > 0)
+        {
+            var parts = new string[clearedKeys.Length];
+            for (int i = 0; i < clearedKeys.Length; i++) parts[i] = clearedKeys[i] + "=0";
+            string detail = string.Join(", ", parts) + " 해제(기본값 복귀)";
+            long evUnix = downUnixMs > 0 ? downUnixMs / 1000L : UnixNow;
+            AddEventRecord(EventRecord.PolicyRetreatDeathCleared(detail, evUnix), force: true);
+        }
+    }
+
+    internal static StepScriptParams StepParamsFor(string memberId)
+    {
+        var agent = !string.IsNullOrEmpty(memberId) ? AIAgent.ById(memberId) : AIAgent.Cur;
+        if (agent == null || ReferenceEquals(agent, AIAgent.Cur)) return S.Retreat.StepParams;
+        var st = agent.Peek<State>(AISlot.Planner);
+        return st != null ? st.Retreat.StepParams : RetreatPolicyStore.DefaultStepParamsShared;
+    }
+
+    internal static FightSpotParams FightSpotParamsFor(string memberId)
+    {
+        var agent = !string.IsNullOrEmpty(memberId) ? AIAgent.ById(memberId) : AIAgent.Cur;
+        if (agent == null || ReferenceEquals(agent, AIAgent.Cur)) return S.Retreat.FightSpotParams;
+        var st = agent.Peek<State>(AISlot.Planner);
+        return st != null ? st.Retreat.FightSpotParams : FightSpotParams.Default;
+    }
 }
 
 public static partial class AIShare
@@ -442,6 +522,8 @@ public static partial class AIShare
     internal static List<ShareBase> SharedBases() => new List<ShareBase>();
     internal static int LockCap(string item, int n, int bag, int chestBase) => n;
     internal static void TidyFailed(string source, string item, ErrandFailKind fail) => Harness.Trace.Add("tidy-failed " + item);
+    public static Func<int, int, bool> TestInBase;
+    internal static bool InSharedBase(int x, int y) => TestInBase?.Invoke(x, y) ?? false;
 }
 
 public static partial class AISmelt

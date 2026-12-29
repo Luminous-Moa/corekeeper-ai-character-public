@@ -201,7 +201,7 @@ public class AITileReader
     public static readonly HashSet<Unity.Mathematics.int2> Open = new HashSet<Unity.Mathematics.int2>();
     public struct Cell
     {
-        public bool HasWall, HasRoot, HasImmune, Walkable, HasWater, HasBridge;
+        public bool HasWall, HasRoot, HasImmune, Walkable, HasWater, HasBridge, HasDamageFloor;
         public PugTilemap.TileCD Wall, Root, Top;
     }
     public AITileReader(Unity.Entities.World w) { }
@@ -355,6 +355,14 @@ public static class AIShareBases
         long dx = x - bx, dy = y - by;
         return dx * dx + dy * dy <= (double)r * r;
     }
+}
+public static partial class AIWayRules
+{
+    public const int DamageFloorStepCost = 8;
+}
+internal static class AIMoveTacticClient
+{
+    internal static bool IsBreachFloorActiveForCurrent(float now) => false;
 }
 public static class AIExperience
 {

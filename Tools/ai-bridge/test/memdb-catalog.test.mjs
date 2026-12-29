@@ -153,7 +153,7 @@ try {
   ok(slimeNo.status === 'not_known' && slimeCraft.reason === 'recipe_not_known', 'without the name in the report it is not known; with it, no recipe');
   const gptSlime = mc.query({ member: 'gpt', op: 'kind', target: 'Slime' });
   ok(gptSlime.status === 'ok' && gptSlime.items[0].seen === true && gptSlime.items[0].facts.some((l) => l.includes('체력') && l.includes('7%')),
-    `the control: gpt has seen the Slime, so its health facts are open to gpt (${J(gptSlime.items?.[0]?.facts)}) — the check above would see a leak`);
+    `the control: gpt has fought the Slime, so its health facts are open to gpt (${J(gptSlime.items?.[0]?.facts)}) — the check above would see a leak`);
   const gptBar = mc.query({ member: 'gpt', op: 'craft', target: 'CopperSword' });
   ok(gptBar.status === 'not_known', 'gpt never saw the WorkBench: its recipe is not known to gpt (grants are per member)');
 

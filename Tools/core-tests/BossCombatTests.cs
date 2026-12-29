@@ -301,7 +301,7 @@ public static class BossCombatTests
             var potionOnly = new[] { new CombatFood { Slot = 5, Id = "GreaterHealingPotion", Heal = 40, Medicine = true } };
             int pickAt50 = AICombatDecide.PickFoodOrPotion(potionOnly, 50, 100, 50, P, out _);
             int pickAt35 = AICombatDecide.PickFoodOrPotion(potionOnly, 35, 100, 65, P, out _);
-            bool emergOk = AICombatBoss.HasEmergencyRecovery(potionOnly, 100, P);
+            bool emergOk = AICombatBoss.HasReadyInstantPotionAtHp(potionOnly, 35, 100, P, 0f);
 
             var f50 = new BossFrameIn
             {
@@ -523,22 +523,22 @@ public static class BossCombatTests
                 HpFrac = 1f, HasEmergencyRecovery = true, HasRanged = true, BossLineOpen = false,
             };
             var o = AICombatBoss.Step(f, walled, m, P);
-            bool s0 = AICombatBoss.CheckStall(10f, 7f, malugazSpec.SafeRadius, o.AllWaysBlocked, false, false, true, m, out var kind0, out _);
-            bool s3 = AICombatBoss.CheckStall(13.2f, 7f, malugazSpec.SafeRadius, o.AllWaysBlocked, false, false, true, m, out var kindBlocked, out string whyBlocked);
+            bool s0 = AICombatBoss.CheckStall(10f, 7f, malugazSpec.SafeRadius, o.AllWaysBlocked, false, false, true, false, m, out var kind0, out _);
+            bool s3 = AICombatBoss.CheckStall(13.2f, 7f, malugazSpec.SafeRadius, o.AllWaysBlocked, false, false, true, false, m, out var kindBlocked, out string whyBlocked);
             Program.Check(o.AllWaysBlocked && !s0 && kind0 == BossStallKind.None && s3 && kindBlocked == BossStallKind.AllWaysBlocked && !string.IsNullOrEmpty(whyBlocked),
                 $"BOS14a. 16-direction walled box sets AllWaysBlocked=true and opens CheckStall exit (kind={kindBlocked}, why='{whyBlocked}')");
 
             var mOut = new BossMemory();
-            bool out0 = AICombatBoss.CheckStall(20f, 18f, malugazSpec.SafeRadius, false, false, false, true, mOut, out _, out _);
-            bool out4 = AICombatBoss.CheckStall(24.5f, 18f, malugazSpec.SafeRadius, false, false, false, true, mOut, out var kindOut, out string whyOut);
+            bool out0 = AICombatBoss.CheckStall(20f, 18f, malugazSpec.SafeRadius, false, false, false, true, false, mOut, out _, out _);
+            bool out4 = AICombatBoss.CheckStall(24.5f, 18f, malugazSpec.SafeRadius, false, false, false, true, false, mOut, out var kindOut, out string whyOut);
             Program.Check(!out0 && out4 && kindOut == BossStallKind.OutsideApproach && !string.IsNullOrEmpty(whyOut),
                 $"BOS14b. outside-arena approach stall triggers OutsideApproach exit after 4s without closing distance (kind={kindOut}, why='{whyOut}')");
 
             var mProg = new BossMemory();
-            bool p0 = AICombatBoss.CheckStall(30f, 5f, malugazSpec.SafeRadius, false, false, false, true, mProg, out _, out _);
-            bool pHeal = AICombatBoss.CheckStall(39f, 5f, malugazSpec.SafeRadius, false, false, true, true, mProg, out _, out _);
-            bool pStart = AICombatBoss.CheckStall(40f, 5f, malugazSpec.SafeRadius, false, false, false, true, mProg, out _, out _);
-            bool p8 = AICombatBoss.CheckStall(48.5f, 5f, malugazSpec.SafeRadius, false, false, false, true, mProg, out var kindProg, out string whyProg);
+            bool p0 = AICombatBoss.CheckStall(30f, 5f, malugazSpec.SafeRadius, false, false, false, true, false, mProg, out _, out _);
+            bool pHeal = AICombatBoss.CheckStall(39f, 5f, malugazSpec.SafeRadius, false, false, true, true, false, mProg, out _, out _);
+            bool pStart = AICombatBoss.CheckStall(40f, 5f, malugazSpec.SafeRadius, false, false, false, true, false, mProg, out _, out _);
+            bool p8 = AICombatBoss.CheckStall(48.5f, 5f, malugazSpec.SafeRadius, false, false, false, true, false, mProg, out var kindProg, out string whyProg);
             Program.Check(!p0 && !pHeal && !pStart && p8 && kindProg == BossStallKind.InsideNoProgress && !string.IsNullOrEmpty(whyProg),
                 $"BOS14c. wall-blocked no-progress triggers InsideNoProgress exit after 8s and pauses during heal/invulnerable (kind={kindProg}, why='{whyProg}')");
         }
@@ -616,6 +616,18 @@ public static class BossCombatTests
             gPillar.Build(6f, 0f, 0f, (x, y) => (x == 5 && y >= -2 && y <= 2) ? CombatGround.Tile : CombatGround.Open,
                 lineShut: (x, y) => x == 5 && y >= -2 && y <= 2);
             var fDetour = fOrbit; fDetour.BossLineOpen = false;
+            var fHybridMelee = new BossFrameIn
+            {
+                Now = 10f, Spec = slimeSpec, MeX = 4f, MeY = 0f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, HasMelee = true, BossLineOpen = true, ShootMax = 10f,
+                SlimePhase = BossSlimePhase.IdleAfterLanding, MeleeEffDps = 220f, RangedEffDps = 100f,
+                FrameDamageFrac = 0.12f, FrameHitCount = 1,
+            };
+            var fHybridAir = fHybridMelee; fHybridAir.Now = 10.2f; fHybridAir.SlimePhase = BossSlimePhase.InAir;
+            var fPrioExploder = fHybridMelee; fPrioExploder.Now = 10.4f; fPrioExploder.HasPriority = true;
+            fPrioExploder.Priority = new BossPriorityTarget { X = 4f, Y = 5f, Dist = 5f, LineOpen = false, Kind = BossPriorityKind.Exploder, EntityIndex = 77 };
+            var fPrioEgg = fHybridMelee; fPrioEgg.Now = 10.6f; fPrioEgg.HasPriority = true;
+            fPrioEgg.Priority = new BossPriorityTarget { X = 4f, Y = 4f, Dist = 4f, LineOpen = true, Kind = BossPriorityKind.SummonEgg, Hp = 1000, MaxHp = 4019, RemainingHatchSec = 5f, DistToBoss = 4f, EntityIndex = 88 };
 
             // Warmup JIT and static initializers
             AICombatBoss.Step(fOrbit, g, m, P);
@@ -625,6 +637,11 @@ public static class BossCombatTests
             AICombatBoss.Step(fRetreat, g, m, P);
             AICombatBoss.Step(fGhorm, g, m, P);
             AICombatBoss.Step(fDetour, gPillar, m, P);
+            AICombatBoss.Step(fHybridMelee, g, m, P);
+            AICombatBoss.Step(fHybridAir, g, m, P);
+            AICombatBoss.Step(fPrioExploder, g, m, P);
+            AICombatBoss.Step(fPrioEgg, g, m, P);
+            m.Reset();
 
             long allocBefore = GC.GetAllocatedBytesForCurrentThread();
             for (int k = 0; k < 20; k++)
@@ -636,10 +653,14 @@ public static class BossCombatTests
                 AICombatBoss.Step(fRetreat, g, m, P);
                 AICombatBoss.Step(fGhorm, g, m, P);
                 AICombatBoss.Step(fDetour, gPillar, m, P);
+                AICombatBoss.Step(fHybridMelee, g, m, P);
+                AICombatBoss.Step(fHybridAir, g, m, P);
+                AICombatBoss.Step(fPrioExploder, g, m, P);
+                AICombatBoss.Step(fPrioEgg, g, m, P);
             }
             long allocAfter = GC.GetAllocatedBytesForCurrentThread();
             Program.Check(allocAfter - allocBefore == 0,
-                $"BOS17. AICombatBoss.Step allocates 0 bytes across all action paths including Ghorm and BFS detour (alloc={allocAfter - allocBefore}B)");
+                $"BOS17. AICombatBoss.Step allocates 0 bytes across all action paths including hybrid, burst buckets, priority stall, Ghorm, and BFS detour (alloc={allocAfter - allocBefore}B)");
         }
 
         // 18. PatrolToEnrage HostEngaged: rejects passive PATROL pass-by, allows host hit or enraged COMBAT engagement
@@ -1754,20 +1775,21 @@ public static class BossCombatTests
             var heartberry = new CombatFood { Slot = 1, Id = "HeartBerry", Heal = 30, HealsOverTime = false, Medicine = false, Amount = 5 };
             var soda = new CombatFood { Slot = 2, Id = "HeartberrySoda", Heal = 40, HealsOverTime = true, Medicine = true, Amount = 3 };
             var nonInstant = new[] { mushroom, heartberry, soda };
-            bool nonInstantOk = !AICombatBoss.HasEmergencyRecovery(nonInstant, 100, P)
+            bool nonInstantOk = !AICombatBoss.HasReadyInstantPotionAtHp(nonInstant, 35, 100, P, 0f)
                 && AICombatBoss.CountInstantHealPotions(nonInstant) == 0;
 
             var potSmall = new CombatFood { Slot = 3, Id = "HealingPotion", Heal = 30, HealsOverTime = false, Medicine = true, Amount = 3 };
             var potLarge = new CombatFood { Slot = 4, Id = "GreaterHealingPotion", Heal = 40, HealsOverTime = false, Medicine = true, Amount = 2 };
             var withPotions = new[] { mushroom, potSmall, potLarge };
             bool countOk = AICombatBoss.CountInstantHealPotions(withPotions) == 5;
-            bool cd0Ok = AICombatBoss.HasEmergencyRecovery(withPotions, 100, P, 0f);
-            bool cd15Ok = AICombatBoss.HasEmergencyRecovery(withPotions, 100, P, 1.5f);
-            bool cd16Block = !AICombatBoss.HasEmergencyRecovery(withPotions, 100, P, 1.6f);
-            bool cd12Block = !AICombatBoss.HasEmergencyRecovery(withPotions, 100, P, 12f);
+            bool cd0Ok = AICombatBoss.HasReadyInstantPotionAtHp(withPotions, 35, 100, P, 0f, out int pickedIdx) && pickedIdx == 1;
+            bool cd15Ok = AICombatBoss.HasReadyInstantPotionAtHp(withPotions, 35, 100, P, 1.5f);
+            bool cd16Block = !AICombatBoss.HasReadyInstantPotionAtHp(withPotions, 35, 100, P, 1.6f);
+            bool cd12Block = !AICombatBoss.HasReadyInstantPotionAtHp(withPotions, 35, 100, P, 12f);
+            bool zeroHpBlock = !AICombatBoss.HasReadyInstantPotionAtHp(withPotions, 0, 100, P, 0f);
 
-            Program.Check(nonInstantOk && countOk && cd0Ok && cd15Ok && cd16Block && cd12Block,
-                $"BOS36. instant-heal HasEmergencyRecovery & cooldown (nonInstant={nonInstantOk}, count={countOk}, cd0={cd0Ok}, cd1.5={cd15Ok}, cd1.6={cd16Block}, cd12={cd12Block})");
+            Program.Check(nonInstantOk && countOk && cd0Ok && cd15Ok && cd16Block && cd12Block && zeroHpBlock,
+                $"BOS36. instant-heal HasReadyInstantPotionAtHp & cooldown (nonInstant={nonInstantOk}, count={countOk}, cd0={cd0Ok}, cd1.5={cd15Ok}, cd1.6={cd16Block}, cd12={cd12Block}, zeroHp={zeroHpBlock})");
         }
 
         // 37. Explicit retreat release rule (arena exit latch, hold window, goal, recovery, boss death)
@@ -1951,7 +1973,7 @@ public static class BossCombatTests
             var oD = AICombatBoss.Step(fD, gAcidD, mD, P);
             bool dOk = oD.Action == BossAction.OrbitAttack && oD.MoveY < -0.1f;
 
-            // (e) FindLocalBossDetour Pass 1 avoids acid, Pass 2 falls back when acid is the only path
+            // (e) ComputeWeightedBossPath RangedLos avoids acid when dry path exists, falls back through acid when only path
             var gDet1 = new CombatGround(7);
             gDet1.Build(0f, 6f, 0f,
                 (tx, ty) => (ty == 4 && tx >= -1 && tx <= 1) ? CombatGround.Tile : CombatGround.Open,
@@ -1964,8 +1986,8 @@ public static class BossCombatTests
                 Now = 10f, Spec = hiveSpec, MeX = 0f, MeY = 6f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
                 HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, BossLineOpen = false, ShootMax = 12f,
             };
-            bool detPass1Ok = AICombatBoss.FindLocalBossDetour(in fDet, gDet1, mDet1, 0, false, 0f, 0f, 12f, 9.5f, out float d1x, out _, out bool fb1)
-                && d1x < -0.5f && !fb1;
+            var pDet1 = AICombatBoss.ComputeWeightedBossPath(in fDet, gDet1, mDet1, 0, BossPathGoal.RangedLos, 0f, 0f, 12f, skipDamageFloor: false);
+            bool detPass1Ok = pDet1.Found && pDet1.FirstMoveX < -0.5f && pDet1.MinDamageTiles == 0;
             var oDet1 = AICombatBoss.Step(fDet, gDet1, new BossMemory(), P);
             bool stepDet1Ok = oDet1.IsLocalDetour && !oDet1.AllowDamageFloorStep && oDet1.MoveX < -0.5f;
 
@@ -1976,13 +1998,1127 @@ public static class BossCombatTests
                 null,
                 (tx, ty) => tx >= 1);
             var mDet2 = new BossMemory();
-            bool detPass2Ok = AICombatBoss.FindLocalBossDetour(in fDet, gDet2, mDet2, 0, false, 0f, 0f, 12f, 9.5f, out float d2x, out _, out bool fb2)
-                && d2x > 0.5f && fb2;
+            var pDet2 = AICombatBoss.ComputeWeightedBossPath(in fDet, gDet2, mDet2, 0, BossPathGoal.RangedLos, 0f, 0f, 12f, skipDamageFloor: false);
+            bool detPass2Ok = pDet2.Found && pDet2.FirstMoveX > 0.5f && pDet2.MinDamageTiles > 0;
             var oDet2 = AICombatBoss.Step(fDet, gDet2, new BossMemory(), P);
             bool stepDet2Ok = oDet2.IsLocalDetour && oDet2.AllowDamageFloorStep && oDet2.MoveX > 0.5f;
 
             Program.Check(aOk && bOk && cNoFakeEvade && cMortarFallback && dOk && detPass1Ok && stepDet1Ok && detPass2Ok && stepDet2Ok,
                 $"BOS40. damage floor evasion (a={aOk}, b={bOk}, cGuard={cNoFakeEvade}, cFb={cMortarFallback}, d={dOk}, det1={detPass1Ok}/{stepDet1Ok}, det2={detPass2Ok}/{stepDet2Ok})");
+        }
+
+        // BOS41 (T-BC-01): IsBossRetreatGoal accepts Home and Goto strictly outside ResetRadius, rejects inside/on boundary and unresolved targets.
+        {
+            bool homeOk = AICombatBoss.IsBossRetreatGoal(isHome: true, hasDestTile: false, destX: 0, destY: 0, arenaX: 100, arenaY: 100, resetRadius: 20f);
+            bool outsideOk = AICombatBoss.IsBossRetreatGoal(isHome: false, hasDestTile: true, destX: 121, destY: 100, arenaX: 100, arenaY: 100, resetRadius: 20f);
+            bool boundaryFalse = !AICombatBoss.IsBossRetreatGoal(isHome: false, hasDestTile: true, destX: 120, destY: 100, arenaX: 100, arenaY: 100, resetRadius: 20f);
+            bool insideFalse = !AICombatBoss.IsBossRetreatGoal(isHome: false, hasDestTile: true, destX: 105, destY: 105, arenaX: 100, arenaY: 100, resetRadius: 20f);
+            bool noDestFalse = !AICombatBoss.IsBossRetreatGoal(isHome: false, hasDestTile: false, destX: 200, destY: 200, arenaX: 100, arenaY: 100, resetRadius: 20f);
+            Program.Check(homeOk && outsideOk && boundaryFalse && insideFalse && noDestFalse,
+                $"BOS41. IsBossRetreatGoal (home={homeOk}, out={outsideOk}, bound={boundaryFalse}, in={insideFalse}, noDest={noDestFalse})");
+        }
+
+        // BOS42 (T-BC-02): BossCrisisRules potion-0 + HP<=50% gate and 15s peer crisis cooldown.
+        {
+            bool trig50 = BossCrisisRules.ShouldTriggerPotionLowHpCrisis(true, 100, 200, 0, false);
+            bool no51 = !BossCrisisRules.ShouldTriggerPotionLowHpCrisis(true, 102, 200, 0, false);
+            bool noPotion = !BossCrisisRules.ShouldTriggerPotionLowHpCrisis(true, 80, 200, 1, false);
+            bool noLatched = !BossCrisisRules.ShouldTriggerPotionLowHpCrisis(true, 80, 200, 0, true);
+            bool noDisallowed = !BossCrisisRules.ShouldTriggerPotionLowHpCrisis(false, 80, 200, 0, false);
+            bool cdBlocked = !BossCrisisRules.ShouldAllowPeerCrisisWake(14.9f, 0f);
+            bool cdAllowed = BossCrisisRules.ShouldAllowPeerCrisisWake(15.0f, 0f);
+            Program.Check(trig50 && no51 && noPotion && noLatched && noDisallowed && cdBlocked && cdAllowed,
+                $"BOS42. BossCrisisRules (50%={trig50}, 51%={no51}, pot={noPotion}, latch={noLatched}, disallow={noDisallowed}, cd={cdBlocked}/{cdAllowed})");
+        }
+
+        // BOS43 (T-BC-03): BossCombatLine, CombatFleeLine, and FourZone RenderBody optional key emission and safe-entry margin boundary.
+        {
+            var emptyVitals = new ReportVitalsFacts();
+            string emptyBossLine = AIReportVitals.BossCombatLine(emptyVitals);
+            string emptyFleeLine = AIReportVitals.CombatFleeLine(emptyVitals);
+            string baseJson = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Vitals = emptyVitals, Esc = s => s }).ReportJson;
+            bool inactiveOk = emptyBossLine == null && emptyFleeLine == null
+                && !baseJson.Contains("\"boss_combat\"") && !baseJson.Contains("\"combat_flee\"");
+
+            var vActive = new ReportVitalsFacts
+            {
+                HasBossCombat = true,
+                BossCombat = new BossCombatFact
+                {
+                    BossName = "LarvaHiveBoss",
+                    Hp = 4200,
+                    MaxHp = 5600,
+                    HpPct = 0.75f,
+                    ElapsedSec = 58,
+                    InstantHealPotionsLeft = 0,
+                    ConsecutiveDowns = 1,
+                    AllowSource = BossAllowSource.HostEngaged,
+                    InArena = true,
+                    ArenaX = 250,
+                    ArenaY = -20,
+                    HasEntryTile = true,
+                    EntryX = 281,
+                    EntryY = -20,
+                    ResetRadius = 20f,
+                },
+                HasCombatFlee = true,
+                CombatFlee = new CombatFleeFact
+                {
+                    Active = true,
+                    EmergencyOppositeDetour = true,
+                    AnchorLabel = "기지",
+                    DestX = 265,
+                    DestY = -38,
+                    ThroughHazard = true,
+                    ElapsedSec = 4,
+                },
+            };
+            string boss75 = AIReportVitals.BossCombatLine(vActive);
+            string fleeLine = AIReportVitals.CombatFleeLine(vActive);
+            string activeJson = AIReportFourZone.Render(new FourZoneInput { Trigger = "boss_crisis", Vitals = vActive, Esc = s => s }).ReportJson;
+            bool activeOk = boss75 == "LarvaHiveBoss HP 4200/5600(75%) · 경과 58초 · 내 즉시 치유 물약 0개 · 연속 쓰러짐 1회 · 허용 호스트 교전 · 보스방 안 · 진입 안전 자리 tile:281,-20"
+                && fleeLine == "비상 반대 우회 진행 중(원래 진행 방향 막힘 → tile:265,-38 방향, 선택 앵커 기지, 경과 4초, 위험 지대 통과 중)"
+                && activeJson.Contains("\"boss_combat\":\"LarvaHiveBoss HP 4200/5600(75%)")
+                && activeJson.Contains("\"combat_flee\":\"비상 반대 우회 진행 중(");
+
+            var vMarginPlus5 = new ReportVitalsFacts
+            {
+                HasBossCombat = true,
+                BossCombat = new BossCombatFact
+                {
+                    BossName = "LarvaHiveBoss",
+                    Hp = 4200,
+                    MaxHp = 5600,
+                    HpPct = 0.75f,
+                    ElapsedSec = 58,
+                    InstantHealPotionsLeft = 0,
+                    ConsecutiveDowns = 1,
+                    AllowSource = BossAllowSource.HostEngaged,
+                    InArena = true,
+                    ArenaX = 250,
+                    ArenaY = -20,
+                    HasEntryTile = true,
+                    EntryX = 275,
+                    EntryY = -20,
+                    ResetRadius = 20f,
+                },
+            };
+            var vMarginPlus11 = new ReportVitalsFacts
+            {
+                HasBossCombat = true,
+                BossCombat = new BossCombatFact
+                {
+                    BossName = "LarvaHiveBoss",
+                    Hp = 4200,
+                    MaxHp = 5600,
+                    HpPct = 0.75f,
+                    ElapsedSec = 58,
+                    InstantHealPotionsLeft = 0,
+                    ConsecutiveDowns = 1,
+                    AllowSource = BossAllowSource.HostEngaged,
+                    InArena = true,
+                    ArenaX = 250,
+                    ArenaY = -20,
+                    HasEntryTile = true,
+                    EntryX = 281,
+                    EntryY = -20,
+                    ResetRadius = 20f,
+                },
+            };
+            string linePlus5 = AIReportVitals.BossCombatLine(vMarginPlus5);
+            string linePlus11 = AIReportVitals.BossCombatLine(vMarginPlus11);
+            bool marginBoundaryOk = linePlus5 != null && !linePlus5.Contains("진입 안전 자리")
+                && linePlus11 != null && linePlus11.Contains("진입 안전 자리 tile:281,-20");
+
+            var vLowAllyInside = new ReportVitalsFacts
+            {
+                HasBossCombat = true,
+                BossCombat = new BossCombatFact
+                {
+                    BossName = "SlimeBoss",
+                    Hp = 280,
+                    MaxHp = 5600,
+                    HpPct = 0.05f,
+                    ElapsedSec = 12,
+                    InstantHealPotionsLeft = 3,
+                    ConsecutiveDowns = 0,
+                    AllowSource = BossAllowSource.AllyHunt,
+                    InArena = false,
+                    ArenaX = 100,
+                    ArenaY = 100,
+                    HasEntryTile = true,
+                    EntryX = 110,
+                    EntryY = 100,
+                    ResetRadius = 25f,
+                },
+                HasCombatFlee = true,
+                CombatFlee = new CombatFleeFact
+                {
+                    Active = true,
+                    EmergencyOppositeDetour = false,
+                    AnchorLabel = "기지",
+                    DestX = 0,
+                    DestY = 0,
+                    ElapsedSec = 2,
+                },
+            };
+            string boss05 = AIReportVitals.BossCombatLine(vLowAllyInside);
+            string nonDetourFlee = AIReportVitals.CombatFleeLine(vLowAllyInside);
+            bool filterOk = boss05 != null
+                && boss05.Contains("(5%)")
+                && boss05.Contains("허용 동료 사냥 가세")
+                && boss05.Contains("보스방 밖")
+                && !boss05.Contains("진입 안전 자리")
+                && nonDetourFlee == null;
+
+            Program.Check(inactiveOk && activeOk && marginBoundaryOk && filterOk,
+                $"BOS43. BossCombatLine & CombatFleeLine (inactive={inactiveOk}, active={activeOk}, margin={marginBoundaryOk}, filter={filterOk})");
+        }
+
+        // BOS44 (T-BC-04): PlanInbox boss_crisis priority=3, existing priorities unchanged, and CombatBossCrisis event rendering.
+        {
+            bool prioOk = PlanInbox.Priority("boss_crisis") == 3
+                && PlanInbox.Priority("host_said") == 4
+                && PlanInbox.Priority("host_goal") == 4
+                && PlanInbox.Priority("fight_end") == 3
+                && PlanInbox.Priority("low_hp") == 3
+                && PlanInbox.Priority("low_hunger") == 3
+                && PlanInbox.Priority("coop_update") == 1
+                && PlanInbox.Priority("periodic") == 1;
+            var ib = new PlanInbox();
+            ib.Put(new PlanTrigger("periodic"));
+            ib.Put(new PlanTrigger("boss_crisis"));
+            bool promoted = ib.HasPending && ib.Pending.Kind == "boss_crisis";
+            ib.Put(new PlanTrigger("host_said"));
+            ib.Put(new PlanTrigger("boss_crisis"));
+            bool hostProtected = ib.HasPending && ib.Pending.Kind == "host_said";
+            var ev = EventRecord.CombatBossCrisis("Claude이(가) LarvaHiveBoss 보스전에서 쓰러짐", unix: 1000, goalRev: 2);
+            string evText = AIReportEvents.RenderEvent(ev, 0, 0);
+            bool evOk = ev.Kind == EventKind.CombatEvent && ev.SubKind == (int)CombatEventKind.BossCrisis
+                && evText == "Claude이(가) LarvaHiveBoss 보스전에서 쓰러짐";
+            Program.Check(prioOk && promoted && hostProtected && evOk,
+                $"BOS44. boss_crisis priority & event render (prio={prioOk}, promoted={promoted}, host={hostProtected}, ev={evOk})");
+        }
+
+        // 41. Single-source effective DPS formula (damage%, speed%, miningSpeed, boss%, R(ToEven), floor 0, reinforcement x1.15, Dealt R11, Read=false)
+        {
+            var me = new CombatMyEffects
+            {
+                Read = true,
+                AllDamage = 200,
+                MeleeDamagePhysical = 300,
+                MeleeDamage = 500,
+                RangeDamagePhysical = 200,
+                RangeDamage = 100,
+                MeleeAttackSpeed = 250,
+                RangeAttackSpeed = 500,
+                AttackSpeed = 250,
+                MiningSpeed = 1000,
+                BossDamagePct = 50,
+            };
+            // Melee vs boss: 100 * (1 + 1000/1000) * (1 + 50/100) = 300; cd = 0.6 / 1.5 = 0.4 -> 750 DPS
+            int mBossHit = AICombatFacts.PerHitDamage(100, ranged: false, isBoss: true, in me, false, 0, 0, 0);
+            float mBossCd = AICombatFacts.EffectiveCooldown(0.6f, ranged: false, isMiningTool: false, in me);
+            float mBossDps = AICombatFacts.EffectiveDps(100, 0.6f, ranged: false, isMiningTool: false, isBoss: true, in me, false, 0, 0, 0);
+            // Ranged non-boss: 100 * (1 + 500/1000) = 150; cd = 0.7 / 1.75 = 0.4 -> 375 DPS
+            int rMobHit = AICombatFacts.PerHitDamage(100, ranged: true, isBoss: false, in me, false, 0, 0, 0);
+            float rMobCd = AICombatFacts.EffectiveCooldown(0.7f, ranged: true, isMiningTool: false, in me);
+            float rMobDps = AICombatFacts.EffectiveDps(100, 0.7f, ranged: true, isMiningTool: false, isBoss: false, in me, false, 0, 0, 0);
+            // Mining tool uses MiningSpeed (+1000) only (no AttackSpeed[65]) = x2.0 -> 0.45 / 2.0 = 0.225
+            float pickCd = AICombatFacts.EffectiveCooldown(0.45f, ranged: false, isMiningTool: true, in me);
+            // R(ToEven): 3 * 1.5 = 4.5 -> 4, 5 * 1.5 = 7.5 -> 8
+            var meHalf = new CombatMyEffects { Read = true, AllDamage = 500 };
+            int evenDown = AICombatFacts.PerHitDamage(3, ranged: false, isBoss: false, in meHalf, false, 0, 0, 0);
+            int evenUp = AICombatFacts.PerHitDamage(5, ranged: false, isBoss: false, in meHalf, false, 0, 0, 0);
+            // Floor 0 on large negative modifier
+            var meNeg = new CombatMyEffects { Read = true, AllDamage = -2000 };
+            int floorZero = AICombatFacts.PerHitDamage(100, ranged: false, isBoss: false, in meNeg, false, 0, 0, 0);
+            // Reinforcement x1.15 + Dealt R11
+            var unread = default(CombatMyEffects);
+            int reinf = AIGearWear.WeaponDamage(100, 200, 150);
+            int dealtCap = AICombatFacts.PerHitDamage(reinf, ranged: false, isBoss: true, in me, true, 30, 100, 5);
+            int dealtMin = AICombatFacts.PerHitDamage(10, ranged: false, isBoss: false, in unread, true, 50, 0, 5);
+            // Default cooldowns, min clamp, and Read=false positive base DPS
+            float defRangedCd = AICombatFacts.EffectiveCooldown(0f, ranged: true, isMiningTool: false, in unread);
+            float defMeleeCd = AICombatFacts.EffectiveCooldown(0f, ranged: false, isMiningTool: false, in unread);
+            float minCd = AICombatFacts.EffectiveCooldown(0.05f, ranged: true, isMiningTool: false, in unread);
+            float unreadDps = AICombatFacts.EffectiveDps(100, 0.5f, ranged: false, isMiningTool: false, isBoss: true, in unread, false, 0, 0, 0);
+
+            bool ok = mBossHit == 300 && Math.Abs(mBossCd - 0.4f) < 1e-4f && Math.Abs(mBossDps - 750f) < 1e-2f
+                && rMobHit == 150 && Math.Abs(rMobCd - 0.4f) < 1e-4f && Math.Abs(rMobDps - 375f) < 1e-2f
+                && Math.Abs(pickCd - 0.225f) < 1e-4f
+                && evenDown == 4 && evenUp == 8 && floorZero == 0
+                && reinf == 115 && dealtCap == 100 && dealtMin == 5
+                && Math.Abs(defRangedCd - 0.7f) < 1e-4f && Math.Abs(defMeleeCd - 0.4f) < 1e-4f
+                && Math.Abs(minCd - 0.1f) < 1e-4f && Math.Abs(unreadDps - 200f) < 1e-2f;
+            Program.Check(ok,
+                $"BOS41. EffectiveDps single source (mBoss={mBossHit}/{mBossCd:F2}={mBossDps:F1}, rMob={rMobHit}/{rMobCd:F2}={rMobDps:F1}, pickCd={pickCd:F2}, even={evenDown}/{evenUp}, floor={floorZero}, reinf={reinf}, dealt={dealtCap}/{dealtMin}, unread={unreadDps:F1})");
+        }
+
+        // 42. Melee primary 1.25x boundary and multi-segment boss explicit ranged primary
+        {
+            var g = OpenGround(6f, 0f);
+            var f125 = new BossFrameIn
+            {
+                Now = 10f, Spec = slimeSpec, MeX = 6f, MeY = 0f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, HasMelee = true, BossLineOpen = true, ShootMax = 10f,
+                SlimePhase = BossSlimePhase.IdleAfterLanding, MeleeEffDps = 125f, RangedEffDps = 100f,
+            };
+            var o125 = AICombatBoss.Step(f125, g, new BossMemory(), P);
+
+            var f124 = f125; f124.MeleeEffDps = 124f;
+            var o124 = AICombatBoss.Step(f124, g, new BossMemory(), P);
+
+            var fGhormRanged = new BossFrameIn
+            {
+                Now = 10f, Spec = ghormSpec, MeX = 8f, MeY = 0f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, HasMelee = true, BossEnraged = true,
+                HasAimPoint = true, AimX = 0f, AimY = 0f, AimLineOpen = true, ShootMax = 14f,
+                MeleeEffDps = 300f, RangedEffDps = 100f,
+            };
+            var oGhormRanged = AICombatBoss.Step(fGhormRanged, OpenGround(8f, 0f), new BossMemory(), P);
+
+            var fGhormMeleeOnly = new BossFrameIn
+            {
+                Now = 10f, Spec = ghormSpec, MeX = 3.2f, MeY = 0f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = false, HasMelee = true, BossEnraged = true,
+                HasAimPoint = true, AimX = 0f, AimY = 0f, AimLineOpen = true,
+                MeleeEffDps = 300f, RangedEffDps = 0f,
+            };
+            var oGhormMeleeOnly = AICombatBoss.Step(fGhormMeleeOnly, OpenGround(3.2f, 0f), new BossMemory(), P);
+
+            Program.Check(o125.Action == BossAction.OrbitAttack && !o125.UseRanged
+                && o124.Action == BossAction.OrbitAttack && o124.UseRanged
+                && oGhormRanged.Action == BossAction.OrbitAttack && oGhormRanged.UseRanged
+                && oGhormMeleeOnly.Action == BossAction.OrbitAttack && !oGhormMeleeOnly.UseRanged && oGhormMeleeOnly.WantAttack,
+                $"BOS42. 1.25x boundary and multi-segment ranged primary (125={!o125.UseRanged}, 124={o124.UseRanged}, ghormBoth={oGhormRanged.UseRanged}, ghormMeleeOnly={!oGhormMeleeOnly.UseRanged}/{oGhormMeleeOnly.WantAttack})");
+        }
+
+        // 43. Hybrid immediate switch (InAir / Mortar / damage floor surround) and preserve weapon mode during EvadeHazard/EvadeAndHeal
+        {
+            // (1) Slime InAir -> immediate ranged hybrid shot
+            var fAir = new BossFrameIn
+            {
+                Now = 10f, Spec = slimeSpec, MeX = 6f, MeY = 0f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, HasMelee = true, BossLineOpen = true, ShootMax = 10f,
+                SlimePhase = BossSlimePhase.InAir, MeleeEffDps = 200f, RangedEffDps = 100f,
+            };
+            var oAir = AICombatBoss.Step(fAir, OpenGround(6f, 0f), new BossMemory(), P);
+
+            // (2) HiveMother MortarActive -> immediate ranged hybrid shot
+            var fMortar = new BossFrameIn
+            {
+                Now = 10f, Spec = hiveSpec, MeX = 7f, MeY = 0f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, HasMelee = true, BossLineOpen = true, ShootMax = 12f,
+                BossMortarActive = true, MeleeEffDps = 200f, RangedEffDps = 100f,
+            };
+            var oMortar = AICombatBoss.Step(fMortar, OpenGround(7f, 0f), new BossMemory(), P);
+
+            // (3) Damage floor surrounding boss while AI stands clean -> immediate ranged hybrid shot
+            var gSurround = new CombatGround(7);
+            gSurround.Build(6f, 0f, 0f, (tx, ty) => CombatGround.Open, null, null, (tx, ty) => tx <= 4);
+            var fFloor = fMortar; fFloor.MeX = 6f; fFloor.BossMortarActive = false;
+            var oFloor = AICombatBoss.Step(fFloor, gSurround, new BossMemory(), P);
+
+            // (4) EvadeHazard / EvadeAndHeal preserves LastWeaponRanged (both ranged and melee cases)
+            var mKeepR = new BossMemory();
+            AICombatBoss.Step(fAir, OpenGround(6f, 0f), mKeepR, P); // sets LastWeaponRanged = true
+            var fEvR = fAir; fEvR.Now = 10.1f; fEvR.Hazards = new[] { BossHazard.Circle(6f, 0f, 2f) }; fEvR.HazardCount = 1;
+            var oEvR = AICombatBoss.Step(fEvR, OpenGround(6f, 0f), mKeepR, P);
+            var fHealR = fAir; fHealR.Now = 10.2f; fHealR.WantEatNow = true;
+            var oHealR = AICombatBoss.Step(fHealR, OpenGround(6f, 0f), mKeepR, P);
+
+            var mKeepM = new BossMemory();
+            var fSafeM = fAir; fSafeM.SlimePhase = BossSlimePhase.IdleAfterLanding;
+            AICombatBoss.Step(fSafeM, OpenGround(6f, 0f), mKeepM, P); // sets LastWeaponRanged = false
+            var fEvM = fSafeM; fEvM.Now = 10.1f; fEvM.Hazards = new[] { BossHazard.Circle(6f, 0f, 2f) }; fEvM.HazardCount = 1;
+            var oEvM = AICombatBoss.Step(fEvM, OpenGround(6f, 0f), mKeepM, P);
+            var fHealM = fSafeM; fHealM.Now = 10.2f; fHealM.WantEatNow = true;
+            var oHealM = AICombatBoss.Step(fHealM, OpenGround(6f, 0f), mKeepM, P);
+
+            Program.Check(oAir.Action == BossAction.OrbitAttack && oAir.UseRanged && oAir.WantAttack
+                && oMortar.Action == BossAction.OrbitAttack && oMortar.UseRanged && oMortar.WantAttack
+                && oFloor.Action == BossAction.OrbitAttack && oFloor.UseRanged && oFloor.WantAttack
+                && oEvR.Action == BossAction.EvadeHazard && oEvR.UseRanged
+                && oHealR.Action == BossAction.EvadeAndHeal && oHealR.UseRanged
+                && oEvM.Action == BossAction.EvadeHazard && !oEvM.UseRanged
+                && oHealM.Action == BossAction.EvadeAndHeal && !oHealM.UseRanged,
+                $"BOS43. hybrid switch and evade/heal mode preserve (air={oAir.UseRanged}/{oAir.WantAttack}, mortar={oMortar.UseRanged}/{oMortar.WantAttack}, floor={oFloor.UseRanged}/{oFloor.WantAttack}, evR={oEvR.UseRanged}, healR={oHealR.UseRanged}, evM={!oEvM.UseRanged}, healM={!oHealM.UseRanged})");
+        }
+
+        // 44. Weapon mode hysteresis (1.2s non-urgent hold) and urgent bypass (0.1s)
+        {
+            var g = OpenGround(6f, 0f);
+            var m = new BossMemory();
+            var f = new BossFrameIn
+            {
+                Now = 10.0f, Spec = slimeSpec, MeX = 6f, MeY = 0f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, HasMelee = true, BossLineOpen = true, ShootMax = 10f,
+                SlimePhase = BossSlimePhase.IdleAfterLanding, MeleeEffDps = 200f, RangedEffDps = 100f,
+            };
+            var o0 = AICombatBoss.Step(f, g, m, P); // melee
+            f.Now = 10.1f; f.SlimePhase = BossSlimePhase.InAir;
+            var oUrgAir = AICombatBoss.Step(f, g, m, P); // urgent -> ranged after 0.1s
+            f.Now = 10.6f; f.SlimePhase = BossSlimePhase.IdleAfterLanding;
+            var oHold = AICombatBoss.Step(f, g, m, P); // non-urgent (<1.2s) -> holds ranged
+            f.Now = 11.4f;
+            var oBack = AICombatBoss.Step(f, g, m, P); // >=1.2s -> returns to melee
+
+            // Damage floor transition is non-urgent: holds melee at dt=0.1s and switches to ranged at dt=1.3s
+            var gAcid = new CombatGround(7);
+            gAcid.Build(6f, 0f, 0f, (tx, ty) => CombatGround.Open, null, null, (tx, ty) => tx <= 4);
+            f.Now = 11.5f;
+            var oFloorHold = AICombatBoss.Step(f, gAcid, m, P);
+            f.Now = 12.7f;
+            var oFloorSwitch = AICombatBoss.Step(f, gAcid, m, P);
+
+            // Exploder urgent bypass after 0.1s
+            var mExp = new BossMemory();
+            var fExp = f; fExp.Now = 20.0f;
+            AICombatBoss.Step(fExp, g, mExp, P); // melee
+            fExp.Now = 20.1f; fExp.HasPriority = true;
+            fExp.Priority = new BossPriorityTarget { X = 6f, Y = 4f, Dist = 4f, LineOpen = true, Kind = BossPriorityKind.Exploder, EntityIndex = 9 };
+            var oUrgExp = AICombatBoss.Step(fExp, g, mExp, P);
+
+            // Burst fallback urgent bypass after 0.1s
+            var mFb = new BossMemory();
+            var fFb = f; fFb.Now = 30.0f;
+            AICombatBoss.Step(fFb, g, mFb, P); // melee
+            fFb.Now = 30.1f; fFb.FrameDamageFrac = 0.40f; fFb.FrameHitCount = 1;
+            var oUrgFb = AICombatBoss.Step(fFb, g, mFb, P);
+
+            Program.Check(!o0.UseRanged && oUrgAir.UseRanged && oHold.UseRanged && !oBack.UseRanged
+                && !oFloorHold.UseRanged && oFloorSwitch.UseRanged && oUrgExp.UseRanged && oUrgFb.UseRanged,
+                $"BOS44. hysteresis 1.2s bidirectional hold (floor) and 0.1s urgent bypass (o0={!o0.UseRanged}, air={oUrgAir.UseRanged}, hold={oHold.UseRanged}, back={!oBack.UseRanged}, floor01={!oFloorHold.UseRanged}, floor13={oFloorSwitch.UseRanged}, exp={oUrgExp.UseRanged}, fb={oUrgFb.UseRanged})");
+        }
+
+        // 45. Melee burst 16-bucket tracker (0.25s x 16 = 4.0s) -> 10s ranged fallback, multi-hit frame, ranged ignore, expiry, Reset
+        {
+            var g = OpenGround(4f, 0f);
+            var baseF = new BossFrameIn
+            {
+                Now = 10.0f, Spec = slimeSpec, MeX = 4f, MeY = 0f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, HasMelee = true, BossLineOpen = true, ShootMax = 10f,
+                SlimePhase = BossSlimePhase.IdleAfterLanding, MeleeEffDps = 200f, RangedEffDps = 100f,
+            };
+
+            // (1) Two melee hits summing 0.36 >= 0.35 within 4s -> 10s fallback
+            var m1 = new BossMemory();
+            var oStart = AICombatBoss.Step(baseF, g, m1, P);
+            var fHit1 = baseF; fHit1.Now = 10.5f; fHit1.FrameDamageFrac = 0.20f; fHit1.FrameHitCount = 1;
+            var oHit1 = AICombatBoss.Step(fHit1, g, m1, P);
+            var fHit2 = baseF; fHit2.Now = 11.0f; fHit2.FrameDamageFrac = 0.16f; fHit2.FrameHitCount = 1;
+            var oHit2 = AICombatBoss.Step(fHit2, g, m1, P);
+            var fStill = baseF; fStill.Now = 20.9f;
+            var oStill = AICombatBoss.Step(fStill, g, m1, P);
+            var fExpired = baseF; fExpired.Now = 21.1f;
+            var oExpired = AICombatBoss.Step(fExpired, g, m1, P);
+
+            // (2) Single-frame multi-hit (FrameHitCount=3, 0.26 >= 0.25) -> fallback
+            var m2 = new BossMemory();
+            AICombatBoss.Step(baseF, g, m2, P);
+            var fMulti = baseF; fMulti.Now = 10.3f; fMulti.FrameDamageFrac = 0.26f; fMulti.FrameHitCount = 3;
+            var oMulti = AICombatBoss.Step(fMulti, g, m2, P);
+
+            // (3) Damage while in ranged mode (after 0.6s grace) does not trigger melee fallback
+            var m3 = new BossMemory();
+            var fRanged = baseF; fRanged.Now = 10.0f; fRanged.SlimePhase = BossSlimePhase.InAir;
+            AICombatBoss.Step(fRanged, g, m3, P);
+            fRanged.Now = 11.0f; fRanged.FrameDamageFrac = 0.40f; fRanged.FrameHitCount = 3;
+            AICombatBoss.Step(fRanged, g, m3, P);
+            bool rangedNoFb = m3.MeleeFallbackUntil < 0f;
+
+            // (4) Reset clears active fallback
+            m2.Reset();
+            bool resetClears = !AICombatBoss.RecordMeleeDamageAndCheckFallback(m2, 15.0f, 0f, 0);
+
+            Program.Check(!oStart.UseRanged && !oHit1.UseRanged && oHit2.UseRanged && oStill.UseRanged && !oExpired.UseRanged
+                && oMulti.UseRanged && rangedNoFb && resetClears,
+                $"BOS45. melee burst 16-bucket 10s fallback (hit1={!oHit1.UseRanged}, hit2={oHit2.UseRanged}, still={oStill.UseRanged}, exp={!oExpired.UseRanged}, multi={oMulti.UseRanged}, rangedNoFb={rangedNoFb}, reset={resetClears})");
+        }
+
+        // 46. 4-tier priority order, Exploder ranged intercept, no melee rush on blocked priority, 2.5s stall skip, EvadeHazard supremacy
+        {
+            var pOrb = new BossPriorityTarget { Kind = BossPriorityKind.HealingOrb, IsHealingOrb = true, Dist = 12f, EntityIndex = 5 };
+            var pExp = new BossPriorityTarget { Kind = BossPriorityKind.Exploder, Dist = 10f, EntityIndex = 4 };
+            var pEgg = new BossPriorityTarget { Kind = BossPriorityKind.SummonEgg, Hp = 500, MaxHp = 500, RemainingHatchSec = 5f, DistToBoss = 4f, Dist = 8f, EntityIndex = 3 };
+            var pAddMe = new BossPriorityTarget { Kind = BossPriorityKind.Add, Dist = 6f, TargetsMeOrContact = true, EntityIndex = 2 };
+            var pAddFar = new BossPriorityTarget { Kind = BossPriorityKind.Add, Dist = 3f, TargetsMeOrContact = false, EntityIndex = 1 };
+            bool tierOk = AICombatBoss.ComparePriorityCandidate(in pOrb, in pExp) < 0
+                && AICombatBoss.ComparePriorityCandidate(in pExp, in pEgg) < 0
+                && AICombatBoss.ComparePriorityCandidate(in pEgg, in pAddMe) < 0
+                && AICombatBoss.ComparePriorityCandidate(in pAddMe, in pAddFar) < 0;
+
+            var g = OpenGround(6f, 0f);
+            // (1) Exploder uses ranged even when melee primary & close
+            var fExp = new BossFrameIn
+            {
+                Now = 10f, Spec = hiveSpec, MeX = 6f, MeY = 0f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, HasMelee = true, BossLineOpen = true, ShootMax = 12f,
+                MeleeEffDps = 220f, RangedEffDps = 100f, HasPriority = true,
+                Priority = new BossPriorityTarget { X = 6f, Y = 4f, Dist = 4f, LineOpen = true, Kind = BossPriorityKind.Exploder, EntityIndex = 11 },
+            };
+            var oExp = AICombatBoss.Step(fExp, g, new BossMemory(), P);
+
+            // (2) No melee rush on LineOpen=false priority target; within shootMax orbits to open LOS with non-zero movement
+            var mNoRush = new BossMemory();
+            var fNoRush = fExp; fNoRush.MeleeEffDps = 100f; fNoRush.RangedEffDps = 100f;
+            fNoRush.Priority = new BossPriorityTarget { X = 6f, Y = 5f, Dist = 5.0f, LineOpen = false, Kind = BossPriorityKind.Add, EntityIndex = 42 };
+            var oNoRush = AICombatBoss.Step(fNoRush, g, mNoRush, P);
+            bool inRangeStrafeOk = oNoRush.Action == BossAction.AttackPriority && oNoRush.UseRanged && !oNoRush.WantAttack && Len(oNoRush.MoveX, oNoRush.MoveY) > 0.1f;
+
+            // (3) 4-slot priority stall tracking via actualAttack: two blocked targets (42 & 43) skipped simultaneously for 4.0s without overwriting
+            AICombatBoss.UpdatePriorityStall(mNoRush, 42, 5.0f, actualAttack: false, 10.0f);
+            AICombatBoss.UpdatePriorityStall(mNoRush, 42, 5.0f, actualAttack: false, 12.0f);
+            bool notYetSkip = !AICombatBoss.IsPrioritySkipped(mNoRush, 42, 12.0f);
+            bool trig42 = AICombatBoss.UpdatePriorityStall(mNoRush, 42, 5.0f, actualAttack: false, 12.6f);
+            AICombatBoss.UpdatePriorityStall(mNoRush, 43, 6.0f, actualAttack: false, 13.0f);
+            bool trig43 = AICombatBoss.UpdatePriorityStall(mNoRush, 43, 6.0f, actualAttack: false, 15.6f);
+            bool bothSkipped = trig42 && trig43
+                && AICombatBoss.IsPrioritySkipped(mNoRush, 42, 16.0f)
+                && AICombatBoss.IsPrioritySkipped(mNoRush, 43, 16.0f)
+                && !AICombatBoss.IsPrioritySkipped(mNoRush, 42, 16.7f)
+                && AICombatBoss.IsPrioritySkipped(mNoRush, 43, 16.7f);
+
+            // (4) EvadeHazard beats HealingOrb priority
+            var fEvadeOrb = fExp;
+            fEvadeOrb.Priority = new BossPriorityTarget { X = 6f, Y = 4f, Dist = 4f, IsHealingOrb = true, LineOpen = true, Kind = BossPriorityKind.HealingOrb, EntityIndex = 12 };
+            fEvadeOrb.Hazards = new[] { BossHazard.Circle(6f, 0f, 2f) }; fEvadeOrb.HazardCount = 1;
+            var oEvadeOrb = AICombatBoss.Step(fEvadeOrb, g, new BossMemory(), P);
+
+            Program.Check(tierOk
+                && oExp.Action == BossAction.AttackPriority && oExp.UseRanged && oExp.WantAttack
+                && inRangeStrafeOk
+                && notYetSkip && bothSkipped
+                && oEvadeOrb.Action == BossAction.EvadeHazard,
+                $"BOS46. 4-tier priority, exploder ranged, in-range LOS strafe, 4-slot stall skip, evade supremacy (tier={tierOk}, exp={oExp.UseRanged}/{oExp.WantAttack}, strafe={inRangeStrafeOk} len={Len(oNoRush.MoveX, oNoRush.MoveY):F2}, skip={notYetSkip}/{bothSkipped}, evade={oEvadeOrb.Action})");
+        }
+
+        // 47. Larva egg state 7 invulnerability block, cocoon 3s/empty shell rules, and exploder state 2 filter
+        {
+            float e0 = AICombatBoss.ComputeLarvaEggRemainingSeconds(0, 0f, 0.3f);
+            float e1 = AICombatBoss.ComputeLarvaEggRemainingSeconds(1, 0.2f, 0.3f);
+            float e2 = AICombatBoss.ComputeLarvaEggRemainingSeconds(2, 1.5f, 0.3f);
+            float e3 = AICombatBoss.ComputeLarvaEggRemainingSeconds(3, 0.2f, 0.3f);
+            float e4 = AICombatBoss.ComputeLarvaEggRemainingSeconds(4, 1.5f, 0.3f);
+            float e5 = AICombatBoss.ComputeLarvaEggRemainingSeconds(5, 0.2f, 0.3f);
+            float e6 = AICombatBoss.ComputeLarvaEggRemainingSeconds(6, 1.5f, 0.3f);
+            float e7 = AICombatBoss.ComputeLarvaEggRemainingSeconds(7, 0.5f, 0.3f);
+            float e8 = AICombatBoss.ComputeLarvaEggRemainingSeconds(8, 0.5f, 0.3f);
+            bool eggOk = Math.Abs(e0 - 6.9f) < 1e-4f
+                && e0 > e1 && e1 > e2 && e2 > e3 && e3 > e4 && e4 > e5 && e5 > e6 && e6 > 0f
+                && e7 < 0f && e8 < 0f && AICombatBoss.ComputeLarvaEggRemainingSeconds(-1, 0f, 0.3f) < 0f;
+
+            bool cocoonStateOk = AICombatBoss.IsActiveCocoonSummon(0, 0)
+                && AICombatBoss.IsActiveCocoonSummon(1, 0)
+                && !AICombatBoss.IsActiveCocoonSummon(2, 0)
+                && !AICombatBoss.IsActiveCocoonSummon(3, 0)
+                && !AICombatBoss.IsActiveCocoonSummon(0, 100)
+                && !AICombatBoss.IsActiveCocoonSummon(1, 100);
+
+            bool dormantFast = AICombatBoss.CanDestroySummonBeforeHatch(BossPriorityKind.SummonCocoon, 500, -1f, 250f, 1, 5f, false, 10f, 2.5f);
+            bool dormantSlow = !AICombatBoss.CanDestroySummonBeforeHatch(BossPriorityKind.SummonCocoon, 500, -1f, 150f, 1, 5f, false, 10f, 2.5f);
+
+            bool expOk = AICombatBoss.IsActiveExploder(true, false, 0)
+                && AICombatBoss.IsActiveExploder(false, true, 0)
+                && AICombatBoss.IsActiveExploder(false, true, 1)
+                && !AICombatBoss.IsActiveExploder(false, true, 2)
+                && !AICombatBoss.IsActiveExploder(false, false, 0);
+
+            Program.Check(eggOk && cocoonStateOk && dormantFast && dormantSlow && expOk,
+                $"BOS47. egg state 7 block, cocoon rules, exploder state 2 (egg={eggOk} e0={e0:F2} e7={e7:F1}, cocoon={cocoonStateOk}, dormant={dormantFast}/{dormantSlow}, exp={expOk})");
+        }
+
+        // 48. Two-stage cooperative focus fire and 6.9s firepower gate on 5-player 4,019 HP egg
+        {
+            bool soloSkip = !AICombatBoss.CanDestroySummonBeforeHatch(BossPriorityKind.SummonEgg, 4019, 6.9f, 60f, 1, 6f, false, 10f, 2.5f);
+            bool partyBreak = AICombatBoss.CanDestroySummonBeforeHatch(BossPriorityKind.SummonEgg, 4019, 6.9f, 250f, 5, 6f, false, 10f, 2.5f);
+
+            // AI-1 and AI-2 see opposite personal distances but converge on the exact same Stage-1 summon target
+            var ai1EggA = new BossPriorityTarget { Kind = BossPriorityKind.SummonEgg, Hp = 3000, MaxHp = 4019, RemainingHatchSec = 6.5f, DistToBoss = 8f, Dist = 12f, EntityIndex = 30 };
+            var ai1EggB = new BossPriorityTarget { Kind = BossPriorityKind.SummonEgg, Hp = 4019, MaxHp = 4019, RemainingHatchSec = 3.0f, DistToBoss = 2f, Dist = 3f, EntityIndex = 10 };
+            var ai1EggC = new BossPriorityTarget { Kind = BossPriorityKind.SummonEgg, Hp = 4019, MaxHp = 4019, RemainingHatchSec = 3.0f, DistToBoss = 2f, Dist = 4f, EntityIndex = 20 };
+
+            var ai2EggA = ai1EggA; ai2EggA.Dist = 4f;
+            var ai2EggB = ai1EggB; ai2EggB.Dist = 12f;
+            var ai2EggC = ai1EggC; ai2EggC.Dist = 2f;
+
+            bool focusSame = AICombatBoss.CompareSummonFocusOrder(in ai1EggA, in ai1EggB) < 0
+                && AICombatBoss.CompareSummonFocusOrder(in ai2EggA, in ai2EggB) < 0
+                && AICombatBoss.CompareSummonFocusOrder(in ai1EggB, in ai1EggC) < 0
+                && AICombatBoss.CompareSummonFocusOrder(in ai2EggB, in ai2EggC) < 0;
+
+            bool ai1Pass = AICombatBoss.CanDestroySummonBeforeHatch(ai1EggA.Kind, ai1EggA.Hp, ai1EggA.RemainingHatchSec, 250f, 5, ai1EggA.Dist, false, 12f, 2.5f);
+            bool weakAiSkip = !AICombatBoss.CanDestroySummonBeforeHatch(ai2EggA.Kind, ai2EggA.Hp, ai2EggA.RemainingHatchSec, 40f, 1, ai2EggA.Dist, false, 12f, 2.5f);
+
+            Program.Check(soloSkip && partyBreak && focusSame && ai1Pass && weakAiSkip,
+                $"BOS48. two-stage cooperative focus and 6.9s firepower gate (soloSkip={soloSkip}, partyBreak={partyBreak}, focusSame={focusSame}, ai1={ai1Pass}, weakSkip={weakAiSkip})");
+        }
+
+        // 49. Melee-primary summon melee destruction on clean floor vs ranged fallback on blocked floor or >7 tiles
+        {
+            var gClean = OpenGround(0f, 0f);
+            var fEgg4 = new BossFrameIn
+            {
+                Now = 10f, Spec = hiveSpec, MeX = 0f, MeY = 0f, BossX = -8f, BossY = 0f, ArenaX = -8f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, HasMelee = true, BossLineOpen = true, ShootMax = 12f,
+                MeleeEffDps = 220f, RangedEffDps = 100f, HasPriority = true,
+                Priority = new BossPriorityTarget { X = 4f, Y = 0f, Dist = 4f, LineOpen = true, Kind = BossPriorityKind.SummonEgg, Hp = 1000, MaxHp = 1000, RemainingHatchSec = 6f, DistToBoss = 12f, EntityIndex = 51 },
+            };
+            var oClean = AICombatBoss.Step(fEgg4, gClean, new BossMemory(), P);
+
+            var gBlocked = new CombatGround(7);
+            gBlocked.Build(0f, 0f, 0f, (tx, ty) => CombatGround.Open, null, null, (tx, ty) => tx >= 1);
+            var oBlocked = AICombatBoss.Step(fEgg4, gBlocked, new BossMemory(), P);
+
+            var fEgg9 = fEgg4;
+            fEgg9.Priority.X = 9f; fEgg9.Priority.Dist = 9f;
+            var oFar = AICombatBoss.Step(fEgg9, gClean, new BossMemory(), P);
+
+            Program.Check(oClean.Action == BossAction.AttackPriority && !oClean.UseRanged
+                && oBlocked.Action == BossAction.AttackPriority && oBlocked.UseRanged && oBlocked.WantAttack
+                && oFar.Action == BossAction.AttackPriority && oFar.UseRanged && oFar.WantAttack,
+                $"BOS49. melee-primary summon clean/blocked/far (clean={!oClean.UseRanged}, blocked={oBlocked.UseRanged}/{oBlocked.WantAttack}, far={oFar.UseRanged}/{oFar.WantAttack})");
+        }
+
+        // 50. Zero-allocation check across hybrid switching, 16-bucket damage tracking, priority stall, and summon helpers
+        {
+            var m50 = new BossMemory();
+            var g50 = new CombatGround(7);
+            g50.Build(6f, 0f, 0f, (tx, ty) => CombatGround.Open, null, null, (tx, ty) => tx <= 2);
+            var fM = new BossFrameIn
+            {
+                Now = 10f, Spec = hiveSpec, MeX = 6f, MeY = 0f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, HasMelee = true, BossLineOpen = true, ShootMax = 12f,
+                MeleeEffDps = 220f, RangedEffDps = 100f, FrameDamageFrac = 0.05f, FrameHitCount = 2,
+            };
+            var fH = fM; fH.Now = 10.2f; fH.BossMortarActive = true;
+            var fP = fM; fP.Now = 10.4f; fP.HasPriority = true;
+            fP.Priority = new BossPriorityTarget { X = 6f, Y = 8f, Dist = 8f, LineOpen = false, Kind = BossPriorityKind.Exploder, EntityIndex = 99 };
+            var sA = new BossPriorityTarget { Kind = BossPriorityKind.SummonEgg, Hp = 2000, MaxHp = 4019, RemainingHatchSec = 5f, DistToBoss = 4f, EntityIndex = 10 };
+            var sB = new BossPriorityTarget { Kind = BossPriorityKind.SummonCocoon, Hp = 4019, MaxHp = 4019, RemainingHatchSec = 2f, DistToBoss = 3f, EntityIndex = 11 };
+
+            // Warmup
+            AICombatBoss.Step(in fM, g50, m50, P);
+            AICombatBoss.Step(in fH, g50, m50, P);
+            AICombatBoss.Step(in fP, g50, m50, P);
+            AICombatBoss.CompareSummonFocusOrder(in sA, in sB);
+            AICombatBoss.ComparePriorityCandidate(in sA, in sB);
+            AICombatBoss.CanDestroySummonBeforeHatch(sA.Kind, sA.Hp, sA.RemainingHatchSec, 250f, 5, 6f, false, 12f, 2.5f);
+            AICombatBoss.IsMeleeApproachBlockedByDamageFloor(in fM, g50, 0f, 0f, 3.5f);
+            AICombatBoss.ComputeWeightedBossPath(in fM, g50, m50, 0, BossPathGoal.MeleeTarget, 0f, 0f, 3.5f, false);
+            AICombatBoss.CheckStall(10.5f, 6f, hiveSpec.SafeRadius, false, false, false, false, false, m50, out _, out _);
+            AICombatBoss.UpdateOwnAttackProgress(m50, 10.5f, 0.25f, 6f, false);
+            AICombatBoss.EvaluateTacticTrigger(m50, 10.5f, 6f, hiveSpec.SafeRadius, 6f, 12f);
+            AICombatBoss.UpdatePriorityStall(m50, 99, 8f, false, 10.4f);
+            AICombatBoss.AddPrioritySkip(m50, 99, 14.4f);
+            AICombatBoss.IsPrioritySkipped(m50, 99, 10.4f);
+            AICombatBoss.ClearPriorityStall(m50);
+            m50.Reset();
+
+            long b0 = GC.GetAllocatedBytesForCurrentThread();
+            for (int k = 0; k < 20; k++)
+            {
+                fM.Now = 10f + k * 0.25f;
+                fH.Now = fM.Now + 0.1f;
+                fP.Now = fM.Now + 0.2f;
+                AICombatBoss.Step(in fM, g50, m50, P);
+                AICombatBoss.Step(in fH, g50, m50, P);
+                AICombatBoss.Step(in fP, g50, m50, P);
+                AICombatBoss.CompareSummonFocusOrder(in sA, in sB);
+                AICombatBoss.ComparePriorityCandidate(in sA, in sB);
+                AICombatBoss.CanDestroySummonBeforeHatch(sA.Kind, sA.Hp, sA.RemainingHatchSec, 250f, 5, 6f, false, 12f, 2.5f);
+                AICombatBoss.IsMeleeApproachBlockedByDamageFloor(in fM, g50, 0f, 0f, 3.5f);
+                var p50 = AICombatBoss.ComputeWeightedBossPath(in fM, g50, m50, 0, BossPathGoal.MeleeTarget, 0f, 0f, 3.5f, false);
+                AICombatBoss.CheckStall(fM.Now, 6f, hiveSpec.SafeRadius, false, false, false, false, false, m50, out _, out _);
+                AICombatBoss.UpdateOwnAttackProgress(m50, fM.Now, 0.25f, 6f, false);
+                AICombatBoss.EvaluateTacticTrigger(m50, fM.Now, 6f, hiveSpec.SafeRadius, 6f, 12f);
+                AICombatBossTactic.PickFallbackBlock(BossTacticTrigger.CombatStall, 0x3F, BossPriorityKind.None, 0, true, 6f, 12f, true, in p50, false);
+                AICombatBoss.UpdatePriorityStall(m50, 99, 8f, false, fP.Now);
+                AICombatBoss.IsPrioritySkipped(m50, 99, fP.Now);
+            }
+            long b1 = GC.GetAllocatedBytesForCurrentThread();
+            Program.Check(b1 - b0 == 0,
+                $"BOS50. weighted Dijkstra, hybrid, burst buckets, stall, tactic helpers allocate 0 bytes (alloc={b1 - b0}B)");
+        }
+
+        // 51. Single-pass weighted Dijkstra: dry 4-tile detour vs 1-tile acid, 7-tile detour -> acid breach, boss hazard block, out-of-range boss & priority entry
+        {
+            // (1) Dry 4-tile extra detour (6 dry steps = cost 6) beats 1-tile acid straight (cost 7)
+            var gDetour4 = new CombatGround(7);
+            gDetour4.Build(0f, 0f, 0f,
+                (tx, ty) =>
+                {
+                    if ((tx == 0 && ty == 0) || (tx == -1 && ty == 0) || (tx == -2 && ty == 0)) return CombatGround.Open;
+                    if ((tx == 0 && (ty == 1 || ty == 2)) || (tx == -1 && ty == 2) || (tx == -2 && (ty == 1 || ty == 2))) return CombatGround.Open;
+                    return CombatGround.Tile;
+                },
+                null, null,
+                (tx, ty) => tx == -1 && ty == 0);
+            var f51 = new BossFrameIn
+            {
+                Now = 10f, Spec = hiveSpec, MeX = 0f, MeY = 0f, BossX = -2f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasMelee = true, HasRanged = false, BossLineOpen = true, ShootMax = 10f,
+            };
+            var pDry4 = AICombatBoss.ComputeWeightedBossPath(in f51, gDetour4, new BossMemory(), 0, BossPathGoal.MeleeTarget, -2f, 0f, 0.5f, false);
+            bool dry4Ok = pDry4.Found && pDry4.MinDamageTiles == 0 && pDry4.FirstMoveY > 0.5f && !pDry4.NextStepDamage;
+
+            // (2) Dry 7-tile extra detour (10 dry steps = cost 10) loses to 1-tile acid straight (cost 7) -> breach with AllowDamageFloorStep=true
+            var gDetour7 = new CombatGround(7);
+            gDetour7.Build(0f, 0f, 0f,
+                (tx, ty) =>
+                {
+                    if ((tx == 0 && ty == 0) || (tx == -1 && ty == 0) || (tx == -2 && ty == 0)) return CombatGround.Open;
+                    if ((tx == 0 && ty >= 1 && ty <= 4) || (tx == -1 && ty == 4) || (tx == -2 && ty >= 1 && ty <= 4)) return CombatGround.Open;
+                    return CombatGround.Tile;
+                },
+                null, null,
+                (tx, ty) => tx == -1 && ty == 0);
+            var pAcid7 = AICombatBoss.ComputeWeightedBossPath(in f51, gDetour7, new BossMemory(), 0, BossPathGoal.MeleeTarget, -2f, 0f, 0.5f, false);
+            var f51Step = f51;
+            f51Step.BossX = -5f;
+            var gStepAcid = new CombatGround(7);
+            gStepAcid.Build(0f, 0f, 0f,
+                (tx, ty) =>
+                {
+                    if (ty == 0 && tx <= 0 && tx >= -5) return CombatGround.Open;
+                    if ((tx == 0 && ty >= 1 && ty <= 5) || (ty == 5 && tx <= 0 && tx >= -2) || (tx == -2 && ty >= 1 && ty <= 5)) return CombatGround.Open;
+                    return CombatGround.Tile;
+                },
+                null, null,
+                (tx, ty) => tx == -1 && ty == 0);
+            var oAcidStep = AICombatBoss.Step(f51Step, gStepAcid, new BossMemory(), P);
+            bool acid7Ok = pAcid7.Found && pAcid7.MinDamageTiles == 1 && pAcid7.FirstMoveX < -0.5f && pAcid7.NextStepDamage
+                && oAcidStep.AllowDamageFloorStep && oAcidStep.MoveX < -0.5f;
+
+            // (3) Boss lethal hazard at integer tile (-1, 0) is completely avoided
+            var gOpen0 = OpenGround(0f, 0f);
+            var hazLethal = new[] { BossHazard.Circle(-1f, 0f, 0.8f, isNonBossTell: false) };
+            var fHaz51 = f51; fHaz51.Hazards = hazLethal; fHaz51.HazardCount = 1;
+            var pHaz = AICombatBoss.ComputeWeightedBossPath(in fHaz51, gOpen0, new BossMemory(), 1, BossPathGoal.MeleeTarget, -3f, 0f, 0.5f, false);
+            bool hazAvoidOk = pHaz.Found && Math.Abs(pHaz.FirstMoveY) > 0.35f;
+
+            // (4) Out-of-range ranged boss (even with BossLineOpen=true) and out-of-range priority target use weighted Dijkstra around wall
+            var gOutWall = new CombatGround(7);
+            gOutWall.Build(13f, 0f, 0f, (tx, ty) => (tx == 12 && ty >= -1 && ty <= 1) ? CombatGround.Tile : CombatGround.Open);
+            var fOutBoss = new BossFrameIn
+            {
+                Now = 10f, Spec = hiveSpec, MeX = 13f, MeY = 0f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, HasMelee = false, BossLineOpen = true, ShootMax = 10f,
+            };
+            var oOutBoss = AICombatBoss.Step(fOutBoss, gOutWall, new BossMemory(), P);
+            var fOutPrio = fOutBoss;
+            fOutPrio.HasPriority = true;
+            fOutPrio.Priority = new BossPriorityTarget { X = 0f, Y = 0f, Dist = 13f, LineOpen = true, Kind = BossPriorityKind.Add, EntityIndex = 77 };
+            var oOutPrio = AICombatBoss.Step(fOutPrio, gOutWall, new BossMemory(), P);
+            bool outRangeOk = oOutBoss.IsLocalDetour && Math.Abs(oOutBoss.MoveY) > 0.35f
+                && oOutPrio.Action == BossAction.AttackPriority && oOutPrio.IsLocalDetour && Math.Abs(oOutPrio.MoveY) > 0.35f;
+
+            Program.Check(dry4Ok && acid7Ok && hazAvoidOk && outRangeOk,
+                $"BOS51. weighted Dijkstra dry4/acid7/hazard/out-of-range (dry4={dry4Ok}, acid7={acid7Ok}, haz={hazAvoidOk}, outRange={outRangeOk})");
+        }
+
+        // 52. 1228-S4 root fix: out-of-grid +-7 no collapse, ShouldUseMeleeForPriority 6.5/7.5 hysteresis, first-tick EvadeHazard melee mode
+        {
+            // (1) Target at d=14 (outside +-7 CombatGround and shootMax=10) does NOT collapse IsMeleeApproachBlockedByDamageFloor
+            var gFar = new CombatGround(7);
+            gFar.Build(14f, 0f, 0f, (tx, ty) => CombatGround.Open, null, null, (tx, ty) => tx <= 12);
+            var fFar = new BossFrameIn
+            {
+                Now = 10f, Spec = hiveSpec, MeX = 14f, MeY = 0f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, HasMelee = true, BossLineOpen = true, ShootMax = 10f,
+                MeleeEffDps = 220f, RangedEffDps = 100f,
+            };
+            bool outOfGridNotBlocked = !AICombatBoss.IsMeleeApproachBlockedByDamageFloor(in fFar, gFar, 0f, 0f, 3.65f);
+            var oFarStep = AICombatBoss.Step(fFar, gFar, new BossMemory(), P);
+            bool farStepKeepsMelee = !oFarStep.UseRanged;
+
+            // (2) ShouldUseMeleeForPriority 6.5 / 7.5 distance hysteresis
+            var gOpen = OpenGround(0f, 0f);
+            var fPrioH = new BossFrameIn
+            {
+                Now = 10f, Spec = hiveSpec, MeX = 0f, MeY = 0f, BossX = -8f, BossY = 0f, ArenaX = -8f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, HasMelee = true, BossLineOpen = true, ShootMax = 10f,
+                MeleeEffDps = 220f, RangedEffDps = 100f,
+            };
+            var mRanged = new BossMemory { HasLastWeaponMode = true, LastWeaponRanged = true, LastWeaponSwitchAt = 5f };
+            bool r70False = !AICombatBoss.ShouldUseMeleeForPriority(in fPrioH, gOpen, mRanged, 0, 7.0f, 0f, 7.0f, 1.65f, true, false, false, 10f, out _);
+            bool r62True = AICombatBoss.ShouldUseMeleeForPriority(in fPrioH, gOpen, mRanged, 0, 6.2f, 0f, 6.2f, 1.65f, true, false, false, 10f, out _);
+            var mMelee = new BossMemory { HasLastWeaponMode = true, LastWeaponRanged = false, LastWeaponSwitchAt = 5f };
+            bool m72True = AICombatBoss.ShouldUseMeleeForPriority(in fPrioH, gOpen, mMelee, 0, 7.2f, 0f, 7.2f, 1.65f, true, false, false, 10f, out _);
+            bool m78False = !AICombatBoss.ShouldUseMeleeForPriority(in fPrioH, gOpen, mMelee, 0, 7.8f, 0f, 7.8f, 1.65f, true, false, false, 10f, out _);
+            var fPrioUnsafe = fPrioH; fPrioUnsafe.ActiveBlock = BossTacticBlock.MeleePath;
+            bool unsafeMeleePrioFalse = !AICombatBoss.ShouldUseMeleeForPriority(in fPrioUnsafe, gOpen, mMelee, 0, 4.0f, 0f, 4.0f, 1.65f, true, false, false, 10f, out _, safeMeleeWindow: false);
+
+            // (3) First tick EvadeHazard records melee primary initial mode (UseRanged == false)
+            var mFirst = new BossMemory();
+            var fFirstEv = fPrioH;
+            fFirstEv.Hazards = new[] { BossHazard.Circle(0f, 0f, 2f) };
+            fFirstEv.HazardCount = 1;
+            var oFirstEv = AICombatBoss.Step(fFirstEv, gOpen, mFirst, P);
+            bool firstTickMeleeOk = oFirstEv.Action == BossAction.EvadeHazard && !oFirstEv.UseRanged && mFirst.HasLastWeaponMode && !mFirst.LastWeaponRanged;
+
+            Program.Check(outOfGridNotBlocked && farStepKeepsMelee && r70False && r62True && m72True && m78False && unsafeMeleePrioFalse && firstTickMeleeOk,
+                $"BOS52. out-of-grid fix, 6.5/7.5 priority hysteresis, safeMeleeWindow guard, first-tick melee mode (outGrid={outOfGridNotBlocked}/{farStepKeepsMelee}, hys={r70False}/{r62True}/{m72True}/{m78False}, unsafePrio={unsafeMeleePrioFalse}, firstEv={firstTickMeleeOk})");
+        }
+
+        // 53. Hard vs soft hazard separation, 1.2s damage floor stay cap, 0.45s exit cooldown 2x cost, hard evade yields without clearing block
+        {
+            var gAcidHalf = new CombatGround(7);
+            gAcidHalf.Build(0f, 0f, 0f, (tx, ty) => CombatGround.Open, null, null, (tx, ty) => tx <= 0);
+            var m53 = new BossMemory { DamageFloorTraverseUntil = 15.0f };
+            var f53 = new BossFrameIn
+            {
+                Now = 10.0f, Spec = hiveSpec, MeX = 0f, MeY = 0f, BossX = -6f, BossY = 0f, ArenaX = -6f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, HasMelee = true, BossLineOpen = true, ShootMax = 10f,
+                MeleeEffDps = 220f, RangedEffDps = 100f,
+            };
+            // (1) Standing on acid during traverse grace: at 0.0s and 0.5s (<1.2s) does NOT trigger soft EvadeHazard
+            var oAt0 = AICombatBoss.Step(f53, gAcidHalf, m53, P);
+            f53.Now = 10.5f;
+            var oAt05 = AICombatBoss.Step(f53, gAcidHalf, m53, P);
+            bool stayUnderCapOk = oAt0.Action != BossAction.EvadeHazard && oAt05.Action != BossAction.EvadeHazard;
+
+            // (2) Continuous stay 1.3s (>=1.2s) forces soft EvadeHazard (IsHardHazardEvade == false); 4 consecutive soft-evade ticks count as 1 entry
+            f53.Now = 11.3f;
+            var oAt13 = AICombatBoss.Step(f53, gAcidHalf, m53, P);
+            f53.Now = 11.4f; AICombatBoss.Step(f53, gAcidHalf, m53, P);
+            f53.Now = 11.5f; AICombatBoss.Step(f53, gAcidHalf, m53, P);
+            f53.Now = 11.6f; AICombatBoss.Step(f53, gAcidHalf, m53, P);
+            bool forcedSoftEvadeOk = oAt13.Action == BossAction.EvadeHazard && !oAt13.IsHardHazardEvade
+                && m53.DamageFloorExitCooldownUntil > 12.0f && AICombatBoss.CountRecentDmgEvades(m53, 11.6f) == 1;
+            // True->false damage-floor exit transition after breach arms 0.45s exit cooldown
+            var mExit = new BossMemory { DamageFloorTraverseUntil = 25f };
+            var fExitOn = f53; fExitOn.Now = 20.0f; fExitOn.MeX = 0f;
+            AICombatBoss.Step(fExitOn, gAcidHalf, mExit, P);
+            var fExitOff = f53; fExitOff.Now = 20.2f; fExitOff.MeX = 1.2f;
+            AICombatBoss.Step(fExitOff, gAcidHalf, mExit, P);
+            bool exitTransitionCdOk = mExit.DamageFloorExitCooldownUntil >= 20.6f;
+            var gCd = new CombatGround(7);
+            gCd.Build(0f, 0f, 0f,
+                (tx, ty) =>
+                {
+                    if ((tx == 0 && ty == 0) || (tx == -1 && ty == 0) || (tx == -2 && ty == 0)) return CombatGround.Open;
+                    if ((tx == 0 && ty >= 1 && ty <= 4) || (tx == -1 && ty == 4) || (tx == -2 && ty >= 1 && ty <= 4)) return CombatGround.Open;
+                    return CombatGround.Tile;
+                },
+                null, null,
+                (tx, ty) => tx == -1 && ty == 0);
+            var fCd = f53; fCd.Now = 11.8f; // inside 0.45s cooldown: acid cost=12 > 10 dry steps!
+            var pCd = AICombatBoss.ComputeWeightedBossPath(in fCd, gCd, m53, 0, BossPathGoal.MeleeTarget, -2f, 0f, 0.5f, false);
+            bool cooldownCost2xOk = pCd.Found && pCd.MinDamageTiles == 0 && pCd.FirstMoveY > 0.5f && exitTransitionCdOk;
+
+            // (3) Add tell triggers EvadeHazard with IsHardHazardEvade == false
+            var gOpen = OpenGround(0f, 0f);
+            var fAdd = f53; fAdd.Now = 20f; fAdd.Hazards = new[] { BossHazard.Circle(0f, 0f, 2f, isNonBossTell: true) }; fAdd.HazardCount = 1;
+            var oAdd = AICombatBoss.Step(fAdd, gOpen, new BossMemory(), P);
+            bool addSoftOk = oAdd.Action == BossAction.EvadeHazard && !oAdd.IsHardHazardEvade;
+
+            // (4) Boss lethal hazard immediately triggers IsHardHazardEvade == true even during active BreachFloor block, without clearing ActiveTactic
+            var mHard = new BossMemory
+            {
+                ActiveTactic = new BossTacticOverride { Block = BossTacticBlock.BreachFloor, StartedAt = 19f, Until = 25f, FromBridge = true, AskId = 3 },
+            };
+            var fHard = f53; fHard.Now = 20f; fHard.ActiveBlock = BossTacticBlock.BreachFloor;
+            fHard.Hazards = new[] { BossHazard.Circle(0f, 0f, 2f, isNonBossTell: false) }; fHard.HazardCount = 1;
+            var oHard = AICombatBoss.Step(fHard, gOpen, mHard, P);
+            bool hardBossOk = oHard.Action == BossAction.EvadeHazard && oHard.IsHardHazardEvade
+                && mHard.ActiveTactic.Block == BossTacticBlock.BreachFloor && mHard.ActiveTactic.IsActive(20f);
+
+            Program.Check(stayUnderCapOk && forcedSoftEvadeOk && cooldownCost2xOk && addSoftOk && hardBossOk,
+                $"BOS53. hard/soft hazard split, 1.2s cap, 0.45s 2x cooldown, hard yield keeps block (underCap={stayUnderCapOk}, softEv={forcedSoftEvadeOk}, cd2x={cooldownCost2xOk}, addSoft={addSoftOk}, hardBoss={hardBossOk})");
+        }
+
+        // 54. ComputeProactiveEnterRadius (Slime=11, Hive=11, Malugaz=8), CheckStall pauseTimers, OwnNoAttackElapsed independent triggers
+        {
+            float rSlime = AICombatBoss.ComputeProactiveEnterRadius(in slimeSpec, 10f);
+            float rHive = AICombatBoss.ComputeProactiveEnterRadius(in hiveSpec, 10f);
+            float rMalugaz = AICombatBoss.ComputeProactiveEnterRadius(in malugazSpec, 10f);
+            bool radiusOk = Math.Abs(rSlime - 11.0f) < 1e-4f && Math.Abs(rHive - 11.0f) < 1e-4f && Math.Abs(rMalugaz - 8.0f) < 1e-4f;
+
+            // pauseTimers pauses OutsideApproach & InsideNoProgress while AllWaysBlocked still fires
+            var mPause = new BossMemory();
+            AICombatBoss.CheckStall(10f, 18f, malugazSpec.SafeRadius, false, false, false, true, false, mPause, out _, out _);
+            bool outAt12 = AICombatBoss.CheckStall(12f, 18f, malugazSpec.SafeRadius, false, false, false, true, false, mPause, out _, out _);
+            bool outPausedAt20 = AICombatBoss.CheckStall(20f, 18f, malugazSpec.SafeRadius, false, false, false, true, true, mPause, out _, out _);
+            bool outAt225 = AICombatBoss.CheckStall(22.5f, 18f, malugazSpec.SafeRadius, false, false, false, true, false, mPause, out var kOutP, out _);
+
+            var mAllBlk = new BossMemory();
+            AICombatBoss.CheckStall(10f, 5f, malugazSpec.SafeRadius, true, false, false, true, true, mAllBlk, out _, out _);
+            bool blkEvenPaused = AICombatBoss.CheckStall(13.2f, 5f, malugazSpec.SafeRadius, true, false, false, true, true, mAllBlk, out var kBlkP, out _);
+
+            // Fallback blocks NEVER pause CheckStall -> 8s InsideNoProgress still fires; remote pause applies at most once per no-attack streak
+            var mCap = new BossMemory();
+            mCap.ActiveTactic = new BossTacticOverride { Block = BossTacticBlock.BreachFloor, StartedAt = 10f, Until = 20f, FromBridge = false, AskId = 0 };
+            bool fbNoPause = !AICombatBoss.ShouldPauseStallTimers(mCap, false, 0, 12f);
+            AICombatBoss.CheckStall(10f, 5f, hiveSpec.SafeRadius, false, false, false, true, AICombatBoss.ShouldPauseStallTimers(mCap, false, 0, 10f), mCap, out _, out _);
+            bool inside8sUnderFb = AICombatBoss.CheckStall(18.5f, 5f, hiveSpec.SafeRadius, false, false, false, true, AICombatBoss.ShouldPauseStallTimers(mCap, false, 0, 18.5f), mCap, out var kCapFb, out _)
+                && kCapFb == BossStallKind.InsideNoProgress;
+            var mOnce = new BossMemory();
+            bool r1Pending = AICombatBoss.ShouldPauseStallTimers(mOnce, true, 1, 10f);
+            mOnce.ActiveTactic = new BossTacticOverride { Block = BossTacticBlock.BreachFloor, StartedAt = 11f, Until = 17f, FromBridge = true, AskId = 1 };
+            bool r1Block = AICombatBoss.ShouldPauseStallTimers(mOnce, false, 0, 12f);
+            mOnce.ActiveTactic = default;
+            bool r2Blocked = !AICombatBoss.ShouldPauseStallTimers(mOnce, true, 2, 23f);
+            mOnce.LastOwnAttackAt = 25f;
+            bool r3AfterAtk = AICombatBoss.ShouldPauseStallTimers(mOnce, true, 3, 28f);
+            bool stallCapOk = fbNoPause && inside8sUnderFb && r1Pending && r1Block && r2Blocked && r3AfterAtk;
+
+            // Existing InsideNoProgress still resets on hpProgress=true, while OwnNoAttackElapsed tracks personal attack absence independently
+            var mOwn = new BossMemory();
+            AICombatBoss.UpdateOwnAttackProgress(mOwn, 10f, 0f, 14f, false);
+            AICombatBoss.UpdateOwnAttackProgress(mOwn, 12.6f, 2.6f, 14f, false);
+            var trigOuter = AICombatBoss.EvaluateTacticTrigger(mOwn, 12.6f, 18f, hiveSpec.SafeRadius, 14f, 10f, rHive, true);
+            // Pure melee inside proactive enterR (9 <= 11): NOT outer_stall and GlobalApproach disallowed
+            bool meleeInsideNotOuter = !AICombatBoss.IsOutsideProactiveRange(true, 9f, hiveSpec.SafeRadius, rHive, 9f, 3.35f)
+                && AICombatBoss.EvaluateTacticTrigger(mOwn, 12.6f, 9f, hiveSpec.SafeRadius, 9f, 3.35f, rHive, true) == BossTacticTrigger.None
+                && !AICombatBossTactic.HasBlock(AICombatBossTactic.ComputeAllowedMask(false, false, false, default, false, true, false, true, false, false, false, 0), BossTacticBlock.GlobalApproach);
+            // pauseNoAttack stops OwnNoAttackElapsed during !safeMeleeWindow and re-anchors OwnBestGoalDist
+            AICombatBoss.UpdateOwnAttackProgress(mOwn, 13.6f, 1.0f, 12f, false, pauseNoAttack: true);
+            bool pauseNoAtkOk = Math.Abs(mOwn.OwnNoAttackElapsed - 2.6f) < 1e-3f && Math.Abs(mOwn.OwnBestGoalDist - 12f) < 1e-3f;
+            AICombatBoss.UpdateOwnAttackProgress(mOwn, 14.6f, 2.0f, 8f, false); // closed >1.0 tile -> resets OwnNoAttackElapsed!
+            var trigReset = AICombatBoss.EvaluateTacticTrigger(mOwn, 14.6f, 8f, hiveSpec.SafeRadius, 8f, 10f, rHive, true);
+            AICombatBoss.UpdateOwnAttackProgress(mOwn, 19.2f, 4.6f, 8f, false);
+            var trigCombat = AICombatBoss.EvaluateTacticTrigger(mOwn, 19.2f, 8f, hiveSpec.SafeRadius, 8f, 10f, rHive, true);
+
+            // ModeFlap requires >=3s since fight start (or last attack) so first-3s evades never false-fire
+            var mEarlyFlap = new BossMemory { FightStartedAt = 10.0f };
+            for (int k = 0; k < 4; k++) AICombatBoss.RecordDmgEvade(mEarlyFlap, 10.5f + k * 0.2f);
+            bool earlyFlapBlocked = AICombatBoss.EvaluateTacticTrigger(mEarlyFlap, 12.0f, 6f, hiveSpec.SafeRadius, 6f, 10f) == BossTacticTrigger.None;
+
+            var mFlap = new BossMemory { LastOwnAttackAt = 5.0f };
+            AICombatBoss.RecordWeaponFlip(mFlap, 9.0f);
+            AICombatBoss.RecordWeaponFlip(mFlap, 9.5f);
+            AICombatBoss.RecordWeaponFlip(mFlap, 10.0f);
+            var trigFlap = AICombatBoss.EvaluateTacticTrigger(mFlap, 10.1f, 6f, hiveSpec.SafeRadius, 6f, 10f);
+
+            Program.Check(radiusOk && !outAt12 && !outPausedAt20 && outAt225 && kOutP == BossStallKind.OutsideApproach
+                && blkEvenPaused && kBlkP == BossStallKind.AllWaysBlocked && stallCapOk
+                && trigOuter == BossTacticTrigger.OuterStall && meleeInsideNotOuter && pauseNoAtkOk && trigReset == BossTacticTrigger.None
+                && trigCombat == BossTacticTrigger.CombatStall && earlyFlapBlocked && trigFlap == BossTacticTrigger.ModeFlap,
+                $"BOS54. proactive enter radius, stall pause cap, melee-inside guard, independent triggers (r={rSlime:F1}/{rHive:F1}/{rMalugaz:F1}, cap={stallCapOk}, inMelee={meleeInsideNotOuter}, pauseNoAtk={pauseNoAtkOk}, earlyFlap={earlyFlapBlocked}, trig={trigOuter}/{trigReset}/{trigCombat}/{trigFlap})");
+        }
+
+        // 55. 6-block execution: BreachFloor, MeleePath hysteresis compliance, RangedLock dry-floor lock, Retreat, ShouldGiveUp supremacy
+        {
+            // (1) BreachFloor allows soft damage floor step for melee primary; ranged primary in-range+open-LOS respects RangedMin (no boss-body rush)
+            var gAcidRing = new CombatGround(7);
+            gAcidRing.Build(0f, 0f, 0f, (tx, ty) => CombatGround.Open, null, null, (tx, ty) => tx <= -1 && tx >= -2);
+            var fBreach = new BossFrameIn
+            {
+                Now = 10f, Spec = hiveSpec, MeX = 0f, MeY = 0f, BossX = -5f, BossY = 0f, ArenaX = -5f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasMelee = true, HasRanged = true, BossLineOpen = true, ShootMax = 10f,
+                MeleeEffDps = 220f, RangedEffDps = 100f, ActiveBlock = BossTacticBlock.BreachFloor,
+            };
+            var oBreach = AICombatBoss.Step(fBreach, gAcidRing, new BossMemory(), P);
+            var fBreachRanged = fBreach;
+            fBreachRanged.MeleeEffDps = 80f; fBreachRanged.RangedEffDps = 180f; // aimDist=5 < RangedMin=7.5 -> should step away (+X), NOT rush boss (-X)
+            var oBreachRanged = AICombatBoss.Step(fBreachRanged, OpenGround(0f, 0f), new BossMemory(), P);
+            bool breachOk = oBreach.Action == BossAction.OrbitAttack && oBreach.AllowDamageFloorStep && oBreach.MoveX < -0.5f
+                && oBreachRanged.Action == BossAction.OrbitAttack && oBreachRanged.UseRanged && oBreachRanged.WantAttack
+                && !oBreachRanged.IsLocalDetour && oBreachRanged.MoveX > 0.2f;
+
+            // (2) MeleePath obeys 1.2s bidirectional hysteresis (no immediate 0s flip from ranged)
+            var mMp = new BossMemory { HasLastWeaponMode = true, LastWeaponRanged = true, LastWeaponSwitchAt = 10.0f };
+            var fMp = fBreach; fMp.ActiveBlock = BossTacticBlock.MeleePath; fMp.Now = 10.2f;
+            var oMpHold = AICombatBoss.Step(fMp, OpenGround(0f, 0f), mMp, P);
+            fMp.Now = 11.4f;
+            var oMpSwitch = AICombatBoss.Step(fMp, OpenGround(0f, 0f), mMp, P);
+            bool meleePathHysOk = oMpHold.UseRanged && !oMpSwitch.UseRanged;
+
+            // (3) RangedLock stays on dry floor even when surrounded by acid (boss, out-of-range priority, and residual melee hysteresis frame)
+            var gSurroundAcid = new CombatGround(7);
+            gSurroundAcid.Build(6f, 0f, 0f, (tx, ty) => CombatGround.Open, null, null, (tx, ty) => !(tx == 6 && ty == 0));
+            var fRlock = new BossFrameIn
+            {
+                Now = 10f, Spec = hiveSpec, MeX = 6f, MeY = 0f, BossX = 0f, BossY = 0f, ArenaX = 0f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasMelee = true, HasRanged = true, BossLineOpen = true, ShootMax = 10f,
+                MeleeEffDps = 220f, RangedEffDps = 100f, ActiveBlock = BossTacticBlock.RangedLock,
+            };
+            var oRlock = AICombatBoss.Step(fRlock, gSurroundAcid, new BossMemory(), P);
+            var fRlockPrio = fRlock;
+            fRlockPrio.HasPriority = true;
+            fRlockPrio.Priority = new BossPriorityTarget { X = -6f, Y = 0f, Dist = 12f, LineOpen = true, Kind = BossPriorityKind.Add, EntityIndex = 88 };
+            var oRlockPrio = AICombatBoss.Step(fRlockPrio, gSurroundAcid, new BossMemory(), P);
+            var mRlockHys = new BossMemory { HasLastWeaponMode = true, LastWeaponRanged = false, LastWeaponSwitchAt = 9.8f };
+            var oRlockHys = AICombatBoss.Step(fRlock, gSurroundAcid, mRlockHys, P);
+            bool rangedLockDryOk = oRlock.Action == BossAction.OrbitAttack && oRlock.UseRanged && oRlock.WantAttack
+                && !oRlock.AllowDamageFloorStep && oRlock.MoveX == 0f && oRlock.MoveY == 0f
+                && !oRlockPrio.AllowDamageFloorStep && oRlockPrio.MoveX == 0f && oRlockPrio.MoveY == 0f
+                && !oRlockHys.AllowDamageFloorStep && oRlockHys.MoveX == 0f && oRlockHys.MoveY == 0f;
+
+            // (4) RevalidateReplyBlock Retreat contract + ShouldGiveUp supremacy over active blocks
+            byte retMask = AICombatBossTactic.Bit(BossTacticBlock.Retreat);
+            bool retRevalOk = AICombatBossTactic.RevalidateReplyBlock(BossTacticBlock.Retreat, BossTacticTrigger.CombatStall, retMask, 20f, 15f)
+                && !AICombatBossTactic.RevalidateReplyBlock(BossTacticBlock.Retreat, BossTacticTrigger.CombatStall, retMask, 20f, 19.2f);
+            var fGiveUp = fBreach; fGiveUp.ConsecutiveDowns = 2;
+            var oGiveUp = AICombatBoss.Step(fGiveUp, OpenGround(0f, 0f), new BossMemory(), P);
+            bool retreatAndGiveUpOk = retRevalOk && oGiveUp.Action == BossAction.Retreat;
+
+            Program.Check(breachOk && meleePathHysOk && rangedLockDryOk && retreatAndGiveUpOk,
+                $"BOS55. 6-block execution (breach={breachOk}, meleeHys={meleePathHysOk}, rlockDry={rangedLockDryOk}, ret/giveUp={retreatAndGiveUpOk})");
+        }
+
+        // 56. BossTacticBook, BossTacticJson (downed_allies:null & hold_sec clamp), PickFallbackBlock (no survival Retreat)
+        {
+            var snapNull = new BossTacticSnapshot
+            {
+                Member = "claude", World = "0123456789abcdef0123456789abcdef", AskId = 7, FightN = 2, LimitMs = 6000,
+                Trigger = BossTacticTrigger.OuterStall, BossName = "LarvaHiveBoss", BossDist = 14.2f, ArenaDist = 15.1f, SafeR = 16f, BossHpPct = 88,
+                MeHpPct = 94, Potions = 5, HasMelee = true, HasRanged = true, UsingRanged = true, MeleeDps = 180, RangedDps = 110, ShootMax = 10f,
+                Path = new BossPathSummary { Found = true, BestSteps = 6, BestCost = 16, MinDamageTiles = 2, GoalInGrid = false },
+                Allies = 4, DownedAlliesObserved = false, DownedAllies = -1, Adds = 3, PrioKind = BossPriorityKind.SummonEgg, PrioDist = 8.4f,
+                NoAttackSec = 2.7f, AllowedMask = (byte)(AICombatBossTactic.Bit(BossTacticBlock.GlobalApproach) | AICombatBossTactic.Bit(BossTacticBlock.Retreat)),
+            };
+            string jsonNull = BossTacticJson.SerializeRequest(in snapNull);
+            var snapObs = snapNull; snapObs.DownedAlliesObserved = true; snapObs.DownedAllies = 2;
+            string jsonObs = BossTacticJson.SerializeRequest(in snapObs);
+            bool jsonReqOk = jsonNull.Contains("\"downed_allies\":null") && jsonNull.Contains("\"allowed_blocks\":[\"global_approach\",\"retreat\"]")
+                && jsonObs.Contains("\"downed_allies\":2");
+
+            var repLow = BossTacticJson.ParseReply("{\"ok\":true,\"ask_id\":7,\"fight_n\":2,\"block\":\"breach_floor\",\"hold_sec\":2,\"why\":\"ok\",\"decision\":false}");
+            var repHigh = BossTacticJson.ParseReply("{\"ok\":true,\"ask_id\":7,\"fight_n\":2,\"block\":\"ranged_lock\",\"hold_sec\":15,\"why\":\"ok\",\"decision\":true}");
+            var repLegacy = BossTacticJson.ParseReply("{\"ok\":true,\"ask_id\":7,\"fight_n\":2,\"block\":\"melee_path\",\"hold_sec\":6,\"why\":\"legacy\"}");
+            var repBad = BossTacticJson.ParseReply("{\"ok\":true,\"ask_id\":7,\"fight_n\":2,\"block\":\"unknown_blk\",\"hold_sec\":6}");
+            bool jsonRepOk = repLow != null && repLow.Ok && repLow.Block == BossTacticBlock.BreachFloor && repLow.HoldSec == 4 && !repLow.IsDecision
+                && repHigh != null && repHigh.Ok && repHigh.Block == BossTacticBlock.RangedLock && repHigh.HoldSec == 8 && repHigh.IsDecision
+                && repLegacy != null && repLegacy.Ok && repLegacy.Block == BossTacticBlock.MeleePath && !repLegacy.IsDecision
+                && repBad != null && !repBad.Ok && repBad.Error == "parse" && !repBad.IsDecision;
+
+            // Book: 12s send-time cooldown for non-decision (Haiku), 0s cooldown on Accepted decision reply, stale/fail keep cooldown, 6s strict timeout, 409 busy no-backoff, 2 fails -> 60s backoff
+            var book = new BossTacticBook();
+            byte maskAll = 0x3F;
+            int id1 = book.BeginRequest(10f, 1, 100, BossTacticTrigger.CombatStall, maskAll);
+            bool cdImmediate = !book.CanAskBridge(10.1f) && !book.CanAskBridge(21.9f);
+            var outStale = book.CompleteReply(new BossTacticReply { Ok = true, AskId = id1 + 9, FightN = 1, Block = BossTacticBlock.RangedLock, HoldSec = 6 }, 1, 100, maskAll, 11f, out _, out _, out _);
+            // Live currentAllowedMask rejects block no longer allowed without blaming bridge (and keeps cooldown even if IsDecision=true)
+            byte maskNoGlobal = (byte)(maskAll & ~AICombatBossTactic.Bit(BossTacticBlock.GlobalApproach));
+            var outStaleMask = book.CompleteReply(new BossTacticReply { Ok = true, AskId = id1, FightN = 1, Block = BossTacticBlock.GlobalApproach, HoldSec = 6, IsDecision = true }, 1, 100, maskNoGlobal, 11.2f, out _, out _, out string staleMaskWhy);
+            bool liveMaskOk = outStaleMask == BossTacticBook.ReplyOutcome.IgnoredStale && staleMaskWhy == "stale-mask" && book.ConsecutiveFails == 0 && !book.CanAskBridge(11.3f);
+            // Accepted decision reply clears cooldown immediately (0s) and permits immediate next request, while non-decision reply preserves 12s cooldown
+            bool decisionCooldownOk;
+            {
+                var bookDec = new BossTacticBook();
+                int idD = bookDec.BeginRequest(10f, 1, 100, BossTacticTrigger.CombatStall, maskAll);
+                bool pendingBlocked = !bookDec.CanAskBridge(10.1f);
+                var od = bookDec.CompleteReply(new BossTacticReply { Ok = true, AskId = idD, FightN = 1, Block = BossTacticBlock.RangedLock, HoldSec = 6, IsDecision = true }, 1, 100, maskAll, 10.3f, out var decBlk, out int decHold, out _);
+                bool clearedNow = od == BossTacticBook.ReplyOutcome.Accepted && decBlk == BossTacticBlock.RangedLock && decHold == 6 && bookDec.CanAskBridge(10.3f);
+                int idD2 = bookDec.BeginRequest(10.3f, 1, 100, BossTacticTrigger.ModeFlap, maskAll);
+                bool secondReqOk = idD2 == idD + 1 && bookDec.HasPending && !bookDec.CanAskBridge(10.4f);
+
+                var bookLlm = new BossTacticBook();
+                int idL = bookLlm.BeginRequest(10f, 1, 100, BossTacticTrigger.CombatStall, maskAll);
+                var ol = bookLlm.CompleteReply(new BossTacticReply { Ok = true, AskId = idL, FightN = 1, Block = BossTacticBlock.RangedLock, HoldSec = 6, IsDecision = false }, 1, 100, maskAll, 11.0f, out _, out _, out _);
+                bool llmKeptCd = ol == BossTacticBook.ReplyOutcome.Accepted && !bookLlm.CanAskBridge(11.0f) && !bookLlm.CanAskBridge(21.9f) && bookLlm.CanAskBridge(22.0f);
+
+                var memFlap = new BossMemory { FightStartedAt = 0f, LastOwnAttackAt = 5f };
+                AICombatBoss.RecordWeaponFlip(memFlap, 9.0f);
+                AICombatBoss.RecordWeaponFlip(memFlap, 9.5f);
+                AICombatBoss.RecordWeaponFlip(memFlap, 9.9f);
+                bool flapBefore = AICombatBoss.EvaluateTacticTrigger(memFlap, 10.0f, 6f, 12f, 5f, 10f) == BossTacticTrigger.ModeFlap;
+                memFlap.ClearFlapHistory();
+                bool flapCleared = AICombatBoss.EvaluateTacticTrigger(memFlap, 10.1f, 6f, 12f, 5f, 10f) == BossTacticTrigger.None;
+                decisionCooldownOk = pendingBlocked && clearedNow && secondReqOk && llmKeptCd && flapBefore && flapCleared;
+            }
+            // Strict 6s timeout overrides late Ok reply (even when IsDecision=true) and preserves cooldown
+            var bookLate = new BossTacticBook();
+            int idLate = bookLate.BeginRequest(10f, 1, 100, BossTacticTrigger.CombatStall, maskAll);
+            var outLate = bookLate.CompleteReply(new BossTacticReply { Ok = true, AskId = idLate, FightN = 1, Block = BossTacticBlock.RangedLock, HoldSec = 6, IsDecision = true }, 1, 100, maskAll, 16.1f, out _, out _, out string lateWhy);
+            bool lateTimeoutOk = outLate == BossTacticBook.ReplyOutcome.FailedFallback && lateWhy == "timeout" && bookLate.ConsecutiveFails == 1 && !bookLate.CanAskBridge(16.2f);
+            bool busyNoBackoff;
+            {
+                var bookBusy = new BossTacticBook();
+                int idB = bookBusy.BeginRequest(10f, 1, 100, BossTacticTrigger.CombatStall, maskAll);
+                var ob = bookBusy.CompleteReply(new BossTacticReply { Ok = false, AskId = idB, FightN = 1, HttpStatus = 409, Error = "busy" }, 1, 100, maskAll, 10.5f, out _, out _, out _);
+                busyNoBackoff = ob == BossTacticBook.ReplyOutcome.IgnoredBusy && bookBusy.ConsecutiveFails == 0 && !bookBusy.InBackoff(10.5f);
+            }
+            var bookFail = new BossTacticBook();
+            bookFail.BeginRequest(10f, 1, 100, BossTacticTrigger.CombatStall, maskAll);
+            bookFail.CompleteTimeout(16f);
+            bool fail1NoBackoff = bookFail.ConsecutiveFails == 1 && !bookFail.InBackoff(16f);
+            bookFail.BeginRequest(23f, 1, 100, BossTacticTrigger.CombatStall, maskAll);
+            bookFail.CompleteTimeout(29f);
+            bool fail2Backoff60 = bookFail.ConsecutiveFails == 2 && bookFail.InBackoff(88f) && !bookFail.InBackoff(90f);
+
+            // PickFallbackBlock 5-step priority and NEVER returns Retreat (even when only Retreat is in mask)
+            var pClean = new BossPathSummary { Found = true, BestSteps = 3, BestCost = 3, MinDamageTiles = 0 };
+            var pAcid2 = new BossPathSummary { Found = true, BestSteps = 4, BestCost = 14, MinDamageTiles = 2 };
+            var fb1 = AICombatBossTactic.PickFallbackBlock(BossTacticTrigger.OuterStall, maskAll, BossPriorityKind.None, 0, false, 15f, 10f, true, in pAcid2, true);
+            var fb2 = AICombatBossTactic.PickFallbackBlock(BossTacticTrigger.CombatStall, maskAll, BossPriorityKind.Exploder, 1, true, 8f, 10f, true, in pClean, false);
+            var fb3 = AICombatBossTactic.PickFallbackBlock(BossTacticTrigger.CombatStall, maskAll, BossPriorityKind.None, 0, true, 8f, 10f, true, in pAcid2, false);
+            var fb4 = AICombatBossTactic.PickFallbackBlock(BossTacticTrigger.CombatStall, maskAll, BossPriorityKind.None, 0, true, 8f, 10f, true, in pClean, false);
+            var fb5 = AICombatBossTactic.PickFallbackBlock(BossTacticTrigger.CombatStall,
+                (byte)(AICombatBossTactic.Bit(BossTacticBlock.BreachFloor) | AICombatBossTactic.Bit(BossTacticBlock.Retreat)),
+                BossPriorityKind.None, 0, false, 8f, 10f, true, in pAcid2, false);
+            var fbRetOnly = AICombatBossTactic.PickFallbackBlock(BossTacticTrigger.CombatStall,
+                AICombatBossTactic.Bit(BossTacticBlock.Retreat),
+                BossPriorityKind.None, 0, false, 8f, 10f, false, in pAcid2, false);
+            bool fbOk = fb1 == BossTacticBlock.GlobalApproach && fb2 == BossTacticBlock.PriorityClear
+                && fb3 == BossTacticBlock.RangedLock && fb4 == BossTacticBlock.MeleePath
+                && fb5 == BossTacticBlock.BreachFloor && fbRetOnly == BossTacticBlock.None;
+
+            Program.Check(jsonReqOk && jsonRepOk && cdImmediate && outStale == BossTacticBook.ReplyOutcome.IgnoredStale
+                && liveMaskOk && decisionCooldownOk && lateTimeoutOk && busyNoBackoff && fail1NoBackoff && fail2Backoff60 && fbOk,
+                $"BOS56. BossTacticJson/Book/PickFallbackBlock (req={jsonReqOk}, rep={jsonRepOk}, cd={cdImmediate}, stale={outStale}, liveMask={liveMaskOk}, decCd={decisionCooldownOk}, lateTo={lateTimeoutOk}, busy={busyNoBackoff}, bo={fail1NoBackoff}/{fail2Backoff60}, fb={fbOk})");
+        }
+
+        // 51. 1229-S1 deadzone fix, 1229-S7(a) ShouldGiveUp 6-way reason branching, AllyDownTracker 4-path reset, and strategy-brief prompt alignment
+        {
+            var pot30 = new[] { new CombatFood { Slot = 5, Id = "HealingPotion", Heal = 30, Medicine = true, HealsOverTime = false, Amount = 3 } };
+            var pHp64 = CombatScriptParams.Default.CloneWithRetreat(new CombatRetreatPolicy(true, 64, 2, null, 0, 0));
+            bool abovePotLine = !AICombatBoss.HasReadyInstantPotionAtHp(pot30, 60, 100, pHp64, 0f, out int idx60) && idx60 == -1;
+            bool belowPotLine = AICombatBoss.HasReadyInstantPotionAtHp(pot30, 45, 100, pHp64, 0f, out int idx45) && idx45 == 0;
+            Program.Check(abovePotLine && belowPotLine,
+                $"BOS51a. 1229-S1 hp_pct=64 + default potion_pct: HP 60% has no ready potion (retreats immediately), HP 45% has ready potion (drinks first)");
+
+            // ShouldGiveUp priority order (1:ConsecutiveDowns -> 2:AllyDown -> 3:MinPotions -> 4:HpPct) & 6 exact hp_pct reasons
+            var pAll = CombatScriptParams.Default.CloneWithRetreat(new CombatRetreatPolicy(true, 64, 2, null, 2, 1));
+            var fPrio = new BossFrameIn { ConsecutiveDowns = 2, DownedAllies = 1, HasPotionCount = true, InstantPotionsLeft = 0, HpFrac = 0.2f, HasEmergencyRecovery = false };
+            bool r1 = AICombatBoss.ShouldGiveUp(in fPrio, pAll, out string w1) && w1 == "연속 2회 쓰러짐";
+            fPrio.ConsecutiveDowns = 0;
+            bool r2 = AICombatBoss.ShouldGiveUp(in fPrio, pAll, out string w2) && w2 == "아군 쓰러짐 기준 도달 — 함께 철수";
+            fPrio.DownedAllies = 0;
+            bool r3 = AICombatBoss.ShouldGiveUp(in fPrio, pAll, out string w3) && w3 == "즉시 치유 물약 부족 — 선제 철수";
+
+            var fBase = new BossFrameIn { HpFrac = 0.60f, HasEmergencyRecovery = false, HasPotionCount = true, InstantPotionsLeft = 3 };
+            var fZero = fBase; fZero.InstantPotionsLeft = 0;
+            bool bZero = AICombatBoss.ShouldGiveUp(in fZero, pHp64, out string wZero) && wZero == "즉시 치유 물약 소진·체력 부족";
+            var pPotOff = CombatScriptParams.Default.CloneWithRetreat(new CombatRetreatPolicy(true, 64, 2, 0, 0, 0));
+            bool bOff = AICombatBoss.ShouldGiveUp(in fBase, pPotOff, out string wOff) && wOff == "치유 물약 미사용 설정·체력 부족";
+            var fCd = fBase; fCd.PotionCooldownLeft = 5.0f;
+            bool bCd = AICombatBoss.ShouldGiveUp(in fCd, pHp64, out string wCd) && wCd == "치유 물약 쿨다운 중·체력 부족";
+            var fHot = fBase; fHot.EmergencyBlock = BossEmergencyBlockKind.HotbarFull;
+            bool bHot = AICombatBoss.ShouldGiveUp(in fHot, pHp64, out string wHot) && wHot == "체력 후퇴 기준 도달(물약 사용 불가·핫바 공간 부족)";
+            var fRetry = fBase; fRetry.EmergencyBlock = BossEmergencyBlockKind.EatRetryCooling;
+            bool bRetry = AICombatBoss.ShouldGiveUp(in fRetry, pHp64, out string wRetry) && wRetry == "체력 후퇴 기준 도달(물약 복용 재시도 대기)";
+            bool bLine = AICombatBoss.ShouldGiveUp(in fBase, pHp64, out string wLine) && wLine == "체력 후퇴 기준 도달";
+            Program.Check(r1 && r2 && r3 && bZero && bOff && bCd && bHot && bRetry && bLine,
+                $"BOS51b. 1229-S7(a) ShouldGiveUp priority & 6 reasons (r1={r1},r2={r2},r3={r3},zero={bZero},off={bOff},cd={bCd},hot={bHot},retry={bRetry},line={bLine})");
+
+            // AllyDownTracker reset across attemptSeq & 4-path wiring in AICombatBossRead.cs + Boss.cs
+            var tracker = new CombatAllyDownTracker();
+            int a1 = tracker.Observe(1, 10f, new[] { (101, true) }, new[] { (101, true) });
+            int a1Down = tracker.Observe(1, 11f, new[] { (101, false) }, new[] { (101, true) });
+            int a2Fresh = tracker.Observe(2, 20f, new[] { (101, true) }, new[] { (101, true) });
+            int a2Down = tracker.Observe(2, 21f, new[] { (101, false) }, new[] { (101, true) });
+            string bossRead = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AICombatBossRead.cs"));
+            string bossSkill = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AICombatScriptSkill.Boss.cs"));
+            int resetCount = System.Text.RegularExpressions.Regex.Matches(bossRead, @"rec\.AllyDownTracker\.Reset\(\);\s*rec\.AttemptSeq\+\+;").Count;
+            Program.Check(a1 == 0 && a1Down == 1 && a2Fresh == 0 && a2Down == 1
+                && resetCount == 4
+                && bossRead.Contains("internal static CombatAllyDownTracker BossAllyDownTrackerFor(ObjectID bossId, int2 arenaTile, Entity bossEntity, out int attemptSeq)")
+                && bossSkill.Contains("var bossTracker = AICombatBossRead.BossAllyDownTrackerFor(boss.Id, arenaTile, boss.E, out int attemptSeq);")
+                && bossSkill.Contains("bossDownedAllies = SampleDownedAllies(server, player, boss.Pos, allyRadius, bossTracker, attemptSeq, now);")
+                && bossSkill.Contains("AIBrain.CombatScriptClearHeldIfBoss(boss.E);"),
+                $"BOS51c. AllyDownTracker attemptSeq reset & 4-path wiring (a1={a1}/{a1Down}, a2={a2Fresh}/{a2Down}, resets={resetCount})");
+
+            // Prompt static guard: strategy-brief.md 47 lines + exact phrase, brief.md 159 lines untouched
+            string[] stratLines = System.IO.File.ReadAllLines(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "strategy-brief.md"));
+            string[] briefLines = System.IO.File.ReadAllLines(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
+            Program.Check(stratLines.Length == 47
+                && stratLines[40].Contains("명시 시 보스(즉시 물약 불가 시)·일반전 체력 % 후퇴선")
+                && briefLines.Length == 159,
+                $"BOS51d. prompt alignment & line guards (strategy-brief={stratLines.Length}, brief={briefLines.Length})");
         }
     }
 }

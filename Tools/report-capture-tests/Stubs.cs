@@ -284,6 +284,11 @@ public static class AIInventory
     }
     public static List<(string name, int slot, ObjectType type, SlotKind kind, int preset)> SlotsFor(World server, Entity player, SlotAct act) =>
         (OnGearSlots != null ? OnGearSlots(server, player) : GearSlotsList).ConvertAll(x => (x.name, x.slot, x.type, SlotKind.Worn, 0));
+    public static void GearSlotFacts(World server, Entity player, out List<StockWornSlotFact> worn, out List<string> empty)
+    {
+        worn = new List<StockWornSlotFact>(); empty = new List<string>();
+        foreach (var s in SlotsFor(server, player, SlotAct.Wear)) if (Read(server, player, s.slot, out var x) && x.objectID == ObjectID.None) empty.Add(s.name);
+    }
     public static string SlotName(World server, Entity player, int slot) => "슬롯 " + slot;
     public static bool Read(World server, Entity player, int i, out ContainedObjectsBuffer x)
     {
@@ -499,6 +504,7 @@ internal sealed class ReportFacts
     public List<string> NearStationKeys;
     public int CraftMore, PlaceMore;
     public AIFarm.Snap Farm;
+    public FarmLastSeen FarmLastSeen;
     public string CanFarmWhy;
     public bool CanSleep;
     public bool CanExplore = true;
@@ -543,6 +549,7 @@ internal sealed class ReportFacts
     public BagTidyDraft BagTidyDraft;
     public DeepGearFacts DeepGear;
     public WorldFarmDeepFacts FarmDeep;
+    public WorldHubFacts HubPolicy;
     public GoalFacts Goal;
     public List<GearItem> GearItems;
     public GearSlotHistorySnapshot GearSlotHistory;

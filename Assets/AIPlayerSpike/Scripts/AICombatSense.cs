@@ -189,7 +189,14 @@ public static class AICombatSense
         _qWorld = server;
     }
 
-    private static float Left(ThreadSafeTimerSimple t, double now)
+    // Shares the cached hostile-enemy query with arena-wide boss readers without creating duplicate ECS queries.
+    internal static EntityQuery EnsureFoeQuery(World server)
+    {
+        Queries(server);
+        return _foeQ;
+    }
+
+    internal static float Left(ThreadSafeTimerSimple t, double now)
     {
         if (!t.isRunning) return -1f;
         try { return math.max(0f, t.GetRemainingTime(now)); } catch { return -1f; }
@@ -600,6 +607,7 @@ public static class AICombatSense
             foreach (var f in st.Foes) if (f.E.Index == st.Measure.LastHitFoe) { f.HitMeAt = now; AIApproachRules.CheckStuckPassHitRelease(f.E, now); }
             if (!st.HurtNow) { st.LastHurtAt = now; st.AddEvent("hitrec"); }   // a recorded hit my health did not show
         }
+        try { AICombatExperience.ObserveCombatSense(em, player, st); } catch { }
     }
 
     // an entity as a number for CombatShotOwners (index and version; 0 none)

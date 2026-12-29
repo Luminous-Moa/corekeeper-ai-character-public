@@ -8,7 +8,7 @@ namespace UnusedTripScene
 {
     public sealed class World { }
     public struct Entity { public string Key; public static Entity Null => default; }   // a chest: its table key
-    public enum ObjectID { None = 0, CopperSword, TinSword }
+    public enum ObjectID { None = 0, CopperSword, TinSword, Snowball }   // Snowball: the one that stacks (its amount is its count)
     public struct ContainedObjectsBuffer { public ObjectID objectID; public int variation, amount, auxDataIndex; }
     public sealed class SeenEnemy { public float dist; }
     public sealed class AIObservation { public readonly List<SeenEnemy> enemies = new List<SeenEnemy>(); }
@@ -41,6 +41,7 @@ namespace UnusedTripScene
         internal static InventoryStamp Stamp(ContainedObjectsBuffer x) => new InventoryStamp((int)x.objectID, x.variation, x.auxDataIndex, x.amount, 0, false);
         public static readonly SortedDictionary<int, ContainedObjectsBuffer> Bag = new SortedDictionary<int, ContainedObjectsBuffer>();
         public static readonly Dictionary<string, SortedDictionary<int, ContainedObjectsBuffer>> Boxes = new Dictionary<string, SortedDictionary<int, ContainedObjectsBuffer>>();   // by chest key
+        internal static int Quantity(ContainedObjectsBuffer x) => x.objectID == ObjectID.None ? 0 : x.objectID == ObjectID.Snowball ? x.amount : 1;
         public static bool IsMain(World w, Entity p, int slot) => slot >= 0 && slot < 50;
         public static bool Read(World w, Entity p, int slot, out ContainedObjectsBuffer x) { Bag.TryGetValue(slot, out x); return true; }
         public static List<int> CarriedSlots(World w, Entity p) { var l = new List<int>(); for (int i = 0; i < 50; i++) l.Add(i); return l; }

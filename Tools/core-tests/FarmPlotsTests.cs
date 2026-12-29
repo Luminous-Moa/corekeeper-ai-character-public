@@ -103,6 +103,7 @@ public static class FarmPlotsTests
         Where4();
         FarmZoneLedgerSync();
         AdoptRuleTests();
+        LastSeenTests();
         Wired();
     }
 
@@ -328,7 +329,7 @@ public static class FarmPlotsTests
         FarmPlotScene.AIFarm.DugTiles.Add(wateredOut);
         FarmPlotScene.AIObjects.OccupiedTiles.Add(objInZone);
         FarmPlotScene.AIObjects.OccupiedTiles.Add(cropOut); // crops are PlaceablePrefab in OccupiedInView
-        FarmPlotScene.AIFarm.CropTiles[cropOut] = 1;
+        FarmPlotScene.AIFarm.CropTiles[cropOut] = new FarmPlotScene.AIFarm.Crop { left = 30f };
         FarmPlotScene.AIFarm.WateredTiles.Add(coreTile); // core tile has allow-condition so only core blocking rejects it
         FarmPlotScene.AIFarm.WateredTiles.Add(wateredOut);
 
@@ -347,6 +348,64 @@ public static class FarmPlotsTests
             && FarmPlotScene.AIFarmPlotBook.Has(wateredOut);
         Program.Check(ruleOk && failDeferOk && sceneOk,
             $"FPL19. AIFarmAdoptRule and Adopt scene: hostHoed/hasCrop/isWatered/inFarmZone adopted; combat-damaged bare dry tile, core (even watered), occupied object, and occupancy read errors rejected (rule={ruleOk}, defer={failDeferOk}, scene={sceneOk})");
+    }
+
+    // the last look at each plot: counted for the plots out of view, kept out of the file, written by Adopt for every member
+    static void LastSeenTests()
+    {
+        var b = new AIFarmPlots();
+        int2 T(int x) => new int2(x, 0);
+        for (int x = 0; x <= 8; x++) b.Note(T(x), 1);
+        string before = b.Write();
+        b.See(T(0), false, true, false, true, 10f, 100f);    // in view when counted
+        b.See(T(1), false, false, false, false, 0f, 90f);    // empty, the oldest look
+        b.See(T(2), false, true, false, true, 30f, 100f);    // ripe at 130: due
+        b.See(T(3), false, true, false, true, 80f, 100f);    // ripe at 180
+        b.See(T(4), false, true, false, true, 60f, 100f);    // ripe at 160: the next
+        b.See(T(5), false, true, false, false, -1f, 100f);   // dry
+        b.See(T(6), false, true, true, false, 0f, 100f);     // ripe when seen
+        b.See(T(7), false, false, false, true, 0f, 50f);
+        b.See(T(7), true, false, false, true, 0f, 100f);     // a big root now: no look; T(8) never looked at
+        var l = b.LastSeen(b.Tiles, t => t.x == 0, 140f);
+        bool counted = l != null && l.Plots == 6 && l.AgoSeconds == 50 && l.Empty == 1 && l.Growing == 3 && l.Dry == 1 && l.Ripe == 1 && l.Due == 1 && l.NextRipeSeconds == 20;
+        bool none = b.LastSeen(b.Tiles, _ => true, 140f) == null && b.LastSeen(new[] { T(7), T(8) }, _ => false, 140f) == null;
+        AIFarmPlots.TryRead("{\"v\":1,\"plots\":[[1,0,1]]}", out var file);
+        file.Merge(b);
+        var m = file.LastSeen(file.Tiles, t => t.x == 0, 140f);
+        bool merged = m != null && m.Plots == 6 && m.Empty == 1 && m.NextRipeSeconds == 20;
+        Program.Check(counted && none && merged && b.Write() == before,
+            $"FPL20. the last looks: plots in view, never looked at or under a big root left out, a ripe time passed is due, the next one from now (counted={counted}, none={none}); a merge keeps them ({merged}); the file has none of them");
+
+        var c = new AIFarmPlots(); c.Note(T(0), 1);
+        FarmLastSeen Now() => c.LastSeen(c.Tiles, _ => false, 110f);
+        c.See(T(0), false, true, false, true, 60f, 100f);
+        c.See(T(0), false, true, false, true, 90f, 104f);    // the same look 4 s later: not written
+        bool held = Now().NextRipeSeconds == 50 && Now().AgoSeconds == 10;
+        c.See(T(0), false, true, true, false, 0f, 104f);     // changed: written at once
+        bool changed = Now().Ripe == 1 && Now().AgoSeconds == 6;
+        c.See(T(0), false, true, true, false, 0f, 109f);     // the same look 5 s later: written
+        bool later = Now().AgoSeconds == 1;
+        c.ForgetLooks();
+        Program.Check(held && changed && later && Now() == null && c.Count == 1,
+            $"FPL20b. the same look within 5 s is not written (held={held}), a changed one at once ({changed}), the same one after it ({later}); the looks dropped leave the plots");
+
+        FarmPlotScene.AIFarmPlotBook.Reset();
+        FarmPlotScene.AIBase.Bases.Add(new FarmPlotScene.AIBase.WorldBase { id = "main", main = true, x = 0, y = 0 });
+        foreach (int x in new[] { 1, 2, 3 }) { FarmPlotScene.AIFarm.DugTiles.Add(T(x)); FarmPlotScene.AIFarm.WateredTiles.Add(T(x)); }
+        FarmPlotScene.AIFarm.CropTiles[T(1)] = new FarmPlotScene.AIFarm.Crop { left = 30f };
+        FarmPlotScene.AIFarmRoots.RootTiles.Add(T(3));
+        void Look() => FarmPlotScene.AIFarmPlotBook.Adopt(new FarmPlotScene.World(), new FarmPlotScene.Entity(), new FarmPlotScene.AITileReader(), float3.zero, new FarmPlotScene.AIViewRect { X0 = 1, Y0 = 0, X1 = 3, Y1 = 0 });
+        Look();
+        var book = FarmPlotScene.AIFarmPlotBook._book;
+        var first = book.LastSeen(book.Tiles, _ => false, 110f);
+        FarmPlotScene.AIFarm.CropTiles[T(1)] = new FarmPlotScene.AIFarm.Crop { ripe = true };
+        FarmPlotScene.Time.realtimeSinceStartup = 135f;
+        Look();   // a ledger plot already there is looked at again
+        var again = book.LastSeen(book.Tiles, _ => false, 140f);
+        FarmPlotScene.Time.realtimeSinceStartup = 100f;
+        Program.Check(book.Count == 3 && first != null && first.Plots == 2 && first.Empty == 1 && first.Growing == 1 && first.NextRipeSeconds == 20 && first.AgoSeconds == 10
+            && again != null && again.Plots == 2 && again.Ripe == 1 && again.Growing == 0 && again.AgoSeconds == 5,
+            "FPL21. Adopt notes the look of each ledger plot in view, a new one and one already there; a plot under a big root has none");
     }
 
     // the game side's wiring (source text): the end check's 'checked' for a farm goal with no mode, no field outside the bases (not noted,

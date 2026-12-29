@@ -38,6 +38,11 @@ static void UseGoalCases(){
  s=new InventorySkill(m);s.Start(w,p,0);s.Tick(w,p,0);AICraft.RefuseQueue=false;
  Check(s.Status==SkillStatus.Failed&&s.Reason=="교환 요청 큐에 넣지 못함","U swap: a refused queue fails at once");
 
+ // the swap it holds, told while it is in place and the use runs
+ (w,p,b)=Setup();b[12]=Item(ObjectID.Mushroom,0,2);UseGoal(w,p,ObjectID.Mushroom,12);m=UseRow(w,p,out why);
+ s=new InventorySkill(m);s.Start(w,p,0);s.Tick(w,p,0);var held0=s.UseSwap(w,p);b[0]=b[12];b[12]=default;s.Tick(w,p,0.1f);var held1=s.UseSwap(w,p);b[12]=b[0];b[0]=default;var held2=s.UseSwap(w,p);
+ Check(held0==(-1,-1)&&held1==(12,0)&&held2==(-1,-1),"U swap: the two slots are told only while the item is in the hotbar for the running use ("+held0+held1+held2+")");
+
  // a decrease before the real input is not the use; the secondary input then 1 -> 0 is
  (w,p,b)=Setup();b[3]=Item(ObjectID.Mushroom,0,2);UseGoal(w,p,ObjectID.Mushroom);m=UseRow(w,p,out why);
  s=new InventorySkill(m);s.Start(w,p,0);bi=s.Tick(w,p,0);b[3]=Item(ObjectID.Mushroom,0,1);bi=s.Tick(w,p,0.2f);

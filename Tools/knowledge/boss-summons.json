@@ -1,0 +1,496 @@
+{
+  "version": 1,
+  "build": 26332184,
+  "sources": {
+    "Pug.Other/LarvaHiveBossHatchEggStateSystem.cs": "c014809d4b9d6e80a5ca814c3a6f4d96ab094d30ed90f56b082d6fc3c6665c1b",
+    "Pug.Other/LarvaHiveEggHatchStateSystem.cs": "999bb96610cfba7d7656a2684adc53bf10a42caffcba087ac73ebaec82b87cff",
+    "Pug.Other/HatchWhenPlayerNearbyStateSystem.cs": "36fbd84e63d2359bb83cb92182b55850cf4c7992bd3002888495c9aceaed793a",
+    "Pug.Other/SlimeBossSystem.cs": "f7408cf33f1e554ff255d38780d797ecf17ac05d58bac041e2b99837012474b4",
+    "Pug.Other/BirdBossSystem.cs": "3bb19dfff8e9299af283a111159343e7a06a87483074cbcadaaed01c99689aee",
+    "Pug.Other/OctopusBossSystem.cs": "b40ece0f45992d21b4f758ddcf98e26b103460814e960cdc3aeaec7189205f7f",
+    "Pug.Other/ScarabBossSystem.cs": "847e3c8d17d11670ab57ea1a645510a9b4c343f77eb0878934f18debc95697f6",
+    "Pug.Other/HydraBossSystem.cs": "2674e098945d5ce4e3cb03ca95d8d58922d7c805b901d215630d06cdbd570b45",
+    "Pug.Other/CoreBossSystem.cs": "157f716eb98debcd01556e06ee78df4734cdeb1cf9ab15d04b2e13503544ce29",
+    "Pug.Other/CicadaGiantBossSystem.cs": "5f9d4b9a1b07fe0cf2f91d8066df21591386ae1c7ddb30a190080a08d8b4a381",
+    "Pug.Other/SpiderRobotSystem.cs": "2c875b14f67f91e927943a577f35168abc14106f8e86f234ecd24679f51cff8b"
+  },
+  "entries": {
+    "o:3005": {
+      "id": 3005,
+      "name": "LarvaHiveBoss",
+      "summons": [
+        {
+          "kind": "creature",
+          "via": "eggHatch",
+          "id": 3001,
+          "name": "Larva",
+          "var": 2,
+          "chance": 0.333,
+          "amount": [
+            6,
+            7
+          ],
+          "source": "decomp",
+          "patternKey": "summon:3001:2"
+        },
+        {
+          "kind": "creature",
+          "via": "eggHatch",
+          "id": 3002,
+          "name": "BigLarva",
+          "var": 2,
+          "chance": 0.333,
+          "amount": [
+            2,
+            2
+          ],
+          "source": "decomp",
+          "patternKey": "summon:3002:2"
+        },
+        {
+          "kind": "creature",
+          "via": "eggHatch",
+          "id": 3004,
+          "name": "AcidLarva",
+          "var": 1,
+          "chance": 0.333,
+          "amount": [
+            3,
+            3
+          ],
+          "source": "decomp",
+          "patternKey": "summon:3004:1"
+        },
+        {
+          "kind": "creature",
+          "via": "eggHatch",
+          "id": 3002,
+          "name": "BigLarva",
+          "var": 2,
+          "amount": [
+            1,
+            1
+          ],
+          "guaranteed": true,
+          "source": "decomp",
+          "patternKey": "summon:3002:2"
+        }
+      ],
+      "runtimeMortars": [],
+      "runtimeProjectiles": []
+    },
+    "o:3006": {
+      "id": 3006,
+      "name": "LarvaHiveEgg",
+      "summons": [
+        {
+          "kind": "creature",
+          "via": "eggHatch",
+          "id": 3001,
+          "name": "Larva",
+          "var": 2,
+          "chance": 0.333,
+          "amount": [
+            6,
+            7
+          ],
+          "source": "decomp",
+          "patternKey": "summon:3001:2"
+        },
+        {
+          "kind": "creature",
+          "via": "eggHatch",
+          "id": 3002,
+          "name": "BigLarva",
+          "var": 2,
+          "chance": 0.333,
+          "amount": [
+            2,
+            2
+          ],
+          "source": "decomp",
+          "patternKey": "summon:3002:2"
+        },
+        {
+          "kind": "creature",
+          "via": "eggHatch",
+          "id": 3004,
+          "name": "AcidLarva",
+          "var": 1,
+          "chance": 0.333,
+          "amount": [
+            3,
+            3
+          ],
+          "source": "decomp",
+          "patternKey": "summon:3004:1"
+        },
+        {
+          "kind": "creature",
+          "via": "eggHatch",
+          "id": 3002,
+          "name": "BigLarva",
+          "var": 2,
+          "amount": [
+            1,
+            1
+          ],
+          "guaranteed": true,
+          "source": "decomp",
+          "patternKey": "summon:3002:2"
+        }
+      ],
+      "runtimeMortars": [],
+      "runtimeProjectiles": []
+    },
+    "o:3010": {
+      "id": 3010,
+      "name": "LarvaHiveHalloweenBoss",
+      "summons": [
+        {
+          "kind": "creature",
+          "via": "eggHatch",
+          "id": 3001,
+          "name": "Larva",
+          "var": 2,
+          "chance": 0.333,
+          "amount": [
+            6,
+            7
+          ],
+          "source": "decomp",
+          "patternKey": "summon:3001:2"
+        },
+        {
+          "kind": "creature",
+          "via": "eggHatch",
+          "id": 3002,
+          "name": "BigLarva",
+          "var": 2,
+          "chance": 0.333,
+          "amount": [
+            2,
+            2
+          ],
+          "source": "decomp",
+          "patternKey": "summon:3002:2"
+        },
+        {
+          "kind": "creature",
+          "via": "eggHatch",
+          "id": 3004,
+          "name": "AcidLarva",
+          "var": 1,
+          "chance": 0.333,
+          "amount": [
+            3,
+            3
+          ],
+          "source": "decomp",
+          "patternKey": "summon:3004:1"
+        },
+        {
+          "kind": "creature",
+          "via": "eggHatch",
+          "id": 3002,
+          "name": "BigLarva",
+          "var": 2,
+          "amount": [
+            1,
+            1
+          ],
+          "guaranteed": true,
+          "source": "decomp",
+          "patternKey": "summon:3002:2"
+        }
+      ],
+      "runtimeMortars": [],
+      "runtimeProjectiles": []
+    },
+    "o:3028": {
+      "id": 3028,
+      "name": "LavaSlimeBoss",
+      "summons": [],
+      "runtimeMortars": [],
+      "runtimeProjectiles": [
+        {
+          "id": 9201,
+          "name": "FireballProjectile"
+        }
+      ]
+    },
+    "o:3090": {
+      "id": 3090,
+      "name": "BirdBoss",
+      "summons": [
+        {
+          "kind": "hazard",
+          "via": "bossSystem",
+          "id": 3092,
+          "name": "BirdBossBeam",
+          "var": 0,
+          "source": "decomp",
+          "patternKey": "beam"
+        },
+        {
+          "kind": "hazard",
+          "via": "bossSystem",
+          "id": 3093,
+          "name": "BirdBossStone",
+          "var": 0,
+          "source": "decomp",
+          "patternKey": "summon:3093:0"
+        }
+      ],
+      "runtimeMortars": [],
+      "runtimeProjectiles": []
+    },
+    "o:3110": {
+      "id": 3110,
+      "name": "OctopusBoss",
+      "summons": [
+        {
+          "kind": "creature",
+          "via": "bossSystem",
+          "id": 3111,
+          "name": "OctopusTentacle",
+          "var": 0,
+          "source": "decomp",
+          "patternKey": "summon:3111:0"
+        }
+      ],
+      "runtimeMortars": [],
+      "runtimeProjectiles": []
+    },
+    "o:3131": {
+      "id": 3131,
+      "name": "ScarabBoss",
+      "summons": [],
+      "runtimeMortars": [
+        {
+          "id": 9304,
+          "name": "SandExplosionWithScarab"
+        }
+      ],
+      "runtimeProjectiles": []
+    },
+    "o:3145": {
+      "id": 3145,
+      "name": "HydraBossNature",
+      "summons": [],
+      "runtimeMortars": [
+        {
+          "id": 9314,
+          "name": "HydraBossStalactiteMortarProjectile"
+        },
+        {
+          "id": 9315,
+          "name": "HydraBossShockwaveMortarProjectile"
+        },
+        {
+          "id": 9318,
+          "name": "HydraBossSpawnNilipedeMortarProjectile"
+        }
+      ],
+      "runtimeProjectiles": []
+    },
+    "o:3146": {
+      "id": 3146,
+      "name": "HydraBossSea",
+      "summons": [
+        {
+          "kind": "creature",
+          "via": "bossSystem",
+          "id": 3145,
+          "name": "HydraBossNature",
+          "var": 0,
+          "source": "decomp",
+          "patternKey": "summon:3145:0"
+        }
+      ],
+      "runtimeMortars": [
+        {
+          "id": 9316,
+          "name": "HydraBossIceShardMortarProjectile"
+        }
+      ],
+      "runtimeProjectiles": []
+    },
+    "o:3147": {
+      "id": 3147,
+      "name": "HydraBossDesert",
+      "summons": [
+        {
+          "kind": "creature",
+          "via": "bossSystem",
+          "id": 3145,
+          "name": "HydraBossNature",
+          "var": 0,
+          "source": "decomp",
+          "patternKey": "summon:3145:0"
+        },
+        {
+          "kind": "creature",
+          "via": "bossSystem",
+          "id": 3146,
+          "name": "HydraBossSea",
+          "var": 0,
+          "source": "decomp",
+          "patternKey": "summon:3146:0"
+        }
+      ],
+      "runtimeMortars": [
+        {
+          "id": 9317,
+          "name": "HydraBossLavaMortarProjectile"
+        }
+      ],
+      "runtimeProjectiles": []
+    },
+    "o:3149": {
+      "id": 3149,
+      "name": "HydraBossVoid",
+      "summons": [
+        {
+          "kind": "creature",
+          "via": "bossSystem",
+          "id": 3145,
+          "name": "HydraBossNature",
+          "var": 0,
+          "source": "decomp",
+          "patternKey": "summon:3145:0"
+        },
+        {
+          "kind": "creature",
+          "via": "bossSystem",
+          "id": 3146,
+          "name": "HydraBossSea",
+          "var": 0,
+          "source": "decomp",
+          "patternKey": "summon:3146:0"
+        },
+        {
+          "kind": "creature",
+          "via": "bossSystem",
+          "id": 3147,
+          "name": "HydraBossDesert",
+          "var": 0,
+          "source": "decomp",
+          "patternKey": "summon:3147:0"
+        }
+      ],
+      "runtimeMortars": [
+        {
+          "id": 6613,
+          "name": "MovingVoidTrapMortarProjectile"
+        }
+      ],
+      "runtimeProjectiles": []
+    },
+    "o:3157": {
+      "id": 3157,
+      "name": "CoreBoss",
+      "summons": [
+        {
+          "kind": "hazard",
+          "via": "bossSystem",
+          "id": 3159,
+          "name": "CoreBossOrb",
+          "var": 0,
+          "source": "decomp",
+          "patternKey": "summon:3159:0"
+        },
+        {
+          "kind": "hazard",
+          "via": "bossSystem",
+          "id": 3158,
+          "name": "CoreBossBeam",
+          "var": 0,
+          "source": "decomp",
+          "patternKey": "beam"
+        },
+        {
+          "kind": "hazard",
+          "via": "bossSystem",
+          "id": 3162,
+          "name": "CoreBossVoidImmuneZone",
+          "var": 0,
+          "source": "decomp",
+          "patternKey": "summon:3162:0"
+        }
+      ],
+      "runtimeMortars": [],
+      "runtimeProjectiles": [
+        {
+          "id": 9257,
+          "name": "CoreBossWhirlwindProjectile"
+        }
+      ]
+    },
+    "o:3183": {
+      "id": 3183,
+      "name": "GiantCicadaBoss",
+      "summons": [
+        {
+          "kind": "creature",
+          "via": "bossSystem",
+          "id": 3184,
+          "name": "CicadaNymph",
+          "var": 0,
+          "source": "decomp",
+          "patternKey": "summon:3184:0"
+        },
+        {
+          "kind": "creature",
+          "via": "bossSystem",
+          "id": 3182,
+          "name": "DesertCicadaEnemy",
+          "var": 0,
+          "source": "decomp",
+          "patternKey": "summon:3182:0"
+        },
+        {
+          "kind": "hazard",
+          "via": "bossSystem",
+          "id": 3185,
+          "name": "GiantCicadaBossShield",
+          "var": 0,
+          "source": "decomp",
+          "patternKey": "summon:3185:0"
+        },
+        {
+          "kind": "hazard",
+          "via": "bossSystem",
+          "id": 3162,
+          "name": "CoreBossVoidImmuneZone",
+          "var": 0,
+          "source": "decomp",
+          "patternKey": "summon:3162:0"
+        }
+      ],
+      "runtimeMortars": [],
+      "runtimeProjectiles": []
+    },
+    "o:3190": {
+      "id": 3190,
+      "name": "RobotBoss",
+      "summons": [],
+      "runtimeMortars": [
+        {
+          "id": 9332,
+          "name": "RobotBossVoidMortarProjectile"
+        },
+        {
+          "id": 9333,
+          "name": "RobotBossFireRocketMortarProjectile"
+        }
+      ],
+      "runtimeProjectiles": [
+        {
+          "id": 9284,
+          "name": "RobotBossLargeProjectile"
+        }
+      ]
+    }
+  }
+}

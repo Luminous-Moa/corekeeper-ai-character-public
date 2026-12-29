@@ -51,6 +51,7 @@ public static class CoopBoardTests
         OpenIdleExpiryAndStartedAtActiveExpiry();
         RefusalSingleChannelW59();
         EscortPartnerGraveReviveAndChatWakeE8();
+        DirectMentionAndSharesActiveRequestE18();
     }
 
     static void SevenOpsAndSingleSource()
@@ -574,17 +575,17 @@ public static class CoopBoardTests
     {
         CoopView EscortView(string state, string myRole, CoopProgressView me, CoopProgressView peer)
         {
-            var v = new CoopView { Id = "c1", Kind = "escort", State = state, ByName = Alice.Name, Role = myRole, What = "무덤 동행" };
+            var v = new CoopView { Id = "c1", Kind = "escort", State = state, ById = Alice.Id, ByName = Alice.Name, Role = myRole, What = "무덤 동행" };
             v.Progress.Add(me);
             v.Progress.Add(peer);
             return v;
         }
         CoopProgressView Row(string id, string who, string verb, string now, int? dist = null,
-            string wait = "", string followingId = "", bool blocked = false, bool down = false)
+            string wait = "", string followingId = "", bool blocked = false, bool down = false, bool inBase = false)
             => new CoopProgressView
             {
                 MemberId = id, Who = who, GoalVerb = verb, Now = now, Dist = dist,
-                Wait = wait, FollowingId = followingId, Blocked = blocked, Down = down,
+                Wait = wait, FollowingId = followingId, Blocked = blocked, Down = down, InBase = inBase,
             };
 
         // 1) Action switches & blocked state produce 0 automatic notices (AI-driven notify handles these)
@@ -701,10 +702,107 @@ public static class CoopBoardTests
         var d2 = trDown.Refresh(Alice.Id, new List<CoopView> { EscortView("active", "requester", meHold, Row(Bob.Id, Bob.Name, "", "", dist: 15, wait: "down", down: true)) });
         bool downOk = d1.Count == 1 && d1.Notices[0].Kind == "down" && d2.Count == 0;
 
+        // 6) Q1: partner-to-partner near_arrival is suppressed (0), while requester-partner near_arrival and partner-partner down still fire.
+        var trQ1 = new CoopNoticeTracker();
+        CoopView Partner3View(int distToReq, int distToPeer, bool peerDown = false)
+        {
+            var v = new CoopView { Id = "c1", Kind = "escort", State = "active", ById = Alice.Id, ByName = Alice.Name, Role = "partner", What = "3인 동행" };
+            v.Progress.Add(Row(Alice.Id, Alice.Name, "goto", "goto tile:50,0", dist: distToReq));
+            v.Progress.Add(Row(Bob.Id, Bob.Name, "hold", "hold", wait: "hold"));
+            v.Progress.Add(Row(Carol.Id, Carol.Name, peerDown ? "" : "goto", peerDown ? "" : "goto tile:50,0", dist: distToPeer, wait: peerDown ? "down" : "", down: peerDown));
+            return v;
+        }
+        CoopNoticeTracker.Accept(trQ1.Refresh(Bob.Id, new List<CoopView> { Partner3View(35, 35) }));
+        var q1PeerNear = trQ1.Refresh(Bob.Id, new List<CoopView> { Partner3View(35, 4) });
+        var q1PeerDown = trQ1.Refresh(Bob.Id, new List<CoopView> { Partner3View(35, 4, peerDown: true) });
+        CoopNoticeTracker.Accept(q1PeerDown);
+        var q1ReqNear = trQ1.Refresh(Bob.Id, new List<CoopView> { Partner3View(5, 4) });
+        bool q1Ok = q1PeerNear.Count == 0
+            && q1PeerDown.Count == 1 && q1PeerDown.Notices[0].Kind == "down" && q1PeerDown.Notices[0].ActorId == Carol.Id
+            && q1ReqNear.Count == 1 && q1ReqNear.Notices[0].Kind == "near_arrival" && q1ReqNear.Notices[0].ActorId == Alice.Id;
+
+        // 7) Straggle 10 cases: in-base proximity does not group, out-of-base <=20 groups, in-base/down resets,
+        //    >28 non-troubled = 0, >28 troubled = 1 with Detail, recovery while undelivered clears Notice (keeps Grouped) so later >40 still fires,
+        //    Accept settles 1x, <=20 re-arms, undelivered 409 retries, and Shown(..., deliveredAlerts) settles 1:1.
+        var trStr = new CoopNoticeTracker();
+        CoopView StrView(bool selfBase, bool peerBase, int dist, string peerWait = "", bool selfDown = false, bool peerDown = false)
+            => EscortView("active", "requester",
+                Row(Alice.Id, Alice.Name, "goto", "goto tile:90,0", down: selfDown, inBase: selfBase),
+                Row(Bob.Id, Bob.Name, "follow", "follow Claude", dist: dist, wait: peerWait, down: peerDown, inBase: peerBase));
+        // 7a) In-base <=20 does not earn Grouped; departing to 45 outside base -> 0
+        CoopNoticeTracker.Accept(trStr.Refresh(Alice.Id, new List<CoopView> { StrView(true, true, 5) }));
+        var stNoBaseGroup = trStr.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 45) });
+        // 7b) Out-of-base <=20 earns Grouped; entering base resets Grouped -> later 45 outside base = 0
+        CoopNoticeTracker.Accept(trStr.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 18) }));
+        CoopNoticeTracker.Accept(trStr.Refresh(Alice.Id, new List<CoopView> { StrView(true, false, 18) }));
+        var stAfterBaseReset = trStr.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 45) });
+        // 7c) Out-of-base <=20 then Down resets Grouped -> later 45 = 0
+        CoopNoticeTracker.Accept(trStr.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 18) }));
+        CoopNoticeTracker.Accept(trStr.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 18, peerDown: true) }));
+        var stAfterDownReset = trStr.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 45) });
+        // 7d) Out-of-base <=20 -> dist 30 non-troubled = 0 -> dist 30 combat = 1 ("전투 중")
+        CoopNoticeTracker.Accept(trStr.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 18) }));
+        var st30Quiet = trStr.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 30) });
+        var st30Combat = trStr.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 30, "combat") });
+        // 7e) Undelivered combat ends at dist 30 -> Notice cleared, Grouped stays true -> later >40 still fires!
+        var st30Recovered = trStr.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 30) });
+        var st42First = trStr.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 42) });
+        // 7f) Undelivered (409) retries on next tick; Accept settles 1x (no repeat at 48); <=20 re-arms for next >40 (or troubled >28)
+        var st42Retry = trStr.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 44) });
+        CoopNoticeTracker.Accept(st42Retry);
+        var st48Settled = trStr.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 48) });
+        CoopNoticeTracker.Accept(trStr.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 20) }));
+        var stRearmedBlocked = trStr.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 31, "blocked") });
+        // 7h) Transient recovery while in-flight before Accept: Accept must still settle the occurrence so re-drifting without <=20 rejoin does NOT repeat.
+        var trInFlight = new CoopNoticeTracker();
+        CoopNoticeTracker.Accept(trInFlight.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 18) }));
+        var stSentCombat = trInFlight.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 30, "combat") });
+        var stMidRecover = trInFlight.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 30) });
+        CoopNoticeTracker.Accept(stSentCombat);
+        var stNoRepeatCombat = trInFlight.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 30, "combat") });
+        var stNoRepeatFar = trInFlight.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 45) });
+        CoopNoticeTracker.Accept(trInFlight.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 19) }));
+        var stAfterRejoin = trInFlight.Refresh(Alice.Id, new List<CoopView> { StrView(false, false, 45) });
+        bool transientRecoverSettledOk = stSentCombat.Count == 1 && stMidRecover.Count == 0
+            && stNoRepeatCombat.Count == 0 && stNoRepeatFar.Count == 0 && stAfterRejoin.Count == 1;
+        // 7g) Shown(..., deliveredAlerts) 1:1 filter: only notices matching delivered progress alerts are settled
+        var vTwo = new CoopView { Id = "c1", Kind = "escort", State = "active", ById = Alice.Id, ByName = Alice.Name, Role = "requester", What = "동행" };
+        vTwo.Progress.Add(Row(Alice.Id, Alice.Name, "goto", "goto tile:90,0"));
+        vTwo.Progress.Add(Row(Bob.Id, Bob.Name, "", "", dist: 15, wait: "down", down: true));
+        vTwo.Progress.Add(Row(Carol.Id, Carol.Name, "follow", "follow Claude", dist: 15));
+        var trShown = new CoopNoticeTracker();
+        CoopNoticeTracker.Accept(trShown.Refresh(Alice.Id, new List<CoopView>
+        {
+            new CoopView { Id = "c1", Kind = "escort", State = "active", ById = Alice.Id, ByName = Alice.Name, Role = "requester", What = "동행",
+                Progress = { Row(Alice.Id, Alice.Name, "goto", "goto tile:90,0"), Row(Bob.Id, Bob.Name, "follow", "follow Claude", dist: 15), Row(Carol.Id, Carol.Name, "follow", "follow Claude", dist: 15) } }
+        }));
+        vTwo.Progress[2] = Row(Carol.Id, Carol.Name, "follow", "follow Claude", dist: 45);
+        var bTwo = trShown.Refresh(Alice.Id, new List<CoopView> { vTwo });
+        var deliveredOnlyDown = new List<CoopAlertEvent>
+        {
+            new CoopAlertEvent { RequestId = "c1", EventKind = "progress", NoticeKind = "down", ActorId = Bob.Id }
+        };
+        var filtered = CoopNoticeTracker.Shown(bTwo, new HashSet<string> { "c1" }, deliveredOnlyDown);
+        CoopNoticeTracker.Accept(filtered);
+        var bRemain = trShown.Refresh(Alice.Id, new List<CoopView> { vTwo });
+        bool shownFilterOk = bTwo.Count == 2 && bTwo.Notices[0].Kind == "down" && bTwo.Notices[1].Kind == "straggle"
+            && filtered.Count == 1 && filtered.Notices[0].Kind == "down"
+            && bRemain.Count == 1 && bRemain.Notices[0].Kind == "straggle" && bRemain.Notices[0].ActorId == Carol.Id;
+        bool straggleOk = stNoBaseGroup.Count == 0 && stAfterBaseReset.Count == 0 && stAfterDownReset.Count == 0
+            && st30Quiet.Count == 0
+            && st30Combat.Count == 1 && st30Combat.Notices[0].Kind == "straggle" && st30Combat.Notices[0].Dist == 30 && st30Combat.Notices[0].Detail == "전투 중"
+            && st30Recovered.Count == 0
+            && st42First.Count == 1 && st42First.Notices[0].Kind == "straggle" && st42First.Notices[0].Dist == 42 && st42First.Notices[0].Detail == ""
+            && st42Retry.Count == 1 && st42Retry.Notices[0].Dist == 44
+            && st48Settled.Count == 0
+            && stRearmedBlocked.Count == 1 && stRearmedBlocked.Notices[0].Detail == "막힘"
+            && transientRecoverSettledOk
+            && shownFilterOk;
+
         Program.Check(noAutoProgressOrBlocked && hystOk && alreadyNearZero && followSupOk && movingFollowerSupOk
             && selfHoldItemSup && selfHeldPlanSup && selfHoldWaitOk && selfIdleOk && selfWorkSup && selfWaitStateSup && peerPrepSup
-            && openRaceOk && staleAcceptProtected && downOk,
-            $"COOP-5b CoopNoticeTracker rules: noAuto={noAutoProgressOrBlocked} hyst={hystOk} nearSeed={alreadyNearZero} followSup={followSupOk} moveSup={movingFollowerSupOk} holdItem={selfHoldItemSup} heldPlan={selfHeldPlanSup} holdWait={selfHoldWaitOk} idle={selfIdleOk} work={selfWorkSup} waitSt={selfWaitStateSup} peerPrep={peerPrepSup} race={openRaceOk} staleAccept={staleAcceptProtected} down={downOk}");
+            && openRaceOk && staleAcceptProtected && downOk && q1Ok && straggleOk,
+            $"COOP-5b CoopNoticeTracker rules: noAuto={noAutoProgressOrBlocked} hyst={hystOk} nearSeed={alreadyNearZero} followSup={followSupOk} moveSup={movingFollowerSupOk} holdItem={selfHoldItemSup} heldPlan={selfHeldPlanSup} holdWait={selfHoldWaitOk} idle={selfIdleOk} work={selfWorkSup} waitSt={selfWaitStateSup} peerPrep={peerPrepSup} race={openRaceOk} staleAccept={staleAcceptProtected} down={downOk} q1={q1Ok} straggle={straggleOk}");
     }
 
     static void CoalesceWindowVsImmediate()
@@ -1016,13 +1114,25 @@ public static class CoopBoardTests
         for (int i = 0; i < 2; i++)
         {
             var v = new CoopView { Id="c"+i, ByName="Gemini", Role="partner", Kind="escort", State="active", What="동행" };
-            v.Progress.Add(new CoopProgressView { Who="Claude", Now=new string('a',230) });
+            v.Progress.Add(new CoopProgressView { Who="Claude", Now=new string('a',450) });
             two.Add(v);
         }
         var compact = AIReportStock.RenderCoopWithIds(two, AIReportStock.Esc);
         Program.Check(compact.Json.Length <= AIReportStock.CoopBudgetChars && compact.Json.Contains("\"id\":\"c1\"")
             && compact.Json.Contains("\"summary\":true") && compact.Ids.Count==1 && compact.Ids[0]=="c0",
             "COOP second assignment fits as summary without acknowledging its details");
+
+        // 4-member full escort + 2nd assignment summary fit within CoopBudgetChars = 1000
+        var fourFull = new CoopView { Id = "c1", Kind = "escort", State = "active", ById = Alice.Id, ByName = Alice.Name, Role = "partner", What = "보스 동행" };
+        fourFull.Progress.Add(new CoopProgressView { Who = "Claude", At = "tile:50,-20", Dist = 12, Now = "goto tile:80,-20", Next = new List<string> { "hunt SlimeBoss" } });
+        fourFull.Progress.Add(new CoopProgressView { Who = "ChatGPT", Now = "follow Claude" });
+        fourFull.Progress.Add(new CoopProgressView { Who = "Gemini", At = "tile:48,-18", Dist = 4, Now = "follow Claude", Wait = "combat" });
+        fourFull.Progress.Add(new CoopProgressView { Who = "Grok", At = "tile:45,-15", Dist = 8, Now = "follow Claude" });
+        var secondReq = new CoopView { Id = "c2", Kind = "help", State = "open", ById = Dave.Id, ByName = Dave.Name, Role = "", What = "구리 5개", Item = "CopperOre", Count = 5, Need = 1 };
+        var fourFit = AIReportStock.RenderCoopWithIds(new List<CoopView> { fourFull, secondReq }, AIReportStock.Esc);
+        Program.Check(AIReportStock.CoopBudgetChars == 1000 && fourFit.Json.Length <= AIReportStock.CoopBudgetChars
+            && fourFit.Ids.Count == 2 && fourFit.Json.Contains("Grok") && fourFit.Json.Contains("c2"),
+            "COOP budget 1000 fits 4-member full escort progress plus second request");
     }
 
     static void RenderingTeamStockAndFourZone()
@@ -1247,22 +1357,56 @@ public static class CoopBoardTests
         bool cancelAfterCounterReason = b4b.FindRequest(r4b.RequestId).HasAnyPeerResponse()
             && b4b.FindRequest(r4b.RequestId).CloseReason == "조율 미완료 만료";
 
-        // 5) Active 10-min expiry based on StartedAt (not CreatedAt) + Clone() preserves StartedAt
+        // 5) Active Escort dual timer (360s idle expiry + 1800s max cap), Clone preserves StartedAt/LastActivityAt, chat wake does not refresh activity
         var bAct = new AICoopBoard();
         var rAct = bAct.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "늦은 시작" }, online4, 0f);
         bAct.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = rAct.RequestId }, online4, 100f);
+        bAct.DrainReadyAlerts(Alice.Id, 100f);
+        bAct.DrainReadyAlerts(Bob.Id, 100f);
         var snap = bAct.CaptureSnapshot();
-        var bClone = new AICoopBoard();
-        bClone.RestoreSnapshot(snap);
-        var clonedReq = bClone.FindRequest(rAct.RequestId);
-        bool cloneStartedOk = clonedReq != null && Math.Abs(clonedReq.StartedAt - 100f) < 1e-3f;
-        bClone.TickExpire(699.9f);
-        bool aliveAt699 = clonedReq.State == CoopState.Active;
-        bClone.TickExpire(700f);
-        bool expiredAt700 = clonedReq.State == CoopState.Expired && clonedReq.CloseReason == "진행 시간 만료";
+        var bIdle = new AICoopBoard();
+        bIdle.RestoreSnapshot(snap);
+        var idleReq = bIdle.FindRequest(rAct.RequestId);
+        bool cloneFieldsOk = idleReq != null && Math.Abs(idleReq.StartedAt - 100f) < 1e-3f && Math.Abs(idleReq.LastActivityAt - 100f) < 1e-3f;
+        // Chat wake inside base/idle must NOT refresh LastActivityAt
+        bIdle.TryEnqueueChatWake(Alice.Id, Alice.Name, (pid, rid) => pid == Bob.Id, 400f);
+        bool chatWakeNoRefresh = Math.Abs(idleReq.LastActivityAt - 100f) < 1e-3f;
+        bIdle.TickExpire(459.9f);
+        bool aliveAt459 = idleReq.State == CoopState.Active;
+        bIdle.TickExpire(460f);
+        bool idleExpiredAt460 = idleReq.State == CoopState.Expired && idleReq.CloseReason == "활동 없음 만료";
 
-        Program.Check(noRespReason && reqCounterOnlyReason && underCapReason && negIncompleteReason && cancelAfterCounterReason && cloneStartedOk && aliveAt699 && expiredAt700,
-            $"COOP-12 E7 expiry reasons & StartedAt: noResp={noRespReason} reqOnly={reqCounterOnlyReason} underCap={underCapReason} negInc={negIncompleteReason} cancelAfterCounter={cancelAfterCounterReason} cloneStart={cloneStartedOk} alive699={aliveAt699} exp700={expiredAt700}");
+        // Periodic TouchEscortActivity keeps escort alive past 600s until 1800s absolute cap
+        var bCap = new AICoopBoard();
+        bCap.RestoreSnapshot(snap);
+        var capReq = bCap.FindRequest(rAct.RequestId);
+        for (float t = 300f; t <= 1850f; t += 200f)
+        {
+            bCap.TouchEscortActivity(rAct.RequestId, t);
+            bCap.TickExpire(t);
+        }
+        bool alivePast600 = capReq.State == CoopState.Active;
+        bCap.TouchEscortActivity(rAct.RequestId, 1899.9f);
+        bCap.TickExpire(1899.9f);
+        bool aliveBeforeCap = capReq.State == CoopState.Active;
+        bCap.TickExpire(1900f);
+        bool capExpiredAt1900 = capReq.State == CoopState.Expired && capReq.CloseReason == "진행 시간 상한 만료";
+
+        // 6) IsEscortActivityLive 7 cases
+        EscortActivityMember M(string id, float x, float y, bool inBase, bool inCombat, string verb, string follow = "")
+            => new EscortActivityMember { MemberId = id, Alive = true, HasPos = true, X = x, Y = y, InBase = inBase, InCombat = inCombat, GoalVerb = verb, FollowingId = follow };
+        bool liveOutFollow = AICoopBoard.IsEscortActivityLive(new[] { M(Alice.Id, 50, 0, false, false, "hold"), M(Bob.Id, 55, 0, false, false, "follow", Alice.Id) });
+        bool liveOutNearMove = AICoopBoard.IsEscortActivityLive(new[] { M(Alice.Id, 50, 0, false, false, "goto"), M(Bob.Id, 75, 0, false, false, "hold") });
+        bool deadOutFar = !AICoopBoard.IsEscortActivityLive(new[] { M(Alice.Id, 50, 0, false, false, "goto"), M(Bob.Id, 95, 0, false, false, "goto") });
+        bool deadOutBothHold = !AICoopBoard.IsEscortActivityLive(new[] { M(Alice.Id, 50, 0, false, false, "hold"), M(Bob.Id, 55, 0, false, false, "hold") });
+        bool deadInBaseOrphan = !AICoopBoard.IsEscortActivityLive(new[] { M(Alice.Id, 0, 0, true, false, "store"), M(Bob.Id, 2, 0, true, false, "follow", Alice.Id) });
+        bool deadInBaseChain = !AICoopBoard.IsEscortActivityLive(new[] { M(Alice.Id, 0, 0, true, false, "hold"), M(Bob.Id, 2, 0, true, false, "follow", Alice.Id), M(Carol.Id, 4, 0, true, false, "follow", Bob.Id) });
+        bool liveInBaseDepart = AICoopBoard.IsEscortActivityLive(new[] { M(Alice.Id, 0, 0, true, false, "goto"), M(Bob.Id, 2, 0, true, false, "follow", Alice.Id) });
+        bool liveMatrixOk = liveOutFollow && liveOutNearMove && deadOutFar && deadOutBothHold && deadInBaseOrphan && deadInBaseChain && liveInBaseDepart;
+
+        Program.Check(noRespReason && reqCounterOnlyReason && underCapReason && negIncompleteReason && cancelAfterCounterReason
+            && cloneFieldsOk && chatWakeNoRefresh && aliveAt459 && idleExpiredAt460 && alivePast600 && aliveBeforeCap && capExpiredAt1900 && liveMatrixOk,
+            $"COOP-12 escort dual timer & activity: noResp={noRespReason} reqOnly={reqCounterOnlyReason} underCap={underCapReason} negInc={negIncompleteReason} cancelAfterCounter={cancelAfterCounterReason} clone={cloneFieldsOk} chatNoRef={chatWakeNoRefresh} alive459={aliveAt459} idle460={idleExpiredAt460} past600={alivePast600} preCap={aliveBeforeCap} cap1900={capExpiredAt1900} live={liveMatrixOk}");
     }
 
     static void RefusalSingleChannelW59()
@@ -1409,5 +1553,60 @@ public static class CoopBoardTests
 
         Program.Check(graveOpenedOk && graveDedupOk && graveNewSameCoordsOk && reviveOk && chatWakeOk,
             $"COOP-14 E8 partner grave/revive/chat_wake: grave={graveOpenedOk} dedup={graveDedupOk} newCoords={graveNewSameCoordsOk} revive={reviveOk} chatWake={chatWakeOk}");
+    }
+
+    static void DirectMentionAndSharesActiveRequestE18()
+    {
+        var members = AIMention.Members(new[]
+        {
+            (Alice.Id, Alice.Name),
+            (Bob.Id, Bob.Name),
+            (Carol.Id, Carol.Name),
+            (Dave.Id, Dave.Name),
+        });
+
+        // 1) AIMention.TrySinglePeer 7 cases
+        bool singleEn = AIMention.TrySinglePeer("@ChatGPT 구리 좀 줄 수 있어?", Alice.Id, members, out string t1) && t1 == Bob.Id;
+        bool singleKoParticle = AIMention.TrySinglePeer("@제미나이한테 부탁할게", Alice.Id, members, out string t2) && t2 == Carol.Id;
+        bool dupSameAllowed = AIMention.TrySinglePeer("@ChatGPT @지피티 지금 와줄래?", Alice.Id, members, out string t3) && t3 == Bob.Id;
+        bool allRejected = !AIMention.TrySinglePeer("@모두 모여", Alice.Id, members, out _);
+        bool multiRejected = !AIMention.TrySinglePeer("@ChatGPT @Gemini 같이 가자", Alice.Id, members, out _);
+        bool selfRejected = !AIMention.TrySinglePeer("@Claude 혼자 해볼게", Alice.Id, members, out _);
+        bool noneRejected = !AIMention.TrySinglePeer("그냥 혼잣말이야", Alice.Id, members, out _);
+        bool mentionOk = singleEn && singleKoParticle && dupSameAllowed && allRejected && multiRejected && selfRejected && noneRejected;
+
+        // 2) DirectMentionWakeTracker: 25s pair cooldown, max 2 consecutive hold cap, OnMemberLeftHold resets cap, Clear resets all
+        var tracker = new DirectMentionWakeTracker();
+        bool can1 = tracker.CanWake(Alice.Id, Bob.Id, 10f);
+        bool con1 = tracker.TryConsume(Alice.Id, Bob.Id, 10f);
+        bool selfBlocked = !tracker.CanWake(Alice.Id, Alice.Id, 10f);
+        bool coolBlocked = !tracker.CanWake(Alice.Id, Bob.Id, 34.9f) && !tracker.TryConsume(Alice.Id, Bob.Id, 34.9f);
+        // Different speaker Carol -> Bob still allowed while Alice->Bob is on cooldown (consumes Bob's 2nd hold slot)
+        bool otherSpeakerOk = tracker.TryConsume(Carol.Id, Bob.Id, 15f);
+        // Bob hit HoldMaxCount=2 -> even after Alice's 25s cooldown expires at t=40, Alice->Bob is capped
+        bool capBlocked = !tracker.CanWake(Alice.Id, Bob.Id, 40f);
+        // OnMemberLeftHold resets Bob's hold cap; Alice->Bob cooldown already expired so wakes again!
+        tracker.OnMemberLeftHold(Bob.Id);
+        bool afterResetOk = tracker.CanWake(Alice.Id, Bob.Id, 40f) && tracker.TryConsume(Alice.Id, Bob.Id, 40f);
+        tracker.Clear();
+        bool afterClearOk = tracker.CanWake(Alice.Id, Bob.Id, 41f);
+        bool trackerOk = can1 && con1 && selfBlocked && coolBlocked && otherSpeakerOk && capBlocked && afterResetOk && afterClearOk;
+
+        // 3) AICoopBoard.SharesActiveRequest (kind=null vs CoopKind.Escort)
+        var online4 = Online(Alice, Bob, Carol, Dave);
+        var board = new AICoopBoard();
+        var openHelp = board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Help, What = "나무 5개", Need = 1 }, online4, 1f);
+        bool openNotActive = !board.SharesActiveRequest(Alice.Id, Bob.Id);
+        board.TryApply(Bob.Id, Bob.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = openHelp.RequestId }, online4, 2f);
+        bool helpSharesAny = board.SharesActiveRequest(Alice.Id, Bob.Id) && board.SharesActiveRequest(Bob.Id, Alice.Id);
+        bool helpNotEscort = !board.SharesActiveRequest(Alice.Id, Bob.Id, CoopKind.Escort);
+        bool nonPartFalse = !board.SharesActiveRequest(Alice.Id, Carol.Id);
+        var openEsc = board.TryApply(Carol.Id, Carol.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "동행" }, online4, 3f);
+        board.TryApply(Dave.Id, Dave.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = openEsc.RequestId }, online4, 4f);
+        bool escortSharesBoth = board.SharesActiveRequest(Carol.Id, Dave.Id) && board.SharesActiveRequest(Carol.Id, Dave.Id, CoopKind.Escort);
+        bool sharesOk = openNotActive && helpSharesAny && helpNotEscort && nonPartFalse && escortSharesBoth;
+
+        Program.Check(mentionOk && trackerOk && sharesOk,
+            $"COOP-15 E18 TrySinglePeer/DirectMentionWakeTracker/SharesActiveRequest: mention={mentionOk} tracker={trackerOk} shares={sharesOk}");
     }
 }

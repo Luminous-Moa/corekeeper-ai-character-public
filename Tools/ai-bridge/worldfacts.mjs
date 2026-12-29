@@ -41,6 +41,43 @@ function parseFarmDeep(raw) {
   return { applied: raw.applied, cooldown_left_s, expand_status, expand_why, plan_why, plan_at };
 }
 
+export function parseWorldHub(raw) {
+  if (!isObj(raw) || !isSafeNonNegInt(raw.applied_rev) || typeof raw.stock_ready !== 'boolean') return null;
+  if (!Array.isArray(raw.released) || !isObj(raw.shared_stock) || !Array.isArray(raw.gear_needed)) return null;
+  const released = [];
+  for (const s of raw.released) {
+    if (typeof s !== 'string' || !s.trim()) return null;
+    released.push(s);
+  }
+  const sharedStock = {};
+  for (const [k, v] of Object.entries(raw.shared_stock)) {
+    if (!k || !k.trim() || k === '__proto__' || !isSafeNonNegInt(v)) return null;
+    sharedStock[k] = v;
+  }
+  const gearNeeded = [];
+  for (const s of raw.gear_needed) {
+    if (typeof s !== 'string' || !s.trim()) return null;
+    gearNeeded.push(s);
+  }
+  let mainStations = null;
+  if (raw.main_stations !== undefined) {
+    if (!Array.isArray(raw.main_stations)) return null;
+    mainStations = [];
+    for (const s of raw.main_stations) {
+      if (typeof s !== 'string' || !s.trim()) return null;
+      mainStations.push(s);
+    }
+  }
+  return {
+    appliedRev: raw.applied_rev,
+    released,
+    stockReady: raw.stock_ready,
+    sharedStock,
+    gearNeeded,
+    mainStations,
+  };
+}
+
 function livePaths(rows) {
   if (!Array.isArray(rows)) return null;
   const live = new Set(), ids = new Set();
@@ -260,6 +297,7 @@ function parseWorldV5(raw) {
         hasWork: raw.farm.has_work,
         ...(raw.farm.deep === undefined ? {} : { deep: parseFarmDeep(raw.farm.deep) }),
       },
+      hub: raw.hub === undefined ? null : parseWorldHub(raw.hub),
       experience: { recent },
       ...(raw.no_path_live === undefined ? {} : { noPathLive: livePaths(raw.no_path_live) }),
       ...(raw.peer_base_live === undefined ? {} : { peerBaseLive: parsePeerBaseLive(raw.peer_base_live) }),
@@ -281,6 +319,7 @@ export function readWorldFacts(raw) {
       cook: { hasOutput: false, ingredientsKnown: false, bag: [], chest: [], chestBase: '' },
       food: { hunger: -1 },
       farm: { hasWork: false },
+      hub: null,
       experience: { recent: [] },
     }, { provided: raw != null });
   }

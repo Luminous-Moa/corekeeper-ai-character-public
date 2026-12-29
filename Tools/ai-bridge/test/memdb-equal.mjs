@@ -107,9 +107,25 @@ function contract(s) {
   out.place = ser(rows.map((r) => [r.id, s.place(r), s.area(r)]));
   out.objKey = ser(['CopperBar', 'Wood', '구리 주괴', '', 'Nothing'].map((n) => s.objKey(n)));
   const k = s.known();
-  out.known = ser({ seen: k.seen ? [...k.seen].sort((a, b) => a[0] - b[0]) : null, held: k.held ? [...k.held].sort((a, b) => a[0] - b[0]) : null,
-    tiles: [...new Set((k.input?.tiles || []).map(String))].sort(), drops: (k.input?.dropSrc || []).map((x, i) => `${x}:${k.input.dropItem[i]}`).sort(),
-    open: k.view ? [...k.view.open].sort() : null, stations: k.view ? [...k.view.stations].sort() : null, seenView: k.view ? [...k.view.seen].sort() : null, viewNote: k.viewNote });
+  const sortMapEntries = (m) => (m ? [...m].sort((a, b) => (String(a[0]) < String(b[0]) ? -1 : String(a[0]) > String(b[0]) ? 1 : 0)) : null);
+  const sortViewPatterns = (pm) => (pm ? [...pm].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([kk, ss]) => [kk, [...ss].sort()]) : null);
+  const sortViewVariants = (vm) => (vm ? [...vm].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([kk, mm]) => [kk, [...mm].sort((a, b) => a[0] - b[0])]) : null);
+  out.known = ser({
+    seen: k.seen ? [...k.seen].sort((a, b) => a[0] - b[0]) : null,
+    held: k.held ? [...k.held].sort((a, b) => a[0] - b[0]) : null,
+    fought: k.fought ? [...k.fought].sort((a, b) => a[0] - b[0]) : null,
+    patterns: sortMapEntries(k.patterns),
+    variants: sortMapEntries(k.variants),
+    tiles: [...new Set((k.input?.tiles || []).map(String))].sort(),
+    drops: (k.input?.dropSrc || []).map((x, i) => `${x}:${k.input.dropItem[i]}`).sort(),
+    open: k.view ? [...k.view.open].sort() : null,
+    stations: k.view ? [...k.view.stations].sort() : null,
+    seenView: k.view ? [...k.view.seen].sort() : null,
+    foughtView: k.view?.fought ? [...k.view.fought].sort() : null,
+    patternsView: sortViewPatterns(k.view?.patterns),
+    variantsView: sortViewVariants(k.view?.variants),
+    viewNote: k.viewNote,
+  });
   // the points the queries read (near leaves out fromPotMemory, placedNote takes the nearest): memory.json's known pots that are
   // also a remembered station (one thing in both lists) is one point — the database keeps a pot as a station, one per tile
   // and kind. A pot in potId alone stays marked and differs (G3 'pot only': none in the real data).
@@ -252,7 +268,7 @@ export function compareWorld({ root, world, dbFile, game, logged = new Map(), lo
       const cf = contract(fileCtx.store), cd = contract(dbCtx.store);
       for (const k of Object.keys(cf)) cmp(`contract ${k}`, 'contract', cf[k], cd[k]);
       // the known contract of a member without known.json: the view note only (C5, design v1 D6)
-      const knownC5 = (tag, fk, a, b) => { const kd = res.diffs.find((d) => d.tag === `${tag0} ${tag}`); if (kd && !fk.seen) { const f = JSON.parse(a), d = JSON.parse(b); if (ser({ ...f, seen: [], held: [], viewNote: '' }) === ser({ ...d, viewNote: '' }) && d.viewNote === '공개 지식 기록 없음') kd.kind = 'C5 viewNote'; } };
+      const knownC5 = (tag, fk, a, b) => { const kd = res.diffs.find((d) => d.tag === `${tag0} ${tag}`); if (kd && !fk.seen) { const f = JSON.parse(a), d = JSON.parse(b); if (ser({ ...f, seen: [], held: [], fought: [], patterns: [], variants: [], viewNote: '' }) === ser({ ...d, viewNote: '' }) && d.viewNote === '공개 지식 기록 없음') kd.kind = 'C5 viewNote'; } };
       knownC5('contract known', fileCtx.store.known(), cf.known, cd.known);
       cmp('memory_index', 'index', memoryIndex(fileCtx), memoryIndex(dbCtx));
       const qs = [...querySet(fileCtx, game), ...(logged.get(`${world}/${member}`) || [])];
@@ -417,8 +433,16 @@ export function makeWorld(root, world, game, { clean = false } = {}) {
   fs.writeFileSync(path.join(dir, 'events.jsonl'), text(s2));
   fs.writeFileSync(path.join(dir, 'exp_state.json'), JSON.stringify({ play: 700, next: 33 }));
   // known.json: 9602 (배급 식량, no recipe) held only, as AIKnowledge.Prefill writes it (review 중요-2)
+  const expKnown = clean ? {} : {
+    foughtId: [id('Caveling')],
+    foughtAt: [T0 + 35],
+    patterns: [`${id('Caveling')}:melee`],
+    patternsAt: [T0 + 36],
+    variants: [`${id('Caveling')}:0:102`],
+    variantsAt: [T0 + 37],
+  };
   fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ version: 1, seenId: [id('CopperOre'), id('Slime'), id('Caveling'), id('WoodenWorkBench'), id('CookingPot'), 6514, 5501, 2203, 5616], seenAt: [T0 + 10, T0 + 20, T0 + 30, T0 + 40, 0, T0 + 50, T0 + 30, T0 + 32, T0 + 34],
-    heldId: [id('CopperOre'), id('Wood'), id('CopperBar'), 9602], heldAt: [T0 + 15, T0 + 60, T0 + 70, T0 + 75], tiles: ['DirtWall', 'CopperOreWall'], tilesAt: [T0 + 5, T0 + 6], dropSrc: [id('Slime')], dropItem: [id('Mushroom')], updated: T0 + 90 }));
+    heldId: [id('CopperOre'), id('Wood'), id('CopperBar'), 9602], heldAt: [T0 + 15, T0 + 60, T0 + 70, T0 + 75], tiles: ['DirtWall', 'CopperOreWall'], tilesAt: [T0 + 5, T0 + 6], dropSrc: [id('Slime')], dropItem: [id('Mushroom')], ...expKnown, updated: T0 + 90 }));
   fs.writeFileSync(path.join(dir, 'memory.json'), JSON.stringify({ version: 1,
     stationId: [id('WoodenWorkBench'), id('CopperAnvil'), id('CookingPot')], stationXY: [3, 4, 5, 5, 6, 6], stationSeen: [T0 + 40, T0 + 45, T0 + 46], stationPlaced: [1, 0, 1],
     potId: [id('CookingPot')], potXY: [6, 6], potSeen: [T0 + 46],

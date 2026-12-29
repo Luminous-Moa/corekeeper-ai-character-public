@@ -162,6 +162,7 @@ public static class AITravel
     }
     internal static byte MapState(int2 p) => Sim.Cell(p, out var c) ? (c.Map == MapUnknown ? MapUnknown : c.OverGround ? MapBlocked : c.Map) : MapUnknown;
     internal static bool Known(int2 p) => Sim.Cell(p, out var c) && c.Map != MapUnknown;
+    internal static bool KnownDamageFloor(int2 p) => false;
     private static ObservedGrid GridNow()
     {
         if (Sim.Grid != null) return Sim.Grid;
@@ -204,6 +205,11 @@ public static class AITravel
         return true;
     }
 }
+public static class AIMoveTacticClient
+{
+    internal static bool IsBreachFloorActiveForCurrent() => false;
+    internal static bool IsBreachFloorActiveForCurrent(float now) => false;
+}
 public static class AIMemory
 {
     public static bool SeenTile(int2 t) => Sim.Cell(t, out var c) && c.Mem;
@@ -217,7 +223,7 @@ public sealed class AITileReader
     public struct Cell
     {
         public bool HasWall, HasOre, HasRoot, HasImmune, Walkable;
-        public bool HasWater, HasBridge;   // crossfill2 C3
+        public bool HasWater, HasBridge, HasDamageFloor;   // crossfill2 C3
         public TileCD Wall, Top, Root;
     }
     public void Read(int2 p, out Cell c)

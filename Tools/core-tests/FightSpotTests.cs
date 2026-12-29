@@ -14,7 +14,7 @@ public static class FightSpotTests
     {
         InMainBase();
         Spots(); Gate(); Foes(); Events(); Named(); Gather();
-        UnwinnableFlee(); DigAndRoutes(); BlindFledZones();
+        UnwinnableFlee(); DigAndRoutes(); BlindFledZones(); ActiveFledAvoidZonesAndTakeSaySpot();
     }
 
     // GWM-F (이동 재구축 3b, 사용자 결정 U2): the gather script leaves out a way through a place fled as the move rules do — the first
@@ -276,13 +276,21 @@ public static class FightSpotTests
 
         // M-돌아가기전먹기 triggers for exploration dig crossing an open-gate fled spot under GateHp (no fit food so gate opens at 70%)
         var mEat = new AIWayMemory();
-        mEat.NoteFlight(10f, 0f, CombatFleeCause.Health, 10f, F);
+        var spotReturn = mEat.NoteFlight(10f, 0f, CombatFleeCause.Health, 10f, F);
         var digBack = new MoveRunRow { Kind = "dig", Key = "dig:12,0", ExKey = "dig:12,0", X = 12, Y = 0, Blind = true, DigOut = true, Progress = true };
         var bigFood = new MoveRunRow { Kind = "eat", Key = "eat:ration", ExKey = "eat:ration", Heal = true, HealHp = 60 };
         var fReturn = new MoveRunFacts { Step = GoalKind.Explore, Now = 20f, X = 0f, Y = 0f, Hp = 70, MaxHp = 100, Hunger = 80, SeenCells = 100, Way = mEat };
-        var pickEat = new MoveRunState(44).Decide(new List<MoveRow> { digBack, bigFood, wait }, fReturn, P);
-        Program.Check(pickEat.Rule == "M-돌아가기전먹기" && pickEat.Index == 1,
-            $"WM-F M-돌아가기전먹기 applies to exploration dig: rule={pickEat.Rule}, idx={pickEat.Index}");
+        var stReturnGap = new MoveRunState(440) { LastHealEatAt = 15f, LastEatAt = 15f };
+        var pickGapBlocked = stReturnGap.Decide(new List<MoveRow> { digBack, bigFood, wait }, fReturn, P);
+        var fReturnRecent = new MoveRunFacts { Step = GoalKind.Explore, Now = 20f, X = 0f, Y = 0f, Hp = 70, MaxHp = 100, Hunger = 80, SeenCells = 100, Way = mEat, LastAteAgo = 0.1f };
+        var pickRecentBlocked = new MoveRunState(441).Decide(new List<MoveRow> { digBack, bigFood, wait }, fReturnRecent, P);
+        var stReturnOk = new MoveRunState(44);
+        var pickEat = stReturnOk.Decide(new List<MoveRow> { digBack, bigFood, wait }, fReturn, P);
+        bool returnCommitted = stReturnOk.LastHealEatAt == 20f && stReturnOk.LastEatAt == 20f && spotReturn.Ev.Fled.AteOnReturn;
+        stReturnOk.RollbackUnappliedEat("eat:ration");
+        bool returnRolledBack = stReturnOk.LastHealEatAt < 0f && stReturnOk.LastEatAt < 0f && !spotReturn.Ev.Fled.AteOnReturn;
+        Program.Check(pickGapBlocked.Rule != "M-돌아가기전먹기" && pickRecentBlocked.Rule != "M-돌아가기전먹기" && pickEat.Rule == "M-돌아가기전먹기" && pickEat.Index == 1 && returnCommitted && returnRolledBack,
+            $"WM-F M-돌아가기전먹기 gap/settle guard & AteOnReturn rollback: blocked={pickGapBlocked.Rule}, recent={pickRecentBlocked.Rule}, rule={pickEat.Rule}, idx={pickEat.Index}, committed={returnCommitted}, rolledBack={returnRolledBack}");
 
         // 2) Polyline Route crossing vs detouring, inside-zone escape vs delving, and multi-spot occlusion prevention
         var mr = new AIWayMemory();
@@ -358,5 +366,33 @@ public static class FightSpotTests
             && rc.FledZone == 2 && rc.ReportedTotal == 2
             && note == "안 본 땅으로 파 나갈 길 없음(살핀 2곳: 도주 구역 차단 2곳)",
             $"WM-F BlindAvoid fledZones: picked=[{string.Join(",", picked)}], note='{note}'");
+    }
+
+    static void ActiveFledAvoidZonesAndTakeSaySpot()
+    {
+        // 1st flight: active when gateNow=false (radius Ceil(8)+1=9), inactive when gateNow=true
+        var m1 = new AIWayMemory();
+        var s1 = m1.NoteFlight(10.2f, -3.6f, CombatFleeCause.Health, 10f, F);
+        var zClosed = m1.ActiveFledAvoidZones(15f, -10f, 0f, gateNow: false, F);
+        var zOpen = m1.ActiveFledAvoidZones(15f, -10f, 0f, gateNow: true, F);
+        Program.Check(zClosed.Length == 1 && zClosed[0].x == 10 && zClosed[0].y == -4 && zClosed[0].r == 9 && zOpen.Length == 0,
+            $"WM-F ActiveFledAvoidZones 1st flight: closed={zClosed.Length} ({(zClosed.Length > 0 ? $"{zClosed[0].x},{zClosed[0].y},r={zClosed[0].r}" : "")}), open={zOpen.Length}");
+
+        // Unwinnable defer while standing inside circle: still included so A* applies outward=0 / inward=200 penalty
+        var mIn = new AIWayMemory();
+        mIn.NoteFlight(0f, 0f, CombatFleeCause.Unwinnable, 10f, F);
+        var zIn = mIn.ActiveFledAvoidZones(15f, 3f, 0f, gateNow: true, F);
+        int penOut = zIn.Length > 0 ? AIWayRules.AvoidTilePenalty(zIn[0].x, zIn[0].y, zIn[0].r, 4, 0, 3f, 0f) : -1;
+        int penIn = zIn.Length > 0 ? AIWayRules.AvoidTilePenalty(zIn[0].x, zIn[0].y, zIn[0].r, 2, 0, 3f, 0f) : -1;
+        Program.Check(zIn.Length == 1 && zIn[0].x == 0 && zIn[0].y == 0 && zIn[0].r == 9 && penOut == 0 && penIn == AIWayRules.AvoidDetourCost,
+            $"WM-F ActiveFledAvoidZones inside circle: zones={zIn.Length}, outward={penOut}, inward={penIn}");
+
+        // TakeSay(out int spotId): returns -1 when empty, exact spot Id on 2nd flight, then clears
+        string say0 = m1.TakeSay(out int id0);
+        var s2 = m1.NoteFlight(10.2f, -3.6f, CombatFleeCause.Health, 25f, F);
+        string say2 = m1.TakeSay(out int id2);
+        string sayAfter = m1.TakeSay(out int idAfter);
+        Program.Check(say0 == "" && id0 == -1 && s2 == s1 && say2.Contains("두 번째") && id2 == s1.Id && sayAfter == "" && idAfter == -1,
+            $"WM-F TakeSay(out int spotId): empty=({id0}), 2nd=({id2}=={s1.Id}), cleared=({idAfter})");
     }
 }

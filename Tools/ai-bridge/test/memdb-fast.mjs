@@ -29,7 +29,14 @@ export function norm(r) {
   const sp = r.spatial, h = r.heard;
   return JSON.stringify({
     boundary: r.boundary, newEvents: r.newEvents, rejected: r.rejected, rejectedShared: r.rejectedShared, lastCommitUtc: r.lastCommitUtc, since: r.since,
-    known: r.known && { input: r.known.input, seen: [...r.known.seen], held: [...r.known.held], viewNote: r.known.viewNote },
+    known: r.known && {
+      input: r.known.input && {
+        seenId: r.known.input.seenId, seenAt: r.known.input.seenAt,
+        heldId: r.known.input.heldId, heldAt: r.known.input.heldAt,
+        tiles: r.known.input.tiles, dropSrc: r.known.input.dropSrc, dropItem: r.known.input.dropItem,
+      },
+      seen: [...r.known.seen], held: [...r.known.held], viewNote: r.known.viewNote,
+    },
     points: r.points, pointTimes: entries(r.pointTimes), goneAt: entries(r.goneAt),
     spatial: sp && { ...Object.fromEntries(Object.entries(sp).map(([k, v]) => [k, v instanceof Set ? [...v].sort() : v])), exitAt: [...sp.exits.at], cellAt: entries(sp.cellAt), changeAt: entries(sp.changeAt) },
     heard: h && { lines: h.lines.map((l) => [l.h, l.n, l.play]), lastT: h.lastT, extraCount: h.extraCount, extra: h.extra().map((l) => [l.h, l.n, l.play]), notices: h.notices() },

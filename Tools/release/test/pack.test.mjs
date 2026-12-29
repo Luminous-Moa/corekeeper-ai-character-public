@@ -41,6 +41,7 @@ try {
   const bridge = extract(single, meta.packagePrefix + '-bridge-' + meta.version + '-win-x64.zip', 'bridge');
   verifyBridgeDir(bridge);
   for (const file of ['LICENSE', 'Tools/knowledge/kg.mjs', 'Tools/ai-bridge/lastjoin.mjs', 'Tools/ai-bridge/llm/defaults.json',
+    'Tools/ai-bridge/hub.mjs', 'Tools/ai-bridge/hub-store.mjs', 'Tools/ai-bridge/hub-brief.md',
     'Tools/ai-bridge-setup/setup/kg-build.mjs', 'Tools/ai-bridge-setup/setup/port-cmd.mjs'])
     check(fs.existsSync(path.join(bridge, file)));
   for (const excluded of ['Tools/knowledge/names-extra.json', 'Tools/knowledge/README.md', 'Tools/knowledge/gear-words.mjs',

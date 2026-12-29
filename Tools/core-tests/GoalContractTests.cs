@@ -128,7 +128,7 @@ public static class GoalContractTests
         string form = planner.Substring(planner.IndexOf("private static string StepForm"));
         string check = planner.Substring(planner.IndexOf("private static string CheckGoal("));
         int directSleep = check.IndexOf("if (d == AIGoalKinds.Of(GoalKind.Sleep).WireName) return StepForm(formStep);");
-        int directUse = check.IndexOf("if (d == AIGoalKinds.Of(GoalKind.Use).WireName) return StepForm(formStep);");
+        int directUse = check.IndexOf("if (d == AIGoalKinds.Of(GoalKind.Use).WireName) return StepForm(formStep) ?? SlotPinWhy(server, player, st);");
         int inventory = check.IndexOf("if (AIGoalKinds.TryWire(d, out var ik) && (AIGoalKinds.IsInventory(ik)");
         Program.Check(directSleep > 0 && directUse > directSleep && inventory > directUse && form.IndexOf("GoalKind.Use).WireName") < form.IndexOf("AIGoalKinds.IsInventory(ik)")
             && form.Contains("\"잠자기는 인자를 받지 않음\"") && form.Contains("AIInventoryGoalForm.Check(s) ?? (AIBrain.TryDeclaredItemPublic(s.Item ?? \"\", out _, out _) ? null : $\"모르는 품목 '{s.Item}'\")"),

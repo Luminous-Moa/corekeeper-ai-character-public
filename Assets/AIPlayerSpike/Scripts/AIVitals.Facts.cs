@@ -61,6 +61,50 @@ public static partial class AIVitals
         return cd > 0f;
     }
 
+    internal struct DeferredEatHealth
+    {
+        public ObjectID Id;
+        public int HpBefore;
+        public bool EnemyNearAtStart;
+        public bool FoodHurts;
+        public float EatenAt;
+        public int FightN;
+    }
+
+    public static float LastInstantPotionAteAgo(float now)
+        => S._lastInstantPotionAteAt > -900f && now >= S._lastInstantPotionAteAt ? now - S._lastInstantPotionAteAt : -1f;
+
+    public static void ScheduleEatHealthCheck(ObjectID id, int hpBefore, bool enemyNearAtStart, bool foodHurts, float now, int fightN = -1)
+    {
+        var list = S._pendingEatHealth;
+        if (list.Count >= 4) list.RemoveAt(0);
+        list.Add(new DeferredEatHealth { Id = id, HpBefore = hpBefore, EnemyNearAtStart = enemyNearAtStart, FoodHurts = foodHurts, EatenAt = now, FightN = fightN });
+    }
+
+    internal static bool EnemyNearForEat(World server, Entity player)
+    {
+        try { var o = AIObservation.Take(server, player, false); return o.enemies.Count > 0 && o.enemies[0].dist <= AIFoodEffectText.HarmEnemyRange; }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("vitals: eat enemy check failed", e); return true; }
+    }
+
+    private static void PumpDeferredEatHealth(World server, Entity player, int curHp, float now)
+    {
+        var list = S._pendingEatHealth;
+        if (list.Count == 0) return;
+        for (int i = list.Count - 1; i >= 0; i--)
+        {
+            var item = list[i];
+            if (now < item.EatenAt) { list.RemoveAt(i); continue; }
+            if (now - item.EatenAt < 1.0f) continue;
+            list.RemoveAt(i);
+            if (now - item.EatenAt > 5.0f) continue;
+            bool near = item.EnemyNearAtStart || EnemyNearForEat(server, player);
+            if (item.FightN >= 0)
+                AIPlayerSpikeMod.Log($"COMBAT-MEASURE eat after fight=#{item.FightN} id={item.Id}: hp {item.HpBefore}->{curHp} 1 s after eating");
+            try { NoteAteHealth(item.Id, item.HpBefore, curHp, near, item.FoodHurts, now); } catch { }
+        }
+    }
+
     public static List<DownEntry> RecentDownEntries(int n)
     {
         try
@@ -169,6 +213,44 @@ public static partial class AIVitals
             Supply = supply,
             CanRecoverGrave = f.CanRecoverGrave,
         };
+
+        if (f.HasBossCombat)
+        {
+            v.HasBossCombat = true;
+            v.BossCombat = new BossCombatFact
+            {
+                BossName = f.BossCombat.BossName ?? "",
+                Hp = f.BossCombat.Hp,
+                MaxHp = f.BossCombat.MaxHp,
+                HpPct = f.BossCombat.HpPct,
+                ElapsedSec = (int)Math.Max(0, Math.Round(f.BossCombat.ElapsedSec)),
+                InstantHealPotionsLeft = f.BossCombat.InstantHealPotionsLeft,
+                ConsecutiveDowns = f.BossCombat.ConsecutiveDowns,
+                AllowSource = f.BossCombat.AllowSource,
+                InArena = f.BossCombat.InArena,
+                ArenaX = f.BossCombat.ArenaTile.x,
+                ArenaY = f.BossCombat.ArenaTile.y,
+                HasEntryTile = f.BossCombat.HasEntryTile,
+                EntryX = f.BossCombat.EntryTile.x,
+                EntryY = f.BossCombat.EntryTile.y,
+                ResetRadius = f.BossCombatResetRadius,
+            };
+        }
+
+        if (f.HasCombatFlee && f.CombatFlee.Active && f.CombatFlee.EmergencyOppositeDetour)
+        {
+            v.HasCombatFlee = true;
+            v.CombatFlee = new CombatFleeFact
+            {
+                Active = true,
+                EmergencyOppositeDetour = true,
+                AnchorLabel = f.CombatFlee.AnchorLabel ?? "",
+                DestX = f.CombatFlee.DestX,
+                DestY = f.CombatFlee.DestY,
+                ThroughHazard = f.CombatFlee.ThroughHazard,
+                ElapsedSec = (int)Math.Max(0, Math.Round(f.CombatFlee.ElapsedSec)),
+            };
+        }
 
         if (f.FightTally != null)
             foreach (var kv in f.FightTally) v.FightTally[kv.Key] = (kv.Value.fights, kv.Value.downs);

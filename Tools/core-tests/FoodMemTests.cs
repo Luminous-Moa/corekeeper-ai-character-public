@@ -38,7 +38,7 @@ public static class FoodMemTests
         string scripts = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
         string combat = File.ReadAllText(Path.Combine(scripts, "AICombat.cs")), exp = File.ReadAllText(Path.Combine(scripts, "AIExperience.cs")),
             inv = File.ReadAllText(Path.Combine(scripts, "AIInventory.cs"));
-        Program.Check(combat.Contains("AIVitals.NoteAte(_id, now); AIExperience.Ate(server, player, _id, _variation);"),
+        Program.Check(combat.Contains("AIVitals.NoteAte(_id, now, isInstantPot); AIExperience.Ate(server, player, _id, _variation);"),
             "FM2a. EatSkill: the eat is recorded where the count went down (the same place AIVitals notes it)");
         Program.Check(inv.Contains("if (AIInventory.Info(_move.beforeFrom)?.objectType == ObjectType.Eatable)")
             && inv.Contains("AIExperience.Ate(world, player, _move.beforeFrom.objectID, _move.beforeFrom.variation, _useBefore - count);"),

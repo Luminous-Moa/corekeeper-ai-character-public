@@ -186,6 +186,7 @@ public static class AIBasePlanFlow
     public const long FirstRetryMs = 60 * 1000L;          // 3판 2.1: two unreadable turn-1 answers of a first design — asked again after 1 min (not the 20 min auto gap)
     public const long BasePlanBridgeSec = 240, BasePlanRequestSec = 260, BasePlanLostMs = 280 * 1000L;   // 3판 2.1: bridge < mod request < runner (others 150 < 160 < 180)
     public const long FarmDeepCooldownSec = 600;          // F9 world-wide cooldown between deep farm_plan runs (10 min)
+    public const string HubFarmMember = "hub";
     public const string DigOffWhyKo = "기지 땅 파기 설정 꺼짐";
 
     // B8a (고침 4 결정 5 '기지 설계도 기본으로'): the three switches, as S4's AIBaseAreaFlow.SwitchOn — on unless the off file is
@@ -1112,6 +1113,8 @@ public sealed class BasePlanBrain
     // they rise; review-b10-fix 좋음 3: kept every look (also while not more than recorded), used for the same recorded value only
     readonly Dictionary<string, (int rec, int n)> _blocksLast = new Dictionary<string, (int rec, int n)>(StringComparer.Ordinal);
     readonly Dictionary<string, string> _farmTrigger = new Dictionary<string, string>(StringComparer.Ordinal);
+    readonly Dictionary<string, (long runUnix, long maxAt)> _farmDeepPrevCooldown = new Dictionary<string, (long, long)>(StringComparer.Ordinal);
+    public const string FarmDeepTrigger = "F9 deep";
     bool _changed;                                    // review-b8a 꼭 1: the look changed the record (open dig jobs of another point stopped)
     public bool Registered { get; }
     /// <summary>review-b8a 꼭 1: the look changed the record since the last call (the game saves it then).</summary>
@@ -1187,7 +1190,12 @@ public sealed class BasePlanBrain
         bool had = Job(k, baseId) != null;
         var tr = Flow.Trigger(k, baseId, x, y, why, now, 0, member, bypassCap: bypassCap, reread: reread);
         if (k == AIBasePlanFlow.FarmPlan && (tr == JudgeTrig.Queued || tr == JudgeTrig.Later || tr == JudgeTrig.Restarted || tr == JudgeTrig.Merged))
-            _farmTrigger[baseId ?? "base"] = what ?? "";
+        {
+            string trigKey = baseId ?? "base";
+            _farmTrigger[trigKey] = what ?? "";
+            if (!string.Equals(what ?? "", FarmDeepTrigger, StringComparison.Ordinal))
+                _farmDeepPrevCooldown.Remove(trigKey);
+        }
         if (!had && (tr == JudgeTrig.Queued || tr == JudgeTrig.Later || tr == JudgeTrig.Restarted) && why != JudgeWhy.Test) _starts.Add((k.Name, now));
         if (!had && tr != JudgeTrig.Limited && tr != JudgeTrig.Refused) _downWaitSaid.Remove(baseId);
         Say($"{what}: {k.Name} {baseId} ({x},{y}) {why} → {tr}");
@@ -1327,6 +1335,7 @@ public sealed class BasePlanBrain
         _signalOf.Remove(baseId); _moved.Add(baseId); _partial.Remove(baseId); _firstAgain.Remove(baseId);
         _firstFarmHost.RemoveWhere(p => p.id == baseId);
         _farmFail.Remove(baseId); _farmAskBlocks.Remove(baseId);   // review-b10 확인 2: the new point's farm plan is not held by the old one's failure
+        _farmTrigger.Remove(baseId); _farmDeepPrevCooldown.Remove(baseId);
         if (rec != null)
             foreach (var d in rec.Digs) if (d.Open) { d.State = BasePlanDig.Stopped; d.StopWhy = BasePlanDig.Moved; Say($"dig {d.Id} stopped (base moved)"); }
         if (rec != null) foreach (var id in AIBasePlanMove.BaseMoved(rec, unix)) Say($"move {id} ended or put back (base moved)");   // ②단계 N6 (P2)
@@ -1593,9 +1602,128 @@ public sealed class BasePlanBrain
         return tr;
     }
 
-    /// <summary>F9: checks queued deep farm requests against the 10-minute shared cooldown and starts a combined farm_plan run.</summary>
-    public JudgeTrig? FarmDeepLook(BasePlanRecord rec, BasePlanLook l, long nowMs, long unix, Func<bool?> openSoil = null)
+    static bool HasNonHubPending(BasePlanRecord rec)
     {
+        if (rec?.FarmDeep == null) return false;
+        for (int i = 0; i < rec.FarmDeep.Pending.Count; i++)
+        {
+            var p = rec.FarmDeep.Pending[i];
+            if (p != null && !string.IsNullOrEmpty(p.Member) && !string.Equals(p.Member, AIBasePlanFlow.HubFarmMember, StringComparison.Ordinal))
+                return true;
+        }
+        return false;
+    }
+
+    static bool HasHubConsumed(FarmPlanJudgeMap fm)
+    {
+        if (fm?.DeepConsumed == null) return false;
+        for (int i = 0; i < fm.DeepConsumed.Count; i++)
+        {
+            if (string.Equals(fm.DeepConsumed[i].Member, AIBasePlanFlow.HubFarmMember, StringComparison.Ordinal))
+                return true;
+        }
+        return false;
+    }
+
+    void RestoreCancelledF9Cooldown(BasePlanRecord rec, string baseId)
+    {
+        if (_farmDeepPrevCooldown.TryGetValue(baseId, out var prev))
+        {
+            _farmDeepPrevCooldown.Remove(baseId);
+            if (rec?.FarmDeep != null)
+            {
+                rec.FarmDeep.LastRunUnix = prev.runUnix;
+                rec.FarmDeep.LastAttemptMaxAt = prev.maxAt;
+                _changed = true;
+            }
+        }
+        for (int i = _starts.Count - 1; i >= 0; i--)
+        {
+            if (_starts[i].kind == AIBasePlanFlow.FarmPlan.Name)
+            {
+                _starts.RemoveAt(i);
+                break;
+            }
+        }
+    }
+
+    bool CancelOrRefreshUnsentHubFarmJob(BasePlanRecord rec, string baseId)
+    {
+        baseId = baseId ?? "base";
+        var j = Job(AIBasePlanFlow.FarmPlan, baseId);
+        if (j == null || j.State == JudgeState.Sent) return false;
+
+        bool isHubOnlyF9 = string.Equals(FarmTriggerOf(baseId), FarmDeepTrigger, StringComparison.Ordinal) && !HasNonHubPending(rec);
+        if (isHubOnlyF9)
+        {
+            Flow.Bump(AIBasePlanFlow.FarmPlan.Name, baseId, "hub.off");
+            _farmTrigger.Remove(baseId);
+            RestoreCancelledF9Cooldown(rec, baseId);
+            Say($"F9 hub farm_plan #{j.Id} {baseId} cancelled before send (hub.off)");
+            return true;
+        }
+
+        if (j.Map is FarmPlanJudgeMap fm && HasHubConsumed(fm) && !j.Review && j.Asked == 0)
+        {
+            Flow.Trigger(AIBasePlanFlow.FarmPlan, baseId, j.X, j.Y, j.Why, j.NotBefore, 0, j.Only, bypassCap: j.BypassCap, reread: true);
+            Say($"farm_plan #{j.Id} {baseId} scheduled reread without hub deep_request (hub.off)");
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Removes queued hub farm_request items and cancels or refreshes any unsent hub-triggered farm_plan job when the base hub is turned off.</summary>
+    public bool ClearPendingHubFarmRequests(BasePlanRecord rec)
+    {
+        string baseId = rec?.BaseId ?? "base";
+        int removed = 0;
+        if (rec?.FarmDeep != null && rec.FarmDeep.Pending.Count > 0)
+        {
+            removed = rec.FarmDeep.Pending.RemoveAll(p => p != null && string.Equals(p.Member, AIBasePlanFlow.HubFarmMember, StringComparison.Ordinal));
+            if (removed > 0) _changed = true;
+        }
+        bool flowChanged = CancelOrRefreshUnsentHubFarmJob(rec, baseId);
+        return removed > 0 || flowChanged;
+    }
+
+    /// <summary>Aborts a farm_plan JudgeAct.Send right before HTTP dispatch if hub.off turned off a hub-only F9 run (or refreshes a mixed snapshot containing hub).</summary>
+    public bool AbortHubFarmSendIfOff(BasePlanRecord rec, JudgeSend send, long now)
+    {
+        if (send == null || send.Kind != AIBasePlanFlow.FarmPlan.Name) return false;
+        string baseId = send.BaseId ?? rec?.BaseId ?? "base";
+        if (rec?.FarmDeep != null && rec.FarmDeep.Pending.Count > 0)
+        {
+            int removed = rec.FarmDeep.Pending.RemoveAll(p => p != null && string.Equals(p.Member, AIBasePlanFlow.HubFarmMember, StringComparison.Ordinal));
+            if (removed > 0) _changed = true;
+        }
+
+        bool isHubOnlyF9 = string.Equals(FarmTriggerOf(baseId), FarmDeepTrigger, StringComparison.Ordinal) && !HasNonHubPending(rec);
+        if (isHubOnlyF9)
+        {
+            Flow.Bump(AIBasePlanFlow.FarmPlan.Name, baseId, "hub.off");
+            Flow.Replied(send, new JudgeReply { Http = 0, Detail = "hub.off" }, now);
+            _farmTrigger.Remove(baseId);
+            RestoreCancelledF9Cooldown(rec, baseId);
+            Say($"F9 hub farm_plan send #{send.Seq} {baseId} aborted (hub.off)");
+            return true;
+        }
+
+        if (send.Map is FarmPlanJudgeMap fm && HasHubConsumed(fm) && send.Job != null && !send.Job.Review && send.Job.Asked == 0)
+        {
+            string prevTrig = FarmTriggerOf(baseId);
+            var j = send.Job;
+            Flow.Bump(AIBasePlanFlow.FarmPlan.Name, baseId, "hub.off reread");
+            Flow.Replied(send, new JudgeReply { Http = 0, Detail = "hub.off reread" }, now);
+            Start(AIBasePlanFlow.FarmPlan, baseId, j.X, j.Y, j.Why, now, prevTrig, j.Only, host: j.BypassCap);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>F9: checks queued deep farm requests against the 10-minute shared cooldown and starts a combined farm_plan run.</summary>
+    public JudgeTrig? FarmDeepLook(BasePlanRecord rec, BasePlanLook l, long nowMs, long unix, Func<bool?> openSoil = null, bool hubOn = true)
+    {
+        if (!hubOn) ClearPendingHubFarmRequests(rec);
         if (l == null || !l.On || !Here(rec, l) || rec.FarmDeep == null) return null;
         var fd = rec.FarmDeep;
         if (PruneExpiredFarmDeep(fd, unix)) _changed = true;
@@ -1621,9 +1749,12 @@ public sealed class BasePlanBrain
             }
             if (!hasNewer) return null;
         }
-        var tr = Start(AIBasePlanFlow.FarmPlan, baseId, l.X, l.Y, JudgeWhy.HostAgain, nowMs, "F9 deep");
+        long prevRunUnix = fd.LastRunUnix;
+        long prevMaxAt = fd.LastAttemptMaxAt;
+        var tr = Start(AIBasePlanFlow.FarmPlan, baseId, l.X, l.Y, JudgeWhy.HostAgain, nowMs, FarmDeepTrigger);
         if (tr == JudgeTrig.Queued || tr == JudgeTrig.Later || tr == JudgeTrig.Restarted)
         {
+            _farmDeepPrevCooldown[baseId] = (prevRunUnix, prevMaxAt);
             fd.LastRunUnix = unix;
             long maxAt = unix * 1000L;
             foreach (var p in fd.Pending) if (p != null && p.At > maxAt) maxAt = p.At;
@@ -1804,6 +1935,7 @@ public sealed class BasePlanBrain
         string baseId = d.Job.BaseId;
         if (d.Job.Kind == AIBasePlanFlow.FarmPlan)
         {
+            _farmDeepPrevCooldown.Remove(baseId);
             if (d.Act == JudgeAct.StandIn)
             {
                 // review-b10 확인 2: no plan from it (two bad answers, a failed call — the runner may still try it again and give up):

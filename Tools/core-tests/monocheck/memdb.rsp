@@ -7,4 +7,5 @@ Assets/AIPlayerSpike/Scripts/Core/AIMemApply.cs
 Assets/AIPlayerSpike/Scripts/Core/AIMemRules.cs
 Assets/AIPlayerSpike/Scripts/Core/AIMemWriter.cs
 Assets/AIPlayerSpike/Scripts/Core/AIMemFeed.cs
+Assets/AIPlayerSpike/Scripts/Core/AICreaturePatternKey.cs
 Assets/AIPlayerSpike/Scripts/Core/AIChatReplay.cs

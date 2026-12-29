@@ -321,6 +321,7 @@ public static partial class AIBrain
         {
             // Keep every observed executable pickup, including distinct walled-in targets.
             foodPicks = new HashSet<AICandidate>();   // hunger food on the ground while the bag has none
+            var giveObs = server.GetExistingSystemManaged<InventoryDeliverySourceObservationSystem>();
             for (int i = 0; i < o.items.Count; i++)
             {
                 var it = o.items[i];
@@ -328,6 +329,9 @@ public static partial class AIBrain
                 int2 t = AIBody.TileOf(it.pos);
                 bool isMatch = gatherOre && wanted.Contains(it.id);
                 if (AIBasePlan.MoveDropAt(t, it.id)) continue;   // 기지 설계 ②단계 N8 (4.6): a moved object dropped by its move — left to that move's search
+                Entity dropEnt = i < o.itemEntities.Count ? o.itemEntities[i] : Entity.Null;
+                if (AIHubPolicyGame.ShouldSkipExpeditionItem(server, AIAgent.Cur, player, o.pos, it.pos, dropEnt, it.id, o.hunger, wanted, giveObs))
+                    continue;
                 // the bag cannot take it (no empty slot, no stack of it): the body cannot pick it up — not offered, said once
                 if (!AIBody.BagHasRoomFor(server, player, it.id))
                 {

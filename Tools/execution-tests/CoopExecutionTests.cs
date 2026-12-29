@@ -41,6 +41,10 @@ public static class CoopExecutionTests
         ScenarioMidJoinOpenedKeptUntilFull(check);
         ScenarioPartnerRevivedAllParticipants(check);
         ScenarioChatWakeAfterRollbackAndReverify(check);
+        ScenarioE17MultiNoticeOneToOneSettlement(check);
+        ScenarioE18ItemReceivedAndIntercept(check);
+        ScenarioE18DirectMentionHoldWake(check);
+        ScenarioGate2Regressions(check);
     }
 
     private static void HeldHelpChanges(Action<bool,string> check, bool invitation)
@@ -1081,6 +1085,648 @@ public static class CoopExecutionTests
 
             check(helpRolledBack && wakeSurvivedRollback && supersededOnRunningSkill,
                 $"COOP-EX-6 chat_wake rollback survival & reverify: rb={helpRolledBack} survived={wakeSurvivedRollback} superseded={supersededOnRunningSkill}");
+        }
+        finally
+        {
+            AIAgent.All = old;
+            Harness.Reset();
+        }
+    }
+
+    // E17: Multiple progress notices on the top priority request (down + straggle) are all emitted in timeline(coop_event)
+    // and settled 1:1 on Accept, while omitted progress notices on a second request remain unsettled.
+    private static void ScenarioE17MultiNoticeOneToOneSettlement(Action<bool, string> check)
+    {
+        Harness.Reset();
+        var old = AIAgent.All;
+        var requester = AIAgent.Cur; // gemini
+        var partnerB = new AIAgent { Id = "claude", Name = "Claude" };
+        var partnerC = new AIAgent { Id = "gpt", Name = "ChatGPT" };
+        var partnerD = new AIAgent { Id = "grok", Name = "Grok" };
+        AIAgent.All = new[] { requester, partnerB, partnerC, partnerD };
+        var online4 = new List<CoopMemberInfo>
+        {
+            new CoopMemberInfo(requester.Id, requester.Name),
+            new CoopMemberInfo(partnerB.Id, partnerB.Name),
+            new CoopMemberInfo(partnerC.Id, partnerC.Name),
+            new CoopMemberInfo(partnerD.Id, partnerD.Name),
+        };
+        var w = Harness.World;
+        var reqEnt = AIPlayerSpikeMod.ServerPlayerOf(requester);
+        var bEnt = AIPlayerSpikeMod.ServerPlayerOf(partnerB);
+        var cEnt = AIPlayerSpikeMod.ServerPlayerOf(partnerC);
+        var dEnt = AIPlayerSpikeMod.ServerPlayerOf(partnerD);
+        w.EntityManager.Positions[reqEnt] = new float3(60, 0, 0);
+        w.EntityManager.Positions[bEnt] = new float3(65, 0, 0);
+        w.EntityManager.Positions[cEnt] = new float3(68, 0, 0);
+        w.EntityManager.Positions[dEnt] = new float3(64, 0, 0);
+        try
+        {
+            AIPlanner.CoopOnlineForTest = online4;
+            AIPlanner.Auto = true;
+            AIPlanner.Cur.HeldWatch = true;
+            using (AIAgent.Enter(partnerB)) AIPlanner.Cur.HeldWatch = true;
+            using (AIAgent.Enter(partnerC)) AIPlanner.Cur.HeldWatch = true;
+            using (AIAgent.Enter(partnerD)) AIPlanner.Cur.HeldWatch = true;
+            AIShare.TestInBase = (x, y) => false;
+            var board = AIPlanner.CoopBoardForTests;
+
+            // Request 2 (older UpdatedAt): partnerD is requester, requester is partner
+            string req2 = board.TryApply(partnerD.Id, partnerD.Name, new CoopOpRequest
+            {
+                Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "원정 2", Need = 1
+            }, online4, 1f).RequestId;
+            board.TryApply(requester.Id, requester.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = req2 }, online4, 1.5f);
+
+            // Request 1 (newer UpdatedAt -> first in SnapshotFor): requester + partnerB + partnerC
+            string req1 = board.TryApply(requester.Id, requester.Name, new CoopOpRequest
+            {
+                Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "원정 1", Need = 2
+            }, online4, 2f).RequestId;
+            board.TryApply(partnerB.Id, partnerB.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = req1 }, online4, 2.5f);
+            board.TryApply(partnerC.Id, partnerC.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = req1 }, online4, 3f);
+
+            board.DrainReadyAlerts(requester.Id, 4f);
+            // Seed out-of-base proximity (<=20 tiles) for req1 so straggle arms for partnerC.
+            Time.realtimeSinceStartup = 4f; Time.frameCount++;
+            AIPlanner.TickCoop(w, reqEnt, 4f);
+
+            // Trigger simultaneous down (partnerB) + straggle (partnerC at dist=45) on req1, AND down (partnerD) on req2.
+            w.EntityManager.Healths[bEnt] = 0;
+            w.EntityManager.Positions[cEnt] = new float3(105, 0, 0);
+            w.EntityManager.Healths[dEnt] = 0;
+
+            Time.realtimeSinceStartup = 5f; Time.frameCount++;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("keep", 1, AIBrain.GoalRevision));
+            AIPlanner.TickCoop(w, reqEnt, 5f);
+            AIPlanner.TickPending(w, reqEnt, 5f);
+            string json1 = TestExecInputs.LastSentReportJson();
+            var shown1 = AIPlanner.Cur.Delivery?.CoopShown?.Notices;
+            bool firstDeliveredBoth = shown1 != null && shown1.Count == 2
+                && shown1.Exists(n => n.RequestId == req1 && n.ActorId == partnerB.Id && n.Kind == "down")
+                && shown1.Exists(n => n.RequestId == req1 && n.ActorId == partnerC.Id && n.Kind == "straggle")
+                && json1.Contains("Claude 쓰러짐") && json1.Contains("ChatGPT 동행에서 멀리 떨어짐(45칸)");
+            AIPlanner.FinishAnswerForTest(w, reqEnt, 5.2f);
+
+            // Next tick: req1 notices are settled (0 repeat), while req2's omitted down notice STILL fires!
+            Time.realtimeSinceStartup = 6f; Time.frameCount++;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("keep", 2, AIBrain.GoalRevision));
+            AIPlanner.TickCoop(w, reqEnt, 6f);
+            AIPlanner.TickPending(w, reqEnt, 6f);
+            string json2 = TestExecInputs.LastSentReportJson();
+            var shown2 = AIPlanner.Cur.Delivery?.CoopShown?.Notices;
+            bool secondStillFires = shown2 != null && shown2.Count == 1
+                && shown2[0].RequestId == req2 && shown2[0].ActorId == partnerD.Id && shown2[0].Kind == "down"
+                && json2.Contains("Grok 쓰러짐") && !json2.Contains("ChatGPT 동행에서 멀리 떨어짐");
+            AIPlanner.FinishAnswerForTest(w, reqEnt, 6.2f);
+
+            check(firstDeliveredBoth && secondStillFires,
+                $"COOP-EX-7 E17 multi-notice 1:1 settlement: firstBoth={firstDeliveredBoth} secondPreserved={secondStillFires}");
+        }
+        finally
+        {
+            w.EntityManager.Healths.Remove(bEnt);
+            w.EntityManager.Healths.Remove(dEnt);
+            w.EntityManager.Positions.Remove(reqEnt);
+            w.EntityManager.Positions.Remove(bEnt);
+            w.EntityManager.Positions.Remove(cEnt);
+            w.EntityManager.Positions.Remove(dEnt);
+            AIAgent.All = old;
+            Harness.Reset();
+        }
+    }
+
+    // E18-1: Normal give emits item_received event + wake (0 duplicate when coop help completes),
+    // third-party AI intercept emits intercept event + wake, and in-flight delivery defers follow-up wake without loss.
+    private static void ScenarioE18ItemReceivedAndIntercept(Action<bool, string> check)
+    {
+        Harness.Reset();
+        var old = AIAgent.All;
+        var sender = AIAgent.Cur; // gemini
+        var receiver = new AIAgent { Id = "claude", Name = "Claude" };
+        var third = new AIAgent { Id = "gpt", Name = "ChatGPT" };
+        AIAgent.All = new[] { sender, receiver, third };
+        var w = Harness.World;
+        var recvEnt = AIPlayerSpikeMod.ServerPlayerOf(receiver);
+        var thirdEnt = AIPlayerSpikeMod.ServerPlayerOf(third);
+        try
+        {
+            AIPlanner.CoopOnlineForTest = Online3();
+            using (AIAgent.Enter(receiver)) { AIPlanner.Auto = true; AIPlanner.Cur.HeldWatch = true; }
+            using (AIAgent.Enter(third)) { AIPlanner.Auto = true; AIPlanner.Cur.HeldWatch = true; }
+
+            // 1) Normal give (completed == 0) -> item_received event + wake
+            AIPlanner.OnCoopItemDelivered(sender.Id, receiver.Id, "Wood", 5, 10f);
+            bool normalWoke = false;
+            using (AIAgent.Enter(receiver))
+            {
+                Time.realtimeSinceStartup = 11.8f; Time.frameCount++;
+                AIPlanner.TickItemReceived(w, recvEnt, 11.8f);
+                bool queued = AIPlanner.PendingTriggerForTest == AIPlanner.ItemReceivedTrigger;
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 1, AIBrain.GoalRevision));
+                AIPlanner.TickPending(w, recvEnt, 11.8f);
+                string json = TestExecInputs.LastSentReportJson();
+                normalWoke = queued && json.Contains("\"trigger\":\"item_received\"")
+                    && json.Contains("Gemini에게서 Wood 5개 건네받음");
+                AIPlanner.FinishAnswerForTest(w, recvEnt, 12f);
+            }
+
+            // 2) Coop help auto-complete (completed > 0) -> 0 duplicate item_received
+            var board = AIPlanner.CoopBoardForTests;
+            string helpId = board.TryApply(receiver.Id, receiver.Name, new CoopOpRequest
+            {
+                Op = CoopOpKind.Open, Kind = CoopKind.Help, What = "구리 3개", Item = "CopperOre", Count = 3, Need = 1
+            }, Online3(), 15f).RequestId;
+            board.TryApply(sender.Id, sender.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = helpId }, Online3(), 16f);
+            AIPlanner.OnCoopItemDelivered(sender.Id, receiver.Id, "CopperOre", 3, 20f);
+            bool helpNoDup;
+            using (AIAgent.Enter(receiver))
+                helpNoDup = !AIPlanner.Cur.ItemReceived.HasPending && board.FindRequest(helpId).State == CoopState.Done;
+
+            // 3) Third-party AI intercept -> intercept event + item_received wake
+            AIPlanner.OnGiveInterceptedByOther(sender.Id, third.Id, receiver.Name, "CopperBar", 3, 30f);
+            bool interceptWoke = false;
+            using (AIAgent.Enter(third))
+            {
+                Time.realtimeSinceStartup = 31.8f; Time.frameCount++;
+                AIPlanner.TickItemReceived(w, thirdEnt, 31.8f);
+                bool queued = AIPlanner.PendingTriggerForTest == AIPlanner.ItemReceivedTrigger;
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 1, AIBrain.GoalRevision));
+                AIPlanner.TickPending(w, thirdEnt, 31.8f);
+                string json = TestExecInputs.LastSentReportJson();
+                interceptWoke = queued && json.Contains("\"trigger\":\"item_received\"")
+                    && json.Contains("Gemini이(가) Claude에게 건넨 CopperBar 3개를 내가 대신 주움");
+                AIPlanner.FinishAnswerForTest(w, thirdEnt, 32f);
+            }
+
+            // 4) In-flight report while item_received drains -> follow-up wake fires after completion (not lost),
+            //    and already-answered event produces 0 extra wake.
+            bool inFlightFollowUp = false, consumedNoExtra = false;
+            using (AIAgent.Enter(receiver))
+            {
+                Time.realtimeSinceStartup = 40f; Time.frameCount++;
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 2, AIBrain.GoalRevision));
+                AIPlanner.ReportForTest(w, recvEnt, "periodic");
+                AIPlanner.OnCoopItemDelivered(sender.Id, receiver.Id, "TinOre", 4, 40f);
+                Time.realtimeSinceStartup = 41.8f; Time.frameCount++;
+                AIPlanner.TickItemReceived(w, recvEnt, 41.8f);
+                bool deferredWhileInFlight = AIPlanner.Cur.LightweightWake.PendingItemReceivedSeq > 0
+                    && AIPlanner.PendingTriggerForTest == null;
+                AIPlanner.FinishAnswerForTest(w, recvEnt, 42f);
+                Time.realtimeSinceStartup = 42.1f; Time.frameCount++;
+                AIPlanner.TickItemReceived(w, recvEnt, 42.1f);
+                bool wokeAfter = AIPlanner.PendingTriggerForTest == AIPlanner.ItemReceivedTrigger;
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 3, AIBrain.GoalRevision));
+                AIPlanner.TickPending(w, recvEnt, 42.1f);
+                string json = TestExecInputs.LastSentReportJson();
+                inFlightFollowUp = deferredWhileInFlight && wokeAfter && json.Contains("Gemini에게서 TinOre 4개 건네받음");
+                AIPlanner.FinishAnswerForTest(w, recvEnt, 42.2f);
+
+                // Next tick after event was answered -> 0 extra wake
+                int sendsBefore = UnityWebRequest.SendCalls;
+                AIPlanner.TickItemReceived(w, recvEnt, 43f);
+                AIPlanner.TickPending(w, recvEnt, 43f);
+                consumedNoExtra = UnityWebRequest.SendCalls == sendsBefore && AIPlanner.PendingTriggerForTest == null;
+            }
+
+            check(normalWoke && helpNoDup && interceptWoke && inFlightFollowUp && consumedNoExtra,
+                $"COOP-EX-8 E18-1 item_received & intercept: normal={normalWoke} helpNoDup={helpNoDup} intercept={interceptWoke} followUp={inFlightFollowUp} noExtra={consumedNoExtra}");
+        }
+        finally
+        {
+            AIAgent.All = old;
+            Harness.Reset();
+        }
+    }
+
+    // E18-3: Single @name wakes pure-hold peer outside coop with 1-hop block (preserved across retry & host_said piggyback),
+    // defers during in-flight delivery, drops cleanly in combat without spending cooldown, survives 409 retry, and preserves E8.
+    private static void ScenarioE18DirectMentionHoldWake(Action<bool, string> check)
+    {
+        var old = AIAgent.All;
+        void Setup(out AIAgent speaker, out AIAgent peer, out AIAgent worker)
+        {
+            Harness.Reset();
+            speaker = AIAgent.Cur; // gemini
+            peer = new AIAgent { Id = "gpt", Name = "ChatGPT" };
+            worker = new AIAgent { Id = "claude", Name = "Claude" };
+            AIAgent.All = new[] { speaker, peer, worker };
+            AIPlanner.CoopOnlineForTest = Online3();
+            using (AIAgent.Enter(speaker)) { AIPlanner.Auto = true; AIPlanner.Cur.HeldWatch = true; AIGoals.Goal = new AIGoal(); }
+            using (AIAgent.Enter(peer)) { AIPlanner.Auto = true; AIPlanner.Cur.HeldWatch = true; AIGoals.Goal = new AIGoal(); }
+            using (AIAgent.Enter(worker)) { AIPlanner.Auto = true; AIPlanner.Cur.HeldWatch = false; AIGoals.Goal = new AIGoal { kind = GoalKind.Gather, item = ObjectID.Wood, count = 5 }; }
+        }
+
+        try
+        {
+            // 1) Direct @ChatGPT wakes held peer (chat_wake); peer's reply @Gemini is blocked by E18 1-hop; working peer / @all ignored.
+            Setup(out var spk, out var peer, out var worker);
+            var w = Harness.World;
+            var spkEnt = AIPlayerSpikeMod.ServerPlayerOf(spk);
+            var peerEnt = AIPlayerSpikeMod.ServerPlayerOf(peer);
+            Time.realtimeSinceStartup = 10f; Time.frameCount++;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 1, AIBrain.GoalRevision, say: "@ChatGPT 구리 좀 줄 수 있어?"));
+            AIPlanner.ReportForTest(w, spkEnt, "periodic");
+            AIPlanner.FinishAnswerForTest(w, spkEnt, 10.1f);
+            bool case1Woke = false, case1HopBlocked = false;
+            using (AIAgent.Enter(peer))
+            {
+                bool queued = AIPlanner.PendingTriggerForTest == AIPlanner.ChatWakeTrigger;
+                Time.realtimeSinceStartup = 10.5f; Time.frameCount++;
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 1, AIBrain.GoalRevision, say: "@Gemini 응 줄 수 있어!"));
+                AIPlanner.TickPending(w, peerEnt, 10.5f);
+                string json = TestExecInputs.LastSentReportJson();
+                case1Woke = queued && AIPlanner.Cur.Delivery?.IsDirectChatWakeOrigin == true
+                    && json.Contains("\"trigger\":\"chat_wake\"") && json.Contains("@ChatGPT 구리 좀 줄 수 있어?") && !json.Contains("coop_event");
+                AIPlanner.FinishAnswerForTest(w, peerEnt, 10.6f);
+            }
+            case1HopBlocked = AIPlanner.PendingTriggerForTest == null && AIPlanner.Cur.LightweightWake.DirectChatSeq == 0;
+
+            // 2) Rejected chat_wake reply -> AskAgainNow retry 2nd reply ALSO keeps E18 1-hop block.
+            Setup(out spk, out peer, out worker);
+            spkEnt = AIPlayerSpikeMod.ServerPlayerOf(spk);
+            peerEnt = AIPlayerSpikeMod.ServerPlayerOf(peer);
+            Time.realtimeSinceStartup = 10f; Time.frameCount++;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 1, AIBrain.GoalRevision, say: "@ChatGPT 도와줄래?"));
+            AIPlanner.ReportForTest(w, spkEnt, "periodic");
+            AIPlanner.FinishAnswerForTest(w, spkEnt, 10.1f);
+            bool case2RetryOrigin = false, case2HopBlocked = false;
+            using (AIAgent.Enter(peer))
+            {
+                Time.realtimeSinceStartup = 10.5f; Time.frameCount++;
+                TestExecInputs.QueueJson("{\"error\":\"parse\",\"detail\":\"bad json\"}");
+                AIPlanner.TickPending(w, peerEnt, 10.5f);
+                AIPlanner.FinishAnswerForTest(w, peerEnt, 10.6f);
+                bool queuedRetry = AIPlanner.PendingTriggerForTest == "retry" && AIPlanner.Cur.LightweightWake.ReaskDirectChatOrigin;
+                Time.realtimeSinceStartup = 10.7f; Time.frameCount++;
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 2, AIBrain.GoalRevision, say: "@Gemini 재질문 답이야!"));
+                AIPlanner.TickPending(w, peerEnt, 10.7f);
+                case2RetryOrigin = queuedRetry && AIPlanner.Cur.Delivery?.IsDirectChatWakeOrigin == true;
+                AIPlanner.FinishAnswerForTest(w, peerEnt, 10.8f);
+            }
+            case2HopBlocked = AIPlanner.PendingTriggerForTest == null && AIPlanner.Cur.LightweightWake.DirectChatSeq == 0;
+
+            // 3) host_said piggyback carrying direct mention -> reply ALSO keeps E18 1-hop block.
+            Setup(out spk, out peer, out worker);
+            spkEnt = AIPlayerSpikeMod.ServerPlayerOf(spk);
+            peerEnt = AIPlayerSpikeMod.ServerPlayerOf(peer);
+            Time.realtimeSinceStartup = 10f; Time.frameCount++;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 1, AIBrain.GoalRevision, say: "@ChatGPT 어디야?"));
+            AIPlanner.ReportForTest(w, spkEnt, "periodic");
+            AIPlanner.FinishAnswerForTest(w, spkEnt, 10.1f);
+            bool case3PiggybackOrigin = false, case3HopBlocked = false;
+            using (AIAgent.Enter(peer))
+            {
+                Time.realtimeSinceStartup = 10.5f; Time.frameCount++;
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 1, AIBrain.GoalRevision, say: "@Gemini 기지야!", order: "answered"));
+                AIPlanner.OnHostSaid(w, peerEnt, "안녕", direct: true);
+                case3PiggybackOrigin = AIPlanner.Cur.Delivery?.Trigger == "host_said" && AIPlanner.Cur.Delivery?.IsDirectChatWakeOrigin == true;
+                AIPlanner.FinishAnswerForTest(w, peerEnt, 10.6f);
+            }
+            case3HopBlocked = AIPlanner.PendingTriggerForTest == null && AIPlanner.Cur.LightweightWake.DirectChatSeq == 0;
+
+            // 4) In-flight report when @ChatGPT arrives: stays hold -> follow-up chat_wake; leaves hold (set) -> 0 send & 0 cooldown spent.
+            Setup(out spk, out peer, out worker);
+            spkEnt = AIPlayerSpikeMod.ServerPlayerOf(spk);
+            peerEnt = AIPlayerSpikeMod.ServerPlayerOf(peer);
+            bool case4StayHoldWoke = false, case4LeftHoldNoSpend = false;
+            using (AIAgent.Enter(peer))
+            {
+                Time.realtimeSinceStartup = 10f; Time.frameCount++;
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 1, AIBrain.GoalRevision));
+                AIPlanner.ReportForTest(w, peerEnt, "periodic");
+            }
+            Time.realtimeSinceStartup = 10.1f; Time.frameCount++;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 1, AIBrain.GoalRevision, say: "@ChatGPT 잠깐 볼래?"));
+            AIPlanner.ReportForTest(w, spkEnt, "periodic");
+            AIPlanner.FinishAnswerForTest(w, spkEnt, 10.2f);
+            using (AIAgent.Enter(peer))
+            {
+                bool deferred = AIPlanner.Cur.LightweightWake.DirectChatSeq > 0 && AIPlanner.PendingTriggerForTest == null;
+                AIPlanner.FinishAnswerForTest(w, peerEnt, 10.3f);
+                Time.realtimeSinceStartup = 10.4f; Time.frameCount++;
+                AIPlanner.TickDirectChatWake(10.4f);
+                case4StayHoldWoke = deferred && AIPlanner.PendingTriggerForTest == AIPlanner.ChatWakeTrigger;
+            }
+            // 4b: peer leaves hold via set -> 0 send & 0 cooldown spent (next @ChatGPT after returning to hold wakes immediately)
+            Setup(out spk, out peer, out worker);
+            spkEnt = AIPlayerSpikeMod.ServerPlayerOf(spk);
+            peerEnt = AIPlayerSpikeMod.ServerPlayerOf(peer);
+            using (AIAgent.Enter(peer))
+            {
+                Time.realtimeSinceStartup = 10f; Time.frameCount++;
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("set", 1, AIBrain.GoalRevision, extraFields: "\"goal\":{\"do\":\"explore\"}"));
+                AIPlanner.ReportForTest(w, peerEnt, "periodic");
+            }
+            Time.realtimeSinceStartup = 10.1f; Time.frameCount++;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 1, AIBrain.GoalRevision, say: "@ChatGPT 잠깐"));
+            AIPlanner.ReportForTest(w, spkEnt, "periodic");
+            AIPlanner.FinishAnswerForTest(w, spkEnt, 10.2f);
+            using (AIAgent.Enter(peer))
+            {
+                AIPlanner.FinishAnswerForTest(w, peerEnt, 10.3f);
+                AIPlanner.TickDirectChatWake(10.4f);
+                bool clearedOnSet = AIPlanner.PendingTriggerForTest == null && AIPlanner.Cur.LightweightWake.DirectChatSeq == 0;
+                // Peer returns to pure hold right away (within 25s) -> cooldown was NOT spent, so a fresh @ChatGPT wakes immediately!
+                AIPlanner.Cur.Plan.Clear();
+                AIGoals.Goal = new AIGoal();
+                AIPlanner.Cur.HeldWatch = true;
+                case4LeftHoldNoSpend = clearedOnSet;
+            }
+            Time.realtimeSinceStartup = 12f; Time.frameCount++;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 2, AIBrain.GoalRevision, say: "@ChatGPT 이제 한가해?"));
+            AIPlanner.ReportForTest(w, spkEnt, "periodic");
+            AIPlanner.FinishAnswerForTest(w, spkEnt, 12.1f);
+            using (AIAgent.Enter(peer))
+                case4LeftHoldNoSpend &= AIPlanner.PendingTriggerForTest == AIPlanner.ChatWakeTrigger;
+
+            // 5) Combat before ChatWakeSendNow -> immediate discard with 0 send & 0 cooldown spent.
+            Setup(out spk, out peer, out worker);
+            spkEnt = AIPlayerSpikeMod.ServerPlayerOf(spk);
+            peerEnt = AIPlayerSpikeMod.ServerPlayerOf(peer);
+            Time.realtimeSinceStartup = 10f; Time.frameCount++;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 1, AIBrain.GoalRevision, say: "@ChatGPT 여기 봐"));
+            AIPlanner.ReportForTest(w, spkEnt, "periodic");
+            AIPlanner.FinishAnswerForTest(w, spkEnt, 10.1f);
+            bool case5CombatDiscard = false;
+            using (AIAgent.Enter(peer))
+            {
+                AIBrain.SetInCombatForTest(true);
+                int sendsBefore = UnityWebRequest.SendCalls;
+                Time.realtimeSinceStartup = 10.2f; Time.frameCount++;
+                AIPlanner.TickPending(w, peerEnt, 10.2f);
+                case5CombatDiscard = UnityWebRequest.SendCalls == sendsBefore && AIPlanner.PendingTriggerForTest == null
+                    && AIPlanner.Cur.LightweightWake.DirectChatSeq == 0;
+                AIBrain.SetInCombatForTest(false);
+            }
+            // Fresh @ChatGPT at 12s (within 25s) still wakes because combat discard spent 0 cooldown!
+            Time.realtimeSinceStartup = 12f; Time.frameCount++;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 2, AIBrain.GoalRevision, say: "@ChatGPT 전투 끝났어?"));
+            AIPlanner.ReportForTest(w, spkEnt, "periodic");
+            AIPlanner.FinishAnswerForTest(w, spkEnt, 12.1f);
+            using (AIAgent.Enter(peer))
+                case5CombatDiscard &= AIPlanner.PendingTriggerForTest == AIPlanner.ChatWakeTrigger;
+
+            // 6) 409 busy on chat_wake -> retries at now+5f without self-cooldown block (DirectChatConsumed == true).
+            Setup(out spk, out peer, out worker);
+            spkEnt = AIPlayerSpikeMod.ServerPlayerOf(spk);
+            peerEnt = AIPlayerSpikeMod.ServerPlayerOf(peer);
+            Time.realtimeSinceStartup = 10f; Time.frameCount++;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 1, AIBrain.GoalRevision, say: "@ChatGPT 도와줘"));
+            AIPlanner.ReportForTest(w, spkEnt, "periodic");
+            AIPlanner.FinishAnswerForTest(w, spkEnt, 10.1f);
+            bool case6Retry409 = false;
+            using (AIAgent.Enter(peer))
+            {
+                Time.realtimeSinceStartup = 10.5f; Time.frameCount++;
+                TestExecInputs.QueueError(UnityWebRequest.Result.ProtocolError, 409, "Conflict", "{\"error\":\"busy\"}");
+                AIPlanner.TickPending(w, peerEnt, 10.5f);
+                AIPlanner.FinishAnswerForTest(w, peerEnt, 10.6f);
+                bool queued409 = AIPlanner.PendingTriggerForTest == AIPlanner.ChatWakeTrigger && AIPlanner.Cur.LightweightWake.DirectChatConsumed;
+                Time.realtimeSinceStartup = 16f; Time.frameCount++;
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 2, AIBrain.GoalRevision));
+                int sendsBefore = UnityWebRequest.SendCalls;
+                AIPlanner.TickPending(w, peerEnt, 16f);
+                case6Retry409 = queued409 && UnityWebRequest.SendCalls == sendsBefore + 1
+                    && AIPlanner.Cur.Delivery?.Trigger == AIPlanner.ChatWakeTrigger;
+                AIPlanner.FinishAnswerForTest(w, peerEnt, 16.2f);
+            }
+
+            // 7) Active coop shared between speaker and peer: E8 coop_update fires once (0 E18 chat_wake),
+            //    and peer's reply say STILL wakes speaker via E8 (E8 preserved!).
+            Setup(out spk, out peer, out worker);
+            spkEnt = AIPlayerSpikeMod.ServerPlayerOf(spk);
+            peerEnt = AIPlayerSpikeMod.ServerPlayerOf(peer);
+            var board = AIPlanner.CoopBoardForTests;
+            string escId = board.TryApply(spk.Id, spk.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "동행" }, Online3(), 1f).RequestId;
+            board.TryApply(peer.Id, peer.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = escId }, Online3(), 2f);
+            board.DrainReadyAlerts(spk.Id, 3f);
+            board.DrainReadyAlerts(peer.Id, 3f);
+            Time.realtimeSinceStartup = 10f; Time.frameCount++;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 1, AIBrain.GoalRevision, say: "@ChatGPT 출발하자"));
+            AIPlanner.ReportForTest(w, spkEnt, "periodic");
+            AIPlanner.FinishAnswerForTest(w, spkEnt, 10.1f);
+            bool case7E8Only = false, case7E8ReplyPreserved = false;
+            using (AIAgent.Enter(peer))
+            {
+                bool noDirectWake = AIPlanner.PendingTriggerForTest == null && AIPlanner.Cur.LightweightWake.DirectChatSeq == 0;
+                Time.realtimeSinceStartup = 10.5f; Time.frameCount++;
+                AIPlanner.TickCoop(w, peerEnt, 10.5f);
+                case7E8Only = noDirectWake && AIPlanner.PendingTriggerForTest == AIPlanner.CoopTrigger
+                    && AIPlanner.Cur.CoopAlert.Pending.Any(e => e.EventKind == "chat_wake");
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 1, AIBrain.GoalRevision, say: "@Gemini 그래 출발하자!"));
+                AIPlanner.TickPending(w, peerEnt, 10.5f);
+                AIPlanner.FinishAnswerForTest(w, peerEnt, 10.6f);
+            }
+            Time.realtimeSinceStartup = 11f; Time.frameCount++;
+            AIPlanner.TickCoop(w, spkEnt, 11f);
+            case7E8ReplyPreserved = AIPlanner.PendingTriggerForTest == AIPlanner.CoopTrigger
+                && AIPlanner.Cur.CoopAlert.Pending.Any(e => e.EventKind == "chat_wake");
+
+            check(case1Woke && case1HopBlocked && case2RetryOrigin && case2HopBlocked
+                && case3PiggybackOrigin && case3HopBlocked && case4StayHoldWoke && case4LeftHoldNoSpend
+                && case5CombatDiscard && case6Retry409 && case7E8Only && case7E8ReplyPreserved,
+                $"COOP-EX-9 E18-3 direct @name hold wake: c1=({case1Woke},{case1HopBlocked}) c2=({case2RetryOrigin},{case2HopBlocked}) c3=({case3PiggybackOrigin},{case3HopBlocked}) c4=({case4StayHoldWoke},{case4LeftHoldNoSpend}) c5={case5CombatDiscard} c6={case6Retry409} c7=({case7E8Only},{case7E8ReplyPreserved})");
+        }
+        finally
+        {
+            AIAgent.All = old;
+            Harness.Reset();
+        }
+    }
+
+    // Gate 2 regressions: (A) 2 consecutive rejected chat_wake answers stop without infinite re-queue;
+    // (B) refusedAll retry keeps E18 1-hop; (C) BindPlanLimits retry keeps E18 1-hop;
+    // (D) direct @mention arriving while host_said is already pending keeps E18 1-hop;
+    // (E) held chat_wake discarded on combat before dispatch spends 0 cooldown;
+    // (F) 3-member active escort OnCoopDown includes other partners in activeCoopPeers (help keeps requester only).
+    private static void ScenarioGate2Regressions(Action<bool, string> check)
+    {
+        var old = AIAgent.All;
+        void Setup(out AIAgent spk, out AIAgent peer, out AIAgent third)
+        {
+            Harness.Reset();
+            spk = AIAgent.Cur; // gemini
+            peer = new AIAgent { Id = "gpt", Name = "ChatGPT" };
+            third = new AIAgent { Id = "claude", Name = "Claude" };
+            AIAgent.All = new[] { spk, peer, third };
+            AIPlanner.CoopOnlineForTest = Online3();
+            using (AIAgent.Enter(spk)) { AIPlanner.Auto = true; AIPlanner.Cur.HeldWatch = true; AIGoals.Goal = new AIGoal(); }
+            using (AIAgent.Enter(peer)) { AIPlanner.Auto = true; AIPlanner.Cur.HeldWatch = true; AIGoals.Goal = new AIGoal(); }
+            using (AIAgent.Enter(third)) { AIPlanner.Auto = true; AIPlanner.Cur.HeldWatch = true; AIGoals.Goal = new AIGoal(); }
+        }
+
+        try
+        {
+            // A) 2 consecutive rejected chat_wake answers -> TickDirectChatWake clears with 0 infinite re-queue.
+            Setup(out var spk, out var peer, out var third);
+            var w = Harness.World;
+            var spkEnt = AIPlayerSpikeMod.ServerPlayerOf(spk);
+            var peerEnt = AIPlayerSpikeMod.ServerPlayerOf(peer);
+            Time.realtimeSinceStartup = 10f; Time.frameCount++;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 1, AIBrain.GoalRevision, say: "@ChatGPT 안녕"));
+            AIPlanner.ReportForTest(w, spkEnt, "periodic");
+            AIPlanner.FinishAnswerForTest(w, spkEnt, 10.1f);
+            bool caseANoLoop = false;
+            using (AIAgent.Enter(peer))
+            {
+                Time.realtimeSinceStartup = 10.5f; Time.frameCount++;
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 99, AIBrain.GoalRevision)); // mismatch #1 -> retry
+                AIPlanner.TickPending(w, peerEnt, 10.5f);
+                AIPlanner.FinishAnswerForTest(w, peerEnt, 10.6f);
+                bool queuedRetry = AIPlanner.PendingTriggerForTest == "retry";
+                Time.realtimeSinceStartup = 10.7f; Time.frameCount++;
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 99, AIBrain.GoalRevision)); // mismatch #2 -> Lost, no retry
+                AIPlanner.TickPending(w, peerEnt, 10.7f);
+                AIPlanner.FinishAnswerForTest(w, peerEnt, 10.8f);
+                int sendsBefore = UnityWebRequest.SendCalls;
+                Time.realtimeSinceStartup = 11f; Time.frameCount++;
+                AIPlanner.TickDirectChatWake(11f);
+                AIPlanner.TickPending(w, peerEnt, 11f);
+                caseANoLoop = queuedRetry && AIPlanner.PendingTriggerForTest == null
+                    && AIPlanner.Cur.LightweightWake.DirectChatSeq == 0 && UnityWebRequest.SendCalls == sendsBefore;
+            }
+
+            // B) refusedAll retry keeps E18 1-hop block.
+            Setup(out spk, out peer, out third);
+            spkEnt = AIPlayerSpikeMod.ServerPlayerOf(spk);
+            peerEnt = AIPlayerSpikeMod.ServerPlayerOf(peer);
+            Time.realtimeSinceStartup = 10f; Time.frameCount++;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 1, AIBrain.GoalRevision, say: "@ChatGPT 도와줄래?"));
+            AIPlanner.ReportForTest(w, spkEnt, "periodic");
+            AIPlanner.FinishAnswerForTest(w, spkEnt, 10.1f);
+            bool caseBRefusedAllHop = false;
+            using (AIAgent.Enter(peer))
+            {
+                AIPlanner.TestCheckGoalHook = (d, item, count) => d == "explore" ? "지금 탐험 불가" : null;
+                Time.realtimeSinceStartup = 10.5f; Time.frameCount++;
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("set", 1, AIBrain.GoalRevision, say: "@Gemini 첫 답", extraFields: "\"goal\":{\"do\":\"explore\"}"));
+                AIPlanner.TickPending(w, peerEnt, 10.5f);
+                AIPlanner.FinishAnswerForTest(w, peerEnt, 10.6f);
+                AIPlanner.TestCheckGoalHook = null;
+                bool retryCarried = AIPlanner.PendingTriggerForTest == "retry" && AIPlanner.Cur.LightweightWake.ReaskDirectChatOrigin;
+                Time.realtimeSinceStartup = 10.7f; Time.frameCount++;
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 2, AIBrain.GoalRevision, say: "@Gemini 거절 재질문 답"));
+                AIPlanner.TickPending(w, peerEnt, 10.7f);
+                caseBRefusedAllHop = retryCarried && AIPlanner.Cur.Delivery?.IsDirectChatWakeOrigin == true;
+                AIPlanner.FinishAnswerForTest(w, peerEnt, 10.8f);
+            }
+            caseBRefusedAllHop &= AIPlanner.PendingTriggerForTest == null && AIPlanner.Cur.LightweightWake.DirectChatSeq == 0;
+
+            // C) BindPlanLimits retry keeps E18 1-hop block.
+            Setup(out spk, out peer, out third);
+            spkEnt = AIPlayerSpikeMod.ServerPlayerOf(spk);
+            peerEnt = AIPlayerSpikeMod.ServerPlayerOf(peer);
+            Time.realtimeSinceStartup = 10f; Time.frameCount++;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 1, AIBrain.GoalRevision, say: "@ChatGPT 구리 캐줄래?"));
+            AIPlanner.ReportForTest(w, spkEnt, "periodic");
+            AIPlanner.FinishAnswerForTest(w, spkEnt, 10.1f);
+            bool caseCBindLimitHop = false;
+            using (AIAgent.Enter(peer))
+            {
+                AIPlanner.Orders.Add(new HostOrder { Id = 1, Text = "구리 최대 10개", State = "따름" }, null);
+                AIPlanner.Orders.Add(new HostOrder { Id = 2, Text = "나무도 모아줘", State = "따름" }, null);
+                Time.realtimeSinceStartup = 10.5f; Time.frameCount++;
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("set", 1, AIBrain.GoalRevision,
+                    extraFields: "\"plan\":[{\"do\":\"gather\",\"item\":\"CopperOre\",\"count\":10,\"max_count\":10}]"));
+                AIPlanner.TickPending(w, peerEnt, 10.5f);
+                AIPlanner.FinishAnswerForTest(w, peerEnt, 10.6f);
+                bool retryCarried = AIPlanner.PendingTriggerForTest == "retry" && AIPlanner.Cur.LightweightWake.ReaskDirectChatOrigin;
+                Time.realtimeSinceStartup = 10.7f; Time.frameCount++;
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 2, AIBrain.GoalRevision, say: "@Gemini 한도 재질문 답"));
+                AIPlanner.TickPending(w, peerEnt, 10.7f);
+                caseCBindLimitHop = retryCarried && AIPlanner.Cur.Delivery?.IsDirectChatWakeOrigin == true;
+                AIPlanner.FinishAnswerForTest(w, peerEnt, 10.8f);
+            }
+            caseCBindLimitHop &= AIPlanner.PendingTriggerForTest == null && AIPlanner.Cur.LightweightWake.DirectChatSeq == 0;
+
+            // D) Direct @mention arriving while host_said is already pending in peer.Inbox preserves E18 1-hop on that host_said.
+            Setup(out spk, out peer, out third);
+            spkEnt = AIPlayerSpikeMod.ServerPlayerOf(spk);
+            peerEnt = AIPlayerSpikeMod.ServerPlayerOf(peer);
+            Time.realtimeSinceStartup = 10f; Time.frameCount++;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 1, AIBrain.GoalRevision, say: "@ChatGPT 어디야?"));
+            AIPlanner.ReportForTest(w, spkEnt, "periodic"); // takes this frame's report turn
+            using (AIAgent.Enter(peer))
+                AIPlanner.OnHostSaid(w, peerEnt, "안녕", direct: true); // deferred into peer.Inbox as pending host_said
+            AIPlanner.FinishAnswerForTest(w, spkEnt, 10.1f); // speaker says @ChatGPT while peer already has pending host_said!
+            bool caseDPendingHostHop = false;
+            using (AIAgent.Enter(peer))
+            {
+                bool seqRecorded = AIPlanner.PendingTriggerForTest == "host_said"
+                    && AIPlanner.Cur.LightweightWake.DirectChatSeq > 0
+                    && !AIPlanner.Cur.LightweightWake.DirectChatWakeQueued;
+                Time.realtimeSinceStartup = 10.5f; Time.frameCount++;
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 1, AIBrain.GoalRevision, say: "@Gemini 기지야!", order: "answered"));
+                AIPlanner.TickPending(w, peerEnt, 10.5f);
+                caseDPendingHostHop = seqRecorded && AIPlanner.Cur.Delivery?.Trigger == "host_said"
+                    && AIPlanner.Cur.Delivery?.IsDirectChatWakeOrigin == true;
+                AIPlanner.FinishAnswerForTest(w, peerEnt, 10.6f);
+            }
+            caseDPendingHostHop &= AIPlanner.PendingTriggerForTest == null && AIPlanner.Cur.LightweightWake.DirectChatSeq == 0;
+
+            // E) Held chat_wake discarded on combat before actual HTTP dispatch spends 0 cooldown.
+            Setup(out spk, out peer, out third);
+            spkEnt = AIPlayerSpikeMod.ServerPlayerOf(spk);
+            peerEnt = AIPlayerSpikeMod.ServerPlayerOf(peer);
+            var writer = ReportSendGuardTests.StartBlockedWriter(out var gate, out var tmpDir);
+            bool caseEHeldNoCooldown = false;
+            try
+            {
+                Time.realtimeSinceStartup = 10f; Time.frameCount++;
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 1, AIBrain.GoalRevision, say: "@ChatGPT 잠깐"));
+                AIPlanner.ReportForTest(w, spkEnt, "periodic");
+                AIPlanner.FinishAnswerForTest(w, spkEnt, 10.1f);
+                using (AIAgent.Enter(peer))
+                {
+                    AIRecords.Writer = writer;
+                    Time.realtimeSinceStartup = 10.5f; Time.frameCount++;
+                    int sendsBefore = UnityWebRequest.SendCalls;
+                    AIPlanner.TickPending(w, peerEnt, 10.5f);
+                    bool heldNotConsumed = AIPlanner.Cur.Delivery?.Held == true && !AIPlanner.Cur.LightweightWake.DirectChatConsumed;
+                    AIBrain.SetInCombatForTest(true);
+                    gate.Set();
+                    writer.Flush(2000);
+                    Time.realtimeSinceStartup = 10.6f; Time.frameCount++;
+                    AIPlanner.TickHeldBranchForTest(10.6f);
+                    caseEHeldNoCooldown = heldNotConsumed && UnityWebRequest.SendCalls == sendsBefore
+                        && AIPlanner.Cur.Delivery == null && AIPlanner.Cur.LightweightWake.DirectChatSeq == 0;
+                    AIBrain.SetInCombatForTest(false);
+                    AIRecords.Writer = AIRecordWriter.Inline;
+                }
+                // Within 25s cooldown window, fresh @ChatGPT wakes immediately because held discard spent 0 cooldown!
+                Time.realtimeSinceStartup = 12f; Time.frameCount++;
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("hold", 2, AIBrain.GoalRevision, say: "@ChatGPT 전투 끝났어?"));
+                AIPlanner.ReportForTest(w, spkEnt, "periodic");
+                AIPlanner.FinishAnswerForTest(w, spkEnt, 12.1f);
+                using (AIAgent.Enter(peer))
+                    caseEHeldNoCooldown &= AIPlanner.PendingTriggerForTest == AIPlanner.ChatWakeTrigger;
+            }
+            finally
+            {
+                ReportSendGuardTests.StopWriter(writer, gate, tmpDir);
+            }
+
+            // F) 3-member active escort OnCoopDown(partner) includes requester + other partner in activeCoopPeers; help keeps requester only.
+            Setup(out spk, out peer, out third);
+            var board = AIPlanner.CoopBoardForTests;
+            HashSet<string> escPeers = null, helpPeers = null;
+            string escId = board.TryApply(spk.Id, spk.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "보스 동행", Need = 2 }, Online3(), 1f).RequestId;
+            board.TryApply(peer.Id, peer.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = escId }, Online3(), 2f);
+            board.TryApply(third.Id, third.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = escId }, Online3(), 2.5f);
+            AIPlanner.TestOnBossDownPeers = (downId, peers) => escPeers = peers;
+            AIPlanner.OnCoopDown(peer.Id, 5f);
+            board.Clear();
+            string helpId = board.TryApply(spk.Id, spk.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Help, What = "도움", Need = 2 }, Online3(), 6f).RequestId;
+            board.TryApply(peer.Id, peer.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = helpId }, Online3(), 7f);
+            board.TryApply(third.Id, third.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = helpId }, Online3(), 7.5f);
+            AIPlanner.TestOnBossDownPeers = (downId, peers) => helpPeers = peers;
+            AIPlanner.OnCoopDown(peer.Id, 8f);
+            bool caseFBossDownPeers = escPeers != null && escPeers.Contains(spk.Id) && escPeers.Contains(third.Id) && !escPeers.Contains(peer.Id)
+                && helpPeers != null && helpPeers.Contains(spk.Id) && !helpPeers.Contains(third.Id);
+
+            check(caseANoLoop && caseBRefusedAllHop && caseCBindLimitHop && caseDPendingHostHop && caseEHeldNoCooldown && caseFBossDownPeers,
+                $"COOP-EX-10 Gate 2 regressions: noLoop={caseANoLoop} refAll={caseBRefusedAllHop} bindLim={caseCBindLimitHop} pendHost={caseDPendingHostHop} heldNoCd={caseEHeldNoCooldown} bossPeers={caseFBossDownPeers}");
         }
         finally
         {

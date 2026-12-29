@@ -1373,3 +1373,157 @@ test('bearing fact line: Turn 1/Turn 2+ placement for movement goals, omitted fo
     env.cleanup();
   }
 });
+
+test('state.body.boss_combat and combat_flee: Turn 1 inclusion, Turn 2 value diff, and Turn 3 clearance notice', () => {
+  const env = makeTmpEnv();
+  try {
+    const surface = createSurfaceMultiturn({
+      root: env.aiPlayers, logsDir: env.logsDir, home: env.home,
+      cfg: { surfaceMultiturn: { on: true, members: ['claude'] } },
+      table: {}, briefRaw,
+    });
+    const mkBody = (id, trigger, bodyExtra) => ({
+      member: 'claude', world: WORLD_ID, report_id: id, goal_rev: 1,
+      report: {
+        wake: { trigger },
+        timeline: [],
+        recent: {},
+        state: {
+          work: { goal_now: { text: '없음', by: 'none' } },
+          body: { me: { hp: '120/240', hunger: 80, tile: '250,-20' }, ...bodyExtra },
+          world: {},
+        },
+      },
+    });
+    const boss1 = 'LarvaHiveBoss HP 4200/5600(75%) · 경과 58초 · 내 즉시 치유 물약 0개 · 연속 쓰러짐 1회 · 허용 호스트 교전 · 보스방 안 · 진입 안전 자리 tile:278,-20';
+    const flee1 = '비상 반대 우회 진행 중(원래 진행 방향 막힘 → tile:265,-38 방향, 선택 앵커 기지, 경과 4초, 위험 지대 통과 중)';
+    const p1 = surface.prepareTurn({
+      body: mkBody(1, 'boss_crisis', { boss_combat: boss1, combat_flee: flee1 }),
+      member: 'claude', memberName: 'Claude', way: 'claude-cli',
+    });
+    assert.equal(p1.isDelta, false);
+    assert.ok(p1.turn.includes(boss1), 'Turn 1 includes boss_combat');
+    assert.ok(p1.turn.includes(flee1), 'Turn 1 includes combat_flee');
+    surface.finishTurn(p1, { ok: true, accepted: true, answer: { decision: 'keep' }, cliSessionId: 'boss-s1', report: { report_id: 1, goal_rev: 1 } });
+
+    const boss2 = 'LarvaHiveBoss HP 2800/5600(50%) · 경과 72초 · 내 즉시 치유 물약 0개 · 연속 쓰러짐 1회 · 허용 호스트 교전 · 보스방 안 · 진입 안전 자리 tile:278,-20';
+    const flee2 = '비상 반대 우회 진행 중(원래 진행 방향 막힘 → tile:270,-35 방향, 선택 앵커 기지, 경과 9초)';
+    const p2 = surface.prepareTurn({
+      body: mkBody(2, 'boss_crisis', { boss_combat: boss2, combat_flee: flee2 }),
+      member: 'claude', memberName: 'Claude', way: 'claude-cli',
+    });
+    assert.equal(p2.isDelta, true);
+    assert.ok(p2.turn.includes('boss_combat') && p2.turn.includes(boss2), p2.turn);
+    assert.ok(p2.turn.includes('combat_flee') && p2.turn.includes(flee2), p2.turn);
+    surface.finishTurn(p2, { ok: true, accepted: true, answer: { decision: 'set', goal: { do: 'home' } }, cliSessionId: 'boss-s1', report: { report_id: 2, goal_rev: 1 } });
+
+    const p3 = surface.prepareTurn({
+      body: mkBody(3, 'periodic', {}),
+      member: 'claude', memberName: 'Claude', way: 'claude-cli',
+    });
+    assert.equal(p3.isDelta, true);
+    assert.ok(p3.turn.includes('boss_combat') && p3.turn.includes('없어짐(해제됨)'), p3.turn);
+    assert.ok(p3.turn.includes('combat_flee') && p3.turn.includes('없어짐(해제됨)'), p3.turn);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('move_track goal remaining distance: goto/home/recover_grave/static hunt/follow host tracked, mobile boss and non-coord goals omitted', () => {
+  const mkRep = (tile, trigger = 'periodic', extraWorld = {}, goalNowWhere = null) => ({
+    wake: { trigger },
+    state: {
+      body: { me: { tile } },
+      world: { base: { where: '본 기지 (0,0), 호스트가 정함' }, ...extraWorld },
+      ...(goalNowWhere !== null ? { work: { goal_now: { where: goalNowWhere } } } : {}),
+    },
+  });
+
+  // 1. goto (31,444) multi-turn progress, min, approach and retreat deltas (where lives in report.state.work.goal_now.where, not side.goal.now)
+  const g0 = updateMoveTrack(null, {
+    report: mkRep('31,344', 'goal_done'),
+    goal: { known: true, now: { do: 'gather', item: 'Wood' } },
+    goalRev: 1,
+  });
+  const g1 = updateMoveTrack(g0.nextTrack, {
+    report: mkRep('31,394', 'periodic', {}, 'tile:31,444'),
+    goal: { known: true, now: { do: 'goto' } },
+    goalRev: 2,
+  });
+  assert.ok(g1.line.includes('; 목표까지 남은 거리: 시작 100칸 → 최소 50칸 → 현재 50칸 (직전 보고보다 목표에 50칸 가까워짐)'), g1.line);
+  const g2 = updateMoveTrack(g1.nextTrack, {
+    report: mkRep('31,384', 'periodic', {}, 'tile:31,444'),
+    goal: { known: true, now: { do: 'goto' } },
+    goalRev: 2,
+  });
+  assert.ok(g2.line.includes('; 목표까지 남은 거리: 시작 100칸 → 최소 50칸 → 현재 60칸 (직전 보고보다 목표에서 10칸 멀어짐)'), g2.line);
+
+  // 2. home uses base coordinate
+  const h1 = updateMoveTrack(null, {
+    report: mkRep('0,40', 'periodic', {}, 'home'),
+    goal: { known: true, now: { do: 'home' } },
+    goalRev: 3,
+  });
+  assert.ok(h1.line.includes('; 목표까지 남은 거리: 시작 40칸 → 최소 40칸 → 현재 40칸 (직전 보고와 목표 거리 같음)'), h1.line);
+
+  // 3. recover_grave uses grave tile coordinate from report.state.work.goal_now.where
+  const r1 = updateMoveTrack(null, {
+    report: mkRep('10,20', 'periodic', {}, 'tile:40,20'),
+    goal: { known: true, now: { do: 'recover_grave' } },
+    goalRev: 4,
+  });
+  assert.ok(r1.line.includes('; 목표까지 남은 거리: 시작 30칸 → 최소 30칸 → 현재 30칸 (직전 보고와 목표 거리 같음)'), r1.line);
+
+  // 4. static arena boss hunt tracks coordinate distance
+  const s1 = updateMoveTrack(null, {
+    report: mkRep('10,50', 'periodic', {}, 'boss:SlimeBoss@10,20'),
+    goal: { known: true, now: { do: 'hunt' } },
+    goalRev: 5,
+  });
+  assert.ok(s1.line.includes('; 목표까지 남은 거리: 시작 30칸 → 최소 30칸 → 현재 30칸 (직전 보고와 목표 거리 같음)'), s1.line);
+
+  // 5. mobile boss (BossLarva) omits coordinate-based remaining distance
+  const m1 = updateMoveTrack(null, {
+    report: mkRep('10,50', 'periodic', {}, 'boss:BossLarva@50,-30'),
+    goal: { known: true, now: { do: 'hunt' } },
+    goalRev: 6,
+  });
+  assert.ok(m1.line.includes('- 이동 경로 관측(기준: 본 기지 (0,0)):'), m1.line);
+  assert.ok(!m1.line.includes('목표까지 남은 거리'), m1.line);
+
+  // 6. follow host tracks host.distance; target change resets start/min
+  const f1 = updateMoveTrack(null, {
+    report: mkRep('0,10', 'periodic', { host: { in_world: true, name: 'Luminous', distance: 25 } }, 'host'),
+    goal: { known: true, now: { do: 'follow' } },
+    goalRev: 7,
+  });
+  assert.ok(f1.line.includes('; 목표까지 남은 거리: 시작 25칸 → 최소 25칸 → 현재 25칸 (직전 보고와 목표 거리 같음)'), f1.line);
+  const f2 = updateMoveTrack(f1.nextTrack, {
+    report: mkRep('0,20', 'periodic', { host: { in_world: true, name: 'Luminous', distance: 12 } }, 'Luminous'),
+    goal: { known: true, now: { do: 'follow' } },
+    goalRev: 7,
+  });
+  assert.ok(f2.line.includes('; 목표까지 남은 거리: 시작 25칸 → 최소 12칸 → 현재 12칸 (직전 보고보다 목표에 13칸 가까워짐)'), f2.line);
+  const fReset = updateMoveTrack(f2.nextTrack, {
+    report: mkRep('0,20', 'periodic', {}, 'tile:0,100'),
+    goal: { known: true, now: { do: 'goto' } },
+    goalRev: 8,
+  });
+  assert.ok(fReset.line.includes('; 목표까지 남은 거리: 시작 80칸 → 최소 80칸 → 현재 80칸'), fReset.line);
+
+  // 7. explore, non-coord goto farm, and AI companion follow (via goal_now.where) remain without goal distance suffix
+  for (const [goalDo, whereVal] of [
+    ['explore', null],
+    ['goto', 'farm'],
+    ['follow', 'claude'],
+    ['follow', 'gpt'],
+  ]) {
+    const res = updateMoveTrack(null, {
+      report: mkRep('10,0', 'periodic', { host: { in_world: true, name: 'Luminous', distance: 15 } }, whereVal),
+      goal: { known: true, now: { do: goalDo } },
+      goalRev: 9,
+    });
+    assert.ok(res.line.includes('- 이동 경로 관측(기준: 본 기지 (0,0)):'), res.line);
+    assert.ok(!res.line.includes('목표까지 남은 거리'), `${goalDo}:${whereVal} should omit goal distance`);
+  }
+});

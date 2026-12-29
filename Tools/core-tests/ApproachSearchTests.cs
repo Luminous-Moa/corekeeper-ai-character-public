@@ -94,6 +94,17 @@ public static class ApproachSearchTests
         string expectedLastWhy = AIWayMemory.EnclosedWords("물 막힘");
         Program.Check(allBad == null && capTried.SequenceEqual(new[] { 11, 22, 33 }) && badStand == 33 && badWhy == expectedLastWhy && anyUnseen,
             $"approach: FirstOfThreeCapped with all 3 stands rejected returns null, keeps reject reason ('{badWhy}') and unseenBlocked ({anyUnseen})");
+
+        // Direct move route rules accept in-window unseen-frontier legs while keeping ShutLeg/noCloser/seen-dead-end rejected.
+        bool directFull = AIDestApproachRules.CanUseDirectMoveRoute(true, partial: false, shutLeg: false, noCloser: false, frontAtEdge: false, nearFront: false, frontUnseen: false);
+        bool directEdge = AIDestApproachRules.CanUseDirectMoveRoute(true, partial: true, shutLeg: false, noCloser: false, frontAtEdge: true, nearFront: false, frontUnseen: false);
+        bool directNearUnseen = AIDestApproachRules.CanUseDirectMoveRoute(true, partial: true, shutLeg: false, noCloser: false, frontAtEdge: true, nearFront: true, frontUnseen: true);
+        bool directInsideUnseen = AIDestApproachRules.CanUseDirectMoveRoute(true, partial: true, shutLeg: false, noCloser: false, frontAtEdge: false, nearFront: true, frontUnseen: true);
+        bool directShut = AIDestApproachRules.CanUseDirectMoveRoute(true, partial: true, shutLeg: true, noCloser: false, frontAtEdge: true, nearFront: false, frontUnseen: true);
+        bool directNoCloser = AIDestApproachRules.CanUseDirectMoveRoute(true, partial: true, shutLeg: false, noCloser: true, frontAtEdge: true, nearFront: false, frontUnseen: true);
+        bool directInsideSeen = AIDestApproachRules.CanUseDirectMoveRoute(true, partial: true, shutLeg: false, noCloser: false, frontAtEdge: false, nearFront: true, frontUnseen: false);
+        Program.Check(directFull && directEdge && directNearUnseen && directInsideUnseen && !directShut && !directNoCloser && !directInsideSeen,
+            $"approach: CanUseDirectMoveRoute 7 combinations full={directFull} edge={directEdge} nearUnseen={directNearUnseen} insideUnseen={directInsideUnseen} shut={directShut} noCloser={directNoCloser} insideSeen={directInsideSeen}");
     }
 
     private sealed class Box

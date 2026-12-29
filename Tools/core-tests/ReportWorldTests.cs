@@ -776,6 +776,12 @@ public static class MemoryOreScene
         Program.Check(AIReportWorld.FarmField(new ReportWorldFacts { Farm = null }, s => s) == nullDefault
             && AIReportWorld.FarmField(null, s => s) == nullDefault,
             "RW6-26 FarmField safely emits default zeroed farm JSON when ReportWorldFacts or Farm is null");
+
+        // 5) last_seen is added at the end of the farm object, the rest unchanged
+        noPlan.Farm.LastSeen = new FarmLastSeen { Plots = 9, AgoSeconds = 210, Empty = 1, Growing = 5, Dry = 2, Ripe = 1, Due = 2, NextRipeSeconds = 45 };
+        Program.Check(AIReportWorld.FarmField(noPlan, s => s) == noPlanJson.Substring(0, noPlanJson.Length - 1)
+                + ",\"last_seen\":{\"plots\":9,\"ago_s\":210,\"empty\":1,\"growing\":5,\"dry\":2,\"ripe\":1,\"due\":2,\"next_ripe_s\":45}}",
+            "RW6-26b FarmField adds last_seen at the end of the farm object when plots out of view were seen");
     }
 
     static void Wiring()
@@ -850,6 +856,8 @@ public static class MemoryOreScene
             && wfgBody.Contains("Dry = s.dry.Count")
             && wfgBody.Contains("Ripe = s.ripe.Count")
             && wfgBody.Contains("NextRipeSeconds = s.nextRipe < 0f ? -1 : (int)math.round(s.nextRipe)")
+            && wfgBody.Contains("LastSeen = f.FarmLastSeen")
+            && gather.Contains("F.FarmLastSeen = AIFarmPlotBook.LastSeen(F.Farm, F.NowT);")
             && wfgBody.Contains("seeds.Add((x.id.ToString(), x.count))")
             && wfgBody.Contains("Seeds = seeds")
             && wfgBody.Contains("SeedsInChests = AIReportStock.FarmSeedsCount(f.Stock)")

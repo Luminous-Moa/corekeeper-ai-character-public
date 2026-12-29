@@ -32,6 +32,7 @@ public static class SalvageBatchTests
         TestTextAndReportPropagation();
         TestGoalSalvageStateSlots();
         TestGoalSalvageStateUnused();
+        TestUnusedGoesOn();
         TestMaintPickPriorityAndScrapBlock();
         TestMaintainOptionsAndUnusedMove();
         TestUnusedGearPlanUseAndWiring();
@@ -256,6 +257,37 @@ public static class SalvageBatchTests
         C(blkRoom == UnusedSalvageStep.Block && bwRoom == StepWhy.BagNoRoom && !sgRoom.IsCompleted
             && sgRoom.PartialDoneWords().Contains("1개 분해 완료"),
             "SB-5g: 0 empty slots with more candidates blocks with BagNoRoom instead of falsely completing");
+    }
+
+    // a salvage of the [안 씀] gear with a count, blocked after 2 of 5 and kept, salvages 3 more
+    static void TestUnusedGoesOn()
+    {
+        PlanStep Unused(int count) => new PlanStep("maintain", null, count, mode: "salvage") { From = "unused" };
+        PlanStep Kept(int count, int done)
+        {
+            var q = new AIPlanQueue(); q.Set("llm:grok#1", new[] { Unused(count) });
+            q.Hold(new StepResult { Outcome = "blocked", Done = done }, 10f); q.ResumeHeld();
+            return q.Current;
+        }
+        C(Kept(5, 2).UseDone == 2 && Kept(5, 2).Copy().UseDone == 2 && Kept(-1, 2).UseDone == 0 && Unused(5).UseDone == 0,
+            "SB-12a: a kept salvage step carries what it salvaged; one without a count and a new plan's step do not");
+
+        var sg = new GoalSalvageState { GoalRev = 12, FromUnused = true, TargetCount = 5, DoneBefore = 2 };
+        int took = 0;
+        while (sg.AdvanceUnusedPhase(nonHeldEmpty: 20, hasUnusedCandidate: true, StepWhy.None, out _) == UnusedSalvageStep.TakeNext && took < 9)
+            sg.RecordTaken(20 + took, "CopperSword", new InventoryStamp(300 + took++, 0, 0, 50, 1, false));
+        bool early = sg.IsCompleted;
+        for (int i = 0; i < took; i++) sg.RecordConfirmed(500 + i, 12, 20 + i, "CopperSword", 1);
+        C(took == 3 && !early && sg.IsCompleted && sg.DoneItems.Count == 3 && sg.DoneInAll == 5 && sg.TotalScrapGained == 3
+            && sg.AdvanceUnusedPhase(nonHeldEmpty: 20, hasUnusedCandidate: true, StepWhy.None, out _) == UnusedSalvageStep.Done,
+            "SB-12b: 2 of 5 done before: 3 more are taken and salvaged, then it is done", $"took={took} done={sg.DoneItems.Count}");
+        string words = AIMaintenanceFacts.RenderGoalDone(new MaintenanceGoalDoneFact(MaintenanceDoneKind.BatchSalvageDone, sg.DoneSlotItems(), null, "", sg.TotalScrapGained, doneBefore: sg.DoneBefore));
+        C(new[] { words, sg.PartialDoneWords() }.All(w => w.Contains("3개") && w.Contains("5개")), "SB-12c: the result tells this time's number and the step's whole", words);
+
+        string planner = ReadS("AIPlanner.cs"), goals = ReadS("AIGoals.cs");
+        C(planner.Contains("AIMaintenance.CarrySalvageDone(st.UseDone);")
+            && planner.Contains("if (st.CarriesDone && st.UseDone >= st.Count) return AIStepRefusal.MetWords(") && goals.Contains("return AIMaintenance.UnusedSalvageDone();"),
+            "SB-12d wiring: the goal's end gives what was salvaged, the step started again gives it to its goal, and one with all of it done is met");
     }
 
     static void TestMaintPickPriorityAndScrapBlock()

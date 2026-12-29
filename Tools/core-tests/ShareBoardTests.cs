@@ -247,5 +247,22 @@ public static class ShareBoardTests
         Program.Check(vi2 == vi1 && vi3 == vi1 + 1 && !ob.IsOreImmuneGone("ore:IronOre@10,20")
             && cleared && !afterClearHas && ob.HasOreGone && vi4 == vi3 + 1,
             $"BOARD-ORE4. immune repeat keeps version, immune->gone bumps version, and ClearOreGone allows re-loss propagation (v={vi1}->{vi2}->{vi3}->{vi4}, cleared={cleared}, hasAfterClear={afterClearHas})");
+
+        // E18-2: FormatMemberWhere & BuildTeam append viewer distance when HasPos=true and keep byte parity when HasPos=false.
+        string wOut = AIShareBoard.FormatMemberWhere("기지 밖 23칸", true, 23f, 0f, -1f, 0f);
+        string wBase = AIShareBoard.FormatMemberWhere("기지 5칸", true, 5f, 0f, -3f, 0f);
+        string wOutpost = AIShareBoard.FormatMemberWhere("전초기지 tile:100,0 4칸", true, 102f, 0f, 0f, 0f);
+        string wNoPos = AIShareBoard.FormatMemberWhere("기지 3칸", false, 10f, 0f, 0f, 0f);
+        string wNan = AIShareBoard.FormatMemberWhere("기지 3칸", true, 10f, 0f, float.NaN, 0f);
+        string wEmpty = AIShareBoard.FormatMemberWhere("", true, 10f, 0f, 0f, 0f);
+        var wb = new ShareBoard();
+        wb.PutMember(new BoardMember { Name = "ChatGPT", Index = 1, Goal = "g", Where = "기지 밖 23칸", X = 23f, Y = 0f, HasPos = true });
+        wb.PutMember(new BoardMember { Name = "Gemini", Index = 2, Goal = "g", Where = "기지 3칸" });
+        var wTeam = AIShareBoard.BuildTeam(wb, "Claude", new HashSet<string>(),
+            new[] { new ShareBase("base", true, 0, 0) }, -20f, 0f, new List<TeamSharedRow>(), null, null);
+        Program.Check(wOut == "기지 밖 23칸(나와 24칸)" && wBase == "기지 5칸(나와 8칸)"
+            && wOutpost == "전초기지 tile:100,0 4칸(나와 102칸)" && wNoPos == "기지 3칸" && wNan == "기지 3칸" && wEmpty == ""
+            && wTeam.Members.Count == 2 && wTeam.Members[0].Where == "기지 밖 23칸(나와 43칸)" && wTeam.Members[1].Where == "기지 3칸",
+            $"BOARD-WHERE1. FormatMemberWhere & BuildTeam viewer distance: out={wOut} base={wBase} outpost={wOutpost} m0={wTeam.Members[0].Where} m1={wTeam.Members[1].Where}");
     }
 }

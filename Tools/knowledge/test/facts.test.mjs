@@ -27,8 +27,32 @@ if (!g.sources.facts) { console.log(`the graph at ${KG} has no facts: build with
 const build = fs.readFileSync(path.join(KG, 'current.txt'), 'utf8').trim();
 const bundles = Object.fromEntries(Object.entries(BUNDLE_KEYS).map(([name, key]) => [key, JSON.parse(fs.readFileSync(path.join(KG, build, 'facts', `${name}.json`), 'utf8'))]));
 console.log(`graph ${KG}: facts ${JSON.stringify({ ...g.sources.facts.count, byBundle: undefined })}`);
-const view0 = (seenId = [], heldId = []) => kg.openView(g, { seenId, heldId, tiles: [], dropSrc: [], dropItem: [] });
-const ALL = view0(Object.values(g.nodes).filter((x) => x.id > 0).map((x) => x.id));   // a character that has seen everything
+const view0 = (seenId = [], heldId = [], extra = {}) => kg.openView(g, { seenId, heldId, tiles: [], dropSrc: [], dropItem: [], ...extra });
+// Build a character view that has experienced every creature, pattern, and variant (for B/C/D/N wording invariants).
+function allExperiencedView() {
+  const seenId = [], foughtId = [], patterns = [], variants = [];
+  const allPats = [
+    'melee', 'jump', 'bossJump', 'charge', 'range', 'mortar', 'explode', 'explodeOnImpact',
+    'touch', 'continuous', 'snake', 'damageObject', 'enrage', 'phase', 'vulnerable',
+    'teleport', 'shield', 'healOther', 'beam', 'ray', 'buried', 'armSlam',
+  ];
+  for (const x of Object.values(g.nodes)) {
+    if (!(x.id > 0)) continue;
+    seenId.push(x.id);
+    if (x.type === 'Creature') {
+      foughtId.push(x.id);
+      for (const p of allPats) patterns.push(`${x.id}:${p}`);
+      for (const s of x.facts?.special?.summons || []) if (s.patternKey) patterns.push(`${x.id}:${s.patternKey}`);
+      for (const rm of x.facts?.special?.runtimeMortars || []) patterns.push(`${x.id}:mortar:${rm.id}`);
+      for (const rp of x.facts?.attacks?.runtimeProjectiles || []) patterns.push(`${x.id}:range:${rp.id}`);
+      if (x.facts?.special?.mortarShot?.projectile?.id > 0) patterns.push(`${x.id}:mortar:${x.facts.special.mortarShot.projectile.id}`);
+      if (x.facts?.special?.hatch?.spawns?.id > 0) patterns.push(`${x.id}:summon:${x.facts.special.hatch.spawns.id}:${x.facts.special.hatch.spawns.variation || 0}`);
+      for (const v of x.variants || []) if (v.var > 0) variants.push(`${x.id}:${v.var}:0`);
+    }
+  }
+  return view0(seenId, [], { foughtId, patterns, variants });
+}
+const ALL = allExperiencedView();   // a character that has experienced everything
 const dev = (id) => text(kg.uses(g, `o:${id}`, null));
 const chr = (id, v = ALL) => text(kg.uses(g, `o:${id}`, v));
 
@@ -63,13 +87,50 @@ for (const o of bundles.attacks.objects) {
 }
 ok(atk > 80 && !atkBad.length, `all ${atk} summarised attacks (variation 0, not switched off) show the extraction's damage${atkBad.length ? `; missing ${atkBad.slice(0, 8).join(', ')}` : ''}`);
 
-console.log('(a) character view: a seen monster opens, an unseen one stays closed');
-const view = view0([3050, 3000, 3020, 5513, 4004], [3180, 8003]);
+console.log('(a) character view: staged experience opening (seen -> fought -> pattern -> variant)');
+// Seen only (no fought, no patterns): outer appearance only, no HP/defense/attacks/patterns/variants.
+const seenOnly = view0([3050, 3000, 3020, 5513, 4004, 1300, 3902], [3180, 8003]);
+const seen3050Only = chr(3050, seenOnly);
+has(seen3050Only, '움직임:', 'seen-only caveling: outer movement visible');
+has(seen3050Only, '전투 정보: 아직 직접 싸워 보지 않아', 'seen-only caveling: neutral guidance');
+hasNot(seen3050Only, /공격\(|체력 510|쫓기 시작 거리|방어 /, 'seen-only caveling: HP/attack/chase hidden');
+const seen3020Only = chr(3020, seenOnly);
+hasNot(seen3020Only, /보스 점프|격노|착지 피해|체력 /, 'seen-only slime boss: boss jump/enrage/HP hidden');
+hasNot(seen3020Only, '상자', 'seen-only boss: chest hidden');
+// Non-combat creatures preserve base/farm/item at seen without combat guidance.
+const seenCow = chr(1300, seenOnly);
+has(seenCow, '가축:', 'seen-only non-combat Cow preserves farm bundle');
+hasNot(seenCow, '아직 직접 싸워 보지 않아', 'non-combat Cow gets no combat guidance');
+const seenMerchant = chr(3902, seenOnly);
+has(seenMerchant, '상인:', 'seen-only non-combat SlimeMerchant preserves base merchant bundle');
+hasNot(seenMerchant, '아직 직접 싸워 보지 않아', 'non-combat SlimeMerchant gets no combat guidance');
+
+// Seen + pattern only (witnessed without fighting): pattern opens independently, HP/chase stay hidden.
+const patOnly = view0([3020], [], { patterns: ['3020:bossJump'] });
+const bossPatOnly = chr(3020, patOnly);
+has(bossPatOnly, '보스 점프: 착지 피해 44, 예고 0.65초', 'pattern-only boss: experienced bossJump opens independently');
+hasNot(bossPatOnly, /격노 때 예고|격노 때 공중|격노:|체력 /, 'pattern-only boss: enrage-derived numbers and HP stay hidden');
+has(bossPatOnly, '몬스터: 아직 직접 싸워 보지 않아 체력·방어력은 모름', 'KG-1: pattern-only o:3020 omits "공격 정보는 모름"');
+hasNot(bossPatOnly, '공격 정보는 모름', 'KG-1: pattern-only o:3020 does not contradict revealed bossJump');
+
+const hivePatOnly = chr(3005, view0([3005], [], { patterns: ['3005:mortar:9300'] }));
+has(hivePatOnly, '몬스터: 아직 직접 싸워 보지 않아 체력·방어력은 모름', 'KG-1: pattern-only o:3005 omits "공격 정보는 모름"');
+hasNot(hivePatOnly, '공격 정보는 모름', 'KG-1: pattern-only o:3005 does not contradict revealed mortarShot');
+has(hivePatOnly, '박격포:', 'KG-1: pattern-only o:3005 still reveals mortarShot');
+
+const hiveSeenOnly = chr(3005, view0([3005]));
+has(hiveSeenOnly, '몬스터: 아직 직접 싸워 보지 않아 체력·방어력·공격 정보는 모름', 'KG-1: pure seen o:3005 keeps "체력·방어력·공격 정보는 모름"');
+
+// Fought + experienced patterns: HP/chase/defense + experienced patterns open, unexperienced stay closed.
+const view = view0([3050, 3000, 3020, 5513, 4004], [3180, 8003], {
+  foughtId: [3050, 3000, 3020],
+  patterns: ['3050:melee', '3000:jump', '3020:bossJump', '3020:enrage'],
+});
 const seen = chr(3050, view);
-has(seen, '공격(근접): 피해 102(보통 난이도; 어려움 2배·캐주얼 절반), 예고 0.35초', 'seen caveling: attack facts');
-has(seen, '몬스터: 체력 510, 공격력 근접 102', 'seen caveling: the old hp/attack line opens too');
-has(seen, '쫓기 시작 거리 8칸', 'seen caveling: chase facts');
-has(text(kg.how(g, 'o:3050', view)), '공격(근접): 피해 102', 'how of a seen monster carries the attack facts too');
+has(seen, '공격(근접): 피해 102(보통 난이도; 어려움 2배·캐주얼 절반), 예고 0.35초', 'fought+melee caveling: attack facts');
+has(seen, '몬스터: 체력 510, 공격력 근접 102', 'fought+melee caveling: hp/attack line opens');
+has(seen, '쫓기 시작 거리 8칸', 'fought caveling: chase facts');
+has(text(kg.how(g, 'o:3050', view)), '공격(근접): 피해 102', 'how of a fought+melee monster carries the attack facts too');
 hasNot(seen, '원본 키', 'character does not get unlabelled raw keys');
 hasNot(seen, 'sourceKey', 'character does not get source keys');
 hasNot(seen, '드롭 표', 'drop table stays closed');
@@ -79,12 +140,85 @@ ok(kg.factLines(g, 'o:3061', unseen).length === 0 && kg.stats(g, 'o:3061', unsee
 // open by another way (held) but never seen: a monster's numbers still need "seen"
 hasNot(chr(3180, view), '공격(', 'monster open without being seen (held id): no attack facts');
 hasNot(chr(3180, view), '몬스터: 체력', 'monster open without being seen: no hp line');
-// inside an open monster: chests and spawning stay closed, a seen boss shows its patterns
+// inside an open boss: experienced patterns open, chests and non-combat spawns stay closed
 const seenBoss = chr(3020, view);
-has(seenBoss, '보스 점프: 착지 피해 44, 예고 0.65초', 'P3 seen boss: its jump damage (a calculated, checked value) and pattern');
-has(seenBoss, '격노: 체력이 이 비율 이하가 되면 격노 30%', 'seen boss: enrage condition');
-hasNot(seenBoss, '상자', 'seen boss: the chest it leaves stays closed');
-hasNot(seenBoss, 'SlimeMerchant', 'seen boss: what spawns on its death stays closed');
+has(seenBoss, '보스 점프: 착지 피해 44, 예고 0.65초', 'fought+bossJump boss: jump damage and pattern');
+has(seenBoss, '격노 때 예고', 'fought+bossJump+enrage boss: enraged jump numbers open once enrage is experienced');
+has(seenBoss, '격노: 체력이 이 비율 이하가 되면 격노 30%', 'fought+enrage boss: enrage condition');
+hasNot(seenBoss, '상자', 'boss: chest stays closed');
+hasNot(seenBoss, 'SlimeMerchant', 'boss: non-combat deathSpawn stays closed');
+
+// Cross-leak checks: mortar _halfWhenEnraged, behaviour _capLifts, shared projectile o:9201 shooter list.
+const hiveNoEnrage = view0([3005], [], { foughtId: [3005], patterns: ['3005:mortar:9300'] });
+has(chr(3005, hiveNoEnrage), '박격포:', 'LarvaHiveBoss mortar:9300 opens mortarShot');
+hasNot(chr(3005, hiveNoEnrage), /격노 중에는 쿨다운이 절반|소환·생성물:|산성화된 슬라임 점액|산성 애벌레/, 'LarvaHiveBoss mortar:9300 alone hides enrage half-cd, mortarFloor, and eggHatch summons');
+const hiveFloorSummon = view0([3005, 3004], [], {
+  foughtId: [3005, 3004],
+  patterns: ['3005:mortar:9300', '3005:mortarFloor:9300', '3005:summon:3004:1', '3005:summon:3002:2', '3005:enrage'],
+});
+const hiveText = chr(3005, hiveFloorSummon);
+has(hiveText, '격노 중에는 쿨다운이 절반', 'LarvaHiveBoss with enrage opens half-cd');
+has(hiveText, '박격포 착탄 산성화된 슬라임 점액', 'LarvaHiveBoss mortarFloor:9300 opens acid floor');
+has(hiveText, '알 부화 산성 애벌레(변종 1, 3마리, 확률 33.3%)', 'LarvaHiveBoss summon:3004:1 opens AcidLarva var 1 hatch');
+has(hiveText, '알 부화 거대한 애벌레(변종 2, 항상 추가 1마리)', 'LarvaHiveBoss summon:3002:2 includes guaranteed extra BigLarva var 2');
+hasNot(hiveText, '알 부화 애벌레(', 'unexperienced summon:3001:2 stays hidden');
+
+const bruteNoCharge = view0([3180], [], { foughtId: [3180] });
+has(chr(3180, bruteNoCharge), '한 번에 받는 피해 상한(폭발 피해에는 적용되지 않음) 1', 'fought ShroomanBrute sees damage cap');
+hasNot(chr(3180, bruteNoCharge), '돌진형이라', 'fought ShroomanBrute without charge pattern hides _capLifts');
+const bruteWithCharge = view0([3180], [], { foughtId: [3180], patterns: ['3180:charge'] });
+has(chr(3180, bruteWithCharge), '돌진형이라 기절 중이거나 돌진이 부딪힌 동안은 이 상한이 풀림', 'ShroomanBrute with charge pattern shows _capLifts');
+
+const sharedProjView = view0([9201, 3028, 3058], [], { foughtId: [3028, 3058], patterns: ['3058:range:9201'] });
+const proj9201Text = chr(9201, sharedProjView);
+has(proj9201Text, '말루가즈', 'shared projectile o:9201 lists shooter that experienced range:9201');
+hasNot(proj9201Text, '이그니어스', 'shared projectile o:9201 hides shooter that has not experienced range:9201');
+ok(!kg.factsOpen(g, 'o:9201', view0([9201, 3028, 3058], [], { foughtId: [3028, 3058] })), 'o:9201 facts stay closed when no shooter experienced firing it');
+
+// Special cases: o:3003 (var:0 dup:1 base), o:3090 (BirdBoss summons + var:1), o:3004 (AcidLarva var:1), o:3183 (3162), o:3149 (mortar:6613), o:3190 (9284/9333/3195).
+const larvaBossFought = view0([3003], [], { foughtId: [3003], patterns: ['3003:snake'] });
+has(chr(3003, larvaBossFought), '몸통(뱀):', 'o:3003 (var:0 dup:1) opens snake on fought+snake');
+hasNot(chr(3003, view0([3003])), '몸통(뱀):', 'o:3003 seen-only hides snake');
+const birdBase = view0([3090], [], { foughtId: [3090], patterns: ['3090:beam', '3090:summon:3093:0'] });
+has(chr(3090, birdBase), '소환 하늘 광선', 'o:3090 beam opens BirdBossBeam summon');
+has(chr(3090, birdBase), '소환 치유 수정', 'o:3090 summon:3093:0 opens BirdBossStone summon');
+hasNot(chr(3090, birdBase), '변종 1(', 'o:3090 without variant 1 hides var 1 diff');
+has(chr(3090, view0([3090], [], { foughtId: [3090], variants: ['3090:1:0'] })), '변종 1(', 'o:3090 with variant 1 opens var 1 diff');
+const acidBase = view0([3004, 5513], [], { foughtId: [3004], patterns: ['3004:explodeOnImpact'] });
+has(chr(3004, acidBase), '피해 64', 'o:3004 base explodeOnImpact damage 64');
+hasNot(chr(3004, acidBase), '변종 1(', 'o:3004 without variant 1 hides var 1');
+has(chr(3004, view0([3004, 5513], [], { foughtId: [3004], patterns: ['3004:explodeOnImpact'], variants: ['3004:1:0'] })), '피해 102', 'o:3004 with variant 1 shows 102');
+has(chr(3183, view0([3183], [], { foughtId: [3183], patterns: ['3183:summon:3162:0'] })), '소환 공허 안전 지대', 'o:3183 GiantCicadaBoss summon:3162:0 opens CoreBossVoidImmuneZone');
+has(chr(3149, view0([3149], [], { foughtId: [3149], patterns: ['3149:mortar:6613'] })), '소환 박격포 피해 338', 'o:3149 HydraBossVoid mortar:6613 opens nilipedeMortar damage 338');
+hasNot(chr(3149, view0([3149], [], { foughtId: [3149], patterns: ['3149:mortar:9318'] })), '소환 박격포 피해', 'o:3149 HydraBossVoid does NOT open nilipedeMortar on Nature mortar:9318');
+const robotExp = view0([3190], [], { foughtId: [3190], patterns: ['3190:range:9284', '3190:mortarFloor:9333', '3190:summon:3195:0'] });
+has(chr(3190, robotExp), '공격(원거리): 피해 315', 'o:3190 RobotBoss range:9284 opens ranged attack');
+has(chr(3190, robotExp), '박격포 착탄 화염 바닥', 'o:3190 mortarFloor:9333 opens Napalm floor');
+has(chr(3190, robotExp), '박격포 착탄 공허 추적체', 'o:3190 summon:3195:0 opens RobotBossVoidChaser');
+// Legacy known.json (A3): missing foughtId/patterns/variants keys works cleanly with 0 spoilers.
+const legacyView = kg.openView(g, { version: 1, seenId: [3005], heldId: [], tiles: [], dropSrc: [], dropItem: [] });
+ok(legacyView.fought.size === 0 && legacyView.patterns.size === 0 && legacyView.variants.size === 0, 'A3 legacy known.json initializes empty experience sets');
+hasNot(chr(3005, legacyView), /박격포:|소환·생성물:|격노:|체력 /, 'A3 legacy known.json reveals no unexperienced boss patterns');
+
+// Gate 2 regression checks: roofHole, runtime projectile isolation, non-Creature summon gating, mortarProjectile floor gating
+const hydraNatureRoof = kg.openView(g, { seenId: [3145], foughtId: [3145], patterns: ['3145:mortarFloor:9314'], heldId: [], tiles: [], dropSrc: [], dropItem: [] });
+has(chr(3145, hydraNatureRoof), '지붕 구멍', 'HydraBossNature mortarFloor:9314 renders roofHole in Korean');
+const igneousRt = kg.openView(g, { seenId: [3028], foughtId: [3028], patterns: ['3028:range:9201'], heldId: [], tiles: [], dropSrc: [], dropItem: [] });
+has(chr(3028, igneousRt), '속도(게임 내부 값) 13', 'LavaSlimeBoss range:9201 shows runtime projectile 9201 speed (13)');
+hasNot(chr(3028, igneousRt), /속도\(게임 내부 값\) 5\b/, 'LavaSlimeBoss range:9201 does not leak static projectile 9240 speed (5)');
+hasNot(kg.stats(g, 'o:3028', igneousRt) || '', /LavaSlimeBossProjectile|9240/, 'LavaSlimeBoss stats with range:9201 only does not leak static projectile 9240');
+const hydraVoid6613 = kg.openView(g, { seenId: [3149], foughtId: [3149], patterns: ['3149:mortar:6613'], heldId: [], tiles: [], dropSrc: [], dropItem: [] });
+has(chr(3149, hydraVoid6613), '소환 박격포 피해 338', 'HydraBossVoid mortar:6613 opens nilipedeMortar 338');
+hasNot(chr(3149, hydraVoid6613), /탄 한 발의 피해 170/, 'HydraBossVoid mortar:6613 does not leak static mortarShot 9313 (170)');
+const chaserSeenOnly = kg.openView(g, { seenId: [3195], heldId: [], tiles: [], dropSrc: [], dropItem: [] });
+hasNot(chr(3195, chaserSeenOnly), /소환·생성물:/, 'o:3195 RobotBossVoidChaser (PlaceablePrefab) gates deathSpawn summon until pattern experienced');
+const chaserSummon = kg.openView(g, { seenId: [3195], patterns: ['3195:summon:6612:1'], heldId: [], tiles: [], dropSrc: [], dropItem: [] });
+has(chr(3195, chaserSummon), '소환·생성물:', 'o:3195 RobotBossVoidChaser opens deathSpawn once summon:6612:1 experienced');
+const mortarCastOnly = kg.openView(g, { seenId: [3005, 5513, 9300], patterns: ['3005:mortar:9300'], heldId: [], tiles: [], dropSrc: [], dropItem: [] });
+has(chr(9300, mortarCastOnly), '박격포 탄:', 'mortar projectile o:9300 opens basic mortarProjectile facts when mortar:9300 experienced');
+hasNot(chr(9300, mortarCastOnly), /착탄 자리에 생기는 타일/, 'mortar projectile o:9300 hides spawnTilesOnLand until mortarFloor:9300 experienced');
+const mortarWithFloor = kg.openView(g, { seenId: [3005, 5513, 9300], patterns: ['3005:mortar:9300', '3005:mortarFloor:9300'], heldId: [], tiles: [], dropSrc: [], dropItem: [] });
+has(chr(9300, mortarWithFloor), '착탄 자리에 생기는 타일', 'mortar projectile o:9300 opens spawnTilesOnLand once mortarFloor:9300 experienced');
 
 console.log('non-monster objects: the usual open rule');
 has(chr(5513, view), '밟고 있으면: 슬라임으로 인해 이동 속도 -50.0%', 'seen acid slime floor: what standing on it does');
@@ -377,13 +511,14 @@ has(text(allLines), '다른 몬스터 치유: 초당 치유량 ', 'P3 healOther 
 has(text(allLines), '플레이어의 거리 기반 겨냥 대상에서 빠짐', 'P3 nonHittable');
 
 // The boss health a character reads: the game's rule by the number of players against the four values seen in play, once in a
-// result, and nothing of a boss it has not seen itself
+// result, and nothing of a boss it has not fought itself
 for (const [id, players, hp] of [[3020, 5, 6459], [3003, 5, 14617], [3020, 6, 7205], [3003, 6, 15840]]) {
-  const v = { ...view0([id], []), players };
+  const v = { ...view0([id], [], { foughtId: [id] }), players };
   ok(kg.healthText(g, `o:${id}`, v).includes(`지금 ${players}명이면 ${hp} `), `health of o:${id} with ${players} players is ${hp}`);
+  ok(kg.healthText(g, `o:${id}`, { ...view0([id], []), players }) === '', `seen-only o:${id} hides health`);
 }
 {
-  const v = { ...view0([3020], []), players: 5, hpSeen: new Map([['o:3020', { max: 6459, t: 1797557820 }]]) }, t = text(kg.how(g, 'o:3020', v));
+  const v = { ...view0([3020], [], { foughtId: [3020] }), players: 5, hpSeen: new Map([['o:3020', { max: 6459, t: 1797557820 }]]) }, t = text(kg.how(g, 'o:3020', v));
   has(t, '직접 본 최대 6459', 'the health it saw itself stands beside it');
   hasNot(t, '2459', 'the one-player health is not said again'); hasNot(t, '3688', 'nor the hard one'); hasNot(t, '1230', 'nor the casual one');
   ok(kg.healthText(g, 'o:3005', v) === '', 'a boss not seen: no health');

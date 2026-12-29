@@ -65,6 +65,7 @@ internal static partial class TestGroups
         ("DOOR-SAFE", DoorSafetyTests.Run),
         ("PATH-ROOT", PathRootFixTests.Run),
         ("STALE-OBS", StaleObstacleTests.Run),
+        ("DGP", DestGlobalPathTests.Run),
     };
 
     static readonly (string, Action)[] RootGathering = { ("RF", RootFastTests.Run) };

@@ -212,6 +212,36 @@ public sealed class GraveAskFact
     public bool Heard;
 }
 
+public sealed class BossCombatFact
+{
+    public string BossName = "";
+    public int Hp;
+    public int MaxHp;
+    public float HpPct;
+    public int ElapsedSec;
+    public int InstantHealPotionsLeft;
+    public int ConsecutiveDowns;
+    public BossAllowSource AllowSource;
+    public bool InArena;
+    public int ArenaX;
+    public int ArenaY;
+    public bool HasEntryTile;
+    public int EntryX;
+    public int EntryY;
+    public float ResetRadius;
+}
+
+public sealed class CombatFleeFact
+{
+    public bool Active;
+    public bool EmergencyOppositeDetour;
+    public string AnchorLabel = "";
+    public int DestX;
+    public int DestY;
+    public bool ThroughHazard;
+    public int ElapsedSec;
+}
+
 public sealed class ReportVitalsFacts
 {
     public long Unix;
@@ -219,6 +249,10 @@ public sealed class ReportVitalsFacts
     public HpFact Hp = new HpFact();
     public RecoverySupplyFact Supply;
     public bool CanRecoverGrave;
+    public bool HasBossCombat;
+    public BossCombatFact BossCombat;
+    public bool HasCombatFlee;
+    public CombatFleeFact CombatFlee;
     public List<FightFact> Fights = new List<FightFact>();
     public int FightsMore, LastFightMyDowns;
     public Dictionary<string, (int Fights, int Downs)> FightTally = new Dictionary<string, (int, int)>();
@@ -513,6 +547,48 @@ public static class AIReportVitals
         if (f == null || f.OpenRequests == null || f.OpenRequests.Count == 0) return "";
         string j = AIGraveAsk.Json(f.OpenRequests, f.Unix, esc ?? (s => s ?? ""));
         return j == "" ? "" : $"\"open_requests\":{j},";
+    }
+
+    // Formats the active allowed boss combat summary for state.body.boss_combat; returns null when inactive.
+    public static string BossCombatLine(ReportVitalsFacts f)
+    {
+        if (f == null || !f.HasBossCombat || f.BossCombat == null) return null;
+        var b = f.BossCombat;
+        float clamped = float.IsNaN(b.HpPct) || float.IsInfinity(b.HpPct) ? 0f : Math.Max(0f, Math.Min(1f, b.HpPct));
+        int pct = (int)Math.Round(clamped * 100f);
+        string allowKo;
+        switch (b.AllowSource)
+        {
+            case BossAllowSource.HostEngaged: allowKo = "호스트 교전"; break;
+            case BossAllowSource.SelfHunt: allowKo = "직접 사냥"; break;
+            case BossAllowSource.AllyHunt: allowKo = "동료 사냥 가세"; break;
+            default: allowKo = "허용"; break;
+        }
+        float entrySafeRadius = (AICombatBoss.IsFinite(b.ResetRadius) && b.ResetRadius > 0f ? b.ResetRadius : 20f)
+            + AICombatBoss.ExplicitRetreatExitMarginTiles;
+        bool showEntry = b.HasEntryTile && AICombatBoss.IsBossRetreatGoal(
+            isHome: false,
+            hasDestTile: true,
+            destX: b.EntryX,
+            destY: b.EntryY,
+            arenaX: b.ArenaX,
+            arenaY: b.ArenaY,
+            resetRadius: entrySafeRadius);
+        string bossName = string.IsNullOrEmpty(b.BossName) ? "보스" : b.BossName;
+        string arenaText = b.InArena ? "보스방 안" : "보스방 밖";
+        string entryPart = showEntry ? $" · 진입 안전 자리 tile:{b.EntryX},{b.EntryY}" : "";
+        return $"{bossName} HP {b.Hp}/{b.MaxHp}({pct}%) · 경과 {Math.Max(0, b.ElapsedSec)}초 · 내 즉시 치유 물약 {Math.Max(0, b.InstantHealPotionsLeft)}개 · 연속 쓰러짐 {Math.Max(0, b.ConsecutiveDowns)}회 · 허용 {allowKo} · {arenaText}{entryPart}";
+    }
+
+    // Formats the active emergency opposite-detour flee summary for state.body.combat_flee; returns null otherwise.
+    public static string CombatFleeLine(ReportVitalsFacts f)
+    {
+        if (f == null || !f.HasCombatFlee || f.CombatFlee == null || !f.CombatFlee.Active || !f.CombatFlee.EmergencyOppositeDetour)
+            return null;
+        var cf = f.CombatFlee;
+        string anchor = string.IsNullOrEmpty(cf.AnchorLabel) ? "" : $", 선택 앵커 {cf.AnchorLabel}";
+        string hazard = cf.ThroughHazard ? ", 위험 지대 통과 중" : "";
+        return $"비상 반대 우회 진행 중(원래 진행 방향 막힘 → tile:{cf.DestX},{cf.DestY} 방향{anchor}, 경과 {Math.Max(0, cf.ElapsedSec)}초{hazard})";
     }
 
     public static string BridgeJson(ReportVitalsFacts f, Func<string, string> esc)

@@ -15,7 +15,7 @@ public static class MemKnownTickTests
     private static AISqlite Ro(string path) => AISqlite.Open(path, create: false, readOnly: true);
     private static List<string[]> Rows(string path, string sql, params object[] a) { using (var c = Ro(path)) return c.Rows(sql, a); }
 
-    public static void Run() { Ticks(); Wiring(); HoldWiring(); WalkingStation(); TwoTiles(); AvoidFromFile(); BeforeAttach(); ChestReadDedup(); }
+    public static void Run() { Ticks(); Wiring(); HoldWiring(); WalkingStation(); TwoTiles(); AvoidFromFile(); BeforeAttach(); ChestReadDedup(); CreatureExperience(); }
 
     // known.json's dictionaries by AIKnowledge.Note's rule (insertion order kept: the file's seenId order)
     private sealed class FileModel
@@ -213,6 +213,105 @@ WHERE z.kind = 'avoid_zone' AND e.member_id = 'claude' AND e.kind = 'avoid_set' 
           && hooks.Contains("m.chestReadGuard.ClearTile(t.x, t.y);")
           && bas.Contains("if (!_pendingNoted) { _pendingNoted = true; AIBase.NoteOpened(server, _chest); }"),
             "MDB-K8 AIMemSql.Hooks ChestRead/ChestGone and TakeSkill pending note wiring");
+    }
+
+    private static void CreatureExperience()
+    {
+        // 1. AICreaturePatternKey formatting and parsing parity with Tools/knowledge/pattern-keys.mjs
+        C(AICreaturePatternKey.RangeKey(9201) == "range:9201" && AICreaturePatternKey.RangeKey(0) == "range"
+          && AICreaturePatternKey.MortarKey(9300) == "mortar:9300" && AICreaturePatternKey.MortarKey(0) == "mortar"
+          && AICreaturePatternKey.MortarFloorKey(9300) == "mortarFloor:9300" && AICreaturePatternKey.MortarFloorKey(0) == ""
+          && AICreaturePatternKey.SummonKey(3004, 1) == "summon:3004:1" && AICreaturePatternKey.SummonKey(3093) == "summon:3093:0"
+          && AICreaturePatternKey.PatternKeyOf(3005, "mortar:9300") == "3005:mortar:9300"
+          && AICreaturePatternKey.VariantKeyOf(3001, 2, 180) == "3001:2:180",
+            "MDB-K9 AICreaturePatternKey formats canonical pattern and variant keys");
+        C(AICreaturePatternKey.TryParsePattern("3005:mortar:9300", out int pid, out string pat) && pid == 3005 && pat == "mortar:9300"
+          && AICreaturePatternKey.TryParseKeyFast("3005:summon:3004:1", out int fcid, out CreaturePatternKind fkind, out int fa1, out int fa2)
+          && fcid == 3005 && fkind == CreaturePatternKind.Summon && fa1 == 3004 && fa2 == 1
+          && AICreaturePatternKey.Format(CreaturePatternKind.MortarFloor, 9300) == "mortarFloor:9300"
+          && AICreaturePatternKey.TryParseVariant("3001:2:180", out int vid, out int vvar, out int vmelee) && vid == 3001 && vvar == 2 && vmelee == 180
+          && !AICreaturePatternKey.TryParsePattern("bad", out _, out _) && !AICreaturePatternKey.TryParseVariant("3001:2", out _, out _, out _),
+            "MDB-K9 AICreaturePatternKey parses valid pattern/variant/fast keys and rejects malformed keys");
+
+        // 2. AIMemFeed live grants + idempotent attach ExperienceSync (preserves original seenAt, 0 new events on repeat) + SchemaVersion=6 + scope='game'
+        string db = MemProducerTests.NewDb(); var w = MemProducerTests.W(db, sync: true);
+        var f = new AIMemFeed(w, "claude");
+        var names = new Dictionary<int, string> { [3005] = "LarvaHiveBoss", [3004] = "AcidLarva", [3001] = "Larva" };
+
+        // Live pattern-only observation ensures seen without promoting to fought
+        f.SeenOne("LarvaHiveBoss", 3005, 1000);
+        f.Pattern("3005:mortar:9300", 1001);
+        // Live fought + variant
+        f.Fought("AcidLarva", 3004, 1010);
+        f.Variant("3004:1:0", 1010);
+
+        // Attach ExperienceSync (simulates reconnect / memsql.off recovery with original seenAt + new entries)
+        var syncSeen = new HashSet<int>(); var syncFought = new HashSet<int>();
+        var syncPats = new HashSet<string>(StringComparer.Ordinal); var syncVars = new HashSet<string>(StringComparer.Ordinal);
+        var seenList = new List<(int, long)> { (3005, 1000), (3004, 1008), (3001, 1015) };
+        var foughtList = new List<(int, long)> { (3004, 1010), (3001, 1020) };
+        var patList = new List<(string, long)> { ("3005:mortar:9300", 1001), ("3005:mortarFloor:9300", 1005) };
+        var varList = new List<(string, long)> { ("3004:1:0", 1010), ("3001:2:180", 1020) };
+        f.ExperienceSync(seenList, foughtList, patList, varList, id => names[id], syncSeen, syncFought, syncPats, syncVars);
+        w.Flush(2000);
+        long eventsAfterFirst = long.Parse(Rows(db, "SELECT COUNT(*) FROM events WHERE member_id = 'claude'")[0][0]);
+
+        // Repeat ExperienceSync on reconnect with empty in-memory sets -> must insert 0 new events!
+        f.ExperienceSync(seenList, foughtList, patList, varList, id => names[id], new HashSet<int>(), new HashSet<int>(), new HashSet<string>(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal));
+        w.Stop(2000);
+        long eventsAfterRepeat = long.Parse(Rows(db, "SELECT COUNT(*) FROM events WHERE member_id = 'claude'")[0][0]);
+
+        string Grants(string type) => string.Join(" ", Rows(db,
+            "SELECT e.kind || '/' || e.scope || '/' || e.source_id || '@' || g.known_utc FROM knowledge_grants g JOIN entities e ON e.entity_id = g.target_entity WHERE g.member_id = 'claude' AND g.grant_type = ? ORDER BY g.known_utc, e.source_id", type).Select(r => r[0]));
+        string gSeen = Grants("seen"), gFought = Grants("fought"), gPat = Grants("pattern"), gVar = Grants("variant");
+        C(gSeen == "object_kind/game/LarvaHiveBoss@1000 object_kind/game/AcidLarva@1008 object_kind/game/Larva@1015"
+          && gFought == "object_kind/game/AcidLarva@1010 object_kind/game/Larva@1020"
+          && gPat == "creature_pattern/game/3005:mortar:9300@1001 creature_pattern/game/3005:mortarFloor:9300@1005"
+          && gVar == "creature_variant/game/3004:1:0@1010 creature_variant/game/3001:2:180@1020"
+          && eventsAfterRepeat == eventsAfterFirst,
+            $"MDB-K9 creature experience grants in SQLite (scope='game', original seenAt preserved, repeat attach sync inserts 0 events [{eventsAfterFirst}->{eventsAfterRepeat}]) [seen={gSeen}; fought={gFought}; pat={gPat}; var={gVar}]");
+
+        // 3. Source wiring verification for AIKnowledge, AIMemSql.Hooks, AIReportGather, AIExperience, AICombatSense, AICombatBossRead, AICombatScriptSkill
+        string scripts = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "Assets", "AIPlayerSpike", "Scripts"));
+        string kn = File.ReadAllText(Path.Combine(scripts, "AIKnowledge.cs"));
+        string hooks = File.ReadAllText(Path.Combine(scripts, "AIMemSql.Hooks.cs"));
+        string rg = File.ReadAllText(Path.Combine(scripts, "AIReportGather.cs"));
+        string exp = File.ReadAllText(Path.Combine(scripts, "AIExperience.cs"));
+        string sense = File.ReadAllText(Path.Combine(scripts, "AICombatSense.cs"));
+        string boss = File.ReadAllText(Path.Combine(scripts, "AICombatBossRead.cs"));
+        string skill = File.ReadAllText(Path.Combine(scripts, "AICombatScriptSkill.cs"));
+        C(kn.Contains("NoteFought(ObjectID id") && kn.Contains("NotePatternFast(ObjectID id") && kn.Contains("NoteVariant(ObjectID id")
+          && kn.Contains("AllExperience(")
+          && hooks.Contains("m.feed.ExperienceSync(seenExp, fought, patterns, variants, KindName, m.kindsSeen, m.kindsFought, m.patternsKnown, m.variantsKnown);")
+          && rg.Contains("AIKnowledge.Save(false);")
+          && exp.Contains("AICombatExperience.Tick(server, player, now);")
+          && sense.Contains("AICombatExperience.ObserveCombatSense(em, player, st);")
+          && boss.Contains("AICombatExperience.ObserveBossFrame(em, me, boss.E, boss.Id, bossPos, curState, frame.BossEnraged, frame.BossJustTeleported);")
+          && skill.Contains("AICombatExperience.NotePlayerMeleeHit(em, target.E);"),
+            "MDB-K9 creature experience hooks wired across AIKnowledge, AIMemSql.Hooks, AIReportGather, AIExperience, AICombatSense, AICombatBossRead, and AICombatScriptSkill");
+
+        // 4. CE-1 source wiring verification for visible ally combat observation, reconnect reset, and multiplayer melee hit attribution
+        string ce = File.ReadAllText(Path.Combine(scripts, "AICombatExperience.cs"));
+        int nearIdx = skill.IndexOf("if (HasOtherPlayerNear(server, player, target.Pos, 2.5f))", StringComparison.Ordinal);
+        int nearRetIdx = nearIdx >= 0 ? skill.IndexOf("return;", nearIdx, StringComparison.Ordinal) : -1;
+        string nearBlock = (nearIdx >= 0 && nearRetIdx > nearIdx) ? skill.Substring(nearIdx, nearRetIdx - nearIdx) : "";
+        int nonMeleeIdx = ce.IndexOf("private static bool IsNonMeleeAttackState(", StringComparison.Ordinal);
+        int nonMeleeEnd = nonMeleeIdx >= 0 ? ce.IndexOf("\n    }", nonMeleeIdx, StringComparison.Ordinal) : -1;
+        string nonMeleeBlock = (nonMeleeIdx >= 0 && nonMeleeEnd > nonMeleeIdx) ? ce.Substring(nonMeleeIdx, nonMeleeEnd - nonMeleeIdx) : "";
+        C(ce.Contains("CollectVisibleAllies(")
+          && ce.Contains("ProcessVisibleAllyAttackers(")
+          && ce.Contains("public static void ResetCurrent()")
+          && ce.Contains("internal static bool IsAllyPlayer(")
+          && ce.Contains("LandRegistered")
+          && ce.Contains("private struct AllyHurtCursor")
+          && ce.Contains("public float LastTickAt = -1f;")
+          && ce.Contains("if (trk.LastTickAt > 0f && now - trk.LastTickAt > 1.0f)")
+          && ce.Contains("tick <= dmgTick && dmgTick - tick <= 2")
+          && nonMeleeBlock.Contains("StateID.HydraBossBuriedCombat")
+          && exp.Contains("AICombatExperience.ResetCurrent();")
+          && nearBlock.Contains("AICombatExperience.NotePlayerMeleeHit(em, target.E);")
+          && nearBlock.Contains("Unity.Transforms.LocalTransform"),
+            "CE-1 visible ally observation, gap reset, non-melee states, reconnect reset, and multiplayer melee hit attribution wiring");
     }
     private const double AIMemSqlPresence = 30;   // AIMemSql.PresenceEverySecs (AIMemSql is not in the core tests)
 }

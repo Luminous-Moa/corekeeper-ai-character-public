@@ -42,7 +42,11 @@ public static partial class AIBrain
         return rejection;
     }
     private static void Apply(World w, Entity p, float now, AICandidate c) => PickCalls.Add("apply " + c.key);
-    private static void ApplyOrHold(World w, Entity p, float now, AICandidate c, string head) => PickCalls.Add("apply-or-hold " + head);
+    private static AnswerOutcome ApplyOrHold(World w, Entity p, float now, AICandidate c, string head)
+    {
+        PickCalls.Add("apply-or-hold " + head);
+        return AnswerOutcome.ApplyNow;
+    }
 
     internal static void CheckScriptPicks(string area)
     {
@@ -91,6 +95,20 @@ public static partial class AIBrain
             Program.Check(PickCalls.SequenceEqual(expected) && !_needCall
                 && (area != "move" || move.IdleSince == -1f) && (area != "gather" || gather.IdleSince == -1f),
                 area + ": accepted " + kind + " follows its ordinary result path after observation and validation");
+        }
+
+        if (area == "move")
+        {
+            var mv = new MoveRunState(1);
+            var exRun = new WalkingPickRun<MoveRunState>(MovePickWords) { St = mv, Id = 5, Rev = 9 };
+            var exRow = new MoveRow { Kind = "explore", Key = "travel:1,0", ExKey = "exit:1,0", ExitMark = AIExploreJudge.ExitNew, Path = 3, X = 1, Y = 0 };
+            mv.Decide(new[] { exRow }, new MoveRunFacts { Step = GoalKind.Explore, Now = 30f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 100 }, new MoveRunParams());
+            bool beforeRollback = mv.HasUnappliedExitPick && mv.RepeatPickCount == 1 && mv.LoopPickCount == 1;
+            rejection = "gone";
+            bool recheckOk = exRun.Recheck(null, default, 30.5f, new AICandidate { kind = "explore", key = "travel:1,0" }, exRow);
+            rejection = null;
+            Program.Check(beforeRollback && !recheckOk && !mv.HasUnappliedExitPick && mv.RepeatPickCount == 0 && mv.LoopPickCount == 0,
+                "move: stale Recheck rolls back unapplied exit pick (_repN and _loop restored)");
         }
     }
 }

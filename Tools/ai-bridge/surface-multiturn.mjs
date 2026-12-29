@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { clockAbs } from './memrender.mjs';
-import { bearingFromBase, extractReportBase, renderBearingFactLine } from './explore-dir.mjs';
+import { bearingFromBase, extractGoalCoord, extractReportBase, renderBearingFactLine } from './explore-dir.mjs';
 import { DEFAULT_DIRECTION } from './lasting.mjs';
 import { reportTurn } from './recall-loop.mjs';
 import { cutReport } from './select-report.mjs';
@@ -29,6 +29,7 @@ const DEFAULT_MAX_CONTEXT_TOKENS = 115000;
 const DEFAULT_MAX_TURNS = 30;
 const SUPPORTED_WAYS = new Set(['claude-cli', 'anthropic-api', 'codex-cli', 'openai-api', 'gemini-api']);
 const DEFAULT_SURFACE_MEMBERS = ['claude', 'gpt', 'gemini', 'grok'];
+const MOBILE_BOSS_IDS = new Set(['bosslarva']);
 const isCliWay = (w) => w === 'claude-cli' || w === 'codex-cli';
 const isApiWay = (w) => w === 'anthropic-api' || w === 'openai-api' || w === 'gemini-api';
 
@@ -958,6 +959,56 @@ export function updateMoveTrack(prevTrack, {
     }
   }
 
+  const goalWhere = str(report?.state?.work?.goal_now?.where || g.now?.where || g.plan_now?.where);
+  let goalTargetKey = '';
+  let goalTargetXY = null;
+  let goalDistNow = null;
+  if (goalDo === 'home') {
+    goalTargetXY = [base.x, base.y];
+    goalTargetKey = `home:${base.x},${base.y}`;
+    goalDistNow = Math.round(Math.hypot(currXY[0] - base.x, currXY[1] - base.y));
+  } else if (goalDo === 'goto' || goalDo === 'recover_grave' || goalDo === 'hunt') {
+    const bm = goalDo === 'hunt' ? /^boss:([^@\s]+)/i.exec(goalWhere) : null;
+    const isMobileBoss = Boolean(bm && MOBILE_BOSS_IDS.has(bm[1].toLowerCase()));
+    if (!isMobileBoss) {
+      const targetXY = extractGoalCoord(goalWhere, base);
+      if (targetXY) {
+        goalTargetXY = targetXY;
+        goalTargetKey = `xy:${targetXY[0]},${targetXY[1]}`;
+        goalDistNow = Math.round(Math.hypot(currXY[0] - targetXY[0], currXY[1] - targetXY[1]));
+      }
+    }
+  } else if (goalDo === 'follow') {
+    const host = isObj(report?.state?.world?.host) ? report.state.world.host : null;
+    const hostName = str(host?.name);
+    const followsHost = !goalWhere || goalWhere.toLowerCase() === 'host' || (hostName && goalWhere === hostName);
+    if (followsHost && host?.in_world === true && Number.isFinite(host.distance)) {
+      goalTargetKey = 'host';
+      goalDistNow = Math.round(host.distance);
+    }
+  }
+
+  let goalDistStart = null;
+  let goalDistMin = null;
+  let goalDistComparePrev = null;
+  if (goalTargetKey && goalDistNow !== null) {
+    const sameGoalTarget = sameGoalRun
+      && prevActive.goal_target === goalTargetKey
+      && Number.isFinite(prevActive.goal_dist_start)
+      && Number.isFinite(prevActive.goal_dist_min);
+    if (sameGoalTarget) {
+      goalDistStart = prevActive.goal_dist_start;
+      goalDistMin = Math.min(prevActive.goal_dist_min, goalDistNow);
+      goalDistComparePrev = Number.isFinite(prevActive.goal_dist_prev) ? prevActive.goal_dist_prev : goalDistStart;
+    } else {
+      goalDistStart = goalTargetXY
+        ? Math.round(Math.hypot(startXY[0] - goalTargetXY[0], startXY[1] - goalTargetXY[1]))
+        : goalDistNow;
+      goalDistMin = Math.min(goalDistStart, goalDistNow);
+      goalDistComparePrev = goalDistStart;
+    }
+  }
+
   let line = '';
   if (MOVE_REPORT_TRIGGERS.has(trig)) {
     const currB = bearingFromBase(base, currXY[0], currXY[1]);
@@ -971,6 +1022,15 @@ export function updateMoveTrack(prevTrack, {
         : '직전 보고와 기준점 거리 같음';
     const baseName = base.main ? '본 기지' : '코어';
     line = `- 이동 경로 관측(기준: ${baseName} (${base.x},${base.y})): 목표 시작 ${formatMovePoint(base, startXY)} → 최대 도달 ${formatMovePoint(base, maxXY)} → 현재 ${formatMovePoint(base, currXY)} (${deltaWords}, 위치 변위 ${stepDisp}칸)`;
+    if (goalTargetKey && goalDistNow !== null) {
+      const goalDiff = goalDistNow - goalDistComparePrev;
+      const goalDeltaWords = goalDiff < 0
+        ? `직전 보고보다 목표에 ${Math.abs(goalDiff)}칸 가까워짐`
+        : goalDiff > 0
+          ? `직전 보고보다 목표에서 ${goalDiff}칸 멀어짐`
+          : '직전 보고와 목표 거리 같음';
+      line += `; 목표까지 남은 거리: 시작 ${goalDistStart}칸 → 최소 ${goalDistMin}칸 → 현재 ${goalDistNow}칸 (${goalDeltaWords})`;
+    }
   }
 
   const nextTrack = {
@@ -984,6 +1044,12 @@ export function updateMoveTrack(prevTrack, {
       start: startXY,
       max: maxXY,
       prev: [currXY[0], currXY[1]],
+      ...(goalTargetKey && goalDistNow !== null ? {
+        goal_target: goalTargetKey,
+        goal_dist_start: goalDistStart,
+        goal_dist_min: goalDistMin,
+        goal_dist_prev: goalDistNow,
+      } : {}),
     },
   };
   return { nextTrack, line };

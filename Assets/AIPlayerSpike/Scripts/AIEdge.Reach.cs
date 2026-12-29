@@ -323,6 +323,7 @@ public static partial class AIEdge
             if (AIBrain.CombatScriptGuardBreachCooldowns.IsApproachHeld(AIBrain.EntityKey(e), now))
                 return false;
             bool helps = AICombatRules.EvaluateGuardHelp(server, player, e, id, pos, dist, reach, now, AIBrain.CombatScriptRecoveryWait, out var ev);
+            helps = AIBrain.CombatScriptApplyGuardRetreatPolicy(server, player, e, id, pos, dist, reach, now, AIBrain.CombatScriptRecoveryWait, helps, ref ev);
             AIBrain.CombatScriptNoteGuardEval(e, helps, ev);
             if (!helps)
             {

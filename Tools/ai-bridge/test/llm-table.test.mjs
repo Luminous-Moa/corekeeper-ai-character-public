@@ -30,6 +30,8 @@ const RUNNING = {
     front: { way: 'claude-cli', model: 'claude-sonnet-5-5', effort: 'low' },
     roleCheck: { way: 'claude-cli', model: 'claude-sonnet-5-5', effort: 'low' },
     exploreDir: { way: 'claude-cli', model: 'claude-haiku-5-5', effort: 'low' },
+    bossTactic: { way: 'claude-cli', model: 'claude-haiku-5-5', effort: 'low' },
+    moveTactic: { way: 'claude-cli', model: 'claude-haiku-5-5', effort: 'low' },
   },
 };
 ok(same({ characters: defaults().characters, roles: defaults().roles }, RUNNING), 'defaults.json = the running values');
@@ -115,12 +117,22 @@ const bad = [
 ];
 for (const [what, cfg, re] of bad) { const m = throws(() => makeTable(cfg)); ok(m && re.test(m) && !m.includes('\n'), `refused (one line): ${what}`, m); }
 ok(same(Object.keys(EFFORTS).sort(), [...WAYS, ...DECISION_WAYS].sort()), 'an effort list for each way');
-{ // the decision models: only for the role whose question is a choice
+{ // the decision models: only for the roles whose question is a choice
   const entries = DECISION_WAYS.map((way) => ({ way, ...wayDefault('roles', 'exploreDir', way) }));
-  ok(same(entries, [{ way: 'gemini-decision', model: 'gemini-decision-1', effort: 'none' }, { way: 'liquid-decision', model: 'd1.3-ultra', effort: 'none' }])
-    && entries.every((e) => same(makeTable({ roles: { exploreDir: e } }).roles.exploreDir, e) && entryProblem(e, 'exploreDir') === null && modelWarning(e) === null), 'decision models: taken by the role exploreDir with their defaults');
-  ok(entries.every((e) => [throws(() => makeTable({ roles: { front: e } })), throws(() => makeTable({ characters: { claude: e } })), entryProblem(e), entryProblem(e, 'front'), upperStrategyEntryProblem(e)].every((m) => /role:exploreDir에서만/.test(m || '')))
-    && /강도 "low"/.test(entryProblem({ ...entries[0], effort: 'low' }, 'exploreDir')), 'decision models: refused for every other role, a character and the deep thought; effort none only');
+  ok(same(entries, [
+    { way: 'gemini-decision', model: 'gemini-decision-1', effort: 'none' },
+    { way: 'liquid-decision', model: 'd1.3-ultra', effort: 'none' },
+    { way: 'celeris-decision', model: 'celeris-1.1-decision', effort: 'none' },
+  ])
+    && entries.every((e) => same(makeTable({ roles: { exploreDir: e } }).roles.exploreDir, e)
+      && same(makeTable({ roles: { bossTactic: e } }).roles.bossTactic, e)
+      && same(makeTable({ roles: { moveTactic: e } }).roles.moveTactic, e)
+      && entryProblem(e, 'exploreDir') === null && entryProblem(e, 'bossTactic') === null && entryProblem(e, 'moveTactic') === null && modelWarning(e) === null),
+    'decision models: taken by the roles exploreDir, bossTactic and moveTactic with their defaults');
+  ok(entries.every((e) => [throws(() => makeTable({ roles: { front: e } })), throws(() => makeTable({ characters: { claude: e } })), entryProblem(e), entryProblem(e, 'front'), upperStrategyEntryProblem(e)].every((m) => /role:exploreDir·role:bossTactic·role:moveTactic에서만/.test(m || '')))
+    && /강도 "low"/.test(entryProblem({ ...entries[0], effort: 'low' }, 'exploreDir'))
+    && /강도 "low"/.test(entryProblem({ ...entries[0], effort: 'low' }, 'bossTactic'))
+    && /강도 "low"/.test(entryProblem({ ...entries[0], effort: 'low' }, 'moveTactic')), 'decision models: refused for every other role, a character and the deep thought; effort none only');
 }
 
 // ---------------------------------------------------------------- where the config is read

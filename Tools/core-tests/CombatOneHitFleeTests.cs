@@ -173,6 +173,16 @@ public static class CombatOneHitFleeTests
             && wayGate72 && evalGate72,
             $"COHF D2 EvalGate: fresh evaluation and 72% HP + unfit large food parity with Way.Gate (way={wayGate72}, eval={evalGate72})");
 
+        // Full-HP bypass (>= 95%): opens gate even while HoT or RecoveryWait with heal food is active; 94% stays closed
+        Program.Check(AIWayMemory.GateOpen(0.95f, false, hotRunning: true, recoveryWait: false, hasHealFood: true, FP)
+            && AIWayMemory.GateOpen(0.95f, false, hotRunning: false, recoveryWait: true, hasHealFood: true, FP)
+            && !AIWayMemory.GateOpen(0.94f, false, hotRunning: true, recoveryWait: false, hasHealFood: true, FP)
+            && !AIWayMemory.GateOpen(0.94f, false, hotRunning: false, recoveryWait: true, hasHealFood: true, FP)
+            && AIWayMemory.EvalGate(95, 100, hotLeft: 5f, recoveryWait: false, hasHealFood: true, SP, FP)
+            && AIWayMemory.EvalGate(95, 100, hotLeft: 0f, recoveryWait: true, hasHealFood: true, SP, FP)
+            && !AIWayMemory.EvalGate(94, 100, hotLeft: 5f, recoveryWait: false, hasHealFood: true, SP, FP),
+            "COHF D2 GateFullHp: 95% HP opens gate despite HoT or RecoveryWait+healFood; 94% stays closed");
+
         // COH-C3: Hook propagates FleeEarlyHealth on Engage/LeaveNow health flights (not Boss)
         {
             var stH = new CombatScriptState(2u);

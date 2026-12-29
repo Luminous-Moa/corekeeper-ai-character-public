@@ -6,7 +6,7 @@
 
 - 설치·로그인·모델 표 설정은 `../ai-bridge-setup/INSTALL.md`와 `../ai-bridge-setup/setup.cmd`를 쓴다.
   - `setup.cmd init`: 전용 폴더(`%LOCALAPPDATA%\CoreKeeperAIBridge\`), 고정 판 CLI·SDK 설치
-  - `setup.cmd set <캐릭터|role:front|role:roleCheck|role:exploreDir> <방식> [모델] [강도]`: 연결 방식·모델·강도 표 수정. `role:exploreDir`(먼 탐험을 떠날 방향)에만 결정모델 방식 `gemini-decision`·`liquid-decision`도 쓸 수 있다
+  - `setup.cmd set <캐릭터|role:front|role:roleCheck|role:exploreDir|role:bossTactic|role:moveTactic> <방식> [모델] [강도]`: 연결 방식·모델·강도 표 수정. `role:exploreDir`(먼 탐험을 떠날 방향)·`role:bossTactic`(보스전 경계 판정)·`role:moveTactic`(이동 경계 판정, `POST /v1/move-tactic`, `logs/move-tactic.jsonl`)에만 결정모델 방식 `gemini-decision`·`liquid-decision`·`celeris-decision`도 쓸 수 있다(예: `setup.cmd set role:moveTactic celeris-decision`)
   - `setup.cmd login claude` / `setup.cmd login codex` / `setup.cmd key anthropic|openai|gemini|celeris|liquid`: 사용자 창에서 로그인·키 저장
   - `setup.cmd status`: 표와 연결 상태 확인(비밀값 표시 없음)
 - 실행: `../ai-bridge-setup/start-bridge.cmd` (또는 `node bridge.mjs`).

@@ -13,7 +13,11 @@
 //                  -> {ok, ms, kind, world, base, map_hash, prompt_rev, answer|null, raw, error, ...}
 //   POST /v1/explore-dir {v:1, member, world, ask_id, limit_ms, ask, me, reason, needs, last, far, ores}
 //                  -> {ok:true, ask_id, dir:0..7, why, ms, way, model} or {ok:false, ask_id, error, detail} (the mod closing the connection ends the call)
-// - Logs: logs/plan.jsonl, logs/judge.jsonl, logs/explore-dir.jsonl, logs/recall.jsonl, logs/prompts/ (when dump is on).
+//   POST /v1/boss-tactic {v:1, member, world, ask_id, fight_n, limit_ms, trigger, boss, me, path, arena, recent, allowed_blocks}
+//                  -> {ok:true, ask_id, fight_n, block, hold_sec, why, ms, way, model} or {ok:false, ask_id, fight_n, error, detail}
+//   POST /v1/move-tactic {v:1, member, world, ask_id, goal_rev, limit_ms, trigger, goal, me, options, recent, allowed_blocks}
+//                  -> {ok:true, block, hold_sec, why, ask_id, goal_rev, ms, way, model} or {ok:false, error, detail, ask_id, goal_rev, ms, way, model}
+// - Logs: logs/plan.jsonl, logs/judge.jsonl, logs/explore-dir.jsonl, logs/boss-tactic.jsonl, logs/move-tactic.jsonl, logs/recall.jsonl, logs/prompts/ (when dump is on).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -85,9 +89,12 @@ async function start() {
     { createRoleCheck },
     { createFailRecheck, OFF_FILE: FAIL_RECHECK_OFF },
     { createStrategy, MARK_ON: STRAT_ON, MARK_OFF: STRAT_OFF },
+    { createHub, checkHubConfig, MARK_OFF: HUB_OFF },
     { createSurfaceMultiturn, MARK_ON: SURF_ON, MARK_OFF: SURF_OFF },
     { createItemNames },
     { createExploreDir },
+    { createBossTactic },
+    { createMoveTactic },
     { createLlm },
     { configPath, readConfig, makeTable, cliName, waysOf, WAYS, modelWarning, resolvePort },
     { readSecrets, secretValue },
@@ -107,9 +114,12 @@ async function start() {
     import('./role-check.mjs'),
     import('./fail-recheck.mjs'),
     import('./strategy.mjs'),
+    import('./hub.mjs'),
     import('./surface-multiturn.mjs'),
     import('./item-names.mjs'),
     import('./explore-dir.mjs'),
+    import('./boss-tactic.mjs'),
+    import('./move-tactic.mjs'),
     import('./llm/index.mjs'),
     import('./llm/table.mjs'),
     import('./llm/secrets.mjs'),
@@ -160,6 +170,7 @@ async function start() {
   try {
     checkJudgeEffort(cfg, table);
     checkFarmPlanConfig(cfg, table);
+    checkHubConfig(cfg, table);
   } catch (e) {
     console.error(`ai-bridge: ${e.message}`);
     process.exit(1);
@@ -310,6 +321,7 @@ async function start() {
   const FAKE_STRATEGY = process.env.AI_BRIDGE_FAKE_STRATEGY ? (await import(pathToFileURL(path.resolve(process.env.AI_BRIDGE_FAKE_STRATEGY)).href)).default : null;
   const strategyLlmCall = FAKE_STRATEGY
     || (llm ? (o) => llm.call(o) : async () => ({ ok: false, error: 'spawn', detail: 'no strategy llm', text: '', usage: null }));
+  const hubLlmCall = llm ? (o) => llm.call(o) : async () => ({ ok: false, error: 'spawn', detail: 'no hub llm', text: '', usage: null });
   const memberNames = Object.fromEntries(Object.entries(MEMBERS).map(([id, m]) => [id, m.name]));
   const itemNames = createItemNames(game);
   const strategy = createStrategy({
@@ -319,17 +331,28 @@ async function start() {
     wayRecheck: (!FAKE_CHAT && llm) ? (w) => preflight.recheckWay(w) : null,
     lastingOn: () => lasting.on(),
   });
+  const hub = createHub({
+    root: cfg.aiPlayers, logsDir: LOGS, home: HOME, cfg, table, names: memberNames, game, itemNames,
+    llmCall: hubLlmCall,
+    wayReady: llm ? (w) => llm.wayStatus(w) : null,
+    wayRecheck: (!FAKE_CHAT && llm) ? (w) => preflight.recheckWay(w) : null,
+    strategyOnFn: (id) => strategy.on(id),
+    lastingOn: () => lasting.on(),
+  });
+  strategy.setHub(hub);
   if (!FAKE_CHAT && llm) {
     const tableWays = new Set(waysOf(table));
     const farmWays = [
       cfg.farmPlan?.way,
       ...Object.keys(MEMBERS).map((id) => resolveFarmPlanEntry(id, cfg, table).way),
     ];
+    const hubWays = hub.on() ? [hub.settings().way] : [];
     const extraWays = [...new Set([
       ...Object.keys(MEMBERS)
         .filter((id) => strategy.on(id))
         .map((id) => strategy.settings(id).way),
       ...farmWays,
+      ...hubWays,
     ].filter((w) => WAYS.includes(w) && !tableWays.has(w)))];
     if (extraWays.length) await llm.check(extraWays);
   }
@@ -341,17 +364,33 @@ async function start() {
     }).join(', ');
     console.log(`ai-bridge: upper strategy ON (${stratDesc}; files ${STRAT_ON}/${STRAT_OFF} in ${LOGS})`);
   }
+  {
+    const hs = hub.status();
+    if (hs.on) {
+      console.log(`ai-bridge: hub ON (${hs.way}/${hs.model}(${hs.effort})${hs.ready ? '' : `[not-ready:${hs.detail || hs.error}]`}; file ${HUB_OFF} in ${LOGS})`);
+    } else {
+      console.log(`ai-bridge: hub OFF (config hub.on or files ${HUB_OFF}/${STRAT_OFF} in ${LOGS})`);
+    }
+  }
   const surface = createSurfaceMultiturn({ root: cfg.aiPlayers, logsDir: LOGS, home: HOME, cfg, table, briefRaw });
   if (Object.keys(MEMBERS).some((id) => surface.on(id))) {
     console.log(`ai-bridge: surface multiturn ON (${Object.keys(MEMBERS).filter((id) => surface.on(id)).join(',')}; files ${SURF_ON}/${SURF_OFF} in ${LOGS})`);
   }
-  const plan = createPlan({ MEMBERS, cfg, call, game, briefFor, busy, preflight, log, recallLog, selector, promptDump, front, lastJoin, nsobs, memRead, memTime: true, lasting, roleCheck, failRecheck, strategy, surface, sceneRecord, onSideWarnings, multiMember });
+  const plan = createPlan({ MEMBERS, cfg, call, game, briefFor, busy, preflight, log, recallLog, selector, promptDump, front, lastJoin, nsobs, memRead, memTime: true, lasting, roleCheck, failRecheck, strategy, hub, surface, sceneRecord, onSideWarnings, multiMember });
   const judgeLog = (o) => fs.appendFileSync(path.join(LOGS, 'judge.jsonl'), JSON.stringify({ t: new Date().toISOString(), ...o }) + '\n');
   const judge = createJudge({ MEMBERS, cfg, table, call, llm, game, itemNames, home: HOME, aiPlayers: cfg.aiPlayers, busy, preflight, log: judgeLog });
   const exploreLog = (o) => fs.appendFileSync(path.join(LOGS, 'explore-dir.jsonl'), JSON.stringify({ t: new Date().toISOString(), ...o }) + '\n');
   const exploreDir = createExploreDir({ llm: llm || { call: async () => ({ ok: false, error: 'spawn', detail: 'no llm', text: '', usage: null }) }, table, strategy, itemNames, names: memberNames, log: exploreLog });
   { const e = table.roles.exploreDir, st = llm ? llm.status('role:exploreDir') : { ready: false, detail: 'fake' };
     console.log(`ai-bridge: explore direction ${e.way} ${e.model} ${e.effort} ${st.ready ? 'ready' : `NOT READY (${st.detail})`}, log explore-dir.jsonl in ${LOGS}`); }
+  const bossTacticLog = (o) => fs.appendFileSync(path.join(LOGS, 'boss-tactic.jsonl'), JSON.stringify({ t: new Date().toISOString(), ...o }) + '\n');
+  const bossTactic = createBossTactic({ llm: llm || { call: async () => ({ ok: false, error: 'spawn', detail: 'no llm', text: '', usage: null }) }, table, names: memberNames, log: bossTacticLog });
+  { const e = table.roles.bossTactic, st = llm ? llm.status('role:bossTactic') : { ready: false, detail: 'fake' };
+    console.log(`ai-bridge: boss tactic ${e.way} ${e.model} ${e.effort} ${st.ready ? 'ready' : `NOT READY (${st.detail})`}, log boss-tactic.jsonl in ${LOGS}`); }
+  const moveTacticLog = (o) => fs.appendFileSync(path.join(LOGS, 'move-tactic.jsonl'), JSON.stringify({ ts: new Date().toISOString(), ...o }) + '\n');
+  const moveTactic = createMoveTactic({ llm: llm || { call: async () => ({ ok: false, error: 'spawn', detail: 'no llm', text: '', usage: null }) }, table, names: memberNames, log: moveTacticLog });
+  { const e = table.roles.moveTactic, st = llm ? llm.status('role:moveTactic') : { ready: false, detail: 'fake' };
+    console.log(`ai-bridge: move tactic ${e.way} ${e.model} ${e.effort} ${st.ready ? 'ready' : `NOT READY (${st.detail})`}, log move-tactic.jsonl in ${LOGS}`); }
 
   const server = http.createServer(async (req, res) => {
     const send = (status, o) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(o)); };
@@ -405,6 +444,26 @@ async function start() {
         const { status, out } = await exploreDir(body, { signal: reqAc.signal });
         return send(status, out);
       }
+      if (req.method === 'POST' && req.url === '/v1/boss-tactic') {
+        const parts = [];
+        for await (const c of req) parts.push(typeof c === 'string' ? Buffer.from(c) : c);
+        let body = null;
+        try { body = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch { /* not JSON: refused as no body */ }
+        const reqAc = new AbortController();
+        res.on('close', () => { if (!res.writableEnded) reqAc.abort(); });
+        const { status, out } = await bossTactic(body, { signal: reqAc.signal });
+        return send(status, out);
+      }
+      if (req.method === 'POST' && req.url === '/v1/move-tactic') {
+        const parts = [];
+        for await (const c of req) parts.push(typeof c === 'string' ? Buffer.from(c) : c);
+        let body = null;
+        try { body = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch { /* not JSON: refused as no body */ }
+        const reqAc = new AbortController();
+        res.on('close', () => { if (!res.writableEnded) reqAc.abort(); });
+        const { status, out } = await moveTactic(body, { signal: reqAc.signal });
+        return send(status, out);
+      }
       const nf = errNotFound();
       send(nf.status, nf.out);
     } catch (e) {
@@ -446,7 +505,9 @@ async function start() {
     process.exit(1);
   });
   server.listen(PORT, '127.0.0.1', () => {
-    if (!FAKE_CHAT && llm) llm.pruneSeeds({ protectThreadIds: strategy.activeCliSessionIds() });
+    if (!FAKE_CHAT && llm) {
+      llm.pruneSeeds({ protectThreadIds: new Set([...strategy.activeCliSessionIds(), ...hub.activeCliSessionIds()]) });
+    }
     // a front or farm-plan conversation is not used past the bridge that opened it: remove residual work dirs and CLI project records
     try { fs.rmSync(path.join(HOME, 'farm-work'), { recursive: true, force: true }); } catch { /* none yet, or held */ }
     const cliProjects = path.join(HOME, 'claude-config', 'projects');

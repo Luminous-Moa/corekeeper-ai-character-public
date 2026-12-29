@@ -213,6 +213,7 @@ internal static class RootPull
             // the Core rule the real one uses (검수 F2: only IsBeingPickedUp toward me is let fly)
             var pull=AIRootFast.PullOf(pick.targetEntity==p,pick.state==PickUpItemState.ForcePickUp,pick.state==PickUpItemState.IsBeingPickedUp);
             if(c.Length==0||c[0].objectID==ObjectID.None||!AIRootFast.LeftForRecovery(pick.state==PickUpItemState.HasBeenPickedUp,pull))continue;
+            if(AIHubPolicyGame.ShouldSkipRecoveryDrop(w,p,pos,e,c[0].objectID))continue;
             return true;
         }
         return false;
@@ -239,7 +240,7 @@ public static partial class AITunnel
     public static bool LastUnseenBlocked;
     public static string LastReasonShape = "";
     public static TunnelPlan Next=new TunnelPlan();
-    public static TunnelPlan Plan(World w,Entity p,int2 t,out string why,int damage=-1,bool allowEdge=false,bool walkOnly=false,bool noExplosive=false,Func<int2,ObjectID,bool> closeWall=null,AILegHint legHint=null,Func<int2,FillKind,bool> banFill=null,bool strictEdge=false,int maxFills=-1){SyncPlanCalls++;why="controlled route boundary";return Next;}
+    public static TunnelPlan Plan(World w,Entity p,int2 t,out string why,int damage=-1,bool allowEdge=false,bool walkOnly=false,bool noExplosive=false,Func<int2,ObjectID,bool> closeWall=null,AILegHint legHint=null,Func<int2,FillKind,bool> banFill=null,bool strictEdge=false,int maxFills=-1,(int x,int y,int r)[] extraAvoidZones=null){SyncPlanCalls++;why="controlled route boundary";return Next;}
 }
 public enum WalkStatus { Moving, Arrived, Failed }
 public readonly struct StallPolicy { }
@@ -254,6 +255,12 @@ public sealed class AIWalkStep
     public static NavFail NextNavFail = NavFail.None;
     public static NoWayFacts NextNoWay;
     public static int StepCalls;
+    public static Func<(int x, int y, int r)[]> AvoidZonesFor;
+    public Func<(int x, int y, int r)[]> ZonesOverride;
+    public static bool NextThroughZones;
+    public static List<int2> NextRemainingPath;
+    internal bool ThroughZones => NextThroughZones;
+    internal List<int2> RemainingPath() => NextRemainingPath;
     public bool Active { get; private set; }
     public bool HoldsDoor;
     public string FailReason = "", Mode = "mod-astar";
@@ -286,4 +293,37 @@ public static class AIFarm
  public struct Crop {public Entity e;public ObjectID id,harvest;public int n;public bool ripe;}
  public static Dictionary<int2,Crop> Crops=new Dictionary<int2,Crop>();
  public static Dictionary<int2,Crop> CropsInView(World w,float3 p)=>Crops;
+}
+public static class AIHubPolicyGame
+{
+ public static Func<Entity, ObjectID, bool> TestSkipDrop;
+ public static bool ShouldSkipRecoveryDrop(World server, Entity player, float3 dropPos, Entity dropEntity, ObjectID itemId)
+     => itemId != ObjectID.None && TestSkipDrop != null && TestSkipDrop(dropEntity, itemId);
+ public static bool AllVisibleDropsSkippedNear(World server, Entity player, float2 center, float radius, out bool sawSkipped, out bool sawNonSkipped, HashSet<Entity> ignoreEntities = null)
+ {
+     sawSkipped = false;
+     sawNonSkipped = false;
+     if (TestSkipDrop == null || server == null) return false;
+     var em = server.EntityManager;
+     using (var query = em.CreateEntityQuery(ComponentType.ReadOnly<PickUpItemCD>(), ComponentType.ReadOnly<ContainedObjectsBuffer>(), ComponentType.ReadOnly<Unity.Transforms.LocalTransform>()))
+     using (var entities = query.ToEntityArray(Unity.Collections.Allocator.Temp))
+     {
+         foreach (var e in entities)
+         {
+             if (ignoreEntities != null && ignoreEntities.Contains(e)) continue;
+             var pick = em.GetComponentData<PickUpItemCD>(e);
+             if (pick.state == PickUpItemState.HasBeenPickedUp) continue;
+             var pos = em.GetComponentData<Unity.Transforms.LocalTransform>(e).Position;
+             if (math.distance(pos.xz, center) > radius || !AIVision.CanSee(AIBody.Pos(server, player), pos.xz)) continue;
+             var contents = em.GetBuffer<ContainedObjectsBuffer>(e, true);
+             if (contents.Length == 0 || contents[0].objectID == ObjectID.None) continue;
+             bool pulledToOther = (pick.state == PickUpItemState.IsBeingPickedUp || pick.state == PickUpItemState.ForcePickUp)
+                 && pick.targetEntity != Entity.Null && pick.targetEntity != player;
+             if (pulledToOther) continue;
+             if (TestSkipDrop(e, contents[0].objectID)) sawSkipped = true;
+             else sawNonSkipped = true;
+         }
+     }
+     return sawSkipped && !sawNonSkipped;
+ }
 }

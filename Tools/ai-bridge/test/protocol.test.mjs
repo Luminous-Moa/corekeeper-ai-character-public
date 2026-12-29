@@ -1033,6 +1033,7 @@ const fake = async (member, brief, turn) => {
   if (turn.includes('"trigger":"slow"')) await new Promise((r) => (release = r));
   if (turn.includes('"trigger":"cli_fail"')) return { ok: false, text: '', ms: 20, detail: 'not logged in: claude 토큰이 만료됨 — setup.cmd login claude', detail_raw: 'exit 1; 401 unauthorized', usage: null, model: 'fake-model', effort: 'low' };
   if (turn.includes('"trigger":"pref_log"')) return { ok: true, text: JSON.stringify({ decision: 'keep', order: 'done', plan_pref: { add: '북쪽에 밭 넓게', redesign: 'base' }, say: '적어 둘게', why: '선호 반영' }), ms: 20, detail: '', usage: { input: 5, output: 1 }, model: 'fake-model', effort: 'low' };
+  if (turn.includes('"trigger":"retreat_log"')) return { ok: true, text: JSON.stringify({ decision: 'keep', retreat: { hp_pct: 55, hits: 3, min_potions: 1200, ally_down: 5, bad_key: 1 }, why: '도주 기준 조정' }), ms: 20, detail: '', usage: { input: 5, output: 1 }, model: 'fake-model', effort: 'low' };
   return { ok: true, text: JSON.stringify({ decision: 'hold', why: 'w', say: 's' }), ms: 20, detail: '', usage: { input: 5, output: 1 }, model: 'fake-model', effort: 'low' };
 };
 const busy = new Set();
@@ -1058,6 +1059,48 @@ const pPref = await plan(req('pref_log'));
 const lPref = asLine(logs.at(-1));
 ok(pPref.status === 200 && pPref.out.ok && same(pPref.out.answer.plan_pref, { add: ['북쪽에 밭 넓게'], redesign: 'base' }) && same(lPref.answer.plan_pref, { add: ['북쪽에 밭 넓게'], redesign: 'base' }),
   'plan() shapes plan_pref and writes answer.plan_pref into plan.jsonl', JSON.stringify(lPref.answer));
+const pRetreat = await plan(req('retreat_log'));
+const lRetreat = asLine(logs.at(-1));
+ok(pRetreat.status === 200 && pRetreat.out.ok
+  && same(pRetreat.out.answer.retreat, { hp_pct: 55, hits: 3, min_potions: 1200, ally_down: 5 })
+  && same(lRetreat.answer.retreat, { hp_pct: 55, hits: 3, min_potions: 1200, ally_down: 5 })
+  && String(pRetreat.out.shape_dropped || '').includes('retreat의 알 수 없는 칸 "bad_key"'),
+  'plan() shapes retreat, keeps valid keys without upper cap on min_potions/ally_down, drops bad keys via shape_dropped, and logs answer.retreat',
+  JSON.stringify({ out: pRetreat.out, log: lRetreat.answer }));
+{
+  const R = [
+    [{ decision: 'keep', retreat: { hp_pct: 0, hits: 0, potion_pct: 0, min_potions: 0, ally_down: 0 } }, { hp_pct: 0, hits: 0, potion_pct: 0, min_potions: 0, ally_down: 0 }, []],
+    [{ decision: 'keep', retreat: { hp_pct: 95, hits: 4, potion_pct: 95, min_potions: 1200, ally_down: 5 } }, { hp_pct: 95, hits: 4, potion_pct: 95, min_potions: 1200, ally_down: 5 }, []],
+    [{ decision: 'keep', retreat: null }, {}, []],
+    [{ decision: 'keep', retreat: {} }, {}, []],
+    [{ decision: 'keep', retreat: { hp_pct: 55, hits: null } }, { hp_pct: 55 }, []],
+    [{ decision: 'keep', retreat: { hits: null } }, undefined, []],
+    [{ decision: 'keep', retreat: { hp_pct: 96, hits: 5, potion_pct: -1, min_potions: -1, ally_down: 1.5, extra: 2 } }, undefined, [
+      'retreat.hp_pct 96 뺌(값은 0~95 정수)',
+      'retreat.hits 5 뺌(값은 0~4 정수)',
+      'retreat.potion_pct -1 뺌(값은 0~95 정수)',
+      'retreat.min_potions -1 뺌(값은 0 이상의 정수)',
+      'retreat.ally_down 1.5 뺌(값은 0 이상의 정수)',
+      'retreat의 알 수 없는 칸 "extra" 뺌(쓸 수 있는 칸: hp_pct·hits·potion_pct·min_potions·ally_down)',
+    ]],
+    [{ decision: 'keep', retreat: [55], say: '유지' }, undefined, [
+      'retreat [55] 뺌(객체가 아님: {"hp_pct","hits","potion_pct","min_potions","ally_down"} 꼴)',
+    ]],
+    [{ decision: 'set', goal: { do: 'explore' }, retreat: { hp_pct: 40, bad: 'x', hits: '2' } }, { hp_pct: 40 }, [
+      'retreat의 알 수 없는 칸 "bad" 뺌(쓸 수 있는 칸: hp_pct·hits·potion_pct·min_potions·ally_down)',
+      'retreat.hits "2" 뺌(값은 0~4 정수)',
+    ]],
+  ];
+  const bad = [];
+  for (const [ans, want, wantDrops] of R) {
+    const drops = [];
+    const err = shape(ans, [], drops);
+    if (err !== null || !same(ans.retreat, want) || !same(drops, wantDrops)) {
+      bad.push(`${JSON.stringify(ans)} err=${err} drops=${JSON.stringify(drops)}`);
+    }
+  }
+  ok(!bad.length, `shape() retreat table (${R.length} cases): partial drop without rejecting answer, null/{} clear, no upper cap on min_potions/ally_down`, bad.join('; '));
+}
 const pFail = await plan(req('cli_fail'));
 const lFail = asLine(logs.at(-1));
 ok(pFail.status === 200 && pFail.out.error === 'login' && !('detail_raw' in pFail.out) && lFail.detail_raw === 'exit 1; 401 unauthorized', 'detail_raw is written to plan.jsonl and not in the mod envelope');

@@ -28,6 +28,7 @@ public static class FourZoneRenderTests
         MultiDownGoalsAndSlimPreservesUnacceptedTimeline();
         MultiTurnDecisionOrderTransitionsDedupAndObsParity();
         ClosedHostOrderLifetimeTests();
+        GoalBlockedEventDedupAndFoldTests();
     }
 
     private static void GoalGroundAtSend()
@@ -1454,6 +1455,138 @@ public static class FourZoneRenderTests
                 && plannerSrc.Contains("if (!o.Open) o.ClosedAt = now;")
                 && goalFactsSrc.Contains("if (!o.Open) o.ClosedAt = Time.realtimeSinceStartup;"),
                 "ClosedHostOrder: closed latest appears for 1 turn within 5m, omitted past 2 turns or 5m, separates ClosedAt vs At, marks earlier open order with earlier:true for orders{}, and planner records ClosedAt");
+        }
+    }
+
+    private static void GoalBlockedEventDedupAndFoldTests()
+    {
+        const long nowUnix = 1765001000L;
+        const float nowT = 300f;
+
+        FourZoneRenderResult RenderBlocked(List<EventRecord> evs, GoalObsFact goalObs)
+        {
+            return AIReportFourZone.Render(new FourZoneInput
+            {
+                Trigger = "periodic",
+                Unix = nowUnix,
+                NowT = nowT,
+                LastAnsweredTimelineSeq = 10L,
+                Goal = new GoalFacts { NowT = nowT, Unix = nowUnix, Real = true, Do = "goto", Where = "tile:31,444", Text = "goto tile:31,444", By = "llm" },
+                Events = new ReportEventsFacts(evs, latestResultEventSeq: 0, lastDecisionReport: 9),
+                Obs = new ReportObsFacts(ExpeditionObsFact.Empty, LifeObsFact.Empty, goalObs ?? GoalObsFact.Empty, ExecutionObsFact.Empty, CraftPrepFacts.Empty),
+                World = new ReportWorldFacts { Unix = nowUnix },
+                Stock = new ReportStockFacts { AsOfUnix = nowUnix },
+                Esc = Esc,
+            });
+        }
+
+        // FZ-DEDUP-1: 5 identical (GoalRev=3, FeatureStall) GoalBlockedEventPayload events fold into 1 latest entry with (×5).
+        var evs1 = new List<EventRecord>();
+        for (int i = 1; i <= 5; i++)
+        {
+            evs1.Add(EventRecord.ExecGoalBlocked(GoalBlockedKind.FeatureStall, $"칸 (31,444)(으)로 갈 길 없음({i})", goalRev: 3, unix: nowUnix - (60 - i * 10), obsSeq: 100L + i, timelineSeq: 100L + i).WithSeq(10L + i));
+        }
+        var res1 = RenderBlocked(evs1, GoalObsFact.Empty);
+        using (var d1 = JsonDocument.Parse(res1.ReportJson))
+        {
+            var tl = d1.RootElement.GetProperty("timeline").EnumerateArray().ToList();
+            var evItems = tl.Where(x => x.GetProperty("kind").GetString() == "event").ToList();
+            Check(evItems.Count == 1
+                && evItems[0].GetProperty("seq").GetInt64() == 15L
+                && evItems[0].GetProperty("ago_s").GetInt64() == 10L
+                && evItems[0].GetProperty("text").GetString().EndsWith(" (×5)", StringComparison.Ordinal),
+                $"FZ-DEDUP-1: 5 same (GoalRev, Kind) blocked events fold to latest 1 with (×5): count={evItems.Count}");
+        }
+
+        // FZ-DEDUP-2: Section J emitted (GoalRev=3, FeatureStall) skips all Section N events with same (GoalRev=3, FeatureStall) regardless of text wording.
+        var evs2 = new List<EventRecord>
+        {
+            EventRecord.ExecGoalBlocked(GoalBlockedKind.FeatureStall, "옛 문구 A", goalRev: 3, unix: nowUnix - 40, obsSeq: 201L, timelineSeq: 201L).WithSeq(21L),
+            EventRecord.ExecGoalBlocked(GoalBlockedKind.FeatureStall, "옛 문구 B", goalRev: 3, unix: nowUnix - 20, obsSeq: 202L, timelineSeq: 202L).WithSeq(22L),
+            EventRecord.ExecGoalBlocked(GoalBlockedKind.FeatureStall, "옛 문구 C", goalRev: 3, unix: nowUnix - 5, obsSeq: 203L, timelineSeq: 203L).WithSeq(23L),
+        };
+        var goalObs2 = new GoalObsFact(
+            GoalCompletionFact.Empty,
+            new GoalBlockedFact(GoalBlockedKind.FeatureStall, domainNote: "최신 막힘 문구"),
+            PlaceNoChoiceFact.Empty,
+            blockedTimelineSeq: 204L,
+            blockedUnix: nowUnix - 2,
+            blockedGoalRev: 3);
+        var res2 = RenderBlocked(evs2, goalObs2);
+        using (var d2 = JsonDocument.Parse(res2.ReportJson))
+        {
+            var tl = d2.RootElement.GetProperty("timeline").EnumerateArray().ToList();
+            int goalObsCount = tl.Count(x => x.GetProperty("kind").GetString() == "goal_observation");
+            int eventCount = tl.Count(x => x.GetProperty("kind").GetString() == "event");
+            Check(goalObsCount == 1 && eventCount == 0,
+                $"FZ-DEDUP-2: Section J (GoalRev=3, FeatureStall) skips Section N matching blocked events structurally: goalObs={goalObsCount} events={eventCount}");
+        }
+
+        // FZ-DEDUP-3: distinct GoalRev, distinct GoalBlockedKind, and plain ExecObserved stay separate; two renders are byte-identical.
+        var evs3 = new List<EventRecord>
+        {
+            EventRecord.ExecGoalBlocked(GoalBlockedKind.FeatureStall, "목표 3 막힘", goalRev: 3, unix: nowUnix - 40, obsSeq: 301L, timelineSeq: 301L).WithSeq(31L),
+            EventRecord.ExecGoalBlocked(GoalBlockedKind.FeatureStall, "목표 4 막힘", goalRev: 4, unix: nowUnix - 30, obsSeq: 302L, timelineSeq: 302L).WithSeq(32L),
+            EventRecord.ExecGoalBlocked(GoalBlockedKind.Explore, "목표 3 탐험 막힘", goalRev: 3, unix: nowUnix - 20, obsSeq: 303L, timelineSeq: 303L).WithSeq(33L),
+            EventRecord.ExecObserved("일반 관측", goalRev: 3, isGoalCondition: false, unix: nowUnix - 10, obsSeq: 304L, timelineSeq: 304L).WithSeq(34L),
+        };
+        var res3a = RenderBlocked(evs3, GoalObsFact.Empty);
+        var res3b = RenderBlocked(evs3, GoalObsFact.Empty);
+        using (var d3 = JsonDocument.Parse(res3a.ReportJson))
+        {
+            var evItems = d3.RootElement.GetProperty("timeline").EnumerateArray()
+                .Where(x => x.GetProperty("kind").GetString() == "event").ToList();
+            Check(evItems.Count == 4 && res3a.ReportJson == res3b.ReportJson,
+                $"FZ-DEDUP-3: distinct GoalRev/Kind/plain ExecObserved preserved and deterministic: count={evItems.Count} det={res3a.ReportJson == res3b.ReportJson}");
+        }
+
+        // FZ-DEDUP-4: when GoalObs.Blocked cleared and Section M emits execution_observation matching a GoalBlocked event's ObsSeq,
+        // Section N suppresses all earlier same (GoalRev, Kind) events while preserving other GoalRev/Kind events.
+        var evs4 = new List<EventRecord>
+        {
+            EventRecord.ExecGoalBlocked(GoalBlockedKind.FeatureStall, "옛 막힘 A", goalRev: 3, unix: nowUnix - 40, obsSeq: 401L, timelineSeq: 401L).WithSeq(41L),
+            EventRecord.ExecGoalBlocked(GoalBlockedKind.FeatureStall, "옛 막힘 B", goalRev: 3, unix: nowUnix - 20, obsSeq: 402L, timelineSeq: 402L).WithSeq(42L),
+            EventRecord.ExecGoalBlocked(GoalBlockedKind.FeatureStall, "최신 막힘 C", goalRev: 3, unix: nowUnix - 5, obsSeq: 403L, timelineSeq: 403L).WithSeq(43L),
+            EventRecord.ExecGoalBlocked(GoalBlockedKind.Explore, "다른 종류 막힘", goalRev: 3, unix: nowUnix - 3, obsSeq: 404L, timelineSeq: 404L).WithSeq(44L),
+        };
+        var execObs4 = new ExecutionObsFact(
+            reason: "최신 막힘 C",
+            skillName: "이동",
+            key: "wait",
+            isLifeResult: false,
+            goalRev: 3,
+            goalText: "goto tile:31,444",
+            run: 1,
+            unix: nowUnix - 5,
+            currentGoalRev: 3,
+            activeGoalRev: 0,
+            activeGoalText: "",
+            activeRun: 0,
+            activeSkillName: "",
+            activeObservations: null,
+            digExplore: null,
+            timelineSeq: 403L,
+            obsSeq: 403L);
+        var res4 = AIReportFourZone.Render(new FourZoneInput
+        {
+            Trigger = "periodic",
+            Unix = nowUnix,
+            NowT = nowT,
+            LastAnsweredTimelineSeq = 10L,
+            Goal = new GoalFacts { NowT = nowT, Unix = nowUnix, Real = true, Do = "goto", Where = "tile:31,444", Text = "goto tile:31,444", By = "llm" },
+            Events = new ReportEventsFacts(evs4, latestResultEventSeq: 0, lastDecisionReport: 9),
+            Obs = new ReportObsFacts(ExpeditionObsFact.Empty, LifeObsFact.Empty, GoalObsFact.Empty, execObs4, CraftPrepFacts.Empty),
+            World = new ReportWorldFacts { Unix = nowUnix },
+            Stock = new ReportStockFacts { AsOfUnix = nowUnix },
+            Esc = Esc,
+        });
+        using (var d4 = JsonDocument.Parse(res4.ReportJson))
+        {
+            var tl = d4.RootElement.GetProperty("timeline").EnumerateArray().ToList();
+            int execObsCount = tl.Count(x => x.GetProperty("kind").GetString() == "execution_observation");
+            var evItems = tl.Where(x => x.GetProperty("kind").GetString() == "event").ToList();
+            Check(execObsCount == 1 && evItems.Count == 1 && evItems[0].GetProperty("seq").GetInt64() == 44L,
+                $"FZ-DEDUP-4: Section M execution_observation matching GoalBlocked ObsSeq suppresses same (GoalRev, Kind) in Section N: execObs={execObsCount} events={evItems.Count}");
         }
     }
 }

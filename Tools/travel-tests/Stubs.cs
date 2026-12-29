@@ -114,7 +114,7 @@ public class AITileReader
     public static Action<Unity.Mathematics.int2> OnRead;
     public struct Cell
     {
-        public bool HasWall, HasRoot, HasImmune, Walkable, HasWater, HasBridge;
+        public bool HasWall, HasRoot, HasImmune, Walkable, HasWater, HasBridge, HasDamageFloor;
         public PugTilemap.TileCD Wall, Root, Top;
     }
     public AITileReader(Unity.Entities.World w) { }

@@ -257,7 +257,7 @@ internal static class Stage9aC1Tests
             },
         });
         string mixBridge = AIReportGear.BridgeJson(new ReportGearFacts { AlertEvents = mixQ.Pending }, Esc);
-        const string expectedMixBridge = "{\"v\":2,\"hand\":{\"item\":\"\",\"slot\":-1,\"wear\":\"none\",\"broken\":false,\"worn\":false},\"worn\":[],\"usable_picks\":0,\"broken_bag_slots\":[],\"has_damaged_gear\":false,\"alert\":{\"has\":true,\"trigger\":\"gear_broken\",\"items\":[\"CopperMiningPick\",\"WoodSword\"]},\"repair_station\":{\"known\":false,\"x\":0,\"y\":0,\"in_bag\":false,\"in_base\":false},\"maintain_options\":{\"shown\":false,\"count\":0},\"maintenance\":{\"has_pending\":false,\"pending_kind\":\"\",\"has_salvage\":false,\"has_repair\":false},\"shortages\":null,\"first_repair\":{\"shown\":false,\"field\":\"\"}}";
+        const string expectedMixBridge = "{\"v\":2,\"hand\":{\"item\":\"\",\"slot\":-1,\"wear\":\"none\",\"broken\":false,\"worn\":false},\"worn\":[],\"empty_slots\":null,\"usable_picks\":0,\"broken_bag_slots\":[],\"has_damaged_gear\":false,\"alert\":{\"has\":true,\"trigger\":\"gear_broken\",\"items\":[\"CopperMiningPick\",\"WoodSword\"]},\"repair_station\":{\"known\":false,\"x\":0,\"y\":0,\"in_bag\":false,\"in_base\":false},\"maintain_options\":{\"shown\":false,\"count\":0},\"maintenance\":{\"has_pending\":false,\"pending_kind\":\"\",\"has_salvage\":false,\"has_repair\":false},\"shortages\":null,\"first_repair\":{\"shown\":false,\"field\":\"\"}}";
         Check(mixBridge == expectedMixBridge,
             "S9A-C1 mixed gear alert preserves incoming gear_broken trigger in BridgeJson after later episode reset: " + mixBridge);
     }

@@ -123,12 +123,22 @@ public static class AICombatFire
         return best;
     }
 
+    // whether it stays after a shot: one with no durability goes with it, but for a legendary one (the game's RangeWeaponSlot)
+    public static bool Stays(int maxDurability, bool legendary) => maxDurability > 0 || legendary;
+
     // 4.5: worn down to RangedWearShots shots or fewer (no wear when the item has no durability)
     public static bool Worn(in CombatRangedArm a, CombatScriptParams P) => a.MaxDurability > 0 && a.Durability <= P.RangedWearShots;
     public static bool Worn(int durability, int maxDurability, CombatScriptParams P) => maxDurability > 0 && durability <= P.RangedWearShots;
 
     // the ranged pick: of the candidates not worn (and not notSlot), the largest damage per second; -1 none
     public static int PickRanged(IReadOnlyList<CombatRangedArm> arms, CombatScriptParams P, out string why, int notSlot = -1)
+    {
+        CombatMyEffects none = default;
+        return PickRanged(arms, in none, P, out why, notSlot);
+    }
+
+    // Picks the highest effective-DPS ranged candidate applying reinforcement and player ranged modifiers.
+    public static int PickRanged(IReadOnlyList<CombatRangedArm> arms, in CombatMyEffects me, CombatScriptParams P, out string why, int notSlot = -1)
     {
         why = "후보 없음";
         if (arms == null) return -1;
@@ -137,7 +147,10 @@ public static class AICombatFire
         {
             var a = arms[k];
             if (a.Slot == notSlot || !RangedOk(a, out _) || Worn(a, P)) continue;
-            float dps = a.Damage > 0 ? a.Damage / Math.Max(0.1f, a.Cooldown > 0f ? a.Cooldown : 0.7f) : 0f;
+            int baseDmg = a.Damage > 0 ? AIGearWear.WeaponDamage(a.Damage, a.Durability, a.MaxDurability) : 0;
+            float dps = baseDmg > 0
+                ? AICombatFacts.EffectiveDps(baseDmg, a.Cooldown, ranged: true, isMiningTool: false, isBoss: false, in me, hasReduction: false, 0, 0, 0)
+                : 0f;
             bool better = best < 0;
             if (!better)
             {

@@ -168,9 +168,11 @@ public static class WindowCheck
 
     static AITunnel.PlanJob InvokeBodyPlan(MethodInfo body, Program.Ask a, AILegHint legHint)
     {
-        var args = body.GetParameters().Length >= 12
-            ? new object[] { Program.Server, Program.Player, Sim.Pos, a.T, a.Damage, a.AllowEdge, a.WalkOnly, a.NoExplosive, null, legHint, null, -1 }
-            : new object[] { Program.Server, Program.Player, Sim.Pos, a.T, a.Damage, a.AllowEdge, a.WalkOnly, a.NoExplosive, null, legHint, null };
+        var ps = body.GetParameters();
+        var args = new object[ps.Length];
+        object[] head = { Program.Server, Program.Player, Sim.Pos, a.T, a.Damage, a.AllowEdge, a.WalkOnly, a.NoExplosive, null, legHint, null, -1 };
+        for (int i = 0; i < ps.Length; i++)
+            args[i] = i < head.Length ? head[i] : (ps[i].HasDefaultValue ? ps[i].DefaultValue : null);
         return (AITunnel.PlanJob)body.Invoke(null, args);
     }
 

@@ -33,6 +33,8 @@ public static class AITravel
         public int2 LastVisitedTile;
         // Observed tiles with unbridged water over walkable ground; saved in why as '~' while Map keeps true.
         public HashSet<AITravelRules.Cell> OverGround = new HashSet<AITravelRules.Cell>();
+        // Runtime-only observed static damage-floor tiles (not persisted to travel-memory.json).
+        public readonly HashSet<AITravelRules.Cell> DamageFloor = new HashSet<AITravelRules.Cell>();
         // Remembered block reason (AIMapWhy codes) for blocked tiles in Map; saved as "why".
         public Dictionary<AITravelRules.Cell, byte> Why = new Dictionary<AITravelRules.Cell, byte>();
         // Remembered tileset (0..90) for Wall and Root tiles in Map; saved as "mat".
@@ -115,7 +117,7 @@ public static class AITravel
         var s = S; string world = AIPlayerSpikeMod.WorldId ?? "";
         if (s.World == world) return s;
         Save(s); // retain the last observation before switching worlds, even inside the periodic-save window
-        s.World = world; s.Map.Clear(); s.OverGround.Clear(); s.Why.Clear(); s.Tileset.Clear(); s.FirstSeenSeq.Clear(); s.SeenSeq = 0; s.ResetGen++; s.Visited.Clear(); s.VisitedOrder.Clear(); s.HasLastVisitedTile = false; s.LastVisitedTile = default; s.Grid.Clear(); s.Exits.Clear(); s.ExitSeq = 0; s.NextObserve = 0; s.NextSave = Time.realtimeSinceStartup + SaveIntervalSecs; s.HasObsTile = false; s.Dirty = false; s.ExitDirty = false; s.ExitPendingSeq = 0;
+        s.World = world; s.Map.Clear(); s.OverGround.Clear(); s.Why.Clear(); s.Tileset.Clear(); s.DamageFloor.Clear(); s.FirstSeenSeq.Clear(); s.SeenSeq = 0; s.ResetGen++; s.Visited.Clear(); s.VisitedOrder.Clear(); s.HasLastVisitedTile = false; s.LastVisitedTile = default; s.Grid.Clear(); s.Exits.Clear(); s.ExitSeq = 0; s.NextObserve = 0; s.NextSave = Time.realtimeSinceStartup + SaveIntervalSecs; s.HasObsTile = false; s.Dirty = false; s.ExitDirty = false; s.ExitPendingSeq = 0;
         RequestTravelHooksFull();
         s.Areas.Reset(); s.Analysis = null; s.Ids.Clear(); s.AnalysisDirty = true; s.NextAnalyze = s.NextOutside = 0; s.MapRev++; s.HomeGen++; s.HomeChanges.Clear(); s.HomeOverflow = false; foreach (var j in s.Judges) j.Look = null;
         s.Path = string.IsNullOrEmpty(world) ? null : System.IO.Path.Combine(AIMemory.CharDir(world), FileName);
@@ -312,6 +314,7 @@ public static class AITravel
                     bool blockedObj = objects.Contains(p) && !AIEdge.IsWalkDoorTile(p) && !AIObjects.CritterOnly(player, p);
                     bool walk = cell.Walkable && !blockedObj;
                     var key = Cell(p);
+                    if (cell.HasDamageFloor) s.DamageFloor.Add(key); else s.DamageFloor.Remove(key);
                     bool og = walk && cell.HasWater && !cell.HasBridge;
                     bool ogChanged = og ? s.OverGround.Add(key) : s.OverGround.Remove(key);
                     byte why = walk ? AIMapWhy.Walk : AIMapWhy.Classify(blockedObj, cell.HasWall, cell.HasRoot, cell.Top.tileType == PugTilemap.TileType.water, cell.Top.tileset, cell.Top.tileType == PugTilemap.TileType.pit, cell.HasImmune);
@@ -399,6 +402,8 @@ public static class AITravel
     private static Action GiveBack(AITravelSave snap) => () => AITravelSave.Return(snap);
     private static Action<string> MarkTravelDirty(State s, int savedGen, bool hadExitDirty) => p => { if (s.Path == p && s.ResetGen == savedGen) { s.Dirty = true; if (hadExitDirty) s.ExitDirty = true; } };
     internal static bool KnownWalkable(int2 p) { var s = Ensure(); return s.Map.TryGetValue(Cell(p), out bool w) && w && !(s.OverGround.Count > 0 && s.OverGround.Contains(Cell(p))); }   // (crossfill2 재검수 S-c: water over ground, read time)
+    internal static bool KnownDamageFloor(int2 p) { var s = Ensure(); return s.DamageFloor.Count > 0 && s.DamageFloor.Contains(Cell(p)); }
+    internal static bool KnownDamageFloor(AITravelRules.Cell c) { var s = Ensure(); return s.DamageFloor.Count > 0 && s.DamageFloor.Contains(c); }
     // 2026-11-09 실기 D4: this character's own per-tile observation of a tile, the one answer to "may it walk there out of
     // view". AIFastWalkRunner and AIWalkStep walk on it (KnownWalkable), and the dig planner (AITunnel PlanBatch) reads the same
     // value for every out-of-view open tile, so a route planned as open is one the walk accepts.

@@ -127,6 +127,7 @@ public static class CombatShootTests
             "CSR R2's swap (R0 M6, kept with its numbers): max(0.05, 0.5 − seconds since the shot) — the common attack cooldown holds the sword");
 
         // ---- the candidates (4.2)
+        Program.Check(AICombatFire.Stays(257, false) && AICombatFire.Stays(0, true) && !AICombatFire.Stays(0, false), "CSR a ranged weapon stays after a shot with a durability, or when it is legendary (the legendary bow has none); a snowball goes with it");
         string w;
         Program.Check(AICombatFire.RangedOk(Arm(0, "WoodBow"), out _) && AICombatFire.RangedOk(new CombatRangedArm { Type = "RangeWeapon", Read = true, Recoil = 3f, Id = "FlintlockMusket" }, out _)
             && !AICombatFire.RangedOk(new CombatRangedArm { Type = "RangeWeapon", Read = true, Mana = true }, out w) && w == "mana"
@@ -159,6 +160,18 @@ public static class CombatShootTests
             Program.Check(AICombatFire.PickRanged(tie, P, out _) == 1, "CSR pick ties: the hotbar first, then no recoil, then the lower slot");
             var worn = new List<CombatRangedArm> { Arm(0, "WoodBow", dur: 4), Arm(1, "WoodBow", dur: 50) };
             Program.Check(AICombatFire.PickRanged(worn, P, out _) == 1 && AICombatFire.PickRanged(new List<CombatRangedArm> { Arm(0, "WoodBow", dur: 4) }, P, out _) < 0, "CSR pick: a worn one is not picked (none left → -1)");
+
+            // CSR-eff: PickRanged(arms, in me, ...) reflects ranged damage%, ranged attack speed%, and x1.15 reinforcement while keeping 4-arg compatibility
+            var effArms = new List<CombatRangedArm>
+            {
+                Arm(1, "NormalBow", dmg: 100, cd: 0.7f, dur: 100, max: 150),
+                Arm(2, "ReinforcedBow", dmg: 95, cd: 0.7f, dur: 200, max: 150),
+            };
+            var effMe = new CombatMyEffects { Read = true, RangeDamagePhysical = 500, RangeAttackSpeed = 500 };
+            int kEff = AICombatFire.PickRanged(effArms, in effMe, P, out string effWhy);
+            int kCompat = AICombatFire.PickRanged(arms, P, out _);
+            Program.Check(kEff == 1 && kCompat == 1 && effWhy.Contains("초당 피해"),
+                $"CSR-eff: PickRanged(arms, in me, ...) selects higher effective-DPS reinforced bow under ranged modifiers and keeps 4-arg compatibility (kEff={kEff}, kCompat={kCompat}, why={effWhy})");
         }
 
         // ---- the cells a shot crosses (4.1)

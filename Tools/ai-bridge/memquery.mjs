@@ -440,7 +440,7 @@ export const GOAL_VERB_ALIAS = Object.freeze({ hoe: 'farm', stash: 'store', mine
 // goalkey.test checks it) — only to these does a verb word's key drop its item as a last guess (hoe:CopperHoe → farm). store and
 // the other item-taking verbs never do (store without an item is '모두 넣기', another goal: stash:Furnace is not g:store)
 export const GOAL_ITEMLESS = Object.freeze(['explore', 'follow', 'home', 'farm', 'cook', 'goto', 'recover_grave', 'sleep', 'look', 'sort_chest', 'pickup']);
-const verbOf = (w) => (GOAL_VERBS[w] ? w : GOAL_VERB_ALIAS[w] || Object.keys(GOAL_VERBS).find((v) => GOAL_VERBS[v][1].includes(w)) || null);
+export const verbOf = (w) => (GOAL_VERBS[w] ? w : GOAL_VERB_ALIAS[w] || Object.keys(GOAL_VERBS).find((v) => GOAL_VERBS[v][1].includes(w)) || null);
 // a goal key with no attempt, no attempt going on and no plan: the keys it may have meant, each kept only when it has a
 // record — (1) a verb that takes no item (or this value is not an item name): the verb alone (explore:160,31 → explore);
 // (2) a verb word of the same verb (hoe → farm, stash → store, mine → gather, the mod's HostWords); (3) the game graph's

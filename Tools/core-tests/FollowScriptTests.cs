@@ -130,6 +130,7 @@ public static class FollowScriptTests
         CoopMultiHumanHostStill();
         LeaderBossHuntFollowStand();
         PeerGraveWaitRules();
+        FollowOwnGraveHazardAndDeferCommit();
     }
 
     static void RegistryAndFollowDigs()
@@ -401,11 +402,11 @@ public static class FollowScriptTests
         bool judgeOrderOk = pickedDefault.Count == 2 && pickedDefault[0].Target.X == -5
             && pickedToward.Count == 2 && pickedToward[0].Target.X == 12;
 
-        // MoveRunState uses shared dest rules for follow observed digs (M-목적지쪽파기, DestDigOrder=false -> first/cheapest in-fence dig).
+        // MoveRunState uses destination dig ordering for follow observed digs (M-목적지쪽파기, DestDigOrder=true -> dig:12,0 closer to host (20,0)).
         var stDir = new MoveRunState(401);
         var rDir = Rows(DigRow(4, 0, AIExploreJudge.DigNew), DigRow(12, 0, AIExploreJudge.DigNew), Ctl("wait"));
         var pDir = stDir.Decide(rDir, Facts(0f, 0f, 0f, hostVisible: false, hx: 20f, hy: 0f), P);
-        bool pickHostDig = pDir.Rule == "M-목적지쪽파기" && KeyOf(rDir, pDir) == "dig:4,0";
+        bool pickHostDig = pDir.Rule == "M-목적지쪽파기" && KeyOf(rDir, pDir) == "dig:12,0";
 
         // Mixed observed digNew vs closer blind dig: observed digNew beats blind when both are in fence.
         var stMix1 = new MoveRunState(402);
@@ -1150,5 +1151,40 @@ public static class FollowScriptTests
             && sCareful.Rule != "M-동행무덤대기" && sOneHit.Rule != "M-동행무덤대기"
             && sSelf.Rule != "M-동행무덤대기" && sR1.Rule.StartsWith("R1", StringComparison.Ordinal),
             $"FLW-12 leader M-동행무덤대기: stop={pStop.Rule} wait16={pWait16.Rule} stallZero={stallZero} resume={pDoneResume.Rule} chainExp={cExpired.Rule} coolSame={cCoolSame.Rule} coolOther={cCoolOther.Rule} afterCool={cAfterCool.Rule} careful={sCareful.Rule} oneHit={sOneHit.Rule} self={sSelf.Rule} r1={sR1.Rule}");
+    }
+
+    static void FollowOwnGraveHazardAndDeferCommit()
+    {
+        // 1) follow: GraveHazard == true defers own grave and continues following
+        var stHaz = new MoveRunState(960);
+        var grHaz = GraveRow("grave:5,0", dist: 5f); grHaz.GraveHazard = true;
+        var rHaz = Rows(FollowRow(), grHaz, Ctl("wait"));
+        var pHaz = stHaz.Decide(rHaz, Facts(0f, 0f, 0f, hostVisible: true), P);
+
+        // 2) follow: GraveHazard == false at 12 tiles (> MoveGraveMaxDist=8) still opens own grave
+        var stFar = new MoveRunState(961);
+        var grFar = GraveRow("grave:12,0", dist: 12f);
+        var rFar = Rows(FollowRow(), grFar, Ctl("wait"));
+        var pFar = stFar.Decide(rFar, Facts(0f, 0f, 0f, hostVisible: true), P);
+
+        // 3) CatFollowGrave DeferCommit on newly deferred fled spot (under non-follow Goto where DeferCommit runs) preserves grave commit
+        var stDef = new MoveRunState(962);
+        var memDef = new AIWayMemory();
+        var rStart = Rows(DestRow(40, 0), GraveRow("grave:6,0", dist: 6f), Ctl("wait"));
+        var fStart = new MoveRunFacts { Step = GoalKind.Goto, HasDest = true, DestX = 40f, DestY = 0f, DestLabel = "목적지", Now = 0f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 100, Way = memDef };
+        var pStart = stDef.Decide(rStart, fStart, P);
+        var fledSpot = memDef.NoteFlight(30f, 0f, CombatFleeCause.Unwinnable, 1f, FightSpotParams.Default);
+        var fCont = new MoveRunFacts { Step = GoalKind.Goto, HasDest = true, DestX = 40f, DestY = 0f, DestLabel = "목적지", Now = 2f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 100, RunningKey = "grave:6,0", Way = memDef };
+        var pCont = stDef.Decide(Rows(Ctl("continue", "grave:6,0"), Ctl("wait")), fCont, P);
+        bool keptAcrossDefer = fledSpot.Ev.Fled.CommitCut
+            && stDef.CommitCat == MoveRunState.CatFollowGrave
+            && stDef.CommitKey == "grave:6,0"
+            && !stDef.Excluded("grave:6,0", 2f)
+            && pCont.Rule == "M-내무덤열기계속";
+
+        Program.Check(pHaz.Rule != "M-내무덤열기" && KeyOf(rHaz, pHaz) == "follow:2"
+            && pFar.Rule == "M-내무덤열기" && stFar.CommitCat == MoveRunState.CatFollowGrave
+            && pStart.Rule == "M-내무덤열기" && keptAcrossDefer,
+            $"FLW-13 follow grave hazard & DeferCommit: haz={pHaz.Rule}/{KeyOf(rHaz, pHaz)}, far12={pFar.Rule}, keptAcrossDefer={keptAcrossDefer} ({pCont.Rule})");
     }
 }

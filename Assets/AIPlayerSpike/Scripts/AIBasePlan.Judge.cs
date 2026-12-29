@@ -124,6 +124,13 @@ public static partial class AIBasePlan
                 return true;
             case JudgeAct.Send:
                 if (!mine) { flow.Replied(d.Send, new JudgeReply { Http = 0, Detail = "the base design is off" }, now); return false; }
+                if (!AIHubPolicyGame.HubOn && d.Send?.Kind == AIBasePlanFlow.FarmPlan.Name)
+                {
+                    var rec = _set?.Find(d.Send.BaseId);
+                    bool aborted = _brain.AbortHubFarmSendIfOff(rec, d.Send, now);
+                    if (_brain.TakeChanged()) Save(null);
+                    if (aborted) return false;
+                }
                 Send(d);
                 return false;
             default:
@@ -868,6 +875,13 @@ public static partial class AIBasePlan
     // POST /v1/judge (S3 contract): the prompt made on the worker thread + the runner's retry note (AIBasePlanFlow.Body)
     static void Send(JudgeDo d)
     {
+        if (!AIHubPolicyGame.HubOn && _brain != null && d?.Send?.Kind == AIBasePlanFlow.FarmPlan.Name)
+        {
+            var rec = _set?.Find(d.Send.BaseId);
+            bool aborted = _brain.AbortHubFarmSendIfOff(rec, d.Send, NowMs);
+            if (_brain.TakeChanged()) Save(null);
+            if (aborted) return;
+        }
         string text = d.Send.Map != null && _text.TryGetValue(d.Send.Map, out var t) ? t : d.Send.Map is BasePlanJudgeMap bm && bm.Grid != null ? AIBasePlanMap.Prompt(bm.Grid)
             : d.Send.Map is FarmPlanJudgeMap fm && fm.Input != null ? AIFarmPlanRules.Prompt(fm.Input, fm.Fit) : "";
         string body = AIBasePlanFlow.Body(d.Send, _world, text);

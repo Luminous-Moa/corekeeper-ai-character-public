@@ -518,7 +518,7 @@ public static class DetonateTests
             Program.Check(a >= 0 && b > a && d > b && cand.Contains("if (risk != \"\")") && cand.Contains("c.digAvoidExplosive = true; risk = \"\";") && cand.Contains("TUNNEL avoid-explosive"),
                 "C4: only a dig option whose way crosses an explosive wall is planned again with them closed; a way round is offered without the hazard fact");
         }
-        Program.Check(act.Contains("AvoidExplosive = c.digAvoidExplosive,") && tunSkill.Contains("AITunnel.Plan(server, player, _target, out string why, allowEdge: wasFenced && _fw.Escaped ? _initAllowEdge : _allowEdge, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: CloseWall, legHint: _trip?.Hint ?? _walkHint, banFill: BanFillNow, maxFills: RemainingMaxFills);"),
+        Program.Check(act.Contains("AvoidExplosive = c.digAvoidExplosive,") && tunSkill.Contains("AITunnel.Plan(server, player, _target, out string why, allowEdge: wasFenced && _fw.Escaped ? _initAllowEdge : _allowEdge, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: CloseWall, legHint: _trip?.Hint ?? _walkHint, banFill: BanFillNow, maxFills: RemainingMaxFills, extraAvoidZones: AvoidFled ? ExtraAvoidZonesNowFor(server, player, _target) : null);"),
             "C4: the dig walk keeps the explosive walls closed in every plan of its own (it walks the way it offered)");
     }
 

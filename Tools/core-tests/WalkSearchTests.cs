@@ -220,5 +220,48 @@ public static class WalkSearchTests
             && Src("AICombatScriptSkill.GuardApproach.cs").Contains("_gWalk.Searching && _gApproachStartAt >= 0f) _gApproachStartAt += Math.Max(0f, now - _gFrameAt);"),
             "WS11. the follow's and the guard approach's own limits leave the search time out");
         Check(Src("AIDetonate.cs").Contains("if (looking && !hasRetreat)") && Src("AIDetonate.cs").Contains("string name = $\"stand:{t.x},{t.y}\";") && Src("AIDetonate.cs").Contains("if (!looking) foreach (var name in known.Keys) AIBodyPlans.SetNamed(name, null);"), "WS12. a detonation's stand: joined or not, looked for on the shared budget; not known yet = not offered in this build");
+
+        // WS13. Weighted soft avoidance for static damage floors (DamageFloorStepCost = 8, +7 penalty per hazard tile)
+        {
+            // Grid: direct path (0,0)->(1,0)->(2,0) has 1 acid tile at (1,0); dry detour around y=1 adds 2 extra steps (total 4 < 1+8=9) -> detours
+            var obsShort = new Dictionary<C, bool>();
+            for (int x = 0; x <= 2; x++) { obsShort[new C(x, 0)] = true; obsShort[new C(x, 1)] = true; }
+            var acidCell = new C(1, 0);
+            var tryDetour = new WalkTry
+            {
+                Start = new C(0, 0), Goal = new C(2, 0), Observed = obsShort,
+                StepCost = c => c.Equals(acidCell) ? AIWayRules.DamageFloorStepCost : 1,
+            };
+            var planDetour = new WalkPlanSearch(tryDetour);
+            while (!planDetour.Step(64)) { }
+            bool avoidedShort = planDetour.Path != null && !planDetour.Path.Contains(acidCell) && !planDetour.UsedFallback;
+
+            // Only path through acid tile -> crosses it cleanly without setting UsedFallback
+            var obsOnly = new Dictionary<C, bool> { [new C(0, 0)] = true, [acidCell] = true, [new C(2, 0)] = true };
+            var tryOnly = new WalkTry
+            {
+                Start = new C(0, 0), Goal = new C(2, 0), Observed = obsOnly,
+                StepCost = c => c.Equals(acidCell) ? AIWayRules.DamageFloorStepCost : 1,
+            };
+            var planOnly = new WalkPlanSearch(tryOnly);
+            while (!planOnly.Step(64)) { }
+            bool crossedOnly = planOnly.Path != null && planOnly.Path.Contains(acidCell) && !planOnly.UsedFallback;
+
+            // PathJoinSearch with StepCost also avoids damage floor on the join segment
+            var joinObs = new Dictionary<C, bool>();
+            for (int x = 0; x <= 3; x++) { joinObs[new C(x, 0)] = true; joinObs[new C(x, 1)] = true; }
+            var joinAcid = new C(1, 0);
+            var foundTry = new WalkTry
+            {
+                Start = new C(2, 0), Goal = new C(3, 0), Observed = joinObs,
+                StepCost = c => c.Equals(joinAcid) ? AIWayRules.DamageFloorStepCost : 1,
+            };
+            var joinSearch = new PathJoinSearch(new C(0, 0), in foundTry, new List<C> { new C(3, 0) });
+            while (!joinSearch.Step(64)) { }
+            bool joinAvoided = joinSearch.Path != null && !joinSearch.Path.Contains(joinAcid);
+
+            Check(avoidedShort && crossedOnly && joinAvoided,
+                $"WS13. damage-floor weighted shortest path: avoidedShort={avoidedShort}, crossedOnly={crossedOnly}, joinAvoided={joinAvoided}");
+        }
     }
 }

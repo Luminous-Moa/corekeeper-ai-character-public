@@ -202,8 +202,8 @@ public static class CombatKitTests
         Program.Check(kit.Contains("int prefer = (why == \"broken\" || why == \"gone\") && s >= 0 && s < 10 ? s : -1;") && kit.Contains("AICombatArms.ToHotbar(server, player, k, prefer >= 0 ? -1 : s, prefer, out swap, _st.RangedSlot);") && kit.Contains("if (before >= 0) _st.WeaponSwaps++;") && kit.Contains("private void NewWeapon() { _st.MyHitSum = 0; _st.MyHitN = 0; _st.PerSwingSeen = 0; }"),
             "weapon wiring: a spare from the bag takes the broken one's hotbar slot; a swap is counted and the old weapon's seen swings go");
         Program.Check(kit.Contains("_ceSlot = AICombatArms.ToHotbar(server, player, slot, _st.WeaponSlot, -1, out swap, _st.Ranged ? _st.MeleeSlot : _st.RangedSlot);") && kit.Contains("eo.Secondary = inHand;") && kit.Contains("AICombatDecide.EatProgress(CountOf(server, player, _ceId) < _ceCount0, now - _ceAt, P)")
-            && kit.Contains("AIVitals.NoteAte(_ceId, now); AIExperience.Ate(server, player, _ceId, _ceVar);") && kit.Contains("AIVitals.NoteAteHealth(_ceId, _ceHp0, sense.Hp, true,") && kit.Contains("var c = AICombatDecide.EatRule(f, P);"),
-            "eat wiring: the 1a procedure as a body state — food into the hand (the weapon slot kept), the secondary from the frame it is held, the count dropped, back to the weapon; NoteAte / AIExperience.Ate / NoteAteHealth; decided by EatRule");
+            && kit.Contains("AIVitals.NoteAte(eatenId, now, wasInstant); AIExperience.Ate(server, player, eatenId, eatenVar);") && kit.Contains("AIVitals.ScheduleEatHealthCheck(eatenId, eatenHp0, true,") && kit.Contains("var c = AICombatDecide.EatRule(f, P);"),
+            "eat wiring: food into hand, secondary held, count drop returns immediately to stage 0; NoteAte(..., wasInstant) / AIExperience.Ate / ScheduleEatHealthCheck; decided by EatRule");
         Program.Check(kit.Contains("COMBAT-MEASURE eatlock") && kit.Contains("if (AIMotion.SwingSeq != _ceSeq0)") && skill.Contains("EatLock(server, player, o, handReady, swingLeft, swingLen, now);"), "eat wiring: the attack lockout after an eat is measured (first press / first swing / the swing timer) — one line per eat");
         Program.Check(kit.Contains("int k = AICombatDecide.PickFoodOrPotion(list, hp, max, f.Missing, P, out f.PotionWhy, () => AICombatArms.HealBuffLeft(server, player, new CombatFood { HealsOverTime = true }, now), oneHit, dotNow);") && kit.Contains("f.BuffLeft = AICombatArms.HealBuffLeft(server, player, food, now);") && kit.Contains("f.Missing = Math.Max(0, max - hp);") && arms.Contains("now - r.at >= CombatScriptParams.Default.BuffReadSeconds") && arms.Contains("_running[who] = r = (now, AIItems.RunningConditions(server, player));"),
             "buff wiring: the running conditions are read only when the buff can matter, at most every BuffReadSeconds per member");
@@ -217,8 +217,10 @@ public static class CombatKitTests
             if (System.Text.RegularExpressions.Regex.IsMatch(Code(System.IO.File.ReadAllText(f).Replace("\r\n", "\n")), @"AICombatArms\.[A-Z]")) callers.Add(System.IO.Path.GetFileName(f));
         callers.Sort(StringComparer.Ordinal);
         string reinforce = Code(Src("AIMaintenance.Reinforce.cs"));
-        Program.Check(string.Join(",", callers) == "AIBrain.CombatScript.cs,AIBrain.StepScript.cs,AICombatBossRead.cs,AICombatRules.cs,AICombatScriptSkill.Boss.cs,AICombatScriptSkill.GuardApproach.cs,AICombatScriptSkill.Kit.cs,AICombatScriptSkill.Many.cs,AICombatScriptSkill.Shoot.cs,AICombatScriptSkill.cs,AIGearSets.cs,AIMaintenance.Reinforce.cs,AIPlanner.LowHp.cs,AIVitals.Facts.cs", "wiring: only the combat script's own files call AICombatArms (switch off: never reached) — and the step scripts' R3 (체력 먹기 2026-11-25) and low_hp (AIPlanner.LowHp.cs, also with the switch off), which read only the food heal numbers, and the gear a reinforcement of all takes (AIMaintenance.Reinforce.cs), which reads only the two quiet picks, and the gear sets (AIGearSets.cs), which count the unbroken ones of a weapon, and AIVitals.Facts.cs, which reads only the shared healing potion cooldown: " + string.Join(",", callers));
+        Program.Check(string.Join(",", callers) == "AIBrain.CombatScript.cs,AIBrain.StepScript.cs,AICombatBossRead.cs,AICombatRules.cs,AICombatScriptSkill.Boss.cs,AICombatScriptSkill.GuardApproach.cs,AICombatScriptSkill.Kit.cs,AICombatScriptSkill.Many.cs,AICombatScriptSkill.Shoot.cs,AICombatScriptSkill.cs,AIGearCalcFacts.cs,AIGearSets.cs,AIMaintenance.Reinforce.cs,AIPlanner.LowHp.cs,AIVitals.Facts.cs", "wiring: only the combat script's own files call AICombatArms (switch off: never reached) — and the step scripts' R3 (체력 먹기 2026-11-25) and low_hp (AIPlanner.LowHp.cs, also with the switch off), which read only the food heal numbers, and the gear a reinforcement of all takes (AIMaintenance.Reinforce.cs), which reads only the two quiet picks, and the gear sets (AIGearSets.cs), which count the unbroken ones of a weapon, and the gear calculator (AIGearCalcFacts.cs), which reads the ranged weapon the body picks and those it can shoot, and AIVitals.Facts.cs, which reads only the shared healing potion cooldown: " + string.Join(",", callers));
         Program.Check(System.Text.RegularExpressions.Regex.Matches(reinforce, @"AICombatArms\.").Count == 2 && reinforce.Contains("AICombatArms.Pick(") && reinforce.Contains("AICombatArms.PickRangedQuiet("), "wiring: the reinforcement's targets call the two picks that change and log nothing");
+        string gearCalc = Code(Src("AIGearCalcFacts.cs"));
+        Program.Check(System.Text.RegularExpressions.Regex.Matches(gearCalc, @"AICombatArms\.").Count == 2 && gearCalc.Contains("AICombatArms.PickRangedQuiet(") && gearCalc.Contains("AICombatArms.Shootable("), "wiring: the gear calculator calls the quiet ranged pick and the list of the weapons the body can shoot only");
         string gearSets = Code(Src("AIGearSets.cs"));
         Program.Check(System.Text.RegularExpressions.Regex.Matches(gearSets, @"AICombatArms\.").Count == 1 && gearSets.Contains("AICombatArms.SpareCount("), "wiring: the gear sets call the count of the unbroken ones only");
         string vitalsFacts = Code(Src("AIVitals.Facts.cs"));
@@ -269,8 +271,11 @@ public static class CombatKitTests
                 $"F6-2 TempEatRestoreOk: remain={okRemain}, empty={okEmpty}, badAux={badAux}, badState={badState}, badId={badId}, badHot={badHot}, idempotentOrder={idempotentOrder}");
 
             Program.Check(kit.Contains("AICombatArms.ToHotbarTempEat(") && restoreHead > 0
-                && kit.Contains("private void DropEat(string why, float now)") && kit.Contains("RestoreTempEatSlot(server, player, \"eaten\");")
-                && kit.Contains("RestoreTempEatSlot(server, player, \"giveup\");") && kit.Contains("RestoreTempEatSlot(server, player, \"settle\");")
+                && kit.Contains("private void DropEat(string why, float now)") && kit.Contains("private void FinishEatConsumed(")
+                && kit.Contains("FinishEatConsumed(server, player, sense, target, now, fleeing, \"eaten\", out bool wasInstant);")
+                && kit.Contains("FinishEatConsumed(server, player, sense, null, now, fleeing, \"settle\", out _);")
+                && kit.Contains("RestoreTempEatSlot(server, player, restoreWhy);")
+                && kit.Contains("RestoreTempEatSlot(server, player, \"giveup\");")
                 && kit.Contains("RestoreTempEatSlot(server, player, \"down\");")
                 && kit.Contains("RestoreTempEatSlot(_ceWorld, _cePlayer, \"drop:\" + why);")
                 && skill.Contains("RestoreTempEatSlot(server, player, \"down\");")
@@ -278,6 +283,39 @@ public static class CombatKitTests
                 && arms.Contains("private static List<CombatSlotItem> ReadHotbarSlots(") && arms.Contains("private static void NoteSlotSwap(")
                 && arms.Contains("public static int ToHotbarTempEat(") && arms.Contains("public static bool RestoreTempEatSlot("),
                 "F6-3 wiring: temp-eat swap and idempotent InventoryStamp restore wired across Kit (incl. down), Skill (Step down + Cleanup), and Arms");
+        }
+
+        // ---- Instant potion no-waste-wait bypass, DropEat non-locking, and CanStageToHotbar
+        {
+            var instAttached = AICombatDecide.EatRule(new CombatEatFacts { HasFood = true, Missing = 60, FoodHeal = 30, SmallestHeal = 30, FoodMed = true, FoodHot = false, Attached = true, Gap = false, GapWhy = "전조 중" }, P);
+            var instCharge = AICombatDecide.EatRule(new CombatEatFacts { HasFood = true, Missing = 60, FoodHeal = 30, SmallestHeal = 30, FoodMed = true, FoodHot = false, Attached = false, ChargeDanger = true, ChargeDangerWhy = "돌진 중" }, P);
+            var normalAttached = AICombatDecide.EatRule(new CombatEatFacts { HasFood = true, Missing = 60, FoodHeal = 30, SmallestHeal = 30, FoodMed = false, FoodHot = true, Attached = true, Gap = false, GapWhy = "전조 중" }, P);
+            var hotMedCharge = AICombatDecide.EatRule(new CombatEatFacts { HasFood = true, Missing = 60, FoodHeal = 30, SmallestHeal = 30, FoodMed = true, FoodHot = true, Attached = false, ChargeDanger = true, ChargeDangerWhy = "돌진 중" }, P);
+            Program.Check(instAttached.Eat && instAttached.Rule == "no-waste-potion"
+                && instCharge.Eat && instCharge.Rule == "no-waste-potion"
+                && !normalAttached.Eat && normalAttached.Wait && normalAttached.Rule == "no-waste-wait"
+                && !hotMedCharge.Eat && hotMedCharge.Wait && hotMedCharge.Rule == "no-waste-wait",
+                $"EatRule instant potion bypass: attached={instAttached.Rule}, charge={instCharge.Rule}, normal={normalAttached.Rule}, hotMed={hotMedCharge.Rule}");
+
+            int dropStart = kit.IndexOf("private void DropEat(string why, float now)", StringComparison.Ordinal);
+            int dropEnd = dropStart >= 0 ? kit.IndexOf("\n    }", dropStart, StringComparison.Ordinal) : -1;
+            string dropBody = dropStart >= 0 && dropEnd > dropStart ? kit.Substring(dropStart, dropEnd - dropStart) : "";
+            Program.Check(dropBody.Contains("_ceStage = 0;") && dropBody.Contains("_ceRuleAt = now - 99f;")
+                && !dropBody.Contains("_ceRetryAt") && !dropBody.Contains("SettleEatenStage1"),
+                "DropEat non-locking wiring: resets stage/rule clock without latching _ceRetryAt or settling");
+
+            // CanStageToHotbar read-only room check: 10 tools stageable via HotbarTempEatRoom; protected-only bar yields -1 (HotbarFull)
+            var tenTools = new List<CombatSlotItem>();
+            for (int i = 0; i < 10; i++) tenTools.Add(new CombatSlotItem { Arm = true });
+            bool toolsStageable = AICombatDecide.HotbarRoom(tenTools, 0, 1, 0, -1) >= 0 || AICombatDecide.HotbarTempEatRoom(tenTools, 0, 1, 0) >= 0;
+            var allProtected = new List<CombatSlotItem> { new CombatSlotItem { Arm = true, Weapon = true }, new CombatSlotItem { Arm = true, Weapon = true } };
+            bool fullBlocked = AICombatDecide.HotbarRoom(allProtected, 0, 1, 0, -1) < 0 && AICombatDecide.HotbarTempEatRoom(allProtected, 0, 1, 0) < 0;
+            string bossSrc = Code(Src("AICombatScriptSkill.Boss.cs"));
+            Program.Check(toolsStageable && fullBlocked
+                && arms.Contains("public static bool CanStageToHotbar(World server, Entity player, int from, int keep, int keep2 = -1)")
+                && bossSrc.Contains("AICombatArms.CanStageToHotbar(server, player, _bossFoodsCache[readyPotIdx].Slot, _st.WeaponSlot, otherWeaponSlot)")
+                && bossSrc.Contains("BossEmergencyBlockKind.HotbarFull"),
+                $"CanStageToHotbar & Boss HotbarFull wiring: toolsStageable={toolsStageable}, fullBlocked={fullBlocked}");
         }
     }
 }

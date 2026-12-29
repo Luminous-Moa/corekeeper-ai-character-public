@@ -238,7 +238,7 @@ public static class FarmRootTests
     {
         string farm = Src("AIFarm.cs"), fetch = Src("AIFarmSeedFetch.cs"), roots = Src("AIFarmRoots.cs"), book = Src("AIFarmPlotBook.cs"), brain = Src("AIBrain.cs"), actions = Src("AIActions.cs"), gather = Src("AIGathering.cs");
         int cropAt = farm.IndexOf("bool hasCrop = s.crops.TryGetValue(t, out var c);", StringComparison.Ordinal);
-        int rootAt = farm.IndexOf("if (AIFarmRoots.Read(tr, t, hasCrop, s)) continue;", StringComparison.Ordinal), sortAt = farm.IndexOf("AIFarmPlotOrder.SortPlot(t, hasCrop,", StringComparison.Ordinal);
+        int rootAt = farm.IndexOf("bool covered = AIFarmRoots.Read(tr, t, hasCrop, s);\n            AIFarmPlotBook.See(t, covered, hasCrop, c.ripe, watered, left, now);\n            if (covered) continue;", StringComparison.Ordinal), sortAt = farm.IndexOf("AIFarmPlotOrder.SortPlot(t, hasCrop,", StringComparison.Ordinal);
         bool take = cropAt > 0 && rootAt > cropAt && sortAt > rootAt
                     && roots.Contains("if (!AIFarmRootRule.Covered(true, true, crop)) { s.rootCrops.Add(t); return false; }")
                     && farm.Contains("if (s.roots.Count > 0) s.rootNoHand = AIFarmRoots.NoHand(server, player);")

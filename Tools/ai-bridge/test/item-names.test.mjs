@@ -542,6 +542,26 @@ assert.deepEqual(loop.prefetch, expected.slice(3));
 assert.equal(loop.raw.goal.item, '구리 광석');
 assert.equal(loop.answer.goal.item, 'CopperOre');
 assert.equal(loop.callIdx, 1);
+// E18-1: item_received and third-party give-intercept timeline events translate item IDs while protecting teammate/host names
+{
+  const irReport = {
+    state: {
+      world: {
+        host: { name: 'Bed' },
+        team: { members: [{ name: 'Wood' }, { name: 'Slime' }] },
+      },
+    },
+    timeline: [
+      { kind: 'event', text: 'Wood에게서 CopperOre 5개 건네받음' },
+      { kind: 'event', text: 'Wood이(가) Slime에게 건넨 CopperBar 3개를 내가 대신 주움' },
+      { kind: 'event', text: 'Bed에게서 물건 2종 건네받음: TinOre 4, HeartBerry 2' },
+    ],
+  };
+  const irShown = translateReport(irReport);
+  assert.equal(irShown.timeline[0].text, `Wood에게서 ${displayOf('CopperOre')} 5개 건네받음`);
+  assert.equal(irShown.timeline[1].text, `Wood이(가) Slime에게 건넨 ${displayOf('CopperBar')} 3개를 내가 대신 주움`);
+  assert.equal(irShown.timeline[2].text, `Bed에게서 물건 2종 건네받음: ${displayOf('TinOre')} 4, ${displayOf('HeartBerry')} 2`);
+}
 await testItemRecheck(names);
 const { corpusSummary } = await import('./item-corpus.mjs');
 console.log('ITEM NAMES CHECKS OK (2406 IDs, 2047 localized, 2 ambiguous pairs, 0 collisions, 11 quoted names, ' + corpusSummary + ')');

@@ -58,7 +58,15 @@ const ev = [
 ];
 fs.writeFileSync(path.join(d1, 'events.jsonl'), ev.map((e) => JSON.stringify(e)).join('\n') + '\n');
 fs.writeFileSync(path.join(d1, 'exp_state.json'), JSON.stringify({ v: 1, next: nid + 1, play: 900 }));
-fs.writeFileSync(path.join(d1, 'known.json'), JSON.stringify({ version: 1, seenId: [3050, 1500, 4004], seenAt: [], heldId: [10], heldAt: [], tiles: [], tilesAt: [], dropSrc: [], dropItem: [] }));
+fs.writeFileSync(path.join(d1, 'known.json'), JSON.stringify({
+  version: 1,
+  seenId: [3050, 3020, 1500, 4004], seenAt: [],
+  heldId: [10], heldAt: [],
+  foughtId: [3050], foughtAt: [],
+  patterns: ['3050:melee'], patternsAt: [],
+  variants: [], variantsAt: [],
+  tiles: [], tilesAt: [], dropSrc: [], dropItem: [],
+}));
 fs.writeFileSync(path.join(d1, 'memory.json'), JSON.stringify({ baseSet: 1, baseXY: [-32, 32], oreXY: [-70, 120, -72, 118, 200, 200], oreId: [1500, 1500, 1505], stationId: [4004], stationXY: [-30, 30] }));
 let ctx = M.context({ root: ROOT, world: W, member: 'claude', game, tile: [-70, 122] });
 ok(ctx.idx.ev.length === ev.length, `index has ${ev.length} events (got ${ctx.idx.ev.length})`);
@@ -154,18 +162,22 @@ has(M.runQuery(ctx, { q: 'game', op: 'rule' }).text, `규칙 ${ruleKeys(game, ct
 has(M.runQuery(ctx, { q: 'game', op: 'rule', target: '없는낱말xyz' }).text, "'없는낱말xyz' 0건", 'game rule with no hit: identifies the unsuccessful search');
 has(M.runQuery(ctx, { q: 'game', op: 'rule', target: 'core-no-place' }).text, '놓을 수 없는', 'game rule by id');
 has(idxText, `게임 규칙 ${ruleKeys(game, ctx.view).length}개`, 'memory index tells the rule query exists');
-// game facts (2026-11-10 정보추출 연결): the fact lines kg.mjs makes reach the answer the upper LLM gets. claude has seen
-// the caveling (known.json seenId 3050), not the skirmisher (3061). Needs a graph built with --facts.
+// game facts: staged experience opening (claude fought 3050 with melee, only saw 3020, never saw 3061).
 if (game.sources.facts) {
   const gf = M.runQuery(ctx, { q: 'game', op: 'uses', target: 'o:3050' });
-  has(gf.text, '공격(근접): 피해 102(보통 난이도; 어려움 2배·캐주얼 절반), 예고 0.35초', 'game uses of a seen monster: the attack line (kind, damage, tell)');
-  has(gf.text, '쿨다운 1~3초, 사거리 1.5칸', 'game uses of a seen monster: cooldown and range');
-  has(gf.text, '쫓는 속도 5칸/초, 쫓기 시작 거리 8칸', 'game uses of a seen monster: chase speed and start distance');
-  has(gf.text, '몬스터: 체력 510', 'game uses of a seen monster: the hp line is open too');
+  has(gf.text, '공격(근접): 피해 102(보통 난이도; 어려움 2배·캐주얼 절반), 예고 0.35초', 'game uses of a fought+melee monster: the attack line (kind, damage, tell)');
+  has(gf.text, '쿨다운 1~3초, 사거리 1.5칸', 'game uses of a fought+melee monster: cooldown and range');
+  has(gf.text, '쫓는 속도 5칸/초, 쫓기 시작 거리 8칸', 'game uses of a fought monster: chase speed and start distance');
+  has(gf.text, '몬스터: 체력 510', 'game uses of a fought monster: the hp line is open too');
   hasNot(gf.text, '원본 키', 'no developer-only raw keys in the answer');
   hasNot(gf.text, '드롭 표', 'no drop table in the answer');
   ok(gf.hits > 3, 'fact lines are counted as hits');
-  has(M.runQuery(ctx, { q: 'game', op: 'how', target: '동굴인' }).text, '공격(근접): 피해 102', 'game how by name of a seen monster carries the attack line');
+  has(M.runQuery(ctx, { q: 'game', op: 'how', target: '동굴인' }).text, '공격(근접): 피해 102', 'game how by name of a fought+melee monster carries the attack line');
+  // seen-only boss (3020): boss_seen HP hidden in about and game uses hides boss patterns/HP.
+  const seenBossAbout = M.runQuery(ctx, { q: 'about', target: 'o:3020' }).text;
+  hasNot(seenBossAbout, '체력 6000', 'seen-only boss_seen event hides boss HP until fought');
+  const seenBossUses = M.runQuery(ctx, { q: 'game', op: 'uses', target: 'o:3020' }).text;
+  hasNot(seenBossUses, '보스 점프:', 'seen-only boss hides unexperienced boss jump');
   has(M.runQuery(ctx, { q: 'game', op: 'uses', target: 'o:3061' }).text, '열리지 않음', 'game uses of an unseen monster: not open');
   hasNot(M.runQuery(ctx, { q: 'game', op: 'uses', target: 'o:3061' }).text, '피해 48', 'no attack value of the unseen monster');
   has(M.runQuery(ctx, { q: 'game', op: 'rule', target: '회피' }).text, 'r:f-damage-R03', 'game rule finds a rule read from the game code');
@@ -1937,6 +1949,7 @@ console.log('13. near show (the sections asked, the chests uncapped, the names r
   const old = E('chat', 450, { ents: ['player:Luminous', 'cell:0,0'], src: 'host', d: { from: 'Luminous', role: 'host', to: ['Claude'], text: '잘했어', tile: [1, 3] } });
   fs.writeFileSync(path.join(d, 'events.jsonl'), [seen, said, fight, left, absent, kill, old].map((e) => JSON.stringify(e)).join('\n') + '\n');
   fs.writeFileSync(path.join(d, 'exp_state.json'), JSON.stringify({ v: 1, next: nid + 1, play: 600 }));
+  fs.writeFileSync(path.join(d, 'known.json'), JSON.stringify({ version: 1, seenId: [3020], foughtId: [3020], heldId: [], tiles: [], dropSrc: [], dropItem: [] }));
   const ctx = M.context({ root: ROOT, world: W, member: 'moments', game, tile: [0, 0] }), q = (o) => M.runQuery(ctx, o).text;
   const ids = (text) => [...text.matchAll(/\[e:(\d+)\]/g)].map((m) => +m[1]);
   const all = q({ q: 'when', ago_min: [100, 0] }), line = (e) => all.split('\n').find((l) => l.startsWith(`[e:${e.id}]`)) || '';
@@ -1950,6 +1963,16 @@ console.log('13. near show (the sections asked, the chests uncapped, the names r
   ok(stored(said).includes('곁에 아무도 없음') && stored(old).includes('곁 기록 없음') && stored(left).includes(`같은 보스 실체 표지 ${foe}`) && !all.includes(foe), 'the stored values tell nobody near from no record of it, and hold the boss\'s mark', `${stored(said)}\n${stored(old)}\n${stored(left)}`);
   const p = q({ q: 'about', target: 'p:Gemini' });
   ok(p.includes('곁에 있던 일 1') && p.slice(p.indexOf('[곁에 있던 일 1]')).includes(`[e:${left.id}]`) && q({ q: 'when', ago_min: [100, 0], kind: 'boss' }).includes('사건 4개'), 'a person\'s records near; kind boss is the four boss kinds', p);
+  // Unfought boss spectator: boss_seen, boss_left, boss_kill, and follow storedLine all hide HP/max/last_hp.
+  const du = charDir('moments_unfought');
+  fs.writeFileSync(path.join(du, 'events.jsonl'), [seen, left, kill].map((e) => JSON.stringify(e)).join('\n') + '\n');
+  fs.writeFileSync(path.join(du, 'exp_state.json'), JSON.stringify({ v: 1, next: nid + 1, play: 600 }));
+  fs.writeFileSync(path.join(du, 'known.json'), JSON.stringify({ version: 1, seenId: [3020], foughtId: [], heldId: [], tiles: [], dropSrc: [], dropItem: [] }));
+  const uctx = M.context({ root: ROOT, world: W, member: 'moments_unfought', game, tile: [0, 0] });
+  const uAll = M.runQuery(uctx, { q: 'when', ago_min: [100, 0] }).text;
+  const uKillFollow = M.runQuery(uctx, { q: 'follow', id: `e:${kill.id}` }).text;
+  ok(!uAll.includes('6459') && !uAll.includes('3100') && !uKillFollow.includes('6459') && !uKillFollow.includes('마지막으로 본 체력'),
+    'unfought boss spectator hides HP/max/last_hp across boss_seen, boss_left, boss_kill, and follow storedLine', `${uAll}\n---\n${uKillFollow}`);
 }
 // what a down took and what came back: the records joined by the down's key; an opening without one by its grave's tile and its things
 {

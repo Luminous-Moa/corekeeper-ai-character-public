@@ -349,6 +349,7 @@ public static class SideFactsDumpTool
                     new GearItemFact { Slot = 2, ItemId = "WoodMiningPick", Role = GearRole.Pick, Amount = 0, Max = 50 },
                 },
                 WornItemIds = new List<string> { "CopperMiningPick" },
+                EmptySlots = new List<string> { "necklace", "ring2" },
                 BrokenBagSlots = new List<int> { 2, 5 },
                 HasDamagedGear = true,
             },
@@ -407,7 +408,7 @@ public static class SideFactsDumpTool
                 Odd = { ("chest:InventoryChest@2,-13", "IronHelm", 9, 0) },
                 Tool = ("IronMiningPick", 0, 0),
                 Last = { [116] = 34, [9] = -47 }, Sum = { [6] = 44 },
-                Foes = { ("Caveling", 102, false), ("SlimeBoss", 44, true) }, Recent = { "Caveling" },
+                Bow = ("IronBow", 0, 1), Shoots = { "IronBow", "FlintlockMusket" },
                 Sets = { new GearCalcSet { Name = "전투용", Worn = true, Want = { ("head", "IronHelm") }, Weapon = "BattleAxe" } }, Others = { "IronHelm", "IronHelm" },
             },
         };
@@ -785,6 +786,15 @@ public static class SideFactsDumpTool
             },
             Food = new FoodFacts { Hunger = 68 },
             Farm = new FarmFacts { Ripe = 2, CanFarm = true },
+            Hub = new WorldHubFacts
+            {
+                AppliedRev = 2,
+                Released = new List<string> { "CopperOre" },
+                StockReady = true,
+                SharedStock = new Dictionary<string, int> { ["DirtBlock"] = 950, ["CopperOre"] = 85 },
+                GearNeeded = new List<string> { "IronHelm" },
+                MainStations = new List<string> { "AlchemyTable", "CookingPot" },
+            },
             Experience = new ExpReportFacts
             {
                 RecentFacts = new List<ExpRecentFact>

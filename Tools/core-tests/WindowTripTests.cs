@@ -215,8 +215,9 @@ public static class WindowTripTests
                 && !cand.Contains("plan?.FarNote()") && cand.Contains("TunnelSkill.TripMemoryNote(server, c.tile);") && !cand.Contains("c.desc += TunnelSkill.TripMemoryNote(")
                 && !tun.Contains("직선 거리로 어림") && !tsk.Contains("직선 거리로 어림")
                 && !comb.Contains("rp.path.Count / AIBody.WalkSpeed")
-                && exp.Split("float secs = plan.EstimatedSeconds;").Length == 2 && !exp.Contains("plan.path.Count / WalkTilesPerSecond");
-            bool whole = tun.Contains("public float EstimatedSeconds => AIMoveEstimate.Seconds(path.Count + (partial ? estRestTiles : 0) + fills.Count * (AIFillCross.FillCost - 1), totalHits);");   // (crossfill2 X8: + the fill tiles; none: as before)
+                && exp.Split("float secs = plan.ConfirmedSeconds;").Length == 2 && !exp.Contains("plan.path.Count / WalkTilesPerSecond");
+            bool whole = tun.Contains("public float EstimatedSeconds => AIMoveEstimate.Seconds(path.Count + (partial ? estRestTiles : 0) + fills.Count * (AIFillCross.FillCost - 1), totalHits);")
+                && tun.Contains("public float ConfirmedSeconds => AIMoveEstimate.Seconds(path.Count + fills.Count * (AIFillCross.FillCost - 1), totalHits);");
             Program.Check(note.Contains("1분 전 (12,5)에서 멈춤 — 먼 목표 (200,0)까지") && note.Contains("(29,0)") && !note.Contains("멤버 공용") && other == "" && whole && wired,
                 $"WT9′ a trip stopped by the stop rule is the member's own (TripStop; {note.Trim()}) — another member does not know it ('{other}'); TunnelSkill notes it, says it on the target's option (still offered) and lets it go when reached in one line each, AITripMemory gone; a far retreat / explore end says the whole trip's time (the first leg + the estimated rest: EstimatedSeconds); the rest is 'tiles across and up', not 'straight-line' ({wired})");
         }

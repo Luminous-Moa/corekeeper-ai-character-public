@@ -719,6 +719,7 @@ public sealed class FarmFacts
     public int Dry;
     public int Ripe;
     public int NextRipeSeconds = -1;
+    public FarmLastSeen LastSeen;   // the field's plots out of view as last seen by any member; null: none
     public List<(string Id, int Count)> Seeds = new List<(string, int)>();
     public int SeedsInChests;
     public string Hoe = "None";
@@ -767,6 +768,7 @@ public sealed class ReportWorldFacts
 {
     public List<(int id, int x, int y)> NoPathLive;
     public PeerBaseLivePayload PeerBaseLive;
+    public WorldHubFacts Hub;
     public long Unix;
     public FindEventFacts Finds = new FindEventFacts();
     public BaseBoundaryFacts BaseBoundary;
@@ -1939,8 +1941,10 @@ public static class AIReportWorld
         string planPart = string.IsNullOrEmpty(plan) ? "" : $",\"plan\":\"{E(esc, plan)}\"";
         string tileFails = FormatFarmTileFails(f.TileFails, w?.Unix ?? 0);
         string tileFailsPart = string.IsNullOrEmpty(tileFails) ? "" : $",\"tile_fails\":\"{E(esc, tileFails)}\"";
+        var l = f.LastSeen;
+        string lastSeenPart = l == null ? "" : $",\"last_seen\":{{\"plots\":{l.Plots},\"ago_s\":{l.AgoSeconds},\"empty\":{l.Empty},\"growing\":{l.Growing},\"dry\":{l.Dry},\"ripe\":{l.Ripe},\"due\":{l.Due},\"next_ripe_s\":{l.NextRipeSeconds}}}";
         return $"\"farm\":{{\"plots\":{f.Plots},\"in_view\":{f.InView},\"empty\":{f.Empty}{emptyAllPart},\"growing\":{f.Growing},\"dry\":{f.Dry},\"ripe\":{f.Ripe},\"next_ripe_s\":{f.NextRipeSeconds},"
-            + $"\"seeds\":\"{E(esc, seeds)}\",\"seeds_in_chests\":{f.SeedsInChests},\"hoe\":\"{E(esc, hoe)}\",\"water_can\":\"{E(esc, waterCan)}\",\"water_known\":{f.WaterKnown}{planPart}{tileFailsPart}}}";
+            + $"\"seeds\":\"{E(esc, seeds)}\",\"seeds_in_chests\":{f.SeedsInChests},\"hoe\":\"{E(esc, hoe)}\",\"water_can\":\"{E(esc, waterCan)}\",\"water_known\":{f.WaterKnown}{planPart}{tileFailsPart}{lastSeenPart}}}";
     }
 
     // a pot in view: what it holds now, and why it is avoided
@@ -2189,6 +2193,77 @@ public static class AIReportWorld
                 }
                 sb.Append("}}");
             }
+        }
+        if (w.Hub != null)
+        {
+            sb.Append(",\"hub\":{\"applied_rev\":").Append(N(Math.Max(0, w.Hub.AppliedRev))).Append(",\"released\":[");
+            if (w.Hub.Released != null && w.Hub.Released.Count > 0)
+            {
+                var rel = new List<string>(w.Hub.Released.Count);
+                for (int i = 0; i < w.Hub.Released.Count; i++)
+                {
+                    string item = w.Hub.Released[i];
+                    if (!string.IsNullOrEmpty(item)) rel.Add(item);
+                }
+                rel.Sort(StringComparer.Ordinal);
+                for (int i = 0; i < rel.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    sb.Append(S(rel[i]));
+                }
+            }
+            sb.Append("],\"stock_ready\":").Append(B(w.Hub.StockReady)).Append(",\"shared_stock\":{");
+            if (w.Hub.StockReady && w.Hub.SharedStock != null && w.Hub.SharedStock.Count > 0)
+            {
+                var stockKeys = new List<string>(w.Hub.SharedStock.Count);
+                foreach (var kv in w.Hub.SharedStock)
+                {
+                    if (!string.IsNullOrEmpty(kv.Key) && kv.Value > 0) stockKeys.Add(kv.Key);
+                }
+                stockKeys.Sort(StringComparer.Ordinal);
+                for (int i = 0; i < stockKeys.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    string key = stockKeys[i];
+                    sb.Append(S(key)).Append(':').Append(N(w.Hub.SharedStock[key]));
+                }
+            }
+            sb.Append("},\"gear_needed\":[");
+            if (w.Hub.GearNeeded != null && w.Hub.GearNeeded.Count > 0)
+            {
+                var gear = new List<string>(w.Hub.GearNeeded.Count);
+                for (int i = 0; i < w.Hub.GearNeeded.Count; i++)
+                {
+                    string gItem = w.Hub.GearNeeded[i];
+                    if (!string.IsNullOrEmpty(gItem)) gear.Add(gItem);
+                }
+                gear.Sort(StringComparer.Ordinal);
+                for (int i = 0; i < gear.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    sb.Append(S(gear[i]));
+                }
+            }
+            sb.Append("],\"main_stations\":[");
+            if (w.Hub.MainStations != null && w.Hub.MainStations.Count > 0)
+            {
+                var stations = new List<string>(w.Hub.MainStations.Count);
+                for (int i = 0; i < w.Hub.MainStations.Count; i++)
+                {
+                    string stKind = w.Hub.MainStations[i];
+                    if (!string.IsNullOrEmpty(stKind)) stations.Add(stKind);
+                }
+                stations.Sort(StringComparer.Ordinal);
+                bool firstStation = true;
+                for (int i = 0; i < stations.Count; i++)
+                {
+                    if (i > 0 && string.Equals(stations[i], stations[i - 1], StringComparison.Ordinal)) continue;
+                    if (!firstStation) sb.Append(',');
+                    firstStation = false;
+                    sb.Append(S(stations[i]));
+                }
+            }
+            sb.Append("]}");
         }
         return sb.Append('}').ToString();
     }

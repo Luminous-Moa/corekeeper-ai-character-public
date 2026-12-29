@@ -498,5 +498,77 @@ static class ExploreJudgeTests
             && travel.Contains("return look.Exit(e.Gate, c => area.Contains(c), area.Index + 1);") && travel.Contains("Judge(at).Exit(next, c => c.Equals(at))"), "EXJ wiring: the exit texts of an exploration goal carry the verdict (a space's exit: not back through that space; a corridor way: not back over the character's cell)");
         Program.Check(travel.Contains("if (j.Look != null && j.Rev == s.MapRev && j.EdgeVer == edgeVer && j.NoNewGen == nonewGen && j.At.Equals(at)) return j.Look;") && travel.Contains("slot.Look = AIExploreJudge.LookFrom(at, s.Grid, AIExploreJudge.Radius, TestOnlyNothingNew);") && !travel.Contains("StoodZone") && !travel.Contains("VisitedCount") && !NoProgressTests.Src("AIMemory.cs").Contains("StoodZone") && !File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "Core", "AIExploreJudge.cs")).Contains("stood(") && System.Text.RegularExpressions.Regex.Matches(travel, @"s\.MapRev\+\+").Count == 3, "EXJ wiring: the look is made again only when the map or the cell changed (the map's three write places count); it reads the observed map alone — no stood-on memory");
         Program.Check(NoProgressTests.Src("AIActions.cs").Contains("[\"dig\"] = new AIAction { Make = c => new TunnelSkill(c.tile, c.digWall, c.digOpenEnough, c.targetLabel)"), "EXJ wiring: a dig choice starts the dig walk to its tile");
+
+        // EXJ-DEST-1: opposite-side 1-tile dig (-1,0) from (0,0) toward (20,0) loses to forward 3-wall dig (10,0).
+        var destDigs1 = new List<AIExploreJudge.Dig>
+        {
+            new AIExploreJudge.Dig { Target = C(-1, 0), Walls = 1, Steps = 2, TotalHits = 2, New = true },
+            new AIExploreJudge.Dig { Target = C(10, 0), Walls = 3, Steps = 10, TotalHits = 18, New = true },
+        };
+        var pickedDest1 = AIExploreJudge.Pick(destDigs1, wayOut: false, walkNew: false, toward: (20, 0), from: (0, 0));
+        Program.Check(AIExploreJudge.IsOppositeDig(-1, 0, 20, 0, 0, 0) && !AIExploreJudge.IsOppositeDig(10, 0, 20, 0, 0, 0)
+            && pickedDest1.Count == 2 && pickedDest1[0].Target.Equals(C(10, 0)),
+            $"EXJ-DEST-1: 1-tile opposite dig loses to forward wall dig: first={pickedDest1[0].Target}");
+
+        // EXJ-DEST-2: both forward from (0,0) toward (22,0): cheap 1-wall (3,0, 1.5s -> 20.125) beats expensive 4-wall (4,0, 10s -> 25.5).
+        int cmp2 = AIExploreJudge.CompareDigToward(3f, 0f, 1.5f, 1, 3, 4f, 0f, 10f, 4, 4, 22f, 0f, 0f, 0f, hasFrom: true);
+        Program.Check(cmp2 < 0, $"EXJ-DEST-2: balanced distance+cost prefers cheap forward wall over 1-tile nearer heavy wall: cmp={cmp2}");
+
+        // EXJ-DEST-3: ExploreStep direction tier beats DigNew/DigOut vs Blind; same tier keeps DigNew > DigOut > Blind and compares DigOut by CompareDigToward.
+        var P3 = MoveRunParams.Default;
+        var stDirBlind = new MoveRunState(611);
+        var rDirBlind = new List<MoveRow>
+        {
+            new MoveRunRow { Kind = "dig", Key = "dig:-2,0", ExKey = "dig:-2,0", X = -2, Y = 0, DigMark = AIExploreJudge.DigNew, EstSeconds = 1.5f },
+            new MoveRunRow { Kind = "dig", Key = "dig:-3,0", ExKey = "dig:-3,0", X = -3, Y = 0, DigMark = AIExploreJudge.DigOut, EstSeconds = 1.5f },
+            new MoveRunRow { Kind = "dig", Key = "dig:8,0", ExKey = "dig:8,0", X = 8, Y = 0, Blind = true, EstSeconds = 5f },
+            new MoveRunRow { Kind = "wait", Key = "wait", ExKey = "wait" },
+        };
+        var pDirBlind = stDirBlind.Decide(rDirBlind, new MoveRunFacts { Step = GoalKind.Goto, Now = 0f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 100, HasDest = true, DestX = 20f, DestY = 0f }, P3);
+        var stSameTier = new MoveRunState(612);
+        var rSameTier = new List<MoveRow>
+        {
+            new MoveRunRow { Kind = "dig", Key = "dig:12,0", ExKey = "dig:12,0", X = 12, Y = 0, Blind = true, EstSeconds = 2f },
+            new MoveRunRow { Kind = "dig", Key = "dig:6,0", ExKey = "dig:6,0", X = 6, Y = 0, DigMark = AIExploreJudge.DigOut, EstSeconds = 2f },
+            new MoveRunRow { Kind = "dig", Key = "dig:4,0", ExKey = "dig:4,0", X = 4, Y = 0, DigMark = AIExploreJudge.DigNew, EstSeconds = 2f },
+            new MoveRunRow { Kind = "wait", Key = "wait", ExKey = "wait" },
+        };
+        var pSameTier1 = stSameTier.Decide(rSameTier, new MoveRunFacts { Step = GoalKind.Goto, Now = 0f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 100, HasDest = true, DestX = 20f, DestY = 0f }, P3);
+        var stSameTierOut = new MoveRunState(613);
+        var rSameTierOut = new List<MoveRow>
+        {
+            new MoveRunRow { Kind = "dig", Key = "dig:12,0", ExKey = "dig:12,0", X = 12, Y = 0, Blind = true, EstSeconds = 2f },
+            new MoveRunRow { Kind = "dig", Key = "dig:4,0", ExKey = "dig:4,0", X = 4, Y = 0, DigMark = AIExploreJudge.DigOut, EstSeconds = 12f },
+            new MoveRunRow { Kind = "dig", Key = "dig:3,0", ExKey = "dig:3,0", X = 3, Y = 0, DigMark = AIExploreJudge.DigOut, EstSeconds = 1.5f },
+            new MoveRunRow { Kind = "wait", Key = "wait", ExKey = "wait" },
+        };
+        var pSameTier2 = stSameTierOut.Decide(rSameTierOut, new MoveRunFacts { Step = GoalKind.Goto, Now = 0f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 100, HasDest = true, DestX = 22f, DestY = 0f }, P3);
+        Program.Check(pDirBlind.Index == 2 && pDirBlind.Rule == "M-못본곳파기"
+            && pSameTier1.Index == 2 && pSameTier1.Rule == "M-목적지쪽파기"
+            && pSameTier2.Index == 2 && pSameTier2.Rule == "M-목적지쪽파기",
+            $"EXJ-DEST-3: forward Blind beats opposite DigNew/DigOut; same tier preserves DigNew > DigOut > Blind and compares DigOut by cost: p1={pDirBlind.Index}/{pDirBlind.Rule} p2={pSameTier1.Index}/{pSameTier1.Rule} p3={pSameTier2.Index}/{pSameTier2.Rule}");
+
+        // EXJ-DEST-4 (Gather invariance): from == null preserves pure squared-distance ordering regardless of dig cost.
+        var gatherDigs = new List<AIExploreJudge.Dig>
+        {
+            new AIExploreJudge.Dig { Target = C(3, 0), Walls = 1, Steps = 3, TotalHits = 2, New = true },
+            new AIExploreJudge.Dig { Target = C(4, 0), Walls = 4, Steps = 4, TotalHits = 40, New = true },
+        };
+        var pickedGather = AIExploreJudge.Pick(gatherDigs, wayOut: false, walkNew: false, toward: (22, 0), from: null);
+        Program.Check(pickedGather.Count == 2 && pickedGather[0].Target.Equals(C(4, 0)),
+            $"EXJ-DEST-4 (Gather invariance): from=null keeps pure squared distance order: first={pickedGather[0].Target}");
+
+        // EXJ-DEST-5: with toward+from, forward DigOut is not crowded out by two opposite DigNew candidates before DigChoices cap.
+        var mixDirDigs = new List<AIExploreJudge.Dig>
+        {
+            new AIExploreJudge.Dig { Target = C(-2, 0), Walls = 1, Steps = 2, TotalHits = 2, New = true },
+            new AIExploreJudge.Dig { Target = C(-3, 0), Walls = 1, Steps = 3, TotalHits = 2, New = true },
+            new AIExploreJudge.Dig { Target = C(8, 0), Walls = 2, Steps = 8, TotalHits = 6, New = false },
+        };
+        var pickedDirOut = AIExploreJudge.Pick(mixDirDigs, wayOut: true, walkNew: false, toward: (20, 0), from: (0, 0));
+        var pickedDirOutNoWayOut = AIExploreJudge.Pick(mixDirDigs, wayOut: false, walkNew: false, toward: (20, 0), from: (0, 0));
+        Program.Check(pickedDirOut.Count == 2 && pickedDirOut[0].Target.Equals(C(8, 0))
+            && pickedDirOutNoWayOut.Count == 2 && pickedDirOutNoWayOut[0].Target.Equals(C(8, 0)),
+            $"EXJ-DEST-5: forward DigOut beats opposite DigNew before DigChoices cap: wayOutFirst={pickedDirOut[0].Target} noWayOutFirst={pickedDirOutNoWayOut[0].Target}");
     }
 }

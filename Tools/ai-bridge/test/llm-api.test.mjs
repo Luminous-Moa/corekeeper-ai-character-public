@@ -371,17 +371,25 @@ if (process.platform === 'win32' && haveO) {
 }
 
 // ---------------------------------------------------------------- decision models: one multiple-choice question
-for (const [way, model, url, field, header, value, keyCmd] of [
-  ['gemini-decision', 'gemini-decision-1', 'https://generativelanguage.googleapis.com/v1beta/decisions', 'input', 'x-goog-api-key', GKEY, 'gemini'],
-  ['liquid-decision', 'd1.3-ultra', 'https://api.liquid.ai/decisions/v1/systemone', 'state', 'authorization', `Bearer ${GKEY}`, 'liquid']]) {
+for (const [way, model, url, field, header, value, keyCmd, shape] of [
+  ['gemini-decision', 'gemini-decision-1', 'https://generativelanguage.googleapis.com/v1beta/decisions', 'input', 'x-goog-api-key', GKEY, 'gemini', 'criteria'],
+  ['liquid-decision', 'd1.3-ultra', 'https://api.liquid.ai/decisions/v1/systemone', 'state', 'authorization', `Bearer ${GKEY}`, 'liquid', 'criteria'],
+  ['celeris-decision', 'celeris-1.1-decision', 'https://inference.celeris.ai/celeris-1-decision/v1/decisions', 'input', 'authorization', `Bearer ${GKEY}`, 'celeris', 'array']]) {
   const choices = [{ code: 'c1', text: '북' }, { code: 'c3', text: '동' }];
   const go = (fetch, o = {}) => D.call({ way, model, effort: 'none', system: '하나 고른다', turn: '상황', choices, timeoutMs: 5000, key: GKEY, fetch, ...o });
-  const f = fakeFetch(() => json(200, { answers: { m: { choice: 'c3', probabilities: { c1: 0.29, c3: 0.7142 } } } })), r = keep(await go(f)), q = f.seen[0];
+  const okAns = shape === 'array'
+    ? { answers: [{ name: 'm', choice: 'c3', probabilities: [{ value: 'c1', probability: 0.29 }, { value: 'c3', probability: 0.7142 }] }] }
+    : { answers: { m: { choice: 'c3', probabilities: { c1: 0.29, c3: 0.7142 } } } };
+  const wantBody = shape === 'array'
+    ? { model, [field]: '상황', questions: [{ name: 'm', type: 'choice', instructions: '하나 고른다', choices: [{ value: 'c1', description: '북' }, { value: 'c3', description: '동' }] }] }
+    : { model, [field]: '상황', questions: { m: { type: 'choice', instructions: '하나 고른다', criteria: { c1: '북', c3: '동' } } } };
+  const emptyAns = shape === 'array' ? { answers: [] } : { answers: {} };
+  const f = fakeFetch(() => json(200, okAns)), r = keep(await go(f)), q = f.seen[0];
   ok(r.ok && r.text === '{"pick":"c3","why":"확률 0.71"}' && r.usage === null, `${way}: the choice and its probability as text`, JSON.stringify(r));
   ok(f.seen.length === 1 && q.url === url && q.method === 'POST' && q.redirect === 'error' && q.headers[header] === value
-    && JSON.stringify(JSON.parse(q.rawBody)) === JSON.stringify({ model, [field]: '상황', questions: { m: { type: 'choice', instructions: '하나 고른다', criteria: { c1: '북', c3: '동' } } } }), `${way}: one POST, the key in its header, the body`, q?.rawBody);
+    && JSON.stringify(JSON.parse(q.rawBody)) === JSON.stringify(wantBody), `${way}: one POST, the key in its header, the body`, q?.rawBody);
   const errors = [['401', () => json(401, { error: `bad ${GKEY}` }), 'login'], ['400 with a wrong key', () => json(400, { error: { message: 'API key not valid' } }), 'login'], ['429', () => json(429, {}), 'limit'], ['500', () => json(500, {}), 'server'],
-    ['not JSON', () => new Response('x', { status: 200 }), 'server'], ['no choice', () => json(200, { answers: {} }), 'empty'], ['a lost connection', () => { throw new TypeError(`fetch failed ${GKEY}`); }, 'server']];
+    ['not JSON', () => new Response('x', { status: 200 }), 'server'], ['no choice', () => json(200, emptyAns), 'empty'], ['a lost connection', () => { throw new TypeError(`fetch failed ${GKEY}`); }, 'server']];
   const alive = setInterval(() => {}, 1000);   // the time limit's own timer does not keep a process running
   const got = []; for (const [, reply] of errors) got.push(keep(await go(fakeFetch(reply))).error);
   got.push(keep(await go(fakeFetch(hang), { timeoutMs: 200 })).error);

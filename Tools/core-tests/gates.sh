@@ -33,6 +33,7 @@ gate() { # name, ok-regex, command...
 gate compile-check '오류 0개|0 Error' dotnet build "$ROOT/Tools/compile-check" -c Release -nologo
 gate game-facts 'GAME FACTS (CHECK OK|SKIPPED)' node "$ROOT/Tools/game-facts/build.mjs" --check   # 정보추출 자료 층: AIGameFactsData.cs = the extraction (skipped when the extraction is not on this machine)
 gate game-facts-rules 'CHECKS OK' node "$ROOT/Tools/game-facts/model.test.mjs"   # the conversion rules of Tools/game-facts/model.mjs on a fixed input
+gate boss-summons 'BOSS SUMMONS (CHECK OK|SKIPPED)' node "$ROOT/Tools/knowledge/extract-boss-summons.mjs" --check   # decompiled boss summons and runtime projectile swaps match boss-summons.json
 gate gear-words 'GEAR WORDS (CHECK OK|SKIPPED)' node "$ROOT/Tools/knowledge/gear-words.mjs" --kg "$KG_DATA" --check   # unusedfix-8b: AIGearKgData.cs = the knowledge graph's gear words (skipped without the graph)
 gate gear-words-test 'CHECKS OK' node "$ROOT/Tools/knowledge/test/gear-words.test.mjs"   # unusedfix-8b: gear-words.mjs on a fixture graph, the strings the mod's formatter gives too (UF8B)
 if [ ! -f "$KG_DATA/current.txt" ]; then line gear-words "WARNING: SKIPPED — no KG data at $KG_DATA, so AIGearKgData.cs was NOT compared with the graph (run node Tools/knowledge/gear-words.mjs --check where the graph is, or set KG_DATA)"; fi   # code-review-8b 하-2
@@ -88,6 +89,8 @@ if [ -f "$KG_DATA/current.txt" ]; then gate strategy 'STRATEGY: ALL [0-9]+ CHECK
 if [ -f "$KG_DATA/current.txt" ]; then gate surface-multiturn '# pass [1-9][0-9]*' node --test --test-reporter=tap "$ROOT/Tools/ai-bridge/test/surface-multiturn.test.mjs"; else line surface-multiturn "SKIPPED (no KG data at $KG_DATA)"; fi
 if [ -f "$KG_DATA/current.txt" ]; then gate strategy-watch '# pass [1-9][0-9]*' node --test --test-reporter=tap "$ROOT/Tools/ai-bridge/test/strategy-watch.test.mjs"; else line strategy-watch "SKIPPED (no KG data at $KG_DATA)"; fi
 gate explore-dir 'EXPLORE DIR: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/explore-dir.test.mjs"
+gate boss-tactic 'BOSS TACTIC: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/boss-tactic.test.mjs"
+gate move-tactic 'MOVE TACTIC: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/move-tactic.test.mjs"
 gate llm-run 'LLM RUN: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/llm-run.test.mjs"
 gate llm-secrets 'LLM SECRETS: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/llm-secrets.test.mjs"
 gate llm-api 'LLM API: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/llm-api.test.mjs"
@@ -104,6 +107,7 @@ if [ -f "$KG_DATA/current.txt" ]; then gate fail-recheck-wiring 'FAIL RECHECK WI
 if [ -f "$KG_DATA/current.txt" ]; then gate lastjoin 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/lastjoin.test.mjs"; else line lastjoin "SKIPPED (no KG data at $KG_DATA)"; fi   # 접속 끝 지시 처리 (lastjoin.mjs): the hint rules, the index's switch, off = the base commit's bytes
 gate bridge-judge 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/judge.test.mjs"   # 기지범위LLM S3: POST /v1/judge with a fake CLI (shape, busy per world, time limit, bad / late answers)
 if [ -f "$KG_DATA/current.txt" ]; then gate farm-plan '# pass [1-9][0-9]*' node --test --test-reporter=tap "$ROOT/Tools/ai-bridge/test/farm-plan.test.mjs"; else line farm-plan "SKIPPED (no KG data at $KG_DATA)"; fi
+if [ -f "$KG_DATA/current.txt" ]; then gate hub '# pass [1-9][0-9]*' node --test --test-reporter=tap "$ROOT/Tools/ai-bridge/test/hub.test.mjs"; else line hub "SKIPPED (no KG data at $KG_DATA)"; fi
 gate judge-run 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/judge-run.test.mjs"   # 기지범위LLM S3: judge-run.mjs end to end with a fake CLI, the C# score, the JS/C# answer reading parity
 gate front-default 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/front-default.test.mjs"   # the memory front on by default (2026-11-17), the off paths
 gate memdb-reader 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/memdb.test.mjs"   # 기억 통합 SQLite A: the bridge read-only reader (node:sqlite) while the C# writer (core-tests --memdb-stream) writes in WAL; e2e restart; R3

@@ -67,15 +67,23 @@ const catalogAt = (acts, seq) => { let c = null; for (const a of acts) if (a.seq
 function memberKnown(q, g, member, upTo, acts) {
   const rows = q.all(`SELECT g.grant_id, g.grant_type, g.evidence_event, g.known_sequence, g.known_utc, e.entity_id, e.kind, e.source_id
     FROM knowledge_grants g JOIN entities e ON e.entity_id = g.target_entity WHERE g.member_id = ? AND g.known_sequence <= ? ORDER BY g.known_sequence, g.grant_id`, member, upTo);
-  const seen = new Set(), held = new Set(), tiles = new Set(), drops = [], why = new Map(), unmapped = new Set();
+  const seen = new Set(), held = new Set(), fought = new Set(), patterns = new Set(), variants = new Set(), tiles = new Set(), drops = [], why = new Map(), unmapped = new Set();
   const note = (k, r) => { if (!why.has(k)) why.set(k, []); why.get(k).push({ grant_id: Number(r.grant_id), type: r.grant_type, event_id: Number(r.evidence_event), known_sequence: Number(r.known_sequence), known_utc: r.known_utc == null ? null : Number(r.known_utc), catalog_then: catalogAt(acts, Number(r.known_sequence)), source: 'direct_observation' }); };
   for (const r of rows) {
-    if (r.kind === 'object_kind' && (r.grant_type === 'seen' || r.grant_type === 'held')) {
-      const k = g.keyOfEntity.get(Number(r.entity_id));
+    if (r.kind === 'object_kind' && (r.grant_type === 'seen' || r.grant_type === 'held' || r.grant_type === 'fought')) {
+      const k = g.keyOfEntity.get(Number(r.entity_id)) || g.byName.get(r.source_id);
       if (!k) { unmapped.add(r.source_id); continue; }
       const id = g.nodes[k].id;
-      seen.add(id); if (r.grant_type === 'held') held.add(id);   // held is seen too (AIKnowledge.Held -> Seen)
+      seen.add(id);
+      if (r.grant_type === 'held') held.add(id);
+      if (r.grant_type === 'fought') fought.add(id);
       note(k, r);
+    } else if (r.kind === 'creature_pattern' && r.grant_type === 'pattern') {
+      const s = String(r.source_id || '');
+      if (s) { patterns.add(s); note(`pattern:${s}`, r); }
+    } else if (r.kind === 'creature_variant' && r.grant_type === 'variant') {
+      const s = String(r.source_id || '');
+      if (s) { variants.add(s); note(`variant:${s}`, r); }
     } else if (r.kind === 'tile_kind' && r.grant_type === 'tile') {
       tiles.add(r.source_id); note(`t:${r.source_id}`, r);
       for (const e of g.out[`t:${r.source_id}`]?.tile_is || []) note(e[2], r);   // the object the tile is (openView's tile_is)
@@ -84,7 +92,10 @@ function memberKnown(q, g, member, upTo, acts) {
       if (Number.isFinite(s) && Number.isFinite(i)) { drops.push([s, i]); note(`drop:${s}:${i}`, r); }
     }
   }
-  const known = { seenId: [...seen], heldId: [...held], tiles: [...tiles], dropSrc: drops.map((d) => d[0]), dropItem: drops.map((d) => d[1]) };
+  const known = {
+    seenId: [...seen], heldId: [...held], foughtId: [...fought], patterns: [...patterns], variants: [...variants],
+    tiles: [...tiles], dropSrc: drops.map((d) => d[0]), dropItem: drops.map((d) => d[1]),
+  };
   return { known, why, unmapped: [...unmapped].sort() };
 }
 

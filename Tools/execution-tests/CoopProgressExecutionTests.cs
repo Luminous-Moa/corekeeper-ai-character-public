@@ -55,11 +55,13 @@ public static class CoopProgressExecutionTests
             var overCap = board.TryApply(other.Id, other.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = escort }, online, 3f);
             var selected = View(second);
             var excluded = View(other);
-            check(!overCap.Ok && selected.Role == "partner" && selected.Progress.Count == 2
-                && selected.Progress[0].MemberId == owner.Id && selected.Progress[1].MemberId == second.Id
+            check(!overCap.Ok && selected.Role == "partner" && selected.Progress.Count == 3
+                && selected.Progress[0].MemberId == owner.Id
+                && selected.Progress[1].MemberId == peer.Id && selected.Progress[1].At == "tile:3,-4" && selected.Progress[1].Dist == 5
+                && selected.Progress[2].MemberId == second.Id && selected.Progress[2].At == "" && selected.Progress[2].Dist == null
                 && View(owner).Progress.Count == 3
                 && excluded.Role == "" && excluded.Progress.Count == 0,
-                "COOP-R4 mid-join escort keeps multi-partner details private and rejects over-capacity accept");
+                "COOP-R4 mid-join escort exposes all participant progress rows (self omits at/dist) and rejects over-capacity accept");
 
             // Escort next steps expose next 2 steps regardless of role or verb (e.g., repair -> goto -> recover_grave)
             using (AIAgent.Enter(peer))

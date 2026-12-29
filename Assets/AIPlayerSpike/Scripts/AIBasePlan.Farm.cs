@@ -27,9 +27,20 @@ public static partial class AIBasePlan
     /// </summary>
     static void FarmRead(World server, JudgeFlow flow, JudgeJob job, long now)
     {
+        var rec = _set?.Find(job.BaseId);
+        if (!AIHubPolicyGame.HubOn && _brain != null)
+        {
+            bool cleared = _brain.ClearPendingHubFarmRequests(rec);
+            bool brainCh = _brain.TakeChanged();
+            if (cleared || brainCh) Save(null);
+            bool stillQueued = false;
+            var jobs = flow.Jobs;
+            for (int i = 0; i < jobs.Count; i++)
+                if (ReferenceEquals(jobs[i], job)) { stillQueued = true; break; }
+            if (!stillQueued) return;
+        }
         var player = AIBaseArea.ReadPlayer(server, out string reader);
         if (player == Entity.Null) { flow.Unread(job, now, AIBaseArea.NoReader, JudgeFlow.UnreadMs); return; }
-        var rec = _set?.Find(job.BaseId);
         if (rec == null || !rec.AtPoint(job.X, job.Y)) { flow.MapRead(job, new JudgeMap { CanJudge = false, Why = "이 기지 지점의 설계 없음" }, now); return; }
         if (!AIBasePlanFlow.HasFarmZone(rec)) { flow.MapRead(job, new JudgeMap { CanJudge = false, Why = "밭 구역 없음" }, now); return; }
         if (AIBasePlanFlow.FirstFarmReady(rec, () => FirstFarmSoil(server, player, rec)) != true)
@@ -949,24 +960,44 @@ public static partial class AIBasePlan
         }
     }
 
-    /// <summary>Accepts a member's deep farm_request envelope under AIBasePlan.On (independent of chestsort.off).</summary>
-    public static void TakeDeepFarmRequest(World server, string member, DeepReply deep)
+    /// <summary>Accepts a base-hub farm_request envelope under AIBasePlan.On and AIHubPolicyGame.HubOn.</summary>
+    public static void TakeHubFarmRequest(World server, HubReply hub)
     {
-        if (!On || deep == null || deep.FarmReqAt <= 0 || string.IsNullOrEmpty(deep.FarmReqWhy)) return;
-        if (string.IsNullOrEmpty(member) || !CurrentWorldLoaded || !AIBase.BasesLoaded(_world)) return;
+        if (!On || !AIHubPolicyGame.HubOn)
+        {
+            if (!AIHubPolicyGame.HubOn) ClearPendingHubFarmRequests();
+            return;
+        }
+        if (hub == null || hub.FarmReqAt <= 0 || string.IsNullOrWhiteSpace(hub.FarmReqWhy)) return;
+        if (!CurrentWorldLoaded || !AIBase.BasesLoaded(_world)) return;
         var l = LookNow();
         var rec = _set.Find(l.BaseId);
-        var tr = _brain.FarmDeepAccept(rec, l, member, deep.FarmReqAt, deep.FarmReqWhy, NowMs, UnixSec, out bool changed, () => FirstFarmSoil(server, rec));
+        var tr = _brain.FarmDeepAccept(rec, l, AIBasePlanFlow.HubFarmMember, hub.FarmReqAt, hub.FarmReqWhy, NowMs, UnixSec, out bool changed, () => FirstFarmSoil(server, rec));
         bool brainChanged = _brain.TakeChanged();
         if (changed || brainChanged)
         {
-            Log($"F9 deep farm request from {member} (at={deep.FarmReqAt}): trig={(tr.HasValue ? tr.Value.ToString() : "queued_only")}");
+            Log($"F9 hub farm_request accepted at={hub.FarmReqAt} why='{hub.FarmReqWhy}' trig={(tr.HasValue ? tr.Value.ToString() : "queued_only")}");
             Save(null);
         }
     }
 
-    /// <summary>Returns the world_facts.farm.deep summary for member (null when baseplan is off or not loaded).</summary>
-    public static WorldFarmDeepFacts FarmDeepStatus(string member)
+    /// <summary>Clears any queued hub farm_request entries when the base hub is disabled.</summary>
+    public static void ClearPendingHubFarmRequests()
+    {
+        if (_set == null || _brain == null || !CurrentWorldLoaded) return;
+        bool any = false;
+        foreach (var b in _set.Bases)
+        {
+            if (_brain.ClearPendingHubFarmRequests(b))
+                any = true;
+        }
+        bool brainChanged = _brain.TakeChanged();
+        if (any || brainChanged)
+            Save(null);
+    }
+
+    /// <summary>Returns the world_facts.farm.deep summary for the shared hub watermark (null when baseplan is off or not loaded).</summary>
+    public static WorldFarmDeepFacts FarmDeepStatus()
     {
         if (!On || !CurrentWorldLoaded || !AIBase.BasesLoaded(_world)) return null;
         var l = LookNow();
@@ -974,9 +1005,9 @@ public static partial class AIBasePlan
         if (rec == null || !rec.AtPoint(l.X, l.Y))
             return new WorldFarmDeepFacts { Applied = 0, CooldownLeftS = 0, ExpandStatus = "none", ExpandWhy = "", PlanWhy = "", PlanAt = 0 };
         long applied = 0;
-        if (!string.IsNullOrEmpty(member) && rec.FarmDeep != null
-            && rec.FarmDeep.Applied.TryGetValue(member, out long memApplied)
-            && _farmDeepSavedApplied.TryGetValue((rec.BaseId ?? Main, member), out long savedApplied))
+        if (rec.FarmDeep != null
+            && rec.FarmDeep.Applied.TryGetValue(AIBasePlanFlow.HubFarmMember, out long memApplied)
+            && _farmDeepSavedApplied.TryGetValue((rec.BaseId ?? Main, AIBasePlanFlow.HubFarmMember), out long savedApplied))
             applied = Math.Min(memApplied, savedApplied);
         int cooldownLeftS = 0;
         if (rec.FarmDeep != null && rec.FarmDeep.LastRunUnix > 0)

@@ -50,7 +50,7 @@ public static class PugDatabase
 }
 // EdgeCandidateRole comes from the linked Core/AICandidateAssembler.cs (D5: AIBrain.OnSkillEnded records failures through it)
 // Life producers are exercised by the module adapters (life-craft-tests, life-cook-tests). This regression owns explicit controls.
-public sealed class TunnelPlan { public readonly List<int2> path = new List<int2>(), walls = new List<int2>(); public bool partial, ShutLeg, noCloser, FrontAtEdge, nearFront; public string frontWords = ""; }
+public sealed class TunnelPlan { public readonly List<int2> path = new List<int2>(), walls = new List<int2>(); public int totalHits, damageFloorTiles; public bool partial, ShutLeg, noCloser, FrontAtEdge, nearFront; public AIWindowLeg.Gate front; public string frontWords = ""; }
 public static class AITunnel
 {
     internal sealed class MaterialPlans : IDisposable
@@ -68,6 +68,8 @@ public static class AIApproach
         why = "";
         return FirstCachedHook != null ? FirstCachedHook(stands) : null;
     }
+    public static AICandidate WalkCandidate(int2 stand, string label, bool progress)
+        => new AICandidate { kind = "dig", key = $"dig:{stand.x},{stand.y}", tile = stand, targetLabel = label, progress = progress };
     public static void ResetForTest() { FirstCachedHook = null; }
 }
 public static class AIBasePlanPlace
@@ -127,6 +129,47 @@ public static class AIWayLayer
         internal static AIWayMemory Mem => Of();
         internal static IWayNow Here() => NowHere();
         internal static bool HasFledSpots => Of().FledSpots.Count > 0;
+        internal static bool IsDangerSpotLive(string member, int spotId)
+        {
+            if (spotId < 0) return false;
+            var mem = Of();
+            for (int i = 0; i < mem.FledSpots.Count; i++)
+                if (mem.FledSpots[i] != null && mem.FledSpots[i].Live && mem.FledSpots[i].Id == spotId) return true;
+            return false;
+        }
+        internal static bool TryActiveDangerSpotForReport(string member, int spotId, float now, int hp, int maxHp, float hotLeft, bool hasHealFood, out float x, out float y, out float deferLeftSeconds)
+        {
+            x = 0f; y = 0f; deferLeftSeconds = 0f;
+            if (spotId < 0) return false;
+            var mem = Of();
+            if (mem.FledSpots.Count == 0) return false;
+            var fp = FightSpotParams.Default;
+            mem.ExpireFled(now, fp, 0);
+            for (int i = 0; i < mem.FledSpots.Count; i++)
+            {
+                var s = mem.FledSpots[i];
+                if (s == null || !s.Live || s.Id != spotId) continue;
+                bool gateNow = AIWayMemory.EvalGate(hp, maxHp, hotLeft, false, hasHealFood, new StepScriptParams(), fp);
+                if (AIWayMemory.OutWhy(s, now, gateNow) == "") return false;
+                var fl = s.Ev.Fled;
+                x = fl.X; y = fl.Y;
+                deferLeftSeconds = now < fl.DeferUntil ? fl.DeferUntil - now : 0f;
+                return true;
+            }
+            return false;
+        }
+        internal static bool EvalGateFor(IEnumerable<StepRow> rows, StepFacts f)
+            => f != null && AIWayMemory.EvalGate(rows, f.Hp, f.MaxHp, f.HotPending, f.HotLeft, f.RecoveryWait, f.HasHealFood, new StepScriptParams(), FightSpotParams.Default);
+        internal static (int x, int y, int r)[] ActiveFledAvoidZones(string member, float meX, float meY, bool gateNow, float now)
+            => Of().ActiveFledAvoidZones(now, meX, meY, gateNow, FightSpotParams.Default);
+        internal static bool HasActiveDangerForPoint(string member, float meX, float meY, float tx, float ty, float now, int hp, int maxHp, float hotLeft, bool hasHealFood)
+        {
+            var mem = Of();
+            if (mem.FledSpots.Count == 0) return false;
+            var fp = FightSpotParams.Default;
+            bool gateNow = AIWayMemory.EvalGate(hp, maxHp, hotLeft, false, hasHealFood, new StepScriptParams(), fp);
+            return mem.PeekDanger(meX, meY, tx, ty, gateNow, now, fp, out _, out _, null);
+        }
         internal static bool HasActiveDangerAt(float x, float y, float now, int hp, int maxHp, float hotLeft, bool hasHealFood)
         {
             var mem = Of();
@@ -288,6 +331,7 @@ public static class AIPlayerSpikeMod
     public static string WorldIdNow => WorldId;
     public static bool IsJoined(AIAgent a) => a != null && (ReferenceEquals(a, AIAgent.Cur) || Array.IndexOf(AIAgent.All,a) >= 0);
     public static Entity ServerPlayerOf(AIAgent a) => new Entity { Index = Array.IndexOf(AIAgent.All,a) + 1 };
+    internal static List<MentionName> MentionNames => AIMention.Members(Array.ConvertAll(AIAgent.All, a => (a.Id, a.Name)));
     public static int ErrorReplies;
     public static string LastErrorReply;
     public static Exception LastError;
@@ -647,11 +691,13 @@ public static partial class AIPlanner
 // 실기 D9 (29be7435): AIGoals checks and sets the recover_grave goal through AIGrave; grave tracking is game state.
 public static class AIGrave
 {
+    public const string GroundKeyHead = "graveground:";
     public struct Lost { public Entity e; public int2 tile; public float dist; }
     public static readonly List<Lost> Visible = new List<Lost>();
     public static List<Lost> VisibleLostGraves(World w, Entity p, float3 me) => Visible;
     public static string CheckGoal(World w, Entity p, string where, bool fromHost = false) => null;
     public static void OnGoalSet(World w, Entity p, AIGoal g) { }
+    public static void NoteExternalBagGain(string itemId, int count) { }
 }
 public sealed class AIAction { public Func<World, Entity, AICandidate, string> Stale; }
 public static partial class AIActions
@@ -687,6 +733,7 @@ public static class AIVitals
     public static void GraveHelpSaid(string decision, string say, bool helpGrave) { }
     public static int LostSince(int hp0, int hpNow) => AIBaseGuard.HurtAmount(hp0, hpNow, int.MaxValue);
     public static List<int> TrackedGraves() => AIGrave.Visible.ConvertAll(x => x.e.Index);
+    public static Dictionary<string, int> NoteReturnedFromPicker(string pickerName, string itemId, int count) => null;
     public static void ResetForTest() { Downs = 0; LastDown = null; HelpGraveForTest = false; GraveHelpAnsweredLog.Clear(); OnGraveHelpAnswered = null; }
 }
 // The game side of the goal's chest errands. The first supply (GoalChestFirst) and its mark (IsGoalChestDirect) are the
@@ -756,16 +803,31 @@ public static class AITravel
     internal static int AreaId(AIAreaRules.Area area) => 0;
     internal static AIAreaRules.Area AreaById(AIAreaRules.Map map, int id) => null;
     internal static AIExploreJudge.Look Judge(AITravelRules.Cell at) => AIExploreJudge.LookFrom(at, cell => 0);
+    internal static bool KnownWalkable(int2 p) => false;
+    internal static bool KnownDamageFloor(int2 p) => false;
     public static bool TryApplyTurn(World w, Entity p, AICandidate c, out string why) { why = null; return true; }
     public static int ObservedCount => 0;
     public static int ProgressBucketCount => 0;
     public static void AttachAreaSummary(List<AICandidate> cands) { }
     public static void ObserveView(World w, Entity p, bool force = false) { }
 }
+public static class AIObjects
+{
+    public static readonly HashSet<int2> BlockedForTest = new HashSet<int2>();
+    public static HashSet<int2> BlockedInView(World server, Entity player, out string note)
+    {
+        note = "";
+        return new HashSet<int2>(BlockedForTest);
+    }
+}
 public static partial class AIEdge
 {
     public static int TailAborts, TailStartCalls;
+    public static readonly HashSet<int2> ShutDoorsForTest = new HashSet<int2>();
     public static int2 StandTile(World server, float3 pos) => AIBody.TileOf(pos);
+    public static HashSet<int2> ShutDoorsNear(World server, int2 c, int r) => new HashSet<int2>(ShutDoorsForTest);
+    public static bool StandOk(AITileReader tr, int2 n, HashSet<int2> blocked, HashSet<int2> shut)
+        => tr.Walkable(n) && (blocked == null || !blocked.Contains(n)) && (shut == null || !shut.Contains(n));
 
     // Only the plan and observed tiles come from the fixture. The watch, recheck and consumption run in AIEdge.
     private sealed class State
@@ -892,11 +954,14 @@ public static partial class AIBrain
     private static IEnumerable<int> PreparationSteps(Preparation job, bool breach)
         => PreparationStepsHookForTest != null ? PreparationStepsHookForTest(job, breach)
             : CompletePreparationSteps(job.World, job.Player, UnityEngine.Time.realtimeSinceStartup, job);
-    private static void StepFoodFill(World server, Entity player, AIObservation o, List<AICandidate> cands, IEnumerable<StepRow> rows, StepFacts f) { }
-    private static void ReadLiveDangerInput(World server, Entity player, out int hp, out int maxHp, out float hotLeft, out bool hasHealFood)
-    { hp = 100; maxHp = 100; hotLeft = 0f; hasHealFood = false; }
+    private static void StepFoodFill(World server, Entity player, AIObservation o, List<AICandidate> cands, IEnumerable<StepRow> rows, StepFacts f, Action<bool> beforeDangerMark = null) { }
+    public static int LiveDangerHpForTest = 100, LiveDangerMaxHpForTest = 100;
+    public static float LiveDangerHotLeftForTest;
+    public static bool LiveDangerHasHealFoodForTest;
+    internal static void ReadLiveDangerInput(World server, Entity player, out int hp, out int maxHp, out float hotLeft, out bool hasHealFood)
+    { hp = LiveDangerHpForTest; maxHp = LiveDangerMaxHpForTest; hotLeft = LiveDangerHotLeftForTest; hasHealFood = LiveDangerHasHealFoodForTest; }
     internal static bool HasActiveDangerAtLive(World server, Entity player, float x, float y, float now) => false;
-    private static void NoteDangerWaitReport(string rule, int spotId, float now) { }
+    private static int2? EntityTile(World server, Entity e) => null;
     private static List<int2> RunningPlannedRoute(World server, Entity player, AIObservation o, AISkill cur) => null;
     public static bool Verbose;
     public static AIGoal Goal => AIGoals.Goal;
@@ -1141,12 +1206,20 @@ public class ProbeSkill : AISkill
 public sealed class TunnelSkill : ProbeSkill
 {
     public bool IsFastWalk;
+    public bool IsDestFarWalk;
+    public bool HasFarRoute => IsDestFarWalk;
+    public int FarLeft;
     public int WallsMined;
     public TunnelPlan PlanNow;
-    public override bool IsDigTunnel => !IsFastWalk;
+    public override bool IsDigTunnel => !IsFastWalk && !IsDestFarWalk;
     public TunnelSkill(string key = "dig") : base(key) { }
     public static TunnelSkill FastWalk(Unity.Mathematics.int2 target, string what, float tolerance = 0.5f, bool allowBlockedTarget = false, bool withNavTail = true)
         => new TunnelSkill($"goto:{target.x},{target.y}") { IsFastWalk = true, Name = "걷기" };
+    public static TunnelSkill DestFarWalk(List<int2> route, int2 goalTile, string what, bool avoidFled, bool exemptAvoid, bool isFrontier)
+    {
+        int2 end = route != null && route.Count > 0 ? route[route.Count - 1] : goalTile;
+        return new TunnelSkill($"{MoveRunState.DestFarKeyHead}{end.x},{end.y}") { IsFastWalk = true, IsDestFarWalk = true, FarLeft = route?.Count ?? 0, Name = "걷기" };
+    }
 }
 public sealed class WaitSkill : ProbeSkill { public WaitSkill() : base("wait") { Name = "기다리기"; } }
 public sealed class HostWatchSkill : ProbeSkill
@@ -1222,7 +1295,17 @@ public sealed class BagTidySkill : ProbeSkill
         FinishImmediatelyInStart = ThrowInStart = ThrowInTick = ThrowInCleanup = false;
     }
 }
-public sealed class BreakSkill : ProbeSkill { public BreakSkill() : base("break") { } public bool IsGrave; public bool GraveRecoveryPending; }
+public sealed class BreakSkill : ProbeSkill { public BreakSkill() : base("break") { } public BreakSkill(string key) : base(key) { } public Entity Target; public bool IsGrave; public bool GraveRecoveryPending; public int2? SafeStand; public List<int2> ActiveWalkRoute; public override bool CanDigOrFill => true; }
+public sealed class HazardStepSkill : ProbeSkill
+{
+    public const string NameDamageFloor = "위험 바닥 비킴";
+    public const string NameContHazard = "지속 피해 비킴";
+    public HazardStepSkill() : base("hazard_step") { Name = NameDamageFloor; }
+    public static bool IsHazardCancelReason(string reason)
+        => !string.IsNullOrEmpty(reason)
+            && (reason.IndexOf(NameDamageFloor, StringComparison.Ordinal) >= 0
+                || reason.IndexOf(NameContHazard, StringComparison.Ordinal) >= 0);
+}
 public sealed class TakeSkill : ProbeSkill { public TakeSkill(string key = "take") : base(key) { } }
 public static partial class AITestSwitches
 {
@@ -1520,7 +1603,7 @@ public static class AIPlanReport
             Obs = rf.Obs,
             Exposure = rendered.Exposure,
             TeamSucceeded = rendered.Team.Succeeded,
-            CoopShown = rendered.Team.Succeeded ? CoopNoticeTracker.Shown(notices, rendered.Team.CoopShown) : null,
+            CoopShown = rendered.Team.Succeeded ? CoopNoticeTracker.Shown(notices, rendered.Team.CoopShown, coopAlerts) : null,
         };
         AIPlanner.AfterBuildReportHook?.Invoke(reportId);
         return built;
@@ -1583,10 +1666,17 @@ public static class AICombatBossRead
 {
     public static bool HasActiveCombatBossNear(World server, float3 mePos) => false;
 }
+public static class AICombatExperience
+{
+    public static void ResetCurrent() { }
+}
 public static class AIContinuousHazard
 {
+    public static Func<int, int, bool> TileHazardousHook;
     public static bool IsPointInHazard(World server, float2 pos, object tr = null, bool useNonCombatRadius = true, bool checkWallOcclusion = true) => false;
     public static bool IsTileDamageFloor(object tr, int tx, int ty) => false;
+    public static bool TryReadTileDamageFloorKind(object tr, int tx, int ty, out string kind, out int tickDmg) { kind = ""; tickDmg = 0; return false; }
+    public static bool IsTileHazardous(World server, AITileReader tr, int tx, int ty) => TileHazardousHook != null && TileHazardousHook(tx, ty);
 }
 // the tool facts of a blocked step (AIToolFacts.cs reads the game data): fixed words here
 internal static class AIToolFacts

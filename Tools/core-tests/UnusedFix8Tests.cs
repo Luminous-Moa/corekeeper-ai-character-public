@@ -120,9 +120,10 @@ public static class UnusedFix8Tests
             "A2 wiring (code-review-8 중-2 · 재검수 신-하-1): the way to a stand point — every tile on the line walkable (AITileReader), no object in view (AIObjects.BlockedInView), no shut door");
         Check(inv.Contains("now - StartTime - GiveSpotSpent(now), 0f) != null) return Finish(SkillStatus.Failed, $\"수령자 1칸 안으로") && part.Contains("private float GiveSpotSpent(float now) => _spot.Spent(now);"),
             "하-1 wiring: the 20 s approach limit leaves out the seconds spent stepping aside beside the recipient");
-        Check(inv.Contains("if (_otherRecipient) return Finish(SkillStatus.Failed, AIGiveSpot.OtherTakenWords + \"(재전송 없음)\" + OtherTakenTail(world, now));")
-            && inv.Contains("{ _otherRecipient = true; _otherTaker = pickup.targetEntity; }") && part.Contains("가져간 쪽 {AITeammates.PlayerName(em, _otherTaker)}") && part.Contains("SpotMemo.Fail(_dropPosition.x, _dropPosition.z, now);"),
-            "A3 wiring: the failure keeps the words the ① rules read (AIGiveSpot.OtherTakenWords), says who took it (the pickup's target entity, its name), and keeps its spot as failed for the retry");
+        Check(inv.Contains("AIInventoryRules.ObservedOtherIntercept(_otherPickupReceipt, fr, otherGain, _move.count)")
+            && inv.Contains("Finish(SkillStatus.Failed, AIGiveSpot.OtherTakenWords + \"(재전송 없음)\" + OtherTakenTail(world, now))")
+            && inv.Contains("_otherTaker = pickup.targetEntity;") && part.Contains("가져간 쪽 {AITeammates.PlayerName(em, _otherTaker)}") && part.Contains("SpotMemo.Fail(_dropPosition.x, _dropPosition.z, now);"),
+            "A3 wiring: the failure confirms third-party intercept via ObservedOtherIntercept, keeps the words the ① rules read (AIGiveSpot.OtherTakenWords), says who took it (the pickup's target entity, its name), and keeps its spot as failed for the retry");
         Check(part.Contains("string k = AIAgent.Cur?.Id; if (string.IsNullOrEmpty(k)) return new AIGiveSpot.Memo();") && !part.Contains("AIAgent.Cur?.Name") && inv.Contains("InventorySkill.ClearSpotMemo(); }"), "재검수 신-하-3 wiring: the failed spots by member Id (none without a member, no shared empty key); AIInventory.Reset (the character / world reset) clears them");
     }
 

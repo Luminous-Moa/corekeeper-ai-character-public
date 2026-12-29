@@ -826,6 +826,16 @@ public static partial class AIBase
         if (!string.IsNullOrEmpty(forWhat) && (i < 0 || n > m[i].n || n == m[i].n && !S.missingFor.ContainsKey(id))) S.missingFor[id] = forWhat;
         if (i < 0) m.Add((id, n)); else m[i] = (id, math.max(m[i].n, n));
     }
+    public static bool HasMissing(ObjectID id)
+    {
+        if (id == ObjectID.None) return false;
+        var m = S.missing;
+        for (int i = 0; i < m.Count; i++)
+        {
+            if (m[i].id == id && m[i].n > 0) return true;
+        }
+        return false;
+    }
 
     // For the preparation path: the chest to make when the store goal has nowhere to put things (no base chest that
     // may have room, none in the bag). None otherwise.
@@ -1809,8 +1819,11 @@ public static class AIFood
 
     // Hungry with nothing to eat in the bag (먹거리 자급 1): visible food sources (ripe plants, food growing on the ground,
     // food lying on the ground) are offered by AIBrain.BuildCandidates next to the own-chest options above.
+    public static bool NeedsFood(World server, Entity player, int hunger) =>
+        hunger >= 0 && hunger < TakeBelow && InBag(server, player).Count == 0;
+
     public static bool NeedsFood(World server, Entity player, AIObservation o) =>
-        o.hunger >= 0 && o.hunger < TakeBelow && InBag(server, player).Count == 0;
+        NeedsFood(server, player, o.hunger);
 }
 
 // What food a visible object gives when broken, as a player sees it (먹거리 자급 1, 2026-11-04). Game code

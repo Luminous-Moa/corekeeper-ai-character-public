@@ -1224,8 +1224,45 @@ public static class FarmPlanTests
         bool snapOk = snapParsed != null && ExpJson.GetI(snapParsed, "v") == 1 && ExpJson.GetS(snapParsed, "trigger") == "F9 deep"
             && ExpJson.GetI(snapParsed, "unloaded_chests") == 1 && ExpJson.GetS(snapParsed, "bed_map_text") == "[밭 구역] x=0..1";
 
-        var deepReply = AIPlanProtocol.Read("{\"ok\":true,\"deep\":{\"on\":true,\"farm_request\":{\"at\":1798400000123,\"why\":\"치유 물약 보충\"}}}");
-        bool protoOk = deepReply.Deep != null && deepReply.Deep.FarmReqAt == 1798400000123L && deepReply.Deep.FarmReqWhy == "치유 물약 보충";
+        var hubReply = AIPlanProtocol.Read("{\"ok\":true,\"hub\":{\"on\":true,\"rev\":2,\"skip\":[{\"item\":\"DirtBlock\",\"resume_below\":200}],\"farm_request\":{\"at\":1798400000123,\"why\":\"치유 물약 보충\"}}}");
+        bool protoOk = hubReply.Hub != null && hubReply.Hub.On && hubReply.Hub.Rev == 2
+            && hubReply.Hub.Skip.Count == 1 && hubReply.Hub.Skip[0].Item == "DirtBlock" && hubReply.Hub.Skip[0].ResumeBelow == 200
+            && hubReply.Hub.FarmReqAt == 1798400000123L && hubReply.Hub.FarmReqWhy == "치유 물약 보충";
+
+        var hubW = new BasePlanFlowTests.W("llm");
+        var hubRec = FarmRec();
+        hubRec.Farm = new BasePlanFarm { Unix = 100, Total = 10 };
+        hubRec.Farm.Crops.Add(new BasePlanCrop { Seed = "HeartBerrySeed", Tiles = 10 });
+        hubRec.FarmDeep = new BasePlanFarmDeep { LastRunUnix = 1_798_399_900L };
+        hubW.Set.Put(hubRec);
+        var trQueued = hubW.B.FarmDeepAccept(hubRec, hubW.Look, AIBasePlanFlow.HubFarmMember, hubReply.Hub.FarmReqAt, hubReply.Hub.FarmReqWhy, hubW.Now, 1_798_400_000L, out bool hubChanged);
+        bool hubQueued = hubChanged && trQueued == null && hubRec.FarmDeep.Applied[AIBasePlanFlow.HubFarmMember] == 1798400000123L
+            && hubRec.FarmDeep.Pending.Count == 1 && hubRec.FarmDeep.Pending[0].Member == AIBasePlanFlow.HubFarmMember;
+        var trOff = hubW.B.FarmDeepLook(hubRec, hubW.Look, hubW.Now + 600_000L, 1_798_400_600L, hubOn: false);
+        bool hubOffCleared = trOff == null && hubRec.FarmDeep.Pending.Count == 0 && hubW.F.Jobs.Count == 0;
+
+        // Hub-only F9 job already in JudgeFlow (Queued/Waiting/Ready and JudgeAct.Send) is cancelled on hub.off and restores cooldown
+        long prevCd = hubRec.FarmDeep.LastRunUnix;
+        var trStarted = hubW.B.FarmDeepAccept(hubRec, hubW.Look, AIBasePlanFlow.HubFarmMember, 1798401000123L, "재요청", hubW.Now + 700_000L, 1_798_401_000L, out _);
+        bool hubJobStarted = (trStarted == JudgeTrig.Queued || trStarted == JudgeTrig.Later) && hubW.F.Jobs.Count == 1 && hubRec.FarmDeep.LastRunUnix == 1_798_401_000L;
+        bool hubJobCancelled = hubW.B.ClearPendingHubFarmRequests(hubRec) && hubW.F.Jobs.Count == 0 && hubRec.FarmDeep.Pending.Count == 0 && hubRec.FarmDeep.LastRunUnix == prevCd;
+
+        // Hub-only F9 job reaching JudgeAct.Send right as hub.off happens is aborted without leaving _inflight stuck
+        hubW.Pass(800_000L);
+        var trSend = hubW.B.FarmDeepAccept(hubRec, hubW.Look, AIBasePlanFlow.HubFarmMember, 1798402000123L, "송신직전", hubW.Now, 1_798_402_000L, out _);
+        var readAct = hubW.Until(30_000);
+        var jmHub = AIBasePlanFlow.MapOf(Input());
+        ((FarmPlanJudgeMap)jmHub.Payload).DeepConsumed = new List<(string Member, long At)> { (AIBasePlanFlow.HubFarmMember, 1798402000123L) };
+        hubW.F.MapRead(readAct.Job, jmHub, hubW.Now);
+        var sendAct = hubW.Tick();
+        bool hubSendAborted = (trSend == JudgeTrig.Queued || trSend == JudgeTrig.Later)
+            && sendAct.Act == JudgeAct.Send
+            && hubW.B.AbortHubFarmSendIfOff(hubRec, sendAct.Send, hubW.Now)
+            && hubW.F.Jobs.Count == 0
+            && hubRec.FarmDeep.Pending.Count == 0
+            && hubRec.FarmDeep.LastRunUnix == prevCd;
+
+        protoOk = protoOk && hubQueued && hubOffCleared && hubJobStarted && hubJobCancelled && hubSendAborted;
 
         var wf = new ReportWorldFacts();
         string jWithout = AIReportWorld.BridgeJson(wf, ExpJson.Esc);

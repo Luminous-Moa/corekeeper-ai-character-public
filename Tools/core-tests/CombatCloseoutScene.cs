@@ -435,6 +435,9 @@ namespace CombatCloseoutScene
             return false;
         }
 
+        public static bool EvaluateGuardHelpForAgent(World server, Entity player, Entity foe, ObjectID id, float3 pos, float dist, EnemyReach reach, float now, bool recoveryWait, CombatScriptState st, out CombatGuardEval eval)
+            => EvaluateGuardHelp(server, player, foe, id, pos, dist, reach, now, recoveryWait, out eval);
+
         public static bool Engage(World server, Entity player, float now, CombatScriptState st, Entity held, bool noMelee, out string passWhy, out bool flee, out bool fleeHealth, out bool fleeUnwinnable, out string fleeFoeName, CombatEpisode ep = null)
         {
             passWhy = ""; flee = false; fleeHealth = false; fleeUnwinnable = false; fleeFoeName = "";
@@ -774,7 +777,8 @@ namespace CombatCloseoutScene
         private float _interimAt = -99f, _armAt = -99f, _shKeepAt = -99f, _shSwapAt = -99f, _shLrAt = -99f, _shReachAt = -99f, _shStretchAt = -1f, _ceRuleAt = -99f;
         private float _swingLen, _shLastShotAt = -99f, _shUnderSince = -1f, _shUnderDist, _shBodyAt = -99f;
         private int _slot = -1, _shStretchShots, _ceStage, _turn, _swingSeqSaid, _shSeekX, _shSeekY;
-        private bool _shFarSaid, _shLastWeaponLost, _fActive, _bodyStarted, _shStarted, _fPending, _fBack, _fFollowWay, _fDetourWay, _fThroughHazard, _mReposActive;
+        private bool _shFarSaid, _shLastWeaponLost, _fActive, _bodyStarted, _shStarted, _fPending, _fBack, _fFollowWay, _fStagedFallback, _fDetourWay, _fThroughHazard, _mReposActive, _fHasRetreat;
+        private (int x, int y) _fRetreatTile;
         private int _fWayIdx;
         private string _shWhySaid = "";
         private float3 _fFrom;
@@ -805,7 +809,7 @@ namespace CombatCloseoutScene
         public NoThreatStage NoThreatStageNow => _nth.Stage;
         public void SetRangedStretch(int shots, float stretchAt) { _shStretchShots = shots; _shStretchAt = stretchAt; }
 
-        internal static bool FleeCanStart(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe fallback, CombatScriptState st, float now, bool quiet = false, bool requireExit = false) => NextFleeCanStart;
+        internal static bool FleeCanStart(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe fallback, CombatScriptState st, float now, bool quiet = false, bool requireExit = false, bool allowStagedFallback = false) => NextFleeCanStart;
         internal static bool LastResortPick(World server, Entity player, CombatScriptState st, float now, string why) => false;
 
         private CombatGround GroundNow(World server, Entity player, AICombatSense.Reads sense, float now)
@@ -1242,6 +1246,35 @@ namespace CombatGuardScene
         public static void Reply(string msg, ChatKind kind) => Logs.Add("REPLY:" + msg);
     }
 
+    internal static class AIMoveTacticClient
+    {
+        public static MoveTacticBlock ActiveBlock = MoveTacticBlock.None;
+        public static int CancelCalls, AbortCalls;
+        public static string LastCancelWhy = "";
+        internal static MoveTacticBlock ActiveBlockForCurrent(float now) => ActiveBlock;
+        internal static bool IsBreachFloorActiveForCurrent(float now) => ActiveBlock == MoveTacticBlock.BreachFloor;
+        internal static void CancelActiveBlock(string why)
+        {
+            if (ActiveBlock == MoveTacticBlock.None) return;
+            ActiveBlock = MoveTacticBlock.None;
+            CancelCalls++;
+            LastCancelWhy = why ?? "";
+        }
+        internal static void AbortForCurrent()
+        {
+            ActiveBlock = MoveTacticBlock.None;
+            AbortCalls++;
+        }
+        internal static void SetActiveBlockForTest(MoveTacticBlock block) => ActiveBlock = block;
+        internal static void ResetForTest()
+        {
+            ActiveBlock = MoveTacticBlock.None;
+            CancelCalls = 0;
+            AbortCalls = 0;
+            LastCancelWhy = "";
+        }
+    }
+
     public sealed class GuardRunStub
     {
         public CombatScriptState St = new CombatScriptState(1);
@@ -1337,6 +1370,7 @@ namespace CombatGuardScene
             ActiveRun = new GuardRunStub();
             ActiveRun.St.BeginFight(1, 0f);
             Goal.kind = GoalKind.None;
+            AIMoveTacticClient.ResetForTest();
             AICombatChoices.On = combatModeOn;
             AICombatChoices.AllKilledAt = -99f;
             AICombatChoices.EnterCalls = 0;
@@ -1416,6 +1450,7 @@ namespace CombatGuardScene
         }
         private static bool StepScriptSuppressAfterBuildCheck() => false;
         private static void CheckGoalAfterBuild(World server, Entity player, float now, List<AICandidate> cands) { }
+        private static void CheckNearbyOwnGraveWhileMoving(World server, Entity player, AIObservation o, float now) { }
 
         public sealed partial class CandBuild
         {
@@ -1564,13 +1599,21 @@ namespace HazardSkillScene
         public static int HeldHotbarSlot(EntityManager em, Entity player) => HeldSlot;
     }
 
+    public static class AIItems
+    {
+        public static readonly HashSet<(ObjectID, int)> OverTime = new HashSet<(ObjectID, int)>();
+        public static bool HealOverTime(World server, ObjectID id, int variation) => OverTime.Contains((id, variation));
+    }
+
     public static class AIVitals
     {
         public static float LastAteAgoValue = 99f;
+        public static float LastInstantPotionAteAgoValue = 99f;
         public static int NoteAteCalls;
         public static ObjectID LastAteId;
         public static float LastAteAgo(float now) => LastAteAgoValue;
-        public static void NoteAte(ObjectID id, float now) { NoteAteCalls++; LastAteId = id; }
+        public static float LastInstantPotionAteAgo(float now) => LastInstantPotionAteAgoValue;
+        public static void NoteAte(ObjectID id, float now, bool isInstantPotion = false) { NoteAteCalls++; LastAteId = id; }
     }
 
     public static class AIExperience
@@ -1620,7 +1663,7 @@ namespace HazardSkillScene
             variation = NextEatVar;
             eatSlot = -1;
             var c = AICombatDecide.EatRule(NextEatFacts, P);
-            if (!c.Eat || AICombatDecide.EatJustAte(AIVitals.LastAteAgo(now), P)) return false;
+            if (!c.Eat || AICombatDecide.EatJustAteFor(NextEatFacts.FoodMed && !NextEatFacts.FoodHot, AIVitals.LastAteAgo(now), AIVitals.LastInstantPotionAteAgo(now), P)) return false;
             eatSlot = AICombatArms.ToHotbar(server, player, NextEatSlot, keepSlot, -1, out _);
             return eatSlot >= 0;
         }
@@ -1689,6 +1732,8 @@ namespace HazardSkillScene
             AICombatSense.NextGround = null;
             AIBody.HeldSlot = 0;
             AIVitals.LastAteAgoValue = 99f;
+            AIVitals.LastInstantPotionAteAgoValue = 99f;
+            AIItems.OverTime.Clear();
             AIVitals.NoteAteCalls = 0;
             AIVitals.LastAteId = ObjectID.None;
             AIExperience.AteCalls = 0;

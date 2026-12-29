@@ -52,6 +52,7 @@ public static class SessionReplay
     static class AIPlacedWallBook { public static void FlushNow() => trace.Add("ledger"); }
     static class AIBaseTidyRun { public static void Tell(string message) => trace.Add(message); public static void TellUntold() { } }
     static class AIBasePlanPlace { public static void ResetSession() { } }
+    static class AIHubPolicyGame { public static bool HubOn => true; }
     static void WidenEnded(BasePlanDig job) => trace.Add("ended " + job.Id);
     static class Writes
     {

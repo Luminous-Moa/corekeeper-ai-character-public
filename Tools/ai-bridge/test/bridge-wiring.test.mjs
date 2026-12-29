@@ -106,8 +106,8 @@ ok(j3.error === 'parse' && /같은 질의가 이어짐/.test(j3.detail) && j3.se
 { const fx = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'plan', 'cases.expect.json'), 'utf8')).cases;
   // model / effort are left out of the reply when the CLI does not say them (the fake CLI here never does)
   const ks = (o) => Object.keys(o).filter((k) => k !== 'model' && k !== 'effort').join();
-  // the deep thought's part (deep) is in every reply of a bridge that has one, before recall_summary
-  const keys = (name) => ks(JSON.parse(fx.find((c) => c.name === name).body)).replace(/recall_summary$/, 'deep,recall_summary');
+  // deep and hub go in every /v1/plan reply of a bridge that has them, right before recall_summary
+  const keys = (name) => ks(JSON.parse(fx.find((c) => c.name === name).body)).replace(/recall_summary$/, 'deep,hub,recall_summary');
   ok(ks(j1) === keys('ok-set-gather'), 'a set reply has the keys of fixture ok-set-gather, in order', ks(j1));
   ok(ks(j3) === keys('env-parse'), 'a parse reply has the keys of fixture env-parse, in order', ks(j3)); }
 const j4 = JSON.parse((await post(rep(4, { wake: { trigger: 'retry' }, timeline: [{ kind: 'answer_rejected', ago_s: 0, reason: '답 형식 오류: ' + j3.detail }] }))).text);

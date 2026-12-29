@@ -65,8 +65,42 @@ internal static class Program
         AIGatheringRules.Observe(previous,new Dictionary<ObjectID,int>{{ObjectID.CopperOre,4}},received);
         Check(received[ObjectID.CopperOre]==5,"observed gain survives spending and accumulates next pickup");
         PlacedWallCheck();
+        RecoverySkipCheck();
         DestApproachWalkOnlyForBodyCheck();
         Console.WriteLine($"PASS {checks} production gathering sequence checks");return 0;
+    }
+    private static void RecoverySkipCheck()
+    {
+        var rt = new AIGatherRuntime();
+        var w = new World();
+        var em = w.EntityManager;
+        var target = new AIGatherTarget("mine", "mine:5,6", "mine:copper", new int2(5, 6), default, ObjectID.CopperOre, 0, 1, false, 0, true);
+        var dropDirt = new Entity { Index = 50, Version = 1 };
+        em.Set(dropDirt, new PickUpItemCD { state = PickUpItemState.OnGround });
+        em.Set(dropDirt, new Unity.Transforms.LocalTransform { Position = new float3(5.2f, 0f, 6.1f) });
+        em.Buffer(dropDirt, new ContainedObjectsBuffer { objectID = ObjectID.WallDirtBlock, amount = 1 });
+        AIBody.Position = new float3(4f, 0f, 6f);
+        try
+        {
+            AIHubPolicyGame.TestSkipDrop = (e, id) => id == ObjectID.WallDirtBlock;
+            Check(rt.Recovery(w, Player, target) == null, "AIGatherRuntime.Recovery skips expedition-suppressed drops without 3s walk/settle");
+            Check(!RootPull.DropLeft(w, Player, target.Tile), "RootPull.DropLeft skips expedition-suppressed drops");
+            bool allSkipped = AIHubPolicyGame.AllVisibleDropsSkippedNear(w, Player, (float2)target.Tile, 2.5f, out bool sawSkipped, out bool sawNonSkipped);
+            Check(allSkipped && sawSkipped && !sawNonSkipped, "AllVisibleDropsSkippedNear true when only skipped drops remain near target");
+
+            var dropOre = new Entity { Index = 51, Version = 1 };
+            em.Set(dropOre, new PickUpItemCD { state = PickUpItemState.OnGround });
+            em.Set(dropOre, new Unity.Transforms.LocalTransform { Position = new float3(5.1f, 0f, 6.0f) });
+            em.Buffer(dropOre, new ContainedObjectsBuffer { objectID = ObjectID.CopperOre, amount = 1 });
+            Check(rt.Recovery(w, Player, target) != null, "AIGatherRuntime.Recovery still walks when a non-skipped drop remains near target");
+            bool mixedSkipped = AIHubPolicyGame.AllVisibleDropsSkippedNear(w, Player, (float2)target.Tile, 2.5f, out sawSkipped, out sawNonSkipped);
+            Check(!mixedSkipped && sawSkipped && sawNonSkipped, "AllVisibleDropsSkippedNear false when a non-skipped drop is also present");
+        }
+        finally
+        {
+            AIHubPolicyGame.TestSkipDrop = null;
+            AIBody.Position = default;
+        }
     }
     private static void PlacedWallCheck()
     {

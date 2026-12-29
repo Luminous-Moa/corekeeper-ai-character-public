@@ -330,7 +330,7 @@ public static partial class CombatManyTests
             var o = AICombatMany.Frame(new ManyFrameIn { Now = now, MeX = 0f, MeY = 0f, WalkEff = 5.7f, T = near, G = box, CanShoot = true, ShootMax = 10f, HasMelee = true, ArmOk = true, SinceSwap = 9f, NoCornerMelee = true }, mh, P);
             toMelee |= o.ToMelee; shot |= o.Shoot;
         }
-        Program.Check(!toMelee && shot && many.Contains("NoStrike = _st.FleeRetry || noArmHold || _st.FleePending(now), NoCornerMelee = _st.HoldNoStrike"), "CMY 검수 1 중요 5: the health flight's rest (Hold) in ⑥r shoots (design 3.8) and takes no melee switch when boxed in");
+        Program.Check(!toMelee && shot && many.Contains("NoStrike = (_st.FleeRetry && !bossFleeCanCounter) || noArmHold || _st.FleePending(now), NoCornerMelee = _st.HoldNoStrike"), "CMY 검수 1 중요 5: the health flight's rest (Hold) in ⑥r shoots (design 3.8) and takes no melee switch when boxed in");
     }
 
     // ---- 7.3 the model

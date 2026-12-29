@@ -155,7 +155,7 @@ public static partial class AIBasePlan
                     // B10 (4.2): the farm plan's triggers — F1 · F2 · F6 (the seeds and blocks the members have now)
                     try { _brain.FarmLook(rec, l, () => FarmSeenNow(server), NowMs, () => FirstFarmSoil(server, rec), UnixSec); }
                     catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: farm look failed", e); }
-                    try { _brain.FarmDeepLook(rec, l, NowMs, UnixSec, () => FirstFarmSoil(server, rec)); }
+                    try { _brain.FarmDeepLook(rec, l, NowMs, UnixSec, () => FirstFarmSoil(server, rec), AIHubPolicyGame.HubOn); }
                     catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: farm deep look failed", e); }
                     try { FarmExpandDoneLook(server, rec, l); }
                     catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: farm expand done look failed", e); }

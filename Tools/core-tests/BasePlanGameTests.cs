@@ -27,7 +27,7 @@ public static class BasePlanGameTests
                       && read.Contains("var jm = AIBasePlanFlow.MapOf(facts, fit);") && read.Contains("flow.MapRead(job, jm, now);") && read.Contains("AIFrameProf.S(\"baseplan.farm\")")
                       && gear > 0 && look > gear && taken > look
                       && rp.Contains("!CurrentWorldLoaded")
-                      && Src("Core/AIReportWorld.cs").Contains("\\\"water_known\\\":{f.WaterKnown}{planPart}{tileFailsPart}}}")
+                      && Src("Core/AIReportWorld.cs").Contains("\\\"water_known\\\":{f.WaterKnown}{planPart}{tileFailsPart}{lastSeenPart}}}")
                       && !Src("Core/AIReportWorld.cs").Contains("plan_note")
                       && Regex.Matches(farm, @"AIBasePlan\.FarmReport").Count == 0 && Src("Core/AIReportFourZone.cs").Contains("AIReportWorld.FarmField(input.World, esc)")
                       && Regex.Matches(Src("AIReportGather.cs"), @"AIBasePlan\.FarmReportText\(").Count == 1 && Regex.Matches(Src("AIReportGather.cs"), @"AIBasePlan\.FarmFixNotesTake\(").Count == 1

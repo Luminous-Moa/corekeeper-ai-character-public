@@ -710,5 +710,46 @@ internal static class HazardStepNonCombatTests
             Program.Check(standingAll && movingTravelBlocked && followBlocked && cooldownRepeatsUnthrottled && boxedCooldownBlocked && tidyGuarded,
                 $"HSN B1-B standing floor hazard: standingAll={standingAll}, movingTravelBlocked={movingTravelBlocked}, followBlocked={followBlocked}, cooldownRepeats={cooldownRepeatsUnthrottled}, boxedBlocked={boxedCooldownBlocked}, tidyGuarded={tidyGuarded}");
         }
+
+        // ---- 11. breach_floor safety gate before early returns & SetCombatNoThreatSuppress on deferred floor hurt
+        {
+            var gw = new CombatGuardScene.World();
+            var gp = new CombatGuardScene.Entity { Index = 1, Version = 1 };
+            var acid = new[] { new CombatGuardScene.TileCD { tileType = CombatGuardScene.TileType.groundSlime, tileset = 6 } };
+            Func<int, int, CombatGuardScene.TileCD[]> onAcid = (x, y) => x == 0 && y == 0 ? acid : null;
+
+            // Safe breach_floor defers standing & hurt damage-floor step-off and refreshes SetCombatNoThreatSuppress
+            SetupNonCombatScene(gw, GoalKind.Explore, stepInCharge: true, hurtAt: 10f, hp: 200, maxHp: 300, tiles: onAcid);
+            CombatGuardScene.AIMoveTacticClient.SetActiveBlockForTest(MoveTacticBlock.BreachFloor);
+            bool deferredHurt = !CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 10f)
+                && CombatGuardScene.AIBody.StartSkillCalls == 0
+                && CombatGuardScene.AIMoveTacticClient.ActiveBlock == MoveTacticBlock.BreachFloor
+                && CombatGuardScene.AIBrain.ActiveRun.NoThreatSuppressUntil >= 10f + AIBaseGuard.HurtSeconds - 0.01f;
+
+            // Low HP cancels breach_floor immediately before any early return
+            SetupNonCombatScene(gw, GoalKind.Explore, stepInCharge: true, hurtAt: 10f, hp: 60, maxHp: 300, tiles: onAcid);
+            CombatGuardScene.AIMoveTacticClient.SetActiveBlockForTest(MoveTacticBlock.BreachFloor);
+            bool lowHpCancelled = CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 10f)
+                && CombatGuardScene.AIMoveTacticClient.ActiveBlock == MoveTacticBlock.None;
+
+            // Continuous point hazard cancels breach_floor even while NonCombatContHazardRetryAt cooldown is active
+            SetupNonCombatScene(gw, GoalKind.Explore, stepInCharge: true, hurtAt: -999f, hp: 200, maxHp: 300, tiles: onAcid);
+            CombatGuardScene.AIMoveTacticClient.SetActiveBlockForTest(MoveTacticBlock.BreachFloor);
+            CombatGuardScene.AIBrain.SetNonCombatContHazardRetry(50f);
+            CombatGuardScene.AIContinuousHazard.PointHazardFn = pt => math.lengthsq(pt) <= 2.25f;
+            CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 20f);
+            bool contCancelledDuringCd = CombatGuardScene.AIMoveTacticClient.ActiveBlock == MoveTacticBlock.None;
+
+            // Projectile / immediate dodge cancels breach_floor immediately
+            SetupNonCombatScene(gw, GoalKind.Explore, stepInCharge: true, hurtAt: -999f, hp: 200, maxHp: 300, tiles: onAcid);
+            CombatGuardScene.AIMoveTacticClient.SetActiveBlockForTest(MoveTacticBlock.BreachFloor);
+            CombatGuardScene.AIBrain.ImmediateDodgeFn = () => new AIHazardStep.NonCombatDodgeOut { Kind = AIHazardStep.NonCombatDodgeKind.Projectile, MoveX = 0f, MoveY = 1f, ProjCount = 1 };
+            bool projCancelled = CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 30f)
+                && CombatGuardScene.AIMoveTacticClient.ActiveBlock == MoveTacticBlock.None;
+            CombatGuardScene.AIBrain.ImmediateDodgeFn = null;
+
+            Program.Check(deferredHurt && lowHpCancelled && contCancelledDuringCd && projCancelled,
+                $"HSN breach_floor safety gate: deferredHurt={deferredHurt}, lowHpCancelled={lowHpCancelled}, contDuringCd={contCancelledDuringCd}, projCancelled={projCancelled}");
+        }
     }
 }

@@ -113,12 +113,29 @@ test('the memory is cut by id: a scene cut earlier sees no record after its last
   assert.notEqual(c.rows.find((x) => /claude-r12/.test(x.id)).same, undefined, 'the cut scene is still rebuilt');
 });
 
-test('view0: Sets survive JSON in their order', () => {
-  const v = { open: new Set(['o:3', 'o:1', 'o:2']), stations: new Set(), recipes: new Set(['r:9']), drops: [['o:1', 'o:2']], seen: new Set(['o:1']) };
+test('view0: Sets and nested Maps survive JSON in their order', () => {
+  const v = {
+    open: new Set(['o:3', 'o:1', 'o:2']),
+    stations: new Set(),
+    recipes: new Set(['r:9']),
+    drops: [['o:1', 'o:2']],
+    seen: new Set(['o:1']),
+    fought: new Set(['o:3005']),
+    patterns: new Map([['o:3005', new Set(['mortar:9300', 'mortarFloor:9300'])]]),
+    variants: new Map([['o:3004', new Map([[1, 0]])], ['o:3001', new Map([[2, 180]])]]),
+  };
   const back = viewFromJson(JSON.parse(JSON.stringify(viewToJson(v))));
-  for (const k of ['open', 'stations', 'recipes', 'seen']) { assert.ok(back[k] instanceof Set); assert.deepEqual([...back[k]], [...v[k]]); }
+  for (const k of ['open', 'stations', 'recipes', 'seen', 'fought']) { assert.ok(back[k] instanceof Set); assert.deepEqual([...back[k]], [...v[k]]); }
+  assert.ok(back.patterns instanceof Map);
+  assert.ok(back.patterns.get('o:3005') instanceof Set);
+  assert.deepEqual([...back.patterns.get('o:3005')], ['mortar:9300', 'mortarFloor:9300']);
+  assert.ok(back.variants instanceof Map);
+  assert.ok(back.variants.get('o:3001') instanceof Map);
+  assert.equal(back.variants.get('o:3001').get(2), 180);
+  assert.equal(back.variants.get('o:3004').get(1), 0);
   assert.deepEqual(back.drops, v.drops);
   assert.equal(JSON.stringify(new Set([1])), '{}', 'why the tag is needed');
+  assert.equal(JSON.stringify(new Map([['a', 1]])), '{}', 'why the map tag is needed');
 });
 
 test('lastjoin is called again per tree with that tree\'s report, never taken from the scene', async () => {

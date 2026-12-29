@@ -76,7 +76,8 @@ public static class MemCatalogTests
             cl.Chest("p1:2:1", "Chest", 1100, 30, 20, "contents", "opened", true, t, 18, 17, new[] { It("CopperBar", 1) }, new[] { 101 });
             cl.End();
             gp.Chest("g1:1:1", "Chest", 1100, 50, 50, "contents", "opened", true, t, 18, 17, new[] { It("CopperBar", 50) }, new[] { 101 });   // gpt's: never claude's
-            gp.Known("seen", new[] { "Slime" }, new[] { 1300 }, t);   // gpt has seen the monster (claude knows only its name)
+            gp.Known("seen", new[] { "Slime" }, new[] { 1300 }, t);   // gpt has seen and fought the monster (claude knows only its name)
+            gp.Known("fought", new[] { "Slime" }, new[] { 1300 }, t);
         }
         else if (phase == "real")
         {
@@ -88,6 +89,7 @@ public static class MemCatalogTests
             cl.Chest("r1:2:1", "Chest", 0, 30, 20, "contents", "opened", true, t, 18, 17, new[] { It("CopperBar", 2) }, new[] { 1001 });
             cl.End();
             gp.Known("seen", new[] { "SlimeBlob" }, new[] { 3000 }, t);   // the orange slime (a Creature with facts.behaviour.maxHealth 105)
+            gp.Known("fought", new[] { "SlimeBlob" }, new[] { 3000 }, t);
             var pkg = AIMemCatalogImport.FromFolder(pkgDir, out string why);
             if (pkg == null) { Console.WriteLine("no package: " + why); return 2; }
             var sw = System.Diagnostics.Stopwatch.StartNew();

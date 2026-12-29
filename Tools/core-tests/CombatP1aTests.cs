@@ -293,13 +293,16 @@ public static class CombatP1aTests
             AICombatScript.RetryKeepOut(ref dodge, 0f, 0f, 1.5f, 0f, 2.0f, P);
             Program.Check(bait.MoveX < -0.9f && !bait.Primary && far.MoveX == 0f && far.MoveY == 0f && !far.Primary && dodge.MoveY == 1f && dodge.MoveX == 0f,
                 "CSW 검수 1 B1: trying the flight again — inside the zone + 1 it backs off (no bait, no strike), outside it stands, a wind-up's dodge stands as the body made it");
-            Program.Check(sk.Contains("if (_st.FleeRetry && target != null) AICombatScript.RetryKeepOut(ref o, sense.Me.x, sense.Me.z, target.Pos.x, target.Pos.z, AICombatScript.RetryKeepZone(target.Zone, target.Kind != null ? target.Kind.RangeMax : 0f, target.Blocked, P), P);"),
-                "CSW 검수 1 B1 wiring: the melee body's output is kept out of reach while the flight is tried again");
+            Program.Check(sk.Contains("if (_st.FleeRetry && target != null && !(bossFleeAddCounter && o.State == CombatBodyState.Strike)) AICombatScript.RetryKeepOut(ref o, sense.Me.x, sense.Me.z, target.Pos.x, target.Pos.z, AICombatScript.RetryKeepZone(target.Zone, target.Kind != null ? target.Kind.RangeMax : 0f, target.Blocked, P), P);"),
+                "CSW 검수 1 B1 wiring: the melee body's output is kept out of reach while the flight is tried again (except bossFlee blocking-add safe-window counter)");
         }
         // S5: the retry's gap 1 → 2 → 4 → 4 s and no line per failed try; S9: the retry ends when the enemy turned away; S6: the watch switch's release is an emergency one
         Program.Check(Math.Abs(AICombatScript.FleeRetryGap(0, P) - 1f) < 1e-4f && Math.Abs(AICombatScript.FleeRetryGap(1, P) - 2f) < 1e-4f && Math.Abs(AICombatScript.FleeRetryGap(2, P) - 4f) < 1e-4f && Math.Abs(AICombatScript.FleeRetryGap(5, P) - 4f) < 1e-4f
-            && sk.Contains("if (AICombatRules.CannotFleeNow(sense, _st, now, true) || !FleeCanStart(server, player, sense, target, _st, now, true, requireExit: true))"),
-            "CSW 검수 1 S5: the flight is tried again 1, 2, 4, 4 … s apart, a failed try writes no cannotflee line");
+            && sk.Contains("bool blockedNow = AICombatRules.CannotFleeNow(sense, _st, now, true);")
+            && sk.Contains("bool pathFailed = !blockedNow && !FleeCanStart(server, player, sense, target, _st, now, true, requireExit: true, allowStagedFallback: allowStaged);")
+            && sk.Contains("bool allowStaged = _st.BossFlee && _st.BossFleePathFails >= 1;")
+            && sk.Contains("if (pathFailed) _st.BossFleePathFails++;"),
+            "CSW 검수 1 S5: the flight is tried again 1, 2, 4, 4 … s apart, a failed try writes no cannotflee line, and staged fallback counts only real requireExit path failures");
         Program.Check(sk.Contains("COMBAT-SCRIPT fleeRetry end fight=#") && !sk.Contains("AICombatSwitch.Watch"),
             "CSW 검수 1 S9: the flight tried again ends its stretch when the enemy turned away; combatwatch.on removed");
         // S4: one boss report per boss per 3 minutes
@@ -529,8 +532,8 @@ public static class CombatP1aTests
             bool d1 = AICombatScript.QuietEatDue(st, 4.5f, -999f, P), d2 = AICombatScript.QuietEatDue(st, 5f, 4f, P), d3 = AICombatScript.QuietEatDue(st, 9.5f, -999f, P);
             var nh = new CombatScriptState(4); nh.BeginFight(1, 0f); nh.TakeOver(0f); nh.FleeHealth = false; nh.EscapeEnd(4f);
             string bh = Code(Src("AIBrain.CombatScript.cs"));
-            Program.Check(d1 && !d2 && !d3 && !AICombatScript.QuietEatDue(nh, 4.5f, -999f, P) && bh.Contains("AIBody.StartSkill(server, player, new EatSkill(id, food.Variation), now);") && bh.Contains("if (AICombatDecide.EatJustAte(AIVitals.LastAteAgo(now), P)) return;") && bh.Contains("int k = AICombatDecide.PickFoodOrPotion(foods, h.health, max, missing, P, out string potWhy, () => AICombatArms.HealBuffLeft(server, player, new CombatFood { HealsOverTime = true }, now), st.LastOneHit, dotNow);"),
-                "CSE 검수 4 S15: after a health flight's escape the script eats once in the 5 s quiet (with EatJustAte guard and active DotNow); not twice, not after the quiet, not after a non-health flight");
+            Program.Check(d1 && !d2 && !d3 && !AICombatScript.QuietEatDue(nh, 4.5f, -999f, P) && bh.Contains("AIBody.StartSkill(server, player, new EatSkill(id, food.Variation), now);") && bh.Contains("if (AICombatDecide.EatJustAteFor(isInstantPot, AIVitals.LastAteAgo(now), AIVitals.LastInstantPotionAteAgo(now), P)) return;") && bh.Contains("int k = AICombatDecide.PickFoodOrPotion(foods, h.health, max, missing, P, out string potWhy, () => AICombatArms.HealBuffLeft(server, player, new CombatFood { HealsOverTime = true }, now), st.LastOneHit, dotNow);"),
+                "CSE 검수 4 S15: after a health flight's escape the script eats once in the 5 s quiet (with EatJustAteFor guard and active DotNow); not twice, not after the quiet, not after a non-health flight");
         }
     }
 

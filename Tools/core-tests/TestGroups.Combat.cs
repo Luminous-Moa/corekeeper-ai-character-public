@@ -46,6 +46,7 @@ internal static partial class TestGroups
         ("TR2", TelemetryRound2Tests.Run),       // 텔레메트리 단위·배선 회귀 시험 (이탈 보존·K1 대기 종결·DoT/원거리 피격·round 집계)
         ("CCH", CraftCombatHoldTests.Run),   // 전투 사건 등록 2026-11-14: the ① rules' Away by the combat script's Taken / Released (Core/AICraftScript.cs CraftCombatHold)
         ("GCH", GatherCombatHoldTests.Run),   // 채집 전투 사건 등록 2026-11-14: the gather script's Away and fight place by the combat script's Taken / Released (Core/AIGatherScript.cs GatherCombatHold) = the old per-frame call
+        ("RP", RetreatPolicyTests.Run),       // 전투·비전투 도주/물약 파라미터 정책·상태머신·정적 가드 단위 시험
     };
 
     static readonly (string, Action)[] RailProtection = { ("RAIL", RailTests.Run) };   // 레일 보호 조각 R 2026-11-15 (Core/AIRail.cs, AIRailRead.cs): rail cells, the blast judge's rail line, swings with no weapon / pickaxe

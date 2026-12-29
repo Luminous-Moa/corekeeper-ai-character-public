@@ -832,6 +832,31 @@ console.log(`  (database read per decision on this world: median ${ms[ms.length 
       'C4 ' + mode + ': re-read the recovered event without inventing a failure count or a harvest location', answer.text);
   }
 }
+// ---- G2 5-part (seen/held/fought/patterns/variants) db_ahead vs mismatch checks
+{
+  const { g2 } = await import('../memsql-read.mjs');
+  const mkStore = (known, ev0 = 100) => ({ known: () => known, index: { ev: [{ t: ev0 }] } });
+  const baseK = {
+    seen: new Map([[3005, 1000]]), held: new Map(), fought: new Map([[3005, 1010]]),
+    patterns: new Map([['3005:mortar:9300', 1020]]), variants: new Map([['3004:1:0', 1030]]),
+    input: { tiles: [], dropSrc: [], dropItem: [] },
+  };
+  const aheadDb = {
+    seen: new Map([[3005, 1000]]), held: new Map(), fought: new Map([[3005, 1010], [3004, 1050]]),
+    patterns: new Map([['3005:mortar:9300', 1020], ['3005:mortarFloor:9300', 1060]]),
+    variants: new Map([['3004:1:0', 1030], ['3001:2:180', 1070]]),
+    input: { tiles: [], dropSrc: [], dropItem: [] },
+  };
+  const rAhead = g2(mkStore(baseK), mkStore(aheadDb), { lastCommitUtc: 1080 });
+  const staleDb = {
+    ...baseK,
+    patterns: new Map([['3005:mortar:9300', 1020], ['3005:enrage', 1015]]),
+    variants: new Map(),
+  };
+  const rMis = g2(mkStore(baseK), mkStore(staleDb), { lastCommitUtc: 1080 });
+  ok(rAhead.mismatch === 0 && rAhead.db_ahead === 3 && rMis.mismatch === 2 && rMis.db_ahead === 0,
+    `G2 5-part experience check: db_ahead (${JSON.stringify(rAhead)}) vs mismatch (${JSON.stringify(rMis)})`);
+}
 fs.rmSync(T, { recursive: true, force: true });
 console.log(fails ? `\n${fails} of ${checks} CHECKS FAILED` : `\nMEMSQL READ CHECKS OK (${checks})`);
 process.exit(fails ? 1 : 0);

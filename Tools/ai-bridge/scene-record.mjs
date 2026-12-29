@@ -16,15 +16,32 @@ import { LINKS } from './memderive.mjs';
 
 export const MARK = 'scene-record.on';
 export const SET_TAG = '$set';
+export const MAP_TAG = '$map';
 
-// A view (kg.mjs openView / widenView: Sets and arrays) as JSON: each Set as {"$set": [...]} in its own order, and back.
+function encodeVal(x) {
+  if (x instanceof Set) return { [SET_TAG]: [...x].map(encodeVal) };
+  if (x instanceof Map) return { [MAP_TAG]: [...x.entries()].map(([k, v]) => [k, encodeVal(v)]) };
+  if (Array.isArray(x)) return x.map(encodeVal);
+  if (x && typeof x === 'object') return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, encodeVal(v)]));
+  return x;
+}
+
+function decodeVal(x) {
+  if (!x || typeof x !== 'object') return x;
+  if (Array.isArray(x)) return x.map(decodeVal);
+  if (Array.isArray(x[SET_TAG]) && Object.keys(x).length === 1) return new Set(x[SET_TAG].map(decodeVal));
+  if (Array.isArray(x[MAP_TAG]) && Object.keys(x).length === 1) return new Map(x[MAP_TAG].map(([k, v]) => [k, decodeVal(v)]));
+  return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, decodeVal(v)]));
+}
+
+// A view (kg.mjs openView / widenView: Sets, Maps, and arrays) as JSON and back.
 export function viewToJson(v) {
   if (!v || typeof v !== 'object') return null;
-  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, x instanceof Set ? { [SET_TAG]: [...x] } : x]));
+  return encodeVal(v);
 }
 export function viewFromJson(o) {
   if (!o || typeof o !== 'object') return null;
-  return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, x && typeof x === 'object' && Array.isArray(x[SET_TAG]) ? new Set(x[SET_TAG]) : x]));
+  return decodeVal(o);
 }
 
 // The bridge's files as one hash: the list in tracked.txt (one path per line, as git ls-files gives them) when the folder

@@ -54,9 +54,13 @@ public static class FinalWordingTests
             && AIFoodEffectText.HarmText("BombPepper", 28, 20, 121f) == "" && AIFoodEffectText.HarmText("BombPepper", 28, 28, 5f) == "",
             "R2: said for HarmMaxAgeSeconds (120 s) only, with its age");
         string combat = File.ReadAllText(Path.Combine(root, "AICombat.cs"));
-        Program.Check(combat.Contains("AIVitals.NoteAteHealth(_id, _hpBefore, hp, near, FoodHurts(server, _id, _variation), now);") && combat.Contains("_enemyNear = EnemyNear(server, player);")
-            && combat.Contains("if (AIFoodEffectText.HarmKept(before, after, enemyNear, foodHurts)) _ateHp[id] = (before, after, now); else _ateHp.Remove(id);"),
-            "R2: the eat skill checks for an enemy near at the start and at the record, and the food data");
+        string vitalsFacts = File.ReadAllText(Path.Combine(root, "AIVitals.Facts.cs"));
+        Program.Check(combat.Contains("AIVitals.ScheduleEatHealthCheck(_id, _hpBefore, _enemyNear, FoodHurts(server, _id, _variation), now);") && combat.Contains("_enemyNear = AIVitals.EnemyNearForEat(server, player);")
+            && combat.Contains("if (AIFoodEffectText.HarmKept(before, after, enemyNear, foodHurts)) _ateHp[id] = (before, after, now); else _ateHp.Remove(id);")
+            && vitalsFacts.Contains("internal static bool EnemyNearForEat(World server, Entity player)")
+            && vitalsFacts.Contains("bool near = item.EnemyNearAtStart || EnemyNearForEat(server, player);")
+            && vitalsFacts.Contains("NoteAteHealth(item.Id, item.HpBefore, curHp, near, item.FoodHurts, now);"),
+            "R2: the eat skill checks for an enemy near at the start and at the deferred 1s record via shared AIVitals.EnemyNearForEat, and the food data");
         // 작은 것 12: the host on this AI's tile has no direction
         string same = AIFollowFar.ExitHostNote(30, -8, 27, -8, 27, -8, "동", true);
         Program.Check(same == " 호스트는 내 위치 바로 곁, 이 출구에서는 3칸(3칸 멀어짐)." && !same.Contains("0칸"), $"S12: '{same}'");

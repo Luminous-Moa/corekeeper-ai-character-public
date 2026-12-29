@@ -1204,8 +1204,9 @@ public static class CombatCommitTests
                 && sk.Contains("AIBrain.SetCombatRecoveryWait(true, \"guard-help-stop\")")
                 && fc.Contains("AIBrain.CombatScriptFlightEnd(CombatFlightEnd.Escaped, why, now, sense.Me.x, sense.Me.z, \"self\");"),
                 "CMT 19 (b): RecoveryWait is set only on accepted health-flee start and GuardHelpStop (never re-set on flee end) and re-entry is gated by 4-hit / strong-foe 95% recovery");
-            int iArr = fc.IndexOf("var arr = AICombatFlee.OnArrival(_fAway, stillNear, () => FleeReplan(server, player, sense, chaser, now, _fAway, false, out why));", StringComparison.Ordinal);
-            int iEsc = fc.IndexOf("if (arr == AICombatFlee.Arrival.Escaped) return FleeEnd(server, player, now,", StringComparison.Ordinal), iCan = fc.IndexOf("if (arr == AICombatFlee.Arrival.CannotFlee) return FleeCannot(server, player, now, \"① \" + why);", StringComparison.Ordinal);
+            int iArr = fc.LastIndexOf("var arr = AICombatFlee.OnArrival(_fAway, stillNear, () => FleeReplan(server, player, sense, chaser, now, _fAway, false, out why));", StringComparison.Ordinal);
+            int iEsc = iArr >= 0 ? fc.IndexOf("if (arr == AICombatFlee.Arrival.Escaped) return FleeEnd(server, player, now,", iArr, StringComparison.Ordinal) : -1;
+            int iCan = iEsc >= 0 ? fc.IndexOf("if (arr == AICombatFlee.Arrival.CannotFlee) return FleeCannot(server, player, now, \"① \" + why);", iEsc, StringComparison.Ordinal) : -1;
             Program.Check(iArr > 0 && iEsc > iArr && iCan > iEsc && !fc.Contains("else if (_fAway && !stillNear) return FleeEnd("),
                 "CMT 19 (b) wiring: the body's arrival goes through AICombatFlee.OnArrival — Escaped → FleeEnd, CannotFlee → FleeCannot ①");
         }
@@ -1700,38 +1701,32 @@ public static class CombatCommitTests
                 && mn.Contains("AICombatMany.GuessCharge(th)") && mn.Contains("_mGuessCharge.Contains(f.E)") && mn.Contains("AICombatMany.BlindGuessAllowed(") && mn.Contains("AICombatMany.GuessBlindStep(") && mn.Contains("BlindGuess = blind") && mn.Contains("AICombatBody.PickDodge(") && mn.Contains("_mGuessSwingSeq")
                 && mn.Contains("t.StandClear = co.State == CommitBodyState.Side && co.MoveX == 0f && co.MoveY == 0f;")
                 && mn.Contains("t.Window = AICombatMany.ChargeWindow(v, cp);") && mn.Contains("t.ShotGateOk = AICombatMany.ChargeShotGateOk(")
-                && kt.Contains("AICombatDecide.EatStage2Done(_ceHealthNoted, _ceLockDone, now - _ceEatenAt, P)")
+                && kt.Contains("StartEatLockWatch(eatenId, now);")
+                && kt.Contains("if (!_ceLockActive) return;")
+                && !kt.Contains("_ceLockDone")
+                && !kt.Contains("_ceStage = 2")
                 && kt.Contains("f.ChargeDanger = true;")
                 && kt.Contains("AICombatDecide.ChargeEatGap(cv, target.Dist, CommitProfileOf(target), P, out string chargeWhy)")
                 && kt.Contains("AICombatDecide.CombineChargeEatGap(CommitKind(target), chargeGap, chargeWhy, meleeGap, meleeWhy, out f.GapWhy)"),
-                "CMT 22.5 wiring: Watch(EndOfCharge/BeginCharge/Watched-before-IsCharger/_gone), Sense(CommitP), Commit(FoeId), Many(EatLock/BlindGuessAllowed/GuessBlindStep/StandClear/ChargeWindow/ShotGate), Kit(EatStage2Done/ChargeDanger/CombineChargeEatGap)");
+                "CMT 22.5 wiring: Watch(EndOfCharge/BeginCharge/Watched-before-IsCharger/_gone), Sense(CommitP), Commit(FoeId), Many(EatLock/BlindGuessAllowed/GuessBlindStep/StandClear/ChargeWindow/ShotGate), Kit(StartEatLockWatch/ChargeDanger/CombineChargeEatGap)");
         }
 
-        // 6. Post-eat stage 2 recovery (melee / ranged / no-swing timeout), explosive BlindGuess & mixed eat-gap blocking, EatRule ChargeDanger
+        // 6. Immediate post-eat stage 0 return + independent EatLock watch, explosive BlindGuess & mixed eat-gap blocking, EatRule ChargeDanger
         {
-            // Stage 2 recovery allows 2nd eat across melee swing, ranged non-swing, and no-swing timeout
-            bool CanEatSecond(bool meleeSwing, bool rangedNonSwing)
-            {
-                int stage = 2; bool healthNoted = false, lockDone = false;
-                int seq0 = 10, seq = 10; float eatenAt = 10f;
-                for (float now = 10.05f; now <= 14.0f; now += 0.1f)
-                {
-                    if (meleeSwing && now >= 10.3f && seq == seq0) seq++;
-                    if (rangedNonSwing && now >= 10.3f && seq == seq0) seq++;
-                    bool swung = seq != seq0;
-                    bool counts = meleeSwing ? AICombatDecide.CountsAsSwing(0, 0, false) : AICombatDecide.CountsAsSwing(2, 0, false);
-                    if (swung && !counts) seq0 = seq;
-                    else if (swung && counts) lockDone = true;
-                    if (!healthNoted && now - eatenAt >= 1f) healthNoted = true;
-                    if (AICombatDecide.EatStage2Done(healthNoted, lockDone, now - eatenAt, P)) { stage = 0; break; }
-                }
-                if (stage != 0) return false;
-                var c2 = AICombatDecide.EatRule(new CombatEatFacts { HasFood = true, Missing = 60, FoodHeal = 50, SmallestHeal = 50, Attached = false }, P);
-                return c2.Eat;
-            }
-            Program.Check(CanEatSecond(true, false) && CanEatSecond(false, true) && CanEatSecond(false, false)
-                && !AICombatDecide.EatStage2Done(true, false, 1.5f, P) && AICombatDecide.EatStage2Done(true, false, P.EatLockWatchSeconds + 0.1f, P),
-                "CMT 22.6 stage 2 eat recovery: melee swing, ranged non-swing, and no-swing timeout all return to stage 0 for 2nd eat");
+            string kt6 = Src("AICombatScriptSkill.Kit.cs");
+            bool stage0Immediate = kt6.Contains("_ceStage = 0; _ceIsInstantPotion = false; _ceRuleSaid = \"\"; _ceRuleAt = -99f;")
+                && kt6.Contains("if (wasInstant) _st.LastInstantPotionAteAt = now;")
+                && kt6.Contains("if (wasInstant) eo.JustAteInstantPotion = true;")
+                && kt6.Contains("AIVitals.ScheduleEatHealthCheck(eatenId, eatenHp0, true,");
+            bool lockIndependent = kt6.Contains("_ceLockActive = true; _ceLockId = id;")
+                && kt6.Contains("_ceLockActive = false;")
+                && !kt6.Contains("_ceLockDone");
+            bool asymmetricGuard = !AICombatDecide.EatJustAteFor(true, 0.1f, 5.0f, P)
+                && AICombatDecide.EatJustAteFor(true, 5.0f, 0.1f, P)
+                && AICombatDecide.EatJustAteFor(false, 0.1f, 5.0f, P)
+                && !AICombatDecide.EatJustAteFor(false, 0.6f, 0.6f, P);
+            Program.Check(stage0Immediate && lockIndependent && asymmetricGuard,
+                "CMT 22.6 post-eat immediate stage-0 return: no stage-2 lock, independent EatLock watch, and EatJustAteFor allows instant potion right after normal food");
 
             // Explosive mixed chargers (3130/3188) excluded from BlindGuess; 3130/3188/3191 blocked from chargeGap-only eat
             string OtherOf(int id) { AIGameFacts.Monster(id, 0, out var gm); return AICombatScript.OtherAttacks(gm.attacks.ConvertAll(a => a.kind)); }

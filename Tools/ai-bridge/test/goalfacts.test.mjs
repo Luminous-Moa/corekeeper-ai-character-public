@@ -52,7 +52,7 @@ const stopV6 = (o = {}) => ({
     latest_order_id: 5,
     orders: [
       ORD(4, '따름', '/ai goal craft X 2', { is_cmd: true, ago_s: 20, unix: 1733500020, goal: { do: 'craft', item: 'X', count: 2 } }),
-      ORD(5, '받음', '@Claude 나무 캐 줘', { is_cmd: false, ago_s: 3, unix: 1733500037, goal: null }),
+      ORD(5, '받음', '@Claude 나무 캐 줘', { is_cmd: false, ago_s: 3, unix: 1733500037, goal: null, line: 'chat#42' }),
     ],
   }));
   srcLastItems.push('Mutated');
@@ -71,7 +71,7 @@ const stopV6 = (o = {}) => ({
     && r.recent_first.do === 'gather' && r.recent_first.item === 'Wood'
     && r.last_decision.report === 12 && r.last_decision.head === 'hold, 호스트 지시 defer' && r.last_decision.why === '원문 why'
     && r.plan.length === 3 && r.plan[0].at === 'held' && r.plan[0].slot === 5 && r.plan[1].at === 'next' && r.plan[2].at === 'left'
-    && r.latest_order_id === 5 && r.orders.get(4).is_cmd === true && r.orders.get(4).goal.count === 2 && r.orders.get(5).unix === 1733500037,
+    && r.latest_order_id === 5 && r.orders.get(4).is_cmd === true && r.orders.get(4).goal.count === 2 && r.orders.get(4).line === '' && r.orders.get(5).unix === 1733500037 && r.orders.get(5).line === 'chat#42',
     `v6 read: known, all v6 fields parsed with defensive items copy (${J({ now: r.now, last: r.last, stopped: r.stopped, shown: r.shown_fail_refs })})`);
 
   const srcSlots = [4, 51];
@@ -110,7 +110,20 @@ const stopV6 = (o = {}) => ({
     && rCookSec.plan[1].second === ''
     && r.now.second === '' && (r.plan_now === null || r.plan_now.second === '') && r.plan[0].second === '',
     'v6 read: optional second preserved on now/plan_now/plan[] and defaults to empty string when omitted');
+  const srcClearedKeys = ['hp_pct', 'hits'];
+  const rRetreatDeep = readGoalFacts(GF({
+    retreat_deep: { applied: 1766931600000, zero_cleared_at: 1766931750000, cleared_keys: srcClearedKeys },
+  }));
+  srcClearedKeys.push('mutated');
+  ok(rRetreatDeep.known && rRetreatDeep.retreat_deep.applied === 1766931600000
+    && rRetreatDeep.retreat_deep.zero_cleared_at === 1766931750000
+    && J(rRetreatDeep.retreat_deep.cleared_keys) === '["hp_pct","hits"]'
+    && r.retreat_deep === null,
+    'v6 read: optional retreat_deep parsed and defensively copied, defaults to null when omitted');
   for (const [whatBad, gfBad, warnBad] of [
+    ['retreat_deep non-object', GF({ retreat_deep: 'bad' }), 'body.goal_facts has invalid retreat_deep'],
+    ['retreat_deep negative applied', GF({ retreat_deep: { applied: -1, zero_cleared_at: 0 } }), 'body.goal_facts has invalid retreat_deep'],
+    ['retreat_deep bad cleared_keys', GF({ retreat_deep: { applied: 1, zero_cleared_at: 2, cleared_keys: [''] } }), 'body.goal_facts has invalid retreat_deep'],
     ['now negative slots', GF({ now: { do: 'maintain', item: '', count: 1, mode: 'repair', slot: -1, slots: [-1] } }), 'body.goal_facts has no now'],
     ['now non-bool all', GF({ now: { do: 'maintain', item: '', count: 1, mode: 'repair', slot: -1, all: 'true' } }), 'body.goal_facts has no now'],
     ['now float repair_slots', GF({ now: { do: 'maintain', item: '', count: 1, mode: 'repair', slot: -1, repair_slots: [1.5] } }), 'body.goal_facts has no now'],
@@ -187,6 +200,7 @@ for (const [what, gf, warn] of [
   ['order empty object', GF({ orders: [{}] }), 'body.goal_facts has invalid order entry'],
   ['order missing is_cmd', GF({ orders: [{ id: 1, state: '받음', text: 'hi', ago_s: 0, unix: 0, goal: null }] }), 'body.goal_facts has invalid order entry'],
   ['order malformed goal', GF({ orders: [ORD(1, '따름', '/ai goal', { is_cmd: true, goal: {} })] }), 'body.goal_facts has invalid order entry'],
+  ['order non-string line', GF({ orders: [ORD(1, '받음', 'hi', { line: 123 })] }), 'body.goal_facts has invalid order entry'],
   ['no goal facts at all (v 0)', { v: 0 }, 'body.goal_facts v 0 (reads v 6)'],
 ]) {
   const r = readGoalFacts(gf);

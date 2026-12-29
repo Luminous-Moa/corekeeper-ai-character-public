@@ -36,6 +36,9 @@ public static partial class AIBrain
         S._planUnseen.Remove(k); S._planUnseen.Remove(WalkOnlyKey(k));
     }
 
+    internal static bool IsWantedNow(ObjectID id) =>
+        id != ObjectID.None && S._wantedNow != null && S._wantedNow.Contains(id);
+
     internal static void AddCommonControls(List<AICandidate> list, AILiveWorld w)
     {
         bool running = w.B(AIWorldKeys.Common.SkillOn);
@@ -471,6 +474,26 @@ public static partial class AIBrain
                 TunnelSkill.TripMemoryNote(server, c.tile);
             }
             catch (Exception e) { AIPlayerSpikeMod.LogError("brain: wall risk failed", e); }
+        }
+
+        // Offers far keep-away when an agent's retreat policy raises FleeHpStart above the default 35% threshold.
+        public void CombatAwayFarForPolicy()
+        {
+            var sp = AIPlanner.StepParamsFor(AIAgent.Cur?.Id);
+            if (sp == null || sp.FleeHpStart <= 0.35f) return;
+            if (o.enemies.Count == 0 || o.maxHealth <= 0 || o.health > o.maxHealth * sp.FleeHpStart) return;
+            if (curKey == KeepAwaySkill.FarKey) return;
+            for (int i = 0; i < lCombat.Count; i++)
+            {
+                string ck = lCombat[i].kind;
+                if (ck == "retreat" || ck == "away") return;
+            }
+            SeenEnemy near = null;
+            foreach (var x in o.enemies)
+                if (x.dist <= sp.DangerEndTiles && !AIEdge.LastAssessedNoWay(x.entity) && !AIApproachRules.IsPassing(x.entity) && (near == null || x.dist < near.dist)) near = x;
+            if (near == null) return;
+            if (!KeepAwaySkill.PickTile(server, player, KeepAwaySkill.FarDist, out int2 to, out _, out _)) return;
+            lCombat.Add(AIChoiceFactory.Make(new ChoiceFacts { Kind = "away", Key = KeepAwaySkill.FarKey, TileX = to.x, TileY = to.y }));
         }
     }
 }

@@ -645,5 +645,95 @@ if (!game) {
   }
 }
 
+// ---- 7. Optional world_facts.hub (v5 compatible)
+{
+  const wNoHub = readWorldFacts(WF());
+  ok(wNoHub.known && !wNoHub.warning && wNoHub.hub === null,
+    'WF16a omitted hub yields hub:null while preserving known:true');
+
+  const wHubOk = readWorldFacts({
+    ...WF(),
+    hub: {
+      applied_rev: 2,
+      released: ['CopperOre'],
+      stock_ready: true,
+      shared_stock: { DirtBlock: 950, CopperOre: 85 },
+      gear_needed: ['IronHelm'],
+    },
+  });
+  ok(wHubOk.known && !wHubOk.warning
+    && wHubOk.hub?.appliedRev === 2
+    && JSON.stringify(wHubOk.hub?.released) === '["CopperOre"]'
+    && wHubOk.hub?.stockReady === true
+    && JSON.stringify(wHubOk.hub?.sharedStock) === '{"DirtBlock":950,"CopperOre":85}'
+    && JSON.stringify(wHubOk.hub?.gearNeeded) === '["IronHelm"]'
+    && wHubOk.hub?.mainStations === null,
+    'WF16b parses full world_facts.hub into camelCase properties (omitted main_stations -> mainStations:null)');
+
+  const wHubMainStations = readWorldFacts({
+    ...WF(),
+    hub: {
+      applied_rev: 1,
+      released: [],
+      stock_ready: true,
+      shared_stock: { WallDirtBlock: 300 },
+      gear_needed: [],
+      main_stations: ['Furnace', 'AlchemyTable'],
+    },
+  });
+  const wHubEmptyStations = readWorldFacts({
+    ...WF(),
+    hub: {
+      applied_rev: 1,
+      released: [],
+      stock_ready: true,
+      shared_stock: {},
+      gear_needed: [],
+      main_stations: [],
+    },
+  });
+  ok(wHubMainStations.known && JSON.stringify(wHubMainStations.hub?.mainStations) === '["Furnace","AlchemyTable"]'
+    && wHubEmptyStations.known && JSON.stringify(wHubEmptyStations.hub?.mainStations) === '[]',
+    'WF16b-2 parses optional world_facts.hub.main_stations string[] (non-empty and empty)');
+
+  const wHubUnready = readWorldFacts({
+    ...WF(),
+    hub: {
+      applied_rev: 0,
+      released: [],
+      stock_ready: false,
+      shared_stock: {},
+      gear_needed: [],
+    },
+  });
+  ok(wHubUnready.known && wHubUnready.hub?.appliedRev === 0 && wHubUnready.hub?.stockReady === false && Object.keys(wHubUnready.hub?.sharedStock || {}).length === 0,
+    'WF16c parses initial unready world_facts.hub');
+
+  const badHubs = [
+    null,
+    42,
+    [],
+    {},
+    { applied_rev: -1, released: [], stock_ready: true, shared_stock: {}, gear_needed: [] },
+    { applied_rev: 1.5, released: [], stock_ready: true, shared_stock: {}, gear_needed: [] },
+    { applied_rev: 1, released: [''], stock_ready: true, shared_stock: {}, gear_needed: [] },
+    { applied_rev: 1, released: [123], stock_ready: true, shared_stock: {}, gear_needed: [] },
+    { applied_rev: 1, released: [], stock_ready: 'true', shared_stock: {}, gear_needed: [] },
+    { applied_rev: 1, released: [], stock_ready: true, shared_stock: null, gear_needed: [] },
+    { applied_rev: 1, released: [], stock_ready: true, shared_stock: { DirtBlock: -5 }, gear_needed: [] },
+    { applied_rev: 1, released: [], stock_ready: true, shared_stock: { DirtBlock: 1.2 }, gear_needed: [] },
+    { applied_rev: 1, released: [], stock_ready: true, shared_stock: {}, gear_needed: ['  '] },
+    { applied_rev: 1, released: [], stock_ready: true, shared_stock: {}, gear_needed: [], main_stations: null },
+    { applied_rev: 1, released: [], stock_ready: true, shared_stock: {}, gear_needed: [], main_stations: 'Furnace' },
+    { applied_rev: 1, released: [], stock_ready: true, shared_stock: {}, gear_needed: [], main_stations: [''] },
+    { applied_rev: 1, released: [], stock_ready: true, shared_stock: {}, gear_needed: [], main_stations: [123] },
+  ];
+  for (const hub of badHubs) {
+    const w = readWorldFacts({ ...WF(), hub });
+    ok(w.known && !w.warning && w.hub === null,
+      'WF16d malformed hub yields hub:null without warning: ' + JSON.stringify(hub));
+  }
+}
+
 console.log(fails ? `${fails} of ${checks} CHECKS FAILED` : `ALL ${checks} CHECKS OK`);
 process.exit(fails ? 1 : 0);

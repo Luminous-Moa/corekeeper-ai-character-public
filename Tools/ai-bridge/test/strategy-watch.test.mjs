@@ -13,8 +13,10 @@ import { createStrategy, formatStateDelta, extractSnapshot } from '../strategy.m
 import { createSurfaceMultiturn } from '../surface-multiturn.mjs';
 import { createPlan } from '../plan.mjs';
 import {
-  parseRawWatch, normalizeMemoWatch, isWatchActive, renderRelatedWatches, extractAnswerStepTargets, matchWatchMemos,
+  parseRawWatch, normalizeMemoWatch, isWatchActive, isWatchDropped, formatWatchTag, formatWatchRemaining, watchDedupKey,
+  extractAnswerStepTargets, matchWatchMemos, buildWatchFollowUp, createStrategyWatch, isMemoCooledDown, WATCH_UNCHANGED_COOLDOWN_PLAY_SEC,
 } from '../strategy-watch.mjs';
+import { PENDING_FILE, mergeWatchEventBucket } from '../strategy-store.mjs';
 
 const foundKg = findGame();
 const { game } = foundKg.game ? foundKg : findGame('C:/Dev/CoreKeeperModSDK/Tools/knowledge/data');
@@ -106,26 +108,56 @@ test('watch lifecycle: unbounded count, goal scope, ttl expiry, and spoiler targ
   assert.deepEqual(matchWatchMemos([broadMemo], exploreAnySteps).map((m) => m.id), ['mBroad']);
   assert.deepEqual(matchWatchMemos([broadMemo], gatherAnySteps), []);
 
-  // renderRelatedWatches exposes active target-unrestricted watches even with empty or disjoint seedKeys, and hides expired ones
-  const expiredBroadTtl = {
-    id: 'mBroadExpiredTtl',
-    text: '시한 지난 광역 조건',
-    links: [],
-    watch: normalizeMemoWatch(parseRawWatch({ do: ['explore'], targets: [], ttl_min: 5 }), linkFn, {}, { goalId: 's1', playSec: 100 }),
-  };
-  const expiredBroadGoal = {
-    id: 'mBroadExpiredGoal',
-    text: '지난 목표 광역 조건',
-    links: [],
-    watch: normalizeMemoWatch(parseRawWatch({ do: ['hunt'], targets: [], scope: 'goal' }), linkFn, {}, { goalId: 's1', playSec: 100 }),
-  };
-  const renderedEmptySeed = renderRelatedWatches([broadMemo, expiredBroadTtl, expiredBroadGoal], new Set(), { currentGoalId: 's2', playSec: 500 });
-  assert.match(renderedEmptySeed, /mBroad\b/, 'active broad watch rendered when seedKeys is empty');
-  assert.ok(!renderedEmptySeed.includes('mBroadExpiredTtl'), 'expired ttl broad watch excluded');
-  assert.ok(!renderedEmptySeed.includes('mBroadExpiredGoal'), 'expired goal broad watch excluded');
-  const renderedDisjointSeed = renderRelatedWatches([broadMemo, expiredBroadTtl], new Set(['cell:99,99']), { currentGoalId: 's2', playSec: 500 });
-  assert.match(renderedDisjointSeed, /mBroad\b/, 'active broad watch rendered when seedKeys has no overlap');
-  assert.ok(!renderedDisjointSeed.includes('mBroadExpiredTtl'));
+  // isWatchDropped / isWatchActive / formatWatchRemaining / formatWatchTag lifecycle formatting
+  const droppedBroad = { ...broadMemo, watch_dropped_at_rev: 4 };
+  assert.equal(isWatchDropped(broadMemo), false);
+  assert.equal(isWatchDropped(droppedBroad), true);
+  assert.equal(isWatchActive(droppedBroad, { currentGoalId: 's2', playSec: 500 }), false);
+  assert.equal(formatWatchRemaining(broadMemo.watch, { dropped: true, playSec: 500 }), '알람 해제됨');
+  assert.equal(formatWatchRemaining(broadMemo.watch, { playSec: 500 }), '무기한');
+  assert.equal(formatWatchRemaining({ scope: 'always', expires_play_sec: 1000 }, { playSec: 400 }), '남은 10분');
+  assert.equal(formatWatchRemaining({ scope: 'always', expires_play_sec: 7600 }, { playSec: 400 }), '남은 2시간');
+  assert.equal(formatWatchRemaining({ scope: 'always', expires_play_sec: 9400 }, { playSec: 400 }), '남은 2시간 30분');
+  assert.equal(formatWatchRemaining({ scope: 'always', expires_play_sec: 400 }, { playSec: 400 }), '시한 지남');
+  assert.equal(formatWatchRemaining({ scope: 'always', expires_play_sec: 900 }, { playSec: null }), '시한 있음');
+  assert.equal(formatWatchRemaining({ scope: 'goal', goal_id: 's1' }, { currentGoalId: 's2', playSec: 500 }), '목표 만료');
+  assert.equal(formatWatchRemaining({ scope: 'goal', goal_id: 's1' }, { currentGoalId: 's1', playSec: 500 }), '');
+  assert.equal(formatWatchRemaining({ scope: 'goal', goal_id: 's1' }, { currentGoalId: null, playSec: 500 }), '');
+
+  const droppedTag = formatWatchTag({ do: ['hunt'], keys: [openBoss], expires_play_sec: 5000, note: '확인' }, (k) => k, { dropped: true, playSec: 100 });
+  assert.match(droppedTag, /^알람 해제됨 \| 행동:hunt \|/);
+  assert.ok(!droppedTag.includes('남은') && !droppedTag.includes('시한'), 'dropped watch tag omits remaining time slot');
+  const activeGoalTag = formatWatchTag({ do: ['hunt'], scope: 'goal', goal_id: 's1', note: '확인' }, (k) => k, { active: true, playSec: 100, currentGoalId: 's1' });
+  assert.ok(activeGoalTag.includes('s1 동안') && !activeGoalTag.includes('무기한') && !activeGoalTag.includes('목표 만료'));
+
+  // watchDedupKey: ignores 1s elapsed expires_play_sec drift, distinguishes ttl_min changes, handles undefined arrays & ordering
+  const kTtl60a = watchDedupKey({ do: ['goto', 'hunt'], keys: ['o:2', 'o:1'], note: 'n', scope: 'always', expires_play_sec: 4600 }, 1000);
+  const kTtl60b = watchDedupKey({ do: ['hunt', 'goto'], keys: ['o:1', 'o:2'], note: 'n', scope: 'always', expires_play_sec: 4961 }, 1360);
+  const kTtl2880 = watchDedupKey({ do: ['hunt', 'goto'], keys: ['o:1', 'o:2'], note: 'n', scope: 'always', expires_play_sec: 174160 }, 1360);
+  assert.equal(kTtl60a, kTtl60b, 'watchDedupKey ignores elapsed playSec drift and array order');
+  assert.notEqual(kTtl60a, kTtl2880, 'watchDedupKey distinguishes ttl_min 60 vs 2880');
+  assert.notEqual(
+    watchDedupKey({ do: ['hunt'], scope: 'goal', goal_id: 's1' }, 0),
+    watchDedupKey({ do: ['hunt'], scope: 'goal', goal_id: 's2' }, 0),
+    'watchDedupKey distinguishes goal_id',
+  );
+  assert.notEqual(
+    watchDedupKey({ do: ['hunt'], scope: 'always' }, 0),
+    watchDedupKey({ do: ['hunt'], scope: 'goal', goal_id: 's1' }, 0),
+    'watchDedupKey distinguishes scope',
+  );
+  assert.equal(watchDedupKey(null), null);
+  assert.doesNotThrow(() => watchDedupKey({ note: 'only-note', scope: 'always' }, 0));
+
+  // buildWatchFollowUp: active goal-scoped watch never mislabels 목표 만료 or 무기한
+  const goalFollow = buildWatchFollowUp(
+    { decision: 'set', goal: { do: 'hunt', item: 'BossLarva' } },
+    [{ id: 'mGoal', situation: '보스', text: '보스전 전 물약 확인', watch: { do: ['hunt'], scope: 'goal', goal_id: 's1', note: '물약' } }],
+    7,
+    { playSec: 500, currentGoalId: 's1' },
+  );
+  assert.match(goalFollow, /s1 동안/);
+  assert.ok(!goalFollow.includes('목표 만료') && !goalFollow.includes('무기한'), 'active goal watch follow-up omits 목표 만료/무기한');
 
   // Create 25 watches (verifying no 20-slot cap) + goal-scoped + ttl-scoped watches
   const memos = [];
@@ -455,4 +487,465 @@ test('extractAnswerStepTargets: negative-X & +X ore:@, line/rect interior cells,
   assert.ok(stMisc[0].keys.has(mushKey) && stMisc[0].keys.has(heartKey), 'strips #v2 and extracts cook second ingredient');
   assert.ok(stMisc[1].keys.has('p:Luminous'), 'follow without where resolves to p:<hostName>');
   assert.ok(stMisc[2].keys.has('p:ChatGPT'), 'follow with member ID resolves to p:<memberDisplayName>');
+});
+
+test('S8-1~S8-3: strategy_watch 900s unchanged cooldown across session rotation, supersedes lineage, and lift conditions', async () => {
+  assert.equal(WATCH_UNCHANGED_COOLDOWN_PLAY_SEC, 900);
+
+  const W = 'e'.repeat(32);
+  let bundle = { active: [], all: [] };
+  const stratStub = {
+    on: () => true,
+    memoBundleFor: () => bundle,
+    keyLabel: (k) => k,
+  };
+  const watch = createStrategyWatch({ strategy: stratStub, game });
+
+  const runWatch = async ({ reportId, sessionTag, currentGoalId = 's1', playSec = 1000, changed = false, firstDo = 'explore' }) => {
+    let chatCalls = 0;
+    const first = { decision: 'set', for: { report: reportId, goal_rev: 1 }, goal: { do: firstDo }, say: '먼저 해 볼게' };
+    const loop = { answer: first, raw: { ...first }, calls: [{ ok: true }], rounds: [] };
+    const res = await watch.run({
+      loop,
+      chat: async () => {
+        chatCalls++;
+        const nextGoal = changed ? { do: 'home' } : { do: firstDo };
+        return {
+          ok: true, ms: 25,
+          text: JSON.stringify({ decision: 'set', for: { report: reportId, goal_rev: 1 }, goal: nextGoal, say: '확인했어' }),
+        };
+      },
+      itemNames, protectedNames: [], stripStrategy: true, baseTurn: 'T',
+      aborted: () => false,
+      world: W, member: 'claude', key: `${W}/claude`,
+      ctx: playSec === null ? null : { play: playSec },
+      report: makeReport(reportId), reportId, goalRev: 1, currentGoalId,
+      sessionTag, memberNames: { claude: 'Claude' }, hostName: 'Luminous',
+    });
+    return { res, chatCalls };
+  };
+
+  // S8-1: unchanged pass puts m1 on 900s cooldown across surface session rotation and records cooldown_skipped
+  const m1 = { id: 'm1', text: '탐험 전 회복약 확인', links: [], watch: { do: ['explore'], scope: 'always' } };
+  bundle = { active: [m1], all: [m1] };
+  const t1 = await runWatch({ reportId: 1, sessionTag: 'surf-1', playSec: 1000, changed: false });
+  assert.equal(t1.chatCalls, 1);
+  assert.equal(t1.res.log.reask_ok, true);
+  assert.equal(t1.res.log.changed, false);
+
+  const t2 = await runWatch({ reportId: 2, sessionTag: 'surf-2', playSec: 1500, changed: false });
+  assert.equal(t2.chatCalls, 0, 'S8-1: session rotation within 900s must be suppressed');
+  assert.deepEqual(t2.res.log.cooldown_skipped, ['m1']);
+  assert.deepEqual(t2.res.log.matched, []);
+
+  // S8-2: supersedes chain (m1 -> m2) suppressed; sibling branch (m1 -> m2 cooled, m1 -> m3 NOT cooled) non-interfering;
+  // merge (m2 + m3 -> m4) fires once then cools down; cycle defense returns false without infinite recursion
+  const m2 = { id: 'm2', supersedes: ['m1'], text: 'm1 개정판', links: [], watch: { do: ['explore'], scope: 'always' } };
+  bundle = { active: [m2], all: [m1, m2] };
+  const tChain = await runWatch({ reportId: 3, sessionTag: 'surf-3', playSec: 1550, changed: false });
+  assert.equal(tChain.chatCalls, 0, 'S8-2: m2 superseding cooled-down m1 must be suppressed');
+  assert.deepEqual(tChain.res.log.cooldown_skipped, ['m2']);
+
+  // Merge m2 (cooled via m1) + m3 (not cooled) -> m4: must fire ONCE, then suppress on next rotation
+  const m3 = { id: 'm3', text: '별개 주의 메모', links: [], watch: { do: ['explore'], scope: 'always' } };
+  const m4 = { id: 'm4', supersedes: ['m2', 'm3'], text: 'm2+m3 통합', links: [], watch: { do: ['explore'], scope: 'always' } };
+  bundle = { active: [m4], all: [m1, m2, m3, m4] };
+  const tMerge1 = await runWatch({ reportId: 4, sessionTag: 'surf-4', playSec: 1600, changed: false });
+  assert.equal(tMerge1.chatCalls, 1, 'S8-2: merge with uncooled parent m3 must fire once');
+  assert.deepEqual(tMerge1.res.log.matched, ['m4']);
+  const tMerge2 = await runWatch({ reportId: 5, sessionTag: 'surf-5', playSec: 1650, changed: false });
+  assert.equal(tMerge2.chatCalls, 0, 'S8-2: after m4 passes unchanged, m4 is cooled down');
+  assert.deepEqual(tMerge2.res.log.cooldown_skipped, ['m4']);
+
+  // Sibling branch non-interference + diamond + cycle defense on isMemoCooledDown
+  const sibById = new Map([
+    ['m10', { id: 'm10' }],
+    ['m11', { id: 'm11', supersedes: ['m10'] }],
+    ['m12', { id: 'm12', supersedes: ['m10'] }],
+    ['m13', { id: 'm13', supersedes: ['m11', 'm12'] }],
+  ]);
+  const cdSib = new Map([['m11', { goalId: 's1', playSec: 1000 }]]);
+  assert.equal(isMemoCooledDown('m11', sibById, cdSib), true);
+  assert.equal(isMemoCooledDown('m12', sibById, cdSib), false, 'S8-2: cooling sibling m11 must NOT suppress sibling m12');
+  assert.equal(isMemoCooledDown('m13', sibById, cdSib), false, 'S8-2: diamond merge with uncooled sibling m12 must NOT be suppressed');
+  const cdRoot = new Map([['m10', { goalId: 's1', playSec: 1000 }]]);
+  assert.equal(isMemoCooledDown('m13', sibById, cdRoot), true, 'S8-2: diamond merge whose shared ancestor m10 is cooled down must be suppressed');
+
+  const cycById = new Map([
+    ['m20', { id: 'm20', supersedes: ['m21'] }],
+    ['m21', { id: 'm21', supersedes: ['m20'] }],
+  ]);
+  const cdOther = new Map([['m99', { goalId: 's1', playSec: 1000 }]]);
+  assert.equal(isMemoCooledDown('m20', cycById, cdOther), false, 'S8-2: supersedes cycle must terminate safely with false');
+
+  // S8-3: cooldown lifts on >=900s elapsed, goal change, changed:true, playSec:null, and playSec regression
+  // Reset to clean m30 for lift checks (using session rotation each time so sessionAsked never masks cooldown checks)
+  const m30 = { id: 'm30', text: '해제 조건 테스트', links: [], watch: { do: ['explore'], scope: 'always' } };
+  bundle = { active: [m30], all: [m30] };
+  assert.equal((await runWatch({ reportId: 10, sessionTag: 'l-1', currentGoalId: 's1', playSec: 2000, changed: false })).chatCalls, 1);
+  // 899s later: still cooled down
+  assert.equal((await runWatch({ reportId: 11, sessionTag: 'l-2', currentGoalId: 's1', playSec: 2899, changed: false })).chatCalls, 0);
+  // 900s later: lifted and re-fires!
+  assert.equal((await runWatch({ reportId: 12, sessionTag: 'l-3', currentGoalId: 's1', playSec: 2900, changed: false })).chatCalls, 1);
+
+  // Goal change (s1 -> s2) lifts immediately
+  assert.equal((await runWatch({ reportId: 13, sessionTag: 'l-4', currentGoalId: 's2', playSec: 2950, changed: false })).chatCalls, 1);
+  // playSec: null bypasses cooldown (within 900s on s2)
+  assert.equal((await runWatch({ reportId: 14, sessionTag: 'l-5', currentGoalId: 's2', playSec: null, changed: false })).chatCalls, 1);
+  // Still cooled when playSec returns to valid 3000 on s2
+  assert.equal((await runWatch({ reportId: 15, sessionTag: 'l-6', currentGoalId: 's2', playSec: 3000, changed: false })).chatCalls, 0);
+  // playSec regression (2500 < 2950) lifts cooldown and re-fires
+  const tRegress = await runWatch({ reportId: 16, sessionTag: 'l-7', currentGoalId: 's2', playSec: 2500, changed: true });
+  assert.equal(tRegress.chatCalls, 1, 'S8-3: playSec regression lifts cooldown');
+  assert.equal(tRegress.res.log.changed, true);
+  // Because previous run returned changed:true, cooldown was NOT set (and cleared) -> next session immediately re-fires
+  assert.equal((await runWatch({ reportId: 17, sessionTag: 'l-8', currentGoalId: 's2', playSec: 2550, changed: false })).chatCalls, 1, 'S8-3: changed:true does not impose cooldown');
+
+  // Verify plan.mjs records watchLog when only cooldown_skipped is present
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-watch-cd-'));
+  const Wp = 'f'.repeat(32);
+  const aiRoot = path.join(T, 'AIPlayers');
+  const logsDir = path.join(T, 'logs');
+  fs.mkdirSync(path.join(aiRoot, Wp, 'claude'), { recursive: true });
+  fs.mkdirSync(logsDir, { recursive: true });
+  fs.writeFileSync(path.join(logsDir, 'upper-strategy.on'), '');
+  fs.writeFileSync(path.join(logsDir, 'surface-multiturn.on'), '');
+  fs.writeFileSync(path.join(aiRoot, Wp, 'claude', 'exp_state.json'), JSON.stringify({ play: 500, hostName: 'Luminous' }));
+  fs.writeFileSync(path.join(aiRoot, Wp, 'claude', 'known.json'), JSON.stringify({ seenId: [], heldId: [] }));
+
+  let clk = Date.now();
+  const planLogs = [];
+  const cfg = { aiPlayers: aiRoot, recall: false, memSqlRead: 'off', upperStrategy: { on: true, members: ['claude'] } };
+  const table = makeTable({});
+  const lasting = createLasting({ root: aiRoot, logsDir, names: { claude: 'Claude' }, now: () => clk });
+  const strategy = createStrategy({
+    root: aiRoot, logsDir, home: T, cfg, table, game, itemNames, now: () => clk,
+    llmCall: async (o) => ({
+      ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 'cd-op-1',
+      usage: { input: 1000, output: 100 },
+      text: JSON.stringify({
+        roadmap: ['탐험'], goal: '주변 탐험', why: '확인', done_when: '완료', cautions: [],
+        memos: [{ situation: '탐험', text: '탐험 전 회복약 확인', links: [], watch: { do: ['explore'], targets: [], scope: 'always' } }],
+      }),
+    }),
+  });
+  const surface = createSurfaceMultiturn({ root: aiRoot, logsDir, home: T, cfg, table, itemNames, now: () => clk });
+  const plan = createPlan({
+    MEMBERS: { claude: { cli: 'claude', way: 'claude-cli', name: 'Claude' } },
+    cfg, game, briefFor: () => '너는 Claude다.', busy: new Set(),
+    preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true }) },
+    log: (e) => planLogs.push(e), recallLog: () => {},
+    lasting, strategy, surface,
+    call: async (_m, _s, _t, _sec, opts) => ({
+      ok: true, ms: 10, model: 'claude-sonnet-5-5',
+      session_id: opts?.session?.resumeId || `cd-surf-${clk}`,
+      usage: { input: 1000, output: 50 },
+      text: JSON.stringify({ decision: 'set', for: { report: lastReportId, goal_rev: 1 }, goal: { do: 'explore' } }),
+    }),
+  });
+  let lastReportId = 1;
+  await plan({ member: 'claude', world: Wp, report_id: 1, goal_rev: 1, report: makeReport(1, { trigger: 'auto_on' }) }, clk);
+  await new Promise((r) => setTimeout(r, 60));
+  clk += 10_000; lastReportId = 2;
+  await plan({ member: 'claude', world: Wp, report_id: 2, goal_rev: 1, report: makeReport(2, { trigger: 'periodic' }) }, clk);
+  assert.deepEqual(planLogs.at(-1).strategy_watch?.matched, ['m1']);
+  assert.equal(planLogs.at(-1).strategy_watch?.changed, false);
+  // Trigger session rotation via auto_on within 900s -> cooldown_skipped must be logged in planLogs
+  clk += 10_000; lastReportId = 3;
+  await plan({ member: 'claude', world: Wp, report_id: 3, goal_rev: 1, report: makeReport(3, { trigger: 'auto_on' }) }, clk);
+  assert.deepEqual(planLogs.at(-1).strategy_watch?.cooldown_skipped, ['m1'], 'plan.mjs must log watchLog when cooldown_skipped is non-empty');
+  fs.rmSync(T, { recursive: true, force: true });
+});
+
+test('1229-S8: createStrategyWatch prunes cooldown on drop_watches/drop_memos, sets reask_ok:false on abort, and plan.mjs persists watchEvents (changed/unchanged/failed/cooldown_skipped/!accepted + why/say)', async () => {
+  // 1. Prune unchangedCooldown on watch_dropped_at_rev & dropped_at_rev + abort sets reask_ok:false
+  const W = 'c'.repeat(32);
+  let bundle = { active: [], all: [] };
+  const watch = createStrategyWatch({
+    strategy: { on: () => true, memoBundleFor: () => bundle, keyLabel: (k) => k },
+    game,
+  });
+  const mDropWatch = { id: 'm1', text: '알람 해제 대상', links: [], watch: { do: ['explore'], scope: 'always' } };
+  const mDropMemo = { id: 'm2', text: '메모 정리 대상', links: [], watch: { do: ['explore'], scope: 'always' } };
+  bundle = { active: [mDropWatch, mDropMemo], all: [mDropWatch, mDropMemo] };
+
+  const runOne = async ({ reportId, sessionTag, abortAfterChat = false, playSec = 1000 }) => {
+    let isAborted = false;
+    let calls = 0;
+    const first = { decision: 'set', for: { report: reportId, goal_rev: 1 }, goal: { do: 'explore' }, say: '출발' };
+    const loop = { answer: first, raw: { ...first }, calls: [{ ok: true }], rounds: [] };
+    const res = await watch.run({
+      loop,
+      chat: async () => {
+        calls++;
+        if (abortAfterChat) isAborted = true;
+        return {
+          ok: true, ms: 40,
+          text: JSON.stringify({ decision: 'set', for: { report: reportId, goal_rev: 1 }, goal: { do: 'explore' }, say: '유지' }),
+        };
+      },
+      itemNames, protectedNames: [], stripStrategy: true, baseTurn: 'T',
+      aborted: () => isAborted,
+      world: W, member: 'claude', key: `${W}/claude`,
+      ctx: { play: playSec }, report: makeReport(reportId), reportId, goalRev: 1,
+      currentGoalId: 's1', sessionTag, memberNames: { claude: 'Claude' }, hostName: 'Luminous',
+    });
+    return { res, calls };
+  };
+
+  // Both m1 & m2 enter unchangedCooldown
+  const rInit = await runOne({ reportId: 1, sessionTag: 'p-1', playSec: 1000 });
+  assert.equal(rInit.calls, 1);
+  assert.equal(rInit.res.log.changed, false);
+
+  // Drop m1's watch and drop m2's memo -> early-return path still prunes both from unchangedCooldown
+  const m1Dropped = { ...mDropWatch, watch_dropped_at_rev: 2 };
+  const m2Dropped = { ...mDropMemo, dropped_at_rev: 2 };
+  bundle = { active: [m1Dropped], all: [m1Dropped, m2Dropped] };
+  const rPrune = await runOne({ reportId: 2, sessionTag: 'p-2', playSec: 1100 });
+  assert.equal(rPrune.calls, 0);
+
+  // Now if a new memo supersedes m1Dropped or m2Dropped, their pruned cooldown must NOT suppress the child
+  const m1Child = { id: 'm3', supersedes: ['m1'], text: '새 알람', links: [], watch: { do: ['explore'], scope: 'always' } };
+  const m2Child = { id: 'm4', supersedes: ['m2'], text: '새 메모', links: [], watch: { do: ['explore'], scope: 'always' } };
+  bundle = { active: [m1Child, m2Child], all: [m1Dropped, m2Dropped, m1Child, m2Child] };
+  const rChild = await runOne({ reportId: 3, sessionTag: 'p-3', playSec: 1150 });
+  assert.equal(rChild.calls, 1, 'pruned watch_dropped_at_rev & dropped_at_rev parents must not cool down successors');
+  assert.deepEqual(rChild.res.log.matched, ['m3', 'm4']);
+
+  // aborted() during chat sets strict reask_ok: false and reask_error: 'aborted'
+  const mAbort = { id: 'm5', text: '중단 시험', links: [], watch: { do: ['explore'], scope: 'always' } };
+  bundle = { active: [mAbort], all: [mAbort] };
+  const rAbort = await runOne({ reportId: 4, sessionTag: 'p-4', playSec: 1200, abortAfterChat: true });
+  assert.equal(rAbort.res.log.reasked, true);
+  assert.equal(rAbort.res.log.reask_ok, false);
+  assert.equal(rAbort.res.log.reask_error, 'aborted');
+
+  // 2. E2E plan.mjs -> strategy.afterPlan -> strategy-pending.json watchEvents (changed, unchanged, cooldown_skipped, failed, !accepted + why/say)
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-watch-ev-'));
+  try {
+    const Wp = 'b'.repeat(32);
+    const aiRoot = path.join(T, 'AIPlayers');
+    const logsDir = path.join(T, 'logs');
+    fs.mkdirSync(path.join(aiRoot, Wp, 'claude'), { recursive: true });
+    fs.mkdirSync(logsDir, { recursive: true });
+    fs.writeFileSync(path.join(logsDir, 'upper-strategy.on'), '');
+    fs.writeFileSync(path.join(logsDir, 'surface-multiturn.on'), '');
+    fs.writeFileSync(path.join(aiRoot, Wp, 'claude', 'exp_state.json'), JSON.stringify({ play: 600, hostName: 'Luminous' }));
+    fs.writeFileSync(path.join(aiRoot, Wp, 'claude', 'known.json'), JSON.stringify({ seenId: [], heldId: [] }));
+
+    let clk = Date.now();
+    const cfg = { aiPlayers: aiRoot, recall: false, memSqlRead: 'off', upperStrategy: { on: true, members: ['claude'] } };
+    const table = makeTable({});
+    const lasting = createLasting({ root: aiRoot, logsDir, names: { claude: 'Claude' }, now: () => clk });
+    const strategy = createStrategy({
+      root: aiRoot, logsDir, home: T, cfg, table, game, itemNames, now: () => clk,
+      llmCall: async (o) => ({
+        ok: true, ms: 5, model: o.model, effort: o.effort, way: o.way, session_id: 'ev-op-1',
+        usage: { input: 1000, output: 100 },
+        text: JSON.stringify({
+          roadmap: ['탐험'], goal: '탐험과 기지 점검', why: '준비', done_when: '완료', cautions: [],
+          memos: [
+            { situation: '탐험', text: '탐험 시 물약 확인', links: [], watch: { do: ['explore'], targets: [], scope: 'always' } },
+            { situation: '보스', text: '사냥 전 장비 점검', links: [], watch: { do: ['hunt'], targets: [], scope: 'always' } },
+          ],
+        }),
+      }),
+    });
+    const surface = createSurfaceMultiturn({ root: aiRoot, logsDir, home: T, cfg, table, itemNames, now: () => clk });
+    const sonnetQueue = [];
+    const plan = createPlan({
+      MEMBERS: { claude: { cli: 'claude', way: 'claude-cli', name: 'Claude' } },
+      cfg, game, briefFor: () => '너는 Claude다.', busy: new Set(),
+      preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true }) },
+      log: () => {}, recallLog: () => {},
+      lasting, strategy, surface,
+      call: async (_m, _s, _t, _sec, opts) => {
+        const next = sonnetQueue.shift();
+        const reply = typeof next === 'function' ? next() : next;
+        return {
+          ok: reply.ok !== false, ms: reply.ms ?? 3500, model: 'claude-sonnet-5-5',
+          session_id: opts?.session?.resumeId || `ev-surf-${clk}`,
+          usage: { input: 1000, output: 50 },
+          text: typeof reply.text === 'string' ? reply.text : JSON.stringify(reply.json),
+          detail: reply.detail || '',
+        };
+      },
+    });
+
+    // Establish s1 with m1 (explore) and m2 (hunt)
+    sonnetQueue.push({ json: { decision: 'hold', for: { report: 1, goal_rev: 1 } } });
+    await plan({ member: 'claude', world: Wp, report_id: 1, goal_rev: 1, report: makeReport(1, { trigger: 'auto_on' }) }, clk);
+    await new Promise((r) => setTimeout(r, 60));
+
+    // Turn 2: m1 unchanged reask with explicit why & say
+    clk += 10_000;
+    sonnetQueue.push(
+      { json: { decision: 'set', for: { report: 2, goal_rev: 1 }, goal: { do: 'explore' }, say: '먼저 출발' }, ms: 100 },
+      { json: { decision: 'set', for: { report: 2, goal_rev: 1 }, goal: { do: 'explore' }, why: '물약 충분해 탐험 유지', say: '물약 챙겼으니 그대로 탐험할게' }, ms: 3400 },
+    );
+    await plan({ member: 'claude', world: Wp, report_id: 2, goal_rev: 1, report: makeReport(2, { trigger: 'periodic' }) }, clk);
+
+    // Turn 3: rotate session via auto_on -> m1 cooldown_skipped
+    clk += 10_000;
+    sonnetQueue.push({ json: { decision: 'set', for: { report: 3, goal_rev: 1 }, goal: { do: 'explore' }, why: '쿨타임 통과 탐험' }, ms: 100 });
+    await plan({ member: 'claude', world: Wp, report_id: 3, goal_rev: 1, report: makeReport(3, { trigger: 'auto_on' }) }, clk);
+
+    // Turn 4: m2 changed reask (hunt -> home) with say only
+    clk += 10_000;
+    sonnetQueue.push(
+      { json: { decision: 'set', for: { report: 4, goal_rev: 1 }, goal: { do: 'hunt', item: 'BossLarva' }, say: '사냥 가자' }, ms: 100 },
+      { json: { decision: 'set', for: { report: 4, goal_rev: 1 }, goal: { do: 'home' }, say: '장비부터 챙기고 올게' }, ms: 2100 },
+    );
+    await plan({ member: 'claude', world: Wp, report_id: 4, goal_rev: 1, report: makeReport(4, { trigger: 'periodic' }) }, clk);
+
+    // Turn 5: m2 failed reask on a !accepted turn (wrong goal_rev in first answer so accepted=false)
+    clk += 10_000;
+    sonnetQueue.push(
+      { json: { decision: 'set', for: { report: 5, goal_rev: 99 }, goal: { do: 'hunt', item: 'BossLarva' } }, ms: 100 },
+      { ok: false, text: '', detail: 'timeout', ms: 4200 },
+    );
+    await plan({ member: 'claude', world: Wp, report_id: 5, goal_rev: 1, report: makeReport(5, { trigger: 'auto_on' }) }, clk);
+
+    const pend = JSON.parse(fs.readFileSync(path.join(aiRoot, Wp, 'claude', PENDING_FILE), 'utf8'));
+    assert.equal(Array.isArray(pend.watchEvents), true);
+    const evM1 = pend.watchEvents.find((e) => e.memoId === 'm1');
+    const evM2 = pend.watchEvents.find((e) => e.memoId === 'm2');
+    assert.ok(evM1 && evM2, 'both m1 and m2 watchEvents persisted to strategy-pending.json');
+    assert.equal(evM1.unchanged, 1);
+    assert.equal(evM1.cooldownSkipped, 1);
+    assert.equal(evM1.minMs, 3400);
+    assert.equal(evM1.lastAction, 'explore');
+    assert.equal(evM1.lastWhy, '쿨타임 통과 탐험');
+    assert.equal(evM1.lastSay, '');
+    assert.equal(evM1.lastError, '');
+    assert.equal(evM2.changed, 1);
+    assert.equal(evM2.failed, 1, 'failed reask on !accepted turn still recorded');
+    assert.equal(evM2.minMs, 2100);
+    assert.equal(evM2.maxMs, 4200);
+    assert.match(evM2.lastAction, /^hunt\b/);
+    assert.equal(evM2.lastWhy, '');
+    assert.equal(evM2.lastSay, '');
+    assert.equal(evM2.lastError, 'timeout');
+  } finally {
+    fs.rmSync(T, { recursive: true, force: true });
+  }
+});
+
+test('strategy-watch: key-order-independent plan diffing (stableJson) and atomic mergeWatchEventBucket updates', async () => {
+  const W = 'd'.repeat(32);
+  const memo = { id: 'm1', text: '기지 이동 확인', links: [], watch: { do: ['goto'], scope: 'always' } };
+  const watch = createStrategyWatch({
+    strategy: { on: () => true, memoBundleFor: () => ({ active: [memo], all: [memo] }), keyLabel: (k) => k },
+    game,
+  });
+
+  // Same goal with different property key order -> changed: false
+  const first1 = { decision: 'set', for: { report: 1, goal_rev: 1 }, goal: { do: 'goto', where: 'base' } };
+  const loop1 = { answer: first1, raw: { ...first1 }, calls: [{ ok: true }], rounds: [] };
+  const res1 = await watch.run({
+    loop: loop1,
+    chat: async () => ({
+      ok: true, ms: 30,
+      text: JSON.stringify({ decision: 'set', for: { report: 1, goal_rev: 1 }, goal: { where: 'base', do: 'goto' } }),
+    }),
+    itemNames, protectedNames: [], stripStrategy: true, baseTurn: 'T',
+    aborted: () => false,
+    world: W, member: 'claude', key: `${W}/claude`,
+    ctx: { play: 100 }, report: makeReport(1), reportId: 1, goalRev: 1,
+    currentGoalId: 's1', sessionTag: 'p-1', memberNames: { claude: 'Claude' }, hostName: 'Luminous',
+  });
+  assert.equal(res1.log.reask_ok, true);
+  assert.equal(res1.log.changed, false);
+
+  // Same multi-step plan with reordered object keys -> changed: false (use fresh goalId so cooldown does not skip)
+  const first2 = {
+    decision: 'set', for: { report: 2, goal_rev: 1 },
+    plan: [{ do: 'goto', where: 'base' }, { count: 2, do: 'craft', item: 'Torch' }],
+  };
+  const loop2 = { answer: first2, raw: { ...first2 }, calls: [{ ok: true }], rounds: [] };
+  const res2 = await watch.run({
+    loop: loop2,
+    chat: async () => ({
+      ok: true, ms: 30,
+      text: JSON.stringify({
+        decision: 'set', for: { report: 2, goal_rev: 1 },
+        plan: [{ where: 'base', do: 'goto' }, { do: 'craft', item: 'Torch', count: 2 }],
+      }),
+    }),
+    itemNames, protectedNames: [], stripStrategy: true, baseTurn: 'T',
+    aborted: () => false,
+    world: W, member: 'claude', key: `${W}/claude`,
+    ctx: { play: 200 }, report: makeReport(2), reportId: 2, goalRev: 1,
+    currentGoalId: 's2', sessionTag: 'p-2', memberNames: { claude: 'Claude' }, hostName: 'Luminous',
+  });
+  assert.equal(res2.log.reask_ok, true);
+  assert.equal(res2.log.changed, false);
+
+  // Swapped plan step order -> changed: true
+  const first3 = {
+    decision: 'set', for: { report: 3, goal_rev: 1 },
+    plan: [{ do: 'goto', where: 'base' }, { do: 'explore' }],
+  };
+  const loop3 = { answer: first3, raw: { ...first3 }, calls: [{ ok: true }], rounds: [] };
+  const res3 = await watch.run({
+    loop: loop3,
+    chat: async () => ({
+      ok: true, ms: 30,
+      text: JSON.stringify({
+        decision: 'set', for: { report: 3, goal_rev: 1 },
+        plan: [{ do: 'explore' }, { do: 'goto', where: 'base' }],
+      }),
+    }),
+    itemNames, protectedNames: [], stripStrategy: true, baseTurn: 'T',
+    aborted: () => false,
+    world: W, member: 'claude', key: `${W}/claude`,
+    ctx: { play: 300 }, report: makeReport(3), reportId: 3, goalRev: 1,
+    currentGoalId: 's3', sessionTag: 'p-3', memberNames: { claude: 'Claude' }, hostName: 'Luminous',
+  });
+  assert.equal(res3.log.reask_ok, true);
+  assert.equal(res3.log.changed, true);
+
+  // mergeWatchEventBucket: atomic 4-field response unit replacement
+  const b = {
+    seq: 1, memoId: 'm2', changed: 1, unchanged: 0, failed: 0, cooldownSkipped: 0,
+    minMs: 1000, maxMs: 1000, lastAction: 'home', lastWhy: '이전 이유', lastSay: '장비부터 챙길게', lastError: '', lastAtSec: 10,
+  };
+  // Newer failed reask replaces all 4 fields atomically (clears prior say/why)
+  mergeWatchEventBucket(b, {
+    seq: 2, memoId: 'm2', changed: 0, unchanged: 0, failed: 1, cooldownSkipped: 0,
+    minMs: 2000, maxMs: 2000, lastAction: 'hunt', lastWhy: '', lastSay: '', lastError: 'parse', lastAtSec: 20,
+  });
+  assert.equal(b.lastAction, 'hunt');
+  assert.equal(b.lastWhy, '');
+  assert.equal(b.lastSay, '');
+  assert.equal(b.lastError, 'parse');
+
+  // Pure cooldown_skipped without response fields preserves prior failed response unit
+  mergeWatchEventBucket(b, {
+    seq: 3, memoId: 'm2', changed: 0, unchanged: 0, failed: 0, cooldownSkipped: 1,
+    minMs: null, maxMs: null, lastAction: '', lastWhy: '', lastSay: '', lastError: '', lastAtSec: 25,
+  });
+  assert.equal(b.lastAction, 'hunt');
+  assert.equal(b.lastError, 'parse');
+
+  // Pure cooldown_skipped with response fields replaces all 4 fields atomically and clears lastError
+  mergeWatchEventBucket(b, {
+    seq: 4, memoId: 'm2', changed: 0, unchanged: 0, failed: 0, cooldownSkipped: 1,
+    minMs: null, maxMs: null, lastAction: 'explore', lastWhy: '쿨타임 통과', lastSay: '', lastError: '', lastAtSec: 30,
+  });
+  assert.equal(b.lastAction, 'explore');
+  assert.equal(b.lastWhy, '쿨타임 통과');
+  assert.equal(b.lastSay, '');
+  assert.equal(b.lastError, '');
+
+  // Older out-of-order event does not mix fields into a newer response unit
+  mergeWatchEventBucket(b, {
+    seq: 5, memoId: 'm2', changed: 0, unchanged: 0, failed: 1, cooldownSkipped: 0,
+    minMs: 500, maxMs: 500, lastAction: 'old', lastWhy: '옛 이유', lastSay: '옛 말', lastError: 'old_err', lastAtSec: 5,
+  });
+  assert.equal(b.lastAction, 'explore');
+  assert.equal(b.lastWhy, '쿨타임 통과');
+  assert.equal(b.lastSay, '');
+  assert.equal(b.lastError, '');
 });

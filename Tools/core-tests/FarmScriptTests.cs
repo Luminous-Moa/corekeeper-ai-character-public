@@ -48,6 +48,7 @@ public static class FarmScriptTests
     {
         FS1_AutoPriorityAndNeedTool();
         FS2_SeedSelect();
+        FS2b_SeedNeed();
         FS3_HoeAndGroundFix();
         FS4_EndRuleAndTransient();
         FS5_StallInterruptAndFarmWait();
@@ -213,8 +214,8 @@ public static class FarmScriptTests
         {
             var bag = new List<FarmBagSeed> { new FarmBagSeed("BombPepperSeed", 0, 10) };
             var chests = new List<FarmChestSeed> { new FarmChestSeed("HeartBerrySeed", 20, 1, 1) };
-            var c1 = FarmSeedSelect.Pick("", farmPlanExists: true, planActive: false, null, bag, 10, chests, elig);
-            var c2 = FarmSeedSelect.Pick("", farmPlanExists: true, planActive: false, null, new List<FarmBagSeed>(), 0, chests, elig);
+            var c1 = FarmSeedSelect.Pick("", farmPlanExists: true, planActive: false, null, bag, 10, chests, OwnTiles(elig));
+            var c2 = FarmSeedSelect.Pick("", farmPlanExists: true, planActive: false, null, new List<FarmBagSeed>(), 0, chests, OwnTiles(elig));
             Program.Check(!c1.Found && !c2.Found,
                 "FS2: farmPlanExists && !planActive blocks both non-plan bag and non-plan chest selection");
         }
@@ -224,8 +225,8 @@ public static class FarmScriptTests
             var bag = new List<FarmBagSeed> { new FarmBagSeed("MoldSeed", 0, 5) };
             var chests = new List<FarmChestSeed> { new FarmChestSeed("HeartBerrySeed", 12, 2, 3) };
             var eligOnlyHeart = new Dictionary<string, int>(StringComparer.Ordinal) { { "HeartBerrySeed", 4 }, { "MoldSeed", 0 } };
-            var cBlocked = FarmSeedSelect.Pick("", farmPlanExists: false, planActive: false, null, bag, 5, chests, eligOnlyHeart);
-            var cBlockedByTotal = FarmSeedSelect.Pick("", farmPlanExists: false, planActive: false, null, new List<FarmBagSeed>(), 3, chests, eligOnlyHeart);
+            var cBlocked = FarmSeedSelect.Pick("", farmPlanExists: false, planActive: false, null, bag, 5, chests, OwnTiles(eligOnlyHeart));
+            var cBlockedByTotal = FarmSeedSelect.Pick("", farmPlanExists: false, planActive: false, null, new List<FarmBagSeed>(), 3, chests, OwnTiles(eligOnlyHeart));
             Program.Check(!cBlocked.Found && !cBlockedByTotal.Found,
                 "FS2: !farmPlanExists && totalConfirmedBagSeeds > 0 blocks non-plan chest fetch");
         }
@@ -239,13 +240,13 @@ public static class FarmScriptTests
                 new FarmChestSeed("BombPepperSeed", 8, 2, 4),
                 new FarmChestSeed("HeartBerrySeed", 3, 0, 0),
             };
-            var c = FarmSeedSelect.Pick("", farmPlanExists: false, planActive: false, null, new List<FarmBagSeed>(), 0, chests, elig);
+            var c = FarmSeedSelect.Pick("", farmPlanExists: false, planActive: false, null, new List<FarmBagSeed>(), 0, chests, OwnTiles(elig));
             Program.Check(c.Found && c.Source == FarmSeedSource.Chest && c.Seed == "BombPepperSeed" && c.ChestX == 2 && c.ChestY == 4,
                 $"FS2: non-plan chest tie-break picks count desc then (cx,cy) asc: got {c.Seed}@({c.ChestX},{c.ChestY})");
 
             // Higher count beats smaller coordinates.
             chests.Add(new FarmChestSeed("GlowTulipSeed", 15, 9, 9));
-            var cHigh = FarmSeedSelect.Pick("", farmPlanExists: false, planActive: false, null, new List<FarmBagSeed>(), 0, chests, elig);
+            var cHigh = FarmSeedSelect.Pick("", farmPlanExists: false, planActive: false, null, new List<FarmBagSeed>(), 0, chests, OwnTiles(elig));
             Program.Check(cHigh.Found && cHigh.Source == FarmSeedSource.Chest && cHigh.Seed == "GlowTulipSeed" && cHigh.ChestX == 9 && cHigh.ChestY == 9,
                 $"FS2: non-plan chest higher count wins: got {cHigh.Seed}@({cHigh.ChestX},{cHigh.ChestY})");
         }
@@ -258,7 +259,7 @@ public static class FarmScriptTests
                 new FarmBagSeed("BombPepperSeed", slot: 2, count: 5),
                 new FarmBagSeed("HeartBerrySeed", slot: 0, count: 4),
             };
-            var c = FarmSeedSelect.Pick("", farmPlanExists: false, planActive: false, null, bag, 14, null, elig);
+            var c = FarmSeedSelect.Pick("", farmPlanExists: false, planActive: false, null, bag, 14, null, OwnTiles(elig));
             Program.Check(c.Found && c.Source == FarmSeedSource.Bag && c.Seed == "BombPepperSeed" && c.Slot == 2,
                 $"FS2: non-plan bag tie picks earliest main slot: got {c.Seed} slot={c.Slot}");
         }
@@ -282,7 +283,7 @@ public static class FarmScriptTests
                 new FarmChestSeed("BombPepperSeed", 99, 0, 0),
                 new FarmChestSeed("GlowTulipSeed", 4, 3, 2),
             };
-            var c = FarmSeedSelect.Pick("", farmPlanExists: true, planActive: true, planOrder, bag, 70, chests, eligZeroFirst);
+            var c = FarmSeedSelect.Pick("", farmPlanExists: true, planActive: true, planOrder, bag, 70, chests, OwnTiles(eligZeroFirst));
             Program.Check(c.Found && c.Source == FarmSeedSource.Chest && c.Seed == "GlowTulipSeed" && c.ChestX == 3 && c.ChestY == 2,
                 $"FS2: planOrder[0] with 0 eligible moves to planOrder[1] without leaking BombPepperSeed: got {c.Source}:{c.Seed}");
 
@@ -293,14 +294,14 @@ public static class FarmScriptTests
                 new FarmBagSeed("GlowTulipSeed", 3, 2),
             };
             var chestFirst = new List<FarmChestSeed> { new FarmChestSeed("HeartBerrySeed", 30, 1, 1) };
-            var cBagOverChest = FarmSeedSelect.Pick("", farmPlanExists: true, planActive: true, planOrder, bagSecond, 52, chestFirst, elig);
+            var cBagOverChest = FarmSeedSelect.Pick("", farmPlanExists: true, planActive: true, planOrder, bagSecond, 52, chestFirst, OwnTiles(elig));
             Program.Check(cBagOverChest.Found && cBagOverChest.Source == FarmSeedSource.Bag && cBagOverChest.Seed == "GlowTulipSeed",
                 $"FS2: bag beats chest even when chest holds earlier planOrder seed: got {cBagOverChest.Source}:{cBagOverChest.Seed}");
 
             // Non-plan only present -> Found == false (zero leak).
             var bagNonPlanOnly = new List<FarmBagSeed> { new FarmBagSeed("BombPepperSeed", 0, 10) };
             var chestNonPlanOnly = new List<FarmChestSeed> { new FarmChestSeed("BombPepperSeed", 10, 1, 1) };
-            var cNoLeak = FarmSeedSelect.Pick("", farmPlanExists: true, planActive: true, planOrder, bagNonPlanOnly, 10, chestNonPlanOnly, elig);
+            var cNoLeak = FarmSeedSelect.Pick("", farmPlanExists: true, planActive: true, planOrder, bagNonPlanOnly, 10, chestNonPlanOnly, OwnTiles(elig));
             Program.Check(!cNoLeak.Found, "FS2: plan active leaks zero non-plan seeds from bag or chest");
         }
 
@@ -308,9 +309,101 @@ public static class FarmScriptTests
         {
             var bagOther = new List<FarmBagSeed> { new FarmBagSeed("BombPepperSeed", 0, 20) };
             var chestTarget = new List<FarmChestSeed> { new FarmChestSeed("HeartBerrySeed", 6, 4, 5) };
-            var cGoal = FarmSeedSelect.Pick("HeartBerrySeed", farmPlanExists: false, planActive: false, null, bagOther, 20, chestTarget, elig);
+            var cGoal = FarmSeedSelect.Pick("HeartBerrySeed", farmPlanExists: false, planActive: false, null, bagOther, 20, chestTarget, OwnTiles(elig));
             Program.Check(cGoal.Found && cGoal.Source == FarmSeedSource.Chest && cGoal.Seed == "HeartBerrySeed" && cGoal.ChestX == 4 && cGoal.ChestY == 5,
                 $"FS2: explicit goalItem allows chest fetch even when other seeds are in bag: got {cGoal.Source}:{cGoal.Seed}");
+        }
+    }
+
+    static FarmSeedDemand OwnTiles(Dictionary<string, int> eligible)
+    {
+        var d = new FarmSeedDemand(); int row = 0;
+        foreach (var kv in eligible) { for (int i = 0; i < kv.Value; i++) d.AddTile(kv.Key, i, row); row++; }
+        return d;
+    }
+
+    // FS2b: a chest fetch takes only the seeds my bag is short of for the tiles to plant.
+    static void FS2b_SeedNeed()
+    {
+        FarmSeedDemand Demand(params (string seed, int from, int n)[] rows)
+        {
+            var d = new FarmSeedDemand();
+            foreach (var r in rows) for (int i = 0; i < r.n; i++) d.AddTile(r.seed, r.from + i, 0);
+            return d;
+        }
+        int Need(string goal, string[] plan, FarmSeedDemand d, FarmBagSeed[] bag, string seed)
+        {
+            int total = 0; foreach (var b in bag) total += b.Count;
+            var chest = new[] { new FarmChestSeed("HeartBerrySeed", 247, 9, -2), new FarmChestSeed("GrubKapokSeed", 81, 9, -2) };
+            foreach (var c in FarmSeedSelect.Rank(goal, plan != null, plan != null, plan, bag, total, chest, d))
+                if (c.Source == FarmSeedSource.Chest && c.Seed == seed) return c.Need;
+            return 0;
+        }
+        var both = new[] { "HeartBerrySeed", "GrubKapokSeed" };
+        FarmBagSeed[] Bag(int heart, int grub) => new[] { new FarmBagSeed("HeartBerrySeed", 0, heart), new FarmBagSeed("GrubKapokSeed", 1, grub) };
+
+        // 10 tiles: 0 in the bag takes 10, 4 takes 6, 10 or more takes none.
+        int n0 = Need("", both, Demand(("HeartBerrySeed", 0, 10)), Bag(0, 0), "HeartBerrySeed");
+        int n4 = Need("", both, Demand(("HeartBerrySeed", 0, 10)), Bag(4, 0), "HeartBerrySeed");
+        int n10 = Need("", both, Demand(("HeartBerrySeed", 0, 10)), Bag(10, 0), "HeartBerrySeed");
+        int nVar = Need("", both, Demand(("HeartBerrySeed", 0, 10)), new[] { new FarmBagSeed("HeartBerrySeed#v2", 0, 7) }, "HeartBerrySeed");
+        Program.Check(n0 == 10 && n4 == 6 && n10 == 0 && nVar == 3, $"FS2b: takes only what is short ({n0}/{n4}/{n10}, variation {nVar})");
+
+        // Each seed's own tiles are counted apart; tiles either seed can take are counted once.
+        int own = Need("", both, Demand(("HeartBerrySeed", 0, 10), ("GrubKapokSeed", 10, 5)), Bag(40, 2), "GrubKapokSeed");
+        int shared = Need("", both, Demand(("HeartBerrySeed", 0, 10), ("GrubKapokSeed", 0, 10)), Bag(10, 0), "GrubKapokSeed");
+        int kept = Need("", both, Demand(("HeartBerrySeed", 0, 10), ("GrubKapokSeed", 5, 10)), Bag(5, 10), "HeartBerrySeed");
+        Program.Check(own == 3 && shared == 0 && kept == 0, $"FS2b: own tiles {own}, shared tiles once {shared}, a seed kept for the tiles only it can take {kept}");
+
+        // Tiles still to till are taken along; a count limits the take; another item in the bag does not cover the goal's item.
+        var till = Demand(("HeartBerrySeed", 0, 1)); till.Till["HeartBerrySeed"] = 27;
+        int ahead = Need("", both, till, Bag(0, 0), "HeartBerrySeed"), aheadBag = Need("", both, till, Bag(28, 0), "HeartBerrySeed");
+        var limited = Demand(("HeartBerrySeed", 0, 10)); limited.Limit = 5;
+        int lim = Need("", both, limited, Bag(2, 0), "HeartBerrySeed");
+        int goal = Need("HeartBerrySeed", null, Demand(("HeartBerrySeed", 0, 6), ("GrubKapokSeed", 0, 6)), Bag(0, 30), "HeartBerrySeed");
+        Program.Check(ahead == 28 && aheadBag == 0 && lim == 3 && goal == 6, $"FS2b: to till {ahead}/{aheadBag}, count {lim}, goal item {goal}");
+
+        // Only tiles to till: taken before the first is tilled. Shared ones: 10 seeds of two crops cover 1 empty tile and 9 to till.
+        var tillOnly = new FarmSeedDemand(); tillOnly.Till["GrubKapokSeed"] = 4;
+        int only = Need("", both, tillOnly, Bag(3, 1), "GrubKapokSeed");
+        var mix = Demand(("HeartBerrySeed", 0, 1), ("GrubKapokSeed", 0, 1));
+        mix.Till["HeartBerrySeed"] = 5; mix.Till["GrubKapokSeed"] = 4; mix.TillShared.UnionWith(both);
+        int mixH = Need("", both, mix, Bag(6, 4), "HeartBerrySeed"), mixG = Need("", both, mix, Bag(6, 4), "GrubKapokSeed"), mixShort = Need("", both, mix, Bag(6, 2), "GrubKapokSeed");
+        Program.Check(only == 3 && mixH == 0 && mixG == 0 && mixShort == 2, $"FS2b: only to till {only}, shared to till covered {mixH}/{mixG}, short of two {mixShort}");
+
+        // The live loop of 1229-S3 (mode=plant beside the chest): each take is followed by a new count, and it ends at the tiles to plant.
+        int heart = 5, takes = 0;
+        while (takes < 40)
+        {
+            int k = Need("", both, Demand(("HeartBerrySeed", 0, 15)), Bag(heart, 0), "HeartBerrySeed");
+            if (k == 0) break;
+            heart += k; takes++;
+        }
+        Program.Check(takes == 1 && heart == 15, $"FS2b: repeated mode=plant decisions take {takes} time(s), bag {heart} for 15 tiles");
+
+        // The plan's tiles to till by seed: the patch's own seed, and with no patches the crops' shorts in the plan's order.
+        var fp = new BasePlanFarm { Total = 5, Unix = 10 };
+        fp.Crops.Add(new BasePlanCrop { Seed = "HeartBerrySeed", Tiles = 3 });
+        fp.Crops.Add(new BasePlanCrop { Seed = "GrubKapokSeed", Tiles = 2 });
+        FarmPlanView View(bool patches)
+        {
+            var vi = new FarmPlanViewInput { Farm = fp };
+            vi.Seeds["HeartBerrySeed"] = 90; vi.Seeds["GrubKapokSeed"] = 90;
+            for (int x = 0; x < 5; x++)
+                vi.Tiles.Add(new FarmPlanTile { X = x, Y = 0, Seed = !patches ? "" : x < 3 ? "HeartBerrySeed" : "GrubKapokSeed", InView = true, Room = true });
+            return FarmPlanView.Make(vi);
+        }
+        var nw = new FarmPlanViewInput { Farm = fp };
+        nw.Seeds["HeartBerrySeed"] = 9; nw.NoWalk.Add((0, 0));
+        for (int x = 0; x < 2; x++) nw.Tiles.Add(new FarmPlanTile { X = x, Y = 0, Seed = "HeartBerrySeed", Tilled = true, Mine = true, Seen = true });
+        Program.Check(FarmPlanView.Make(nw).EmptyOutForSeed("HeartBerrySeed").Count == 1, "FS2b: a tile the walk to failed is not a tile to take a seed for");
+        foreach (bool patches in new[] { true, false })
+        {
+            var v = View(patches);
+            v.TillFor.TryGetValue("HeartBerrySeed", out int th); v.TillFor.TryGetValue("GrubKapokSeed", out int tg);
+            Program.Check(v.TillShared.Count == (patches ? 0 : 2) && v.TillForSeed("HeartBerrySeed", (x, y) => x < 2) == 2 && v.TillForSeed("HeartBerrySeed", (x, y) => x > 90) == 0,
+                $"FS2b: tiles to till inside a named area (patches={patches})");
+            Program.Check(v.Want == 5 && th == 3 && tg == 2, $"FS2b: tiles to till by seed (patches={patches}) want {v.Want} = {th}+{tg}");
         }
     }
 
@@ -1113,7 +1206,7 @@ public static class FarmScriptTests
             var blockedWhenRefitZero = FarmSeedSelect.Rank("", farmPlanExists: refitZeroPlanExists, planActive: false, planOrder: null,
                 new[] { new FarmBagSeed("HeartBerrySeed", 0, 5) }, 5,
                 new[] { new FarmChestSeed("HeartBerrySeed", 10, 2, 2) },
-                new Dictionary<string, int> { ["HeartBerrySeed"] = 4 });
+                OwnTiles(new Dictionary<string, int> { ["HeartBerrySeed"] = 4 }));
             bool noPlanExists = !AIBasePlanFlow.HasFarmPlanOrPending(new BasePlanRecord { BaseId = "main", Zones = { new BasePlanZone { Kind = "farm", Rects = { (0, 0, 2, 2) } } } }, false);
 
             // EmptyOut feeds SeedFetch when in-view empty == 0 and bag == 0.
@@ -1126,19 +1219,19 @@ public static class FarmScriptTests
             pvIn.Tiles.Add(new FarmPlanTile { X = 10, Y = 10, Seed = "HeartBerrySeed", InView = false, Tilled = true, Mine = true, Seen = true });
             pvIn.Tiles.Add(new FarmPlanTile { X = 11, Y = 10, Seed = "HeartBerrySeed", InView = false, Tilled = true, Mine = true, Seen = true });
             var pv = FarmPlanView.Make(pvIn);
-            int emptyOutElig = pv.EmptyOutCountForSeed("HeartBerrySeed");
+            int emptyOutElig = pv.EmptyOutForSeed("HeartBerrySeed").Count;
             var fetchRank = FarmSeedSelect.Rank("", farmPlanExists: true, planActive: true, pv.Order,
                 Array.Empty<FarmBagSeed>(), 0,
                 new[] { new FarmChestSeed("HeartBerrySeed", 5, 1, 1) },
-                new Dictionary<string, int> { ["HeartBerrySeed"] = emptyOutElig });
+                OwnTiles(new Dictionary<string, int> { ["HeartBerrySeed"] = emptyOutElig }));
 
             // Variation seed (#v2) matches base plan/goal ID and preserves variation in choice.
             var varPlan = FarmSeedSelect.Rank("", farmPlanExists: true, planActive: true, new[] { "HeartBerrySeed" },
                 new[] { new FarmBagSeed("HeartBerrySeed#v2", 1, 4) }, 4, Array.Empty<FarmChestSeed>(),
-                new Dictionary<string, int> { ["HeartBerrySeed"] = 3 });
+                OwnTiles(new Dictionary<string, int> { ["HeartBerrySeed"] = 3 }));
             var varGoal = FarmSeedSelect.Rank("HeartBerrySeed", farmPlanExists: false, planActive: false, null,
                 new[] { new FarmBagSeed("HeartBerrySeed#v2", 1, 4) }, 4, Array.Empty<FarmChestSeed>(),
-                new Dictionary<string, int> { ["HeartBerrySeed"] = 3 });
+                OwnTiles(new Dictionary<string, int> { ["HeartBerrySeed"] = 3 }));
 
             Program.Check(refitZeroPlanExists && blockedWhenRefitZero.Count == 0 && noPlanExists
                 && pv.Empty.Count == 0 && pv.EmptyOut.Count == 2 && emptyOutElig == 2
@@ -1998,15 +2091,15 @@ public static class FarmScriptTests
                     new FarmChestSeed { Seed = "BombPepperSeed", Count = 8, ChestX = 2, ChestY = -12 },
                 };
                 var eligZero = new Dictionary<string, int>(StringComparer.Ordinal) { ["HeartBerrySeed"] = 0, ["BombPepperSeed"] = 0 };
-                var rankedEmpty = FarmSeedSelect.Rank("", farmPlanExists: true, planActive: true, new[] { "HeartBerrySeed", "BombPepperSeed" }, bag, 4, chest, eligZero);
+                var rankedEmpty = FarmSeedSelect.Rank("", farmPlanExists: true, planActive: true, new[] { "HeartBerrySeed", "BombPepperSeed" }, bag, 4, chest, OwnTiles(eligZero));
 
                 string farmScriptSrc = System.IO.File.ReadAllText(System.IO.Path.Combine(
                     System.AppContext.BaseDirectory, "..", "..", "..", "..", "..", "Assets", "AIPlayerSpike", "Scripts", "AIBrain.FarmScript.cs"));
                 string farmSkillsSrc = System.IO.File.ReadAllText(System.IO.Path.Combine(
                     System.AppContext.BaseDirectory, "..", "..", "..", "..", "..", "Assets", "AIPlayerSpike", "Scripts", "AIFarm.Skills.cs"));
                 bool wired = farmScriptSrc.Contains("PeerClaimedDeferred = box?.PeerClaimedDeferred ?? false")
-                    && farmScriptSrc.Contains("AIFarm.EligibleCountForSeed(server, player, o.pos, pReq, snap, seed, excludePeerAll, out bool peerAll)")
-                    && farmScriptSrc.Contains("if (cnt == 0 && !peerAll && string.IsNullOrEmpty(mode) && !box.FarmPlanExists && totalBagSeeds == 0 && snap.Want > 0)")
+                    && farmScriptSrc.Contains("AIFarm.EligibleTilesForSeed(server, player, o.pos, pReq, snap, seed, excludePeerAll, out bool peerAll)")
+                    && farmScriptSrc.Contains("if (string.IsNullOrEmpty(mode) && box.HasHoe && !peerAll && snap.Want > 0)")
                     && farmSkillsSrc.Contains("logKind == \"fixed-start\" ? \", re-aiming\" : \", size planned again\"");
 
                 Program.Check(dWait.Kind == FarmPickKind.StandRetry && dWait.Rule == "F-잠시대기" && dWait.Why.Contains("다른 동료가 남은 밭 칸을 처리 중")

@@ -757,5 +757,210 @@ public static class CombatFleeTests
                 && fc.Contains("fi.PreferRetreat = true;"),
                 "B1-A Gate 2 wiring: respawn scope+retarget, active-flight ep isolation, status refresh before pass-by/RangedWalk, AnchorTile, Pending & fallback PreferRetreat");
         }
+
+        // 7. 1229-S7(b): BossFleeRetryGap, boss-only 2-tile move reset, CheckBossBlockedReport 3s floor, TryBossStagedStepFallback, and blocking-add counter safety
+        {
+            var cp = CombatScriptParams.Default;
+            // Boss retry gap 0.5 -> 1.0 -> 2.0 -> 2.0 while general stays 1 -> 2 -> 4 -> 4
+            bool gapsOk = Math.Abs(AICombatScript.BossFleeRetryGap(0, cp) - 0.5f) < 1e-4f
+                && Math.Abs(AICombatScript.BossFleeRetryGap(1, cp) - 1.0f) < 1e-4f
+                && Math.Abs(AICombatScript.BossFleeRetryGap(2, cp) - 2.0f) < 1e-4f
+                && Math.Abs(AICombatScript.BossFleeRetryGap(5, cp) - 2.0f) < 1e-4f
+                && Math.Abs(AICombatScript.FleeRetryGap(0, cp) - 1.0f) < 1e-4f
+                && Math.Abs(AICombatScript.FleeRetryGap(1, cp) - 2.0f) < 1e-4f
+                && Math.Abs(AICombatScript.FleeRetryGap(2, cp) - 4.0f) < 1e-4f;
+            var stBoss = new CombatScriptState(11u) { BossFlee = true, FleeRetryHasProbe = true, FleeRetryProbeX = 0f, FleeRetryProbeY = 0f };
+            var stNorm = new CombatScriptState(12u) { BossFlee = false, FleeRetryHasProbe = true, FleeRetryProbeX = 0f, FleeRetryProbeY = 0f };
+            bool moveResetOk = !AICombatScript.ShouldResetFleeRetryOnMove(stBoss, 1.5f, 0f, cp)
+                && AICombatScript.ShouldResetFleeRetryOnMove(stBoss, 2.0f, 0f, cp)
+                && !AICombatScript.ShouldResetFleeRetryOnMove(stNorm, 5.0f, 0f, cp);
+            Program.Check(gapsOk && moveResetOk,
+                $"S7B-1 BossFleeRetryGap & boss-only 2-tile move reset: gapsOk={gapsOk}, moveResetOk={moveResetOk}");
+
+            // TryBossStagedStepFallback: surrounded in boss arena room (enclosed 9x9 box so RequireExit strict routes fail, but staged separation succeeds)
+            Func<int, int, bool> boxRoom = (x, y) => x >= -4 && x <= 4 && y >= -4 && y <= 4;
+            var foesSurround = new List<KeepAwayFoe>
+            {
+                new KeepAwayFoe(-2.2f, 0f, 3.2f, false),
+                new KeepAwayFoe(0f, 2.5f, 2.6f, false),
+            };
+            var fiStaged = new CombatFlightIn
+            {
+                Start = (0, 0), MeX = 0f, MeY = 0f,
+                Foes = foesSurround, Open = boxRoom,
+                RequireExit = true, AllowStagedFallback = true,
+                HasBossPos = true, BossX = -2.2f, BossY = 0f,
+            };
+            var planStaged = AICombatFlee.PlanFlight(fiStaged, cp);
+            int destOpenNbrs = 0;
+            if (planStaged.Ok)
+            {
+                foreach (var d in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+                    if (boxRoom(planStaged.Dest.x + d.Item1, planStaged.Dest.y + d.Item2)) destOpenNbrs++;
+            }
+            bool stagedOk = planStaged.Ok && planStaged.StagedFallback && planStaged.FollowWay && !planStaged.Final
+                && planStaged.Way != null && planStaged.Way.Count >= 2
+                && AICombatFlee.ValidateEmergencyWay(planStaged.Way, 1, foesSurround)
+                && destOpenNbrs >= 2
+                && planStaged.Dest.x >= 1; // moves away from boss at (-2.2, 0), not toward it
+
+            // Ping-pong guard blocks returning to LastStagedFrom within 1.5 tiles when not fully clear (< 4.0)
+            var foesTight = new List<KeepAwayFoe> { new KeepAwayFoe(0f, 3.0f, 3.5f, false) };
+            Func<int, int, bool> corridor = (x, y) => (y == 0 && x >= -2 && x <= 2) || (x == -2 && y == -1) || (x == 2 && y == -1);
+            var fiNoPingPong = new CombatFlightIn
+            {
+                Start = (0, 0), MeX = 0f, MeY = 0f,
+                Foes = foesTight, Open = corridor,
+                RequireExit = true, AllowStagedFallback = true,
+                HasBossPos = true, BossX = 0f, BossY = 3.0f,
+                HasAnchorDir = true, AnchorDirX = 1f, AnchorDirY = 0f,
+            };
+            var planNoPingPong = AICombatFlee.PlanFlight(fiNoPingPong, cp);
+            var fiPingPong = fiNoPingPong;
+            fiPingPong.HasLastStagedFrom = true; fiPingPong.LastStagedFromX = 2; fiPingPong.LastStagedFromY = 0;
+            var planPingPong = AICombatFlee.PlanFlight(fiPingPong, cp);
+            bool pingPongBlocked = planNoPingPong.Ok && planNoPingPong.Dest.x == 2 && planNoPingPong.Dest.y == 0
+                && planPingPong.Ok && planPingPong.Dest.x == -2 && planPingPong.Dest.y == 0;
+
+            // Completely boxed in (all neighbors walled) -> Ok == false
+            var fiBoxed = new CombatFlightIn
+            {
+                Start = (0, 0), MeX = 0f, MeY = 0f,
+                Foes = foesSurround, Open = (x, y) => x == 0 && y == 0,
+                RequireExit = true, AllowStagedFallback = true,
+                HasBossPos = true, BossX = -2.2f, BossY = 0f,
+            };
+            var planBoxed = AICombatFlee.PlanFlight(fiBoxed, cp);
+            Program.Check(stagedOk && pingPongBlocked && !planBoxed.Ok,
+                $"S7B-2 TryBossStagedStepFallback: stagedOk={stagedOk} (dest=({planStaged.Dest.x},{planStaged.Dest.y}), nbrs={destOpenNbrs}), pingPongBlocked={pingPongBlocked}, boxedOk={planBoxed.Ok}");
+
+            // GuardApproachScene real production checks: IsBossFleeBlockingMeleeAdd geometry, BossFleeManyActive hysteresis, boss Unknown+NoTarget
+            GuardApproachScene.AIBrain.ResetAll();
+            var gWorld = new GuardApproachScene.Unity.Entities.World();
+            var gPlayer = new GuardApproachScene.Unity.Entities.Entity { Index = 1 };
+            var gSt = new CombatScriptState(13u);
+            gSt.BeginFight(1, 0f);
+            gSt.BossFlee = true; gSt.FleeRetry = true; gSt.MeleeSlot = 0; gSt.Category = CombatFightCategory.Boss;
+            var gSkill = new GuardApproachScene.CombatScriptSkill(gSt);
+            var gSense = new GuardApproachScene.AICombatSense.Reads { Me = new Unity.Mathematics.float3(0f, 0f, 0f), Hp = 100 };
+            var bossFoe = new GuardApproachScene.AICombatSense.Foe { E = new GuardApproachScene.Unity.Entities.Entity { Index = 10 }, Name = "Boss", Pos = new Unity.Mathematics.float3(-3f, 0f, 0f), Dist = 3f, Hp = 500, TargetsMe = true, Kind = new GuardApproachScene.AICombatSense.KindInfo { Boss = true, Melee = true } };
+            var addContact = new GuardApproachScene.AICombatSense.Foe { E = new GuardApproachScene.Unity.Entities.Entity { Index = 11 }, Name = "AddC", Pos = new Unity.Mathematics.float3(-2f, 0f, 0f), Dist = 2.0f, Hp = 50, TargetsMe = true, Kind = new GuardApproachScene.AICombatSense.KindInfo { Boss = false, Melee = true } };
+            var addFront = new GuardApproachScene.AICombatSense.Foe { E = new GuardApproachScene.Unity.Entities.Entity { Index = 12 }, Name = "AddF", Pos = new Unity.Mathematics.float3(4f, 0f, 0f), Dist = 4.0f, Hp = 50, TargetsMe = true, Kind = new GuardApproachScene.AICombatSense.KindInfo { Boss = false, Melee = true } };
+            var addRear = new GuardApproachScene.AICombatSense.Foe { E = new GuardApproachScene.Unity.Entities.Entity { Index = 13 }, Name = "AddR", Pos = new Unity.Mathematics.float3(-4f, 0f, 0f), Dist = 4.0f, Hp = 50, TargetsMe = true, Kind = new GuardApproachScene.AICombatSense.KindInfo { Boss = false, Melee = true } };
+            gSense.Foes.Add(bossFoe); gSense.Foes.Add(addContact); gSense.Foes.Add(addFront); gSense.Foes.Add(addRear);
+            var escDir = new Unity.Mathematics.float2(1f, 0f);
+            bool geomOk = !gSkill.EvalBossFleeBlockingAdd(bossFoe, gSense, escDir, true, cp)
+                && gSkill.EvalBossFleeBlockingAdd(addContact, gSense, escDir, true, cp)
+                && gSkill.EvalBossFleeBlockingAdd(addFront, gSense, escDir, true, cp)
+                && !gSkill.EvalBossFleeBlockingAdd(addRear, gSense, escDir, true, cp);
+            bool manyEntered = gSkill.RunManyShiftSeen(gWorld, gPlayer, gSense, bossFoe, 10f);
+            gSkill.RunManyFightDirect(gWorld, gPlayer, 10f, gSense, bossFoe);
+            bool bossNoTarget = false, frontTargetable = false, rearNoTarget = false;
+            foreach (var mt in gSkill.ManyThreatList)
+            {
+                if (mt.Id == 10) bossNoTarget = mt.Kind == ManyKind.Melee && mt.NoTarget;
+                if (mt.Id == 12) frontTargetable = !mt.NoTarget;
+                if (mt.Id == 13) rearNoTarget = mt.NoTarget;
+            }
+            // Hysteresis: add moves to 4.5 tiles (< 3 + 2 = 5.0) while boss far -> stays in ManyFight during 2s hold
+            addContact.Dist = 4.5f; addFront.Dist = 8.0f; addRear.Dist = 8.0f; bossFoe.Dist = 25f;
+            bool manyHeldHyst = gSkill.RunManyShiftSeen(gWorld, gPlayer, gSense, bossFoe, 11.0f);
+            bool manyExitedAfterHold = !gSkill.RunManyShiftSeen(gWorld, gPlayer, gSense, bossFoe, 12.5f);
+
+            string sk = Code(Src("AICombatScriptSkill.cs")), mn = Code(Src("AICombatScriptSkill.Many.cs")), fl = Code(Src("AICombatScriptSkill.Flee.cs"));
+            bool s7bWiring = sk.Contains("if (!(_st.BossFleeRetryFails >= 2 && elapsed >= CombatScriptParams.Default.BossBlockedMinElapsedSeconds) && elapsed < 30f) return;")
+                && sk.Contains("if (_st.BossFlee && target != null && target.Kind != null && target.Kind.Boss) bi.primary = false;")
+                && mn.Contains("allowBossFleeCounter: allowBossFleeCounterNow")
+                && mn.Contains("NoStrike = _st.HoldNoStrike || (_st.FleeRetry && !allowBossFleeCounter) || _st.FleePending(now),")
+                && mn.Contains("if (_st.BossFlee && tf != null && tf.Kind != null && tf.Kind.Boss) bi.primary = false;")
+                && fl.Contains("bool replanAwayOnly = _fStagedFallback ? false : _fAway;");
+            Program.Check(geomOk && manyEntered && bossNoTarget && frontTargetable && rearNoTarget && manyHeldHyst && manyExitedAfterHold && s7bWiring,
+                $"S7B-3 boss FleeRetry ManyFight & counter guards: geom={geomOk}, enter={manyEntered}, bossNoT={bossNoTarget}, frontOk={frontTargetable}, rearNoT={rearNoTarget}, hyst={manyHeldHyst}, exit={manyExitedAfterHold}, wire={s7bWiring}");
+
+            // S7B-4: Gate 2 boss FleeRetry safety checks
+            // (1) Melee boss keeps ManyKind.Melee + NoTarget for tell dodge; non-melee boss stays ManyKind.Unknown + NoTarget
+            var bossNonMelee = new GuardApproachScene.AICombatSense.Foe { E = new GuardApproachScene.Unity.Entities.Entity { Index = 14 }, Name = "RangeBoss", Pos = new Unity.Mathematics.float3(0f, 0f, -4f), Dist = 4f, Hp = 500, TargetsMe = true, Kind = new GuardApproachScene.AICombatSense.KindInfo { Boss = true, Melee = false, Range = true } };
+            var gSense2 = new GuardApproachScene.AICombatSense.Reads { Me = new Unity.Mathematics.float3(0f, 0f, 0f), Hp = 100 };
+            gSense2.Foes.Add(bossNonMelee);
+            gSense2.Foes.Add(new GuardApproachScene.AICombatSense.Foe { E = new GuardApproachScene.Unity.Entities.Entity { Index = 15 }, Name = "AddNear", Pos = new Unity.Mathematics.float3(2f, 0f, 0f), Dist = 2f, Hp = 50, TargetsMe = true, Kind = new GuardApproachScene.AICombatSense.KindInfo { Boss = false, Melee = true } });
+            var gSkill2 = new GuardApproachScene.CombatScriptSkill(gSt);
+            gSkill2.RunManyFightDirect(gWorld, gPlayer, 15f, gSense2, bossNonMelee);
+            bool nonMeleeUnknown = false;
+            foreach (var mt in gSkill2.ManyThreatList)
+                if (mt.Id == 14) nonMeleeUnknown = mt.Kind == ManyKind.Unknown && mt.NoTarget;
+
+            var mg = new CombatGround(7);
+            mg.Build(0f, 0f, 10f, (x, y) => CombatGround.Open);
+            var bossMeleeThreat = new ManyThreat
+            {
+                Id = 10, Name = "ShamanBoss", Kind = ManyKind.Melee, NoTarget = true, TargetsMe = true,
+                X = -3f, Y = 0f, Dist = 3f, Hp = 500, HitsLeft = 50, LineOpen = true,
+                Zone = 4f, Danger = 4f, Band = 5f, Chase = 3f,
+                Hazard = true, HitIn = 0.4f, HitInConfirmed = true, StrikeIn = 0.54f,
+                PreferX = 1f, PreferY = 0f, Need = 1.5f, AreaX = -3f, AreaY = 0f, AreaR = 4f,
+                ShotGateOk = false, MeleeQuiet = false,
+            };
+            var addThreat = new ManyThreat
+            {
+                Id = 12, Name = "AddF", Kind = ManyKind.Melee, NoTarget = false, TargetsMe = true,
+                X = 4f, Y = 0f, Dist = 4f, Hp = 40, HitsLeft = 2, LineOpen = true,
+                Zone = 2f, Danger = 2f, Band = 3f, Chase = 3f,
+                Hazard = false, HitIn = 99f, ShotGateOk = true, MeleeQuiet = true, StrikeOpen = true,
+            };
+            var mfDodge = AICombatMany.Frame(new ManyFrameIn
+            {
+                Now = 10f, MeX = 0f, MeY = 0f, WalkEff = 5.5f, DodgeWalk = 5.5f,
+                T = new[] { bossMeleeThreat, addThreat }, G = mg,
+                CanShoot = true, ShootMax = 10f, InMelee = false, HasMelee = true, ArmOk = true,
+            }, new ManyMemory(), cp);
+            bool meleeBossDodged = mfDodge.Mode == ManyMode.Dodge && mfDodge.Dodging && mfDodge.DodgeBy == 0 && mfDodge.TargetId != 10 && !mfDodge.Shoot;
+
+            var bossCalm = bossMeleeThreat;
+            bossCalm.Hazard = false; bossCalm.HitIn = 99f; bossCalm.StrikeIn = 0f; bossCalm.ShotGateOk = true; bossCalm.MeleeQuiet = true;
+            var mfBossOnly = AICombatMany.Frame(new ManyFrameIn
+            {
+                Now = 10f, MeX = 0f, MeY = 0f, WalkEff = 5.5f, DodgeWalk = 5.5f,
+                T = new[] { bossCalm }, G = mg,
+                CanShoot = true, ShootMax = 10f, InMelee = false, HasMelee = true, ArmOk = true,
+            }, new ManyMemory(), cp);
+            bool bossNeverTargeted = mfBossOnly.TargetId == -1 && !mfBossOnly.Shoot;
+
+            // (2) Boss body LOS block on ranged add counter
+            bool losBlocked = AICombatBoss.IsBlockedByBossBody(0f, 0f, 6f, 0f, 3f, 0f, 1.5f);
+            bool losBehindClear = !AICombatBoss.IsBlockedByBossBody(0f, 0f, 6f, 0f, -3f, 0f, 1.5f);
+            bool losSideClear = !AICombatBoss.IsBlockedByBossBody(0f, 0f, 6f, 0f, 3f, 4f, 1.5f);
+            var gSenseLos = new GuardApproachScene.AICombatSense.Reads { Me = new Unity.Mathematics.float3(0f, 0f, 0f), Hp = 100 };
+            var bossMid = new GuardApproachScene.AICombatSense.Foe { E = new GuardApproachScene.Unity.Entities.Entity { Index = 20 }, Name = "Boss", Pos = new Unity.Mathematics.float3(3f, 0f, 0f), Dist = 3f, Zone = 3f, Hp = 500, Kind = new GuardApproachScene.AICombatSense.KindInfo { Boss = true, Melee = true } };
+            var addBehindBoss = new GuardApproachScene.AICombatSense.Foe { E = new GuardApproachScene.Unity.Entities.Entity { Index = 21 }, Name = "AddBehind", Pos = new Unity.Mathematics.float3(6f, 0f, 0f), Dist = 6f, Hp = 40, Kind = new GuardApproachScene.AICombatSense.KindInfo { Boss = false, Melee = true } };
+            var addClearSide = new GuardApproachScene.AICombatSense.Foe { E = new GuardApproachScene.Unity.Entities.Entity { Index = 22 }, Name = "AddSide", Pos = new Unity.Mathematics.float3(0f, 0f, 6f), Dist = 6f, Hp = 40, Kind = new GuardApproachScene.AICombatSense.KindInfo { Boss = false, Melee = true } };
+            gSenseLos.Foes.Add(bossMid); gSenseLos.Foes.Add(addBehindBoss); gSenseLos.Foes.Add(addClearSide);
+            bool sceneLos = gSkill2.EvalBossBlocksLine(gSenseLos, addBehindBoss) && !gSkill2.EvalBossBlocksLine(gSenseLos, addClearSide);
+            bool losWiring = mn.Contains("if (bossFleeRetry && bi.primary && tf != null && ((hasFreshLine && freshLine.EnemyBetween) || BossBlocksLineToTarget(sense, tf))) bi.primary = false;");
+
+            // (3) Leading FleeRetryGo success closes ManyFight cleanly + GuardApproachScene ManyEnd resets _mStarted
+            bool manyEndBeforeFlee = sk.Contains("if (_st.BossFlee && _st.FleeRetry && !_st.FleePending(now) && FleeRetryGo(server, player, sense, target, now))")
+                && sk.Contains("if (_mStarted) ManyEnd(now, \"flee\");");
+            bool startedBeforeEnd = gSkill2.ManyStarted;
+            gSkill2.CallManyEnd(16f, "flee");
+            bool clearedAfterEnd = !gSkill2.ManyStarted;
+
+            // (4) BossFleePathFails resets on BeginFight/EscapeEnd and counts only real requireExit path failures
+            var stPath = new CombatScriptState(19u);
+            stPath.BossFleePathFails = 3;
+            stPath.BeginFight(1, 0f);
+            bool pathResetBegin = stPath.BossFleePathFails == 0;
+            stPath.BossFleePathFails = 2;
+            stPath.EscapeEnd(5f);
+            bool pathResetEscape = stPath.BossFleePathFails == 0;
+            bool pathFailsWire = sk.Contains("bool allowStaged = _st.BossFlee && _st.BossFleePathFails >= 1;")
+                && sk.Contains("if (pathFailed) _st.BossFleePathFails++;")
+                && sk.Contains("_st.BossFleePathFails = 0;");
+
+            Program.Check(nonMeleeUnknown && meleeBossDodged && bossNeverTargeted
+                && losBlocked && losBehindClear && losSideClear && sceneLos && losWiring
+                && manyEndBeforeFlee && startedBeforeEnd && clearedAfterEnd
+                && pathResetBegin && pathResetEscape && pathFailsWire,
+                $"S7B-4 Gate 2 boss FleeRetry fixes: nonMeleeUnk={nonMeleeUnknown}, meleeDodge={meleeBossDodged}, noBossTarget={bossNeverTargeted}, los=({losBlocked}/{losBehindClear}/{losSideClear}/{sceneLos}/{losWiring}), manyEnd=({manyEndBeforeFlee}/{startedBeforeEnd}/{clearedAfterEnd}), pathFails=({pathResetBegin}/{pathResetEscape}/{pathFailsWire})");
+        }
     }
 }

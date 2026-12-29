@@ -107,6 +107,7 @@ public sealed class InventorySkill : StubWorkSkill
     public bool DirectUseEarlyDone;
     public int UncommittedUseWork => DirectUse ? Math.Max(0, ConfirmedWork - _useCommittedWork) : 0;
     internal bool DirectUseMatchesGoal(AIGoal g) => DirectUse && g != null && ReferenceEquals(Move?.goal, g);
+    internal (int from, int to) UseSwap(World world, Entity player) => (-1, -1);
     private int _useCommittedWork;
     public bool PreSendSightLost;
     public bool UseInputSent;
@@ -206,6 +207,7 @@ public static partial class AIShare
         TestStoreRouteExpandHook = null;
         TestOwedStoreIsRoutedHook = null;
         TestOwedStoreHeldText = "다른 멤버 몫 보유 중";
+        TestInBase = null;
     }
 }
 public static partial class AIBrain
@@ -405,6 +407,8 @@ public static partial class AIMaintenance   // maintenance boundary + verbatim e
     public static int OnGoalSetCalls, OnGoalEndedCalls;
     public static void OnGoalSet(World world, Entity player, AIGoal g, List<SlotPin> pins = null) { OnGoalSetCalls++; }
     public static void OnGoalEnded() { OnGoalEndedCalls++; }
+    internal static void CarrySalvageDone(int done) { }
+    internal static int UnusedSalvageDone() => 0;
     public static string PartialDoneSummary() => PartialDoneSummaryResult;
     public static string AlternativeStationNote(World world, Entity player, string mode, string excludeWhere) => AlternativeStationNoteResult;
     public static bool ConfirmSalvageDoneResult = true;
@@ -613,8 +617,10 @@ public static class AIBaseWidenRun { internal static void UpperAnswered() { } } 
 public struct TileCD { }
 public sealed class AITileReader   // the tile reader (core-tests tileread)
 {
+    public static Func<int2, bool> WalkableHook;
     public AITileReader(World server) { }
     public bool HasWall(int2 p, out TileCD wall, out bool hasOre, out int oreTileset) { wall = default; hasOre = false; oreTileset = 0; return false; }
+    public bool Walkable(int2 p) => WalkableHook == null || WalkableHook(p);
 }
 public struct ContainedObjectsBuffer
 {

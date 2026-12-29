@@ -10,11 +10,11 @@
         "projectUniqueName": "C:\\Dev\\.head\\sessions\\코어키퍼-AI-캐릭터\\work\\2026-11\\2026-11-07-생활트리구현\\review-cook-craft-boundary-c4a0f5e\\cook\\Review.csproj",
         "projectName": "Review",
         "projectPath": "C:\\Dev\\.head\\sessions\\코어키퍼-AI-캐릭터\\work\\2026-11\\2026-11-07-생활트리구현\\review-cook-craft-boundary-c4a0f5e\\cook\\Review.csproj",
-        "packagesPath": "C:\\Users\\glalm\\.nuget\\packages\\",
+        "packagesPath": "C:\\Users\\<user>\\.nuget\\packages\\",
         "outputPath": "C:\\Dev\\.head\\sessions\\코어키퍼-AI-캐릭터\\work\\2026-11\\2026-11-07-생활트리구현\\review-cook-craft-boundary-c4a0f5e\\cook\\obj\\",
         "projectStyle": "PackageReference",
         "configFilePaths": [
-          "C:\\Users\\glalm\\AppData\\Roaming\\NuGet\\NuGet.Config"
+          "C:\\Users\\<user>\\AppData\\Roaming\\NuGet\\NuGet.Config"
         ],
         "originalTargetFrameworks": [
           "net10.0"

@@ -211,6 +211,43 @@ step('a batch of another member');
   });
   step('find: rediscovery after absence', { stores: true });
 }
+// Incremental experience grants (fought / pattern / variant): NEW cached read matches NEWF fresh read
+{
+  const grant = (b, kind, sid, grantType, t, stat = null) => {
+    const ev = b.event('claude', 'known_note', {});
+    const e = b.entity(kind, 'game', sid, sid, stat);
+    b.db.prepare('INSERT OR IGNORE INTO knowledge_grants(member_id, catalog_id, target_entity, grant_type, evidence_event, known_utc, known_sequence) VALUES(?, \'\', ?, ?, ?, ?, ?)')
+      .run('claude', e, grantType, ev, t, b.seq);
+  };
+  w.batch('claude', (b, seq, t) => {
+    grant(b, 'object_kind', 'LarvaHiveBoss', 'seen', t, JSON.stringify({ object_id: 3005 }));
+    grant(b, 'object_kind', 'LarvaHiveBoss', 'fought', t + 1, JSON.stringify({ object_id: 3005 }));
+    grant(b, 'creature_pattern', '3005:mortar:9300', 'pattern', t + 2);
+  });
+  S.NEWF._dropCaches();
+  const inc1 = S.NEW.readDb({ ...args, member: 'claude' });
+  const fr1 = S.NEWF.readDb({ ...args, member: 'claude' });
+  w.batch('claude', (b, seq, t) => {
+    grant(b, 'creature_pattern', '3005:mortarFloor:9300', 'pattern', t + 3);
+    grant(b, 'creature_variant', '3004:1:0', 'variant', t + 4);
+  });
+  S.NEWF._dropCaches();
+  const inc2 = S.NEW.readDb({ ...args, member: 'claude' });
+  const fr2 = S.NEWF.readDb({ ...args, member: 'claude' });
+  const serExp = (r) => JSON.stringify({
+    fought: [...(r.known?.fought || [])],
+    patterns: [...(r.known?.patterns || [])],
+    variants: [...(r.known?.variants || [])],
+    vf: [...(r.known?.view?.fought || [])],
+    vp: [...(r.known?.view?.patterns || [])].map(([k, s]) => [k, [...s]]),
+    vv: [...(r.known?.view?.variants || [])].map(([k, m]) => [k, [...m]]),
+  });
+  ok(serExp(inc1) === serExp(fr1) && serExp(inc2) === serExp(fr2)
+    && inc2.known.fought.has(3005)
+    && inc2.known.patterns.has('3005:mortar:9300') && inc2.known.patterns.has('3005:mortarFloor:9300')
+    && inc2.known.variants.has('3004:1:0'),
+    'NEW incremental read matches NEWF fresh read across fought/pattern/variant grants');
+}
 w.close();
 
 // ---- the cache's rules

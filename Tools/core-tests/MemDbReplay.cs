@@ -474,10 +474,19 @@ WHERE ee.role = 'zone' AND e.member_id = ? AND en.kind = 'avoid_zone' AND en.sou
                 f.Known(type, names, nums, g.Key); n += names.Count;
             }
         }
-        Kinds("seen", "seenId", "seenAt"); Kinds("held", "heldId", "heldAt");
-        var tiles = Arr(k, "tiles"); var tat = Arr(k, "tilesAt");
-        foreach (var g in Enumerable.Range(0, tiles.Count).GroupBy(i => i < tat.Count ? L(tat[i]) : 0).OrderBy(g => g.Key))
-        { var l = g.Select(i => tiles[i] as string).Where(x => x != null).ToList(); f.Known("tile", l, null, g.Key, "tile_kind"); n += l.Count; }
+        Kinds("seen", "seenId", "seenAt"); Kinds("held", "heldId", "heldAt"); Kinds("fought", "foughtId", "foughtAt");
+        void StrKeys(string type, string targetKind, string keys, string ats)
+        {
+            var ks = Arr(k, keys); var at = Arr(k, ats);
+            foreach (var g in Enumerable.Range(0, ks.Count).GroupBy(i => i < at.Count ? L(at[i]) : 0).OrderBy(g => g.Key))
+            {
+                var l = g.Select(i => ks[i] as string).Where(x => !string.IsNullOrEmpty(x)).ToList();
+                if (l.Count > 0) { f.Known(type, l, null, g.Key, targetKind); n += l.Count; }
+            }
+        }
+        StrKeys("tile", "tile_kind", "tiles", "tilesAt");
+        StrKeys("pattern", "creature_pattern", "patterns", "patternsAt");
+        StrKeys("variant", "creature_variant", "variants", "variantsAt");
         var ds = Arr(k, "dropSrc"); var di = Arr(k, "dropItem");
         var drops = Enumerable.Range(0, Math.Min(ds.Count, di.Count)).Select(i => L(ds[i]).ToString(CultureInfo.InvariantCulture) + ":" + L(di[i]).ToString(CultureInfo.InvariantCulture)).Distinct().ToList();
         if (drops.Count > 0) { f.Known("drop", drops, null, L(Get(k, "updated")), "drop_pair"); n += drops.Count; }

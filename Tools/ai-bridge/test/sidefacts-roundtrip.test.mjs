@@ -65,8 +65,8 @@ if (dump) {
     && g.plan[2].at === 'left' && g.plan[2].do === 'craft' && g.plan[2].item === 'CopperHelm' && g.plan[2].slot === -1
     && g.plan.every((s) => s.at !== 'now')
     && g.latest_order_id === 12 && g.orders.size === 2
-    && g.orders.get(11)?.state === '받음' && g.orders.get(11)?.is_cmd === true && g.orders.get(11)?.ago_s === 3 && g.orders.get(11)?.unix === 1733500039 && g.orders.get(11)?.goal?.do === 'maintain'
-    && g.orders.get(12)?.state === '진행중' && g.orders.get(12)?.is_cmd === false && g.orders.get(12)?.goal === null,
+    && g.orders.get(11)?.state === '받음' && g.orders.get(11)?.is_cmd === true && g.orders.get(11)?.ago_s === 3 && g.orders.get(11)?.unix === 1733500039 && g.orders.get(11)?.goal?.do === 'maintain' && g.orders.get(11)?.line === (okc.goal.orders?.[0]?.line ?? '')
+    && g.orders.get(12)?.state === '진행중' && g.orders.get(12)?.is_cmd === false && g.orders.get(12)?.goal === null && g.orders.get(12)?.line === (okc.goal.orders?.[1]?.line ?? ''),
     'SF2 AIReportGoal.BridgeJson v6 round-trips now/last(where,outcome,in_timeline)/stopped/shown_fail_refs/plan_now/recent_first/last_decision/plan/orders',
     JSON.stringify({ raw: okc.goal, parsed: g }));
 
@@ -121,7 +121,7 @@ if (dump) {
   const gr = readGearFacts(okc.gear);
   ok(gr.known && gr.warning === ''
     && gr.hand.item === 'CopperMiningPick' && gr.hand.slot === 0 && gr.hand.wear === 'worn' && gr.hand.worn && !gr.hand.broken
-    && gr.worn.length === 1 && gr.worn[0] === 'CopperMiningPick'
+    && gr.worn.length === 1 && gr.worn[0] === 'CopperMiningPick' && gr.emptySlots.join() === 'necklace,ring2'
     && gr.usablePicks === 1
     && gr.brokenSlots.size === 2 && gr.brokenSlots.has(2) && gr.brokenSlots.has(5)
     && gr.hasDamagedGear === true
@@ -132,7 +132,7 @@ if (dump) {
     && gr.shortages?.mode === 'repair' && gr.shortages.item === 'WoodMiningPick' && gr.shortages.slot === 2
     && gr.shortages.list.length === 1 && gr.shortages.list[0].item === 'ScrapParts' && gr.shortages.list[0].lack === 3 && gr.shortages.list[0].bag === 2
     && gr.firstRepair.shown && gr.firstRepair.field === 'first_repair_station'
-    && JSON.stringify(gr.calc) === JSON.stringify({ base: 'base', mine: [['IronHelm', 9, 1, 'set:전투용'], ['BattleAxe', 0, -1, 'bag']], odd: [['chest:InventoryChest@2,-13', 'IronHelm', 9, 0]], tool: ['IronMiningPick', 0, 0], held: null, last: { 9: -47, 116: 34 }, timed: {}, sum: { 6: 44 }, foes: { Caveling: [102, 0], SlimeBoss: [44, 1] }, recent: ['Caveling'], sets: [{ name: '전투용', worn: true, want: { head: 'IronHelm' }, weapon: 'BattleAxe' }], others: ['IronHelm', 'IronHelm'] })
+    && JSON.stringify(gr.calc) === JSON.stringify({ base: 'base', mine: [['IronHelm', 9, 1, 'set:전투용'], ['BattleAxe', 0, -1, 'bag']], odd: [['chest:InventoryChest@2,-13', 'IronHelm', 9, 0]], tool: ['IronMiningPick', 0, 0], held: null, last: { 9: -47, 116: 34 }, timed: {}, sum: { 6: 44 }, bow: ['IronBow', 0, 1], shoots: ['IronBow', 'FlintlockMusket'], sets: [{ name: '전투용', worn: true, want: { head: 'IronHelm' }, weapon: 'BattleAxe' }], others: ['IronHelm', 'IronHelm'] })
     && readGearFacts(edge.gear_broken).calc === null,
     'SF3 AIReportGear.BridgeJson round-trips worn hand, usable picks, broken bag slots, repair station, shortages, first_repair, and calc (absent: null)',
     JSON.stringify(gr));
@@ -248,9 +248,23 @@ if (dump) {
     && wf.farm.hasWork === true
     && wf.experience.recent.length === 2
     && wf.experience.recent[0].i === 1 && wf.experience.recent[0].kind === 'maintain' && wf.experience.recent[0].item === 'CopperMiningPick' && !wf.experience.recent[0].done
-    && wf.experience.recent[1].i === 2 && wf.experience.recent[1].kind === 'smelt' && wf.experience.recent[1].item === 'CopperBar' && wf.experience.recent[1].agoS === 0 && wf.experience.recent[1].done,
-    'SF6 AIReportWorld.BridgeJson round-trips smelt stations + usable (including 7th observed, excluding FromLoadOnly), cook, food, farm.has_work, and experience.recent',
+    && wf.experience.recent[1].i === 2 && wf.experience.recent[1].kind === 'smelt' && wf.experience.recent[1].item === 'CopperBar' && wf.experience.recent[1].agoS === 0 && wf.experience.recent[1].done
+    && wf.hub?.appliedRev === 2
+    && JSON.stringify(wf.hub?.released) === '["CopperOre"]'
+    && wf.hub?.stockReady === true
+    && wf.hub?.sharedStock?.DirtBlock === 950 && wf.hub?.sharedStock?.CopperOre === 85
+    && JSON.stringify(wf.hub?.gearNeeded) === '["IronHelm"]'
+    && (okc.world.hub?.main_stations === undefined ? wf.hub?.mainStations === null : JSON.stringify(wf.hub?.mainStations) === JSON.stringify(okc.world.hub.main_stations)),
+    'SF6 AIReportWorld.BridgeJson round-trips smelt stations + usable (including 7th observed, excluding FromLoadOnly), cook, food, farm.has_work, experience.recent, and hub',
     JSON.stringify(wf));
+  {
+    const wfBadHub = readWorldFacts({ ...okc.world, hub: { applied_rev: -1 } });
+    const { hub: _omitted, ...noHubRaw } = okc.world;
+    const wfNoHub = readWorldFacts(noHubRaw);
+    ok(wfBadHub.known && wfBadHub.warning === '' && wfBadHub.hub === null
+      && wfNoHub.known && wfNoHub.warning === '' && wfNoHub.hub === null,
+      'SF6c readWorldFacts v5 guards malformed or omitted hub as hub:null while keeping known:true');
+  }
 
   // ---- 6. Null contracts across all 6 producers
   const gNull = readGoalFacts(nul.goal);

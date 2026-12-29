@@ -5,8 +5,8 @@
 //    graph.json facts.tile.tile.tileset.name allowed grounds & 15 seeds reverse mapping.
 // 3. farm-judge.mjs: qGame reuse, selected-way preflight, retry_note Korean translation, multi-turn fake LLM
 //    (0-round, 2-tool round, repeat guard, deadline + rWrap wrap turn, farm-work temp dir cleanup, noSeed:true).
-// 4. strategy-store.mjs & strategy.mjs: farm_out persistence, deepReply, farmApplied ACK cleanup,
-//    facilities.farm fields (plan_why/plan_at), standalone farm_request passing hasAuxFinalFields & finalHasAuxAction.
+// 4. strategy-store.mjs, strategy.mjs & hub.mjs: absence of facilities.farm on member strategy, [중추 방침] 1-line display,
+//    standalone hub_request (atomic hub_out -> drain -> hub inbox), hub farm_request commit (farm_out) -> hubReply -> farmApplied ACK.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -37,8 +37,9 @@ import {
 } from '../farm-judge.mjs';
 import { createJudge, oneObject } from '../judge.mjs';
 import { roundEven } from '../memderive.mjs';
-import { createStrategy, extractSnapshot, freezeStrategyInput, parseStrategyJson } from '../strategy.mjs';
-import { createStrategyStore, normalizeFarmOut } from '../strategy-store.mjs';
+import { createStrategy, extractSnapshot, formatStateDelta, freezeStrategyInput, parseStrategyJson } from '../strategy.mjs';
+import { createStrategyStore, normalizeHubOut } from '../strategy-store.mjs';
+import { createHub } from '../hub.mjs';
 import { makeTable } from '../llm/table.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -590,24 +591,28 @@ test('3. farm-judge: qGame reuse, preflight, retry_note Korean, 0-round/2-tool/r
   }
 });
 
-test('4. strategy-store & strategy: farm_out persistence/ACK, facilities.farm, standalone farm_request', async () => {
-  // normalizeFarmOut checks
-  assert.equal(normalizeFarmOut(null), null);
-  assert.equal(normalizeFarmOut({ at: 0, why: 'x' }), null);
-  assert.equal(normalizeFarmOut({ at: 100, why: '   ' }), null);
-  assert.deepEqual(normalizeFarmOut({ at: 12345, why: '  재편 필요  ' }), { at: 12345, why: '재편 필요' });
-  assert.equal(normalizeFarmOut({ at: 12345, why: '가'.repeat(350) }).why.length, 300);
+test('4. strategy-store, strategy & hub: no facilities.farm, [중추 방침] 1-line, standalone hub_request -> hub farm_request -> hubReply & farmApplied ACK', async () => {
+  // normalizeHubOut checks
+  assert.equal(normalizeHubOut(null), null);
+  assert.equal(normalizeHubOut({ at: 0, why: 'x' }), null);
+  assert.equal(normalizeHubOut({ at: 100, why: '   ' }), null);
+  assert.deepEqual(
+    normalizeHubOut({ at: 12345, why: '  재편 필요  ', host_directed: true, host_unix: 1798400100, host_token: '1798400100:abcd1234' }),
+    { at: 12345, why: '재편 필요', host_directed: true, host_unix: 1798400100, host_token: '1798400100:abcd1234' },
+  );
+  assert.equal(normalizeHubOut({ at: 12345, why: '가'.repeat(300) }).why.length, 240);
 
-  // parseStrategyJson: standalone farm_request passes hasAuxFinalFields & invalidFinal=false
-  const parsedOnly = parseStrategyJson(JSON.stringify({ farm_request: { why: '보스전 대비 방어·원거리 요리 비축' } }));
+  // parseStrategyJson: standalone hub_request passes hasAuxFinalFields & invalidFinal=false; old farm_request is rejected
+  assert.equal(parseStrategyJson(JSON.stringify({ farm_request: { why: '구 칸' } })), null);
+  const parsedOnly = parseStrategyJson(JSON.stringify({ hub_request: { why: '보스전 대비 방어·원거리 요리 비축', host_directed: true } }));
   assert.ok(parsedOnly);
   assert.equal(parsedOnly.invalidFinal, false);
-  assert.deepEqual(parsedOnly.farmRequest, { why: '보스전 대비 방어·원거리 요리 비축' });
-  const parsedEmpty = parseStrategyJson(JSON.stringify({ keep_goal: true, farm_request: { why: '   ' } }));
-  assert.equal(parsedEmpty.farmRequest, null);
+  assert.deepEqual(parsedOnly.hubRequest, { why: '보스전 대비 방어·원거리 요리 비축', hostDirected: true });
+  const parsedEmpty = parseStrategyJson(JSON.stringify({ keep_goal: true, hub_request: { why: '   ' } }));
+  assert.equal(parsedEmpty.hubRequest, null);
 
-  // extractSnapshot: facilities.farm carries plan, seeds, seeds_in_chests, dry, tile_fails, world_facts.farm.deep, pending_request
-  const snap = extractSnapshot({
+  // extractSnapshot & formatStateDelta: facilities.farm is absent; hubPolicy renders [중추 방침] on Turn 1 and [중추 방침 변경] on Turn 2+
+  const snap1 = extractSnapshot({
     state: {
       world: {
         farm: {
@@ -620,70 +625,83 @@ test('4. strategy-store & strategy: farm_out persistence/ACK, facilities.farm, s
         },
       },
     },
-  }, {
-    farmDeep: { applied: 1000, cooldown_left_s: 300, expand_status: 'digging', expand_why: '밭 넓히는 중', plan_why: '방어 요리 보충', plan_at: 1798399820 },
-    pendingFarmOut: { at: 2000, why: '새 요청 대기' },
-  });
-  assert.equal(snap.facilities.farm.plan, 'HeartBerrySeed 12칸, CarrockSeed 12칸');
-  assert.equal(snap.facilities.farm.seeds, 'HeartBerrySeed 4');
-  assert.equal(snap.facilities.farm.seeds_in_chests, 'CarrockSeed 8');
-  assert.equal(snap.facilities.farm.dry, 2);
-  assert.equal(snap.facilities.farm.tile_fails, 'CarrockSeed 바닥 부족');
-  assert.equal(snap.facilities.farm.plan_why, '방어 요리 보충');
-  assert.equal(snap.facilities.farm.plan_at, 1798399820);
-  assert.equal(snap.facilities.farm.expand_status, 'digging');
-  assert.equal(snap.facilities.farm.expand_why, '밭 넓히는 중');
-  const snapDigOff = extractSnapshot({ state: { world: {} } }, { farmDeep: { applied: 1000, expand_status: 'stuck', expand_why: 'dig_off' } });
-  assert.equal(snapDigOff.facilities.farm.expand_why, '기지 땅 파기 설정 꺼짐');
-  assert.equal(snap.facilities.farm.cooldown_left_s, 300);
-  assert.equal(snap.facilities.farm.pending_request, '새 요청 대기');
+  }, { hubPolicy: '원정 제외: 흙 블록(<300) | 밭: 원기 베리·돌당근 유지' });
+  assert.equal('farm' in snap1.facilities, false);
+  assert.equal(snap1.facilities.farm, undefined);
+  assert.equal(snap1.hubPolicy, '원정 제외: 흙 블록(<300) | 밭: 원기 베리·돌당근 유지');
+  const t1Text = formatStateDelta(snap1, null);
+  assert.ok(t1Text.includes('[중추 방침]\n원정 제외: 흙 블록(<300) | 밭: 원기 베리·돌당근 유지'));
+  assert.equal(formatStateDelta(snap1, snap1).includes('[중추 방침 변경]'), false);
+  const snap2 = { ...snap1, hubPolicy: '원정 제외: 흙 블록(<300) | 자동 해제됨: 구리 광석' };
+  const t2Text = formatStateDelta(snap2, snap1);
+  assert.ok(t2Text.includes('[중추 방침 변경]\n원정 제외: 흙 블록(<300) | 자동 해제됨: 구리 광석'));
 
-  // Full strategy store + runOnce: standalone farm_request -> farm_out persisted -> deepReply -> farmApplied ACK cleanup
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'farm-strat-'));
+  // Full flow: standalone hub_request -> atomic hub_out & immediate drain into hub inbox -> hub commits farm_request -> hubReply -> farmApplied ACK cleanup
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'farm-hub-flow-'));
   try {
     const store = createStrategyStore({ root: tmp });
-    const c1 = store.commitTurn(W, 'claude', {
-      nextStateFields: { rev: 1, latest_brief: { id: 's1', rev: 1, goal: '탐험', roadmap: [], why: '', done_when: '', cautions: [], free: '' }, farm_out: { at: 5000, why: '치유 물약 확보' } },
-      nextSession: { way: 'claude-cli', model: 'claude-opus-5-6' },
-    });
-    assert.equal(c1.ok, true);
-    assert.deepEqual(store.ensureDurableState(W, 'claude').state.farm_out, { at: 5000, why: '치유 물약 확보' });
-
-    const c2 = store.commitTurn(W, 'claude', {
-      nextStateFields: { rev: 2, latest_brief: c1.state.latest_brief, farm_out: { at: 5000, why: '치유 물약 확보' } },
-      farmApplied: 5000,
-      nextSession: { way: 'claude-cli', model: 'claude-opus-5-6' },
-    });
-    assert.equal(c2.ok, true);
+    // Legacy farm_out on disk is ignored on read and removed on next commit
+    fs.mkdirSync(path.join(tmp, W, 'claude'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, W, 'claude', 'strategy-state.json'), JSON.stringify({
+      v: 1,
+      rev: 1,
+      latest_brief: { id: 's1', rev: 1, goal: '탐험', roadmap: [], why: '', done_when: '', cautions: [], free: '' },
+      farm_out: { at: 5000, why: '구 필드' },
+    }, null, 1));
     assert.equal(store.ensureDurableState(W, 'claude').state.farm_out, undefined);
 
-    // Full strategy.runOnce with standalone farm_request (keep existing goal, only emit farm_request!)
     const logsDir = path.join(tmp, 'logs');
     fs.mkdirSync(logsDir, { recursive: true });
-    let llmAnswer = { farm_request: { why: '돌당근 비중 확대 필요' } };
-    let seenTurnText = '';
-    const strategy = createStrategy({
+    const cfg = { upperStrategy: { on: true, members: ['claude'], way: 'anthropic-api', model: 'claude-opus-5-6', effort: 'medium' } };
+    const table = makeTable({});
+
+    let hubPromptSeen = '';
+    let hubAnswer = {
+      skip: [{ item: '진흙 블록', resume_below: 200, why: '창고 과잉' }],
+      farm_request: { why: '돌당근 비중 확대 필요' },
+      summary: '원정 제외: 진흙 블록(<200) | 밭: 돌당근 비중 확대 요청',
+    };
+    const hub = createHub({
       root: tmp,
       logsDir,
       home: tmp,
-      cfg: { upperStrategy: { on: true, members: ['claude'], way: 'anthropic-api', model: 'claude-opus-5-6', effort: 'medium' } },
-      table: makeTable({}),
+      cfg,
+      table,
       game,
       itemNames,
       llmCall: async ({ turn }) => {
-        seenTurnText = turn;
-        return { ok: true, text: JSON.stringify(llmAnswer), usage: { input: 50, output: 20 } };
+        hubPromptSeen = turn;
+        return { ok: true, text: JSON.stringify(hubAnswer), usage: { input: 60, output: 25 } };
       },
       wayReady: () => ({ ready: true }),
       lastingOn: () => false,
     });
 
-    const mkFrozen = (appliedMs = 0) => freezeStrategyInput({
+    let stratTurnSeen = '';
+    let stratAnswer = { hub_request: { why: '보스전 대비 돌당근 요리 작물 재편 건의', host_directed: false } };
+    const strategy = createStrategy({
+      root: tmp,
+      logsDir,
+      home: tmp,
+      cfg,
+      table,
+      game,
+      itemNames,
+      hub,
+      llmCall: async ({ turn }) => {
+        stratTurnSeen = turn;
+        return { ok: true, text: JSON.stringify(stratAnswer), usage: { input: 50, output: 20 } };
+      },
+      wayReady: () => ({ ready: true }),
+      lastingOn: () => false,
+    });
+
+    const mkFrozen = () => freezeStrategyInput({
       ctx: null,
       side: {
         world: {
           known: true,
-          farm: { hasWork: true, deep: { applied: appliedMs, cooldown_left_s: 0, expand_status: 'none', expand_why: '', plan_why: '기존 이유', plan_at: 1700000000 } },
+          farm: { hasWork: true, deep: { applied: 0, cooldown_left_s: 0, expand_status: 'none', expand_why: '', plan_why: '기존 이유', plan_at: 1700000000 } },
         },
       },
       game, itemNames, root: tmp, world: W, member: 'claude', memberName: 'Claude',
@@ -699,26 +717,72 @@ test('4. strategy-store & strategy: farm_out persistence/ACK, facilities.farm, s
       reportId: 10,
       reasons: ['periodic'],
       lastingEnabled: false,
+      hubPolicy: hub.summaryForMember(W, 'claude'),
     });
 
-    const run1 = await strategy.runOnce(mkFrozen(0), { sync: true });
-    assert.equal(run1.ok, true, `standalone farm_request runOnce failed: ${JSON.stringify(run1)}`);
-    assert.ok(seenTurnText.includes('기존 이유') && seenTurnText.includes('원기 베리 씨앗 10칸'));
+    const run1 = await strategy.runOnce(mkFrozen(), { sync: true });
+    assert.equal(run1.ok, true, `standalone hub_request runOnce failed: ${JSON.stringify(run1)}`);
+    assert.ok(stratTurnSeen.includes('[중추 방침]\n기지 중추 초기 점검 대기 중'));
+    assert.equal(stratTurnSeen.includes('기존 이유'), false, 'member strategy prompt must not include farm_deep 11 fields');
+    assert.equal('farm_request' in strategy.deepReply({ world: W, member: 'claude', applied: 0 }), false);
 
-    const d0 = strategy.deepReply({ world: W, member: 'claude', applied: 0, farmApplied: 0 });
-    assert.equal(d0.on, true);
-    assert.equal(d0.farm_request?.why, '돌당근 비중 확대 필요');
-    const reqAt = d0.farm_request.at;
+    // hub_out was atomically saved and immediately drained into hub-state.json inbox (leaving hub_out === null)
+    const stAfterDrain = store.ensureDurableState(W, 'claude').state;
+    assert.equal(stAfterDrain.hub_out, null);
+    assert.equal(stAfterDrain.farm_out, undefined);
+    const hubStateBeforeRun = hub.store.readState(W).state;
+    assert.equal(hubStateBeforeRun.inbox.length, 1);
+    assert.equal(hubStateBeforeRun.inbox[0].member, 'claude');
+    assert.equal(hubStateBeforeRun.inbox[0].why, '보스전 대비 돌당근 요리 작물 재편 건의');
+
+    // Feed live report + world_facts.hub(stock_ready: true) so hub runs initial turn and commits farm_request
+    hub.afterPlan({
+      world: W,
+      member: 'claude',
+      report: {
+        state: {
+          world: { farm: { plots: 20, ripe: 2, growing: 10, empty: 8, water_can: true, plan: 'HeartBerrySeed 10칸', dry: 1 } },
+        },
+      },
+      side: {
+        world: {
+          known: true,
+          farm: { hasWork: true, deep: { applied: 0, cooldown_left_s: 0, expand_status: 'stuck', expand_why: 'dig_off', plan_why: '기존 이유', plan_at: 1700000000 } },
+          hub: { appliedRev: 0, released: [], stockReady: true, sharedStock: { WallDirtBlock: 600 }, gearNeeded: [] },
+        },
+      },
+    });
+    const hubRunRes = await hub.waitForIdle(W);
+    assert.equal(hubRunRes?.ok, true);
+    assert.ok(hubPromptSeen.includes('보스전 대비 돌당근 요리 작물 재편 건의'));
+    assert.ok(hubPromptSeen.includes('기지 땅 파기 설정 꺼짐'));
+    assert.ok(hubPromptSeen.includes('원기 베리 씨앗 10칸'));
+
+    const hReply0 = hub.hubReply({ world: W, appliedRev: 0, farmApplied: 0 });
+    assert.equal(hReply0.on, true);
+    assert.equal(hReply0.rev, 1);
+    assert.deepEqual(hReply0.skip, [{ item: 'WallDirtBlock', resume_below: 200 }]);
+    assert.equal(hReply0.farm_request?.why, '돌당근 비중 확대 필요');
+    const reqAt = hReply0.farm_request.at;
     assert.ok(reqAt > 0);
 
-    // Once mod reports farmApplied >= reqAt, deepReply omits farm_request and next commit clears farm_out
-    const dAck = strategy.deepReply({ world: W, member: 'claude', applied: 0, farmApplied: reqAt });
-    assert.equal(dAck.farm_request, undefined);
+    // Once mod reports appliedRev === 1 and farmApplied >= reqAt, hubReply omits skip & farm_request and afterPlan clears farm_out on disk
+    const hReplyAck = hub.hubReply({ world: W, appliedRev: 1, farmApplied: reqAt });
+    assert.deepEqual(hReplyAck, { on: true, rev: 1 });
 
-    llmAnswer = { keep_goal: true };
-    const run2 = await strategy.runOnce(mkFrozen(reqAt), { sync: true });
-    assert.equal(run2.ok, true);
-    assert.equal(store.ensureDurableState(W, 'claude').state.farm_out, undefined);
+    hub.afterPlan({
+      world: W,
+      member: 'claude',
+      report: { state: { world: {} } },
+      side: {
+        world: {
+          known: true,
+          farm: { hasWork: false, deep: { applied: reqAt } },
+          hub: { appliedRev: 1, released: [], stockReady: true, sharedStock: { DirtBlock: 600 }, gearNeeded: [] },
+        },
+      },
+    });
+    assert.equal(hub.store.readState(W).state.farm_out, null);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

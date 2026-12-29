@@ -54,7 +54,7 @@ public static class MoveGotoTests
     public static void Run()
     {
         FightGate(); Registry(); DestWalk(); TowardDest(); Blocked(); Explosive(); Grave(); Progress(); Tidy(); Defer(); Wiring();
-        Review1(); Review2(); Review3(); RoundKeep(); HostDoor(); Review4(); Drift(); Drift2(); BlindDig(); BlindDig2(); BlindDig3(); BlindScenes(); BlockedWords(); TeamDoor(); HostDoorGather(); HostDoorOwed(); HostDoorEveryWalk(); TeamDoorWorld(); BlindFence(); BlindPendingTimeout(); Review2Fix(); HeldWalk(); DestRestNotify(); DestTakeoverMatch(); DangerWaitRouteAndStop();
+        Review1(); Review2(); Review3(); RoundKeep(); HostDoor(); Review4(); Drift(); Drift2(); BlindDig(); BlindDig2(); BlindDig3(); BlindScenes(); BlockedWords(); TeamDoor(); HostDoorGather(); HostDoorOwed(); HostDoorEveryWalk(); TeamDoorWorld(); BlindFence(); BlindPendingTimeout(); Review2Fix(); HeldWalk(); DestRestNotify(); DestTakeoverMatch(); DangerWaitRouteAndStop(); FledDetourAndNearbyOwnGrave();
     }
 
     static void Registry()
@@ -367,9 +367,9 @@ public static class MoveGotoTests
         Program.Check(a1.Rule == "M-목적지쪽탐험" && a2.Index == 0 && (a2.Rule == "M-탐험계속" || a2.Rule == "M-최소유지") && a3.Rule == "M-목적지로",
             $"MVG 검수 1 고치면 좋음 1 (탐침 A): the exploration toward the destination goes on while it runs (the 6-wall way does not cut it), the way is dug once no new ground is left: {a1.Rule}, {a2.Rule} '{a2.Why}', {a3.Rule}");
 
-        // 고치면 좋음 6: the dig toward the destination says it picks by the fewest walls, not by the destination's side
+        // Destination dig reason describes balanced destination direction and dig/fill cost ordering.
         var pd = new MoveRunState(207).Decide(L(Exit(-4, 0, 0, 0, 0, known: true), Dig(5, 5), Ctl("wait")), G(0f, 0f, 0f), P);
-        Program.Check(pd.Rule == "M-목적지쪽파기" && pd.Why.Contains("목적지 방향을 보지 않음"), "MVG 검수 1 고치면 좋음 6: the dig's reason says the map verdict's dig does not look at the destination's side: " + pd.Why);
+        Program.Check(pd.Rule == "M-목적지쪽파기" && pd.Why.Contains("목적지 방향·파기"), "MVG destination dig reason describes direction and cost ordering: " + pd.Why);
 
         // wiring
         var ms = RoslynRules.Parse("AIBrain.MoveScript.cs");
@@ -2114,5 +2114,174 @@ public static class MoveGotoTests
 
         Program.Check(stepHelperOk && msDestRouteOk && msNearestOk && msRouteOk && msStopOk && gsRouteOk && gsStopOk && csStopOk && memContRouteOk && cbLoop0Ok && cbContRouteOk && cbGatherDigOk,
             $"MVG danger wait wiring: step={stepHelperOk}, msDest={msDestRouteOk}, msNear={msNearestOk}, msRoute={msRouteOk}, msStop={msStopOk}, gsRoute={gsRouteOk}, gsStop={gsStopOk}, csStop={csStopOk}, mem={memContRouteOk}, loop0={cbLoop0Ok}, ranged={cbContRouteOk}, gatherDig={cbGatherDigOk}");
+    }
+
+    static void FledDetourAndNearbyOwnGrave()
+    {
+        // 1) S5-② detour Route outside fled spot -> M-목적지로; crossing Route -> H-위험구역대기 (transient=false)
+        var mem = new AIWayMemory();
+        var spot = mem.NoteFlight(10f, 0f, CombatFleeCause.Unwinnable, 10f, FightSpotParams.Default);
+        var detourRow = Walk(20, 0, steps: 32);
+        detourRow.Route = new List<int2> { new int2(0, 0), new int2(0, 12), new int2(20, 12), new int2(20, 0) };
+        var stDet = new MoveRunState(701);
+        var fDet = G(15f, 0f, 0f, GoalKind.Goto, 20f, 0f); fDet.Way = mem;
+        var pDet = stDet.Decide(L(detourRow, Ctl("wait")), fDet, P);
+
+        var crossRow = Walk(20, 0, steps: 20);
+        crossRow.Route = new List<int2> { new int2(0, 0), new int2(10, 0), new int2(20, 0) };
+        var stCross = new MoveRunState(702);
+        var pCross = stCross.Decide(L(crossRow, Ctl("wait")), fDet, P);
+
+        // farwalk 15s wait sets LastDangerWaitTransient == true
+        var stFar = new MoveRunState(703);
+        var farRow = new MoveRunRow { Kind = "farwalk", Key = "far:40,0", ExKey = "far:40,0", X = 40, Y = 0, Dist = 40f, InHotZone = true, HotZoneWhy = "미룸 100초", HotZoneSpotId = spot.Id };
+        var fFar = G(15f, 0f, 0f, GoalKind.Explore, 0f, 0f, hasDest: false);
+        fFar.Far = new FarMoveFacts { Held = true, Stay = true };
+        var pFar = stFar.Decide(L(farRow, Ctl("wait")), fFar, P);
+        Program.Check(pDet.Rule == "M-목적지로"
+            && pCross.Rule == StepScriptState.RuleDangerWait && !stCross.LastDangerWaitTransient
+            && pFar.Rule == StepScriptState.RuleDangerWait && stFar.LastDangerWaitTransient,
+            $"MVG S5 detour/wait/transient: det={pDet.Rule}, cross={pCross.Rule} (tr={stCross.LastDangerWaitTransient}), far={pFar.Rule} (tr={stFar.LastDangerWaitTransient})");
+
+        // 2) S7 nearby own grave (<=8 tiles) during Goto, Home, Explore, WorkApproach; >8 tiles / GraveHazard / OneHitNear / Careful / InHotZone deferred
+        MoveRunRow OwnGraveRow(float gx, float gy, float dist, bool hazard = false, bool hot = false, string key = "grave:42")
+            => new MoveRunRow { Kind = "grave", Key = key, ExKey = key, X = gx, Y = gy, Dist = dist, OwnGrave = true, GraveHazard = hazard, InHotZone = hot, HotZoneWhy = hot ? "미룸 100초" : "" };
+
+        bool stepKindsOk = true;
+        foreach (var kind in new[] { GoalKind.Goto, GoalKind.Home, GoalKind.Explore })
+        {
+            var stG = new MoveRunState(710);
+            var fG = G(20f, 0f, 0f, kind, 20f, 0f, hasDest: kind != GoalKind.Explore);
+            fG.Way = mem;
+            var cross2 = Walk(20, 0, steps: 20);
+            cross2.Route = new List<int2> { new int2(0, 0), new int2(10, 0), new int2(20, 0) };
+            var rowsG = kind == GoalKind.Explore
+                ? L(OwnGraveRow(-6f, 0f, 6f), Ctl("wait"))
+                : L(cross2, OwnGraveRow(-6f, 0f, 6f), Ctl("wait"));
+            var pG = stG.Decide(rowsG, fG, P);
+            if (pG.Rule != "M-내무덤열기" || stG.CommitCat != MoveRunState.CatFollowGrave) stepKindsOk = false;
+        }
+        var stWork = new MoveRunState(711);
+        var fWork = G(20f, 0f, 0f, GoalKind.Craft, 20f, 0f);
+        fWork.WorkApproach = true; fWork.Way = mem;
+        var pWork = stWork.Decide(L(crossRow, OwnGraveRow(-6f, 0f, 6f), Ctl("wait")), fWork, P);
+
+        var pTooFar = new MoveRunState(712).Decide(L(OwnGraveRow(-8.5f, 0f, 8.5f), Ctl("wait")), G(20f, 0f, 0f, GoalKind.Explore, hasDest: false), P);
+        var pHaz = new MoveRunState(713).Decide(L(OwnGraveRow(-4f, 0f, 4f, hazard: true), Ctl("wait")), G(20f, 0f, 0f, GoalKind.Explore, hasDest: false), P);
+        var fOneHit = G(20f, 0f, 0f, GoalKind.Explore, hasDest: false); fOneHit.OneHitNear = true;
+        var pOneHit = new MoveRunState(714).Decide(L(OwnGraveRow(-4f, 0f, 4f), Ctl("wait")), fOneHit, P);
+        var fCareful = G(20f, 0f, 0f, GoalKind.Explore, hasDest: false); fCareful.Hp = 20;
+        var pCareful = new MoveRunState(715).Decide(L(OwnGraveRow(-4f, 0f, 4f), Ctl("wait")), fCareful, P);
+        var pHotGrave = new MoveRunState(716).Decide(L(OwnGraveRow(-4f, 0f, 4f, hot: true), Ctl("wait")), G(20f, 0f, 0f, GoalKind.Explore, hasDest: false), P);
+
+        Program.Check(stepKindsOk && pWork.Rule == "M-내무덤열기" && stWork.CommitCat == MoveRunState.CatFollowGrave
+            && pTooFar.Rule != "M-내무덤열기" && pHaz.Rule != "M-내무덤열기"
+            && pOneHit.Rule != "M-내무덤열기" && pCareful.Rule != "M-내무덤열기" && pHotGrave.Rule != "M-내무덤열기",
+            $"MVG S7 nearby own grave: kinds={stepKindsOk}, work={pWork.Rule}, far={pTooFar.Rule}, haz={pHaz.Rule}, oneHit={pOneHit.Rule}, careful={pCareful.Rule}, hot={pHotGrave.Rule}");
+
+        // 3) Hunt + 120s deferred fled zone: inside zone blocked, outside zone opened
+        var memHunt = new AIWayMemory();
+        memHunt.NoteFlight(5f, 0f, CombatFleeCause.Unwinnable, 10f, FightSpotParams.Default);
+        var fHunt = G(20f, 0f, 0f, GoalKind.Hunt, 30f, 0f); fHunt.Way = memHunt;
+        var pHuntIn = new MoveRunState(720).Decide(L(OwnGraveRow(4f, 0f, 4f), Ctl("wait")), fHunt, P);
+        var pHuntOut = new MoveRunState(721).Decide(L(OwnGraveRow(-4f, 0f, 4f), Ctl("wait")), fHunt, P);
+        Program.Check(pHuntIn.Rule != "M-내무덤열기" && pHuntOut.Rule == "M-내무덤열기",
+            $"MVG S7 Hunt fled check: inside={pHuntIn.Rule}, outside={pHuntOut.Rule}");
+
+        // 4) Running own grave whose stand becomes hazardous: M-위험바닥무덤중단 with stop_action; M-하던일유지 blocked without stop_action
+        var stContStop = new MoveRunState(730) { CommitKey = "grave:42", CommitRunKey = "grave:42", CommitCat = MoveRunState.CatFollowGrave, CommitAt = 0f };
+        var contHaz = Ctl("continue", "grave:42", true); contHaz.GraveHazard = true;
+        var stopRow = Ctl("stop_action", "control:stop:1");
+        var fCont = G(25f, 0f, 0f, GoalKind.Goto, 20f, 0f, running: "grave:42");
+        var pContStop = stContStop.Decide(L(contHaz, stopRow, Ctl("wait")), fCont, P);
+        var stContNoStop = new MoveRunState(731) { CommitKey = "grave:42", CommitRunKey = "grave:42", CommitCat = MoveRunState.CatFollowGrave, CommitAt = 0f };
+        var pContNoStop = stContNoStop.Decide(L(contHaz, Ctl("wait")), fCont, P);
+        Program.Check(pContStop.Rule == "M-위험바닥무덤중단" && pContStop.Index == 1
+            && pContNoStop.Rule != "M-내무덤열기계속" && pContNoStop.Rule != "M-하던일유지",
+            $"MVG S7 cont GraveHazard: withStop={pContStop.Rule}#{pContStop.Index}, noStop={pContNoStop.Rule}");
+
+        // 5) NoteEnd hazardCancelled 30s cooldown: CatFollowGrave persists across new MoveRunState; CatDest & hazardCancelled=false do not record
+        var sharedCool = new Dictionary<string, float>(StringComparer.Ordinal);
+        var stCool = new MoveRunState(740) { GraveHazardCooldowns = sharedCool, CommitKey = "grave:42", CommitRunKey = "grave:42", CommitCat = MoveRunState.CatFollowGrave };
+        stCool.NoteEnd(new WalkEnd { RunKey = "grave:42", Reason = "위험 바닥 비킴" }, 2, 100f, P, hazardCancelled: true);
+        var stNextGoal = new MoveRunState(741) { GraveHazardCooldowns = sharedCool };
+        var pBlocked29 = stNextGoal.Decide(L(OwnGraveRow(-4f, 0f, 4f), Ctl("wait")), G(129f, 0f, 0f, GoalKind.Explore, hasDest: false), P);
+        var pOpen31 = stNextGoal.Decide(L(OwnGraveRow(-4f, 0f, 4f), Ctl("wait")), G(131f, 0f, 0f, GoalKind.Explore, hasDest: false), P);
+
+        var coolDest = new Dictionary<string, float>(StringComparer.Ordinal);
+        var stDestEnd = new MoveRunState(742) { GraveHazardCooldowns = coolDest, CommitKey = "grave:99", CommitRunKey = "grave:99", CommitCat = MoveRunState.CatDest };
+        stDestEnd.NoteEnd(new WalkEnd { RunKey = "grave:99", Reason = "위험 바닥 비킴" }, 2, 100f, P, hazardCancelled: true);
+
+        var coolPlain = new Dictionary<string, float>(StringComparer.Ordinal);
+        var stPlainEnd = new MoveRunState(743) { GraveHazardCooldowns = coolPlain, CommitKey = "grave:88", CommitRunKey = "grave:88", CommitCat = MoveRunState.CatFollowGrave };
+        stPlainEnd.NoteEnd(new WalkEnd { RunKey = "grave:88", Reason = "사용자 중단" }, 2, 100f, P, hazardCancelled: false);
+
+        Program.Check(pBlocked29.Rule != "M-내무덤열기" && pOpen31.Rule == "M-내무덤열기"
+            && coolDest.Count == 0 && coolPlain.Count == 0,
+            $"MVG S7 grave hazard cooldown: t+29={pBlocked29.Rule}, t+31={pOpen31.Rule}, destCount={coolDest.Count}, plainCount={coolPlain.Count}");
+
+        // 6) S5-ThroughZones guard wiring (TunnelSkill & BreakSkill) + BreakSkill active route & arrival hazard + MoveScriptWake + NoteDangerWaitReport active recheck
+        var tsTree = RoslynRules.Parse("AITunnelSkill.cs");
+        var tsStart = RoslynRules.FindMethod(tsTree, "Start");
+        var tsTick = RoslynRules.FindMethod(tsTree, "Tick");
+        bool tsGuardOk = RoslynRules.HasMemberAccess(tsStart, ".ZonesOverride")
+            && RoslynRules.HasCall(tsStart, "MergeAvoidZones")
+            && tsTick.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+                RoslynRules.HasIdentifier(i.Condition, "AvoidFled")
+                && RoslynRules.HasMemberAccess(i.Condition, ".ThroughZones")
+                && RoslynRules.HasCall(i.Condition, "WalkPathCrossesActiveFled")
+                && RoslynRules.HasCall(i.Statement, "InvalidateMoveFledRound")
+                && RoslynRules.HasMemberAccess(i.Statement, "SkillStatus.Cancelled")
+                && RoslynRules.HasMemberAccess(i.Statement, "SkillEnd.None")
+                && RoslynRules.HasMemberAccess(i.Statement, "BodyInput.Idle"));
+        var bkTree = RoslynRules.Parse("AIBreakSkills.cs");
+        var bkClass = bkTree.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "BreakSkill");
+        var bkStart = RoslynRules.FindMethod(bkClass, "Start");
+        var bkTick = RoslynRules.FindMethod(bkClass, "Tick");
+        bool bkActiveRouteOk = bkClass.DescendantNodes().OfType<PropertyDeclarationSyntax>().Any(p =>
+            p.Identifier.ValueText == "ActiveWalkRoute" && RoslynRules.HasCall(p, "RemainingPath"));
+        bool bkGuardOk = RoslynRules.HasMemberAccess(bkStart, ".ZonesOverride")
+            && RoslynRules.HasCall(bkStart, "TunnelSkill.MergeAvoidZones")
+            && bkTick.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+                RoslynRules.HasIdentifier(i.Condition, "AvoidFled")
+                && RoslynRules.HasMemberAccess(i.Condition, ".ThroughZones")
+                && RoslynRules.HasCall(i.Condition, "TunnelSkill.WalkPathCrossesActiveFled")
+                && RoslynRules.HasCall(i.Statement, "InvalidateMoveFledRound")
+                && RoslynRules.HasMemberAccess(i.Statement, "SkillStatus.Cancelled")
+                && RoslynRules.HasMemberAccess(i.Statement, "SkillEnd.None"))
+            && RoslynRules.HasMemberAccess(bkTick, "HazardStepSkill.NameContHazard");
+        var stepTree2 = RoslynRules.Parse("AIBrain.StepScript.cs");
+        var runRoute2 = RoslynRules.FindMethod(stepTree2, "RunningPlannedRoute", paramCount: 4);
+        var noteWait2 = RoslynRules.FindMethod(stepTree2, "NoteDangerWaitReport");
+        bool stepWiring2Ok = RoslynRules.HasMemberAccess(runRoute2, ".ActiveWalkRoute")
+            && RoslynRules.HasCall(noteWait2, "AIWayLayer.Memory.TryActiveDangerSpotForReport");
+        var msTree2 = RoslynRules.Parse("AIBrain.MoveScript.cs");
+        var wakeGrave = RoslynRules.FindMethod(msTree2, "CheckNearbyOwnGraveWhileMoving");
+        bool wakeOk = RoslynRules.HasCall(wakeGrave, "MoveScriptWake");
+        var wsTree = RoslynRules.Parse("AIWalkStep.cs");
+        var wsRem = RoslynRules.FindMethod(wsTree, "RemainingPath");
+        bool wsRemOk = wsRem != null;
+        var cancelEnd = new WalkEnd { RunKey = "dig:10,0", ChoiceKey = "dig:10,0", Status = WalkEndStatus.Cancelled, End = SkillEnd.None, Reason = "위험 구역을 피해 가는 보행 경로가 막힘" };
+        bool cancelNoFailCooldown = WayNotes.OfEnd(cancelEnd, walkSkill: true, notWalk: false, blastHeld: false) == WayReason.None;
+        Program.Check(tsGuardOk && bkGuardOk && bkActiveRouteOk && stepWiring2Ok && wakeOk && wsRemOk && cancelNoFailCooldown,
+            $"MVG S5/S7 wiring: tunnel={tsGuardOk}, break={bkGuardOk}, bkRoute={bkActiveRouteOk}, step={stepWiring2Ok}, wake={wakeOk}, remPath={wsRemOk}, cancelNoCooldown={cancelNoFailCooldown}");
+
+        // 7) GoalKind.Grave M-목적지도착동작 respects GraveHazard & Explore DigMode BlindPending yields to contGraveHazard
+        var goalGraveHaz = new MoveRunRow { Kind = "grave", Key = "grave:50", ExKey = "grave:50", X = 3f, Y = 0f, Dist = 3f, Progress = true, OwnGrave = true, GraveHazard = true };
+        var goalGraveSafe = new MoveRunRow { Kind = "grave", Key = "grave:50", ExKey = "grave:50", X = 3f, Y = 0f, Dist = 3f, Progress = true, OwnGrave = true, GraveHazard = false };
+        var fGoalGr = G(20f, 0f, 0f, GoalKind.Grave, 3f, 0f);
+        var pGoalHaz = new MoveRunState(750).Decide(L(goalGraveHaz, Ctl("wait")), fGoalGr, P);
+        var pGoalSafe = new MoveRunState(751).Decide(L(goalGraveSafe, Ctl("wait")), fGoalGr, P);
+
+        var stBlindHaz = new MoveRunState(752) { CommitKey = "grave:42", CommitRunKey = "grave:42", CommitCat = MoveRunState.CatFollowGrave, CommitAt = 0f };
+        var fBlindHaz = G(25f, 0f, 0f, GoalKind.Explore, 0f, 0f, running: "grave:42", hasDest: false);
+        fBlindHaz.DigMode = true; fBlindHaz.BlindPending = true;
+        var pBlindStop = stBlindHaz.Decide(L(contHaz, stopRow, Ctl("wait")), fBlindHaz, P);
+        var stBlindNoStop = new MoveRunState(753) { CommitKey = "grave:42", CommitRunKey = "grave:42", CommitCat = MoveRunState.CatFollowGrave, CommitAt = 0f };
+        var pBlindWait = stBlindNoStop.Decide(L(contHaz, Ctl("wait")), fBlindHaz, P);
+        Program.Check(pGoalHaz.Rule != "M-목적지도착동작" && pGoalSafe.Rule == "M-목적지도착동작"
+            && pBlindStop.Rule == "M-위험바닥무덤중단" && pBlindStop.Index == 1
+            && pBlindWait.Rule == "M-채굴후보대기" && pBlindWait.Index == 1,
+            $"MVG S7 goal-grave hazard & BlindPending priority: goalHaz={pGoalHaz.Rule}, goalSafe={pGoalSafe.Rule}, blindStop={pBlindStop.Rule}#{pBlindStop.Index}, blindWait={pBlindWait.Rule}#{pBlindWait.Index}");
     }
 }

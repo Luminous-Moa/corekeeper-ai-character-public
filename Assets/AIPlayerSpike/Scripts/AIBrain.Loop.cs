@@ -64,7 +64,8 @@ public static partial class AIBrain
         bool lowerOnly = false,
         bool isLifeResult = false,
         string obsKey = null,
-        long obsSeq = 0)
+        long obsSeq = 0,
+        GoalBlockedKind blockedKind = GoalBlockedKind.None)
     {
         source?.BindObservationGoal();
         long seq = obsSeq > 0 ? obsSeq : AITimelineSeq.Next();
@@ -96,7 +97,8 @@ public static partial class AIBrain
         _needCall = true;
         _needReason = ExecutionObservation;
         S._needSkillName = S.ExecutionSkillName;
-        if (notifyUpper) AIPlanner.AddExecutionObservation(reason, S.ExecutionGoalRevision, S.ExecutionRun, isGoalCondition: false, obsSeq: seq);
+        if (notifyUpper && blockedKind != GoalBlockedKind.None) AIPlanner.AddGoalBlockedObservation(reason, blockedKind, S.ExecutionGoalRevision, S.ExecutionRun, obsSeq: seq);
+        else if (notifyUpper) AIPlanner.AddExecutionObservation(reason, S.ExecutionGoalRevision, S.ExecutionRun, isGoalCondition: false, obsSeq: seq);
     }
 
     public static void ObserveGoalCondition(string observed, long obsSeq = 0)
@@ -409,6 +411,7 @@ public static partial class AIBrain
                 AIPlayerSpikeMod.Log("BRAIN: AI is down (health 0); waiting for recovery");
                 CancelPendingChoices("AI down");
                 StepScriptDropPicks("AI down");
+                AIMoveTacticClient.AbortForCurrent();
                 CombatScriptOnDown(server, player, now);
                 CombatTrack(now, false, "쓰러짐");
                 BrainBlocked("down", now);   // 결함 4: no reading of the combat mode until the stand-up (CombatAfterBlock there)
@@ -511,6 +514,7 @@ public static partial class AIBrain
                 WakeThreatIssue();
                 _hpAtLastCall = o.health;
             }
+            CheckNearbyOwnGraveWhileMoving(server, player, o, now);
         }
 
         // nothing running: the watch above does not run, so look for enemies within combatRange here (light query) —
@@ -539,6 +543,7 @@ public static partial class AIBrain
         CombatTrack(now, _inCombat, "적이 범위 밖");
         if (StepScriptBlockedByCombat)
         {
+            AIMoveTacticClient.AbortForCurrent();
             if (S.Preparation != null || _held != null || StepScriptHasPendingPick())
             {
                 CancelPendingChoices("전투 모드 진입");

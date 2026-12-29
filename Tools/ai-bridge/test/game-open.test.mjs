@@ -689,11 +689,16 @@ console.log('5. memory index: seen facilities without a recipe list');
   const fight = (n, boss) => ({ id: n, sess: 's1', t: 1793770000 + n, play: n, world: Wd, char: 'gpt', kind: 'fight', run: null, src: 'game', ents: [`enemy:${boss}`], d: { secs: 5, enemies: { [boss]: 1 }, with: [], downs: 0, boss } });
   fs.writeFileSync(path.join(d, 'events.jsonl'), [fight(1, 'LarvaHiveBoss'), fight(2, 'SlimeBoss')].map((e) => JSON.stringify(e)).join('\n') + '\n');
   fs.writeFileSync(path.join(d, 'exp_state.json'), JSON.stringify({ play: 60 }));
-  fs.writeFileSync(path.join(d, 'known.json'), JSON.stringify({ seenId: ['SlimeBoss', 'GlurchChest', 'HivemotherChest'].map(id), heldId: [], tiles: [], dropSrc: [], dropItem: [] }));
+  fs.writeFileSync(path.join(d, 'known.json'), JSON.stringify({ seenId: ['SlimeBoss', 'GlurchChest', 'HivemotherChest'].map(id), foughtId: ['SlimeBoss'].map(id), heldId: [], tiles: [], dropSrc: [], dropItem: [] }));
   const ctx = context({ root: T, world: Wd, member: 'gpt', game }), about = (n) => runQueries(ctx, [{ q: 'about', target: key(n) }]).text;
-  const unseen = about('LarvaHiveBoss'), seen = about('SlimeBoss');
+  const unseen = about('LarvaHiveBoss'), fought = about('SlimeBoss');
   ok(unseen.includes('[e:1]') && !unseen.includes('체력 ' + game.nodes[key('LarvaHiveBoss')].hp) && !unseen.includes('(체력') && !unseen.includes('처치 상자'), 'a boss not seen itself: its fight, no health, no death chest', unseen);
-  ok(seen.includes('(체력 ') && seen.includes('[처치 상자 · ') && seen.includes(key('GlurchChest')), 'a boss seen: its health and its death chest', seen);
+  ok(fought.includes('(체력 ') && fought.includes('[처치 상자 · ') && fought.includes(key('GlurchChest')), 'a boss fought: its health and its death chest', fought);
+  // Seen-only boss (never fought): health stays hidden while seen chest still shows.
+  fs.writeFileSync(path.join(d, 'known.json'), JSON.stringify({ seenId: ['SlimeBoss', 'GlurchChest'].map(id), heldId: [], tiles: [], dropSrc: [], dropItem: [] }));
+  const seenOnlyCtx = context({ root: T, world: Wd, member: 'gpt', game });
+  const seenOnlyText = runQueries(seenOnlyCtx, [{ q: 'about', target: key('SlimeBoss') }]).text;
+  ok(!seenOnlyText.includes('(체력 ') && seenOnlyText.includes('[처치 상자 · '), 'a boss seen only (not fought): no health shown', seenOnlyText);
   try { fs.rmSync(T, { recursive: true, force: true }); } catch { /* ignore */ }
 }
 

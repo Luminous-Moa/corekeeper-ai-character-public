@@ -229,7 +229,7 @@ foreach ($decl in @(
     'private static void Answer\(', 'private static void Apply\(',
     'private static bool DeferForIdleDeposit\(', 'private static bool PrepareDeferredCurrentStep\(',
     'private static void ApplyPlanPref\(', 'private static void MarkPlanPrefOrdersApplied\(',
-    'internal static void ApplyStepExtras\(', 'private static void SetGoalFrom\(',
+    'internal static void ApplyStepExtras\(', 'private static void SetGoalFrom\(', 'private static int GoalSlot\(',
     'private static List<HostOrder> OnOrder\(', 'private static void ReportCompletionConflict\(',
     'private static string CheckReason\(', 'private static string CheckFarmRootConfirm\(', 'private static bool IsFirstStepTakeForInvalidUse\(', 'private static string TakeForInvalidUseWhy\(', 'private static bool IsInvalidUseStep\(', 'private static string CraftRefused\(', 'private static string StepForm\(',
     'private static string Trim\('))
@@ -276,6 +276,7 @@ foreach ($decl in @(
     'public const string CoopTrigger\b',
     'private const float CoopTickIntervalSeconds\b', 'private const float CoopExpireIntervalSeconds\b',
     'private static float _coopExpireNextAt\b', 'private static List<string> CollectOnlineIds\(',
+    'private static void RefreshEscortActivities\(', 'private static EscortActivityMember ReadEscortActivityMember\(',
     'internal static void TickCoop\(', 'private static bool CoopHeldCurrent\(',
     'private static bool SupersededCoopAlert\(',
     'internal static bool CoopSendNow\(float now, ref string pendingTrigger, ref float retryAt\)',
@@ -284,11 +285,12 @@ foreach ($decl in @(
     'private static List<CoopView> RefreshCoop\(', 'private static string CoopNoticeReason\(', 'private static void ReplaceCoopProgress\(',
     'internal static IReadOnlyList<CoopAlertEvent> TakeCoopAlerts\(World',
     'internal static List<CoopView> CoopSnapshotFor\(', 'private static string MemberNameOf\(',
+    'internal static void OnCoopItemDelivered\(',
     'private static string ValidateCoopItem\(', 'private static void LinkEscortGrave\('))
 {
     $planner += Get-Member $coopLines $decl 'coop member'
 }
-$planner += Get-SourceMembers 'AIPlanner.GravePickup' @('public const string GravePickupTrigger\b', 'private static bool GravePickupSendNow\(')
+$planner += Get-SourceMembers 'AIPlanner.GravePickup' @('public const string GravePickupTrigger\b', 'private static bool LightweightCombatSendNow\(')
 # Exercise the production escort lifecycle with the harness's test agents and positions.
 $escortStart = [Array]::FindIndex([string[]]$coopLines, [Predicate[string]]{param($line) $line.StartsWith('    internal static void OnCoopDown(')})
 if ($escortStart -lt 0) { throw 'Missing escort lifecycle' }
@@ -397,8 +399,14 @@ $stepScriptPart = Get-SourceMembers 'AIBrain.StepScript' @(
     'internal static bool DebtWorkReady\(', 'private static bool TryPickBaseFill\(', 'private static void ApplyDebtPick\(',
     'private static bool StepScriptPickSafe\(', 'private static float RecordScriptDecision\(',
     'private static void StopSkillForDangerWait\(',
+    'private sealed class DangerWaitState\b',
+    'private static readonly Dictionary<string, DangerWaitState> _dangerWaits\b',
+    'private const float DangerWaitReportSeconds\b',
+    'private const float DangerWaitGapResetSeconds\b',
+    'private static void MarkDangerWaitReported\(',
+    'private static void NoteDangerWaitReport\(',
     'private static void StepScriptFrame\(', 'private static void StepScriptApply\(', 'private static bool StepScriptBlockedByCombat\b',
-    'private static void ClearUnappliedCommit\(', 'private static void StepScriptRollbackHeldEat\(', 'internal static void StepScriptDropPicks\(',
+    'private static void ClearUnappliedCommit\(', 'private static void StepScriptRollbackHeldEat\(', 'private static void StepScriptRollbackHeldExitPick\(', 'private static void StepScriptConfirmHeldExitPick\(', 'internal static void StepScriptDropPicks\(',
     'internal static bool StepScriptHasPendingPick\(', 'private static bool StepScriptHasSafetyPick\(', 'private static void StepScriptEnded\(',
     'private static StepArea StepScriptOwner\(', 'private static bool StepScriptInCharge\(',
     'private static bool StepScriptSuppressAfterBuildCheck\(')

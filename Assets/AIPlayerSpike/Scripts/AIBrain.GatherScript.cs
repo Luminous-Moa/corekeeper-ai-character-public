@@ -256,7 +256,7 @@ public static partial class AIBrain
             if (r.EnemyDist >= 0f) r.InBase = AIWayLayer.Memory.Home(t.tile.x, t.tile.y);
             rows.Add(r);
         }
-        var f = new GatherFacts { Now = now, X = o.pos.x, Y = o.pos.z, Hp = o.health, MaxHp = o.maxHealth, Hunger = o.hunger, ReplanPending = AIPlanner.ReplanPending, HeadWalk = Math.Max(-1, headWalk) };
+        var f = new GatherFacts { Now = now, X = o.pos.x, Y = o.pos.z, Hp = o.health, MaxHp = o.maxHealth, Hunger = o.hunger, ReplanPending = AIPlanner.ReplanPending, HeadWalk = Math.Max(-1, headWalk), FightSpotParams = AIPlanner.FightSpotParamsFor(AIAgent.Cur?.Id) };
         f.RunningKey = cur?.Key ?? "";
         f.ToolShort = Goal.kind == GoalKind.Gather && _toolShortRed > 0;   // the build found main goal targets or ways the tool cannot break
         f.NoExplore = Goal.kind == GoalKind.Gather && _nonExploreGoal;

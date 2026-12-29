@@ -13,7 +13,7 @@ public static partial class UnusedTests
     public static void RunDeep()
     {
         bool was = ChestRoleTable.UnusedOn; ChestRoleTable.UnusedOn = true;
-        try { DeepFile(); DeepOverSurface(); DeepTable(); DeepLists(); DeepWords(); DeepTrip(); DeepKept(); SlotsPinned(); SlotsFollowed(); SlotsOnePiece(); DeepShortAsk(); DeepShort(); DeepStock(); DeepStockDue(); DeepWiring(); }
+        try { DeepFile(); DeepOverSurface(); DeepTable(); DeepLists(); DeepWords(); DeepTrip(); DeepKept(); SlotsPinned(); SlotsFollowed(); SlotsOnePiece(); SlotsOtherActs(); SlotsUseSwapped(); DeepShortAsk(); DeepShort(); DeepStock(); DeepStockDue(); DeepWiring(); }
         finally { ChestRoleTable.UnusedOn = was; }
     }
 
@@ -337,6 +337,21 @@ public static partial class UnusedTests
         Anew(); bag[9] = Sword(30); string enough = Trip.KeepAsk(1, DropOf("CopperSword", 1)), twice = Trip.KeepAsk(2, DropOf("CopperSword", 1), DropOf("CopperSword", 1));
         Check(fill?.Contains(mark) == true && fillAgain == null && alone == null && tin == null && planned?.Contains(mark) == true && plannedAgain == null && enough == null && twice?.Contains(mark) == true && UnusedTripScene.AIPlayerSpikeMod.Errors.Count == 0,
             "DEEP-7 a drop of more than the bag holds, or a salvage after a take of it: the kept piece in the chest is asked about once; not when the bag has enough: " + fill);
+        // a stack counts as what it holds (12-27 play, B18: 89 snowballs in one slot, a mate's 2 kept in a chest)
+        UnusedTripScene.ContainedObjectsBuffer Snow(int n) => new UnusedTripScene.ContainedObjectsBuffer { objectID = UnusedTripScene.ObjectID.Snowball, amount = n };
+        j = TripBase(out _); Trip.S.DeepOn = true; bag[4] = Snow(89); UnusedTripScene.AIInventory.Boxes[K(-5, -1)] = new SortedDictionary<int, UnusedTripScene.ContainedObjectsBuffer> { [2] = Snow(2) };
+        Trip.UnusedMatch(new UnusedTripScene.World(), default, chests: true); int s2 = j.Get(GearJudged.ChestKey(K(-5, -1), 2, "Snowball", 0)).N; string snowMark = $"상자 -5,-1 Snowball(g{s2})";
+        void SnowAnew() => j.DeepPiece(s2, "Snowball", Judge.Use, "", "ChatGPT", 100);
+        SnowAnew(); string whole = Trip.KeepAsk(1, DropOf("Snowball", 89)), parts = Trip.KeepAsk(2, DropOf("Snowball", 50), DropOf("Snowball", 39)), over = Trip.KeepAsk(1, DropOf("Snowball", 90));
+        SnowAnew(); string partsOver = Trip.KeepAsk(2, DropOf("Snowball", 50), DropOf("Snowball", 40));
+        bag[7] = Snow(11); SnowAnew(); string twoStacks = Trip.KeepAsk(1, DropOf("Snowball", 100)), twoOver = Trip.KeepAsk(1, DropOf("Snowball", 101));
+        Check(whole == null && parts == null && over?.Contains(snowMark) == true && partsOver?.Contains(snowMark) == true && twoStacks == null && twoOver?.Contains(snowMark) == true && UnusedTripScene.AIPlayerSpikeMod.Errors.Count == 0,
+            "DEEP-7 a drop of a stack in the bag, whole or in two steps or over two stacks: the ones kept in a chest are not asked about; of one more than the bag holds: asked: " + whole + " / " + parts + " / " + over);
+        // a drop that names its slot takes from the same stack
+        bag.Remove(7); SnowAnew(); string named = Trip.KeepAsk(2, DropOf("Snowball", 50, 4), DropOf("Snowball", 39)), last = Trip.KeepAsk(3, DropOf("Snowball", 50), DropOf("Snowball", 39, 4), DropOf("Snowball", 1));
+        SnowAnew(); string namedOver = Trip.KeepAsk(1, DropOf("Snowball", 90, 4)); bag[7] = Snow(11); SnowAnew(); string beside = Trip.KeepAsk(1, DropOf("Snowball", 90, 4)), besideOver = Trip.KeepAsk(2, DropOf("Snowball", 89, 4), DropOf("Snowball", 12));
+        Check(named == null && last?.Contains(snowMark) == true && namedOver?.Contains(snowMark) == true && beside == null && besideOver?.Contains(snowMark) == true && UnusedTripScene.AIPlayerSpikeMod.Errors.Count == 0,
+            "DEEP-7 a drop that names a slot leaves less of that stack to the next, one that names none leaves less to it: asked only when the steps together are more than the bag holds: " + named + " / " + last);
     }
 
     // the bag slots a salvage or drop step names hold what the report showed, or the step does not start
@@ -457,6 +472,53 @@ public static partial class UnusedTests
             "SLOTS-10 a report says where the pieces are now, for the steps an answer left out too, and no slot once none is in the bag: " + moved + " / " + gone + " / " + goalGone);
     }
 
+    // a repair, a reinforcement, an upgrade and a use go for the piece the report showed too
+    static void SlotsOtherActs()
+    {
+        var bag = UnusedTripScene.AIInventory.Bag;
+        UnusedTripScene.ContainedObjectsBuffer Snow(int n, int variation = 0) => new UnusedTripScene.ContainedObjectsBuffer { objectID = UnusedTripScene.ObjectID.Snowball, amount = n, variation = variation };
+        PlanStep On(string mode, string item, int slot, params int[] slots) => new PlanStep("maintain", item, -1, slot: slot, mode: mode) { Slots = slots.Length > 0 ? slots : null };
+        int Drawn(PlanStep st) { var c = st.Copy(); AISlotPins.Draw(c); return c.Slot; }
+        // the bag is sorted, and other things of the same kinds come to the slots they were in
+        TripBase(out _); bag[12] = Sword(40); bag[13] = Tin(50); bag[35] = Snow(5); Trip.Report(); var look = new SlotLook(); Watch(look);
+        var l = Trip.Answered(On("repair", "CopperSword", 12), On("reinforce", "CopperSword", 12), On("repair", null, 13), On("repair", null, -1, 12, 13, 30), new PlanStep("use", "Snowball", 1, slot: 35),
+            On("upgrade", "CopperSword", 12), On("reinforce", "CopperSword", 12), DropOf("Snowball", 1, 35), On("reinforce", "CopperSword", 13), On("recover", "CopperSword", 12));
+        bag[20] = bag[12]; bag[21] = bag[13]; bag[3] = bag[35]; bag[12] = Sword(90); bag[13] = Tin(80); bag[35] = Snow(7, 1); bag[30] = Tin(5); Watch(look);
+        Check(AISlotPins.SlotNow(l[0]) == 20 && AISlotPins.SlotNow(l[1]) == 20 && AISlotPins.SlotNow(l[2]) == 21 && AISlotPins.SlotsNow(l[3]).SequenceEqual(new[] { 20, 21, 30 }) && AISlotPins.SlotNow(l[4]) == 3 && AISlotPins.SlotNow(l[5]) == 20
+            && l.Take(6).All(st => Trip.WhyNot(st) == null && AISlotPins.ForGoal(st) == null) && Drawn(l[0]) == 20 && Drawn(l[4]) == 3 && l[0].Slot == 12
+            && AIGearWear.RepairPlanCovers(20, "CopperSword", false, false, -1, null, null, new[] { l[0] }, 0) && !AIGearWear.RepairPlanCovers(12, "CopperSword", false, false, -1, null, null, new[] { l[0] }, 0),
+            "SLOTS-11 a sort after the report: a repair, a reinforcement, an upgrade and a use start at the slot their piece is in now; a slot empty in the report stays as it is");
+        Check(AISlotPins.SlotNow(l[7]) == 35 && Drawn(l[7]) == 35 && Trip.WhyNot(l[7])?.StartsWith("칸 35: ") == true && l[6].SlotPins == null && l[8].SlotPins == null && l[9].SlotPins == null,
+            "SLOTS-11 a drop still looks at the slot it named; a step after an upgrade of its slot, one whose item was not there, and a recover are the start check's alone");
+        // it leaves the bag and its like comes to its slot
+        bag.Remove(20); bag.Remove(3); Watch(look); bag[20] = Sword(40); bag[3] = Snow(5); Watch(look); Maint.Put(l[0].SlotPins[0], Sword(40));
+        Check(new[] { l[0], l[1], l[3], l[4], l[5] }.All(st => Trip.WhyNot(st)?.Contains("가방에 없음") == true && !Trip.WhyNot(st).Contains("분해")) && Trip.WhyNot(l[2]) == null && Drawn(l[0]) == -1,
+            "SLOTS-12 a piece gone from the bag is not replaced by one of its kind, put into the salvage station or not: " + Trip.WhyNot(l[0]) + " / " + Trip.WhyNot(l[4]));
+        // blocked, the bag sorted while the plan is held, kept
+        TripBase(out _); bag[12] = Sword(40); bag[35] = Snow(5); Trip.Report(); look = new SlotLook(); Watch(look);
+        l = Trip.Answered(new PlanStep("use", "Snowball", 1, slot: 35), On("reinforce", "CopperSword", 12)); Trip.S.Plan.Set("llm:grok#1", l); Trip.S.Delivery = null;
+        Trip.S.Plan.Hold(new StepResult { Outcome = "blocked" }, 1f); bag[20] = bag[12]; bag[3] = bag[35]; bag.Remove(12); bag.Remove(35); Watch(look); Trip.S.Plan.ResumeHeld();
+        Check(ReferenceEquals(Trip.S.Plan.RestartStep, l[0]) && AISlotPins.SlotNow(l[0]) == 3 && AISlotPins.SlotNow(l[1]) == 20 && l.All(st => Trip.WhyNot(st) == null) && UnusedTripScene.AIPlayerSpikeMod.Errors.Count == 0,
+            "SLOTS-13 a held step started again goes for its piece at its slot now");
+    }
+
+    // the same use is taken again while it runs, its piece swapped into the hotbar until it ends
+    static void SlotsUseSwapped()
+    {
+        var bag = UnusedTripScene.AIInventory.Bag;
+        TripBase(out _); bag[35] = Sword(40); bag[2] = Tin(50); Trip.Report(); var look = new SlotLook(); Watch(look);
+        PlanStep Use(string item, int slot) => new PlanStep("use", item, 3, slot: slot);
+        var l = Trip.Answered(Use("CopperSword", 35), Use("TinSword", 2), Use("CopperSword", 20));
+        (bag[35], bag[2]) = (bag[2], bag[35]); Watch(look); (int from, int to) swap = (35, 2), none = (-1, -1);
+        Trip.Report(); var during = Trip.Answered(Use("CopperSword", 2), Use("CopperSword", 35));   // a report made meanwhile: the bag shows 2, the goal says 35
+        Check(AISlotPins.GoalSlot(l[0], swap) == 35 && AISlotPins.GoalSlot(during[0], swap) == 35 && during[1].SlotPins == null && AISlotPins.GoalSlot(during[1], swap) == 35,
+            "SLOTS-14 the use whose piece the running use holds in the hotbar is set at the slot the goal has: it goes on");
+        bag.Remove(2); Trip.S.Plan.Set("llm:grok#1", l); Watch(look);
+        Check(l[0].SlotPins[0].Out && AISlotPins.GoalSlot(l[0], swap) == 35, "SLOTS-14 used up in the hotbar: still the slot the goal has");
+        Check(AISlotPins.GoalSlot(l[1], swap) == 2 && AISlotPins.GoalSlot(l[2], swap) == 20 && AISlotPins.GoalSlot(l[0], none) == 2,
+            "SLOTS-14 the thing it put aside is set at the slot it comes back to; a slot of neither, and a piece a sort moved, as they are");
+    }
+
     static void DeepWiring()
     {
         string pl = BagTidyTests.Src("AIPlanner.cs"), un = BagTidyTests.Src("AIPlanner.Unused.cs"), rg = BagTidyTests.Src("AIReportGather.cs"), mf = BagTidyTests.Src("AIMaintenance.Facts.cs"), ma = BagTidyTests.Src("AIMaintenance.cs"), sa = BagTidyTests.Src("AIMaintenance.Salvage.cs");
@@ -466,8 +528,9 @@ public static partial class UnusedTests
         int pin = set.IndexOf("if (steps != null) PinSlots(steps);", StringComparison.Ordinal);
         Check(pin > 0 && pin < set.IndexOf("reject = CheckReason(", StringComparison.Ordinal)
             && BagTidyTests.Src("AIPlanner.Delivery.cs").Contains("BagShown = BagSlotsNow(server, player),") && start.Contains("where, slots, all, st.From) ?? SlotPinWhy(server, player, st);") && start.Contains("where, keep, slot, st.GearSet) ?? SlotPinWhy(server, player, st);")
+            && BagTidyTests.Body(pl, "private static void SetGoalFrom(").Contains("pins != null ? st.Slot : GoalSlot(server, player, st)") && pl.Contains("previousGoal.slot == GoalSlot(server, player, steps[0])")
             && pl.Contains("S.DeepOn = false; S.DeepAsked.Clear();"),
-            "SLOTS wiring: the report's bag goes with its delivery and onto the steps before they are checked; a salvage or drop is compared when it is checked and when it starts");
+            "SLOTS wiring: the report's bag goes with its delivery and onto the steps before they are checked; a step that names slots is compared when it is checked and when it starts, and its goal is set at the slots now");
         int tidy = rg.IndexOf("F.BagTidyDraft = AIPlanner.BagTidyGather(", StringComparison.Ordinal), deep = rg.IndexOf("F.DeepGear = AIPlanner.DeepGearGather(server, player);", StringComparison.Ordinal);
         Check(tidy > 0 && deep > tidy && mf.Contains("Deep = f.DeepGear,") && un.Contains("AIUnusedGearFacts.ReadMine(server, player, Entity.Null, out var unusedChests);"), "DEEP wiring: every report's list is made after the gear question, from the member's own bag, into the gear facts");
         int match = ma.IndexOf("AIPlanner.UnusedMatch(world, player, chests: true);", StringComparison.Ordinal);

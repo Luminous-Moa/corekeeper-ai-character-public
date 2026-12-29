@@ -58,6 +58,7 @@ internal static partial class TestGroups
         ("GRR", GraveRepeatTests.Run),   // 무덤 회수 되풀이 2026-11-16: downs at one grave counted; (라): 3 → the brief's rule, 6 → refused
         ("GRW", GraveRecoverWaitTests.Run),   // 무덤 회수 착각 2026-11-23: the pickup wait, recovered = lost ∩ gain since before the hit, recovered / missing in the report, PlayerGrave not listed
         ("GP", GravePickupNoticeTests.Run),
+        ("IR", ItemReceivedNoticeTests.Run),
         ("GRA", GraveAskTests.Run),   // 무덤 도움 요청 (라) 2026-11-16: open_requests, the help say once in 5 minutes or until the host replies
     };
 

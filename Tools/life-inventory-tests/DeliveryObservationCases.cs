@@ -169,6 +169,21 @@ static partial class Program
         Check(skill.Status == SkillStatus.Failed && !AIInventory.GoalDone(world, sender, out _),
             "other player's captured pickup cannot be credited to recipient's incidental gain");
 
+        // Cancelled third-party pull followed by designated recipient pickup confirms normal delivery (no false intercept).
+        (world, sender, bag, recipient, receiverBag, skill) = DeliverySetup();
+        bag[12] = default;
+        floor = ArmorFloor(world, 312, recipient, captureSource: false);
+        world.GetOrCreateSystemManaged<InventoryDeliverySourceObservationSystem>().TestUpdate();
+        world.EntityManager.Put(floor, new PickUpItemCD { targetEntity = new Entity { Index = 8 }, state = PickUpItemState.IsBeingPickedUp });
+        world.GetOrCreateSystemManaged<InventoryDeliveryObservationSystem>().TestUpdate();
+        world.EntityManager.Put(floor, new PickUpItemCD { targetEntity = recipient, state = PickUpItemState.HasBeenPickedUp });
+        world.GetOrCreateSystemManaged<InventoryDeliveryObservationSystem>().TestUpdate();
+        world.EntityManager.Remove(floor);
+        receiverBag[0] = Item(ObjectID.CopperBreastArmor, 1, 75);
+        skill.Tick(world, sender, 1);
+        Check(skill.Status == SkillStatus.Done && AIInventory.GoalDone(world, sender, out _),
+            "cancelled third-party pull followed by designated recipient pickup confirms normal delivery");
+
         (world, sender, bag, recipient, receiverBag, skill) = DeliverySetup();
         bag[12] = default;
         ArmorFloor(world, 302, recipient, false);

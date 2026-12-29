@@ -34,12 +34,20 @@ namespace FarmPlotScene
     {
         public static readonly HashSet<int2> DugTiles = new HashSet<int2>();
         public static readonly HashSet<int2> WateredTiles = new HashSet<int2>();
-        public static readonly Dictionary<int2, int> CropTiles = new Dictionary<int2, int>();
+        public struct Crop { public bool ripe; public float left; }
+        public static readonly Dictionary<int2, Crop> CropTiles = new Dictionary<int2, Crop>();
         public static readonly Dictionary<string, List<int2>> AreaMap = new Dictionary<string, List<int2>>(StringComparer.Ordinal);
         public static bool IsDug(AITileReader tr, int2 t) => DugTiles.Contains(t);
         public static bool IsWatered(AITileReader tr, int2 t) => WateredTiles.Contains(t);
-        public static Dictionary<int2, int> CropsInView(World server, float3 pos) => CropTiles;
+        public static Dictionary<int2, Crop> CropsInView(World server, float3 pos) => CropTiles;
+        public static float SecondsLeft(Crop c, bool watered) => c.ripe ? 0f : watered ? c.left : -1f;
         public static List<int2> AreaTiles(string where) => AreaMap.TryGetValue(where ?? "", out var l) ? new List<int2>(l) : new List<int2>();
+    }
+
+    public static class AIFarmRoots
+    {
+        public static readonly HashSet<int2> RootTiles = new HashSet<int2>();
+        public static bool Covered(AITileReader tr, int2 t, bool inView, bool crop) => AIFarmRootRule.Covered(inView, RootTiles.Contains(t), crop);
     }
 
     public static class AIObjects
@@ -136,6 +144,8 @@ namespace FarmPlotScene
             AIFarm.WateredTiles.Clear();
             AIFarm.CropTiles.Clear();
             AIFarm.AreaMap.Clear();
+            AIFarmRoots.RootTiles.Clear();
+            Time.realtimeSinceStartup = 100f;
             AIObjects.BlockedTiles.Clear();
             AIObjects.OccupiedTiles.Clear();
             AIObjects.ThrowOnRead = false;
