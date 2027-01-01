@@ -42,7 +42,7 @@ public static partial class AIPlanner
     internal static void CoopMemberLeft(string memberId, float now)
     {
         if (string.IsNullOrEmpty(memberId)) return;
-        _coopBoard.OnMemberLeft(memberId, now);
+        _coopBoard.OnMemberLeft(memberId, now, CollectOnlineIds());
         _mentionWake.OnMemberLeftHold(memberId);
         var a = AIAgent.ById(memberId);
         var st = a != null ? a.Peek<State>(AISlot.Planner) : null;
@@ -338,13 +338,20 @@ public static partial class AIPlanner
         return false;
     }
 
+    private static bool HasBlockingPendingCoopAlert()
+    {
+        foreach (var ev in S.CoopAlert.Pending)
+            if (ev.EventKind != "notified" || ev.Urgent) return true;
+        return false;
+    }
+
     private static bool CoopHeldCurrent(InFlightReport d, float now)
     {
         // Gather has already moved the report's alerts from Pending to InFlight.
         RefreshCoop(d.CoopServer, AIAgent.Cur?.Id, now, false, out var currentBatch);
         var current = currentBatch?.Notices;
         var sentNotices = d.CoopShown?.Notices;
-        if (!Watching || AIBrain.InCombatNow || !S.CoopAlert.HasInFlight || S.CoopAlert.HasPending) return false;
+        if (!Watching || AIBrain.InCombatNow || !S.CoopAlert.HasInFlight || HasBlockingPendingCoopAlert()) return false;
         if (sentNotices != null)
             foreach (var sent in sentNotices)
                 if (current == null || !current.Exists(n => n.Change == sent.Change))
@@ -489,7 +496,26 @@ public static partial class AIPlanner
         }
     }
 
-    private static void ApplyCoop(
+    private readonly struct CoopNotifyScope : IDisposable
+    {
+        private readonly World server;
+        private readonly string decision;
+        private readonly bool talkOnly, refusedAll;
+        private readonly float now;
+
+        public CoopNotifyScope(World server, string decision, bool talkOnly, bool refusedAll, float now)
+        {
+            this.server = server;
+            this.decision = decision;
+            this.talkOnly = talkOnly;
+            this.refusedAll = refusedAll;
+            this.now = now;
+        }
+
+        public void Dispose() => FlushDeferredCoopNotify(server, decision, talkOnly, refusedAll, now);
+    }
+
+    private static CoopNotifyScope ApplyCoop(
         World server,
         Entity player,
         List<CoopInput> inputs,
@@ -500,32 +526,108 @@ public static partial class AIPlanner
     {
         _ansCoopTxn = null;
         var cur = AIAgent.Cur;
-        if (cur == null || inputs == null || inputs.Count == 0) return;
+        if (cur == null || inputs == null || inputs.Count == 0) return default;
 
-        _ansCoopTxn = AICoopApply.ApplyBatch(
-            _coopBoard,
-            cur.Id,
-            cur.Name,
-            inputs,
-            decision,
-            talkOnly,
-            refusedAll,
-            CollectOnlineMembers(),
-            now,
-            ResolveMemberId,
-            ValidateCoopItem,
-            (string w, out int gx, out int gy) => TryResolveActiveGrave(server, w, out gx, out gy),
-            AITimelineSeq.Next,
-            NoteRejected,
-            (op, res) => AIPlayerSpikeMod.Log($"COOP {cur.Name}: {op} [{res.RequestId}] applied"),
-            why => AIPlayerSpikeMod.Log($"COOP {cur.Name}: refused notice sent ({why})"));
+        var notifyOps = new List<CoopInput>();
+        var nonNotifyOps = new List<CoopInput>();
+        for (int i = 0; i < Math.Min(2, inputs.Count); i++)
+        {
+            var ci = inputs[i];
+            if (string.Equals((ci?.Op ?? "").Trim(), "notify", StringComparison.OrdinalIgnoreCase)) notifyOps.Add(ci);
+            else nonNotifyOps.Add(ci);
+        }
+        if (nonNotifyOps.Count > 0)
+            _ansCoopTxn = AICoopApply.ApplyBatch(_coopBoard, cur.Id, cur.Name, nonNotifyOps, decision, talkOnly,
+                refusedAll, CollectOnlineMembers(), now, ResolveMemberId, ValidateCoopItem,
+                (string w, out int gx, out int gy) => TryResolveActiveGrave(server, w, out gx, out gy),
+                AITimelineSeq.Next, NoteRejected,
+                (op, res) => AIPlayerSpikeMod.Log($"COOP {cur.Name}: {op} [{res.RequestId}] applied"),
+                why => AIPlayerSpikeMod.Log($"COOP {cur.Name}: refused notice sent ({why})"));
+        if (notifyOps.Count > 0)
+        {
+            _ansCoopTxn ??= new CoopApplyTxn { ActorId = cur.Id, ActorName = cur.Name, Online = CollectOnlineMembers() };
+            _ansCoopTxn.PendingNotifies = notifyOps;
+        }
         if (decision != "set") LinkEscortGrave(server);
+        return notifyOps.Count > 0 ? new CoopNotifyScope(server, decision, talkOnly, refusedAll, now) : default;
+    }
+
+    private static void MarkCoopNotifyOutcome(bool goalChanged, bool urgentTransition)
+    {
+        if (_ansCoopTxn == null) return;
+        _ansCoopTxn.NotifyGoalChanged = goalChanged;
+        _ansCoopTxn.NotifyUrgentTransition = urgentTransition;
+        _ansCoopTxn.NotifyArmed = true;
+    }
+
+    private static void MarkCoopNotifySetOutcome(World server, Entity player, List<PlanStep> steps)
+    {
+        if (_ansCoopTxn?.PendingNotifies == null || _ansCoopTxn.PendingNotifies.Count == 0) return;
+        var goal = AIGoals.Goal;
+        var previous = S.Plan.Owns(goal?.source) ? S.Plan.Current : null;
+        var step = steps != null && steps.Count > 0 ? steps[0] : null;
+        // Keep omitted targets omitted even when the running goal has resolved a tile.
+        bool changed = AICoopBoard.IsSetStepGoalChanged(
+            previous != null ? previous.Do : goal != null && goal.IsReal ? AIGoalKinds.Of(goal.kind)?.WireName : "",
+            previous != null ? previous.Item : goal == null || goal.item == ObjectID.None ? null : goal.item.ToString(),
+            previous != null ? previous.Where : goal?.where, previous != null ? previous.Mode : goal?.mode,
+            step, ResolveMemberId, AITeammates.NormalizeTargetWhere);
+        bool urgent = changed && (string.Equals(step.Do, "home", StringComparison.OrdinalIgnoreCase)
+            || IsBossRetreatStep(server, player, step));
+        MarkCoopNotifyOutcome(changed, urgent);
+    }
+
+    private static CoopNotifyContext BuildCoopNotifyContext(World server, string actorId, IList<CoopInput> notifyOps,
+        bool goalChanged, bool urgentTransition)
+    {
+        var senders = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (var ev in S.CoopAlert.InFlight)
+        {
+            if (ev.EventKind != "notified" || string.IsNullOrEmpty(ev.RequestId) || string.IsNullOrEmpty(ev.ActorId)) continue;
+            if (!senders.TryGetValue(ev.RequestId, out var ids))
+                senders[ev.RequestId] = ids = new HashSet<string>(StringComparer.Ordinal);
+            ids.Add(ev.ActorId);
+        }
+
+        var peers = new Dictionary<string, CoopProgressView>(StringComparer.Ordinal);
+        bool hasMePos = TryReadMemberSpatial(server, actorId, out var myPos, out _);
+        void ReadPeer(CoopRequest req, string id)
+        {
+            if (id != actorId && !peers.ContainsKey(id))
+                peers[id] = ReadCoopProgress(server, req, id, actorId, hasMePos, myPos);
+        }
+        foreach (var op in notifyOps)
+        {
+            var req = _coopBoard.FindRequest(op.Id?.Trim());
+            if (req?.State != CoopState.Active) continue;
+            ReadPeer(req, req.ById);
+            foreach (var id in req.Partners()) ReadPeer(req, id);
+        }
+        return new CoopNotifyContext { GoalChanged = goalChanged, UrgentTransition = urgentTransition,
+            Peers = peers, InFlightNotifiedSenders = senders };
+    }
+
+    private static void FlushDeferredCoopNotify(World server, string decision, bool talkOnly, bool refusedAll, float now)
+    {
+        var txn = _ansCoopTxn;
+        if (txn == null || !txn.NotifyArmed || txn.PendingNotifies == null || txn.PendingNotifies.Count == 0) return;
+        var notifyOps = txn.PendingNotifies;
+        txn.PendingNotifies = null;
+        txn.NotifyArmed = false;
+        var ctx = BuildCoopNotifyContext(server, txn.ActorId, notifyOps, txn.NotifyGoalChanged, txn.NotifyUrgentTransition);
+        AICoopApply.ApplyBatch(_coopBoard, txn.ActorId, txn.ActorName, notifyOps, decision, talkOnly, refusedAll,
+            txn.Online ?? CollectOnlineMembers(), now, ResolveMemberId, ValidateCoopItem, null, AITimelineSeq.Next,
+            NoteRejected, (op, res) =>
+            {
+                string outcome = res.DeliveredCount == 0 ? "absorbed" : "applied";
+                AIPlayerSpikeMod.Log($"COOP {txn.ActorName}: notify [{res.RequestId}] {outcome} (delivered={res.DeliveredCount}, followFiltered={res.FilteredFollowCount}, echoSuppressed={res.SuppressedEchoCount})");
+            }, notifyCtx: ctx);
     }
 
     private static void RollbackCoopCommit(float now)
     {
         var txn = _ansCoopTxn;
-        _ansCoopTxn = null;
+        MarkCoopNotifyOutcome(false, false);
         if (txn == null || !txn.HasCommittedOp) return;
         AICoopApply.RollbackCommit(
             _coopBoard,
@@ -533,6 +635,8 @@ public static partial class AIPlanner
             now,
             NoteRejected,
             why => AIPlayerSpikeMod.Log($"COOP {txn.ActorName}: rollback refused notice sent ({why})"));
+        txn.HasCommittedOp = false;
+        txn.SnapBefore = null;
         AIPlayerSpikeMod.Log($"COOP {txn.ActorName}: rolled back accept commitment because paired set goal was not accepted");
     }
 

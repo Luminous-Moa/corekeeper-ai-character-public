@@ -42,16 +42,16 @@ public static class FarmDefectTests
         bool kinds = !AINoProgress.Counted("farmwait") && !AINoProgress.Counted("continue", "farmwait:3,0");
         Program.Check(refine && kinds, $"FD1d. farmwait under a farm goal with a follow: the plain wait goes, farmwait stays ({refine}); a wait for the no-progress watch ({kinds})");
         // the game side
-        string farm = Src("AIFarm.cs"), acts = Src("AIFarm.Acts.cs").Replace("\r\n", "\n"), script = Src("AIBrain.FarmScript.cs"), act = Src("AIActions.cs");
+        string farm = Src("AIFarm.cs"), script = Src("AIBrain.FarmScript.cs"), act = Src("AIActions.cs");
+        var emptyMethod = RoslynRules.FindMethod(RoslynRules.Parse("AIFarm.cs"), "EmptyFacts");
         bool wire = script.Contains("var waters = AIFarm.FillWaterWalkOrder(o.pos, snap);")
             && farm.Contains("return AIFarmPlotOrder.WaterOrder(far, snap.plots > 0 ? FieldCentre(me) : AIBase.BaseTile, me.xz, far.Count);")
             && script.Contains("var fw = AIFarm.HarvestWaitForScript(server, o.pos, snap, request, out int wSec);") && farm.Contains("var c = HarvestWait(w, me, snap, request);")
             && farm.Contains("int sec = AIFarmPlotOrder.FarmWait(next);")
             && farm.Contains("kind = \"farmwait\", key = $\"farmwait:{at.x},{at.y}\", tile = at, waitSeconds = sec, progress = true, life = request.Copy() };")
-            && farm.Contains("if (!AIFarmPlotOrder.EmptyStepAsked(request.Mode, request.Item, n)) return false;") && farm.Contains("if (!AIFarmPlotOrder.EmptyVerdict(x, out string code, out hold)) return false;")
+            && RoslynRules.HasCall(emptyMethod, "AIFarmPlotOrder.EmptyStepAsked") && RoslynRules.HasCall(emptyMethod, "AIFarmPlotOrder.EmptyVerdict")
             && farm.Contains("if (!request.MatchesGoal || !(request.Goal is AIGoal)) return null;")   // re-review 4: HarvestWait waits for an area step too
-            && acts.Contains("NoteEmptyAct(request, snap, me, code ?? \"\", why ?? \"\", actKey);\n        EmptyActWrite(w, p, actKey);")
-            && script.Contains("AIFarm.RecordEmptyActNow(server, player, effReq, box.Snap, box.ObsPos, d.EmptyActCode, d.BlockedWhy, f?.EmptyActKey ?? \"\");")
+            && RoslynRules.HasCall(RoslynRules.FindMethod(RoslynRules.Parse("AIBrain.FarmScript.cs"), "FarmScriptApply"), "AIFarm.RecordEmptyActNow")
             && act.Contains("[\"farmwait\"] = new AIAction { Make = c => new WaitSkill(c.waitSeconds) { Key = c.key }, Stale = (w, p, c) => AIFarm.WaitStale(w, p, c) },");
         Program.Check(wire, $"FD1e. the game side: fill walk, harvest wait, the empty step's activity record (the farm script records it and writes it once), the farmwait action (wiring {wire})");
         // (f) a can to fill: one rule for every walk to water — the fill walk and the remembered water's tile walk;
@@ -197,11 +197,11 @@ public static class FarmDefectTests
         AIFarmPlotOrder.AreaHoe(area, t => { asked.Add(t); return plotOk.Contains(t); }, t => avoid.Contains(t), out int left, out int held);
         bool range = asked.Count == 4 && asked.TrueForAll(area.Contains) && left == 2 && held == 1;
         string farm = Src("AIFarm.cs");
+        var emptyMethod = RoslynRules.FindMethod(RoslynRules.Parse("AIFarm.cs"), "EmptyFacts");
         bool wire = farm.Contains("AIFarmPlotOrder.AreaHoe(area, t => NewPlotOk(server, player, tr, blocked, me, t), t => { bool a = IsFarmHeld(\"hoe\", t, designated); if (a) held.Add(t); return a; }, out left, out _);")
             && farm.Contains("using (AIFrameProf.S(\"farm.area\")) end = AreaJudge(server, player, null, out fact);")
-            && farm.Contains("var read = new ExactRead { snap = snap, eligible = eligibleCount, held = held ?? new List<int2>() };")
-            && farm.Contains("if (read != null && read.eligible >= 0) { n = read.eligible; held = read.held ?? new List<int2>(); }")
-            && farm.Contains("var snap = read?.snap ?? Take(w, p, me);");
+            && !RoslynRules.HasCall(emptyMethod, "Eligible") && !RoslynRules.HasCall(emptyMethod, "Take")
+            && !RoslynRules.HasCall(emptyMethod, "ReadGroundCuts");
         Program.Check(range && wire, $"FDM3. the hoe area end asks each area tile once and nothing else ({asked.Count} asked, left {left}, held {held}); GoalDone's reads in farm.area, EmptyFacts reuses the script build's snapshot and count (wiring {wire})");
     }
 
@@ -413,9 +413,9 @@ public static class FarmDefectTests
             $"FDE1. FieldToWalk: all out of view -> the centre plot ({centre.x},{centre.y}) {walk}, not the nearest out of view ({nearest[0].x},{nearest[0].y}) {notNearest}; one in view / no plot -> none {partSeen}; old and new Away agree {same}; Away only with hoeAway or a step but fill, plots > 0 and the whole area out of view, told as 'away' without a hold {awayRows}");
         // the product's call: EmptyFacts asks FieldOutOfViewForScript over FieldTiles x where x GoalWhere, and its 'away' words name that centre
         string farm = Src("AIFarm.cs").Replace("\r\n", "\n"), script = Src("AIBrain.FarmScript.cs");
-        int ef = farm.IndexOf("private static bool EmptyFacts(", StringComparison.Ordinal);
-        string empty = ef < 0 ? "" : farm.Substring(ef, Math.Max(0, farm.IndexOf("private static List<SeedSlot> SeederSlots(", ef, StringComparison.Ordinal) - ef));
         var farmRoot = RoslynRules.Parse("AIFarm.cs");
+        var describe = RoslynRules.FindMethod(farmRoot, "EmptyFacts");
+        string empty = describe.ToFullString();
         string fov = RoslynRules.FindMethod(farmRoot, "FieldOutOfViewForScript").ToFullString().Replace("\r\n", "\n");
         bool call = empty.Contains("Away = hoeAway || (request.Mode != \"fill\" && snap.plots > 0 && FieldOutOfViewForScript(request, me, out field, out _)),")
             && empty.Contains("bool hoeAway = DesignatedHoeEmpty(request, out string hoeAwayWhy);")
@@ -440,18 +440,16 @@ public static class FarmDefectTests
         bool writers = noteCalls == 1 && RoslynRules.FindMethod(farmRoot, "NotePlotsChecked").ToFullString().Contains("S.checkedPlots.Note(step, inViewPlots, now,")
             && noWayCalls == 1 && RoslynRules.FindMethod(farmRoot, "NoteUncheckedNoWay").ToFullString().Contains("S.checkedPlots.NoteNoWay(")
             && empty.Contains("int checkedN = S.checkedPlots.Count(step, nowT), noWay = S.checkedPlots.NoWay(step, nowT);")
-            && empty.Contains("이 단계에서 확인한 밭 {checkedN}칸 모두 할 칸 없음");
+            && empty.Contains("이 단계에서 확인한 밭 {checkedN}칸에 {(request.Mode == \"harvest\" ? \"거둘\" : request.Mode == \"plant\" ? \"심을\" : \"물 줄\")} 칸 없음")
+            && empty.Contains("보이는 빈 칸 {snap.empty.Count}칸은 아직 심지 않음");
         Program.Check(counts && writers, $"FDE3. the checked plots told equal the plots written: 3 + 2 overlapping + 1 no way -> 4 checked, 1 no way {counts}; one Note (NotePlotsChecked) and one NoteNoWay writer, EmptyFacts reads their count ({noteCalls}, {noWayCalls}) {writers}");
-        // read-only: the script's pick reads the facts with recordAct false and the unchecked plots without a note; the one record is
-        // RecordEmptyActNow (its note, then its write) at the script's end
-        string read = RoslynRules.FindMethod(farmRoot, "ReadEmptyFactsForScript").ToFullString();
-        string unchecked_ = RoslynRules.FindMethod(farmRoot, "UncheckedPlotsReadOnly").ToFullString();
-        int efCalls = System.Text.RegularExpressions.Regex.Matches(farm, @"[^ ]EmptyFacts\(w, p,").Count;
-        bool readOnly = read.Contains("EmptyFacts(w, p, me, effReq, read, out string eKey, out string eText, out _, recordAct: false)") && efCalls == 1
-            && !read.Contains("NoteEmptyAct(") && !read.Contains("EmptyActWrite(") && !read.Contains("RecordEmptyActNow(")
-            && !unchecked_.Contains(".Note(") && !unchecked_.Contains("NoteNoWay(")
-            && empty.Contains("if (recordAct) NoteEmptyAct(") && empty.Contains("if (recordAct && code == \"0\" && request.Mode == \"plant\") NoteEmptyGroundMismatch(")
-            && !script.Contains("AIFarm.EmptyActWrite(") && script.Contains("AIFarm.RecordEmptyActNow(server, player, effReq, box.Snap, box.ObsPos, d.EmptyActCode, d.BlockedWhy, f?.EmptyActKey ?? \"\");");
-        Program.Check(readOnly, $"FDE4. read-only: ReadEmptyFactsForScript is EmptyFacts' one caller with recordAct false and no note or write, UncheckedPlotsReadOnly notes nothing; the record is the script's RecordEmptyActNow ({efCalls} caller) {readOnly}");
+        var read = RoslynRules.FindMethod(farmRoot, "ReadEmptyFactsForScript");
+        var uncheckedPlots = RoslynRules.FindMethod(farmRoot, "UncheckedPlotsReadOnly");
+        bool readOnly = RoslynRules.CountCalls(farmRoot, "EmptyFacts") == 1 && RoslynRules.HasCall(read, "EmptyFacts")
+            && !RoslynRules.HasCall(uncheckedPlots, "Note") && !RoslynRules.HasCall(uncheckedPlots, "NoteNoWay");
+        foreach (var method in new[] { read, describe })
+            readOnly &= !RoslynRules.HasCall(method, "NoteGroundMismatch") && !RoslynRules.HasCall(method, "RecordEmptyActNow")
+                && !RoslynRules.HasCall(method, "AIActLog.WriteNow");
+        Program.Check(readOnly, "FDE4. Empty step and unchecked plot reads do not write failure records directly");
     }
 }

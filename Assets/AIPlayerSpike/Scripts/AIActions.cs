@@ -58,6 +58,8 @@ public static class AIActions
         ["smeltwait"] = new AIAction { Make = c => AISmelt.Make(c), Stale = (w, p, c) => AISmelt.Stale(w, p, c) },
         ["sleep"] = new AIAction { Make = c => AIBed.Make(c), Stale = (w, p, c) => AIBed.Stale(w, p, c) },   // 2026-11-08 gap M2: a bed from the life tree
         ["root"] = new AIAction { Make = c => new RootSkill(c.tile), Stale = RootStale },
+        ["hoe_tile"] = new AIAction { Make = c => new HoeFloorSkill(AIHoeFloor.GatherRequest(c.tile, c.itemId, c.key)), Stale = HoeTileStale },
+        ["clear_floor"] = new AIAction { Make = c => AIClearFloor.Make(c), Stale = AIClearFloor.Stale },
         ["away"] = new AIAction { Make = c => c.key == KeepAwaySkill.FarKey ? new KeepAwaySkill(KeepAwaySkill.FarDist, KeepAwaySkill.FarSeconds, c.tile) { Key = KeepAwaySkill.FarKey, WorkKey = FailureWorkKeyFact.Plain(KeepAwaySkill.FarKey) } : new KeepAwaySkill(5f, 3f, c.tile), Stale = AwayStale },
         ["retreat"] = new AIAction { Make = c => new RetreatSkill(c.tile, string.IsNullOrEmpty(c.targetLabel) ? "코어 스폰 자리" : c.targetLabel, c.retreatInside, c.retreatRoute) },   // 단계 3: retreatInside = the point is inside the base
         ["continue"] = new AIAction { Stale = ContinueStale },
@@ -130,6 +132,18 @@ public static class AIActions
     {
         if (!RootSkill.IsRoot(new AITileReader(server), c.tile)) return "대상 큰 뿌리가 이미 없음";
         if (AIEdge.IsProtectedRoot(c.tile)) return "공용 기지 둘레·문 옆 큰 뿌리라 채집 불가";
+        return null;
+    }
+
+    private static string HoeTileStale(World server, Entity player, AICandidate c)
+    {
+        if (!AIHoeFloor.HasWorkingHoe(server, player)) return "자연 바닥을 캘 수 있는 괭이가 없음";
+        if (!AIHoeFloor.TryNaturalFloorAt(server, c.tile, out var tt, out int ts, out var oid, out bool immune))
+            return "대상 자연 바닥이 이미 없음";
+        if (immune) return AIMapWhy.ImmuneWallReason;
+        if (c.itemId != ObjectID.None && oid != c.itemId) return "대상 자연 바닥 종류가 바뀜";
+        if (c.tileType > 0 && (int)tt != c.tileType) return "대상 자연 바닥 종류가 바뀜";
+        if (c.tileset > 0 && ts != c.tileset) return "대상 자연 바닥 종류가 바뀜";
         return null;
     }
 

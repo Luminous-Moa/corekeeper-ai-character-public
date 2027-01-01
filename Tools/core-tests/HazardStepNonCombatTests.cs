@@ -56,8 +56,101 @@ internal static class HazardStepNonCombatTests
         CombatGuardScene.AITileReader.LayersFn = tiles;
     }
 
+    static void TestPassiveProjectileHold(bool inTail)
+    {
+        var hold = new AIHazardStep.NonCombatDodgeOut
+        {
+            Kind = AIHazardStep.NonCombatDodgeKind.Projectile, Hold = true, InTail = inTail, TellId = -1, ProjCount = 1
+        };
+        var gw = new CombatGuardScene.World();
+        var gp = new CombatGuardScene.Entity { Index = 1, Version = 1 };
+        SetupNonCombatScene(gw, GoalKind.Gather, hurtAt: -999f, hp: 200, maxHp: 300);
+        CombatGuardScene.AIBrain.ImmediateDodgeFn = () => hold;
+        var gather = new CombatGuardScene.AIGatherSkill();
+        CombatGuardScene.AIBody.Current = gather;
+        CombatGuardScene.AIMoveTacticClient.SetActiveBlockForTest(MoveTacticBlock.BreachFloor);
+        Program.Check(!CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 10f)
+            && CombatGuardScene.AIBody.Current == gather && CombatGuardScene.AIBody.StartSkillCalls == 0
+            && CombatGuardScene.AIMoveTacticClient.ActiveBlock == MoveTacticBlock.BreachFloor,
+            $"Passive hold must preserve gathering and safe breach_floor (tail={inTail})");
+
+        CombatGuardScene.AIContinuousHazard.PointHazardFn = _ => true;
+        bool started = CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 10.1f);
+        var escape = CombatGuardScene.AIBody.Current as CombatGuardScene.HazardStepSkill;
+        Program.Check(started && escape != null && escape.IsContHazardMode
+            && CombatGuardScene.AIBrain.CallNonCombatHazardTick(gw, gp, 10.2f)
+            && CombatGuardScene.AIBody.Current == escape && CombatGuardScene.AIBody.StartSkillCalls == 1,
+            $"Passive hold must allow continuous hazard escape to start and continue (tail={inTail})");
+        CombatGuardScene.AIBrain.Reset();
+
+        var hw = new HazardSkillScene.World();
+        var hp = new HazardSkillScene.Entity { Index = 1 };
+        HazardSkillScene.Scene.Reset();
+        var emergency = hold;
+        emergency.InTail = false;
+        emergency.TellId = 0;
+        foreach (var skill in new[] { HazardSkillScene.HazardStepSkill.ForProjectileDodge(), new HazardSkillScene.HazardStepSkill("foe") })
+        {
+            HazardSkillScene.AIBrain.ImmediateDodgeFn = () => emergency;
+            skill.Start(hw, hp, 20f);
+            var stop = skill.Tick(hw, hp, 20.05f);
+            bool protectedStop = skill.Status == HazardSkillScene.SkillStatus.Running && math.lengthsq(stop.move) == 0f;
+            HazardSkillScene.AIBrain.ImmediateDodgeFn = () => hold;
+            skill.Tick(hw, hp, 20.1f);
+            Program.Check(protectedStop && skill.Status == HazardSkillScene.SkillStatus.Done,
+                $"{skill.Name} must finish on the first passive hold after an emergency stop (tail={inTail})");
+        }
+
+        HazardSkillScene.AIBrain.ImmediateDodgeFn = () => hold;
+        HazardSkillScene.AIContinuousHazard.TileHazardFn = (x, y) => x == 0 && y == 0;
+        var cont = HazardSkillScene.HazardStepSkill.ForContinuousHazard(new int2(2, 0));
+        cont.Start(hw, hp, 21f);
+        Program.Check(cont.Tick(hw, hp, 21.05f).move.x > 0f && cont.Status == HazardSkillScene.SkillStatus.Running,
+            $"Passive hold must let the escape step leave hazardous ground (tail={inTail})");
+        HazardSkillScene.AIBrain.ImmediateDodgeFn = null;
+        var quiet = HazardSkillScene.HazardStepSkill.ForProjectileDodge();
+        quiet.Start(hw, hp, 22f);
+        quiet.Tick(hw, hp, 22.05f);
+        bool waiting = quiet.Status == HazardSkillScene.SkillStatus.Running;
+        quiet.Tick(hw, hp, 22.26f);
+        Program.Check(waiting && quiet.Status == HazardSkillScene.SkillStatus.Done,
+            "Loss of all threats must still allow the 0.20 second settling time");
+        HazardSkillScene.Scene.Reset();
+    }
+
+    static void TestContinuousHazardProjectileDetour()
+    {
+        HazardSkillScene.Scene.Reset();
+        var world = new HazardSkillScene.World();
+        var player = new HazardSkillScene.Entity { Index = 1 };
+        HazardSkillScene.CombatScriptSkill.RealWalk = true;
+        HazardSkillScene.AIContinuousHazard.TileHazardFn = (x, y) => x == 0 && y == 0;
+        var run = new HazardSkillScene.AIBrain.HoldRun { NonCombatProjHoldFrame = HazardSkillScene.Time.frameCount };
+        HazardSkillScene.AIBrain._cbRuns[HazardSkillScene.AIAgent.Cur.Id] = run;
+        var shots = run.NonCombatProjHoldProjs;
+        shots.Add(new LiveProjectile { Y = -1.4f, DirX = 1f, Radius = 0.5f, SpeedRead = true });
+        var p = CombatScriptParams.Default;
+        int side = 0;
+        bool active = AICombatRange.EvaluateLiveProjectiles(default, 0.3f, p.Walk, 0f, null, shots, ref side, out var live);
+        var hold = AIHazardStep.PickNonCombatDodge(0f, 0f, 0.3f, p.Walk, null, shots, live, active, null, null, p);
+        HazardSkillScene.AIBrain.ImmediateDodgeFn = () => hold;
+        float2 Filter(float2 move) => HazardSkillScene.AIBrain.FilterNonCombatProjectileMove(world, player, move, 10.05f);
+
+        var skill = HazardSkillScene.HazardStepSkill.ForContinuousHazard(new int2(-1, -1));
+        skill.Start(world, player, 10f);
+        var moveOut = Filter(skill.Tick(world, player, 10.05f).move);
+        Program.Check(AIHazardStep.IsPassiveProjectileHold(hold) && math.lengthsq(Filter(new float2(-1f, -1f))) == 0f
+            && skill.Status == HazardSkillScene.SkillStatus.Running && moveOut.x < -0.9f && math.abs(moveOut.y) < 1e-5f,
+            "A shot south of the damage floor must divert the southwest escape west through the final movement filter");
+        HazardSkillScene.Scene.Reset();
+    }
+
     public static void Run()
     {
+        TestContinuousHazardProjectileDetour();
+        TestPassiveProjectileHold(inTail: false);
+        TestPassiveProjectileHold(inTail: true);
+
         // ---- 1. NonCombatHazardTracker sliding 30s window, continuous damage latch, and quiet reset
         {
             var tr = default(NonCombatHazardTracker);

@@ -1158,6 +1158,11 @@ namespace CombatGuardScene
         }
         public static void End(string why) { On = false; EndCalls++; LastEndWhy = why ?? ""; }
     }
+    public static class AIGoals
+    {
+        public static int CheckSoonCalls;
+        public static void CheckSoon() => CheckSoonCalls++;
+    }
     public static class AIVitals
     {
         public static float LastHurtAt = -999f;
@@ -1251,6 +1256,7 @@ namespace CombatGuardScene
         public static MoveTacticBlock ActiveBlock = MoveTacticBlock.None;
         public static int CancelCalls, AbortCalls;
         public static string LastCancelWhy = "";
+        internal static int ActiveFledPushSpotIdForCurrent(float now) => -1;
         internal static MoveTacticBlock ActiveBlockForCurrent(float now) => ActiveBlock;
         internal static bool IsBreachFloorActiveForCurrent(float now) => ActiveBlock == MoveTacticBlock.BreachFloor;
         internal static void CancelActiveBlock(string why)
@@ -1291,6 +1297,9 @@ namespace CombatGuardScene
 
     public static partial class AIBrain
     {
+        private static void NonCombatFledPushSafetyTick(World server, Entity player, AICombatSense.Reads curSense, float now, bool contPointHazard) { }
+        private static void NonCombatYieldActiveMoveTactic(World server, Entity player, float now, string reason) { }
+
         public sealed class StateStub
         {
             public Preparation Preparation;
@@ -1560,8 +1569,15 @@ namespace HazardSkillScene
                 => AITileReader.ShutsLineFn != null && AITileReader.ShutsLineFn(x, y) ? FireCell.Wall : FireCell.Clear;
         }
         public sealed class Foe { public Entity E; public int Hp = 100; public float3 Pos; public float Dist; public float Zone = 2f; }
-        public sealed class Reads { public float3 Me; public int Hp = 100; public readonly List<Foe> Foes = new List<Foe>(); }
+        public sealed class Reads
+        {
+            public float3 Me;
+            public float MySlow = 1f, BodyRadius = 0.3f, ProjHitLagSec;
+            public int Hp = 100;
+            public readonly List<Foe> Foes = new List<Foe>();
+        }
         public static Reads Next = new Reads();
+        public static Reads Cur => Next;
         public static CombatGround NextGround;
         public static Reads Frame(World server, Entity player, float now) => Next;
         public static CombatGround Ground(World server, Entity player, Reads sense, float now)
@@ -1678,8 +1694,19 @@ namespace HazardSkillScene
         public static void LogError(string msg, Exception e) => Logs.Add("ERR:" + msg);
     }
 
-    public static class AIBrain
+    public sealed class AIAgent { public static readonly AIAgent Cur = new AIAgent(); public string Id = "ai"; }
+    public static class AICombatChoices { public const bool On = false; }
+    public static class Time { public const int frameCount = 1; }
+
+    public static partial class AIBrain
     {
+        const bool _inCombat = false;
+        internal sealed class HoldRun
+        {
+            public int NonCombatProjHoldFrame = -1;
+            public readonly List<LiveProjectile> NonCombatProjHoldProjs = new List<LiveProjectile>();
+        }
+        internal static readonly Dictionary<string, HoldRun> _cbRuns = new Dictionary<string, HoldRun>();
         public sealed class GoalStub { public GoalKind kind = GoalKind.None; }
         public static readonly GoalStub Goal = new GoalStub();
         public static int NoteNoneReobserveCalls;
@@ -1753,6 +1780,7 @@ namespace HazardSkillScene
             AIPlayerSpikeMod.Logs.Clear();
             AIBrain.Goal.kind = GoalKind.None;
             AIBrain.NoteNoneReobserveCalls = 0;
+            AIBrain._cbRuns.Clear();
             AIBrain.ImmediateDodgeFn = null;
             AIBrain.NextRangedHazards.Clear();
             AIBrain.NextRangedAllFoes.Clear();

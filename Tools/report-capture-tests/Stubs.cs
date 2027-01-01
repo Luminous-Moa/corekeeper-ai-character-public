@@ -490,6 +490,7 @@ internal sealed class ReportFacts
     public List<string> Gather = new List<string>();
     public List<PlaceBossFact> BossPlaces;
     public List<string> HuntTargets = new List<string>();
+    public List<string> TacticCodes;
     public List<SmeltAlertEvent> SmeltAlertEvents;
     public FindEventFacts FindAlertFacts;
     public List<OverlapAlertEvent> OverlapAlertEvents;

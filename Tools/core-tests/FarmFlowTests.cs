@@ -172,7 +172,7 @@ public static class FarmFlowTests
                 && !src.Contains("private BodyInput Aimed(");
             Program.Check(ok, "FF-src. AIFarm.cs: FarmSkill.Tick reads the body and hands the tick to AIFarmFlow.Step (no walk / press order left in it); Act goes through AIFarmFlow.Out");
         }
-        FF8(); FF23(); FF24(); FF25(); FF26(); FF51(); FF52(); FF53(); FF54(); FF55(); FF56(); FF27(); FF28(); FF29(); FF30(); FF31(); FF32(); FF39(); FF40();
+        FF8(); FF23(); FF24(); FF25(); FF26(); FF51(); FF52(); FF53(); FF54(); FF55(); FF56(); FF27(); FF28(); FF29(); FF30(); FF31(); FF32(); FF39(); FF57(); FF40();
         FarmRotateTests.Run();   // farmflow C3: the fake game's equipment, the sender model, the rotate (FF33-)
         FarmSizeTests.Run();     // farmflow C4: the size of each press (FF12-FF16, FF42, FF43)
     }
@@ -563,6 +563,18 @@ public static class FarmFlowTests
             && !ripe.DoneWith(new List<int2> { held })                                       // other work -> open
             && f.DoneWith(new List<int2> { held }) == AIFarmPlotOrder.FieldIdle(0, 0, 0, true, 2, 0, 1) && AIFarmPlotOrder.HoeWant(2, -1, 0) == 2;
         Program.Check(ok, "FF39. D1: every new plot candidate held for hoeing (the fake's FARM HOLD) and nothing else -> the goal ends (C2-1 kept it open with no option); a free one, none at all, or other work -> open");
+    }
+
+    // FF57: the chosen seed slot at the next tile of a hand planting run (AIFarmSeedStack), and its one use in HeldItem
+    static void FF57()
+    {
+        bool plain = AIFarmSeedStack.Judge(true, 6, 6) == FarmSeedStack.Use && AIFarmSeedStack.Judge(true, 2, 2) == FarmSeedStack.Use;
+        bool joined = AIFarmSeedStack.Judge(true, 7, 6) == FarmSeedStack.Use && AIFarmSeedStack.Judge(true, 1, 0) == FarmSeedStack.Use && AIFarmSeedStack.Judge(true, 1, -1) == FarmSeedStack.Use;
+        bool spent = AIFarmSeedStack.Judge(false, 0, 0) == FarmSeedStack.Next && AIFarmSeedStack.Judge(false, 3, 0) == FarmSeedStack.Next && AIFarmSeedStack.Judge(false, 0, -1) == FarmSeedStack.Next;
+        bool lost = AIFarmSeedStack.Judge(true, 5, 6) == FarmSeedStack.Lost && AIFarmSeedStack.Judge(false, 0, 6) == FarmSeedStack.Lost && AIFarmSeedStack.Judge(false, 9, 6) == FarmSeedStack.Lost;
+        string src = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.Skills.cs"));
+        bool wire = src.Contains("AIFarmSeedStack.Judge(AIInventory.Identity(seed, before), seed.amount, before.amount - _sourceUsed)");
+        Program.Check(plain && joined && spent && lost && wire, $"FF57. the chosen seed slot: as chosen {plain}; dropped seeds joined it -> still planted {joined}; used up (empty or another item in it) -> the next slot {spent}; fewer or gone -> lost {lost}; HeldItem asks it {wire}");
     }
 
     // FF40 (farmflow C3, review D2): the time words of held tiles say the 10 minutes of a tile that failed again — the

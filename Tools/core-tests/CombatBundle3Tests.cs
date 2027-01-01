@@ -19,6 +19,8 @@ public static class CombatBundle3Tests
 
     public static void Run()
     {
+        TestLiveProjectileSpeedAndClearance();
+        TestProjectileWindowEntryAndRetreat();
         TestProjectileLagTailAndHitGap();
         TestFleeHomeDistRequireExitAndRecheck();
         TestSideTellDodgeAndShiftDeferred();
@@ -26,6 +28,77 @@ public static class CombatBundle3Tests
         TestLiveWayClearsStepOk();
         TestManyStandApproach();
         TestFleeHazardAvoidanceAndFallback();
+    }
+
+    static void TestLiveProjectileSpeedAndClearance()
+    {
+        var shots = new[] { new LiveProjectile { DirX = 1f, Radius = 0.5f, SpeedRead = true } };
+        int side = 0;
+        bool Evaluate(float x, float y, out RangeLiveOut result)
+            => AICombatRange.EvaluateLiveProjectiles(new V2(x, y), 0.3f, 5.7f, 0f, null, shots, ref side, out result, hitLagSec: 0.4f);
+
+        foreach (float speed in new[] { 0f, 0.00005f, 0.01f, 0.05f })
+        {
+            shots[0].Speed = speed;
+            float ahead = AICombatRange.LiveMaxAhead(0.3f, 0.5f, speed, false);
+            Program.Check(AICombatRange.LiveSpeed(shots[0]) == speed && Math.Abs(ahead - (1.15f + 2f * speed)) < 1e-5f
+                && !Evaluate(2f, 0f, out _) && !AICombatRange.HasLiveProjectileForOwner(new V2(2f, 0f), 0.3f, shots, 0)
+                && AICombatRange.LiveKeepsClear(new V2(2f, 1.4f), new V2(0f, -1f), 5.7f, 0.3f, shots, extraClearPad: AICombatRange.LiveHoldPad)
+                && Evaluate(0.5f, 0f, out var overlap) && !overlap.Hold && overlap.ImpactIn == 0f
+                && Evaluate(1f, 0f, out var near) && Math.Abs(near.ImpactIn - (speed == 0.05f ? 4f : 10f)) < 1e-4f,
+                $"Live projectile speed {speed} must preserve finite impact times and limit reach (ahead={ahead})");
+        }
+
+        shots[0].Speed = 0.00005f;
+        Program.Check(Evaluate(-1.15001f, 0f, out var tail) && tail.InTail && tail.ImpactIn == 0f,
+            "A nearly stopped shot in its lag tail must have a finite remaining time");
+        shots[0].SpeedRead = false;
+        Program.Check(AICombatRange.LiveSpeed(shots[0]) == 10f && Evaluate(6f, 0f, out var fast) && !fast.Hold
+            && AICombatRange.LiveMaxAhead(0.3f, 0.5f, 8.5f, false) == 18f
+            && Math.Abs(AICombatRange.LiveMaxAhead(0.3f, 0.5f, 10f, true) - 1.15f) < 1e-5f,
+            "Unread speed uses the fast shot window while a ghost stays at its last position");
+
+        shots[0].Speed = 10f;
+        var me = new V2(4f, 1.45f);
+        var inward = new V2(0f, -1f);
+        bool Allowed(V2 move) => AICombatRange.LiveKeepsClear(me, move, 1f, 0.3f, shots, extraClearPad: AICombatRange.LiveHoldPad);
+        Program.Check(Evaluate(me.x, me.y, out var clear) && clear.Hold
+            && Evaluate(me.x, me.y - 0.3f, out var back) && !back.Hold
+            && AICombatRange.LiveKeepsClear(me, inward, 1f, 0.3f, shots) && !Allowed(inward)
+            && Allowed(new V2(1f, 0f)) && Allowed(new V2(0f, 1f)),
+            "A 0.3 tile step back into dodge range must be blocked during passive hold only");
+    }
+
+    static void TestProjectileWindowEntryAndRetreat()
+    {
+        var shots = new[] { new LiveProjectile { DirX = 1f, Radius = 0.5f, SpeedRead = true } };
+        var diagonal = new V2(-3f, 1f);
+        Program.Check(!AICombatRange.LiveKeepsClear(new V2(2f, 0f), diagonal, P.Walk, 0.3f, shots)
+            && AICombatRange.LiveKeepsClear(new V2(1f, 0f), new V2(3f, 1f), P.Walk, 0.3f, shots)
+            && AICombatRange.LiveKeepsClear(new V2(2f, 1.4f), diagonal, P.Walk, 0.3f, shots),
+            "Block entry near a stationary shot but allow an outward step from inside and a safe pass");
+
+        var corridor = MakeGround(0f, 0f, (x, y) => y == 0 ? CombatGround.Open : CombatGround.Tile);
+        int side = -1;
+        foreach (float x in new[] { 1f, -1f })
+        {
+            var me = new V2(x, 0f);
+            Program.Check(AICombatRange.EvaluateLiveProjectiles(me, 0.3f, P.Walk, 0f, corridor, shots, ref side, out var retreat)
+                && !retreat.Hold && !retreat.Forced && retreat.MoveX * x > 0.99f && Math.Abs(retreat.MoveY) < 1e-5f && side == -1,
+                $"Retreat straight away from a stationary shot in a one-tile corridor at x={x}");
+        }
+        var front = new V2(1f, 0f);
+        Program.Check(AICombatRange.EvaluateLiveProjectiles(front, 0.3f, P.Walk, 0f, null, shots, ref side, out var open)
+            && !open.Forced && Math.Abs(open.MoveY) > 0.5f, "Keep a safe lateral dodge on open ground");
+        var near = new V2(0.5f, 0f);
+        Program.Check(AICombatRange.EvaluateLiveProjectiles(near, 0.3f, 6f, 0f, null, shots, ref side, out var overlap)
+            && !AICombatRange.LiveWalksOut(near, new V2(-1f, 0f), 0.3f, 6f, null, shots, overlap),
+            "Reaching the far side of the window through a shot must fail the transit check");
+
+        shots[0].Speed = 0.7f;
+        Program.Check(AICombatRange.EvaluateLiveProjectiles(front, 0.3f, P.Walk, 0f, corridor, shots, ref side, out var slow)
+            && !AICombatRange.LiveWalksOut(front, new V2(1f, 0f), 0.3f, P.Walk, corridor, shots, slow),
+            "A retreat must clear the moving shot's reach at the end of the step");
     }
 
     // CB3-1: Projectile hit-lag tail, live-pass non-extension, wall-vanish static ghost, KeepsClear, and hit-frame coordinates.
@@ -70,6 +143,8 @@ public static class CombatBundle3Tests
             new AIHazardStep.NonCombatTellThreat { EntityId = 5, X = 0f, Y = -1.0f, Radius = 2.2f, Pad = 0.5f, Left = 0.4f, Hit = 30 }
         };
         var ncStand = AIHazardStep.PickNonCombatDodge(0f, 0f, 0.3f, 5.7f, ncStandGround, ncStandShot, loStand, true, _ => 500, ncStandTells, P, 0.4f);
+        Program.Check(AIHazardStep.IsPassiveProjectileHold(ncTail) && AIHazardStep.IsPassiveProjectileHold(ncApproach)
+            && !AIHazardStep.IsPassiveProjectileHold(ncStand), "A combined projectile and tell stop must retain priority");
         bool nonCombatHoldInTailOk = ncTail.Hold && ncTail.InTail && ncApproach.Hold && !ncApproach.InTail
             && ncStand.Kind == AIHazardStep.NonCombatDodgeKind.Projectile && ncStand.Hold && !ncStand.InTail;
         bool ownerLag = AICombatRange.HasLiveProjectileForOwner(meTail, 0.3f, tailShot, 77, 0.4f)

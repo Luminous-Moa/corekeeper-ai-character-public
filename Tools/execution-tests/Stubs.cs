@@ -158,10 +158,37 @@ public static class AIWayLayer
             }
             return false;
         }
+        internal static (bool avoidFled, bool exemptNearDest, bool followCloseIgnore, bool hasAllyPos, float allyX, float allyY)
+            ResolveGoalFledPolicy(World server, Entity player, GoalKind step, bool workApproach,
+                bool? hasKnownAlly = null, string allyKey = null, float allyX = 0f, float allyY = 0f)
+        {
+            var me = AIBody.Pos(server, player);
+            bool known = !workApproach && step == GoalKind.Follow && hasKnownAlly == true;
+            bool close = Of().UpdateFollowCloseIgnore(AIGoals.GoalRevision, allyKey, known, me.x, me.z, allyX, allyY);
+            return (AIWayMemory.AvoidFledForGoal(step, workApproach, close), known && !close, close, known, allyX, allyY);
+        }
         internal static bool EvalGateFor(IEnumerable<StepRow> rows, StepFacts f)
             => f != null && AIWayMemory.EvalGate(rows, f.Hp, f.MaxHp, f.HotPending, f.HotLeft, f.RecoveryWait, f.HasHealFood, new StepScriptParams(), FightSpotParams.Default);
-        internal static (int x, int y, int r)[] ActiveFledAvoidZones(string member, float meX, float meY, bool gateNow, float now)
-            => Of().ActiveFledAvoidZones(now, meX, meY, gateNow, FightSpotParams.Default);
+        internal static bool TryGetFledSpotFacts(int spotId, out FledFacts facts)
+        {
+            foreach (var spot in Of().FledSpots)
+                if (spot.Live && spot.Id == spotId) { facts = spot.Ev.Fled; return true; }
+            facts = null; return false;
+        }
+        internal static bool IsDangerSpotActiveNow(World server, Entity player, string member, int spotId, float now, int hp, int maxHp,
+            int hotPending, float hotLeft, IReadOnlyList<CombatFood> foods)
+            => TryGetFledSpotFacts(spotId, out var fl) && (now < fl.DeferUntil || foods == null
+                || !AIWayMemory.EvalLiveGate(foods, hp, maxHp, hotPending, hotLeft, false, new StepScriptParams(), FightSpotParams.Default));
+        internal static (int x, int y, int r)[] ActiveFledAvoidZones(string member, float meX, float meY, bool gateNow, float now,
+            bool hasDest = false, float destX = 0f, float destY = 0f, int skipSpotId = -1)
+            => Of().ActiveFledAvoidZones(now, meX, meY, gateNow, FightSpotParams.Default, hasDest, destX, destY, skipSpotId);
+        internal static (int x, int y, int r)[] ActiveFledAvoidZonesForLive(string member, float meX, float meY, float now,
+            int hp, int maxHp, float hotLeft, bool hasHealFood, bool hasDest = false, float destX = 0f, float destY = 0f, int skipSpotId = -1)
+            => ActiveFledAvoidZones(member, meX, meY, AIWayMemory.EvalGate(hp, maxHp, hotLeft, false, hasHealFood,
+                new StepScriptParams(), FightSpotParams.Default), now, hasDest, destX, destY, skipSpotId);
+        internal static List<(float x, float y, float r)> ActiveFledZones(float now, float meX, float meY, bool destStep,
+            bool hasDest = false, float destX = 0f, float destY = 0f, int skipSpotId = -1)
+            => Of().ActiveFledZones(now, meX, meY, destStep, FightSpotParams.Default, hasDest, destX, destY, skipSpotId);
         internal static bool HasActiveDangerForPoint(string member, float meX, float meY, float tx, float ty, float now, int hp, int maxHp, float hotLeft, bool hasHealFood)
         {
             var mem = Of();
@@ -294,6 +321,7 @@ public sealed class AIAgent
     public string Id = "gemini";
     public readonly object[] Slots = new object[AISlot.Count];
     public static AIAgent Cur = new AIAgent();
+    public static AIAgent InScope => Cur;
     public static AIAgent[] All = new AIAgent[0];
     public static AIAgent ById(string id) => Cur != null && Cur.Id == id ? Cur : Array.Find(All, a => a.Id == id);
     public static AIAgent Find(string token)
@@ -471,6 +499,7 @@ public static class AIInventoryBulk
 }
 public static partial class AIInventory
 {
+    internal static bool IsBaseWhere(string where) => where == "base" || (where?.StartsWith("base:area:", StringComparison.Ordinal) ?? false);
     internal static InventoryDropProgress DropProgress;
     internal static InventoryDropProgress DropFor(AIGoal g) => g?.kind == GoalKind.Drop ? DropProgress : null;
     internal static bool DropUnconfirmed(PlanStep step) => DropProgress?.Owns(step) == true && DropProgress.Unconfirmed;
@@ -960,6 +989,15 @@ public static partial class AIBrain
     public static bool LiveDangerHasHealFoodForTest;
     internal static void ReadLiveDangerInput(World server, Entity player, out int hp, out int maxHp, out float hotLeft, out bool hasHealFood)
     { hp = LiveDangerHpForTest; maxHp = LiveDangerMaxHpForTest; hotLeft = LiveDangerHotLeftForTest; hasHealFood = LiveDangerHasHealFoodForTest; }
+    private static List<CombatFood> ReadLiveDangerFoods(World server, Entity player, out int hp, out int maxHp,
+        out int hotPending, out float hotLeft, out bool hasHealFood)
+    {
+        ReadLiveDangerInput(server, player, out hp, out maxHp, out hotLeft, out hasHealFood);
+        hotPending = 0;
+        var foods = new List<CombatFood>();
+        if (hasHealFood) foods.Add(new CombatFood { Heal = 20, Amount = 1 });
+        return foods;
+    }
     internal static bool HasActiveDangerAtLive(World server, Entity player, float x, float y, float now) => false;
     private static int2? EntityTile(World server, Entity e) => null;
     private static List<int2> RunningPlannedRoute(World server, Entity player, AIObservation o, AISkill cur) => null;
@@ -970,6 +1008,7 @@ public static partial class AIBrain
     {
         public string _prepNote = "", _blockNote = "";
         public bool _craftExactNoWay;
+        public bool _hoeShort;
         public bool _blindPending, _blindOpen;
         public string _blindNote = "";
         public float _blindOpenSince = -1f;
@@ -1205,6 +1244,13 @@ public class ProbeSkill : AISkill
 }
 public sealed class TunnelSkill : ProbeSkill
 {
+    internal static (int x, int y, int r)[] ExtraAvoidZonesNowFor(World server, Entity player, int2? target)
+    {
+        var pos = AIBody.Pos(server, player);
+        AIBrain.ReadLiveDangerInput(server, player, out int hp, out int maxHp, out float hotLeft, out bool food);
+        return AIWayLayer.Memory.ActiveFledAvoidZonesForLive(AIAgent.Cur?.Id, pos.x, pos.z, UnityEngine.Time.realtimeSinceStartup,
+            hp, maxHp, hotLeft, food, target.HasValue, target?.x ?? 0, target?.y ?? 0, AIMoveTacticClient.ActiveFledPushSpotIdForCurrent(UnityEngine.Time.realtimeSinceStartup));
+    }
     public bool IsFastWalk;
     public bool IsDestFarWalk;
     public bool HasFarRoute => IsDestFarWalk;

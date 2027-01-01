@@ -78,6 +78,7 @@
     { "id": "b.do.grave", "kind": "sel", "fixed": true, "group": "do", "start": "  - recover_grave(", "lines": 1 },
     { "id": "b.do.goto", "kind": "sel", "fixed": true, "group": "do", "start": "  - goto(", "lines": 1 },
     { "id": "b.do.place", "kind": "sel", "fixed": true, "group": "do", "start": "  - place(", "lines": 1 },
+    { "id": "b.do.clear_floor", "kind": "sel", "fixed": true, "group": "do", "start": "  - clear_floor(", "lines": 1 },
     { "id": "b.say", "kind": "always", "start": "- say는", "lines": 4 },
     { "id": "b.r.host", "kind": "sel", "fixed": true, "group": "rules", "start": "- 호스트의 채팅·부탁(state.work.host_orders", "lines": 4 },
     { "id": "b.r.plan", "kind": "sel", "fixed": true, "group": "rules", "start": "- 계획:", "lines": 1 },

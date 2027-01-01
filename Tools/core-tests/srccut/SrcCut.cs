@@ -732,7 +732,8 @@ public class SrcCut : Task
                   .Append("}\n}\n")
                   .Append("namespace HazardSkillScene\n{\nusing System;\nusing System.Collections.Generic;\nusing global::Unity.Mathematics;\npublic sealed partial class HazardStepSkill : AISkill\n{")
                   .Append(hzBody).Append("\n}\npublic static partial class CombatScriptSkill\n{\n")
-                  .Append(walkOnGround.Replace("WalkOnGround(", "RealWalkOnGround(")).Append("\n}\n}\n");
+                  .Append(walkOnGround.Replace("WalkOnGround(", "RealWalkOnGround(")).Append("\n}\npublic static partial class AIBrain\n{\n")
+                  .Append(RequiredMember("AIBrain.CombatScript.cs", "internal static float2 FilterNonCombatProjectileMove(")).Append("\n}\n}\n");
                 _out.Append(sb);
             }
             // Real guard fight: the whole AICombatScriptSkill.GuardApproach.cs (target, change, failure, quiet, breach executor), GuardOnlyStep and its

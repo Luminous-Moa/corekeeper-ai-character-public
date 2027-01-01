@@ -453,6 +453,9 @@ public static class AIHazardStep
         public bool TellBlocked;
     }
 
+    public static bool IsPassiveProjectileHold(in NonCombatDodgeOut d)
+        => d.Kind == NonCombatDodgeKind.Projectile && d.Hold && d.TellId < 0;
+
     public struct UnguardedRangedFoe
     {
         public int EntityId;

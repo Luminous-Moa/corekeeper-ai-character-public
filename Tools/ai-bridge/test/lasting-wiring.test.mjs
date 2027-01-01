@@ -44,6 +44,9 @@ export default async function (member, brief, turn) {
   if (rid === 20) return j({ decision: 'keep', order: 'answered', say: '@Luminous 네, 방어부터 볼게요', direction: { order_id: 4, text: '방어부터 다지기' } });
   if (rid === 21) return j({ decision: 'keep', direction: { text: '탐험부터' }, standing: [{ id: 's99', state: 'done' }] });
   if (rid === 30) return j({ decision: 'keep', order: 'done', say: '@Luminous 농사는 내려놓을게요', standing: [{ id: 's1', state: 'drop', note: '호스트가 그만하라고 함', order_id: 6 }] });
+  if (rid === 35) return j({ for: { report: 34, goal_rev: 1 }, decision: 'keep', project: '번호가 다른 답', standing: [{ text: '번호가 다른 역할' }] });
+  if (rid === 36) return j({ for: { report: 36, goal_rev: 0 }, decision: 'keep', project: '번호가 다른 답', standing: [{ text: '번호가 다른 역할' }] });
+  if (rid === 37) return j({ for: undefined, decision: 'keep', project: '번호가 없는 답', standing: [{ text: '번호가 없는 역할' }] });
   if (rid === 40) return j({ decision: 'hold', why: 'x', project: '스위치가 꺼진 동안 적은 것' });
   return j({ decision: 'hold', why: 'x' });
 }`);
@@ -159,6 +162,13 @@ const f4 = JSON.parse(fs.readFileSync(FILE, 'utf8'));
 ok(s30.out.answer?.order === 'done' && !f4.members.gemini.standing.length && f4.members.gemini.closed[0].id === 's1' && f4.members.gemini.closed[0].state === 'drop' && f4.members.gemini.closed[0].close_host_text === STOP, 'the member drops it with the host\'s words: the item goes to closed', JSON.stringify(f4.members.gemini));
 const s31 = await ask('gemini', 31), s32 = await ask('claude', 32);
 ok(s31.block.includes('standing: 없음') && !s32.block.includes('동료가 맡은 것') && s31.block.includes('project: 밭을 넓힌다'), 'the next turns: no role, no mates line; the project stays');
+
+// an answer whose "for" is not this report's is dropped by the mod: nothing of it is kept
+{ const held = fs.readFileSync(FILE, 'utf8'), n = jl('lasting.jsonl').length;
+  for (const [rid, what] of [[35, 'another report'], [36, 'another goal_rev'], [37, 'no for']]) {
+    const a = await ask('gemini', rid);
+    ok(a.out.ok && !('project' in a.out.answer) && !('standing' in a.out.answer) && fs.readFileSync(FILE, 'utf8') === held && jl('lasting.jsonl').length === n, `an answer for ${what}: lasting.json is not changed`);
+  } }
 
 // ---------------------------------------------------------------- 5. the switch
 console.log('5. the switch');

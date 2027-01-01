@@ -4,6 +4,9 @@ $farmStepPart = ''
 foreach ($decl in @(
     'sealed class AreaVerdictNow\b',
     'static readonly ConditionalWeakTable<AIGoal, AreaVerdictNow> _areaVerdicts\b',
+    'static bool InStepRange\(',
+    'internal sealed class PlantGroundCuts\b',
+    'static PlantGroundCuts ReadGroundCuts\(',
     'static void AreaVerdictNote\(',
     'internal static void RecordAreaVerdictForScript\(',
     'internal static bool AreaVerdictFor\('))

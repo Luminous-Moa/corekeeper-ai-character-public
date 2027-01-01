@@ -170,6 +170,8 @@ public class AICandidate
     public bool healOverTime; // eat: the food gives the game's HealOverTime condition
     public int itemVariation; // eat: item variant
     public int itemCount;     // craft / take / cook: amount
+    public int tileType, tileset;
+    public HoeFloorRequest clearFloor;
     public AIInventoryMove inventory; // exact observed inventory action, checked again before applying
     public AICandidate resume;
     public AIGatherSelection gather;

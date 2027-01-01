@@ -452,10 +452,11 @@ public static class BaseAreaReadTests
                 Path.GetFileName(f) == "AITileReader.cs" && file.Contains("bool loaded = tr.Loaded(p, out bool bare);") ||
                 Path.GetFileName(f) == "AITileBlocker.cs" && file.Contains("if (!tr.Ok || !tr.Loaded(tile, out bool bare) || bare)") ||
                 Path.GetFileName(f) == "AIPlaces.cs" && file.Contains("if (!tr.Loaded(at, out _))") ||
-                Path.GetFileName(f) == "AIMemory.cs" && file.Contains("if (!tr.Loaded(p, out _)) continue;");
+                Path.GetFileName(f) == "AIMemory.cs" && file.Contains("if (!tr.Loaded(p, out _)) continue;") ||
+                Path.GetFileName(f) == "AIClearFloor.cs" && file.Contains("if (!tr.Loaded(t, out bool bare) || bare) continue;");
             loadedUsers += expected && reads == 1 ? 1 : 100;
         }
-        Program.Check(loadedUsers == 10 && Src("AITileReader.cs").Contains("public bool Loaded(int2 p, out bool bare)"),
+        Program.Check(loadedUsers == 11 && Src("AITileReader.cs").Contains("public bool Loaded(int2 p, out bool bare)"),
             "BASEAREAREAD wiring: the dump, the base design overlay, the wall access check, the ground fix's stop, the farm range comparison, goal ground, AIWallData.TryReadLoadedWall, AITileBlocker, AIPlaces, and AIMemory read whether a tile is loaded");
     }
 }

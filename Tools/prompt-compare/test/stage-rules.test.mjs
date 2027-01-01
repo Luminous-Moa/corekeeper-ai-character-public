@@ -166,7 +166,7 @@ test('stage 6c rule: string stage "6c" allows farm change and rebuildScene selec
   const rKeep = await rebuildScene(spyT, run, 's2', mkScene({ ...wfBase, farm: { has_work: true } }), 'new');
   const rUnk = await rebuildScene(spyT, run, 's3', mkScene(undefined), 'new');
   for (const r of [rDrop, rKeep, rUnk]) {
-    assert.ok(r.brief.includes('  - farm: mode(') && Array.isArray(r.chunks) && !r.chunks.includes('b.do.farm'), `expected b.do.farm fixed in brief and absent from varying chunks, got ${JSON.stringify(r.chunks)}`);
+    assert.ok(r.brief.includes('  - farm: mode') && Array.isArray(r.chunks) && !r.chunks.includes('b.do.farm'), `expected b.do.farm fixed in brief and absent from varying chunks, got ${JSON.stringify(r.chunks)}`);
   }
   const { dropRules } = await import('../../ai-bridge/select-brief.mjs');
   const rep0 = mkScene(wfBase).body.report;

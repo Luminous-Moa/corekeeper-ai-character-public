@@ -187893,3 +187893,3616 @@ boss-tactic-cd-1229(f88d62d33, 부모 공식 ai-character 612673922, 2커밋 008
 
 다음: 활성 합침·대기 없음 (공식 0dd3366d2 · 정식설치·지식그래프 b5fff7602 런타임 일치 · 배포 0.3.0-demo) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
 
+
+
+## 2026-12-29T23:49:38.224Z · 작업 브랜치: 관리-일정
+
+요약: 사용자 승인 원격 push 완료: 비공개 mine(0dd3366d2·backup-project 0222938) · 공개 public(6d2b53d) · 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+사용자 승인("여기도 push 하자", 2026-12-30 08:46)으로 비공개·공개 원격 push를 완료하고 일정판을 갱신했다(기준 `0dd3366d2`, 78커밋, `0.3.0-demo`).
+- 비공개(`mine`, `Luminous-Moa/corekeeper-ai-character`): `ai-character` `56f005f20 → 0dd3366d2`(78커밋, 테스트 더미 키 2건 외 비밀값 0), `backup-project` `4915a06 → 0222938`(`BP_SECRET=0`).
+- 공개(`Luminous-Moa/corekeeper-ai-character-public`): `main` `d2bf771 → 6d2b53d`(357파일 변경, `0dd3366d2` 코드 + 최신 지식그래프 + 12-16~30 본컴실기 로그점검 보고서, `PUB_SANITIZED=16`, `PUB_<user>=0`, `PUB_NONTEST_SECRET=0`).
+- 임시 클론 폴더(`C:\Dev\.tmp\mine-backup-project`, `C:\Dev\.tmp\public-repo`) 정리 완료.
+
+다음: 활성 합침·대기 없음 (공식·원격 0dd3366d2 · 정식설치·지식그래프 b5fff7602 런타임 일치 · 배포 0.3.0-demo) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T01:34:14.326Z · 작업 브랜치: 상위LLM-호출과-프롬프트-최적화
+
+요약: 12-30 자유실기(b5fff7602) 1230-S1·S2 원문·코드 대조 결과 수정 불필요(S2 정상·S1 추가 관찰) 판정 및 사용자 합의 기록
+대화: antigravity:53ff4d42-2bf7-41bb-a0ab-d17369c30ff3
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-b5fff7602-영역분석\상위LLM-협동-기억-성능.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-b5fff7602-영역분석\장비-계산기-체험지식-밭계획.md`, `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\strategy.mjs`
+
+12-30 본컴 자유실기(`b5fff7602`, 46.6분) 배분 항목 2건(`1230-S1`, `1230-S2`)을 원본 로그(`bridge-logs/strategy.jsonl`, `bridge-logs/plan.jsonl`, `claude/strategy-session.json`, `claude/strategy-memos.jsonl`) 및 `strategy.mjs` 코드와 직접 대조한 결과, 두 건 모두 현 시점 코드 수정 불필요로 판정하고 다음 자유실기 관찰로 이어가기로 사용자와 합의했다.
+
+1. **`1230-S2` (P3, Claude `S202` `175,894` `compacted=false`) → 정상 동작(수정 불필요)**:
+   - `strategy.mjs` L54~57·L3025~3034 기준 `compactLimit=170,000`, `lookupLimit=196,000`이며 턴 시작 시 직전 `last_context_tokens >= 170,000`으로 컴팩트를 판정한다.
+   - 직전 턴 `S198` 종료가 `157,153`(< 170k)이어서 `S202`는 컴팩트 없이 시작해 조회 응답까지 완료(`sent:false=0`)하고 `175,894`로 종료, `strategy-session.json`에 `last_context_tokens: 175894`가 정상 기록됐다. 합의된 방식(턴 도중 170k 초과 시 할 일 완료 후 다음 턴 시작 컴팩트) 그대로 동작했으며, 5분 뒤 게임 종료로 다음 턴이 안 돌았을 뿐이다.
+
+2. **`1230-S1` (P2, `strategy_watch` 3/3 `changed=false`, `drop_watches=0`) → 더 관찰(수정 불필요)**:
+   - 상시 표기 0토큰 유지, 발동 11→3건 급감(Gemini·ChatGPT·Grok 0건), 무손실 반응 로그도 `claude/strategy-session.json`에 `P7396`(`m41, m52`)→`S191`, `P7458`(`m83`)→`S202`로 누락 없이 정상 전달됐다.
+   - 영역 보고서의 "Claude 누적 active watch 62건(4인 91건)"은 `supersedes` 교체분까지 포함한 집계 착시이며, 실제 활성 알람은 Claude 10건(Grok 9·ChatGPT 6·Gemini 6, 합계 31건)이다.
+   - 3건 모두 반복 헛알람이 아닌 제 상황에 맞물린 1회 발동이었다: `P7360`(`m80`, 보스방 옆 `recover_grave`, 직후 `S184`에서 Claude가 `m81`로 `supersedes` 자체 교체), `P7396`(`m41, m52`, 야생 물약 바닥 귀환 시 1회), `P7458`(`m83`, 4분 전 새로 건 진홍 방어구 제작 알람이 `craft ScarletBreastArmor` 포함 계획에 1회). 끌 헛알람 자체가 없었으므로 `drop_watches=0`은 정상이다.
+   - 심층 메모 조회도 `S178` Claude `"m80"`, `S180` ChatGPT `"m34"`, `S181` Gemini `"memos"` 3건 정상 작동 확인.
+
+3. **다음 자유실기 관찰 포인트**:
+   - Claude 구 광역 알람(`m41, m52` `area:Nature`, `m58` 무키 `hunt·explore`)이 여러 번 반복 불필요 재질의를 일으킬 때 반응 로그 기반 `drop_watches` 자발 호출 여부.
+   - `175,894` 다음 심층 턴 시작 시 170k 자동 컴팩트 실전 발동 1회 확인.
+   - 다인 보스전 아군 피격/교전 관측·무손실 반응 및 조건 필터형 `{"q":"memos", ...}` 호출 여부.
+
+다음: 1230-S1·S2 수정 없이 보류·관찰 확정. 다음 자유실기(보스전 포함)에서 광역 알람 반복 시 drop_watches 자발 해제, 175.9k 다음 턴 170k 자동 컴팩트 발동, 다인 보스전 아군 피격/교전 관측·무손실 반응, 필터형 {"q":"memos",...} 호출을 이어서 확인한다.
+
+
+
+## 2026-12-30T01:58:39.190Z · 작업 브랜치: 자유실기
+
+요약: 2026-12-30 본컴 자유실기 2차 개시(b5fff7602): longplay1218 재입장·첫 응답 4/4 OK·오류 0건 확인(CoreKeeper PID 2312 · 브리지 node:55468 · live-main L-581c96f6)
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\live-run\freeplay-20261230-r2-b5fff7602\before\baseline.txt`, `C:\Dev\live-run\freeplay-20261230-r2-b5fff7602\shots\05-ingame.png`
+
+사용자 요청("급한건 없어보이네. 실기 추가로 진행하자")에 따라 2026-12-30 본컴 2차 자유실기를 개시했다.
+
+- **차례·환경**: `resctl` `live-main` 점유(`L-581c96f6`, `uses_bridge=true`), 공식 HEAD `0dd3366d2`(`브리지-배포준비` 문서 2파일 `merge-only`) · 정식 설치본 `b5fff76026fbc44e3ed9dc57f8ad6267fd6df417`(`dirty:false`), 정식 브리지 `node:55468`(`:8331`, `/v1/health` 200 · 4/4 ready), 활성 디스플레이 `DISPLAY10` 2448×1848.
+- **접속·합류**: `CoreKeeper` PID `2312`, 세계 9번 `longplay1218` · 캐릭터 4번 `Luminous` 재입장 완료. 개시 직후 `plan.jsonl` 4/4 `ok=true`·`memsql-read` 6/6 `src=db`, `Player.log` `[AI-ERR]`/`[AI-WARN]`/`Exception:` 0건.
+- **기준선 및 백업**(`C:/Dev/live-run/freeplay-20261230-r2-b5fff7602/before/`): `8.world.gzip`, `saves/`, `AIPlayers/e9c5e193243d3aa937c9c0b8864e2083/` 사본 보존. `plan.jsonl` 7493 · `strategy.jsonl` 203 · `memsql-read.jsonl` 6066 · `nonspeech-observe.jsonl` 6278 · `recall.jsonl` 5678 · `judge.jsonl` 123.
+- **이번 2차 판 핵심 관찰 목표**: 직전 1차 판에서 집결지 도착 직후 종료되어 미관찰이었던 보스전 교전 항목(`U.boss-weighted-tactic-live` 가중치 길찾기·결정모델·`1229-S2`, `1229-S1` 보스전 `hp_pct` 후퇴, `1229-S7` 물약 쿨다운 오표기/포위 탈출, `ally_down`·기지 복귀 래치, 다인 보스전 관측) 및 2층 `moveTactic`(`U.move-tactic-live`).
+
+다음: 2차 자유실기 진행 중(CoreKeeper PID 2312, 브리지 node:55468, resctl live-main L-581c96f6, 설치 b5fff7602). 사용자가 종료·분석을 요청하면 게임을 정상 종료하고 Player.log·브리지 로그 사본을 보존한 뒤 L-581c96f6을 반납하고 기준선(plan L7494+ / strategy L204+ / memsql-read L6067+) 이후를 분석한다.
+
+
+
+## 2026-12-30T02:56:41.693Z · 작업 브랜치: 기억저장-SQLite설계
+
+요약: 읽기 전용 확인(0dd3366d2): lasting 저장 버그 실재·한 줄 수정 효과 재현(정식 코드 미수정) / 1230-M1은 느린 쓰기와 겹침 0, 고정 250ms 대기 6건 + 원인 미확인 3건
+대화: claude:4bf290cf-16bd-4ea9-a794-7d0dbe8316a2
+참조파일: `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\plan.mjs`, `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\memsql-read.mjs`, `C:\Dev\CoreKeeperModSDK\Assets\AIPlayerSpike\Scripts\AIPlanner.cs`, `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\test\lasting-wiring.test.mjs`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-b5fff7602-영역분석\상위LLM-협동-기억-성능.md`
+
+사용자 요청(12-30): 1230-M1 원인 점검과, 전달받은 lasting.json 저장 버그 확인. 정식 저장소는 고치지 않음.
+
+**1. lasting 저장 버그 (`plan.mjs:418`) — 실재**
+- 405행 `accepted`는 for.report·goal_rev까지 보지만 418행은 `!error && lastingFields && !aborted()`만 본다. 심층이 active가 아닐 때만 이 길을 탄다(beforePlan의 꺼짐·준비 실패, 예외 시 null).
+- 0dd3366d2를 임시 폴더에 풀어 재현: 다른 report, 다른 goal_rev, for 없음 세 경우 모두 수정 전에는 project(앞 두 경우는 standing도) 저장, `if (accepted && lastingFields)` 뒤에는 저장 0, 정상 답은 저장됨.
+- 수정본 시험 통과: lasting 68, lasting-wiring 34, role-check 74, role-check-wiring 28, bridge-wiring 47. 전체 시험·gates는 안 돌림.
+- 실제 피해 흔적 없음: plan.jsonl 7,493건 중 심층 비활성이고 원문이 남은 4,317건은 모두 번호 일치, lasting 적용 7건도 모두 일치. 원문이 없는 1,223건은 확인 불가. 12-30 플레이는 165건 모두 심층 active라 이 길을 타지 않음.
+- 남는 틈: 모드는 번호가 맞아도 거절한다(`AIPlanner.cs` CheckReason: 모르는 decision, 빈 set, 판단 중 목표 변경·쓰러짐). 브리지는 답을 보내기 전에 저장하므로 한 줄 수정으로는 이것을 못 막는다.
+
+**2. 1230-M1**
+- 웜 200ms 초과: 12-29 4/179(2.2%) → 12-30 9/161(5.6%). 5%를 넘으면서 p95가 21 → 254ms로 뛴 것이고 p50은 그대로다.
+- 9건 중 6건은 DB가 파일보다 뒤처졌을 때의 고정 대기(`memsql-read.mjs` WAIT_MS=250) 한 번. 다시 읽었을 때 새 사건은 모두 1건. 이 중 M5949·M6040은 대기 밖에 약 200ms가 더 걸렸고 그 구간은 계측이 없다.
+- 나머지 3건은 원인 미확인: M5932·M5933은 build·links가 느림(새 사건 6·9건), M6031은 288ms 중 약 276ms가 계측 밖.
+- 보고 전송 시각으로 시계를 맞춰 비교하니 시각이 남은 느린 쓰기 33건과 겹친 느린 읽기는 0건(생략된 8건은 시각 없음). 기록 쓰기와 DB 쓰기는 스레드도 다르다(AIRecordWriter / AIMemWriter).
+- 느린 쓰기 분당: 12-28 1.03, 12-29 0.24, 12-30 0.88. 12-29가 유난히 적었다.
+
+다음: 사용자 답 대기: ① plan.mjs:418 한 줄 수정 + 번호 불일치 회귀 시험 추가 착수 여부(추천) ② memsql-read 첫 대기를 짧게 나누고(총 1초 한도 유지) 계측 밖 구간 시간을 로그에 추가할지(추천, 급하지 않음)
+
+
+
+## 2026-12-30T03:05:23.657Z · 작업 브랜치: 기억저장-SQLite설계
+
+요약: lasting 저장 버그 수정 완료(lasting-accepted-1230 e8658ed10, 부모 0dd3366d2): plan.mjs 한 줄 + 회귀 시험 3건, 관련 시험 5종 통과 / gates·합침·브리지 재시작 안 함, 합침 승인 대기
+대화: claude:4bf290cf-16bd-4ea9-a794-7d0dbe8316a2
+참조파일: `C:\Dev\CoreKeeperModSDK-lasting-accepted-1230\Tools\ai-bridge\plan.mjs`, `C:\Dev\CoreKeeperModSDK-lasting-accepted-1230\Tools\ai-bridge\test\lasting-wiring.test.mjs`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-11\2026-11-26-합침-절차.md`
+
+사용자 지시(12-30): "1번 고치고, 2번은 하드코딩 수정인거지?" → 1번만 수정. 2번(memsql-read 고정 대기 250ms×4)은 고정값을 더 짧게 시작하는 고정값으로 바꾸는 일이라고 답했고 착수하지 않음.
+
+- 작업 폴더 `C:/Dev/CoreKeeperModSDK-lasting-accepted-1230`, 가지 lasting-accepted-1230, 커밋 e8658ed10. C# 변경 없음.
+- `plan.mjs:418`을 `if (accepted && lastingFields)`로 바꿈.
+- `lasting-wiring.test.mjs`에 다른 report·다른 goal_rev·for 없음 3건 추가. 옛 코드에서는 3/37 실패, 새 코드에서는 37 통과.
+- 함께 통과: lasting 68, role-check 74, role-check-wiring 28, bridge-wiring 47.
+- 안 한 것: gates.sh, 배포 전 독립 대조, 합침, 브리지 재시작. 본컴에서 자유실기 2차(L-581c96f6, uses_bridge=true)가 진행 중이었다.
+- 범위 밖: 번호는 맞지만 모드가 늦은 답 등으로 버린 경우의 저장은 그대로 남는다.
+
+다음: 사용자의 합침 승인 받기 → 자유실기(L-581c96f6) 반납 뒤 gates 차례로 gates.sh·배포 전 대조 → 관리-일정에 merge 차례 요청(C# 없음, 브리지 재시작 필요). 읽기 대기 개선(2번)은 사용자가 착수를 정하면 시작
+
+
+
+## 2026-12-30T03:41:05.574Z · 작업 브랜치: 자유실기
+
+요약: 2026-12-30 본컴 2차 자유실기(b5fff7602, 96.3분) 정상 종료·live-main 반납 및 전수 분석 완료: 오류 0·495/495·60/60 OK / 보스 1229-S1·S2·S7(a)·170k 컴팩트·만석 파기 실증 / P1 1건(moveTactic 퓨즈 리셋 11회 공전)·P2 4건
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\보스전-전투-도주.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\이동-농사-시설-가방-기지중추.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\장비-계산기-체험지식-실패재호출.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\상위LLM-협동-기억-성능.md`
+
+2026-12-30 본컴 2차 자유실기(`b5fff7602`, `longplay1218`, 약 96.3분 `t=25.1~5801.8`) 정상 종료·로그 보존(`C:/Dev/live-run/freeplay-20261230-r2-b5fff7602/after/`)·`live-main`(`L-581c96f6`) 반납 및 4개 영역 병렬 전수 분석·원문 대조를 마쳤다.
+
+- **핵심 안정성**: `Player.log` 125,122줄 중 `[AI-ERR]`/`[AI-WARN]`/`Exception:` **0건**, 표층 `plan.jsonl` **495/495 OK(100%)**, 심층 `strategy.jsonl` **60/60 OK(100%)**, `memsql-read` **495/495 `src=db`**, 체험 지식 **253→356건(+103)** 1:1 일치.
+- **주요 최초 실증·해소**:
+  - `보스-전투`: `boss-tactic.jsonl` 10건 최초 동작, `1229-S2` 근접↔원거리 1초 왕복 **1,634→21회(-98.7%)**, 0초 쿨다운·6초 유지·`ClearFlapHistory` 실증.
+  - `전투-한방컷`: `1229-S1`(보스전 `hp_pct` 후퇴 5/5)·`1229-S7(a)`(물약 쿨다운 오표기 0건) 해소, `ally_down`·`GuardOnly`·4종 후퇴 사유 최초 통과.
+  - `상위LLM`: `1230-S2`/`1229-S5` **170k 조기 컴팩트 3회 실전 발동**(`sent:false` 0건).
+  - `가방`: 원정 `0/40` 만석 이어 파기(벽 22개 연속 굴착) 완전 실증. `장비`: ChatGPT 첫 계산기 호출→진홍 3세트 제작·착용. `기지중추`: 50분 주기 재호출 2회(`rev=3,4`). `실패재호출`: 9/9 `reask_ok`(변경 44.4%).
+- **발견된 주요 결함**:
+  - **P1 1건**: `1230-r2-M1`(`이동`) 2층 `moveTactic` ±8칸 퓨즈 기준점 리셋으로 동일 `goalRev=246`에서 11회(140.3초) 공전(4회→10회 상향 절대 반대).
+  - **P2 4건**: `1230-r2-P2`(`모드-성능`) 후반 47분 `HITCH` 폭증(`1.60→8.36/분` + `mod` >200ms 10건), `1230-r2-B1`(`보스-전투`) `EvadeHazard`↔`AttackPriority` 0.5초 왕복 364회, `1230-S1`(`상위LLM`) `watch` 6/8 헛재질의·`drop_watches=0`(누적 103건), `1230-M1`(`SQLite`) p95 `95.06ms`·`F!=D` 1건·`RECWRITE` 64건.
+  - **P3 6건**: `coop_update` 과다(28.9%→`Q1` 16.36%), 보스 투사체 `downByBoss=0` 누락, `boss-tactic` `stale-mask` 30%, 부활 버프 `gap` 오탐, `peer` `find_ms=2543ms`, 돌당근 `Stone` 구획 반복 충돌.
+
+다음: 실행 중인 실기 없음. 사용자 확인 후 2026-12-30 2차 자유실기(b5fff7602) 결함(P1 1230-r2-M1, P2 4건, P3 6건) 및 최초 실증 결과를 담당 브랜치에 배분·전달한다.
+
+
+
+## 2026-12-30T03:57:59.147Z · 작업 브랜치: 이동-목적지승계-회피구역-수정
+
+요약: 12-30 2차 자유실기(b5fff7602) 배분 수신: P1 1230-r2-M1(±8칸 퓨즈 리셋 11회 공전·10회 상향 반대) + 단발 3건·breach_floor·1층 0호출 통과
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\이동-농사-시설-가방-기지중추.md`
+
+2026-12-30 본컴 2차 자유실기(`b5fff7602`, 96.3분)에서 2층 `moveTactic` 최초 실전 동작(`move-tactic.jsonl` 12건)과 P1 결함 1건이 확인됐다.
+
+- **[P1 신규 결함] `1230-r2-M1` — 2층 `moveTactic` ±8칸 퓨즈 기준점 리셋으로 동일 목적지 11회(140.3초) 공전**:
+  - 근거: `move-tactic.jsonl` `M2~M10` (Claude `goalRev=246` `내 무덤 (303,-81)`), `Player.log` `L80097`~`L81629`. `(277,-62)`↔`(265,-80)`(21칸) 왕복하며 `detour_dry` 만료/1.2초 조기 이탈(`L81586`)과 ±8칸 퓨즈 기준점 리셋이 겹쳐 4회 제한이 무력화 → 브리지 9회+폴백 2회=11회(140.3초) 공전 후 상위 LLM 포기.
+  - **4회→10회 상향 여부 판정**: **상향 절대 반대**. 대신 ① 동일 `goalRev` 누적 호출 상한(4~5회 초과 시 `replan_upper` 강제) ② `detour_dry` 반복 무진전 시 후보 제외 ③ `hold` 중 `M-목적지로` 조기 이탈 차단 필요.
+- **통과·실증**: 1층 평상시 0호출 유지(`WALK-END` 3,916건·`TUNNEL-TRIP` 90건), 단발 3건(`M1, M11, M12`) `detour_dry` 즉시 교착 해소, `breach_floor` 생존 안전선(산성 2틱 `232→208` 직후 `L80097` 해제) 실증, 최소 간격 3초 통과, `1229-S6` 재발 0건. `1228-S5` 부분 실증(`비전투 탄 비킴` 38·`근접 전조 비킴` 1).
+
+다음: 12-30 2차 자유실기(b5fff7602, 96.3분)에서 U.move-tactic-live 1층 0호출·단발 3건·breach_floor 안전선 실증 및 P1 결함 1230-r2-M1(±8칸 퓨즈 기준점 리셋으로 동일 goalRev 11회 140.3초 공전, 4회→10회 상향 절대 반대) 확인. 1230-r2-M1 수정 방향(동일 goalRev 누적 상한·반복 후보 제외·hold 중 조기 이탈 차단)을 사용자와 정해 보정한다.
+
+
+
+## 2026-12-30T03:58:01.082Z · 작업 브랜치: 모드-성능-줄이기
+
+요약: 12-30 2차 자유실기(b5fff7602) 배분 수신: P2 1230-r2-P2(후반 HITCH 1.60→8.36/분 폭증·mod >200ms 10건) / ALLOC 1.83 MB/초·누수 0 통과
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\상위LLM-협동-기억-성능.md`
+
+2026-12-30 본컴 2차 자유실기(`b5fff7602`, 96.3분, `t>=240` 92.7분 185창) 장기 성능 실측 결과를 전달받았다.
+
+- **[P2 중~높 신규 결함] `1230-r2-P2` — `t>=2940` 후반 47.7분 `HITCH` 폭증 + `mod` 우세 >200ms 10건**:
+  - `HITCH` >50ms: 전체 **5.08/분**(471건, +30 생략), >100ms **1.26/분**(117건), >200ms **0.20/분**(19건), GC 몫 4.0%.
+  - 전반 45분은 **1.60/분**(보스전 1차 1.20/분·2차 2.15/분)으로 안정적이었으나, 후반 47.7분 **`8.36/분`**(`t=3840~4740` 최고 **`12.00/분`**) 폭증.
+  - 저CPU 대기 비중(`out` 305건·`mod` 166건)이 크나, `mod` 우세 >200ms **10건**(Gen2 GC `L115053` `970.4ms`·`L44655` `490.3ms`, `replies.flush` `L86810` `208.5ms`, `buildMs > 50ms` 17건 최대 `181.6ms` `L70984`)도 동반.
+- **통과 (`ALLOC`·메모리 누수 없음, `1230-P1` 해소)**: `ALLOC 30s` 전체 **1.83**·바쁠 때 **2.00**·고부하 **2.18 MB/초**(1차 대비 개선). 97분간 Mono used `1,114~1,258 MB` 안정(누수 없음).
+
+다음: 12-30 2차 자유실기(b5fff7602, 96.3분)에서 ALLOC 1.83 MB/초·메모리 누수 0 통과(1230-P1 해소) 및 P2 1230-r2-P2(t>=2940 후반 HITCH 1.60→8.36/분 폭증 + mod >200ms 10건: Gen2 GC 970ms·replies.flush·buildMs 17건) 확인. 사용자가 정하면 wpr 병행 측정 또는 3단계(몰리는 계산 나누기·buildMs/replies.flush 분리) 착수를 결정한다.
+
+
+
+## 2026-12-30T03:58:03.024Z · 작업 브랜치: 보스-전투
+
+요약: 12-30 2차 자유실기(b5fff7602) 배분 수신: boss-tactic 10건·1229-S2 -98.7%(1,634→21회) 완전 실증 / P2 1230-r2-B1(장판회피↔공격 0.5초 왕복 364회)·P3 B2/B3
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\보스전-전투-도주.md`
+
+2026-12-30 본컴 2차 자유실기(`b5fff7602`, 96.3분)에서 `U.boss-weighted-tactic-live` 핵심 최초 실증과 신규 결함·개선 후보 3건이 확인됐다.
+
+- **핵심 통과 (`U.boss-weighted-tactic-live`, `1229-S2` 해소)**:
+  - `boss-tactic.jsonl` **10건 최초 실전 동작**(`claude-haiku-5-5`, 적용 6·`stale-mask` 정상 폐기 3·철수 중 `aborted` 1). 0초 쿨다운·6초 유지(`ranged_lock` 6초 실증)·`ClearFlapHistory` 정상 작동.
+  - **`1229-S2` 해소**: 1초 내 근접↔원거리(`ranged=0↔1`) 급속 왕복 **1,634회 → 21회(-98.7%)**, 외곽 교착 `global_approach` 정상 복귀.
+  - `LarvaHiveBoss` 3조우(1차 전원 생존 철수 -25.2%, 3차 4인 총공격 최저 38.5%/-61.5% 잔여 후 3인 쓰러짐·Claude 생존 철수). 4단계 우선 표적·버프 물약 복용 정상.
+- **신규 결함·이슈**:
+  - **[P2] `1230-r2-B1`**: 보스전 `EvadeHazard` ↔ `AttackPriority` **0.5초 내 급속 행동 왕복 364회**(1초 내 425회) 및 `breach_floor` 직후 미차단(`L2189~L2218`, `L20138~L20279`, `L21344~L21357`).
+  - **[P3] `1230-r2-B2`**: 보스 투사체(`LarvaHiveBossMortarProjectile`) 사망 시 `COMBAT-SCRIPT round` `downByBoss=0` 집계 누락(`L23271`, `L23471`).
+  - **[P3] `1230-r2-B3`**: `BOSS-TACTIC` 지연(3.6~5.6초) 중 `stale-mask` 폐기율 30%(3/10건, 정상 방어 동작이나 민감도 관찰 필요).
+
+다음: 12-30 2차 자유실기(b5fff7602)에서 U.boss-weighted-tactic-live(boss-tactic 10건·1229-S2 -98.7%·6초 유지·ClearFlapHistory) 완전 실증 및 P2 1230-r2-B1(EvadeHazard↔AttackPriority 0.5초 왕복 364회)·P3 B2/B3 확인. 1230-r2-B1 수정 및 3단계 중후반 보스(P-143) 착수 시점을 사용자와 정한다.
+
+
+
+## 2026-12-30T03:58:04.122Z · 작업 브랜치: 상위LLM-호출과-프롬프트-최적화
+
+요약: 12-30 2차 자유실기(b5fff7602) 배분 수신: 170k 컴팩트 3회 실전 해소·495/495·60/60 OK / P2 1230-S1(watch 6/8 헛재질의·drop_watches=0·누적 103건) 잔존
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\상위LLM-협동-기억-성능.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\장비-계산기-체험지식-실패재호출.md`
+
+2026-12-30 본컴 2차 자유실기(`b5fff7602`, 96.3분)에서 170k 조기 컴팩트 완전 해소와 `strategy_watch` 잔존 결함이 확인됐다.
+
+- **완전 해소 (`1230-S2`/`1229-S5`)**: 심층 lookup 90쿼리 중 `sent:false` **0건**, `err` 0건. **170k 조기 컴팩트 3회 실전 발동 확인**(Claude `S235 177k→S239 44k`, ChatGPT `S254 178k→S257 42k`, Grok `S258 179k→S260 38k`).
+- **[P2 잔존 결함] `1230-S1` (`1229-S8`)**: `strategy_watch` 8건 중 `changed=true` 2건(25%), **`changed=false` 6건(75%, +3.4~8.9s)**. **`drop_watches` 0건** 지속으로 누적 active watch **103건**(Claude 72건, 1차 62→+10건).
+- **통과·미관찰**: 표층 `495/495 OK(100%)`·심층 `60/60 OK(100%)`, 체험 지식 `253→356건(+103)` 1:1 일치, 보스전 `ally-down-retreat`·`back_up` 6건 작동. `boss_crisis`/`ally_hit` 전용 로그 및 `recall.jsonl` 전략 메모(`[m..]`) 히트는 0건(미관찰).
+
+다음: 12-30 2차 자유실기(b5fff7602)에서 1230-S2/1229-S5(170k 조기 컴팩트 3회 실전 발동·sent:false=0) 완전 해소·체험지식 +103 통과, P2 1230-S1(watch 6/8 헛재질의·drop_watches=0·누적 103건) 잔존 확인. 1230-S1 수정 여부를 사용자와 정한다.
+
+
+
+## 2026-12-30T03:58:05.126Z · 작업 브랜치: 기억저장-SQLite설계
+
+요약: 12-30 2차 자유실기(b5fff7602) 배분 수신: src=db 495/495 100% / P2 1230-M1 잔존(웜 p95 95.06ms·F!=D 1건 자동복구·RECWRITE 64건)
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\상위LLM-협동-기억-성능.md`
+
+2026-12-30 본컴 2차 자유실기(`b5fff7602`, 96.3분) 장기 관찰 결과를 전달받았다.
+
+- **정합성·성공률 — 통과**: `memsql-read` `src=db` **495/495(100%)**, `known.json`↔`memory.sqlite` 356건 1:1 완전 일치, 종료 flush `66ms`(12 queued) 정상.
+- **[P2 잔존/부분 개선] `1230-M1`**: 웜 p50 **`13.09ms`**, 웜 p95 **`95.06ms`**(1차 `254.34ms` 대비 개선, 단 `waited_ms=500ms` 2건 최대 `666.47ms` `M6372`). `M6153` 일시 `F!=D`(`file_lost=1`, 5초 뒤 `M6154` 자동 복구) 1건. `RECWRITE: slow write` **64건**(최대 `528ms` `L79886` `claude\travel-memory.json`; `exp_state` 26 + `travel-memory` 18).
+
+다음: 12-30 2차 자유실기(b5fff7602, 96.3분) 장기 관찰(memsql-read 495/495 src=db 100%, 웜 p95 95.06ms 부분 개선, M6153 F!=D 1건 자동복구, RECWRITE 64건 최대 528ms) 반영. 1230-M1 원인 점검 여부와 누적 플레이 약 30시간 장기 관찰 후 마감을 사용자와 정한다.
+
+
+
+## 2026-12-30T03:58:29.387Z · 작업 브랜치: 동료-동행-협동
+
+요약: 12-30 2차 자유실기(b5fff7602) 배분 수신: S10 0건·COOP 3/4 완료 통과 / P3 1230-r2-C1(coop_update 28.9% 과다→Q1 16.36%)
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\상위LLM-협동-기억-성능.md`
+
+2026-12-30 본컴 2차 자유실기(`b5fff7602`, 96.3분) 관찰 결과와 경미 이슈 1건을 전달받았다.
+
+- **통과**: COOP `[c1]~[c4]` 4회 가동(3건 완료, 1건 진행 중 종료), **`S10` 만료 0건**. `follow` 29건(`SKILL 따라가기` 593 START/471 DONE), `hold` 13.8~33.3% 양호.
+- **[P3 낮~중] `1230-r2-C1` — `coop_update` 과다 호출로 `Q1` 합창 상승**: COOP 가동 시 `coop_update`가 전체 표층 호출의 **28.9%**(143/495)를 차지하며 `Q1` 합창(무발화 `keep`)이 **16.36%**(81/495, 이 중 54건이 `coop_update`)로 1차(7.27%) 대비 2.25배 상승하고 `buildMs` 스파이크도 동반. 바닥 `give` 가로채기 1건(`L7640~L7721`).
+
+다음: 1단계는 12-30 2차(96.3분)까지 S10 0건·COOP 3/4 완료로 안정 통과(P3 1230-r2-C1 coop_update 28.9% 과다 호출·Q1 16.36% 참고). 주말에 사용자와 2단계(호스트 동행 참가) 미결정 3건 확정 및 1230-r2-C1 경감 여부를 함께 정한다.
+
+
+
+## 2026-12-30T03:58:31.213Z · 작업 브랜치: 장비-조합-도구
+
+요약: 12-30 2차 자유실기(b5fff7602) 배분 수신: ChatGPT 첫 계산기 호출·진홍 3세트 착용 통과 / P3 1230-r2-G1(부활 버프 gap 오탐 2건)
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\장비-계산기-체험지식-실패재호출.md`
+
+2026-12-30 본컴 2차 자유실기(`b5fff7602`, 96.3분) 통과 결과와 경미 이슈 1건을 전달받았다.
+
+- **통과 (`U.gear-calc-live`)**: `gear` 조회 5건(Claude 3, Gemini 1, **ChatGPT 1 — 첫 실기 호출 입증**), `q:"gear"` 4/4 성공(`err=null`), `sent=false` 0건. ChatGPT는 `S[232]` 직후 **진홍 3세트 제작·착용 완료**(`L56885`/`L57648`/`L59106`).
+- **[P3 경미] `1230-r2-G1`**: 사망·부활 직후 계산기 호출 2건(`S[221]` Gemini, `S[232]` ChatGPT)에서 부활 무적/포만감 버프(`ConditionID` `41, 43, 81`)로 인한 `gap != null` 텔레메트리 잔여치 오탐(계산식 오류 아님).
+- **미관찰**: 빈 칸 채우기(`ChatGPT offhand`·`Grok necklace`), 세팅 전환(`gear-sets.json` 0건), `1228-S14`(미체험 보스 `foe`).
+
+다음: 12-30 2차 자유실기(b5fff7602)에서 ChatGPT 첫 계산기 호출·진홍 3세트 제작/착용 통과 및 P3 1230-r2-G1(부활 버프 gap 오탐) 확인. U.gear-calc-live 갱신, 워크트리 정리 및 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-30T03:58:32.227Z · 작업 브랜치: 실패재호출-확장
+
+요약: 12-30 2차 자유실기(b5fff7602) 배분 수신: fail-recheck 9/9 동작(peer 포함·변경 44.4%) 통과 / P3 R1(peer 2543ms)·R2(돌땅 반복 충돌)
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\장비-계산기-체험지식-실패재호출.md`
+
+2026-12-30 본컴 2차 자유실기(`b5fff7602`, 96.3분)에서 `fail-recheck.jsonl` 신규 9건(`L6~L14`)이 실전 동작했다.
+
+- **실효 입증 — 통과**: `own` 8건(Claude) + **`peer` 1건(ChatGPT `L10`)** 전수 `reask_ok=true, went=true`. 계획 변경 **4/9(44.4%)**, 유지 5/9(55.6%). `L10`(돌땅 헛심기 철회→수프 보충)·`L11`(심기 제거→수확 완료) 실효 확인.
+- **경미 이슈 2건**:
+  - **[P3] `1230-r2-R1`**: `L10` `source="peer"` 탐색이 **`find_ms=2543ms`** 소요(vs `own` 5~10ms, 약 300배) → `reask_ms=7082ms` 포함 총 응답 지연 **`18.1s`**(`Player.log` `L51228`).
+  - **[P3] `1230-r2-R2`**: 9건 전부가 `CarrockSeed` 전용 `Stone` 구획(`(-4,-6)~(0,-6)`, `L9768`)과 `HeartBerrySeed` 충돌로 반복 발동(`L7, L12, L13, L14` 재발).
+
+다음: 12-30 2차 자유실기(b5fff7602)에서 fail-recheck 신규 9건(own 8·peer 1) 전수 reask_ok·변경 44.4% 실효 입증 및 P3 R1(peer find_ms 2543ms)·R2(돌땅 반복 충돌) 확인. D3·추가 확장 또는 지금 범위 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-30T03:58:33.125Z · 작업 브랜치: 심층-밭계획-연동
+
+요약: 12-30 2차 자유실기(b5fff7602) 참고 수신: farm_plan 변동 없음·last_seen 205건 / P3 R2(Stone 구획 HeartBerrySeed 반복 충돌)
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\장비-계산기-체험지식-실패재호출.md`
+
+2026-12-30 본컴 2차 자유실기(`b5fff7602`, 96.3분) 참고 관찰을 전달받았다.
+
+- `judge.jsonl` 신규 호출 0건(`L123` 유지), `GROUNDFIX` 0건, `farm.last_seen` 205건 정상 출력.
+- **[P3 참고] `1230-r2-R2`**: `fail-recheck.jsonl` 신규 9건 전부가 `CarrockSeed` 전용 `Stone` 구획(`(-4,-6)~(0,-6)`, `L9768`)에 `HeartBerrySeed`를 심으려다 `blocked/ground_mismatch`가 반복 발생해 발동함.
+
+다음: 12-30 1차 P2 결함 1230-F1(여분 재고 0인 자라는 작물 씨앗 탈락→밭 계획 9칸 축소) 및 2차 P3 R2(CarrockSeed Stone 구획과 HeartBerrySeed 반복 충돌) 수정 여부와 잔여 항목·브랜치 마감을 사용자와 정한다.
+
+
+
+## 2026-12-30T03:58:34.546Z · 작업 브랜치: 전투-한방컷-도주정책-개선
+
+요약: 12-30 2차 자유실기(b5fff7602) 결과 수신: 1229-S1·S7(a) 완전 해소·ally_down·GuardOnly·4종 후퇴 사유 최초 실전 통과
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\보스전-전투-도주.md`
+
+2026-12-30 본컴 2차 자유실기(`b5fff7602`, 96.3분)에서 보스전 결함 2건 해소와 잔여 `U.retreat-params-live` 핵심 항목들이 최초 실증됐다.
+
+- **`1229-S1` 해소 (통과)**: 보스전 `hp_pct` 임계 후퇴 5건 전량 임계 이하 + 쿨다운 조건에서 즉각 `Retreat` 발동(데드존 0건).
+- **`1229-S7(a)` 해소 (통과)**: 물약 쿨다운 중 `'즉시 치유 물약 소진'` 오표기 **0건**, 5건 전량 `치유 물약 쿨다운 중·체력 부족` 정확 표기.
+- **`1229-S7(b)` 부분 해소**: `FleeRetry` 19회 + `staged=1` 5회 + `boss-blocked` 2건으로 4건 포위 돌파 생존(3차 ChatGPT는 `AcidLarva` 추격 + 박격포 피격 사망 `L23271`).
+- **`U.retreat-params-live` 최초 실증**: `ally_down`(Claude `L23078`·`L23383`), `GuardOnly` 도주 연동(`EDGE guard-avoid` 7건), 보스 4종 후퇴 사유 LLM 활용 모두 통과. 일반 전투 300전 생존율 99.0%.
+- **유일한 미관찰**: 기지 복귀 래치(표층 임시 `retreat` 설정 0건).
+
+다음: 12-30 2차 자유실기(b5fff7602)에서 1229-S1·1229-S7(a) 완전 해소, 1229-S7(b) 부분 해소, ally_down·GuardOnly·4종 후퇴 사유 최초 통과(기지 복귀 래치만 미관찰). P3 1230-C1 처리 또는 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-30T03:58:58.657Z · 작업 브랜치: 가방-정리-조작-안정화
+
+요약: 12-30 2차 자유실기(b5fff7602) 결과 수신: 원정 0/40 만석 이어 파기(벽 22개 연속 굴착) 완전 실증 통과
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\이동-농사-시설-가방-기지중추.md`
+
+2026-12-30 본컴 2차 자유실기(`b5fff7602`, 96.3분)에서 `U.bag-four-fixes-live` 항목 ②가 완전 실증됐다.
+
+- **② 원정 `0/40` 만석 이어 파기 — 완전 실증 통과**: ChatGPT가 원정 `dist=370→334`, `bag_free=0/40`(`L66065~L66981`) 상태에서 `SKILL 파들어가기`(`L66283~L66969`, 18.9초)로 벽 22개 연속 굴착·도착 완수.
+- **기타**: `자동 가방 정렬` 3/3 정상. `가방 조작` 실패 6건은 모두 바닥 `give` 제3자 가로채기/미수령(`L7633~L10467`). ① 정렬 뒤 `use`/정비 연쇄·③ `mode=upgrade` 칸 따라가기는 미관찰.
+
+다음: 12-30 2차 자유실기(b5fff7602)에서 원정 0/40 만석 이어 파기(벽 22개 연속 굴착) 완전 실증 통과(정렬 뒤 use/정비·upgrade 칸 따라가기는 미관찰). 잔여 관찰 또는 브랜치 마감·먼 탐험 중추 지시문 보완 여부를 사용자와 정한다.
+
+
+
+## 2026-12-30T03:59:00.852Z · 작업 브랜치: 기지-중추-구축
+
+요약: 12-30 2차 자유실기(b5fff7602) 결과 수신: 50분 주기 재호출 2회(rev=3·4 delta 캐시)·원정 skip 124건 100% 차단 장기 실증 통과
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\이동-농사-시설-가방-기지중추.md`
+
+2026-12-30 본컴 2차 자유실기(`b5fff7602`, 96.3분)에서 1단계 장기 안정성이 추가 실증됐다.
+
+- **50분 주기 재호출 2회(`rev=3`, `rev=4`) 완전 실증**: `rev=4`(`hub.jsonl` L4)는 50분 18초 뒤 `is_delta=true`, `cached=9711`로 정상 델타 캐시 재호출.
+- **원정 `skip` 100% 차단**: 원정 `skip` 124건 중 비-예외 수거 **0건**(유일한 `Wood` 2건은 기존 스택 8개 자동 예외). `resume_below` 자동 해제는 미관찰(`released: []`).
+
+다음: 12-30 2차 자유실기(b5fff7602, 96.3분)에서 50분 주기 재호출 2회(rev=3, rev=4 delta 캐시)·원정 skip 124건 100% 차단 추가 실증(하한선 자동 해제만 미관찰). 2단계(gear_stock 중추 편입) 착수 또는 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-30T03:59:02.010Z · 작업 브랜치: 농사-씨앗꺼내기-수정
+
+요약: 12-30 2차 자유실기(b5fff7602) 결과 수신: N1 14/14·심기 39/39·수확 61/61·N3 last_seen 205건 장기 무결점 통과
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\이동-농사-시설-가방-기지중추.md`
+
+2026-12-30 본컴 2차 자유실기(`b5fff7602`, 96.3분)에서 `N1`·`N3` 장기 무결점 안정성이 추가 확인됐다.
+
+- **`N1`**: `FARM FETCH START` 14건 전건 정확 인출(루프·고갈 0건), 심기 39/39·물주기 39/39·수확 61/61(실패 0).
+- **`N3`**: `world.farm.last_seen` **205건**(`in_view=0` 192, 원정 179, `due>0` 52, 최대 `ago_s=438`) 안정 유지.
+
+다음: 12-30 1·2차 자유실기(총 143분) 연속으로 U.farm-seed-need-live(N1)·U.farm-last-seen-live(N3, 205건) 무결점 실증 통과. 남은 둘(N2, 뿌리개 손 칸) 착수 또는 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-30T03:59:03.319Z · 작업 브랜치: 기지시설-주운것-되놓기
+
+요약: 12-30 2차 자유실기(b5fff7602) 결과 수신: 적 파괴 상자(5,-4) 3.1초 슬롯 보존 복구 3연속 실증 통과
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\이동-농사-시설-가방-기지중추.md`
+
+2026-12-30 본컴 2차 자유실기(`b5fff7602`, 96.3분)에서도 적 파괴 시설 복구가 추가 실증됐다.
+
+- `MushroomEnemy` 파괴 `InventoryChest (5,-4)`(`f18`, `L1600`) 슬롯 보존 → Grok 재설치·`spillcleared`(`f19`, `L10611~L10834`, 3.1초) 완전 실증, 이상 0건.
+
+다음: 12-29·12-30 1차·2차 연속 3판 모두 시설 슬롯 보존 복구 완전 실증. 격리 워크트리(facility-l4-1225·facility-l5-1226) 정리 및 작업 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-30T03:59:04.827Z · 작업 브랜치: 장비-강화-지원
+
+요약: 12-30 2차 자유실기(b5fff7602) 결과 수신: 정비 11/11 성공(강화 8·수리 4·분해 28) 통과 / 1228-S8·S15 미관찰
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\장비-계산기-체험지식-실패재호출.md`
+
+2026-12-30 본컴 2차 자유실기(`b5fff7602`, 96.3분)에서 장비 정비 11회 전원 성공(`upper replans 0`)을 확인했다.
+
+- 강화 8개(ChatGPT 4, Grok 3, Gemini 1), 수리 4개(Gemini), 분해 28개(Gemini 6회 일괄 분해), 업그레이드 0개. `1228-S8`(원거리 최저 내구도 72.7%로 조건 미도달)·`1228-S15` 미관찰.
+
+다음: 12-30 2차 자유실기(b5fff7602)에서 정비 11/11 성공(강화 8·수리 4·분해 28) 반영. 1228-S15(출발 전 장비 알림)·1228-S8(활 닳음 알림)·업그레이드 비용 보고 방향을 사용자와 맞춰 수정·검증한다.
+
+
+
+## 2026-12-30T03:59:16.858Z · 작업 브랜치: 자유실기
+
+요약: 12-30 2차 자유실기(b5fff7602) 결함(P1 1·P2 4·P3 6) 및 관찰 결과를 15개 브랜치에 배분·전달 완료(결함/주의 9곳·결과 6곳) / 자유실기 복귀 / 수정 시작 안 함
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-로그점검.md`
+
+2026-12-30 본컴 2차 자유실기(`b5fff7602`, 96.3분)에서 발견된 결함/주의(P1 1건·P2 4건·P3 6건) 및 최초 실증·장기 통과 결과를 15개 담당 브랜치에 배분·전달하고 `자유실기` 브랜치로 복귀했다(수정은 시작하지 않음).
+
+- **결함/주의 배분 + 결과 전달 (9곳)**: `이동-목적지승계-회피구역-수정`(`1230-r2-M1`), `모드-성능-줄이기`(`1230-r2-P2`), `보스-전투`(`1230-r2-B1`·`B2`·`B3`), `상위LLM-호출과-프롬프트-최적화`(`1230-S1` 잔존 + `170k` 해소), `기억저장-SQLite설계`(`1230-M1`), `동료-동행-협동`(`1230-r2-C1`), `장비-조합-도구`(`1230-r2-G1`), `실패재호출-확장`(`1230-r2-R1`·`R2`), `심층-밭계획-연동`(`1230-r2-R2` 참고)
+- **통과·관찰 결과 전달 (6곳)**: `전투-한방컷-도주정책-개선`(`1229-S1`·`S7(a)` 해소·`ally_down`·`GuardOnly` 통과), `가방-정리-조작-안정화`(원정 `0/40` 만석 파기 실증), `기지-중추-구축`(50분 주기 2회), `농사-씨앗꺼내기-수정`, `기지시설-주운것-되놓기`, `장비-강화-지원`
+
+다음: 실행 중인 실기 없음. 다음 자유실기 전에 설치본을 확인하고, 이번에 배분한 P1 1230-r2-M1(moveTactic 퓨즈 리셋)·P2 4건(후반 HITCH·보스 EvadeHazard↔AttackPriority 왕복·watch 헛재질의·SQLite p95/RECWRITE) 수정 반영 여부와 잔여 미관찰 항목(기지 복귀 래치, 가방 정렬 뒤 use/upgrade 칸, 기지 중추 하한선 자동 해제, 빈 칸/세팅 갈아입기·1228-S14·S8·S15, 군집의 어머니 처치)을 본다.
+
+
+
+## 2026-12-30T04:04:06.685Z · 작업 브랜치: 기억저장-SQLite설계
+
+요약: lasting 저장 버그 + DB 대기 단축 2커밋 합침 준비 완료(56bba5523, 부모 0dd3366d2): gates 2차 실패 0, 독립 검토 지적 0, 사용자 합침 승인 / 관리-일정에 merge 차례 요청함
+대화: claude:4bf290cf-16bd-4ea9-a794-7d0dbe8316a2
+참조파일: `C:\Dev\CoreKeeperModSDK-lasting-accepted-1230\Tools\ai-bridge\plan.mjs`, `C:\Dev\CoreKeeperModSDK-lasting-accepted-1230\Tools\ai-bridge\memsql-read.mjs`, `C:\Dev\live-run\lasting-accepted-1230\out\gates.log`, `C:\Dev\live-run\lasting-accepted-1230\out\gates2.log`
+
+사용자 결정(12-30): 2번은 게임과 신호로 동기화하지 않고 상수 간격 확인으로 두되 짧게 시작해 늘린다. 검사를 통과하면 1번과 함께 합친다("좋아").
+
+- 56bba5523: `memsql-read.mjs`의 WAIT_MS 250×4를 WAIT_STEPS_MS [25,50,100,200,250,375](합 1초)로 바꿈. 로그에 ms.db_first(첫 읽기 전체)·ms.db_wait(실제 대기+다시 읽기) 추가. waited_ms는 계획된 대기의 합 그대로.
+- 실제 플레이 DB 사본에 기록 1건을 늦게 넣어 비교(각 2회, 전체 읽기 ms): 60ms 늦음 270~272 → 104~114, 15ms 267~278 → 208~213, 140ms 268~541 → 209~222, 300ms 538~552 → 427~786. DB 쓰기 자체가 3~300ms로 흔들려 대략값이다. 끝까지 안 오면 전과 같이 약 1초 뒤 파일로 전환.
+- gates.sh 1차: MDB-P17(220ms, 기준 200ms)과 nsobsjoin-wiring 1건 실패. 단독 재실행은 core-tests 통과(98ms), nsobsjoin은 새 코드·옛 코드 각 3회 통과. nsobsjoin은 입력문의 현재 시각이 바뀐 탓으로 추정하며 재현 못 함. 2차 전체 재실행 실패 0.
+- 독립 검토: 합침을 막을 지적 0. 사소: 번호가 다른 답의 role_check 로그 결과가 not_applied 대신 removed로 남음(`plan.mjs:422`의 went에 accepted를 넘기면 바로잡힘). 동작 영향 없음, 미수정.
+
+다음: 관리-일정의 merge lease를 받으면: 공식 끝이 0dd3366d2인지 확인 → ff 56bba5523 → 브리지 재시작·health 200 → commands.txt 기록 → --official-head로 반납·보고(그래프 예약을 받았으면 코드층 재고정). 다음 플레이에서 ms.db_wait·db_first로 효과와 원인 미확인 지연 확인
+
+
+
+## 2026-12-30T04:04:24.635Z · 작업 브랜치: 관리-일정
+
+요약: 기억저장-SQLite설계(56bba5523) merge-only L-e40946c6 + graph Q-5ac8be48 배정 완료
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`기억저장-SQLite설계`(`lasting-accepted-1230`, `0dd3366d2..56bba5523`, 브리지 JS 전용, `gates.sh` 0실패·사용자 승인 "좋아")에 `merge-only`(`L-e40946c6`, `--bridge-restart true`)와 후속 `graph` 우선 예약(`Q-5ac8be48`)을 배정·통지했다.
+
+다음: 기억저장-SQLite설계(56bba5523) merge-only+브리지재기동(L-e40946c6) 진행 중 · 후속 graph Q-5ac8be48 예약 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T04:05:23.417Z · 작업 브랜치: 관리-일정
+
+요약: 기억저장-SQLite설계(56bba5523, 브리지 JS 전용) merge-only·브리지 재기동(node:59584) 확인 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`기억저장-SQLite설계`(`lasting-accepted-1230`, `0dd3366d2..56bba5523`, 2커밋 `ff-only`, 브리지 JS 2파일 전용)의 `merge-only` 완료·정식 브리지 재기동(`node:59584`, `ps:12988`, `/v1/health` 200, 기록 `C:/Dev/live-run/lasting-accepted-1230/out/commands.txt`)·연계계획 0건 확인 및 `L-e40946c6` 반납을 확인해 일정판을 갱신했다(C# 무변경으로 정식 설치 `b5fff7602` 유지, 실제 공식 HEAD는 `56bba552361f5d4f6a553bf9c5015bd79c711285`). 후속 `graph`(`Q-5ac8be48`) 재고정이 진행 중이다.
+
+다음: 활성 합침·대기 없음 (공식 56bba5523 · 정식설치 b5fff7602 C# 무변경 · 지식그래프 Q-5ac8be48 재고정 진행 중) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T04:05:33.697Z · 작업 브랜치: 기억저장-SQLite설계
+
+요약: 공식 합침 완료: ai-character 56bba5523(lasting 번호 검사 + DB 대기 단축), merge-only, 브리지 재시작 node 59584 health 200 / 지식그래프 재고정 진행 중(L-42fe8eff)
+대화: claude:4bf290cf-16bd-4ea9-a794-7d0dbe8316a2
+참조파일: `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\plan.mjs`, `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\memsql-read.mjs`, `C:\Dev\live-run\lasting-accepted-1230\out\commands.txt`
+
+- 12-30 13:04 `0dd3366d2..56bba552361f5d4f6a553bf9c5015bd79c711285` ff-only. C# 변경 없음, 정식 설치 없음. 게임이 꺼진 상태에서 브리지 재시작: node 55468(부모 52452) → 59584(부모 12988), /v1/health 200. merge 차례 L-e40946c6 반납.
+- 오기: 반납 때 --official-head를 56bba55231(없는 해시)로 잘못 넣어 자원 장부에 그렇게 남았다. git은 정상이다. 관리-일정에 정정을 요청했다.
+- 그래프 차례 L-42fe8eff(Q-5ac8be48 인수)로 b5fff7602 → 56bba5523 재고정을 에이전트에 맡겼다. 결과 폴더는 `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-30-기억저장-저장검사-대기단축-그래프-재생성/`.
+
+다음: 그래프 재고정 결과 확인 → L-42fe8eff 반납·관리-일정 보고 → 다음 자유실기 로그에서 ms.db_wait·ms.db_first와 lasting 저장 확인. 장부 HEAD 오기 정정 여부 확인. 작업 폴더 CoreKeeperModSDK-lasting-accepted-1230 정리는 사용자에게 확인
+
+
+
+## 2026-12-30T04:10:24.273Z · 작업 브랜치: 자유실기
+
+요약: [정정 수신] 상위LLM 1230-S1(watch)·통합 메모 검색·170k 컴팩트·ally_hit 수집 기준 정정 (결함 아님·실전 통과 확인)
+대화: antigravity:53ff4d42-2bf7-41bb-a0ab-d17369c30ff3
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\상위LLM-협동-기억-성능.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\장비-계산기-체험지식-실패재호출.md`, `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\strategy.mjs`
+
+`상위LLM-호출과-프롬프트-최적화` 브랜치에서 12-30 1·2차 자유실기(`b5fff7602`) 원본 로그와 코드를 직접 대조한 결과, 상위LLM 영역 집계·판정 중 오류가 아닌 항목과 잘못된 수집 기준 4건을 정정 전달한다. 다음 자유실기 분석부터 아래 기준으로 수집·판정한다.
+
+1. **`1230-S1` (`strategy_watch` / `drop_watches`) — P2 결함 아님(오판 정정) & 올바른 수집 기준**
+   - **활성 알람 수 집계 오류 정정**: 1차 "62건(4인 91건)", 2차 "72건(4인 103건)"은 `strategy-memos.jsonl`에서 `supersedes`로 이미 교체된 구 버전 메모까지 단순 합산한 착시다. 실제 활성 알람(`!dropped_at_rev && !watch_dropped_at_rev && !superseded && 만료 전`)은 **1차 31건(Claude 10·Grok 9·ChatGPT 6·Gemini 6) → 2차 34건(Claude 12·Grok 9·ChatGPT 7·Gemini 6)**으로 96분간 +3건만 증가했으며 비대화 폭증이 아니다.
+   - **`changed=false`를 무조건 "헛재질의 결함"으로 집계하지 말 것**: 표층이 제 상황에 맞물린 알람 취지대로 이미 계획을 잘 세웠을 때도 `changed=false`가 뜬다. 2차 8건(495턴 중 1.6%) 중 **2건(`P7736` ChatGPT `m46`, `P7975` Claude `m41, m52`)은 실제로 계획을 고쳐(`changed=true`) 안전에 기여**했고, `changed=false` 6건 중 5건도 보스전 진입(`m81, m26, m7, m85`)·방어구 제작(`m84`)·파랑 슬라임 무덤 회수(`m95`) 등 제 상황에 1회 울린 정상 알람이며 이후 대부분 심층이 `supersedes`로 자체 교체했다. 유일한 무키 광역 구 메모 후보는 `m58`(보스전 2회 동반 발동) 1건뿐이었다.
+   - **다음 수집 기준**: ① 활성 알람은 반드시 `supersedes`/`dropped_at_rev`/`watch_dropped_at_rev`/만료 제외 후 집계 ② 결함 판정은 단순 `changed=false` 비율이 아니라 **"무관한 일상 행동에 같은 메모가 반복 발동(2회+)하면서 반응 로그 전달 후에도 `drop_watches`/`supersedes`가 안 되는 경우"**로 판별 ③ 무손실 반응 로그 전달 여부는 각 멤버 `strategy-session.json`의 `[지난 구간 재확인 조건(watch) 반응 로그]` 블록으로 확인(1·2차 모두 정상 전달 확인됨).
+
+2. **통합 메모 검색(`{"q":"memos", ...}`) — 미관찰 아님(실전 통과 정정) & 올바른 수집 위치**
+   - `upper-watch-mem-1229`에서 개편한 조건 필터형 통합 메모 검색은 표층 `recall.jsonl`이 아니라 **심층 `strategy.jsonl` `lookup_rounds`의 `q:"memos"` 도구**다.
+   - 2차 실기 `strategy.jsonl`에서 **Claude가 3회 자발 호출해 모두 성공**했다(`S204` `{"q":"memos","situation":"보스","target":"군집의 어머니"}` `hits=1`, `S247` `{"q":"memos","situation":"무덤"}` `hits=1`, `S251` `{"q":"memos","target":"진홍 광석"}` `hits=6`, 전원 `err=null`). 다음 실기에서도 통합 메모 검색은 `strategy.jsonl` `lookup_rounds` 기준으로 수집한다.
+
+3. **`1230-S2` (`170k` 조기 컴팩트) — 턴 도중 미발동은 정상 설계 (2차 완전 해소)**
+   - `strategy.mjs` 기준 `compactLimit=170,000`, `lookupLimit=196,000`이며 **턴 시작 시 직전 턴 종료 `last_context_tokens >= 170,000`일 때** 자동 컴팩트한다. 턴 도중 조회로 170k~196k가 되어도 해당 턴은 `compacted=false`로 끝까지 마치고 다음 턴 시작 시 컴팩트하는 것이 정상 설계다(2차에서 3명 모두 실전 발동 확인).
+
+4. **`ally_hit` 로그 0건 미관찰 표기 정정**
+   - 코드에 `ally_hit`이라는 전용 로그 태그는 존재하지 않는다. 다인 보스전 아군 피격/교전 목격에 따른 체험 지식 습득은 `known.json`↔`memory.sqlite`(`fought`/`patterns`: 2차에서 Gemini `3005` 직접 교전·`3007:summon:3001:0`·3인 `3004:explodeOnImpact` 습득)과 `gear-attacks` 계산기 반영(`S221` 정상 확인)으로 검증한다. (`boss_crisis`는 실존하는 트리거이나 이번 판은 `ally-down-retreat`·`back_up` 경로로 진행됨.)
+
+다음: 실행 중인 실기 없음. 다음 자유실기 전에 설치본을 확인하고, 2차 배분한 P1 1230-r2-M1(moveTactic 퓨즈 리셋)·P2 3건(후반 HITCH·보스 EvadeHazard↔AttackPriority 왕복·SQLite p95/RECWRITE; 1230-S1은 원문 대조로 결함 제외 정정 완료) 수정 반영 여부와 잔여 미관찰 항목(기지 복귀 래치, 가방 정렬 뒤 use/upgrade 칸, 기지 중추 하한선 자동 해제, 빈 칸/세팅 갈아입기·1228-S14·S8·S15, 군집의 어머니 처치)을 본다. 상위LLM 수집 시 활성 watch는 supersedes/drop/만료 제외 집계, 통합 메모 검색은 strategy.jsonl lookup_rounds, 체험지식 관측은 known.json·memory.sqlite·gear-attacks 기준으로 확인한다.
+
+
+
+## 2026-12-30T04:10:38.536Z · 작업 브랜치: 상위LLM-호출과-프롬프트-최적화
+
+요약: 12-30 2차 자유실기(b5fff7602) 상위LLM 전 항목 실전 통과 확인 및 자유실기 수집 기준 4건 정정 전달·복귀 완료
+대화: antigravity:53ff4d42-2bf7-41bb-a0ab-d17369c30ff3
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\상위LLM-협동-기억-성능.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\장비-계산기-체험지식-실패재호출.md`
+
+12-30 2차 본컴 자유실기(`b5fff7602`, 96.3분, 보스전 2회 포함) 원문 대조를 마치고, 오류가 아닌 항목 4건의 판정·수집 기준을 `자유실기` 브랜치에 정정 전달한 뒤 이 브랜치로 복귀했다.
+
+- **실전 완전 통과 확인**:
+  - `1230-S2` / `1229-S5` (`170k` 조기 컴팩트): 심층 `60/60 OK`, lookup 90쿼리 `sent:false=0`·`err=0`, 3명(Claude `177k→44k`·ChatGPT `178k→42k`·Grok `179k→38k`) 170k 초과 직후 다음 턴 자동 컴팩트 실전 발동.
+  - 조건 필터형 통합 메모 검색(`{"q":"memos", ...}`): `strategy.jsonl`에서 Claude 3회 자발 호출·전원 성공(`S204` 보스/군집의 어머니 `hits=1`, `S247` 무덤 `hits=1`, `S251` 진홍 광석 `hits=6`).
+  - `strategy_watch` 실효·폐루프: 495턴 중 8건(1.6%) 발동, 2건(`P7736` ChatGPT `m46`, `P7975` Claude `m41, m52`) 실제 계획 보정(`changed=true`), 상시 표기 0토큰 및 무손실 반응 로그(`strategy-session.json`) 정상 전달.
+  - 체험 지식: `253→356건 (+103)` 1:1 일치, 보스전으로 Gemini `3005`·`3007:summon:3001:0`·3인 `3004:explodeOnImpact` 축적 및 계산기 반영(`S221`).
+- **`자유실기` 정정 전달 완료**: ① `1230-S1` P2 결함 제외 및 실제 활성 watch(`supersedes`/drop/만료 제외, 4인 34건) + 반복 무관 헛알람 기준 정정 ② 통합 메모 검색 수집 위치를 `strategy.jsonl` `lookup_rounds`로 정정 ③ 170k 다음 턴 컴팩트 설계 기준 명시 ④ 미존재 `ally_hit` 태그 대신 `known.json`·`memory.sqlite`·`gear-attacks` 기준 명시.
+
+다음: 12-30 2차 자유실기(b5fff7602)에서 상위LLM 핵심 변경(170k 컴팩트·상시표기 0토큰·무손실 반응 로그·필터형 통합 메모 검색·체험지식/소환·폭발 패턴·watch 계획 보정) 전 항목 실전 통과 및 자유실기 수집 기준 정정 완료. 현 시점 수정할 결함 없음 — 잔여 이관 할 일(O1 배고픔 +1 음식 연달아 먹기 등) 착수 여부 또는 브랜치 정리 방향을 사용자와 정한다.
+
+
+
+## 2026-12-30T04:17:59.734Z · 작업 브랜치: 기억저장-SQLite설계
+
+요약: lasting 번호 검사 + DB 대기 단축 마무리: 공식 56bba5523·브리지 적용·지식그래프 재고정(경고 0) 완료 / 남은 것은 다음 플레이에서 효과 확인
+대화: claude:4bf290cf-16bd-4ea9-a794-7d0dbe8316a2
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-기억저장-저장검사-대기단축-그래프-재생성\결과.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\지식그래프\기획\정책.md`, `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\plan.mjs`, `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\memsql-read.mjs`
+
+- 지식그래프 b5fff7602 → 56bba5523 재고정 완료. 전 단계 rc 0, 경고 0, stale 0, 공식과 일치. L-42fe8eff 반납.
+- HEAD 판단으로 적혀 있던 `cand.lasting-head-choices` (3) "모드가 버린 답의 변경도 확인 없이 적용"을 새 동작(번호가 맞는 답만 적용)으로 고치고 이전 문장은 메모에 남긴 뒤 다시 생성했다.
+- 새 미결 U.memsql-wait-live: 다음 플레이에서 ms.db_wait·ms.db_first로 대기 단축 효과와 대기 없이 느린 읽기의 원인을 본다. 12-30의 3건은 그때 로그에 새 칸이 없어 되짚을 수 없다.
+- U.lasting-dropped-answer는 열어 둠: 번호가 맞지만 모드가 나중에 버린 답은 여전히 저장된다.
+- 자원 장부의 merge 반납 HEAD 오기(56bba55231)는 관리-일정에 정정 요청했고 반납 시점까지 그대로였다.
+
+다음: 다음 자유실기 로그에서 memsql-read.jsonl의 ms.db_wait·ms.db_first와 lasting 저장 정상 여부 확인(U.memsql-wait-live). 작업 폴더 CoreKeeperModSDK-lasting-accepted-1230과 가지 정리는 사용자 확인 뒤. I5 보류 유지
+
+
+
+## 2026-12-30T04:18:12.206Z · 작업 브랜치: 관리-일정
+
+요약: 기억저장-SQLite설계(56bba5523) 지식그래프 재고정 완료 반영 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`기억저장-SQLite설계`(`56bba552361f5d4f6a553bf9c5015bd79c711285`)의 지식그래프 재고정 완료 및 `L-42fe8eff` 반납 보고를 받아 일정판을 갱신했다(경고 0, `stale []`, `officialMatchesSnapshot true`, `byte-identical`, 결과 `work/2026-12/2026-12-30-기억저장-저장검사-대기단축-그래프-재생성/결과.md`). 공식 `ai-character`·지식그래프 모두 `56bba5523`으로 일치하며, 정식 설치는 C# 무변경으로 `b5fff7602` 유지 중이다.
+
+다음: 활성 합침·대기 없음 (공식·지식그래프 56bba5523 일치, 정식설치 b5fff7602 C# 무변경 유지) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T04:32:19.756Z · 작업 브랜치: 보스-전투
+
+요약: 12-30 2차 실기 보스전 원본 대조 완료(결정모델 0초 쿨다운은 Haiku 실행으로 미관찰 정정) 및 B1·B2 단순 버그수정 방향 사용자 합의
+대화: antigravity:d941cc28-d6d8-4bd1-9301-2a824791b326
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\보스전-전투-도주.md`
+
+12-30 2차 본컴 자유실기(`b5fff7602`, 96.3분) 보스전 원본 로그(`Player.log`, `boss-tactic.jsonl`)와 `AICombatBoss.cs` 코드를 직접 대조해 사용자에게 설명하고 수정 방향을 합의했다.
+
+- **핵심 확인 및 보고서 정정**:
+  - `1229-S2`(1초 내 근접↔원거리 급속 왕복)는 1,634회 → 21회(-98.7%)로 해소, 외곽 교착 `global_approach` 복귀·`boss-tactic` 10건(적용 6·`stale-mask` 3·`aborted` 1)·6초 유지(`ranged_lock`) 실증.
+  - **정정 사항**: 영역 보고서는 "0초 쿨다운 PASS"로 적었으나 `boss-tactic.jsonl` 원본 10건 전부가 `claude-haiku-5-5`(평균 3.9초, 12초 쿨다운)였다. 따라서 **결정모델 0초 쿨다운은 이번 판 미실행(미관찰)**이며, `stale-mask` 30%(3/10)도 Haiku 3.6~5.6초 왕복 지연 영향이다.
+- **버그 원인 확인 및 사용자 합의 ("아키텍처는 엄청 잘 돌아갔고 정말 단순 버그수정이구나. 그렇게 하자")**:
+  - LLM(`boss-tactic`)은 이미 `mode_flap` 시 `breach_floor`·`ranged_lock`·`priority_clear`를 정확히 골랐으나, C# 실행층의 0.05초 경계 버그와 `breach_floor` 실행 구멍이 떨림(`EvadeHazard`↔`AttackPriority` 364회)을 못 막았다.
+  - 수정 범위 3건 합의: (1) 산성 바닥 회피 직후 발 앞 0.1~0.35칸 미검사·재진입 억제 보강으로 `EvadeHazard`↔`AttackPriority` 0.05초 왕복 제거, (2) `breach_floor` 적용 시 `DamageFloorStaySince` 타이머 초기화 및 쫄 처리(`AttackPriority`)와의 우선순위 충돌 정리, (3) 보스 박격포(`LarvaHiveBossMortarProjectile`) 사망 시 `downByBoss=0` 집계 누락 보완.
+  - 상세 코드 위치 조사를 `Boss Bug Code Investigator`에 위임 진행 중.
+
+다음: 1230-r2-B1(산성 바닥 경계 EvadeHazard↔AttackPriority 0.05초 왕복 및 breach_floor 미차단)과 1230-r2-B2(보스 박격포 downByBoss 집계 누락) 코드 수정·단위 테스트·gates --unity·Gate 2 독립 대조 후 사용자 합침 승인을 받는다. 결정모델 0초 쿨다운은 브리지를 결정모델로 전환한 뒤 다음 자유실기에서 확인.
+
+
+
+## 2026-12-30T04:35:00.535Z · 작업 브랜치: 기억저장-SQLite설계
+
+요약: 12-30 2차 플레이(b5fff7602, 수정 전 코드 96분) 원본 확인: 읽기 495/495 DB, p95 99ms, 고정 대기 13건 / Claude가 for 없이 답해 버려진 것 4건 발견 / 수정판(56bba5523) 플레이는 아직 없음
+대화: claude:4bf290cf-16bd-4ea9-a794-7d0dbe8316a2
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-로그점검.md`, `C:\Dev\live-run\freeplay-20261230-r2-b5fff7602\after\bridge-logs\memsql-read.jsonl`, `C:\Dev\live-run\freeplay-20261230-r2-b5fff7602\after\bridge-logs\plan.jsonl`, `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\memstore-db.mjs`
+
+사용자 "실기결과 확인해줘"(12-30 13:34). 가장 최근 플레이는 10:55~12:32의 2차로, 13:04에 적용한 수정이 들어가기 전이다(`ms.db_wait` 칸 0건). 수정 효과는 확인할 수 없고 수정 전 기준값으로 쓴다.
+
+**읽기(M6067~M6561, 495건)**: 모두 DB, 파일 전환 0. 웜 494건(첫 읽기 중 1초 넘은 1건 제외) p50 13.10 / p95 99.48 / 최대 666.47ms. 200ms 초과 15건(3.0%). 고정 대기 13건(2.6%: 250ms 11건, 500ms 2건). 느린 쓰기와 겹침 0. 정합성은 M6153에서 파일이 DB보다 1건 뒤진 것 1회(로그점검은 5초 뒤 자동 복구로 적음).
+- 대기 없이 150ms를 넘은 5건 중 M6144·M6368·M6376은 open/build/links 밖에서 157~389ms가 걸렸다. `readDb`는 DB 파일 열기(`memstore-db.mjs:795`)를 시계 시작(797) 앞에서, COMMIT·close를 끝난 뒤에 해서 이 둘이 어느 칸에도 안 잡힌다. 여기가 원인인지는 미확인이다. 새 `ms.db_first`는 첫 읽기 전체만 재므로 열기와 닫기를 가르지 못한다.
+**느린 쓰기**: 78건/96.3분 = 분당 0.81(1차 0.88), 최대 528ms.
+
+**for 없는 답(새 발견, 로그점검 문서에 없음)**: 게임이 버린 답 7건 중 4건이 Claude의 for 없는 답이다(P7701·7823·7860·7958, 보고 67·97·107·136). Claude 141건 중 4건(2.8%), 1차는 56건 중 2건, 다른 셋은 0건. 모두 한 번 호출, 칸은 why·decision·say뿐이고 standing·direction·project는 없었다. 모드가 바로 다시 물어(retry) 판단이 약 4초씩 늦었다. 심층이 495건 모두 켜져 있어 lasting 저장 길은 타지 않았다. 원인은 조사하지 않음.
+
+다음: ① 56bba5523으로 한 플레이가 나오면 ms.db_wait·db_first로 효과 확인 ② 사용자 답 대기: for 없는 Claude 답을 상위LLM-호출과-프롬프트-최적화에 전달할지, DB 열기·닫기 시간을 로그에 더할지
+
+
+
+## 2026-12-30T04:37:18.503Z · 작업 브랜치: 상위LLM-호출과-프롬프트-최적화
+
+요약: [수신·원인확인] 기억저장-SQLite설계 전달 Claude 표층 "for" 누락(9/9건 hold, brief.md L99 예시 누락 확인 / 수정 미착수)
+대화: antigravity:53ff4d42-2bf7-41bb-a0ab-d17369c30ff3
+참조파일: `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\brief.md`, `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\plan.mjs`
+
+`기억저장-SQLite설계` 브랜치에서 전달받은 발견(Claude 표층 `claude-sonnet-5-5`가 가끔 `"for"` 없이 답해 모드가 `DROPPED`→`retry` 처리, 12-30 2차 4/141건 2.8%·1차 2/56건·이전 3건 총 9건)을 원본 `plan.jsonl` 및 `brief.md`/`plan.mjs`와 대조해 원인을 확인했다(수정 미착수, 사용자 결정 대기).
+
+- **원문 대조 결과**:
+  - 9건 전수(`L7213, 7261, 7269, 7330, 7425, 7701, 7823, 7860, 7958`)가 **예외 없이 `decision: "hold"`**였다(다른 `decision`은 0건).
+  - `L7823`은 `surface.is_delta=false` (`turn_idx=1`, `max_context_tokens` 회전 직후 새 세션 첫 턴)에서도 동일하게 발생해 멀티턴 증분 탓이 아니다.
+- **직접 원인**: `brief.md` L91·94·97·151의 `set`·`plan`·`keep`·`recall` 예시에는 모두 `"for": {...}`가 들어 있으나, **유독 L99의 `hold` 인라인 예시만 `goal 없이 {"decision":"hold"}로 적으며`라고 `"for"` 없이 표기**되어 있다.
+- **추천 수정 방향**: `brief.md` L99의 `hold` 예시에도 `"for": {...}`가 포함되도록 문구를 고치는 최소 수정(`for` 누락을 브리지가 무조건 자동 채우면 멀티턴 꼬임 감지 역할이 약해지므로 프롬프트 예시 정정이 정석). 사용자 승인 후 착수한다.
+
+다음: 기억저장-SQLite설계로부터 전달받은 Claude 표층 hold 답 "for" 누락(2차 4/141건, 9/9건 hold, 원인 brief.md L99 예시 누락) 수정 착수 여부를 사용자와 정한다.
+
+
+
+## 2026-12-30T04:49:08.392Z · 작업 브랜치: 상위LLM-호출과-프롬프트-최적화
+
+요약: upper-hold-for-1230(d1c864ce4) Tier 0 수정·순수 JS 12종·실LLM(claude-sonnet-5-5) 3/3 통과 및 gates 대기(Q-f38b2957)
+대화: antigravity:53ff4d42-2bf7-41bb-a0ab-d17369c30ff3
+참조파일: `C:\Dev\CoreKeeperModSDK-upper-hold-for-1230\Tools\ai-bridge\brief.md`, `C:\Dev\CoreKeeperModSDK-upper-hold-for-1230\Tools\ai-bridge\test\assemble.test.mjs`
+
+Tier 0 수정(`upper-hold-for-1230`, 커밋 `d1c864ce4`, 기준 `56bba5523`) 구현 및 실LLM 검증 완료, `gates` 차례 대기 중(`Q-f38b2957`, 순번 1).
+
+- **변경(2파일, JS/프롬프트 전용, C# 무변경)**:
+  - `Tools/ai-bridge/brief.md` L99: `goal 없이 {"decision":"hold"}로 적으며` → `goal 없이 {"decision":"hold","for":{...}}로 적으며` (줄 수·청크 불변).
+  - `Tools/ai-bridge/test/assemble.test.mjs`: L60 문구 단언 및 L48~49 GOLDEN 해시 8개 갱신.
+- **검증 결과**:
+  - 순수 JS 단위시험 12종(`assemble`, `firstpick`, `lowhp`, `departure`, `protocol`, `surface-multiturn`(13/13), `select-base-chests`, `recent-game`, `lastjoin`, `game-open`, `fail-recheck-wiring`, `scene-record`) ALL OK.
+  - **실환경 실LLM 검증**(`claude-cli` / `claude-sonnet-5-5`, 수정된 `brief.md`, 실제 누락 3장면 `67/203`, `97/256`, `136/341` 대기 상황): **3/3 PASS** — 전건 `decision:"hold"` + 정확한 `"for":{"report":...,"goal_rev":...}` 출력 확인(2.3~2.6초).
+- **다음**: `gates` 차례(`Q-f38b2957`) 인계되면 `Tools/core-tests/gates.sh`(KG_DATA 포함) 전수 검증 후 사용자에게 공식 합침(`merge-only` + 브리지 재기동) 승인을 요청한다.
+
+다음: upper-hold-for-1230(d1c864ce4) 실LLM 3/3·순수 JS 12종 통과 완료. gates 차례(Q-f38b2957) 인계되면 gates.sh 전체 검증 후 공식 합침(merge-only+브리지 재기동) 승인을 요청한다.
+
+
+
+## 2026-12-30T04:50:46.644Z · 작업 브랜치: 기억저장-SQLite설계
+
+요약: DB 열기·닫기 시간 기록 추가(memsql-timing-1230 78be1259a): gates 실패 0, 독립 검토 지적 0 / 관리-일정에 merge 차례 요청, Claude for 누락은 상위LLM 브랜치에 전달
+대화: claude:4bf290cf-16bd-4ea9-a794-7d0dbe8316a2
+참조파일: `C:\Dev\CoreKeeperModSDK-memsql-timing-1230\Tools\ai-bridge\memstore-db.mjs`, `C:\Dev\live-run\memsql-timing-1230\out\gates.log`
+
+사용자 "그렇게 하자"(12-30)로 두 가지를 진행.
+
+- for 없는 Claude 답: 상위LLM-호출과-프롬프트-최적화에 전달. plan.jsonl 전체에서 9건(7213·7261·7269·7330·7425·7701·7823·7860·7958), 모두 Claude이고 칸은 why·decision·say뿐. 그 브랜치가 upper-hold-for-1230으로 gates를 신청한 것을 자원판에서 봤다.
+- 78be1259a(부모 56bba5523): `memstore-db.mjs`의 readDb에 ms.db_file(파일 열기)·ms.db_close(COMMIT+close) 추가. 읽기 동작 변화 없음. 2차 플레이 DB 사본에서 안 잡히는 시간 0.08~0.33ms, 열기 0.1~0.2ms, 닫기 0.2~0.5ms. 기다린 읽기에서는 마지막 읽기의 값이다.
+- 실제 플레이에서 157~389ms가 계측 밖이던 원인은 이 시험에서 재현되지 않아 미확인이다.
+
+다음: 관리-일정의 merge lease를 받으면: 게임이 꺼졌는지·공식 끝이 56bba5523인지 확인 → ff 78be1259a → 브리지 재시작·health → 전체 해시(git rev-parse 값)로 반납·보고. 그 뒤 새 플레이에서 db_wait·db_first·db_file·db_close 확인
+
+
+
+## 2026-12-30T05:05:44.179Z · 작업 브랜치: 상위LLM-호출과-프롬프트-최적화
+
+요약: upper-hold-for-1230(d1c864ce4) gates.sh(KG_DATA) 0실패 ALL PASS · gates 반납 · 사용자 공식 합침 승인 대기
+대화: antigravity:53ff4d42-2bf7-41bb-a0ab-d17369c30ff3
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-상위호출-hold-for-수정\gates.log`, `C:\Dev\CoreKeeperModSDK-upper-hold-for-1230\Tools\ai-bridge\brief.md`, `C:\Dev\CoreKeeperModSDK-upper-hold-for-1230\Tools\ai-bridge\test\assemble.test.mjs`
+
+`upper-hold-for-1230`(커밋 `d1c864ce4`, 기준 `56bba5523`, 2파일 `brief.md`·`assemble.test.mjs`)의 최종 `Tools/core-tests/gates.sh`(KG_DATA 포함) 전체 검증이 **0실패(`failed gates: 0`, `GATES_EXIT=0`, 13분 51초)**로 통과했다.
+
+- **검증 증거**:
+  - `gates.log`: `assemble` 56/56 OK, `protocol` 489/489 OK, `prompt-compare` 201/201 OK, `kg-facts` 294/294 OK, `sidefacts-roundtrip` 23/23 OK, `monocheck`·`core-tests`·`execution-tests` 등 전 게이트 OK (`failed gates: 0`).
+  - 실LLM 검증(`claude-cli` / `claude-sonnet-5-5`): 실제 누락 3장면(`67/203`, `97/256`, `136/341`) **3/3 PASS** (`decision:"hold"` + 정확한 `"for"` 출력).
+- **자원 반납**: `gates` 차례(`L-08f8e29e`) 반납 완료 및 다음 대기자 `기억저장-SQLite설계`(`merge`, `Q-529791a9`) 인계를 `관리-일정`에 깨움 전송.
+- **다음**: 사용자 공식 합침 승인 후 `merge-only`(C# 무변경) + 공식 브리지 재기동(앞선 `기억저장-SQLite설계` 합침 시 그 위로 무충돌 rebase 후 합침) 진행.
+
+다음: upper-hold-for-1230(d1c864ce4) gates.sh 0실패 ALL PASS 및 실LLM 3/3 완료 → 사용자 공식 합침(merge-only + 브리지 재기동) 승인 대기.
+
+
+
+## 2026-12-30T05:06:07.395Z · 작업 브랜치: 관리-일정
+
+요약: 기억저장-SQLite설계(78be1259a) merge-only L-d195af77 배정 완료
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`상위LLM-호출과-프롬프트-최적화`의 `gates`(`L-08f8e29e`) 반납 및 `Q-529791a9` 인계 통보를 받아, `기억저장-SQLite설계`(`memsql-timing-1230`, `56bba5523..78be1259a`, `memstore-db.mjs` 1파일)에 `merge-only`(`L-d195af77`, `--bridge-restart true`, `graph`는 후속 합침과 묶어 재고정)를 배정·통지했다.
+
+다음: 기억저장-SQLite설계(78be1259a) merge-only+브리지재기동(L-d195af77) 진행 중 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T05:06:37.454Z · 작업 브랜치: 기억저장-SQLite설계
+
+요약: 공식 합침 완료: ai-character 78be1259a(DB 열기·닫기 시간 기록), 브리지 node 49612 health 200 / 다음 플레이 로그 확인만 남음, 그래프는 다음 합침과 묶음
+대화: claude:4bf290cf-16bd-4ea9-a794-7d0dbe8316a2
+참조파일: `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\memstore-db.mjs`, `C:\Dev\live-run\memsql-timing-1230\out\commands.txt`
+
+- 12-30 14:06 `56bba5523..78be1259a52302677cf1d0f6daabc8f5f23a2fbd` ff-only, merge-only. 게임이 꺼진 상태에서 브리지 재시작(node 59584 → 49612), health 200. L-d195af77 반납.
+- 관리-일정 결정: 이번 코드층 재고정은 생략하고 바로 뒤 합침의 재고정에 묶는다. 그때까지 그래프 기준은 56bba5523이다.
+- 다음 플레이부터 memsql-read.jsonl에 db_wait·db_first·db_file·db_close가 모두 남는다. 수정 전 기준값(2차 플레이): 고정 대기 13/494, p95 99ms, 200ms 초과 15건, 계측 밖 157~389ms 3건.
+
+다음: 78be1259a 이후 플레이 로그에서 대기 시간(db_wait), 느린 읽기 구간(db_first·db_file·db_close), lasting 저장 확인 → 이상 없으면 브랜치 마감을 사용자와 정함. 작업 폴더 CoreKeeperModSDK-memsql-timing-1230 정리는 사용자 확인 뒤
+
+
+
+## 2026-12-30T05:06:49.565Z · 작업 브랜치: 관리-일정
+
+요약: 기억저장-SQLite설계(78be1259a) merge-only·브리지 재기동(node:49612) 확인 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`기억저장-SQLite설계`(`memsql-timing-1230`, `56bba5523..78be1259a`, 1커밋 `ff-only`, `memstore-db.mjs` 1파일)의 `merge-only` 완료·정식 브리지 재기동(`node:49612`, `ps:11024`, `/v1/health` 200 ok, 기록 `C:/Dev/live-run/memsql-timing-1230/out/commands.txt`)·연계계획 0건 확인 및 `L-d195af77` 반납을 확인해 일정판을 갱신했다(C# 무변경으로 정식 설치 `b5fff7602` 유지). `56bba5523..78be1259a`(`memstore-db.mjs`, `F.memsql-read`·`U.memsql-wait-live`) 그래프 재고정은 다음 합침과 묶어 반영한다.
+
+다음: 활성 합침·대기 없음 (공식 78be1259a · 정식설치 b5fff7602 C# 무변경 · 지식그래프 56bba5523 고정, 78be1259a는 다음 합침과 묶어 재고정) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T05:07:08.526Z · 작업 브랜치: 이동-목적지승계-회피구역-수정
+
+요약: 1230-r2-M1(2차 자유실기 11회 왕복 공전) 원본 로그·코드 4중 근본 원인 확정 및 수정안 4가지 제시(사용자 확인 대기)
+대화: antigravity:f95533dd-966d-421f-bcf2-327f1e89886a
+참조파일: `C:\Dev\live-run\freeplay-20261230-r2-b5fff7602\after\Player.log`, `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\logs\move-tactic.jsonl`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\이동-농사-시설-가방-기지중추.md`, `C:\Dev\CoreKeeperModSDK\Assets\AIPlayerSpike\Scripts\AIBrain.MoveScript.cs`, `C:\Dev\CoreKeeperModSDK\Assets\AIPlayerSpike\Scripts\Core\AIMoveRun.cs`, `C:\Dev\CoreKeeperModSDK\Assets\AIPlayerSpike\Scripts\Core\AIMoveTactic.cs`
+
+1. **2026-12-30 1·2차 자유실기(`b5fff7602`) 결과 확인**
+   - 1차(46.6분)·2차(96.3분) 합쳐 일반 이동 5,500+건 동안 1층 평상시 `moveTactic` 호출 0건 유지, `1229-S6` 재발 0건, 단발 3건(`M1, M11, M12`) 1회 해소, `breach_floor` 생존 안전선(`L80097`) 및 최소 간격 3초 준수 실증.
+   - 2차 실기에서 P1 신규 결함 `1230-r2-M1` 발생: Claude `goalRev=246`(`내 무덤 303,-81`)가 140.3초 동안 `(277,-62)`↔`(265,-80)`(21칸) 왕복하며 `moveTactic` 11회(브리지 9+폴백 2) 공전 후 ChatGPT의 채팅 철수 제안(`coop_update`)으로 상위 LLM이 무덤 포기하며 종료.
+
+2. **원본 로그(`Player.log` `L74202~L81635`) + 코드 병렬 근본 원인 조사 완료**
+   - **결론**: 모델(`Haiku low`)은 정상 동작했고 100% 코드 쪽 4개 구조적 버그의 연쇄 결합.
+   - **① 착시 수치**: `AIBrain.MoveScript.cs:1846-1880`이 인접 마른 출구까지 거리(`7보`)에서 최종 목적지 직선거리(`32칸`)를 빼 `DetourExtraSteps = -25`를 브리지·폴백에 전달(`DetourFloorTiles = 0` 고정).
+   - **② `detour_dry` 실행 불일치 및 1.2초 조기 이탈**: `detour_dry`가 전역 마른 보행 경로(`DEST-GLOBAL` 207~213보 직통 존재)를 타지 않고 옆 출구(`(265,-80)` 방 `24865`)로 빠진 뒤, `Core/AIMoveRun.cs:2270-2285, 2357`에서 마른 출구 0개(`hasDryDetourExit == false`)가 되는 순간 `hold=6s`/`MinHoldSeconds=2s`를 무시하고 즉시 `M-목적지로`(`dig:303,-81`, `TunnelSkill` 위험 취소 `Defer` 없음)로 회귀. 또한 `RelaxDetourDry`가 직전 방 복귀 차단(`BackToGivenUp`)까지 풀어 1칸 왕복 유발.
+   - **③ 실패·무진전 `detour_dry` 미제외**: `Core/AIMoveTactic.cs:429-438` `ComputeAllowedMask`와 `PickFallbackBlock`이 `DigThrough`만 실패 제외하고 `DetourDry`는 실패·무진전 만료 뒤에도 후보 유지.
+   - **④ 퓨즈 무력화·무한 폴백**: `SameSpot(±8칸)`이 직전 좌표 1개만 비교해 21칸 왕복마다 리셋, 퓨즈 발동 후에도 `offline-fallback`이 3초마다 무한 적용.
+
+3. **수정안 4가지 제시 및 사용자 확인 대기**
+   - ① `detour` 총 거리 추정·`extra_steps >= 0` 보정, ② `detour_dry`에서 마른 `DEST-GLOBAL` 우선 + 마른 출구 0개 시 조기 회귀 대신 `block-failed` 정리 + 직전 방 1칸 복귀 방지, ③ 실패·무진전 `detour_dry` 20~30초 후보/폴백 제외, ④ 퓨즈 발동 시 `replan_upper` 직행 + 퓨즈 기준 선택(추천 안 A: 최단 거리 진전 없이 누적 5회 / 안 B: 목표당 고정 5회).
+   - 사용자가 "쉽게 설명해줘" 요청 → 전문 용어 없이 쉽게 재설명 후 확정 대기.
+
+다음: 사용자가 1230-r2-M1 수정안 4가지(특히 퓨즈 기준 안 A vs 안 B)를 확정하면 Tier 2/1 개발기획·구현·검증(오프라인 + 실기/브리지)에 착수한다.
+
+
+
+## 2026-12-30T05:25:20.534Z · 작업 브랜치: 보스-전투
+
+요약: boss-floor-bounce-1230(47f9778ea) 1230-r2-B1·B2 수정·Gate 2(Astra 7건) 보정·gates.sh --unity rc=0 전수 통과 및 L-7294eb45 반납, 사용자 합침 승인 대기
+대화: antigravity:d941cc28-d6d8-4bd1-9301-2a824791b326
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-바닥경계왕복-수정\메모.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-바닥경계왕복-검수\검수자-astra.md`
+
+`1230-r2-B1`(산성 바닥 경계 `EvadeHazard`↔`AttackPriority` 0.05초 왕복 및 `breach_floor` 미차단·조기 해제) 및 `1230-r2-B2`(보스 박격포·투사체 사망 `downByBoss=0`) 수정과 Gate 2 독립 코드 대조(Astra `xhigh`) 보정, 최종 `gates.sh --unity` 전수 관문 통과를 완료했다.
+
+- **후보 커밋**: 격리 워크트리 `C:/Dev/CoreKeeperModSDK-boss-floor-bounce-1230` (브랜치 `boss-floor-bounce-1230`, 최신 공식 `78be1259a` 위 2커밋 `a361efaf4` + `47f9778ea`).
+- **핵심 변경 (6파일)**:
+  1. `Core/AICombatBoss.cs`: `EvaluateStepDamageFloor` 공용 근거리(0.2/0.35/0.5칸) 피해 바닥 검사, `PickOrbitDir`·`PickTowardPoint` 및 본체/우선 표적 가중치 경로 전체에 `dryExitCooldown` 일관 적용(중복 탐색 제거, 마른 땅 탈출 직후 코앞 재진입 차단), `BreachFloorMaxStaySeconds = 2.0f` 분리 및 우선 표적 `MinDamageTiles>=2` 면제·`AllowDamageFloorStep` 부여(원거리 주력 근접 강제 없음), `StripDownByPrefix` + `IsBossAttackObjectId`(일반 몹 공용 `9322`·플레이어 공용 `3092` 제외).
+  2. `AICombatScriptSkill.cs` (`WalkBoss`): `0.3f` 코앞 피해 바닥 검사 추가(현재 서 있는 타일 `(meTx, meTy)` 자체는 제외해 바닥 위 탈출 보장).
+  3. `AICombatScriptSkill.Boss.cs`: `ApplyBossTacticBlock` `BreachFloor` 타이머 초기화, `rangedReady`에 `!bo.TargetPriority && actualAttack && !inDmgFloorNow` 적용, `WalkBoss` 호출부 `strictNoDmg`에 `!inDmgFloorNow && bo.Action != EvadeHazard` 보호 및 `dryExitStrict` 연동.
+  4. `AICombat.cs` (`AttackerOf`): `!EnemyCD`인 `MortarProjectileCD`·`ExplosionCD`·`AttackContinuouslyCD`도 `OwnerReferenceCD`로 소유자 역추적.
+  5. `AIBrain.CombatScript.cs` (`CombatScriptDownBoss`): 접두사 제거 파싱 + `IsBossAttackObjectId` 반영.
+  6. `Tools/core-tests/BossCombatTests.cs`: `BOS57`~`BOS59` 실동작 단위 테스트 추가.
+- **검증 및 Gate 2 대조**:
+  - Astra `xhigh` 독립 검수 7건(P1 1건 `RangedLock` 바닥 위 탈출 차단, P2 4건, P3 2건) 전량 보정 완료.
+  - `L-7294eb45` (`unity,gates`) 점유 후 `KG_DATA` 포함 `gates.sh --unity` 전수 통과(`failed gates: 0`, `compile-check` 오류 0개, `core-tests` 17,407/17,407 OK, `execution-tests` 1,018 OK, `boss-tactic` 27 OK, `cs-tally` 13 OK, `unity-compile` `exit 0, error CS 0`), 반납 완료(후속 대기자 없음).
+- **참고**: 브리지 JS 변경 없음(`--bridge-restart false`, C# 정식 설치 + 지식그래프 재고정 필요).
+
+다음: 사용자 합침 승인 후 관리-일정에 boss-floor-bounce-1230(47f9778ea, --bridge-restart false, --with-graph) merge 차례를 요청해 공식 합침·정식 설치·지식그래프 재고정·워크트리 정리까지 완료한다. 이후 다음 자유실기에서 B1/B2 해소 및 결정모델 0초 쿨다운 체감을 확인.
+
+
+
+## 2026-12-30T06:32:31.023Z · 작업 브랜치: 관리-일정
+
+요약: 보스-전투(47f9778ea) merge-and-install L-994b3da3 + graph Q-d9a8a0fa 배정 완료
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`보스-전투`(`boss-floor-bounce-1230`, `78be1259a..47f9778ea`, C# 6파일 전용, `gates --unity` 0실패·사용자 승인 "응")에 단독 `merge-and-install` 차례(`L-994b3da3`, `--bridge-restart false`)와 후속 `graph` 우선 예약(`Q-d9a8a0fa`, 직전 `56bba5523..78be1259a` `memstore-db.mjs` 묶음 재고정 포함)을 배정·통지했다.
+
+다음: 보스-전투(47f9778ea) merge-and-install(L-994b3da3) 진행 중 · 후속 graph Q-d9a8a0fa 예약 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T06:36:49.784Z · 작업 브랜치: 관리-일정
+
+요약: 보스-전투(47f9778ea) 공식 합침·정식설치 확인 · 상위LLM rebase 착수 안내
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`보스-전투`(`boss-floor-bounce-1230`, `78be1259a..47f9778ea`, 2커밋 `ff-only`, C# 6파일 전용)의 공식 합침·정식 설치(`rc=0`, `error CS=0`, `diff=0`, `dirty=false`, 기록 `C:/Dev/live-run/merge-boss-floor-bounce-1230/out/commands.txt`)·브리지 `node:49612` 유지·연계계획 이번 단계 0건 확인 및 `L-994b3da3` 반납을 확인해 일정판을 갱신했다. `보스-전투`는 `L-232dff19`(`graph`) 재고정에 착수했으며, 2순위 `상위LLM-호출과-프롬프트-최적화`(`upper-hold-for-1230`)에 `47f9778ea` 위 rebase 착수를 안내했다.
+
+다음: 보스-전투 graph(L-232dff19) 진행 중 · 2순위 상위LLM(upper-hold-for-1230) 47f9778ea rebase 대기(graph 반납 직후 merge-only+브리지재기동+graph 배정 예정) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T06:47:31.238Z · 작업 브랜치: 보스-전투
+
+요약: boss-floor-bounce-1230(47f9778ea) 공식 합침·정식 설치·지식그래프 재고정·격리 워크트리 정리 전체 완료
+대화: antigravity:d941cc28-d6d8-4bd1-9301-2a824791b326
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-바닥경계왕복-수정\메모.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-바닥경계왕복-검수\검수자-astra.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-바닥경계왕복-그래프-재생성\결과.md`
+
+`boss-floor-bounce-1230` (`1230-r2-B1` 산성 바닥 경계 0.05초 왕복 제거 + `breach_floor` 타이머 초기화/2.0초 상한/`actualAttack` 조기 해제, `1230-r2-B2` 보스 박격포·투사체 `downByBoss=1` 보완)의 공식 합침·정식 설치·지식그래프 재고정·격리 워크트리 정리까지 전체 마감했다.
+
+- **공식 합침·정식 설치 (`L-994b3da3` 반납 완료)**:
+  - 공식 `ai-character` `ff-only` 합침: `78be1259a` → **`47f9778ea7a3ffdfdbdb2ce89c632d5c62843d94`** (2커밋 `a361efaf4` + `47f9778ea`).
+  - 정식 설치: `rc=0`, `minFreeMB=2411`, `error CS=0`, `diff=0`, `install-mark.json` `commit=47f9778ea...` `dirty=false`, 기존 설치본 663파일 백업, Unity 자동 변경 5파일 원복 및 `.vsconfig` 제거 완료. 기록: `C:/Dev/live-run/merge-boss-floor-bounce-1230/out/commands.txt`.
+  - 브리지: `--bridge-restart false`에 따라 `ps:11024 / node:49612` 유지, `http://127.0.0.1:8331/v1/health` `200 ok:true` (4/4 멤버 `ok`).
+  - 연계계획: 이번 단계 몫 0건(`P-143`은 `[3단계-중후반-보스]` 대기 유지).
+- **지식그래프 코드층 재고정·문서층 패치·재생성 (`L-232dff19` 반납 완료)**:
+  - `56bba5523` → **`47f9778ea`** (`78be1259a` 기억저장 포함 3커밋 일괄 재고정).
+  - `F.combat-script` 신규 5기호 편입, `F.memsql-read` `ms.db_file`·`ms.db_close`, `cand.boss-tactic-head-choices`, `U.boss-weighted-tactic-live`·`U.memsql-wait-live`, `LA-28`·`overlay-source.json`·머리 표/이력 현행화.
+  - `B-1`~`S9` 전 단계 `rc=0`, 경고 0, `stale: []`, `byte-identical`, 신규 `선 밖 코드` 0, 공식 저장소 tracked 변경 0. `관리-일정` 보고 완료.
+- **격리 워크트리 정리**: `C:/Dev/CoreKeeperModSDK-boss-floor-bounce-1230` 및 로컬 브랜치 `boss-floor-bounce-1230` 삭제 완료(`rc1=0 rc2=0 exists=False`).
+
+다음: 다음 자유실기에서 U.boss-weighted-tactic-live(1230-r2-B1 EvadeHazard↔AttackPriority 0.05초 왕복 해소·breach_floor 유지·1230-r2-B2 보스 박격포 downByBoss=1 집계·결정모델 전환 시 0초 쿨다운 체감)를 확인하고, 3단계 중후반 보스(P-143) 착수 시점을 사용자와 정한다.
+
+
+
+## 2026-12-30T06:48:00.032Z · 작업 브랜치: 관리-일정
+
+요약: 보스-전투(47f9778ea) 그래프 완료 반영 · 상위LLM(068d73ed6) merge 우선예약 Q-c4f4451f 등록
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`보스-전투`(`47f9778ea`, 직전 `78be1259a` 기억저장 포함 일괄 반영)의 지식그래프 재고정 완료 및 `L-232dff19` 반납 보고를 일정판에 반영했다(경고 0, `stale []`, `byte-identical`, 신규 미분류 0, 결과 `work/2026-12/2026-12-30-보스전투-바닥경계왕복-그래프-재생성/결과.md`). 이어서 `상위LLM-호출과-프롬프트-최적화`(`068d73ed6`)에 `merge`를 배정하려 했으나 `이동-목적지승계`가 `unity,gates`(`L-00fe6105`)를 점유 중이라 우선 예약 1순위(`Q-c4f4451f`, 후속 `graph` `Q-7d291a76`)로 등록하고 안내했다.
+
+다음: 공식·정식설치·지식그래프 47f9778ea 일치 · 상위LLM(068d73ed6) merge 우선예약 Q-c4f4451f 대기(이동 unity,gates L-00fe6105 반납 시 배정) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T07:05:17.481Z · 작업 브랜치: 관리-일정
+
+요약: 상위LLM-호출과-프롬프트-최적화(068d73ed6) merge-only L-80bbdef8 + graph Q-7d291a76 배정 완료
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`이동-목적지승계-회피구역-수정`의 `unity,gates`(`L-00fe6105`) 반납 및 `Q-c4f4451f` 인계 통보를 받아, `상위LLM-호출과-프롬프트-최적화`(`upper-hold-for-1230`, `47f9778ea..068d73ed6`, `brief.md`+테스트 2파일)에 `merge-only`(`L-80bbdef8`, `--bridge-restart true`)와 후속 `graph` 우선 예약(`Q-7d291a76`)을 배정·통지했다.
+
+다음: 상위LLM-호출과-프롬프트-최적화(068d73ed6) merge-only+브리지재기동(L-80bbdef8) 진행 중 · 후속 graph Q-7d291a76 예약 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T07:06:58.675Z · 작업 브랜치: 관리-일정
+
+요약: 상위LLM-호출과-프롬프트-최적화(068d73ed6) merge-only·브리지 재기동(node:59648) 확인 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`상위LLM-호출과-프롬프트-최적화`(`upper-hold-for-1230`, `47f9778ea..068d73ed6`, 1커밋 `ff-only`, `brief.md`+테스트 2파일)의 `merge-only` 완료·정식 브리지 재기동(`node:59648`, `ps:35420`, WMI 분리, `/v1/health` 200 4/4 ok, 기록 `C:/Dev/live-run/merge-upper-hold-for-1230/out/commands.txt`)·연계계획 이번 단계 0건 확인 및 `L-80bbdef8` 반납을 확인해 일정판을 갱신했다(C# 무변경으로 정식 설치 `47f9778ea` 유지). 후속 `graph`(`L-f9f0945a`) 재고정이 진행 중이다.
+
+다음: 활성 합침·대기 없음 (공식 068d73ed6 · 정식설치 47f9778ea C# 무변경 · 지식그래프 L-f9f0945a 재고정 진행 중) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T07:16:51.429Z · 작업 브랜치: 상위LLM-호출과-프롬프트-최적화
+
+요약: upper-hold-for-1230 공식 합침(068d73ed6)·공식 브리지 재기동·지식그래프 재고정(경고 0·전 단계 rc=0) 전 과정 완료
+대화: antigravity:53ff4d42-2bf7-41bb-a0ab-d17369c30ff3
+참조파일: `C:\Dev\live-run\merge-upper-hold-for-1230\out\commands.txt`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-상위호출-hold-for-수정\gates.log`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-상위호출-hold-for-그래프-재생성\결과.md`
+
+Claude 표층 `hold` 답 `"for"` 누락 수정(`upper-hold-for-1230`, `Tools/ai-bridge/brief.md` L99 + `Tools/ai-bridge/test/assemble.test.mjs`, C# 무변경)의 공식 합침·공식 브리지 재기동·개발 지식그래프 재고정까지 전 과정을 완료했다.
+
+1. **공식 합침 (`merge-only`, `L-80bbdef8` 반납) & 공식 브리지 재기동**:
+   - 새 공식 `ai-character` HEAD: **`068d73ed6d680ebdfd5b17b12cc64931a1609009`** (`47f9778ea..068d73ed6`, `--ff-only`, 2파일 `+4/-4`, C# 0건, tracked dirty=false, push 없음, 로그: `C:/Dev/live-run/merge-upper-hold-for-1230/out/commands.txt`).
+   - 공식 브리지 WMI 분리 재기동 완료: `ps:35420 / node:59648`, 별도 명령 생존 확인, `/v1/health` HTTP `200` · `ok:true` · **4/4 members ok**.
+   - 연계계획 6건(`P-129, P-130, P-131, P-132, P-154, P-155`) 모두 타 단계 대기(이번 단계 몫 0건) 확인 및 `관리-일정` 보고 완료.
+2. **개발·제품 지식그래프 재고정 (`L-f9f0945a` 반납)**:
+   - `068d73ed6` 기준 코드층 재고정·재생성 완료: 초회/최종 경고 **0**, `codeFiles` 660 유지, `선 밖 코드` 2,101 유지(신규 미분류 **0**), `stale: []`, `officialMatchesSnapshot: true`, 2패스 바이트 동일, 전 단계(`B-1~B-6`, `C-1~2`, `LIVE-1~2`, `S1~S9`) **`rc=0`**.
+   - 결과 파일: `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-30-상위호출-hold-for-그래프-재생성/결과.md`. `관리-일정` 최종 보고 완료.
+
+남은 확인: 마무리된 임시 워크트리(`C:\Dev\CoreKeeperModSDK-upper-hold-for-1230`)와 로컬 브랜치(`upper-hold-for-1230`) 정리 여부 확인.
+
+다음: 마무리된 임시 워크트리(CoreKeeperModSDK-upper-hold-for-1230) 및 로컬 브랜치(upper-hold-for-1230) 정리 여부를 사용자와 확인하고, 다음 자유실기에서 Claude 표층 hold 답 "for" 누락 해소 여부를 관찰한다.
+
+
+
+## 2026-12-30T07:17:06.254Z · 작업 브랜치: 관리-일정
+
+요약: 상위LLM-호출과-프롬프트-최적화(068d73ed6) 지식그래프 재고정 완료 반영 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`상위LLM-호출과-프롬프트-최적화`(`068d73ed6`)의 지식그래프 재고정 완료 및 `L-f9f0945a` 반납 보고를 받아 일정판을 갱신했다(`codeFiles 660`, 경고 0/0, `stale []`, `officialMatchesSnapshot true`, `byte-identical`, 신규 미분류 0, 결과 `work/2026-12/2026-12-30-상위호출-hold-for-그래프-재생성/결과.md`). 공식 `ai-character`·지식그래프 모두 `068d73ed6`으로 일치하며 정식 설치는 C# 무변경으로 `47f9778ea` 유지 중이다.
+
+다음: 활성 합침·대기 없음 (공식·지식그래프 068d73ed6 일치, 정식설치 47f9778ea C# 무변경 유지) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T07:34:22.048Z · 작업 브랜치: 이동-목적지승계-회피구역-수정
+
+요약: 1230-r2-M1 보정(move-tactic-fix-1230, 068d73ed6..68835828d) Gate 2 8건 보정·무충돌 리베이스·전수 검증 통과(core 17410·exec·cp 18·unity error CS 0), L-411bcefc 반납 및 사용자 합침 승인 요청
+대화: antigravity:f95533dd-966d-421f-bcf2-327f1e89886a
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-이동-1230r2M1-수정기획\개발기획.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-이동-1230r2M1-수정기획\그래프-패치.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-이동-1230r2M1-코드검수\검수자-astra.md`, `C:\Dev\live-run\move-tactic-fix-1230\gates-unity-9a370e7e4.log`, `C:\Dev\live-run\move-tactic-fix-1230\reverify-68835828d.log`
+
+`1230-r2-M1` 보정 묶음(`move-tactic-fix-1230`, `068d73ed6..68835828d`, 3커밋)의 Tier 1 기획 → 구현 → `gates.sh --unity` 1차 통과 → Astra(`gpt-6.3-astra xhigh`) Gate 2 독립 검수 8건 전량 보정 → 최신 `ai-character`(`068d73ed6`) 무충돌 리베이스 → 최종 검증까지 모두 완료하고 `unity,gates` 차례(`L-411bcefc`)를 반납했다.
+
+### 확정 반영 범위 (사용자 "응" 합의)
+1. **`detour_dry` 거리 착시 수정**: 전역 마른 보행 직통(`DestFar && !DestFarFrontier && dfFloor == 0`)과 인접 마른 출구 추정 총 걸음 수 분리(짧은 출구 덮어쓰기 방지, 출구→최종 목적지 남은 직선거리 합산), `DetourExtraSteps = Math.Max(0, detourSteps - baseSteps)`로 음수 금지.
+2. **`detour_dry` 끝까지 유지 + 조기 이탈 차단** (실패한 `detour_dry` 강제 후보 금지 규칙 없음):
+   - 전역 마른 보행 직통(`M-먼목적지로`) 우선 및 시간 상한 미적용(`Done`/취소/실패까지 유지, `Hold`/`TryApplyHeld` 및 교체 취소 동기화 포함).
+   - 옆 출구 탐험 우회(`CatExplore`, `TravelSkill`)는 6초로 자르지 않고 마른 길 개통(`hasFullInWindow` 확인)·출구 소진/비킴·맴돌기(시작 시 직전 기록 초기화)·25초 상한까지 유지. `BackToGivenUp` 면제 제거(직전 방 1칸 핑퐁 차단 복원).
+3. **진전 없는 누적 5회 퓨즈(안 A) + 퓨즈 시 `replan_upper` 직행**: 같은 `goalRev`에서 `BestGoalDist`가 12칸 이상 줄지 않은 채(목적지 없는 탐험은 스트릭 첫 지점 기준 12칸 미달) 5회 호출 시 퓨즈 발동 → 오프라인 폴백 대신 즉시 1회 `replan_upper` 인계(`ReplanGapSeconds`/`MayAskUpward` 우회 + `FuseReplanSentRev`로 스팸 방지). 3초 `WaitGap` 대기 중 위험 `M-목적지로` 복귀 차단.
+
+### 검증 증거
+- `gates.sh --unity` (`9a370e7e4`, C# 동일): `compile-check` 0오류, `core-tests` **17,410/17,410**, `move-tactic` **33/33**, `unity-compile` **`exit 0, error CS 0`**, 기타 120+ 관문 통과(`C:/Dev/live-run/move-tactic-fix-1230/gates-unity-9a370e7e4.log`).
+- `68835828d`(`ExtractMove.ps1` 반환형 `void`→`bool` 1줄 보정) 재검증: `execution-tests` **RC=0**, `candidate-progress` **18/18 RC=0**, `memsql-read` **113/113 RC=0**(앞 실행의 분 경계 플래키 `16:22`/`16:23` 해소, `C:/Dev/live-run/move-tactic-fix-1230/reverify-68835828d.log`).
+- Astra Gate 2 검수 8건 전량 반영(`work/2026-12/2026-12-30-이동-1230r2M1-코드검수/검수자-astra.md`), 미사용 `CanAskBridge` 제거 완료.
+
+다음: 사용자의 공식 합침·정식 설치·브리지 재기동·지식그래프 재고정 승인을 받아 `관리-일정`에 `merge-and-install`(`--bridge-restart true --with-graph`, `068d73ed6..68835828d`) 차례를 요청한다. 합침 후 다음 긴 자유실기 로그에서 `U.move-tactic-live`(거리 수치·우회 끝까지 유지·진전 없는 5회 퓨즈→`replan_upper` 직행)를 확인한다.
+
+
+
+## 2026-12-30T07:37:04.199Z · 작업 브랜치: 상위LLM-호출과-프롬프트-최적화
+
+요약: 완료된 격리 워크트리 CoreKeeperModSDK-upper-hold-for-1230 및 로컬 브랜치 upper-hold-for-1230 정리 완료
+대화: antigravity:53ff4d42-2bf7-41bb-a0ab-d17369c30ff3
+
+공식 `ai-character`(`068d73ed6`)에 합쳐진 임시 격리 워크트리 `C:\Dev\CoreKeeperModSDK-upper-hold-for-1230`와 로컬 브랜치 `upper-hold-for-1230`을 `status --short` clean 및 `merge-base --is-ancestor` 확인 후 삭제 완료했다.
+
+다음: 다음 자유실기에서 Claude 표층 hold 답 "for" 누락 해소 여부와 광역 watch 반복 시 drop_watches 동작 여부를 관찰한다. 현 시점 수정할 결함 없음.
+
+
+
+## 2026-12-30T07:37:32.338Z · 작업 브랜치: 관리-일정
+
+요약: 이동-목적지승계-회피구역-수정(68835828d) merge-and-install L-16fa8eb5 + graph Q-77dbc924 배정 완료
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`이동-목적지승계-회피구역-수정`(`move-tactic-fix-1230`, `068d73ed6..68835828d`, `1230-r2-M1` 보정, `gates --unity`·재검증 통과·사용자 승인 "응")에 단독 `merge-and-install` 차례(`L-16fa8eb5`, `--bridge-restart true`)와 후속 `graph` 우선 예약(`Q-77dbc924`)을 배정·통지했다.
+
+다음: 이동-목적지승계-회피구역-수정(68835828d) merge-and-install(L-16fa8eb5) 진행 중 · 후속 graph Q-77dbc924 예약 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T07:41:57.126Z · 작업 브랜치: 관리-일정
+
+요약: 이동-목적지승계(68835828d, 1230-r2-M1) 공식 합침·정식설치·브리지 재기동(node:43060) 확인 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`이동-목적지승계-회피구역-수정`(`move-tactic-fix-1230`, `068d73ed6..68835828d`, 3커밋 `ff-only`, `1230-r2-M1` 보정)의 공식 합침·정식 설치(`rc=0`, `errorCS=0`, `Scripts` diff 0, `dirty=false`, 백업 `C:/Dev/live-run/move-tactic-fix-1230-install/backup/mod` 663파일, 기록 `C:/Dev/live-run/move-tactic-fix-1230-install/out/commands.txt`)·정식 브리지 재기동(`node:43060`, `ps:10208`, `/v1/health` 200 4/4 ok)·연계계획 0건 확인 및 `L-16fa8eb5` 반납을 확인해 일정판을 갱신했다. 후속 `graph`(`Q-77dbc924`) 재고정이 진행 중이다.
+
+다음: 활성 합침·대기 없음 (공식·정식설치 68835828d, 지식그래프 Q-77dbc924 재고정 진행 중) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T07:54:10.594Z · 작업 브랜치: 이동-목적지승계-회피구역-수정
+
+요약: 1230-r2-M1 보정(move-tactic-fix-1230, 68835828d) 공식 합침·정식 설치·브리지 재기동·지식그래프 재고정(경고 0)·임시 워크트리 정리 전수 완료
+대화: antigravity:f95533dd-966d-421f-bcf2-327f1e89886a
+참조파일: `C:\Dev\live-run\move-tactic-fix-1230-install\out\commands.txt`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-이동-1230r2M1-그래프-재생성\결과.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\지식그래프\README.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\지식그래프\기획\정책.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\지식그래프\기획\기능.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\지식그래프\기획\미결.md`
+
+1. **공식 합침·정식 설치·브리지 재기동 (`merge` 차례 `L-16fa8eb5`)**
+   - `C:/Dev/CoreKeeperModSDK` 공식 `ai-character`를 `068d73ed6` → `68835828d3dcccddbcd60e8334b94bcd9b493904`로 `ff-only` 합침(3커밋: `1230-r2-M1` `detour_dry` 거리 착시 제거 + 전역 마른 직통 완료 유지/옆 출구 자연 종료·25초 상한 + 진전 없는 누적 5회 퓨즈 및 `replan_upper` 직행 + Astra Gate 2 8건 보정).
+   - 기존 설치본 백업(`C:/Dev/live-run/move-tactic-fix-1230-install/backup/mod`, 663파일, 이전 `install-mark.json` `47f9778ea`) 후 Unity `HeadlessSdk.BuildAndInstall` 정식 설치 완료(`rc=0`, `minFreeMB=2454`, `errorCS=0`, `diff -rq -x '*.meta'=0`, 새 `install-mark.json`: `commit=68835828d3dcccddbcd60e8334b94bcd9b493904`, `dirty=false`, `sources=2631a301ec4177d9:659`). Unity 변경 5파일 원복·`.vsconfig` 휴지통 처리 후 `git status` 원복 확인.
+   - 공식 브리지 재기동: 기존 `node:59648` 중지 → 신규 `node:43060(ps:10208)`, `http://127.0.0.1:8331/v1/health` HTTP 200 `ok:true`(claude·gpt·gemini·grok 4멤버 정상).
+   - 기록 저장: `C:/Dev/live-run/move-tactic-fix-1230-install/out/commands.txt`.
+   - `L-16fa8eb5` 반납(`--official-head 68835828d3dcccddbcd60e8334b94bcd9b493904`), 연계계획 0건 확인 및 `관리-일정` 보고 완료.
+
+2. **지식그래프 코드층 재고정·문서층 현행화 (`graph` 차례 `L-0263c3cd`)**
+   - `Q-77dbc924` → `L-0263c3cd` 인수 후 `068d73ed6` → `68835828d`(`codeFiles` `660` 유지) 코드층 재고정 및 문서층 현행화 완료.
+   - 초회 경고 2건(삭제된 `CanAskBridge` 앵커)과 신규 `선 밖 코드` 11건을 `F.far-trip`(신규 17기호 편입)·`F.dig-out`(`ClearWanderHistory` 편입)으로 전량 해소해 최종 **경고 0 · 신규 미분류 선 밖 코드 0**(`선 밖 코드` `2,101` 유지, `stale: []`, `byte-identical`).
+   - `pol.behavior-roles`·`cand.move-tactic-head-choices`, `U.move-tactic-live`(12-30 1·2차 자유실기 결과 + `68835828d` 보정 반영), `LA-04`/`LA-06`·`C/overlay-source.json`, `README.md`/`제품그래프-사용법.md`/`기록.md` 현행화. 결과 보고서: `work/2026-12/2026-12-30-이동-1230r2M1-그래프-재생성/결과.md`.
+   - `L-0263c3cd` 반납(다음 대기자 없음) 및 `관리-일정` 완료 보고 완료.
+
+3. **임시 워크트리·가지 정리**
+   - `C:/Dev/CoreKeeperModSDK-move-tactic-fix-1230` 워크트리 제거 및 로컬 가지 `move-tactic-fix-1230` 삭제 완료(`ai-character` 깨끗한 상태 유지).
+
+다음: 다음 장기 자유실기 로그에서 `U.move-tactic-live`(`detour_dry` 거리 수치 `extra_steps >= 0`, 전역 마른 직통 완료 유지·옆 출구 자연 종료/25초 상한, 진전 없는 5회 퓨즈→`replan_upper` 즉시 인계, `1230-r2-M1` 11회 왕복 공전 해소 여부)를 확인한 뒤 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-30T07:54:27.681Z · 작업 브랜치: 관리-일정
+
+요약: 이동-목적지승계(68835828d) 지식그래프 재고정 완료 반영 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`이동-목적지승계-회피구역-수정`(`68835828d`, `1230-r2-M1` 보정)의 지식그래프 재고정 완료 및 `L-0263c3cd` 반납 보고를 받아 일정판을 갱신했다(`codeFiles 660`, 경고 0, `stale []`, `byte-identical`, 신규 미분류 0, 결과 `work/2026-12/2026-12-30-이동-1230r2M1-그래프-재생성/결과.md`). 공식 `ai-character`·정식 설치·지식그래프 모두 `68835828d`로 완전 일치한다.
+
+다음: 활성 합침·대기 없음 (공식·정식설치·지식그래프 68835828d 일치) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T08:07:28.992Z · 작업 브랜치: 자유실기
+
+요약: 2026-12-30 본컴 자유실기 3차 개시(68835828d): longplay1218 재입장·4명 첫 응답 4/4 OK·오류 0건 확인(CoreKeeper PID 16800 · 브리지 node:21160 · live-main L-3d84dfd3)
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\live-run\freeplay-20261230-r3-68835828d\before\baseline.txt`, `C:\Dev\live-run\freeplay-20261230-r3-68835828d\shots\03-ingame.png`
+
+사용자 요청("자유실기 이어서 하자")에 따라 최신 정식 설치본 `68835828d` 기준 2026-12-30 본컴 3차 자유실기를 개시했다.
+
+- **차례·환경**: `resctl` `live-main` 점유(`L-3d84dfd3`, `uses_bridge=true`), 공식 HEAD·정식 설치본 `68835828d3dcccddbcd60e8334b94bcd9b493904`(`dirty:false`), 정식 브리지 `node:21160`(영구 데몬 기동 `task-620`, `:8331`, `/v1/health` 200 · 4/4 ready), 활성 디스플레이 `DISPLAY10` 2448×1848.
+- **접속·합류**: `CoreKeeper` PID `16800`, 세계 9번 `longplay1218` · 캐릭터 4번 `Luminous` 재입장 완료. 4명 전원 합류 및 첫 표층 응답 4/4 `ok=true`·`mem_src=db`(claude 21.8s, gemini 13.8s, gpt 27.2s, grok 19.1s), `memsql-read` 4/4 `src=db`, `Player.log` `[AI-ERR]`/`[AI-WARN]`/`Exception:` 0건.
+- **기준선 및 백업**(`C:/Dev/live-run/freeplay-20261230-r3-68835828d/before/`): `8.world.gzip`, `saves/`, `AIPlayers/e9c5e193243d3aa937c9c0b8864e2083/` 사본 보존. `plan.jsonl` L8006+(브리지 시작 로그 3줄 뒤) · `strategy.jsonl` L264+ · `memsql-read.jsonl` L6562+ · `boss-tactic.jsonl` L11+ · `move-tactic.jsonl` L13+ · `fail-recheck.jsonl` L15+.
+- **2차 판(`b5fff7602`) 이후 새로 합쳐진 변경 → `68835828d`**:
+  1. `이동-목적지승계-회피구역-수정` (`1230-r2-M1` 보정): `detour_dry` 거리 착시 수정·자연 종료 유지·5회 무진전 퓨즈(`a0407806d..68835828d`).
+  2. `보스-전투` (`1230-r2-B1`·`B2` 보정): 산성 바닥 경계 바운스 방지·`BreachFloor` 유지·보스 투사체 사망 귀속(`a361efaf4..47f9778ea`).
+  3. `기억저장-SQLite설계` (`1230-M1` 보정): 지연 DB 짧은 대기 스텝·개폐 시간 계측(`56bba5523..78be1259a`).
+  4. `상위LLM`: `hold` 인라인 `for` 예시·`lasting` 필드 보정(`e8658ed10`, `068d73ed6`).
+
+다음: 3차 자유실기 진행 중(CoreKeeper PID 16800, 브리지 데몬 node:21160, resctl live-main L-3d84dfd3, 설치 68835828d). 사용자가 종료·분석을 요청하면 게임을 정상 종료하고 Player.log·브리지 로그 사본을 보존한 뒤 L-3d84dfd3을 반납하고 기준선(plan L8006+ / strategy L264+ / memsql-read L6562+ / boss-tactic L11+ / move-tactic L13+) 이후를 분석한다.
+
+
+
+<!-- head-context branch:1 -->
+# 채집-바닥괭이질
+
+이름표: 괭이로 산성·슬라임·이끼 등 바닥 오버레이 타일을 채집·제거하는 공용 기능을 구현하고 일반 채집 및 보스전 바닥 정리와 연결한다.
+시작: 2026-12-30T09:42:35.171Z
+갈래: 코어키퍼-AI-캐릭터/메인@2026-12-27T10:25:25.911Z
+갈래-ID: %EC%BD%94%EC%96%B4%ED%82%A4%ED%8D%BC-AI-%EC%BA%90%EB%A6%AD%ED%84%B0/main@2026-12-27T10:25:25.911Z
+상태: 끝남
+
+## 지금까지 요약
+
+자연 바닥 18종(`TileType.groundSlime` 6종 + `TileType.chrysalis` 12종) 동적 판별·호스트 명령 없는 자율 인지 및 `gather` 괭이 채집·표층 구역 바닥 청소 목표(`clear_floor`, `GoalKind.ClearFloor=27`)·인공 바닥 5종·작물·야생 버섯·물체·설치물(횃불 포함)·원점 면역 칸 보호 자동 축소와 60Hz 다칸 괭이 회전 동기화를 갖춘 공용 바닥 괭이질 실행기(`Core/AIHoeFloorRules.cs`·`AIHoeFloor.cs`·`AIClearFloor.cs`, `F.hoe-floor`)를 구현했다. Gate 1(17건)·Gate 2(12건)·1차 TPC(`HF01`) 60Hz 회전 보정을 거쳐 최종 `gates.sh --unity` r4 0실패(`core-tests` 17,424·`unity-compile` error CS 0) 및 2차 TPC 표적 실기 `HF02` L1~L5 전 장면 통과(60Hz 회전 10/10·보호 손실 0·밭 장부 14칸 무오염·5영역 원복 diff=0)를 확인한 뒤, 공식 `ai-character` fast-forward 합침(`68835828d -> a4004c1b0`, 6커밋 64파일)·정식 설치(`errorCS=0`, `diff=0`)·공식 브리지 재기동(`node:52276`, `/v1/health` 200)·지식그래프 코드/문서층 재고정(`pol.hoe-floor-gather-clear`·`F.hoe-floor`·`U.hoe-floor-live`·`LA-34`·`S1`~`S9` 전체 `rc=0`·경고 0·신규 선 밖 코드 0) 및 임시 워크트리 정리까지 완료하고 브랜치를 마감했다.
+
+
+## 2026-12-30T09:42:51.472Z · 작업 브랜치: 채집-바닥괭이질
+
+요약: 채집 담당 브랜치 '채집-바닥괭이질' 개설 및 괭이 바닥 제거·채집 디컴파일·모드 코드 사전 조사 결과 인계
+대화: antigravity:d941cc28-d6d8-4bd1-9301-2a824791b326
+
+`보스-전투` 12-30 3차 자유실기(`68835828d`) 분석 중 사용자 결정("산성바닥·슬라임바닥 같은 거 괭이만 있으면 캘 수 있으니 괭이로 캐는 동작을 추가하자. 채집할 때도 재료가 필요한 경우가 있으니 채집 담당 브랜치 열어줘")으로 `main` 아래에 새 작업 브랜치 `채집-바닥괭이질`을 열었다.
+
+### 사전 조사 결과 (디컴파일·모드 코드 대조 완료)
+1. **게임 원본 괭이(`HoeSlot`) 메커니즘**:
+   - **제거·채집 가능(`HoeAction.DIG_UP_NON_GROUND_TILES`, `Pug.Other/PlacementHandlerDigging.cs:56, 213`, `HoeSlot.cs:79-102, 155`)**:
+     - `TileType.groundSlime` (132) 전 6종: `GroundSlime`(5512, Dirt), `GroundAcidSlime`(5513, LarvaHive), `GroundPoisonSlime`(5514, Nature), `GroundSlipperySlime`(5515, Sea), `GroundLavaSlime`(5516, Lava), `GroundOilSlime`(5518, Excavation).
+     - `TileType.chrysalis` (134) 전 12종: `Chrysalis`(5511), `WinglingMoss`(5504), `Stone/Nature/City/Desert/ClayCavelingMoss`(5505~5510), `Fungal Soil`(5508), `Crystal Crust`(5517), `Mossy Soil`(5647), `Rust Pile`(5771), `Muddled Moss`(5772).
+     - 인공 바닥 5종(`floor`/`rug`/`rail`/`litFloor`/`looseFlooring`)도 기술상 제거 가능하므로 일반 채집에서는 기지 바닥 훼손 방지 가드 필요.
+   - **괭이 불가**: `TileType.water`(용암 포함)·`pit`·`wall`·`bridge`(삽 전용)·`ground`+`Tileset.Mold`(곰팡이 지반)·`immune`, 불장판(`FireTrap`/`Napalm`, 물뿌리개 전용).
+   - **등급별 범위·속도·드롭**: `WoodHoe` 1×1 / `CopperHoe` 2×2 / `TinHoe` 3×3 / `IronHoe` 4×4 / `ScarletHoe` 5×5(`PlacementHandler.cs:158-165` 도달 거리 1.5), 쿨다운 `0.4s`(`HoeSlot.cs:21`), 시전 경직 `2/15s ≈ 0.133s`(`Dig.cs:13-14`), 제거 시 `PlayerController.cs:6218-6237`(`DigUpTile`)가 해당 아이템 1개씩 드롭(시전자 쪽으로 끌려옴).
+   - **영역 단일 액션 우선순위(`HoeSlot.cs:79-102`)**: `HARVEST_PLANTS` > `DIG_UP_NON_GROUND_TILES` > `HOE_GROUND` > `FLATTEN_GROUND`.
+2. **모드 코드 현황 및 재사용 자산 (`C:/Dev/CoreKeeperModSDK/Assets/AIPlayerSpike/Scripts/`)**:
+   - 현재 일반 채집(`AIGathering.cs:88-115`)은 `mine`·`root`·`break`·`pickup` 4종뿐이며, 괭이는 농사(`AIFarm.cs`·`AIFarm.Skills.cs`) 전용.
+   - **재사용 가능 자산**: `AIFarm.Hoe`(가방 내 괭이 탐색, `AIFarm.cs:474-485`), `AIBody.cs:313, 319`(괭이 크기 버퍼 인덱스 2), `Core/AIToolSize.cs`(크기 회전 상태기), `Core/AIFarmRange.cs`(`HoeSlot.Dig` 우선순위·`Slime` 판독 모델), `AIToolFacts.cs`/`Core/AIToolPick.cs`(부족 괭이 안내).
+3. **`보스-전투`와의 경계**:
+   - 이 브랜치는 **공용 괭이 바닥 채집/제거 기능**(일반 채집 후보·도구 선택·크기 조절·기지 바닥 보호·드롭 줍기·상위 LLM 보고/지시 연결)을 설계·구현한다.
+   - 보스전 중/전 활용(보스전 진입 전 바닥 청소 또는 전투 중 안전 조건부 바닥 제거)은 이 브랜치의 공용 실행기를 재사용해 `보스-전투`와 연동한다.
+
+다음: 이 브랜치에 연결된 대화에서 지식그래프(`F.expedition-gather`, `F.farm-shared`, `F.combat-script`)를 조회한 뒤 사용자와 ① 채집 대상 범위(groundSlime·chrysalis 전체 vs 요청 재료 기반, 기지/인공 바닥 보호 규칙) ② 행동·보고 인터페이스(기존 gather 확장 vs 별도 행동, 괭이 없을 때 제작/요청) ③ 보스방 사전 정리·전투 연동 방식을 합의하고 설계·구현·검증한다.
+
+
+
+## 2026-12-30T09:55:43.957Z · 작업 브랜치: 채집-바닥괭이질
+
+요약: 사용자 합의 확정: 자연 바닥 18종 괭이 채집·인공 바닥/작물 보호·호스트 명령 없는 AI 자율 인지·표층 구역 청소 지시 포함, 보스전/이동 자동 연동은 공용 실행기 완성 후 후속 분리
+대화: antigravity:02cf9f3a-7210-490e-b8a8-fddba32644f6
+
+사용자와 1단계 범위·원칙 합의 완료(2026-12-30):
+1. 대상 바닥 및 보호 규칙: 자연 바닥 18종(TileType.groundSlime 6종 + TileType.chrysalis 12종) 전체 지원. 인공 바닥 5종(floor·rug·rail·litFloor·looseFlooring)과 자라는 작물은 괭이 크기를 최소 1×1로 축소하거나 건너뛰어 절대 보호. 기지 안 자연 슬라임/이끼 바닥은 채집·청소 허용.
+2. AI 자율 인지 및 표층 선택 범위:
+   - 호스트 명령 없이도 AI가 보고(can_do.gather·주변 자원·기억·제작 재료 사슬)를 통해 18종을 스스로 인지하고 기존 gather 목표로 채집 가능해야 함.
+   - 표층(상위 LLM)이 재료 수량이 아니라 특정 자리/구역의 자연 바닥을 치우도록 선택·지시할 수 있는 구역 청소 수단까지 이번 범위에 포함("표층이 선택하는거 말하는거면 그것까지는 넣자").
+   - 괭이가 없거나 부서졌으면 코드가 자동 제작하지 않고 기존 도구 규칙(AIToolPick)으로 제작 가능 괭이·재료/수리 정보를 보고해 상위 LLM이 결정.
+3. 단계 분리: 이번에는 공용 바닥 괭이질 실행기 + 자율 채집 + 표층 구역 청소 지시까지 완성·검증하고, 보스전(AICombatBoss/AIBossHunt)·이동 스크립트 자동 연동은 후속 단계/해당 브랜치에서 이 공용 실행기를 재사용해 붙임.
+
+다음: Tier 2 개발 기획 준비: 제품 그래프·코드 상세 조사(18종 타일↔ObjectID 동적 매핑, AIObservation/AIMemory/AIGathering/AIBrain.Prep/AIReport/AIGoals/brief.md, 기존 farm/place where 문법) → 유저플로우(현재→변경 후) 및 개발 계획서 작성 → 독립 백지 계획 리뷰(Gate 1) 후 사용자 승인 요청.
+
+
+
+## 2026-12-30T10:14:27.852Z · 작업 브랜치: 자유실기
+
+요약: 2026-12-30 본컴 3차 자유실기(68835828d, 122.3분) 정상 종료·live-main 반납 및 전수 분석 완료: 오류 0·P1 0건 / 이동 1230-r2-M1·팔색석 작업대·습격 17/17 복구·SQLite p95 55ms·HITCH -48% 실증 / P2 6건(보스 3·후반HITCH·SQLite·밭계획)
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-영역분석\보스전-전투-도주.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-영역분석\이동-농사-시설-가방-기지중추.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-영역분석\장비-계산기-체험지식-밭계획.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-영역분석\상위LLM-협동-기억-성능.md`
+
+2026-12-30 본컴 3차 자유실기(`68835828d`, `longplay1218`, 약 122.3분 `t=20.4~7360.4`) 정상 종료·로그 보존(`C:/Dev/live-run/freeplay-20261230-r3-68835828d/after/`)·`live-main`(`L-3d84dfd3`) 반납 및 4개 영역 병렬 전수 분석(정정된 상위LLM 수집 기준 적용)·원문 대조를 마쳤다.
+
+- **핵심 안정성**: 2시간 2분 동안 `Player.log` 159,674줄 중 `[AI-ERR]`/`[AI-WARN]`/`Exception:` **0건**, 표층 `511/513 OK`(종료 중단 2건, 운행 100%), 심층 `69/70 OK`, `memsql-read` `513/513 src=db`, 체험 지식 **356→393건(+37)** 1:1 일치, 메모리 누수 0. **P1 결함 0건**.
+- **주요 완전 실증·돌파**:
+  - **`이동` `1230-r2-M1` 3대 수정 전항목 완전 실증**: 사상 첫 LLM `breach_floor` 생존 돌파, `detour_dry` 조기 이탈 0건, 5회 무진전 퓨즈 0.1초 인계, 공전 폭주 재발 0건.
+  - **팔색석 티어 진입**: 진홍 4인 풀세트 완성 → 침몰한 바다 진출 → 테이블톱+발전기 → **`OctarineWorkbench`(팔색석 작업대) 제작·배치 완료** + 백과 107건 즉시 개방.
+  - **기타 완전 실증**: `CavelingShaman` 습격 파괴 17/17(100%) 복구·유출 9/9 `spillcleared`, 가방 `정렬 뒤 use 연쇄` 최초 실증·만석 파기 재실증, Grok 첫 계산기 호출(4인 전원 달성), 기지 중추 4회(`WallGrassBlock` 동적 `skip` 추가), SQLite `F!=D=0`·외란 제외 p95 `55.01ms`(-42%), `HITCH` 전체 `5.08→2.65/분`(-47.8%), `for` 드롭 0건.
+- **주요 잔존·신규 P2 (6건)**:
+  - `보스-전투`: `1230-r2-B1` 일반 구간 `EvadeHazard↔AttackPriority` 왕복 잔존(43.8→36.3%, `BreachFloor` 직후 차단은 통과), `1230-r3-B1` 보스 철수 0.7초 만의 재교전 사망, `1230-r3-B2` `ranged` 전환 2.5→13.2% 재상승.
+  - `모드-성능`: `1230-r2-P2` 90분 이후 `HITCH` 후반 상승 재현(`1.11→2.44→5.37/분`).
+  - `SQLite`: `1230-M1` 종료 직전 2분 I/O 4건(`3.7~8.2s`)·`RECWRITE` 77줄(+12) 잔존.
+  - `심층-밭계획`: `1230-r3-F1` bed당 직사각형 4개 제한으로 7칸 절단(`L17855`).
+- **P3 5건**: `1230-r3-S1`(159k~168k 초대형 `about` `sent:false` 2건·`S314` empty), `1230-S1`(`m41` 2회 반복), `B3`(`stale-mask` 37.5%), `G1`(부활 버프 `gap`), `no source` 예외 로깅/`Stone` 충돌 1건.
+
+다음: 실행 중인 실기 없음. 사용자 확인 후 2026-12-30 3차 자유실기(68835828d, 122.3분) 결함(P1 0건, P2 6건, P3 5건) 및 완전 실증 결과를 담당 브랜치에 배분·전달한다.
+
+
+
+## 2026-12-30T10:17:24.014Z · 작업 브랜치: 보스-전투
+
+요약: 12-30 3차 자유실기(68835828d) 배분 수신: BreachFloor 차단·최저 HP 19,560(-69.8%) / P2 3건(B1 36.3% 잔존·철수 0.7초 재교전 사망·ranged 13.2% 재상승)
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-영역분석\보스전-전투-도주.md`
+
+2026-12-30 본컴 3차 자유실기(`68835828d`, 122.3분)에서 `a361efaf4..47f9778ea` 보정 검증 결과와 신규/잔존 결함을 전달받았다.
+
+- **통과·성과**: 군집의 어머니 4인 교전 1회(90.8초) 최저 HP **19,560/64,799(-69.8%)** 최고 기록 경신(2차 24,937 대비 +5,377 추가 딜, 미처치). `BreachFloor` 적용 직후 `피해 바닥 회피` 2.2초 차단 **통과**(`L24166`), `RangedLock` 6초간 `ranged=1` 100% 유지(`L24743`), `boss-tactic.jsonl` +8건 정상 동작(적용 4·stale 3·취소 1). `1230-r2-B2`(투사체 사망 귀속)는 쫄 결정타만 발생해 미관찰.
+- **결함·주의 (P2 3건, P3 1건)**:
+  1. **[P2 잔존·부분 완화] `1230-r2-B1`**: `EvadeHazard('피해 바닥 회피') ↔ AttackPriority` ≤0.5초 왕복이 2차 `43.8%(364/831)` → 3차 **`36.3%(143/394)`**(1초 내 167회, `피해 바닥 회피` 98회, `d=2.6~2.8` 경계)로 부분 완화 수준에 머묾.
+  2. **[P2 신규] `1230-r3-B1`**: Claude 보스 철수 탈출 완료(`L25503`) **0.7초 만에** `보스 사냥` 목표 미해제 공백으로 즉시 재교전(`L25529`, `fight=#16`) → `AcidLarva` 포위 사망(`L28277`).
+  3. **[P2/주의] `1230-r3-B2`**: `1229-S2` 1초 내 `ranged=0↔1` 무기 전환 왕복이 2차 `2.5%(21/831)` → 3차 **`13.2%(52/394)`**로 재상승.
+  4. **[P3] `1230-r2-B3`**: `BOSS-TACTIC` 3.1~5.5초 지연 중 `stale-mask` 폐기율 37.5%(3/8건).
+
+다음: 12-30 3차 자유실기(68835828d)에서 BreachFloor 직후 차단·최저 HP 19,560(-69.8%) 경신 확인 및 P2 3건(1230-r2-B1 일반 구간 36.3% 잔존, 1230-r3-B1 철수 0.7초 만의 재교전 사망, 1230-r3-B2 ranged 전환 2.5→13.2%) 확인. 수정 우선순위와 3단계 중후반 보스(P-143) 착수 시점을 사용자와 정한다.
+
+
+
+## 2026-12-30T10:17:28.673Z · 작업 브랜치: 모드-성능-줄이기
+
+요약: 12-30 3차 자유실기(68835828d) 배분 수신: 전체 HITCH 5.08→2.65/분(-47.8%)·ALLOC/누수 0 통과 / P2 1230-r2-P2(90분+ 5.37/분 후반 상승 재현)
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-영역분석\상위LLM-협동-기억-성능.md`
+
+2026-12-30 본컴 3차 자유실기(`68835828d`, 122.3분, `t>=240` 118.7분 237창) 2시간 장기 성능 실측 결과를 전달받았다.
+
+- **통과 (`ALLOC`·누수 없음)**: `ALLOC 30s` 전체 **2.38**·바쁠 때 **2.46**·고부하 **2.58 MB/초**(목표 ~2.75 통과). 122분간 Mono used `1,115→1,207 MB`(누수 없음), FPS 중앙 `116.5`.
+- **[P2 잔존·완화] `1230-r2-P2` — 전체 `HITCH` 절반 가까이 감소했으나 90분 이후 후반 상승 패턴 재현**:
+  - `HITCH` >50ms: 전체 **`2.65/분`**(314건, +26 생략; 2차 `5.08/분` 대비 **-47.8%**), >100ms **`0.67/분`**(79건), >200ms **`0.13/분`**(16건; `mod` 우세 6건: `L28375` Gen2 GC `596.4ms`, `L158887` `planner.answer 505.5ms`, `L158165` `replies.flush 193.7ms` 등). `out` 66.6% / `mod` 33.4%, GC 몫 5.4%.
+  - 구간별 추이: 전반 45분 **`1.11/분`** → 중반 45분 **`2.44/분`** → **90분 이후(`t>=5640`) `5.37/분`** 상승 패턴 재현.
+
+다음: 12-30 3차 자유실기(68835828d, 122.3분)에서 ALLOC 2.38 MB/초·누수 0 통과 및 전체 HITCH 5.08→2.65/분(-47.8%) 완화 확인, 단 90분 이후 5.37/분 후반 상승 패턴(1230-r2-P2) 재현. 사용자가 정하면 wpr 병행 측정 또는 3단계(몰리는 계산 나누기·planner.answer/replies.flush 분리) 착수를 결정한다.
+
+
+
+## 2026-12-30T10:17:30.199Z · 작업 브랜치: 기억저장-SQLite설계
+
+요약: 12-30 3차 자유실기(68835828d) 배분 수신: F!=D=0·waited_ms 단축·외란 제외 p95 55.01ms(-42%) 대폭 개선 / 종료 직전 I/O 4건·RECWRITE 77줄 잔존
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-영역분석\상위LLM-협동-기억-성능.md`
+
+2026-12-30 본컴 3차 자유실기(`68835828d`, 122.3분)에서 `56bba5523..78be1259a` (`1230-M1` 보정) 검증 결과를 전달받았다.
+
+- **대폭 개선 (통과)**:
+  - `memsql-read` `src=db` **513/513(100%)**, **`F!=D` 0건 · `file_lost=0`**(정합성 완벽), `known.json`↔`memory.sqlite` 393건 1:1 일치.
+  - 웜 `ms.db`: p50 **`14.58ms`**, p95 **`72.75ms`**(2차 `95.06ms` 대비 -23.5%; 종료 직전 2분 외란 4건 제외 505건은 **`55.01ms`**, -42.1%).
+  - `waited_ms` `250/500ms` **0건**(`25/75/175ms` 총 10건으로 단축 실증). 신규 계측 `db_open` p50 `1.09`/p95 `1.37ms`, `db_close` p50 `0.21`/p95 `0.32ms`.
+- **[P2 잔존] `1230-M1` 잔여**: 종료 직전 2분(`M7071~M7074`, `10:03:09~10:04:21Z`) I/O 경합 `3.7~8.2s` 4건(`files_ctx` 동반 급등) 및 `RECWRITE: slow write` **77줄(+12 suppressed, 최대 `660ms` `L159455`)** 잔존.
+
+다음: 12-30 3차 자유실기(68835828d, 122.3분)에서 1230-M1 보정 효과(F!=D=0, waited_ms 250/500=0, 외란 제외 웜 p95 55.01ms -42%, db_open p95 1.37ms) 실증 및 잔여(종료 직전 2분 I/O 4건·RECWRITE 77줄) 반영. RECWRITE 추가 점검 또는 누적 30시간 관찰 후 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-30T10:17:44.792Z · 작업 브랜치: 심층-밭계획-연동
+
+요약: 12-30 3차 자유실기(68835828d) 배분 수신: P2 1230-r3-F1(bed당 직사각형 4개 제한→7칸 절단) + 1230-F1 미재발·farm_plan 정상 통과
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-영역분석\장비-계산기-체험지식-밭계획.md`
+
+2026-12-30 본컴 3차 자유실기(`68835828d`, 122.3분) 밭계획 결과를 전달받았다.
+
+- **통과**: `judge.jsonl` 신규 3건(`L124` `farm_plan`, `L125~L126` `base_plan`) 전원 `ok=true`. `1230-F1`(여분 재고 0 씨앗 탈락)은 미재발 통과, `farm.last_seen` 216건 정상.
+- **[P2 신규 결함, 경미~중간] `1230-r3-F1` — `farm_plan` bed당 직사각형 4개 제한으로 7칸 절단**:
+  - 근거: `judge.jsonl` `L124`, `Player.log` `L17855` (`직사각형 5개 중 앞 4개만 씀`). `beds[1]`(`HeartBerrySeed`) 5번째 직사각형 `[-4,-8,2,-8]` **7칸 절단**(`base-plan.json` `crops` 28칸 vs `beds` 21칸 불일치).
+- **참고**: Stone 구획(`(-1,-6),(0,-6)`) 충돌 `fail-recheck` 1건(`L17791`).
+
+다음: 12-30 1차 P2 1230-F1(여분 재고 0 씨앗 탈락)·3차 P2 1230-r3-F1(bed당 직사각형 4개 제한→7칸 절단) 및 Stone 구획 충돌 수정 여부와 브랜치 마감을 사용자와 정한다.
+
+
+
+## 2026-12-30T10:17:47.566Z · 작업 브랜치: 상위LLM-호출과-프롬프트-최적화
+
+요약: 12-30 3차 자유실기(68835828d) 배분 수신: for 드롭 0·lasting 513/513·팔색석 백과 개방 통과 / P3 2건(초대형 about sent:false 2건·m41 2회 반복)
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-영역분석\상위LLM-협동-기억-성능.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-영역분석\장비-계산기-체험지식-밭계획.md`
+
+2026-12-30 본컴 3차 자유실기(`68835828d`, 122.3분, 정정된 수집 기준 적용) 결과를 전달받았다.
+
+- **통과 (신규 합침 `e8658ed10`·`068d73ed6` 포함)**:
+  - 표층 `511/513 OK`(종료 중단 2건, 운행 100%, 캐시율 89.7%) · 심층 `69/70 OK`(캐시율 89.0%, `stale_dropped=0`).
+  - **`DROPPED: 답의 for가 보낸 보고와 다름` 0건**, `plan.jsonl` `lasting` **513/513 정상**.
+  - 170k 컴팩트 4인 전원 5회 정상 발동, 심층 `q:"memos"` 1건(`S278`), `drop_watches` 1건(`S283` Gemini `m8`), `drop_memos` 2건, `supersedes` 10건, 실제 활성 알람 27건.
+  - 체험 지식 `356→393건(+37)` 1:1 일치, 팔색석 작업대 제작 직후 백과 `hits=107` 즉시 개방.
+- **경미 이슈 (P3 2건)**:
+  1. **[P3 낮~중] `1230-r3-S1`**: 직전 턴 `<170k`(`159k~168k`) 미컴팩트 턴에 초대형 `about: 진홍 광석`(24~34k자) 조회가 겹치며 `sent:false` 2건(`S291` `ct=188,309`, `S296` `ct=181,050`, 전체 233쿼리 중 0.86%) + `S314` Gemini `err=empty` 1건(다음 턴 컴팩트 자동 복구).
+  2. **[P3 경미] `1230-S1`**: 정정 기준 적용 시 12-27 구 메모 `m41`(`area:Nature`) 1건이 Claude 일상 진홍 광석 채굴(`P8006`, `P8280`)에 2회 반복 발동(`changed=false`) 후 미제거 잔존.
+
+다음: 12-30 3차 자유실기(68835828d, 122.3분)에서 for 드롭 0건·lasting 513/513·170k 5회·drop_watches 1건·팔색석 백과 즉시 개방 통과, P3 2건(1230-r3-S1 초대형 about sent:false 2건·S314 empty, 1230-S1 m41 2회 반복) 참고 반영. 잔여 이관 할 일(O1 등) 착수 또는 브랜치 정리 방향을 사용자와 정한다.
+
+
+
+## 2026-12-30T10:17:48.486Z · 작업 브랜치: 장비-조합-도구
+
+요약: 12-30 3차 자유실기(68835828d) 배분 수신: Grok 첫 호출(4인 전원 달성)·q:gear 7/7 성공 / P3 G1(부활 버프 gap 2건) 반복
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-영역분석\장비-계산기-체험지식-밭계획.md`
+
+2026-12-30 본컴 3차 자유실기(`68835828d`, 122.3분)에서 4인 전원 계산기 호출 달성과 경미 이슈 반복을 확인했다.
+
+- **통과**: `gear` 계열 10건(`q:"gear"` 7/7 성공, `err=null`, `sent=false` 0건). **Grok 첫 실기 호출(`S[275]`) 입증 → 4인 전원 호출 달성**. Grok 진홍 3세트 착용 완료로 진홍 4인 풀세트 완성, 팔색석 작업대 배치 완료.
+- **[P3 반복] `1230-r2-G1`**: `down` 직후 `q:"gear"` 2건(`S[282]`, `S[306]` Claude)에서 부활 무적/포만감 버프(`41`/`43`/`81`) `gap` 잔여치 반복.
+- **미관찰**: 빈 칸 채우기(`ChatGPT offhand`·`Grok necklace`), 세팅 전환(`gear-sets.json` 0회), `1228-S14`(`foe` 0회).
+
+다음: 12-30 3차 자유실기(68835828d)에서 Grok 첫 호출(4인 전원 달성)·q:gear 7/7 성공·진홍 4인 풀세트 완성 통과(P3 G1 반복). U.gear-calc-live 갱신·워크트리 정리 및 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-30T10:18:16.384Z · 작업 브랜치: 이동-목적지승계-회피구역-수정
+
+요약: 12-30 3차 자유실기(68835828d) 결과 수신: 1230-r2-M1 3대 수정 전항목 완전 실증 통과(사상 첫 LLM breach_floor·조기이탈 0·5회 퓨즈·폭주 0)
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-영역분석\이동-농사-시설-가방-기지중추.md`
+
+2026-12-30 본컴 3차 자유실기(`68835828d`, 122.3분)에서 `1230-r2-M1` 3대 수정 전항목이 100% 완전 실증 통과됐다.
+
+- **`move-tactic.jsonl` L13~21 (9건)**: `ok=true` 7건, 전투 진입 `aborted` 2건, 평균 `2,913ms`, 합계 `$0.001978`.
+- **① `detour_dry` 거리 착시 해소**: 실거리(`271~438보`, 추가 `+252/+245보`) 반영 → ChatGPT `goalRev=73`(`L30174`)이 추가 252보 우회 대신 **사상 첫 LLM `breach_floor` 선택** 및 `(309,-44)→(268,-24)` 생존 돌파(`HP 240→173`, 사망 0).
+- **② 자연 종료 유지(조기 이탈 차단)**: `detour_dry` 전건 `hold=25s` + `extend-detour-direct` 4건(`L11562`, `L12640`, `L12793`, `L13179`), 1.2초 조기 이탈 **0건**.
+- **③ 5회 무진전 퓨즈**: `L31223`(`t=2083.0 @Gemini goalRev=113`) `fuse-same-spot` → `replan_upper` 0.1초 상위 인계 완료(`L31232`). 동일 `goalRev` 11회 공전 폭주 재발 **0건**.
+- **기타**: 1층 평상시 0호출 유지(`WALK-END` 5,454건·`TUNNEL-TRIP` 71건), `1229-S6` 재발 0건, 신규 결함 0건.
+
+다음: 12-30 3차 자유실기(68835828d, 122.3분)에서 1230-r2-M1 3대 수정(사상 첫 LLM breach_floor 돌파·조기 이탈 0건·5회 퓨즈 0.1초 인계·공전 폭주 0건) 및 1층 0호출 전항목 완전 실증 통과. 격리 워크트리 정리 및 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-30T10:18:18.025Z · 작업 브랜치: 가방-정리-조작-안정화
+
+요약: 12-30 3차 자유실기(68835828d) 결과 수신: 정렬 뒤 use 연쇄 최초 실증·만석 파기 재실증·자동정렬 18/18 통과
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-영역분석\이동-농사-시설-가방-기지중추.md`
+
+2026-12-30 본컴 3차 자유실기(`68835828d`, 122.3분)에서 `U.bag-four-fixes-live` 항목 ①이 최초 실증되고 ②가 재실증됐다.
+
+- **① 정렬 뒤 `use` 연쇄 — 최초 완전 실증 통과**: `L117689~L117735 @Claude` `자동 가방 정렬 DONE`(5칸 변경) → 0.1초 뒤 새 칸(35번)에서 `C8-사용 CookedPudding 3/3` 완료! (`자동 가방 정렬` 18/18 완료, `상자에서 꺼내기` 15/15.)
+- **② 원정 `0/40` 만석 이어 파기 — 재실증 통과**: Claude `dist=342→408` `0/40` 만석(`L88389~L91760`) 상태로 벽 9개 연속 굴착 완수.
+- **③ `mode=upgrade` 칸 따라가기**: 미관찰(`upgrade` 0건).
+
+다음: 12-30 3차 자유실기(68835828d)에서 U.bag-four-fixes-live ①(정렬 뒤 use 연쇄) 최초 실증 & ②(만석 이어 파기) 재실증 통과(③ mode=upgrade만 미관찰). 브랜치 마감 및 먼 탐험 중추 지시문 보완 여부를 사용자와 정한다.
+
+
+
+## 2026-12-30T10:18:18.944Z · 작업 브랜치: 기지시설-주운것-되놓기
+
+요약: 12-30 3차 자유실기(68835828d) 결과 수신: 습격 파괴 17/17(100%) 복구·상자 유출 9/9 spillcleared·팔색석 작업대 배치 완전 실증
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-영역분석\이동-농사-시설-가방-기지중추.md`
+
+2026-12-30 본컴 3차 자유실기(`68835828d`, 122.3분)에서 대규모 습격 시설 복구와 신규 팔색석 티어 시설 배치가 완벽히 실증됐다.
+
+- **`CavelingShaman` 대규모 습격 복구 — 통과(100%)**: 파괴 16개(`f20~f34` 15개 + 불필요 `IronAnvil` 1개 `cleared`) + AI 주움 2건(`f43`, `f44`) → **17/17(100%) 전원 `stands` 원위치 복구** + 상자 유출 **9/9(`f35~f42`, `f45`) 전원 `spillcleared`**.
+- **신규 시설 배치**: `TableSaw (1,-13)` → `ElectricityGenerator (1,-14)`(점유 충돌 후 5.5초 재계획) → `OctarineWorkbench (0,-13)` 배치 완수. 이상 0건.
+
+다음: 12-30 3차 자유실기(68835828d)에서 대규모 습격 파괴 17/17(100%) 복구·상자 유출 9/9 spillcleared·팔색석 작업대/테이블톱/발전기 배치까지 완전 실증(4연속 무결점). 격리 워크트리 정리 및 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-30T10:18:20.096Z · 작업 브랜치: 기지-중추-구축
+
+요약: 12-30 3차 자유실기(68835828d) 결과 수신: 122분 4회(rev=5~8)·WallGrassBlock 동적 skip 확장·390건 차단 완전 실증 통과
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-영역분석\이동-농사-시설-가방-기지중추.md`
+
+2026-12-30 본컴 3차 자유실기(`68835828d`, 122.3분)에서 2시간 장기 4회 호출 및 동적 `skip` 확장이 실증됐다.
+
+- **4회 호출(`rev=5~8`)·동적 확장 통과**: `periodic_50m` 3회(`rev=5` compacted, `rev=7·8` `is_delta=true` 캐시 히트 `15,618→22,474`) + `inbox_batch` 1회(`rev=6`, `WallGrassBlock` `resume_below=250` 동적 추가 `skip` 9→10종), `farm_request` → `farm_deep` 28칸 재편 연계 실증.
+- **차단·보조 관찰**: `DROP: break` 활성 `skip` 10종 **390건** 차단. `resume_below` 자동 해제는 미관찰. 경미 보조 관찰: `no source` 기존 바닥 드롭 `skip` 품목 5건(`WallDirtBlock` 4·`Wood` 1)이 수거됨 — `ShouldSkipExpeditionItem` 통과 시 예외 사유 로깅 보강 권장.
+
+다음: 12-30 3차 자유실기(68835828d, 122.3분)에서 4회 호출(rev=5~8)·inbox_batch WallGrassBlock 동적 skip 확장·390건 차단 완전 실증(하한선 해제 미관찰, no source 예외 로깅 경미 관찰). 2단계(gear_stock 편입) 착수 또는 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+<!-- head-context branch:1 -->
+# 모델비교-씨앗꺼내기
+
+이름표: 사용자가 네 모델의 씨앗꺼내기 수정 채점 결과를 받아 본다
+종류: 목표 있음
+시작: 2026-12-30T10:18:20.596Z
+갈래: 코어키퍼-AI-캐릭터/메인@2026-12-27T10:25:25.911Z
+갈래-ID: %EC%BD%94%EC%96%B4%ED%82%A4%ED%8D%BC-AI-%EC%BA%90%EB%A6%AD%ED%84%B0/main@2026-12-27T10:25:25.911Z
+상태: 끝남
+
+## 지금까지 요약
+
+씨앗꺼내기(N1) 수정 전 코드를 네 모델(모두 high)이 10번씩 고치게 하고 채점했다. 동작 70점(숨은 시험), 기존 기능 15점, 품질 15점(네 모델이 이름을 가리고 채점, 자기 채점 제외). 결과는 아스트라6.3 96.1, 오푸스5.6 92.5, 네온 87.1, 오푸스5.5 81.8. 기본 동작은 40개 모두 통과했고 범위 지정·못 가는 칸에서 갈렸다. 뒤에 더한 장면에서는 아스트라가 괭이 없는 경우를 10번 모두 놓쳐 1·2위 순서는 확실하지 않다. 비교 도구가 지금 설치된 수정의 결함(E2)도 찾았다. 결과 문서는 work/2026-12/2026-12-30-모델비교-씨앗꺼내기/결과.md.
+
+
+## 2026-12-30T10:18:21.694Z · 작업 브랜치: 동료-동행-협동
+
+요약: 12-30 3차 자유실기(68835828d) 결과 수신: COOP 4/4 Done·S10 0건·coop_update 28.9→19.1%·Q1 16.36→12.48% 개선 통과
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-영역분석\상위LLM-협동-기억-성능.md`
+
+2026-12-30 본컴 3차 자유실기(`68835828d`, 122.3분)에서 1단계 안정성과 `1230-r2-C1` 지표 개선이 확인됐다.
+
+- COOP `[c1]~[c4]` **4/4 전원 `Done` 완료**, `S10` 만료 **0건**.
+- `coop_update` **19.1%**(98/513, 2차 28.9% 대비 -9.8%p), **`Q1` 합창 `12.48%`**(64/513, 2차 16.36% 대비 -3.88%p; `coop_update` 기인 54→24건 절반 이하). `hold` 16.0~32.6% 양호, `C7-건네기` 실패 종료 0건.
+
+다음: 1단계는 12-30 3차(122.3분)까지 COOP 4/4 Done·S10 0건·coop_update 19.1%·Q1 12.48%로 안정 개선 확인. 주말에 사용자와 2단계(호스트 동행 참가) 미결정 3건 확정 후 착수한다.
+
+
+
+## 2026-12-30T10:18:30.046Z · 작업 브랜치: 모델비교-씨앗꺼내기
+
+요약: 네 모델(아스트라 6.3·네온·오푸스 5.5·5.6, 모두 high) 씨앗꺼내기 수정 비교 시작: 3번씩 12번, 동시 3개 실행 중 / 숨은 시험 도구 제작 중(포크)
+대화: claude:2ab2fd7e-1633-471e-ae5d-9a837b9825a1
+참조파일: `C:\Dev\live-run\bench-seed-1230\brief.md`, `C:\Dev\live-run\bench-seed-1230\runs.tsv`, `C:\Dev\live-run\bench-seed-1230\run-one.sh`, `C:\bench-seed-1230\_tools\check.mjs`
+
+- 복사본: `C:/bench-seed-1230/<무작위 6자>` 12개(bd0df63f9, 커밋 1개뿐인 저장소). 모델 대응표 `C:\Dev\live-run\bench-seed-1230\runs.tsv`. 지시문 `C:\Dev\live-run\bench-seed-1230\brief.md`(합의한 동작은 주고, 실제 수정·검수 지적은 안 줌). 실행 `run-all.sh`, 경과 `progress.log`, 시간 `times.tsv`, 답·로그 `out/<id>/`.
+- 점검 명령 `C:/bench-seed-1230/_tools/check.mjs`(동시 2칸). 이력이 없어 늘 실패하는 3건(CCO 2, BASEWIDEN2)은 빼고 판정.
+- 네온 폴더에는 훅이 빈 `.head/`를 만든다. 비교할 때 제외하고, 끝난 뒤 로그에서 폴더 밖을 열어 봤는지 확인한다.
+- 숨은 시험 `harness/`: 컴파일한 모드 DLL의 게임 경계만 대역으로 돌려 실제 꺼내기 요청 수를 잰다. 장면 C1~C6(40점), E1~E4(30점). 수정 전·1차·최종 수정으로 도구부터 검증한다.
+- coretests 차례 3개를 쥐고 있다: L-c85ec030, L-cd1fb74b, L-4f929986. 끝나면 반납한다.
+
+다음: 12번 실행 끝남 → 로그 점검(폴더 밖 열람) → 숨은 시험·컴파일·core-tests 채점 → 이름 가린 diff를 네 모델이 품질 채점 → 결과 보고, 차례 3개 반납
+
+
+
+## 2026-12-30T10:18:43.450Z · 작업 브랜치: 농사-씨앗꺼내기-수정
+
+요약: 12-30 3차 자유실기(68835828d) 결과 수신: N1 16/16·수확 24/24·N3 last_seen 216건 3연속 무결점 통과
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-영역분석\이동-농사-시설-가방-기지중추.md`
+
+2026-12-30 본컴 3차 자유실기(`68835828d`, 122.3분)에서도 `N1`·`N3` 장기 무결점 안정성이 3연속 확인됐다.
+
+- `FARM FETCH START` 16건 전건 정상(부족분만 정확 인출, 루프·고갈 0건), `거두기` 24/24, `물 주기` 23/23, `씨앗 심기` 32/34(실패 1건 씨앗 소진). `last_seen` **216건**(`in_view=0` 193, 원정 180) 정상 유지.
+
+다음: 12-30 1·2·3차 자유실기(총 265분) 연속으로 N1·N3 무결점 실증 통과. 남은 둘(N2, 뿌리개 손 칸) 착수 또는 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-30T10:18:44.417Z · 작업 브랜치: 전투-한방컷-도주정책-개선
+
+요약: 12-30 3차 자유실기(68835828d) 결과 수신: 1229-S1·S7(a)·ally_down·GuardOnly·일반전 99.4% 생존 통과 / 보스 철수 직후 재교전(1230-r3-B1) 참고
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-영역분석\보스전-전투-도주.md`
+
+2026-12-30 본컴 3차 자유실기(`68835828d`, 122.3분) 전투·도주 결과를 전달받았다.
+
+- **통과 유지**: `1229-S1`(데드존 0건, 일반전 `hp-pct-flee` 2건 포함), `1229-S7(a)`(물약 쿨다운 오표기 0건), `ally_down`(침몰한 바다 2회 실전 발동 `L98161`·`L98582`), `GuardOnly`(`guardOnly=1` 242건, `EDGE guard-avoid` 83건), 일반 전투 346전 생존율 **99.4%**(쓰러짐 2건, 모두 침몰한 바다 `CrabEnemy`).
+- **참고(보스-전투 공동)**: `1230-r3-B1` Claude 보스 철수 탈출 완료(`L25503`) 0.7초 만에 `보스 사냥` 목표 미해제 공백으로 즉시 재교전(`L25529`)→사망. 기지 복귀 래치는 미관찰(표층 임시 `retreat` 1건이 첫 사망 부활로 종료).
+
+다음: 12-30 3차 자유실기(68835828d, 122.3분)에서 1229-S1·S7(a)·ally_down·GuardOnly·일반전 99.4% 생존 통과 유지(기지 복귀 래치만 미관찰, 1230-r3-B1 보스 철수 직후 재교전 참고). P3 1230-C1 처리 또는 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-30T10:18:45.352Z · 작업 브랜치: 장비-강화-지원
+
+요약: 12-30 3차 자유실기(68835828d) 결과 수신: 정비 17/17 성공(강화 9·수리 14·분해 44) 통과 / 1228-S8·S15 미관찰
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-영역분석\장비-계산기-체험지식-밭계획.md`
+
+2026-12-30 본컴 3차 자유실기(`68835828d`, 122.3분)에서 장비 정비 **17/17 전원 성공**(`upper replans 0`)을 확인했다.
+
+- 강화 9개(6회), 수리 14개(7회, `WoodHoe` `0/50→50/50` 포함), 분해 44개(4회, Gemini 폐품 +517), 업그레이드 0개. `1228-S8`(원거리 최저 51.0% 자발 강화 복구로 미도달)·`1228-S15` 미관찰.
+
+다음: 12-30 3차 자유실기(68835828d)에서 정비 17/17 성공(강화 9·수리 14·분해 44) 반영. 1228-S15(출발 전 장비 알림)·1228-S8(활 닳음 알림)·업그레이드 비용 보고 방향을 사용자와 맞춰 수정·검증한다.
+
+
+
+## 2026-12-30T10:18:47.419Z · 작업 브랜치: 실패재호출-확장
+
+요약: 12-30 3차 자유실기(68835828d) 결과 수신: fail-recheck 1건(own, find_ms=15ms, reask_ok=true) 정상 동작 통과
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-영역분석\장비-계산기-체험지식-밭계획.md`
+
+2026-12-30 본컴 3차 자유실기(`68835828d`, 122.3분)에서 `fail-recheck.jsonl` 신규 1건(`L15`, ChatGPT `own`, `find_ms=15ms`, `reask_ok=true`, `went=true`, `changed=false`)이 정상 동작했다(Stone 구획 충돌 1건).
+
+다음: 12-30 3차 자유실기(68835828d)에서 fail-recheck 1건 정상 동작 반영. D3·추가 확장 또는 지금 범위 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-30T10:19:01.417Z · 작업 브랜치: 자유실기
+
+요약: 12-30 3차 자유실기(68835828d) 결함(P1 0·P2 6·P3 5) 및 완전 실증 결과를 15개 브랜치에 배분·전달 완료(결함/주의 6곳·결과 9곳) / 자유실기 복귀 / 수정 시작 안 함
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r3-68835828d-로그점검.md`
+
+2026-12-30 본컴 3차 자유실기(`68835828d`, 122.3분)에서 발견된 결함/주의(P1 0건·P2 6건·P3 5건) 및 완전 실증 결과를 15개 담당 브랜치에 배분·전달하고 `자유실기` 브랜치로 복귀했다(수정은 시작하지 않음).
+
+- **결함/주의 배분 + 결과 전달 (6곳)**: `보스-전투`(`1230-r2-B1`·`1230-r3-B1`·`B2`·`B3`), `모드-성능-줄이기`(`1230-r2-P2`), `기억저장-SQLite설계`(`1230-M1` 잔여), `심층-밭계획-연동`(`1230-r3-F1`), `상위LLM-호출과-프롬프트-최적화`(`1230-r3-S1`·`S1`), `장비-조합-도구`(`1230-r2-G1` + 4인 전원 달성)
+- **통과·실증 결과 전달 (9곳)**: `이동-목적지승계-회피구역-수정`(`1230-r2-M1` 3대 수정 완전 실증), `가방-정리-조작-안정화`(정렬 뒤 `use` 최초 실증·만석 파기 재실증), `기지시설-주운것-되놓기`(습격 17/17 복구·팔색석 작업대 배치), `기지-중추-구축`(4회·`WallGrassBlock` 동적 확장), `동료-동행-협동`, `농사-씨앗꺼내기-수정`, `전투-한방컷-도주정책-개선`, `장비-강화-지원`, `실패재호출-확장`
+
+다음: 실행 중인 실기 없음(정식 브리지 데몬 node:21160 유지 중). 다음 자유실기 전에 설치본을 확인하고, 이번에 배분한 보스전 P2 3건(B1·r3-B1·r3-B2)·후반 HITCH(1230-r2-P2)·밭계획 7칸 절단(1230-r3-F1) 수정 반영 여부와 팔색석 장비 제작·군집의 어머니 처치·잔여 미관찰 항목을 본다.
+
+
+
+## 2026-12-30T10:27:04.102Z · 작업 브랜치: 모델비교-씨앗꺼내기
+
+요약: 숨은 시험 도구 완성(수정 전 4/70, 1차 47/70, 지금 설치된 최종 수정 63/70) / 점검을 4분→1분 안쪽으로 줄임 / 12번 중 첫 3번 실행 중, 40번으로 늘릴지 사용자 확인 대기
+대화: claude:2ab2fd7e-1633-471e-ae5d-9a837b9825a1
+참조파일: `C:\Dev\live-run\bench-seed-1230\harness\README.md`, `C:\Dev\live-run\bench-seed-1230\harness\results\ref.json`, `C:\Dev\live-run\bench-seed-1230\harness\results\baseline-table.txt`, `C:\Dev\live-run\bench-seed-1230\check-quick.mjs`
+
+- **제품 결함 발견(N1 수정, 모의 실행)**: 작물별 구역이 없는 계획에서 두 작물이 칸을 나눠 쓰면, 심어 가다 가방이 충분한데 더 꺼낸다. 장면 E2: 계획 HeartBerry 6·GrubKapok 4, 가방 6·4 → 5칸 심은 뒤 남은 5칸에 HB 4·GK 1이 있는데 GK 4개를 1번 더 꺼냄. 첫 판단은 0개로 맞다. HEAD가 `ref.json` 단계 기록으로 확인. 게임에서는 확인 안 함. 고칠지는 사용자 답 대기.
+- 점검 시간: 컴파일 15~20초, 전체 핵심 시험 223~239초(그중 기억 저장소 MDB 126초). 후보용 점검은 농사·규칙 관련 묶음 38개만 돌리게 바꿈(`check-quick.mjs`). 전체 시험은 채점 때 후보마다 한 번(`check-full.mjs`).
+- 사용자: "한번에 13개씩 하자. 모델마다 10번으로" → 이어 "아 잠시. 매번 컴파일을 해야하나?"라고 물어 늘리기는 멈춰 둠.
+- 차례: L-4f929986 반납. L-c85ec030, L-cd1fb74b는 쥐고 있음.
+
+다음: 사용자 답에 따라 28번 추가(동시 13개, 메모리 여유 확인) → 로그 점검 → 채점 → 보고, 차례 반납
+
+
+
+## 2026-12-30T10:30:31.059Z · 작업 브랜치: 채집-바닥괭이질
+
+요약: Tier 2 기획(PRD·그래프 패치)·개발명세 작성 및 Gate 1 독립 백지 리뷰(Astra+Opus) 17건 보완·단순화 반영 완료, 사용자 구현 승인 대기
+대화: antigravity:02cf9f3a-7210-490e-b8a8-fddba32644f6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\PRD.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\그래프-패치.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\개발방향.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\구현명세.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질-검수\브리프.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질-검수\검수자-astra.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질-검수\검수자-opus.md`
+
+자연 바닥 18종(TileType.groundSlime 6종 + TileType.chrysalis 12종) 공용 바닥 괭이질 실행기(F.hoe-floor) + 호스트 명령 없는 자율 채집(gather) + 표층 구역 청소(clear_floor) Tier 2 기획·개발명세·Gate 1 독립 백지 리뷰 완료(기준 커밋 68835828d, 코드 무변경).
+- 기획·설계 확정:
+  1. 공용 실행기 분리(Core/AIHoeFloorRules.cs + AIHoeFloor.cs HoeFloorSkill): 18종 동적 매핑(TileWithTilesetToObjectDataMapCD, 하드코딩 0), 인공 바닥 5종·작물·야생 버섯(HasCrop/DigObject)·비차단 설치물(OccupiedInView)·면역 칸 보호 및 k×k→1×1 자동 축소, 산성·화상·독·기름 4종 위험 바닥 서기 회피, ForcePickUp 짧은 정착 대기(WaitPull), AIFarmPlotBook 무오염 격리.
+  2. 자율 채집(gather): AIObservation 1패스 수집 + AIKnowledge 현재관측/누적 동적 개방 → can_do.gather·expedition.near(괭이 없어도 노출) → hoe_tile 후보·묶음·max_count(1칸=1개)·GatherMore 괭이 내구 분기·괭이 부재 시 AIToolFacts.Missing(ToolKind.Hoe) 막힘 보고.
+  3. 표층 구역 청소(clear_floor): GoalKind.ClearFloor(27) 신설(where tile:/rect:/line: 필수, item 선택, count 금지), CraftStepRules+DestApproach 편입, KnownTargets 다화면 추적, 부분 미완료 시 AreaEnd(done:{n,m}, PlaceBound=true, "바닥 청소 범위 막힘") 정산, 가방 만석 무중단 완료, 브리지 계약·지침서·role-check-list 동기화.
+- Gate 1 독립 리뷰(Astra gpt-6.3-astra xhigh + Opus claude-opus-5-6 xhigh) 결과:
+  - 두 검수자 합산 보완 14건(컴파일 시그니처·기존 3개 시험 프로젝트 동기화·max_count 1칸=1개·clear_floor 다화면 KnownTargets·실패 시 AreaEnd 정산·DestApproach 완전 연결·비차단 설치물 OccupiedInView·1패스 ReadRegion·독/기름 서기 회피·괭이 부재 시 관측/최초 개방·hoe_tile 누락 4곳·clear_floor 엄격 입력 일치·role-check-list·SourceRulesTests 문구) + 단순화 3건(ForcePickUp WaitPull·WildMushroom 별도 스캔 제거·중복 제거)을 모두 반영 완료(상류 합의 충돌 0건).
+
+다음: 사용자에게 최종 기획·설계 요약과 Gate 1 리뷰 결과를 설명하고 구현 착수 승인을 받는다. 승인되면 격리 워크트리에서 Coder 구현 → resctl 차례로 core-tests·execution-tests·gather-tests·ai-bridge/test·gates.sh --unity → 실기(L1~L5) → Gate 2 후보 대조 순으로 진행한다.
+
+
+
+## 2026-12-30T11:16:31.608Z · 작업 브랜치: 모델비교-씨앗꺼내기
+
+요약: 40번 실행 끝(실패 0) / 숨은 시험 70점 평균: 아스트라 70.0, 오푸스5.6 66.8, 네온 63.6, 오푸스5.5 56.4 / 전체 핵심 시험과 이름 가린 품질 채점(네 모델) 진행 중
+대화: claude:2ab2fd7e-1633-471e-ae5d-9a837b9825a1
+참조파일: `C:\Dev\live-run\bench-seed-1230\sum.cjs`, `C:\Dev\live-run\bench-seed-1230\labels.tsv`, `C:\Dev\live-run\bench-seed-1230\times.tsv`, `C:\Dev\live-run\bench-seed-1230\audit2.txt`
+
+- 사용자: "그렇게 하자. 일단 비교부터", "40번으로 늘리고". 동시 최대 13개, RAM 3GB 아래면 대기로 돌림.
+- 숨은 시험: 핵심 40점은 40개 모두 만점. 갈린 것은 E1(범위 지정)·E4(못 가는 칸)뿐. 오푸스5.5는 E4를 10번 모두, E1을 7번 실패. 네온은 E1 8번, 오푸스5.6은 E1 4번 실패. 아스트라는 0번. E1 실패 가운데 네온 3번·오푸스5.6 2번은 상자와 밭을 무한 왕복해 한 칸도 못 심음(단계 기록 확인).
+- 걸린 시간 중앙값(점검 대기 포함, 동시 실행 수가 달라 대략): 아스트라 7.2분, 오푸스5.5 8.7분, 오푸스5.6 9.5분, 네온 12.8분.
+- 로그 점검: 40개 모두 정답 저장소 경로·커밋 번호가 나오지 않음. 아스트라 10번이 우리 수정과 같은 이름 `FarmSeedDemand`를 썼지만 Codex 기억 기능은 꺼져 있고, 이름은 자기 작업 중간에 처음 나옴.
+- 채점 자료: `C:/bench-grade-1230`(이름 가림, 5묶음), 대응표 `labels.tsv`. 전체 핵심 시험 결과 `full/*.txt`. 차례 3개: L-c85ec030, L-cd1fb74b, L-58a5abfe.
+
+다음: 전체 시험·품질 채점 끝남 → 합산(자기 모델 채점 따로 표시) → 차례 3개 반납 → 결과 보고 → C:/bench-* 정리 여부 묻기
+
+
+
+## 2026-12-30T11:39:32.151Z · 작업 브랜치: 모델비교-씨앗꺼내기
+
+요약: 임시 점수(자기 채점 제외, 전체 시험 감점 없다고 가정): 아스트라 96.1, 오푸스5.6 92.5, 네온 87.1, 오푸스5.5 81.8 / 전체 핵심 시험 12/40 끝, 진행 중
+대화: claude:2ab2fd7e-1633-471e-ae5d-9a837b9825a1
+참조파일: `C:\Dev\live-run\bench-seed-1230\final.cjs`, `C:\Dev\live-run\bench-seed-1230\hx\all.txt`, `C:\Dev\live-run\bench-seed-1230\labels.tsv`
+
+- 품질(15점, 자기 모델 채점 제외): 아스트라 11.1, 오푸스5.6 10.7, 오푸스5.5 10.3, 네온 8.5. 자기 채점: 아스트라 13.0, 오푸스5.6 10.4, 오푸스5.5 11.9, 네온 9.8. 합산 `final.cjs`.
+- 추가 장면(점수 미포함, `hx/`): X1 괭이 없는 멤버의 첫 꺼내기가 일굴 칸 몫까지 세는지 → 아스트라 10/10·오푸스5.5 7/10이 11개(필요 3개), 네온·오푸스5.6·ref는 3개. X2 mode=plant count=4 → 오푸스5.5 6/10이 10개, 나머지 모두 4개. X1은 모의 실행이 괭이 없이도 일구므로 첫 꺼내기 수만 본다.
+- X1·X2를 E 장면과 같은 무게(8점씩)로 넣고 30점으로 맞추면 아스트라 64.8, 오푸스5.6 67.9, 네온 65.8, 오푸스5.5 54.3(70점 기준)이 되어 1·2위가 바뀐다. 결과를 본 뒤 더한 장면이고 HEAD가 오푸스5.6이라 공식 점수에는 넣지 않고 밝힌다.
+- 전체 시험의 실패는 MDB-P17(속도 0.2초 기준) 하나뿐이며 부하 때문이라 감점하지 않는다.
+
+다음: 전체 시험 40개 끝남 → `node final.cjs`로 확정 → coretests 차례 3개 반납 → 최종 보고 · 임시 폴더 정리 여부 묻기 · N1의 E2 결함 고칠지 묻기
+
+
+
+## 2026-12-30T11:50:00.109Z · 작업 브랜치: 채집-바닥괭이질
+
+요약: hoe-floor-1230(138ca6f57) 구현 완료 및 gates.sh --unity 전체 0실패 통과(core-tests 17,424 · Unity error CS 0, L-a26d914a 반납); TPC 실기(L1~L5) 및 Gate 2 독립 대조 착수
+대화: antigravity:02cf9f3a-7210-490e-b8a8-fddba32644f6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\gates-unity-r2.log`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\PRD.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\그래프-패치.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\구현명세.md`
+
+격리 워크트리 C:/Dev/CoreKeeperModSDK-hoe-floor-1230 (브랜치 hoe-floor-1230, 68835828d..138ca6f57, 4커밋) 구현 및 gates.sh --unity 전체 0실패 통과(L-a26d914a 반납 완료):
+- compile-check 0오류, core-tests ALL CHECKS OK (17,424; HF1~HF8·GoalContract·FarmRange·MemB11·BaseAreaRead·WayChoice·PerfCut2·MoveDoorFix·Review1·BOS51d 전수 통과), execution-tests 1,018 OK, candidate-progress 18 OK, life-craft 132 OK, gather 143 OK, render-writes 9/9 OK, prompt-compare 201/201 OK, protocol 501 OK, goalkey 26 OK, assemble 56 OK, monocheck/mono64-memdb/tileread OK, unity-compile exit 0 error CS 0.
+- Unity 자동 수정 파일(Packages/manifest.json, Packages/packages-lock.json, ProjectSettings/ProjectSettings.asset, .vsconfig) 정리 후 깨끗한 HEAD 138ca6f57 고정.
+
+다음: TPC 표적 실기(L1~L5: 자율 gather, clear_floor 완료/부분막힘/만석/0칸, 다칸 괭이 보호 축소 손실 0건, 괭이 부재 막힘 안내, 농사·밭장부·기존 채집 무회귀) 및 Gate 2 독립 후보 대조(Astra+Opus) 병행 진행 → 결함 발견 시 보정·최종 gates --unity → 사용자 합침 승인 요청.
+
+
+
+## 2026-12-30T12:28:52.017Z · 작업 브랜치: 채집-바닥괭이질
+
+요약: Gate 2 12건 보정(796020cc2) 및 1차 TPC 실기(HF01) 발견 60Hz 다칸 괭이 연속 회전·CS1628 보정(a4004c1b0) 완료; 최종 gates --unity r4와 2차 TPC 실기 HF02 실행 중
+대화: antigravity:02cf9f3a-7210-490e-b8a8-fddba32644f6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\PRD.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\개발방향.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\구현명세.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\그래프-패치.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질-Gate2검수\검수자-astra.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질-Gate2검수\검수자-opus.md`, `C:\Dev\live-run\hoe-floor-1230-tpc\HF01-scenes.log`, `C:\Dev\live-run\hoe-floor-1230-tpc\HF01end.txt`
+
+## Gate 2 독립 후보 대조 + 보정 (`796020cc2`)
+- Astra(`검수자-astra.md`)·Opus(`검수자-opus.md`) 두 독립 검수자가 `68835828d..138ca6f57` 대조 완료.
+- 실사용 결함 12건 전량 보정(`796020cc2`): `TickAimHold` `GameStart` 불일치 시 누름 차단, `AIGathering` `pickup` 분기 중괄호 보정, `AIClearFloor` 실행 중 완료 가드·미방문 칸 누락 차단·`unknown` 영구 차단 방지·재생성 바닥 `DoneTiles` 제거·O(1) 경계+4096칸 상한 탐색·`protocol.mjs` 면적 상한, `NaturalFloors` 1패스+`ChooseAt` 사전 필터·`TargetGone` 우회, 겹침 바닥(`afterItem != beforeItem`) 감지, `TravelWatch` `naturalFloorTiles` 등록, `clear_floor` `angle` 거부 및 `count: null` 통일, `MaxPressRetries` 1, dead code/중복 테스트 정리.
+
+## 1차 TPC 표적 실기 `HF01` (`138ca6f57`, `L-629219b7`) 및 60Hz 회전 결함 원인 규명·수정 (`a4004c1b0`)
+- `HF01` 결과: `error_CS=0`, `Exception=0`, 5영역 TPC 원복 `diff=0` (`HF01end.txt`), `farm-plots.json` 14칸 무오염.
+  - 통과: L2b(만석 `clear_floor` 4/4 완료), L2c(0칸 `blocked cls=wrong_where`), L3(`ScarletHoe` `item=GroundAcidSlime` 4/4 완료, 실제 ChatGPT JSON 생성).
+  - 실기 결함 발견: TPC 60Hz 환경에서 다칸 괭이 연속 회전 시 `T+2` 틱 회전 5/5 누락(`k=1..2` pre-fill 및 프레임 위상), `Lost` 후 `0.45s`(60Hz 정확히 27프레임) 재시도 위상 고착, `TickPress` 시작 시 `_lastPressAt` 갱신으로 인한 쿨다운 누락(0.12s 조기 만료)으로 `L2a` 2/4 조기 종료(`lost 4/3 -> given up`).
+- 수정(`a4004c1b0`): `AIClearFloor.cs` CS1628(`TryFindNearestUnseen` 로컬 함수 `out` 캡처) 수정 + `AIHoeFloor.cs` 연속 회전 `sentTick+3` 대기·`Lost` 시 서버 틱 에지 정렬·`TickPress` 해제 시점 `_lastPressAt` 갱신·최종 크기 도달 시 `_turner.Next` 정상 통과 보정.
+
+## 현재 진행 중
+- `gates.sh --unity` r4 (`a4004c1b0`, `L-4fb77743`): `compile-check` 0오류, `core-tests` 17,424 OK, `execution-tests` 1,018 OK 통과 중.
+- 2차 TPC 표적 실기 `HF02` (`a4004c1b0`, `L-629219b7`): 부팅 완료(`error_CS=0`, `Exception=0`), L1~L5 장면 실행 중(`scenes.sh` 하네스 3건 수정 반영: `clear_pad` 선행, `Rail`/`spawn Torch`, `/ai gpt goal GroundSlime 2`).
+
+다음: gates.sh --unity r4 및 HF02(L1~L5) 완료 확인·TPC 5영역 원복·두 차례(L-4fb77743, L-629219b7) 반납 후 사용자에게 공식 합침 승인 요청.
+
+
+
+## 2026-12-30T12:38:13.958Z · 작업 브랜치: 모델비교-씨앗꺼내기
+
+요약: 모델 비교 확정: 아스트라6.3 96.1, 오푸스5.6 92.5, 네온 87.1, 오푸스5.5 81.8(100점, 10번 평균) / 1·2위 순서는 약함(추가 장면을 넣으면 뒤바뀜)
+대화: claude:2ab2fd7e-1633-471e-ae5d-9a837b9825a1
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-모델비교-씨앗꺼내기\결과.md`, `C:\Dev\live-run\bench-seed-1230\harness\README.md`
+
+- 전체 핵심 시험 40개: 이번 수정으로 생긴 실패 없음. MDB-P17 속도 초과 35개 가운데 가장 느린 713198(593.6ms)을 단독으로 돌려 134.9ms 통과, 부하 탓으로 봄.
+- coretests 차례 모두 반납.
+- 임시 폴더 `C:/bench-seed-1230`(후보 코드 40개), `C:/bench-grade-1230`은 남아 있다. 사용자에게 지워도 되는지 묻는다.
+- N1의 E2 결함은 작업 브랜치 '농사-씨앗꺼내기-수정'에서 이어 간다.
+
+
+
+## 2026-12-30T12:38:13.959Z
+
+요약: 모델 비교 확정: 아스트라6.3 96.1, 오푸스5.6 92.5, 네온 87.1, 오푸스5.5 81.8(100점, 10번 평균) / 1·2위 순서는 약함(추가 장면을 넣으면 뒤바뀜)
+상태: 끝남
+브랜치: 모델비교-씨앗꺼내기
+대화: claude:2ab2fd7e-1633-471e-ae5d-9a837b9825a1
+
+씨앗꺼내기(N1) 수정 전 코드를 네 모델(모두 high)이 10번씩 고치게 하고 채점했다. 동작 70점(숨은 시험), 기존 기능 15점, 품질 15점(네 모델이 이름을 가리고 채점, 자기 채점 제외). 결과는 아스트라6.3 96.1, 오푸스5.6 92.5, 네온 87.1, 오푸스5.5 81.8. 기본 동작은 40개 모두 통과했고 범위 지정·못 가는 칸에서 갈렸다. 뒤에 더한 장면에서는 아스트라가 괭이 없는 경우를 10번 모두 놓쳐 1·2위 순서는 확실하지 않다. 비교 도구가 지금 설치된 수정의 결함(E2)도 찾았다. 결과 문서는 work/2026-12/2026-12-30-모델비교-씨앗꺼내기/결과.md.
+
+
+
+## 2026-12-30T12:38:19.313Z · 작업 브랜치: 농사-씨앗꺼내기-수정
+
+요약: N1 수정의 남은 결함(E2) 발견, 모의 실행: 작물별 구역이 없는 계획에서 두 작물을 섞어 심으면 가방이 충분해도 한 번 더 꺼냄 / 고치는 방식은 사용자 답 대기
+대화: claude:2ab2fd7e-1633-471e-ae5d-9a837b9825a1
+참조파일: `C:\Dev\live-run\bench-seed-1230\harness\results\ref.json`, `C:\Dev\CoreKeeperModSDK\Assets\AIPlayerSpike\Scripts\Core\AIFarmPlanView.cs`, `C:\Dev\CoreKeeperModSDK\Assets\AIPlayerSpike\Scripts\Core\AIFarmScript.cs`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-모델비교-씨앗꺼내기\결과.md`
+
+- 장면: 계획 HeartBerry 6·GrubKapok 4(구역 없음), 가방 6·4. 5칸 심은 뒤 남은 5칸에 HB 4·GK 1이 있는데 GK 4개를 더 꺼냄. 한 번으로 끝나고 상자를 바닥내지는 않음. 게임에서는 확인하지 않음.
+- 원인(도구 제작 포크의 분석, HEAD는 단계 기록만 확인): 이미 일군 칸을 실제 심은 작물이 아니라 계획 순서대로 HeartBerry 몫으로 쳐서, HB가 더 필요 없는 작물이 되어 남은 4개가 셈에서 빠짐.
+- 사용자는 비교가 끝난 뒤 고치자는 안에 "그렇게 하자. 일단 비교부터"라고 답함.
+- 숨은 시험(`harness/run-hidden.sh`)과 추가 장면(`hx/`)을 이 수정의 확인에 그대로 쓸 수 있다. 네 장면(E1~E4)과 X1·X2의 첫 꺼내기를 모두 맞힌 후보는 오푸스5.6 6개, 네온 2개.
+
+다음: 사용자 답 → E2를 지금 코드에서 작게 고침 → 숨은 시험·관문·검수 → 합침 여쭙기 · 다음 자유실기 로그에서 U.farm-last-seen-live·U.farm-seed-need-live 확인
+
+
+
+## 2026-12-30T12:41:25.584Z · 작업 브랜치: 채집-바닥괭이질
+
+요약: hoe-floor-1230(a4004c1b0) 최종 gates.sh --unity 전체 0실패 및 2차 TPC 표적 실기 HF02(L1~L5 전 장면 통과·5영역 원복) 완료, 차례 전량 반납, 사용자 공식 합침 승인 대기
+대화: antigravity:02cf9f3a-7210-490e-b8a8-fddba32644f6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\PRD.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\개발방향.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\구현명세.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\그래프-패치.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\gates-unity-r4.log`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질-Gate2검수\검수자-astra.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질-Gate2검수\검수자-opus.md`, `C:\Dev\live-run\hoe-floor-1230-tpc\HF02-scenes.log`, `C:\Dev\live-run\hoe-floor-1230-tpc\HF02end.txt`, `C:\Dev\live-run\hoe-floor-1230-tpc\HF02\pulled\Player.log`, `C:\Dev\live-run\hoe-floor-1230-tpc\HF02\pulled\exp\farm-plots.json`
+
+## 최종 검증 완료 (`hoe-floor-1230` HEAD `a4004c1b0`, 공식 `ai-character` `68835828d` 대비 6커밋 fast-forward 가능)
+1. **Gate 2 독립 후보 대조(Astra+Opus)**: 12건 전량 보정(`796020cc2`).
+2. **1차 실기(`HF01`) 발견 60Hz 연속 회전 결함 보정(`a4004c1b0`)**: 연속 회전 `sentTick+3` 대기·`Lost` 틱 에지 정렬·`TickPress` 해제 시점 `_lastPressAt` 갱신·최종 크기 `_turner.Next` 통과 + `AIClearFloor.cs` CS1628 보정.
+3. **최종 `gates.sh --unity` r4 (`a4004c1b0`, `gates-unity-r4.log`)**: **전체 0실패** (`compile-check` 0오류, `core-tests` 17,424 OK, `execution-tests` 1,018 OK, `gather` 143 OK, `protocol` 501 OK, `prompt-compare` 201 OK, `tileread` OK, `monocheck` OK, `mono64-memdb` OK, `unity-compile` exit 0 / error CS 0). Unity 자동 수정 파일 복원 완료, `L-4fb77743` 반납 완료.
+4. **2차 TPC 표적 실기 `HF02` (`a4004c1b0`, `HF02-scenes.log` · `HF02/pulled/Player.log`)**: **L1~L5 전 장면 통과**, `error_CS=0`, `Exception=0`, `AIERR=0`.
+   - **60Hz 연속 회전**: L1(3→1→2)·L2a(2→3→1)·L2b(1→2→3)·L3(진홍 괭이 3→4→5→1→2 4연속)에서 **post-Applied 연속 회전 10/10 100% 성공(누락 0, `given up` 0)**.
+   - **L1(자율 인지·채집)**: `can_do.gather`에 `GroundAcidSlime`·`StoneCavelingMoss` 등 자동 노출 → `TinHoe` 2×2 축소 1회 누름(`150→149`)으로 `GroundAcidSlime` 정확히 4/4 확보(1.6초), HP `123/123`(산성 피해 0).
+   - **L2a·b·c(`clear_floor`)**: 면역 칸 1개 포함 부분 막힘 **3/4** 정확 보고(`blocked/held_tiles`), 만석 상태 중단 없이 **4/4** 완료(0.8초), 0칸 **막힘(`wrong_where`)**.
+   - **L3(`ScarletHoe` 5×5 보호 축소 + `item=GroundAcidSlime`)**: `WoodFloor (31,-2)`·`Rail (31,-1)`·`Torch (34,-2)`·`Dirt groundSlime (34,-1)` 인접 상태에서 2×2 1회 누름(`250→249`)으로 `GroundAcidSlime` 4/4만 정확 제거(1.2초), 보호 대상 및 타 자연 바닥 손실 0건(`GroundSlime 1곳` 잔존 확인).
+   - **L4(괭이 없음)**: 자동 제작 0건, 즉시 `blocked/no_item` + `CopperHoe`(`station:CopperWorkbench@4,-7`, `Wood 0/4 모자람 4·CopperBar 2/2`) 안내.
+   - **L5(무회귀)**: `farm-plots.json` 14칸 무변화(0오염).
+   - **TPC 5영역 원복(`HF02end.txt`)**: `aiplayers/localsteam/remote/mod/reg` 5영역 모두 `diff=0 vs-pc61-backup=0`, `PROCS=NONE`, `PORTS_LISTEN=NONE`, `install-mark.json` `cf82da4a` 원복 확인, `L-629219b7` 반납 완료.
+
+## 대기 중
+- 사용자 공식 합침(`ai-character` fast-forward 합침 + 정식 모드 설치 + 브리지 재시작 + 지식그래프 갱신) 승인 대기.
+
+다음: 사용자 승인 후 관리-일정에서 merge(merge-and-install, bridge-restart, --with-graph) 배정받아 공식 합침·정식 설치·브리지 재시작·지식그래프 코드/문서층 갱신 및 완료 보고.
+
+
+
+## 2026-12-30T12:46:17.366Z · 작업 브랜치: 관리-일정
+
+요약: 채집-바닥괭이질(a4004c1b0) merge-and-install L-81b2a43b + graph Q-8197afe2 배정 완료
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`채집-바닥괭이질`(`hoe-floor-1230`, `68835828d..a4004c1b0`, 자연 바닥 괭이 채집·`clear_floor`, `gates --unity` 0실패·TPC HF02 통과·사용자 승인 "응")에 단독 `merge-and-install` 차례(`L-81b2a43b`, `--bridge-restart true`)와 후속 `graph` 우선 예약(`Q-8197afe2`)을 배정·통지했다.
+
+다음: 채집-바닥괭이질(a4004c1b0) merge-and-install(L-81b2a43b) 진행 중 · 후속 graph Q-8197afe2 예약 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T12:50:49.775Z · 작업 브랜치: 관리-일정
+
+요약: 채집-바닥괭이질(a4004c1b0) 공식 합침·정식설치·브리지 재기동(node:52276) 확인 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`채집-바닥괭이질`(`hoe-floor-1230`, `68835828d..a4004c1b0`, `ff-only`, 자연 바닥 괭이 채집·`clear_floor`)의 공식 합침·정식 설치(`rc=0`, `errorCS=0`, `diff=0`, `dirty=false`, 기록 `C:/Dev/live-run/hoe-floor-1230-install/out/commands.txt`)·정식 브리지 재기동(`node:52276`, `ps:59444`, `/v1/health` 200 4/4 ok)·연계계획 0건 확인 및 `L-81b2a43b` 반납을 확인해 일정판을 갱신했다. 후속 `graph`(`L-fc0b8725`) 재고정이 진행 중이다.
+
+다음: 활성 합침·대기 없음 (공식·정식설치 a4004c1b0, 지식그래프 L-fc0b8725 재고정 진행 중) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T13:07:35.935Z · 작업 브랜치: 관리-일정
+
+요약: 채집-바닥괭이질(a4004c1b0) 지식그래프 재고정 완료 반영 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`채집-바닥괭이질`(`a4004c1b0`)의 지식그래프 재고정 완료 및 `L-fc0b8725` 반납 보고를 받아 일정판을 갱신했다(`codeFiles 660 → 663`, 경고 0, `stale []`, `byte-identical`, 신규 미분류 0, 결과 `work/2026-12/2026-12-30-채집-바닥괭이질-그래프-재생성/결과.md`). 공식 `ai-character`·정식 설치·지식그래프 모두 `a4004c1b0`으로 완전 일치한다.
+
+다음: 활성 합침·대기 없음 (공식·정식설치·지식그래프 a4004c1b0 일치) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T13:07:37.982Z · 작업 브랜치: 채집-바닥괭이질
+
+요약: 채집-바닥괭이질 1단계(a4004c1b0) 공식 합침·정식 설치·브리지 재기동 및 지식그래프 재고정(S1~S9 전체 rc=0, 경고 0) 완료, 차례 전량 반납
+대화: antigravity:02cf9f3a-7210-490e-b8a8-fddba32644f6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\PRD.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\실기-검증-결과.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질-그래프-재생성\결과.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질-그래프-재생성\끝-확인.txt`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\지식그래프\README.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\지식그래프\기획\정책.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\지식그래프\기획\기능.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\지식그래프\기획\미결.md`
+
+- 공식 합침(ff-only): `C:/Dev/CoreKeeperModSDK` `ai-character` `68835828d -> a4004c1b0bc2eee78b509b64b3cf2755642c82bc` (64파일 `+2,478/-74`, push 없음, 추적 파일 dirty 0).
+- 정식 설치·브리지 재기동(`L-81b2a43b` 반납 완료): `HeadlessSdk.BuildAndInstall` `rc=0` / `minFreeMB=1835` / `errorCS=0` / `diff=0` / `dirty=false` / `sources=8de4b5237d4e6101:662` (백업 `C:/Dev/live-run/hoe-floor-1230-install/backup/mod` 663파일), 공식 브리지 `node:21160(ps:54388)` -> `node:52276(ps:59444)` `/v1/health` 200 `ok:true`, 기록 `C:/Dev/live-run/hoe-floor-1230-install/out/commands.txt`.
+- 지식그래프 재고정·문서층 현행화(`L-fc0b8725` 반납 완료, 다음 대기자 없음, `관리-일정` 보고 완료): `codeFiles` `660 -> 663`(`AIClearFloor.cs`·`AIHoeFloor.cs`·`Core/AIHoeFloorRules.cs`), 신설 `pol.hoe-floor-gather-clear`·`F.hoe-floor`·`U.hoe-floor-live`·`LA-34` 및 기존 정책·기능·`LA-05`·`overlay-source.json`·`README.md`·`제품그래프-사용법.md`·`기록.md` 현행화. `B-1`~`B-6`·`C-1`~`C-2`·`LIVE-1`~`LIVE-2`·`S1`~`S9` 전체 `rc=0`, 경고 0, 신규 미분류 `선 밖 코드` 0(`2,101 -> 2,098`, `AIFarmRange.{AimFor,Floor,Slice}` 3건 복귀), `stale: []`, `byte-identical`.
+- 남은 선택(사용자 확인): ① 격리 워크트리 `C:/Dev/CoreKeeperModSDK-hoe-floor-1230` 정리 및 1단계 브랜치 마감 여부, ② 다음 4인 자유실기에서 `U.hoe-floor-live` 관찰 또는 2단계(보스전·이동 자동 괭이질 연동) 착수 시점.
+
+다음: 1단계(자연 바닥 18종 자율 채집·표층 clear_floor·공용 바닥 괭이질 실행기) 공식 합침·정식 설치·브리지 재기동·지식그래프 현행화 완료. 격리 워크트리(CoreKeeperModSDK-hoe-floor-1230) 정리·브랜치 마감 여부와 2단계(보스전·이동 자동 연동) 진행 시점을 사용자와 정한다.
+
+
+
+## 2026-12-30T13:11:29.608Z · 작업 브랜치: 채집-바닥괭이질
+
+요약: 채집-바닥괭이질 1단계(a4004c1b0) 공식 합침·정식 설치·지식그래프 갱신·임시 워크트리 정리 완료 및 작업 브랜치 마감
+대화: antigravity:02cf9f3a-7210-490e-b8a8-fddba32644f6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\PRD.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\개발방향.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\구현명세.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\그래프-패치.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질\실기-검증-결과.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질-그래프-재생성\결과.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-채집-바닥괭이질-그래프-재생성\끝-확인.txt`
+
+사용자 확인("임시폴더는 정리해줘" · "그래")에 따라 격리 워크트리 `C:/Dev/CoreKeeperModSDK-hoe-floor-1230` 및 병합 완료 로컬 git 브랜치 `hoe-floor-1230`을 삭제 완료(`worktree_remove_rc=0`, `branch_delete_rc=0`, `exists_after=False`)하고, 미해결 연계계획·할 일 0건 확인 후 작업 브랜치 `채집-바닥괭이질`을 마감한다. 후속 자유실기 관찰은 지식그래프 미결 `U.hoe-floor-live`에, 보스전·이동 자동 괭이질 연동은 공용 실행기 `HoeFloorSkill`(`F.hoe-floor`) 재사용으로 각 후속 브랜치에 남긴다.
+
+
+
+## 2026-12-30T13:11:29.609Z
+
+요약: 채집-바닥괭이질 1단계(a4004c1b0) 공식 합침·정식 설치·지식그래프 갱신·임시 워크트리 정리 완료 및 작업 브랜치 마감
+상태: 끝남
+브랜치: 채집-바닥괭이질
+대화: antigravity:02cf9f3a-7210-490e-b8a8-fddba32644f6
+
+자연 바닥 18종(`TileType.groundSlime` 6종 + `TileType.chrysalis` 12종) 동적 판별·호스트 명령 없는 자율 인지 및 `gather` 괭이 채집·표층 구역 바닥 청소 목표(`clear_floor`, `GoalKind.ClearFloor=27`)·인공 바닥 5종·작물·야생 버섯·물체·설치물(횃불 포함)·원점 면역 칸 보호 자동 축소와 60Hz 다칸 괭이 회전 동기화를 갖춘 공용 바닥 괭이질 실행기(`Core/AIHoeFloorRules.cs`·`AIHoeFloor.cs`·`AIClearFloor.cs`, `F.hoe-floor`)를 구현했다. Gate 1(17건)·Gate 2(12건)·1차 TPC(`HF01`) 60Hz 회전 보정을 거쳐 최종 `gates.sh --unity` r4 0실패(`core-tests` 17,424·`unity-compile` error CS 0) 및 2차 TPC 표적 실기 `HF02` L1~L5 전 장면 통과(60Hz 회전 10/10·보호 손실 0·밭 장부 14칸 무오염·5영역 원복 diff=0)를 확인한 뒤, 공식 `ai-character` fast-forward 합침(`68835828d -> a4004c1b0`, 6커밋 64파일)·정식 설치(`errorCS=0`, `diff=0`)·공식 브리지 재기동(`node:52276`, `/v1/health` 200)·지식그래프 코드/문서층 재고정(`pol.hoe-floor-gather-clear`·`F.hoe-floor`·`U.hoe-floor-live`·`LA-34`·`S1`~`S9` 전체 `rc=0`·경고 0·신규 선 밖 코드 0) 및 임시 워크트리 정리까지 완료하고 브랜치를 마감했다.
+
+
+
+## 2026-12-30T13:40:01.024Z · 작업 브랜치: 농사-씨앗꺼내기-수정
+
+요약: N1 수정의 결함 2건(E2, 2B) 모의 실행으로 확인: 공용 칸에서 두 작물 몫을 잘못 합쳐 씨앗을 더 꺼냄 / 코드 수정 전, 사용자가 비교 코드를 분석 중이라 답 대기
+대화: claude:2ab2fd7e-1633-471e-ae5d-9a837b9825a1
+참조파일: `C:\Dev\live-run\bench-seed-1230\hx\runner\Sim.cs`, `C:\Dev\live-run\bench-seed-1230\hx\x3\ref.json`, `C:\Dev\CoreKeeperModSDK\Assets\AIPlayerSpike\Scripts\Core\AIFarmPlanView.cs`, `C:\Dev\CoreKeeperModSDK\Assets\AIPlayerSpike\Scripts\Core\AIFarmScript.cs`, `~/.gemini/antigravity-cli/brain/e346881d-7dd0-44bb-9cf7-4c65e71acb08/scratch/corekeeper-audit/corekeeper-debt-audit.md`
+
+- 관리-일정이 전달한 외부 감사 2B: 공용 일굴 5칸(계획 A3·B2) 중 2칸만 지정, 가방 A2 → B 2개를 더 꺼냄. HEAD가 계산(`TillForSeed`가 작물마다 min(계획량, 범위 칸 수)를 따로 적용 → 공유 합계 2)과 모의 실행(X3)으로 확인. 지금 설치된 코드(4c35138e0 로직)는 실패, 수정 전 코드와 비교 후보 40개는 모두 통과.
+- E2와 같은 축: 공용 칸을 작물별 수로 먼저 나눠 버리는 것이 뿌리다. 고칠 때 함께 본다. 감사가 제안한 시험(FS2b에 `View(false)` + `x < 2` + 가방 2·0 → 0)을 핵심 시험에 더한다.
+- X3 도구: `hx/runner`(장면 X3), 결과 `hx/x3/`.
+- 사용자에게 모델 비교 코드 묶음(`work/2026-12/2026-12-30-모델비교-씨앗꺼내기/코드`)을 주었고, 분석하는 동안 고치지 않겠다고 했다. 임시 폴더 `C:/bench-*`도 지우지 않는다.
+
+다음: 사용자 답 → E2·2B를 함께 고침(공용 칸을 좌표로 세어 배분) → 숨은 시험·X1~X3·관문·검수 → 합침 여쭙기 · 다음 자유실기 로그에서 U.farm-last-seen-live·U.farm-seed-need-live 확인
+
+
+
+## 2026-12-30T13:45:24.285Z · 작업 브랜치: 농사-씨앗꺼내기-수정
+
+요약: N1 후속(E2·2B) 수정 1b04be2d1(a4004c1b0 위 1커밋, 사용자 "고치자"): 공용 일굴 칸을 한 번만 셈 / 숨은 시험 70/70·X3 통과, gates --unity·astra 검수 진행 중 / 합침 전
+대화: claude:2ab2fd7e-1633-471e-ae5d-9a837b9825a1
+참조파일: `C:\Dev\CoreKeeperModSDK-farm-seed-share-1230\Assets\AIPlayerSpike\Scripts\Core\AIFarmPlanView.cs`, `C:\Dev\CoreKeeperModSDK-farm-seed-share-1230\Assets\AIPlayerSpike\Scripts\Core\AIFarmScript.cs`, `C:\Dev\live-run\bench-seed-1230\share\fix.json`
+
+- 작업 폴더 `C:/Dev/CoreKeeperModSDK-farm-seed-share-1230`. 5파일. `FarmPlanView.TillSharedTiles(범위)`가 공용 칸 수를 한 번 세고, `FarmSeedDemand.Lacking`은 그 수에서 공용 칸에 심을 수 있는 가방 씨앗 전부를 뺀다. 모자란 몫은 전처럼 계획 비율로 나눈다.
+- 비교 후보들의 "씨앗 하나를 더하면 채워지는 칸 수" 방식은 쓰지 않았다: 구역 없는 밭에서 첫 작물로 칸을 다 채워 계획 비율을 잃는다.
+- 새 핵심 시험 2개(범위 2칸·가방 2, 일부 심은 뒤·비율 유지).
+- 숨은 시험 도구의 대역을 새 공식 코드(FilterTransientBlocked 인자 수)에 맞췄고, 이전 수정본은 그대로 63점.
+- 차례 L-e3387911(unity,gates) 쥐고 있음.
+
+다음: gates·검수 결과 확인 → Unity가 바꾼 파일 되돌림·차례 반납 → 사용자에게 합침 여쭙기 → 합침·설치·그래프 재고정
+
+
+
+## 2026-12-30T14:07:58.160Z · 작업 브랜치: 농사-씨앗꺼내기-수정
+
+요약: N1 후속(E2·2B) 후보 c64a899d1 검증 완료: 전체 시험 실패 0(core-tests 17,426, Unity error CS 0), 숨은 시험 70/70, astra 검수 동작 결함 없음 / 사용자 합침 승인 대기, 게임 확인 안 함
+대화: claude:2ab2fd7e-1633-471e-ae5d-9a837b9825a1
+참조파일: `C:\Dev\live-run\farm-seed-share-1230\gates.log`, `C:\Dev\CoreKeeperModSDK-farm-seed-share-1230\Assets\AIPlayerSpike\Scripts\Core\AIFarmPlanView.cs`, `C:\Dev\live-run\bench-seed-1230\share\fix2.json`
+
+- 검수 지적 2건: 이미 있는 `SeedsOf`를 쓰게 고침. '일부 작물만 구역이 있는 계획도 바뀐다'는 원하는 동작이라 그대로 둠(공용 칸은 한 번만 셈. 구역 있는 작물의 셈은 그대로).
+- 공식 끝 a4004c1b0 위 1커밋이라 지금은 ff 가능. 차례 모두 반납.
+- 게임(TPC) 확인은 하지 않았다. 합침·설치 뒤 자유실기에서 본다.
+
+다음: 사용자 합침 승인 → 관리-일정에 merge 요청(설치·브리지 재시작·그래프) → 합침·설치 → 그래프 재고정(F.farm-shared, pol.farm-seed-fetch-chest 메모)
+
+
+
+## 2026-12-30T14:10:12.197Z · 작업 브랜치: 농사-씨앗꺼내기-수정
+
+요약: N1 후속 c64a899d1 사용자 합침·설치 승인("응", 12-30) / 관리-일정에 merge 요청 보냄, 배정 대기 / 비교용 임시 폴더 삭제 승인받아 지우는 중
+대화: claude:2ab2fd7e-1633-471e-ae5d-9a837b9825a1
+참조파일: `C:\Dev\live-run\farm-seed-share-1230\gates.log`, `C:\Dev\live-run\merge-farm-seen-1229\out\run-install.ps1`
+
+- 사용자에게 (1) c64a899d1 합침·본컴 설치(게임 꺼짐, 브리지 재시작, 그래프 갱신 포함) (2) `C:/bench-seed-1230`·`C:/bench-grade-1230` 삭제를 물었고 답은 "응".
+- 상위LLM-호출과-프롬프트-최적화가 gates(L-b7257509)를 쓰는 중이라 합침은 그 뒤다.
+- 숨은 시험 도구 `C:/Dev/live-run/bench-seed-1230/harness`·`hx`와 비교 자료는 남긴다.
+
+다음: merge lease 받으면: 공식 끝 a4004c1b0 확인 → ff → 백업·설치(`live-run/merge-farm-seen-1229/out/run-install.ps1` 본뜸) → 브리지 재시작 → 반납·보고 → 그래프 재고정(F.farm-shared, pol.farm-seed-fetch-chest 메모)
+
+
+
+## 2026-12-30T14:24:03.185Z · 작업 브랜치: 상위LLM-호출과-프롬프트-최적화
+
+요약: upper-mem-audit-1230(1c9a713a0) 장기기억 감사 버그 2건·Gate 2 보정 3건·재현 6/6·gates.sh 0실패 ALL PASS → 공식 합침 승인 대기
+대화: antigravity:53ff4d42-2bf7-41bb-a0ab-d17369c30ff3
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-상위호출-장기기억-버그2건\결과-1차.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-상위호출-장기기억-버그2건\결과-보정1.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-상위호출-장기기억-버그2건-검수\검수자-astra.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-상위호출-장기기억-버그2건\gates.log`
+
+`관리-일정` 전달(외부 기술부채 감사 리포트 §1) 장기기억 실제 재현 버그 2건 수정 및 회귀 테스트 편입(`upper-mem-audit-1230`, 커밋 `a4004c1b0..1c9a713a0`, 2커밋, JS 브리지 3파일 전용 / C# 무변경)의 구현·Gate 2 독립 검수 및 보정·최종 `gates.sh` 전체 검증까지 모두 완료했다.
+
+1. **구현 및 Gate 2 보정 (3파일)**:
+   - `Tools/ai-bridge/strategy.mjs`:
+     - `resolveLookupRound` 내부 `formatMemoDetailLine` 호출 5곳을 `activeIds` 기반 단일 헬퍼(`formatDetail`, `formatLinkedMemos`)로 통일해 L2587·L2623의 `replacedSet` 미정의 `ReferenceError` 해소(`Tools/ai-bridge` 전체 `replacedSet` 0건).
+     - `executeRefresh`에서 `takePendingSnapshot` 실패(`!pendingSnap.ok`) 시 30초 백오프 적용 + Gate 2 지적 반영으로 `scheduleBackground`에서 실패한 작업의 `reasons`/`signalGoalId`/`signalKind`를 `pending`에 보존(최신 대기 신호 우선)하고 `afterPlan`의 `carriedLeftover` 복구 연결.
+   - `Tools/ai-bridge/strategy-store.mjs`:
+     - `takePendingSnapshot`에서 `!filtered.verified`이면 `activeTakenSeq` 미등록 및 `{ ok: false, error: 'store_read', detail: 'strategy-state.json: watch_filter_unverified', takenMaxSeq: 0 }` 반환으로 보류.
+     - Gate 2 지적 반영으로 `filterConsumedWatchEvents`에서 `cwp.epoch === obs.epoch`이면 빈 `watchEvents` 포함 `nextSeq = Math.max(obs.nextSeq, cwp.seq)` 단조 상향 보정 및 `seqUnverified` 추적으로 크래시 복구 후 순번 재사용 유실 차단.
+   - `Tools/ai-bridge/test/strategy.test.mjs`:
+     - 연결 메모 문자열 조회(간이/`cell:1,2`/유효 저장소 `tile:16,32` `err===null`), `STATE_FILE` 잠금 지속·연속 적재·`writeDeferred` 복구, 크래시 복구 `nextSeq` 단조 증가(`seq=3`), 정기 점검 꺼진 상태 `signal_done`/`signal_blocked` 30초 후 재시도 회귀 테스트 정식 편입(총 193건).
+2. **`no-undef` 정적 검사 검토 결과**:
+   - `Tools/ai-bridge`는 외부 npm 패키지 없는 순수 Node 24 환경(`eslint`/`acorn`/`typescript` 미설치). 취약한 정규식 자작 린터 대신 구조적 헬퍼 단일화 + 회귀 테스트 편입으로 마무리했으며, 정식 JS 린터 도입 여부는 별도 결정 사항으로 사용자에게 보고한다.
+3. **검증 증거 (전건 PASS)**:
+   - 감사 재현 스크립트(`corekeeper-memory-check.mjs`): **6/6 PASS** (수정 전 3/6).
+   - Gate 2 독립 코드 대조(`gpt-6.3-astra xhigh`): 지적 3건 전량 반영(`1c9a713a0`).
+   - 최종 `Tools/core-tests/gates.sh` (`KG_DATA` 포함, `L-b7257509` 반납 및 `농사-씨앗꺼내기-수정` `merge` 인계 완료): **`failed gates: 0` (`GATES_EXIT=0`)** — `core-tests` 17,424 OK, `execution-tests` 1,018 OK, `strategy` 193 OK, `strategy-watch` 7 OK, `protocol` 501 OK, `prompt-compare` 201 OK, `monocheck`·`mono64-memdb`·`tileread` OK.
+
+다음: upper-mem-audit-1230(1c9a713a0) 감사 버그 2건 수정·Gate 2 보정 3건·감사 재현 6/6·gates.sh 0실패 ALL PASS 완료 → 사용자 공식 합침(merge-only + 브리지 재기동 + 지식그래프 재고정) 승인 대기.
+
+
+
+## 2026-12-30T14:24:12.579Z · 작업 브랜치: 관리-일정
+
+요약: 농사-씨앗꺼내기-수정(c64a899d1) merge-and-install L-664ffd7a + graph Q-44fd7ff1 배정 완료
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`상위LLM-호출과-프롬프트-최적화`의 `gates`(`L-b7257509`) 반납 인계를 받아, 우선 예약(`Q-340a9024`) 대기 중이던 `농사-씨앗꺼내기-수정`(`c64a899d1`, 공용 칸 셈 수정 E2·2B)에 `merge-and-install` + 브리지 재기동 차례 `L-664ffd7a`와 후속 `graph` 우선 예약 `Q-44fd7ff1`을 정식 배정하고 브랜치 대화에 통보했다. 참고로 `상위LLM-호출과-프롬프트-최적화`(`upper-mem-audit-1230`, `1c9a713a0`, JS 3파일)도 장기기억 버그 2건 수정·Gate 2 보정·`gates.sh` 0실패를 마치고 사용자 합침 승인 대기 중이다.
+
+다음: 농사-씨앗꺼내기-수정(c64a899d1) merge-and-install L-664ffd7a 진행 중 · 후속 graph Q-44fd7ff1 예약 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T14:27:50.516Z · 작업 브랜치: 농사-씨앗꺼내기-수정
+
+요약: N1 후속(공용 칸 셈, E2·2B) 공식 합침·정식 설치 완료: a4004c1b0→c64a899d1, 브리지 기동(node 57888) / 지식그래프 재고정 진행
+대화: claude:2ab2fd7e-1633-471e-ae5d-9a837b9825a1
+참조파일: `C:\Dev\live-run\merge-farm-share-1230\out\commands.txt`, `C:\Dev\CoreKeeperModSDK\Assets\AIPlayerSpike\Scripts\Core\AIFarmPlanView.cs`
+
+- 설치 rc 0, error CS 0, diff 0, install-mark c64a899d1. 백업 `C:\Dev\live-run\merge-farm-share-1230\backup\mod`(666개, a4004c1b0).
+- merge L-664ffd7a 반납·관리 보고. graph Q-44fd7ff1 인수.
+- 비교용 임시 폴더 `C:/bench-*` 삭제 완료. 비교 자료와 도구는 남음.
+- 게임 확인은 안 했다. 다음 자유실기 로그에서 구역 없는 밭의 씨앗 꺼내기 수를 본다.
+
+다음: 그래프 c64a899d1 재고정(포크) → HEAD 재확인 → graph 반납·관리 보고 → 사용자에게 마무리 보고
+
+
+
+## 2026-12-30T14:28:09.356Z · 작업 브랜치: 관리-일정
+
+요약: 농사-씨앗꺼내기-수정(c64a899d1) 공식 합침·정식설치·브리지 재기동(node:57888) 확인 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`농사-씨앗꺼내기-수정`(`c64a899d1`, 공용 칸 셈 수정 E2·2B)의 공식 합침·정식 설치(rc 0·error CS 0·Scripts diff 0·dirty:false, 기록 `C:/Dev/live-run/merge-farm-share-1230/out/commands.txt`)·정식 브리지 재기동(`node:57888`, `ps:15780`, `/v1/health` 200 `ok:true` 4/4)·`merge`(`L-664ffd7a`) 반납 및 열린 연계계획 0건 보고를 받아 일정판을 갱신했다. 현재 `농사-씨앗꺼내기-수정`이 `Q-44fd7ff1`로 지식그래프 재고정을 진행 중이며, 완료·반납 직후 대기 중인 `상위LLM-호출과-프롬프트-최적화`(`8321229f2`, `Q-9eb23165`)에 `merge-only`를 배정할 예정이다.
+
+다음: 농사-씨앗꺼내기-수정(c64a899d1) graph(Q-44fd7ff1) 진행 중 · 완료 직후 상위LLM(8321229f2, Q-9eb23165) merge-only 배정 예정 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T14:29:03.737Z · 작업 브랜치: 기지안-도주-없애기
+
+요약: A11·A12 현행 코드(a4004c1b0) 대조 및 1층 규칙+2층 결정모델(moveTactic) 적용 가능성 검토 완료, 사용자 선택 대기
+대화: antigravity:ba07d7fb-a09a-4b87-a2ec-9750eac82909
+참조파일: `C:\Dev\CoreKeeperModSDK\Assets\AIPlayerSpike\Scripts\Core\AIWayMemory.Fled.cs`, `C:\Dev\CoreKeeperModSDK\Assets\AIPlayerSpike\Scripts\Core\AIWayMemory.Danger.cs`, `C:\Dev\CoreKeeperModSDK\Assets\AIPlayerSpike\Scripts\AIDestGlobalPath.cs`, `C:\Dev\CoreKeeperModSDK\Assets\AIPlayerSpike\Scripts\AITunnelSkill.cs`, `C:\Dev\CoreKeeperModSDK\Assets\AIPlayerSpike\Scripts\AIBrain.MoveScript.cs`, `C:\Dev\CoreKeeperModSDK\Assets\AIPlayerSpike\Scripts\Core\AIMoveRun.cs`, `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\move-tactic.mjs`
+
+- 공식 최신 a4004c1b0 및 지식그래프(pol.fight-spot-reentry, F.fight-spots, U.base-no-fled-unseen, pol.behavior-roles) 대조 완료.
+- A11 현행 원인: AIWayMemory.Fled.cs(PeekDanger/HasActiveDangerAt/HasLethalFledNear)의 Home(dest) 전면 면제뿐 아니라, 12-29(1228-S5·A10)에 새로 들어간 위험 구역 우회 길찾기 3곳(AIDestGlobalPath.cs:280-282, AITunnelSkill.cs:79-111, AIBrain.MoveScript.cs:575-635)도 Home이면 우회를 끔. 12-28~30 자유실기에서 A11·A12·U.base-no-fled-unseen 새 표본 없음.
+- A12 현행 원인: AIWayMemory.Fled.cs:122-128에서 2차+ 물러남 시 무조건 "그쪽 길 120초 뺌 / 10분 안 감" 문구를 만들고 AIMoveRun.cs:1416,1503이 그대로 송출. 귀환(Home)뿐 아니라 도주 기억이 면제되는 hunt·follow에서도 거짓 알림 가능.
+- 수정안 제시: ① A11 1층 기준안 = 기지 경계 8칸 안 위험 자리만 무시하고(BNF1/BNF2 수리대 덮음 유지), 9칸 밖 바깥 자리는 귀환에서도 기존 12-29 우회·회피 적용(AIShareBases.AreaWithin 패턴 활용). ② A12 = 실제 회피할 때만 "그쪽 길 뺌" 표기, 면제 상황에서는 거짓 꼬리표 제거.
+- 사용자 질문(12-30): 결정모델(haiku/luna/role:moveTactic)로 풀 수 있는지 문의. 기존 role:moveTactic(move-tactic.mjs, 5블록) 확인 결과: 기지 안 생활(경계 8칸 예외)과 열린 우회 길 찾기는 1층 0호출 코드가 맡고, 먼 길에서 도주 구역에 실제로 막힌 경계(긴 우회·벽 파기·외길 대기·안전선 내 강행)에만 2층 결정모델(moveTactic 확장)을 붙이는 구조가 적합함. 아직 구현·정책 변경 전이며 사용자 선택(1층만 먼저 vs 1층+2층 결정모델 함께) 대기.
+
+다음: 사용자와 A11·A12 수정 방향 확정(선택 A: 1층 기지경계 8칸 예외+귀환 우회 켜기+A12 알림 먼저 / 선택 B: 1층 + 2층 moveTactic 도주구역 경계 판정 함께) → 확정된 범위에 맞춰 정책(pol.fight-spot-reentry·pol.behavior-roles)·설계·구현·검증 진행.
+
+
+
+## 2026-12-30T14:30:29.657Z · 작업 브랜치: 심층-밭계획-연동
+
+요약: 자유실기 3건(1230-F1·1230-r3-F1·1230-r2-R2) 원인 확정 및 일괄 수정·불필요 워크트리 즉시 정리 사용자 승인("추천대로")
+대화: antigravity:b7efa684-8ad3-4ccd-9754-d0209a255a53
+참조파일: `<USERPROFILE>\C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-27-심층-밭계획-연동\README.md`
+
+자유실기 1·2·3차 보고 3건(1230-F1, 1230-r3-F1, 1230-r2-R2)의 1차 원문 코드·로그 조사를 마치고 사용자 승인("추천대로. 워크트리 필요없는건 바로바로 지워도 돼.", 12-30)을 받았다.
+
+확정 수정 범위 (3건 일괄):
+1. 1230-F1 (0재고 자라는 작물 씨앗 탈락): `AIBasePlan.Farm.cs` `FarmFacts`에서 가방·상자 0개여도 현재 밭에 실제 자라는 작물(`Planted > 0`)을 `input.Seeds`에 `(Bag=0, Chest=0, Planted=N)`으로 포함(완전 소멸 씨앗은 계속 제외, `fit.ZoneKnown == false` 미로드 방어 분기 포함).
+2. 1230-r3-F1 (bed당 직사각형 4개 제한 7칸 절단): `Core/AIFarmBeds.cs` `MaxRects` `4 -> 16` 상향 + 같은 bed 내 축 정렬 인접 직사각형 자동 병합 + `Tools/ai-bridge/farm-brief.md`(및 단발 `AIFarmPlanRules.Prompt`)에 병합 및 최대 16개 안내 추가.
+3. 1230-r2-R2 (타 작물 전용 Stone 구획 GroundMismatch 오판·fail-recheck 반복):
+   - 3-A: `AIFarm.Memory.cs` `ScriptPlantSeedFor` / `AIFarm.cs` `ReadEmptyFactsForScript`에서 `item` 미지정 `farm mode=plant` 시 `box.ScriptPlantSeed`(직전 파종 씨앗)를 덮어쓰지 않고 각 빈 칸의 계획 씨앗(`snap.plan.SeedOf`) 기준으로 확인.
+   - 3-B: `item` 명시 + 일반 밭 범위(`where=farm`/생략, 특정 `tile:`/`rect:` 지정 제외)에서 밭 계획상 다른 작물 전용이고 바닥도 안 맞는 칸은 `GroundMismatch` 실패 집계·`way-memory`/`AIActLog` 기록 대상에서 제외(Q6 기존 규칙은 유지).
+
+워크트리 방침: 구 격리 워크트리 `C:/Dev/CoreKeeperModSDK-farm-deep-1228`는 이미 `3be560ab5` 합침 완료 상태이므로 즉시 정리하고, 최신 공식 `ai-character` 기준으로 새 격리 워크트리에서 구현·검증 후 합침 전 사용자 승인을 받는다.
+
+다음: 구 격리 워크트리(CoreKeeperModSDK-farm-deep-1228) 정리 → 최신 공식 ai-character 기준 새 격리 워크트리 생성 → astra-implement 스킬로 3건 구현 및 단위/회귀 테스트 추가 → gates --unity 및 독립 Gate 2 검수 → 사용자 합침 승인 요청.
+
+
+
+## 2026-12-30T14:36:00.413Z · 작업 브랜치: 농사-씨앗꺼내기-수정
+
+요약: N1 후속(공용 칸 셈) 마무리: 지식그래프 c64a899d1 재고정 완료(HEAD 재확인), 합침·설치·브리지 끝, 모든 차례 반납 / 남은 것은 다음 플레이 로그 확인
+대화: claude:2ab2fd7e-1633-471e-ae5d-9a837b9825a1
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-농사-공용칸-셈-그래프-재생성\결과.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\지식그래프\기획\미결.md`, `C:\Dev\live-run\merge-farm-share-1230\out\commands.txt`
+
+- 그래프: 모든 단계 rc 0, 경고 0, stale 0, 재생성 바이트 동일. F.farm-shared 메모, pol.farm-seed-fetch-chest 메모 한 줄(규칙 문장 그대로), U.farm-seed-need-live에 네 번째 경우를 더함.
+- 다음 자유실기 로그에서 볼 것: U.farm-seed-need-live 네 경우, U.farm-last-seen-live 세 가지(익는 때에 맞춰 돌아오는지 포함).
+- 남은 농사 문제 둘(N2 젖은 밭 물주기, 뿌리개 손 칸 0.3초)은 급하지 않아 로그를 보고 정한다.
+- 비교 도구(`C:/Dev/live-run/bench-seed-1230/harness`, `hx`)는 씨앗 꺼내기 수정을 확인할 때 다시 쓸 수 있다.
+
+다음: 다음 자유실기 로그에서 U.farm-seed-need-live·U.farm-last-seen-live 확인 → 이상 없으면 브랜치 닫기를 사용자에게 여쭘 · N2와 뿌리개 손 칸은 로그를 보고 사용자가 정함
+
+
+
+## 2026-12-30T14:36:43.783Z · 작업 브랜치: 관리-일정
+
+요약: 농사-씨앗꺼내기-수정(c64a899d1) 그래프 완료 반영 · 상위LLM(8321229f2) merge-only L-7179259b 배정
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`농사-씨앗꺼내기-수정`(`c64a899d1`)의 지식그래프 재고정 완료(경고 0·`stale 0`·`byte-identical`, `work/2026-12/2026-12-30-농사-공용칸-셈-그래프-재생성/결과.md`) 및 `L-8da10c4f` 반납 보고를 받아 일정판을 갱신했다. 이어서 대기 중이던 `상위LLM-호출과-프롬프트-최적화`(`8321229f2`, 장기기억 버그 2건 수정)에 `merge-only` + 브리지 재기동 차례 `L-7179259b`와 후속 `graph` 우선 예약 `Q-8cb5a30d`를 정식 배정하고 브랜치 대화에 통보했다.
+
+다음: 상위LLM-호출과-프롬프트-최적화(8321229f2) merge-only L-7179259b 진행 중 · 후속 graph Q-8cb5a30d 예약 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T14:37:58.520Z · 작업 브랜치: 보스-전투
+
+요약: 보스전 전투 중 괭이질 연계 + 3차 실기 P2 3건(A안 확정) 2단 통합 설계서 3종 작성 완료 및 Gate 1 백지 리뷰 착수
+대화: antigravity:d941cc28-d6d8-4bd1-9301-2a824791b326
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-괭이연계-안정화\개발방향.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-괭이연계-안정화\그래프-패치.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-괭이연계-안정화\구현명세.md`
+
+채집-바닥괭이질 1단계(a4004c1b0) 공식 합침 이후, 사용자와 보스전 연계 및 3차 자유실기(68835828d) P2 3건 해결 범위를 확정했다.
+
+### 사용자 확정 결정 (2026-12-30)
+1. **범위**: 전투 중 스크립트 자동 1회 바닥 괭이질 + 3차 실기 보스전 P2 3건(`1230-r2-B1` 바닥 경계 떨림·`(0,0)` 정지, `1230-r3-B2` 1초 내 `ranged=0↔1` 왕복 13.2%, `1230-r3-B1` 물약 쿨다운 철수·퇴로·0.7초 재교전 사망)을 한 묶음 2단(Tier 2)으로 통합 설계·구현한다. 전투 전 사전 바닥 청소(`clear_floor → hunt`)와 `boss-tactic` 7번째 블록 신설·브리지 프롬프트 변경은 제외.
+2. **전투 중 괭이질 판단 주체**: 결정모델/Haiku(`boss-tactic`)가 아니라 스크립트가 자동 판단(0.05~0.10s 즉각 반응; 디컴파일 확인 결과 `HoeSlot.Dig` 0.4s 쿨다운은 치유 물약과 이동을 막지 않으며 무기 공격만 0.4s 잠금).
+3. **물약 쿨다운 정책(A안 확정)**: 보스전에서 즉시 치유 물약 보유 + `potion_pct != 0` + 핫바 스테이징 가능 + 공용 쿨다운만 남은 경우, 치명 급사 안전선 위에서는 즉시 `Retreat` 대신 `EvadeAndHeal` 쿨다운 대기 회피로 버틴 뒤 복용하고 교전 속행(급사선 이하·회피 불가·상한 초과·물약 소진·`potion_pct=0`·`min_potions`·`ally_down` 시 즉시 철수 유지). `pol.combat-boss-flee`·`pol.combat-retreat-params` 개정 포함.
+
+### 진행 현황
+- Fresh-context `Dev Planner`가 2단 정식 설계 산출물 3종([개발방향.md](C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-30-보스전투-괭이연계-안정화/개발방향.md), [그래프-패치.md](C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-30-보스전투-괭이연계-안정화/그래프-패치.md), [구현명세.md](C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-30-보스전투-괭이연계-안정화/구현명세.md)) 작성 완료.
+- 이제 Gate 1 백지 계획 리뷰(Astra + Opus, xhigh, 서로 비공개)를 실행한다.
+
+다음: Gate 1 백지 계획 리뷰(Astra + Opus) 완료 후 지적 보정 및 사용자 구현 승인 → Astra 워커 구현·검증·Gate 2 대조 진행.
+
+
+
+## 2026-12-30T14:38:18.017Z · 작업 브랜치: 관리-일정
+
+요약: 상위LLM-호출과-프롬프트-최적화(8321229f2) merge-only·브리지 재기동(node:43984) 확인 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`상위LLM-호출과-프롬프트-최적화`(`8321229f2`, 장기기억 버그 2건 수정, JS 3파일 C# 무변경)의 `merge-only` 공식 합침·정식 브리지 재기동(`node:43984`, `ps:14448`, `/v1/health` 200 `ok:true` 4/4, 기록 `C:/Dev/live-run/merge-upper-mem-audit-1230/out/commands.txt`)·`merge`(`L-7179259b`) 반납·연계계획 6건 유지 확인 보고를 받아 일정판을 갱신했다. 현재 `L-25be7941`로 지식그래프 재고정 진행 중이다.
+
+다음: 상위LLM-호출과-프롬프트-최적화(8321229f2) graph(L-25be7941) 진행 중 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T14:45:51.675Z · 작업 브랜치: 기지안-도주-없애기
+
+요약: A11 도주구역+피해바닥 괭이 제거 6후보 오프라인 시뮬레이션 완료(32회×6): gemini-decision 92.2%(0.39초·오답0) 1위, haiku 85.9%(3.7초), celeris 84.4%(0.23초), gpt-6-luna 62.5~70.3%(5.6초+)
+대화: antigravity:ba07d7fb-a09a-4b87-a2ec-9750eac82909
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-기지안도주-이동경계-시뮬레이션\sim.mjs`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-기지안도주-이동경계-시뮬레이션\결과.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-기지안도주-이동경계-시뮬레이션\results.json`
+
+- 사용자 지시(12-30): 피해 바닥 괭이 제거(hoe_floor)를 포함해 A11 도주 구역 막힘 + 피해 바닥 경계를 haiku, gpt-6-luna, 결정모델 전부로 오프라인 시뮬레이션 먼저 진행.
+- 실행 전 백지 검수로 ① 순수 수치 스키마 고정, ② 1층 allowed_blocks 안전선 정합, ③ 정순/역순 셔플(위치 편향 측정), ④ 동급 코드 규칙 기준선(0ms), ⑤ 최적(1.0)/안전차선(0.5)/위험·교착(0.0) 3단 채점을 반영. (liquid-decision은 이 PC에 키 미설정으로 제외)
+- 16개 시나리오(A 도주 8·B 괭이 6·C 복합 2) × 정순/역순 = 후보당 32회 실측 결과(결과.md):
+  - code-rule(기준선): 100% (32/0/0, 0ms, 뒤집힘 0)
+  - gemini-decision(gemini-decision-1): 92.2% (27/5/0, 오답 0·안전위반 0·오류 0, A 93.8%·B 87.5%·C 100%, 뒤집힘 3, p50 392ms / p95 642ms) — 모델 중 1위
+  - haiku-low(claude-haiku-5-5): 85.9% (25/5/2, 안전위반 0·오류 0, A 75.0%·B 95.8%·C 100%, 뒤집힘 3, p50 3664ms / p95 6314ms) — 도주에서 fled_wait 과다 편향
+  - celeris-decision(celeris-1.1-decision): 84.4% (23/8/1, 안전위반 0·오류 0, A 84.4%·B 87.5%·C 75%, 뒤집힘 3, p50 231ms / p95 789ms) — 가장 빠르나 H3 오답 1건
+  - gpt-6-luna(codex-cli, none/low): 62.5% / 70.3% (각 타임아웃 4건·병렬 초기화 경합 포함, 성공 28건 기준 71.4% / 80.4%, p50 5.6초 / p95 15.5~16.3초, 우회·괭이 피해 수치 오독 다수) — 실시간 이동 경계 부적합
+- 핵심 관찰: ① 채팅모델(haiku·luna)은 floor.est_total_dmg를 괭이질 피해로 오해하고 steps(총 거리)를 우회 추가 거리로 착각함(설계 시 breach_dmg/extra_steps로 분리 필요). ② 1층 안전선 덕분에 전 모델 안전 위반 0건. ③ 백지 검수 지적대로 C1 복합 괭이질은 실행기 타깃 지정 설계가 필요하고, 평소 우회는 1층(0호출)이 처리해야 함.
+- 다음: 사용자에게 결과 표를 보고하고, 실제 구현 범위(1층 A11+A12+괭이 기본 연동 vs 2층 gemini-decision moveTactic 확장 포함) 확정.
+
+다음: 사용자에게 시뮬레이션 결과(결과.md)를 보고하고 실제 구현 범위와 모델(추천: 1층 기지경계 8칸 예외·귀환 우회·A12 수정 + 피해 바닥 hoe_floor + 필요 시 2층 moveTactic은 gemini-decision-1) 확정.
+
+
+
+## 2026-12-30T14:46:44.085Z · 작업 브랜치: 브리지-배포준비
+
+요약: 스팀 창작마당(3857687446) 제목 한글 병기 및 설명 개편(실제 4인 플레이 명장면 6선) 반영 완료
+대화: antigravity:15516465-48aa-48d7-9f20-19b2b1bcacf3
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-15-외부배포-문서\workshop-description.txt`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-15-외부배포-문서\workshop-publish.json`
+
+- 사용자 요청(12-30 23:41)에 따라 스팀 창작마당(`3857687446`) 제목과 설명을 개편·반영 완료(`WORKSHOP_EXIT=0`, `NEEDS_AGREEMENT=0`):
+  - **제목**: `코어키퍼 AI 동료 모드 — Core Keeper AI Companions [한국어 전용]` (한글 병기)
+  - **설명 (`5,396 B`)**: 복잡한 기술 설명·동작 원리 제거, 시작 전 필수 사항(AI 구독/API 로그인 필수·한국어 전용·Skip Safety Checks) 및 기억 설명 압축, **실제 4인 자율 플레이 인상 장면 6선**(기지 대습격 16개 파괴 5분 100% 복구, 호스트 발화 0건 팔색석 티어 자율 진급, 보스전 패배 후 장비 계산기 기반 작전 전환, 거품 게 실전 체험 생존 수칙, 252보 우회 vs 산성 바닥 정면 돌파, 동료 주괴 양심 고백·상환) 전면 배치.
+
+다음: 차기 0.3.1-demo 준비 시 12-30 P2/P3 보정 및 보스전·2층 경계판정기 실기 확인 후 배포 진행; 주말 촬영 보스전·생활 영상 및 스크린샷 추가·P-106 정산 진행; 장시간 플레이 중 claude-cli 토큰 자동 갱신 유지 관찰.
+
+
+
+## 2026-12-30T14:47:46.609Z · 작업 브랜치: 상위LLM-호출과-프롬프트-최적화
+
+요약: upper-mem-audit-1230 공식 합침(8321229f2)·공식 브리지 재기동·지식그래프 재고정(경고 0·전 단계 rc=0) 전 과정 완료
+대화: antigravity:53ff4d42-2bf7-41bb-a0ab-d17369c30ff3
+참조파일: `C:\Dev\live-run\merge-upper-mem-audit-1230\out\commands.txt`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-상위호출-장기기억-버그2건\gates.log`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-상위호출-장기기억-버그2건-그래프-재생성\결과.md`
+
+장기기억 감사 재현 버그 2건 수정 및 회귀 테스트 편입(`upper-mem-audit-1230`, `Tools/ai-bridge/strategy.mjs`·`strategy-store.mjs`·`test/strategy.test.mjs`, C# 무변경)의 공식 합침·공식 브리지 재기동·개발 지식그래프 재고정까지 전 과정을 완료했다.
+
+1. **공식 합침 (`merge-only`, `L-7179259b` 반납) & 공식 브리지 재기동**:
+   - 새 공식 `ai-character` HEAD: **`8321229f2b75bae894c34c113bd2f0bcb8ac3613`** (`c64a899d1..8321229f2`, `--ff-only`, 2커밋 `1e7997ad3`·`8321229f2`, JS 3파일 `+243/-65`, C# 0건, tracked dirty=false, push 없음, 로그: `C:/Dev/live-run/merge-upper-mem-audit-1230/out/commands.txt`).
+   - 공식 브리지 WMI 분리 재기동 완료: `ps:14448 / node:43984`, 별도 명령 생존 확인, `/v1/health` HTTP `200` · `ok:true` · **4/4 members ok**.
+   - 연계계획 6건(`P-129, P-130, P-131, P-132, P-154, P-155`) 모두 타 단계 대기(이번 단계 몫 0건 확인, 유지) 및 `관리-일정` 보고 완료.
+2. **개발·제품 지식그래프 재고정 (`L-25be7941` 반납)**:
+   - `8321229f2` 기준 코드층 재고정·재생성 완료: 초회/최종 경고 **0**, `codeFiles` 663 유지, `선 밖 코드` 2,098 유지(신규 미분류 **0**), `stale: []`, `officialMatchesSnapshot: true`, 2패스 바이트 동일, 전 단계(`B-1~B-6`, `C-1~2`, `LIVE-1~2`, `S1~S9`) **`rc=0`**.
+   - 결과 파일: `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-30-상위호출-장기기억-버그2건-그래프-재생성/결과.md`. `관리-일정` 최종 보고 완료.
+
+남은 확인: 마무리된 임시 워크트리(`C:\Dev\CoreKeeperModSDK-upper-mem-audit-1230`)와 로컬 브랜치(`upper-mem-audit-1230`) 정리 여부 확인.
+
+다음: 마무리된 임시 워크트리(CoreKeeperModSDK-upper-mem-audit-1230) 및 로컬 브랜치(upper-mem-audit-1230) 정리 여부를 사용자와 확인하고, 다음 자유실기에서 Claude 표층 hold 답 "for" 누락 해소 및 장기기억 안정성을 관찰한다.
+
+
+
+## 2026-12-30T14:48:06.101Z · 작업 브랜치: 관리-일정
+
+요약: 상위LLM-호출과-프롬프트-최적화(8321229f2) 지식그래프 재고정 완료 반영 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`상위LLM-호출과-프롬프트-최적화`(`8321229f2`)의 지식그래프 재고정 완료 및 `L-25be7941` 반납 보고를 받아 일정판을 갱신했다(경고 0·`codeFiles 663`·신규 미분류 0·`stale: []`·`byte-identical`·전 단계 `rc=0`, 결과 `work/2026-12/2026-12-30-상위호출-장기기억-버그2건-그래프-재생성/결과.md`). 공식 `ai-character`·지식그래프·정식 브리지(`node:43984`)가 `8321229f2`로, 정식 설치(C# 무변경)가 `c64a899d1`로 완전 정합하며 활성 합침·대기 없음.
+
+다음: 활성 합침·대기 없음 (공식·지식그래프·브리지 8321229f2, 정식설치 c64a899d1 C# 무변경 일치) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T14:52:29.815Z · 작업 브랜치: 보스-전투
+
+요약: 보스전 괭이 연계·안정화 2단 설계 Gate 1 백지 리뷰(Opus 7·Astra 14) 완료 및 12건 보정 2판 확정, 사용자 구현 승인 대기
+대화: antigravity:d941cc28-d6d8-4bd1-9301-2a824791b326
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-괭이연계-안정화\개발방향.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-괭이연계-안정화\그래프-패치.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-괭이연계-안정화\구현명세.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-괭이연계-안정화-검수\브리프.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-괭이연계-안정화-검수\검수자-opus.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-괭이연계-안정화-검수\검수자-astra.md`
+
+Gate 1 백지 계획 리뷰(Opus `claude-opus-5-6` xhigh 7건 + Astra `gpt-6.3-astra` xhigh 14건, 서로 비공개, 저장소 무변경 `8321229f2` 확인)를 완료하고, 실제 원문 코드·디컴파일·기존 테스트와 대조해 12개 보정 묶음 전량을 2판 설계서 3종에 반영했다.
+
+### Gate 1에서 걸러내 2판에 반영한 주요 보정 (12건)
+1. **가방 괭이 임시 스왑·원복 통일 + 선점 차단**: `ToHotbarTempTool`/`TempToolRestoreOk`/`RestoreTempToolSlot`로 빈칸·일반칸·풀 핫바 전부 지원하고, `EatStep` 스테이징 직전(`Kit.cs:279`) 및 보스 제어권 이탈(`Fight` L1145)에서 괭이 원복 보장.
+2. **엔진 AABB·`GameStart`/`GameCanPlace`·발사 직전 재판정**: `PlacementHandler` AABB 공식 반영, `Equip → AimVerify → Press` 3단계로 실제 조준 칸 일치 + 발사 직전 `JudgePress` 재판정 통과 시에만 `secondary=true`, 밀림 시 즉시 중단(횃불·인공바닥 절대 보호).
+3. **자연 바닥 18종 0-GC 레이어**: `CombatGround`에 `IsNaturalFloor` 추가해 일반 슬라임·이끼 등 18종 전체를 0-GC 감지하고 화염 바닥 자동 배제.
+4. **공용 함수 재사용·중복 제거**: `ReadCombatBox` 삭제(`AIHoeFloor.ReadRegion` 재사용), `_bossHoeMissingUntil`·불필요 `TrackMeleeSwing`/`TrackBossRangedShot` 가드 제거.
+5. **실측 5초 물약 쿨다운 정정 + `cd ≤ 1.5s` 공백 해소**: 30초 오기 삭제 → 연속 대기 상한 `8.0초`, `0 < cd ≤ 1.5s` 구간에도 `EvadeAndHeal`을 `cd == 0` 복용까지 끊김 없이 유지.
+6. **보스 실측 피격 반영 + 0.25s 캐시**: `CombatScriptSeen` 실측 보스 피격 반영, `CanStageToHotbar`·`EstimatedOneHitFrac` 0.25s 주기 캐시.
+7. **회피 불가 & `IsPotionCooldownHold` 조기 마킹**: `EvadeHazard` 분기 이전 마킹으로 스톨 오탐 방지, `RangedLock` 마른 섬 고립 시 즉시 철수.
+8. **이동 재진입 보호와 무기 모드 분리 + `BOS60~63` 정합**: 이동 `skipDmgStep`은 유지(`BOS57(1)~(3)` 보존), 무기 선택만 `dryExitCooldown` 중 직전 모드 유지; `BOS57(4)` 고립 `(0,0)` 단언만 의도 개정.
+9. **`IsMeleeWindowForPriority` 3소비처 일원화**: `MortarBlocksMelee` 1줄만 분리해 `Step`, `AICombatBossRead` 소환물 파괴 판정, `Boss.cs` 무공격 집계 3곳 공유.
+10. **0.7초 재교전 차단 배선·범위·모드 종료 단순화**: `8.0초` × (`탈출 지점 16칸 ∪ 아레나 ResetRadius+10칸`, Claude 34.1칸 포괄), `AICombatRules.Engage`·`GuardRule` 양쪽 배선, `Leave` 공통 지점 + `CombatScriptRun.BossAttemptArena` 영속 기록, 이중 모드 종료 삭제로 기존 `CloseModeNoThreat` 경로 활용 + `CheckSoon()`.
+11. **철수 퇴로 일반전 불변 & `TryEmergencyGap` `minClear` 티어 분리**: `BossContext` 한정 밀집도 페널티 + `minClear` 0.35칸 우위 절대 보장.
+12. **기존 소스 가드 & S2 계측 로그 정합**: `CombatKitTests:220`·`BOS57(4)` 정합 + `moveZero=`/`COMBAT-SCRIPT boss metrics` 로그 추가.
+
+사용자 구현 승인 대기.
+
+다음: 사용자 구현 승인 후 격리 워크트리 생성 → Astra(`gpt-6.3-astra`, high) 구현 → `core-tests`·`gates --unity`·TPC 표적 실기(S1~S4) → Gate 2 독립 대조 → 공식 합침 진행.
+
+
+
+## 2026-12-30T15:12:19.788Z · 작업 브랜치: 상위LLM-호출과-프롬프트-최적화
+
+요약: 완료된 격리 워크트리 CoreKeeperModSDK-upper-mem-audit-1230 및 로컬 브랜치 upper-mem-audit-1230 정리 완료
+대화: antigravity:53ff4d42-2bf7-41bb-a0ab-d17369c30ff3
+
+공식 `ai-character`(`8321229f2`)에 합쳐진 임시 격리 워크트리 `C:\Dev\CoreKeeperModSDK-upper-mem-audit-1230`와 로컬 브랜치 `upper-mem-audit-1230`을 `status --short` clean 및 `merge-base --is-ancestor` 확인 후 삭제 완료했다.
+
+다음: 다음 자유실기에서 Claude 표층 hold 답 "for" 누락 해소 및 장기기억 안정성을 관찰한다. 현 시점 수정할 결함 없음.
+
+
+
+## 2026-12-30T15:16:35.483Z · 작업 브랜치: 심층-밭계획-연동
+
+요약: 3건 1차 구현(b173e6769) gates --unity 123/123 통과 + Gate 2 독립 검수 7건 지적 아스트라 보정 완료, 최종 gates --unity 검증 대기
+대화: antigravity:b7efa684-8ad3-4ccd-9754-d0209a255a53
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-심층-밭계획-3건수정-검수\검수자-astra.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-심층-밭계획-3건수정-구현\결과-보정1.md`
+
+1. 구 워크트리(CoreKeeperModSDK-farm-deep-1228, farm-deep-1228) 정리 후 최신 공식 ai-character 기준 새 워크트리(C:/Dev/CoreKeeperModSDK-farm-fix-1230, 브랜치 farm-fix-1230) 생성.
+2. 아스트라 워커(gpt-6.3-astra high, session 01a2c75e-0179-72c2-9f02-f654313eacf9)로 3건(1230-F1·1230-r3-F1·1230-r2-R2) 1차 구현 완료 → unity,gates(L-f672a71a)로 gates.sh --unity 123/123 전 항목 0실패(core-tests 17,441, execution-tests 1,018, unity-compile exit 0 / error CS 0) 통과 후 반납.
+3. ai-character(8321229f2) 위로 리베이스한 커밋 b173e6769에 대해 Gate 2 독립 검수(gpt-6.3-astra xhigh) 수행 → 7건 유효 지적(높음 2·중간 3·낮음 2: Fix 대기 전용 구획 SeedOf 누락, item 미지정+count 지정 심기 NoItem 묻힘, F8 MemberAsk.Seeds 불일치, InStepRange base 예외, EmptyWords 보류 칸 모순, 미사용 폴백/임시저장, 원문 문자열 결합 테스트) 확인.
+4. 같은 아스트라 워커 세션 resume으로 7건 전량 보정 완료. 이제 보정 diff 검토 → 최종 gates.sh --unity 검증 → 커밋 후 사용자에게 공식 합침 승인 요청 예정.
+
+다음: Gate 2 7건 보정 diff 확인 → unity,gates 차례 확보 후 최종 gates.sh --unity 0실패 검증·반납 → farm-fix-1230 최종 커밋 → 사용자에게 검증 증거 보고 및 공식 합침·정식 설치 승인 요청.
+
+
+
+## 2026-12-30T15:21:13.816Z · 작업 브랜치: 기지안-도주-없애기
+
+요약: 2단 기획 문서(PRD.md·그래프-패치.md 앞부분) 작성 완료, 사용자 기획 확인 및 남은 물음 2건 확정 대기
+대화: antigravity:ba07d7fb-a09a-4b87-a2ec-9750eac82909
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-기지안도주-이동경계-확장\PRD.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-기지안도주-이동경계-확장\그래프-패치.md`
+
+- 사용자 지시(12-31 "다른곳에서 하는것처럼 해서 해보자. 일단 기획 보여줘")에 따라 2단(Tier 2) 기획 문서 앞부분 작성 완료.
+- 기존 코드·그래프 앵커 확인(AIBrain.MoveScript MoveTactic, AIHoeFloor HoeFloorSkill, AIShareBases.AreaWithin/AIBaseArea.ShareAreaWithin, CombatUnwinnableFled, LA-04/06/18/34, U.move-tactic-live/U.hoe-floor-live).
+- PRD.md·그래프-패치.md(앞부분) 작성: ① A11 귀환 예외를 본 기지 경계 8칸 안으로 축소 + 9칸 밖은 1층 우회 켜기, ② A12 실제 회피할 때만 회피 문구("120초 뺌/10분 안 감/(120초 회피)") 표기, ③ 2층 role:moveTactic에 도주 구역 막힘(fled_push·fled_wait) + 자연 피해 바닥 18종 괭이 제거(hoe_floor) 추가 및 잠금·1층 안전선·수치 분리(breach_dmg vs hoe_dmg=0, extra_steps) 계약.
+- 사용자 확인 대기: PRD 승인 + 남은 물음 2건(① role:moveTactic 설정 위치: defaults.json haiku 유지 + 이 PC config.json gemini-decision-1 추천, ② 도주 구역 2층 개입 기준: 짧은 마른 우회 있으면 1층 0호출, 우회 없음/대우회/벽파기/강행 경합 시 2층 1회 개입 추천). 승인 후 새 컨텍스트 개발명세 작성 → Gate 1 백지 리뷰(Astra+Opus) → 구현 진행.
+
+다음: 사용자와 PRD.md·그래프-패치.md(앞부분) 및 남은 물음 2건 확정 → 승인 시 새 컨텍스트 개발기획(개발방향·구현명세·그래프패치 뒷부분) → Gate 1 백지 리뷰(Astra+Opus) → 구현 승인.
+
+
+
+## 2026-12-30T15:35:02.945Z · 작업 브랜치: 심층-밭계획-연동
+
+요약: 자유실기 3건(1230-F1·r3-F1·r2-R2) 수정 + Gate 2 7건 보정(9dd528e36) 최종 gates --unity 123/123 0실패 통과, 사용자 합침·설치 승인 대기
+대화: antigravity:b7efa684-8ad3-4ccd-9754-d0209a255a53
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-심층-밭계획-3건수정-구현\결과-1차.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-심층-밭계획-3건수정-검수\검수자-astra.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-심층-밭계획-3건수정-구현\결과-보정1.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-심층-밭계획-3건수정-구현\gates-최종.log`
+
+자유실기 3건 수정(1230-F1·1230-r3-F1·1230-r2-R2) + Gate 2 독립 검수 7건 보정까지 완료하고 최종 gates.sh --unity 전 항목 0실패 통과.
+
+- 대상 워크트리/커밋: `C:/Dev/CoreKeeperModSDK-farm-fix-1230` (브랜치 `farm-fix-1230`, 공식 `ai-character` `8321229f2` 위 2커밋 `b173e6769` + `9dd528e36`, 26파일 +579/-279, `status --short` clean). 구 워크트리 `CoreKeeperModSDK-farm-deep-1228` 및 `farm-deep-1228` 가지 정리 완료.
+- 최종 검증 (`unity,gates` `L-f4651e08` 확보→17분 실행→반납 완료): `gates.sh --unity` (`KG_DATA` 포함) **123/123 전 게이트 0실패 (`exit=0`)** — `compile-check` 오류 0개, `core-tests` **17,442 OK**, `execution-tests` **1,021 OK**, `strategy` 193 OK, `farm-plan` 5/5 OK, `fail-recheck` 331 OK, `render-writes` 9/9 OK, `unity-compile` **exit 0 · error CS 0**.
+- 실게임 확인은 아직 안 함(오프라인 단위·실행 경계 테스트 및 Unity 컴파일 검증 완료). 공식 합침·정식 설치·브리지 재기동·지식그래프 재고정·워크트리 정리에 대해 사용자 승인 대기.
+
+다음: 사용자 합침 승인 시 관리-일정에 merge-and-install + graph 차례 요청 → 공식 ai-character ff 합침·Unity 정식 설치·브리지 재기동(farm-brief.md 반영)·지식그래프 재고정 → farm-fix-1230 워크트리 즉시 삭제.
+
+
+
+## 2026-12-30T15:37:49.906Z · 작업 브랜치: 보스-전투
+
+요약: boss-hoe-stab-1231(e03cafc89) 1차 구현 완료·compile-check 0오류·core-tests 17,436/17,436 0실패 통과, L-9336ae23(unity,gates) 점유
+대화: antigravity:d941cc28-d6d8-4bd1-9301-2a824791b326
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-괭이연계-안정화\구현명세.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-괭이연계-안정화-구현\결과-1차-구현완료.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-괭이연계-안정화-구현\coretests-r1.log`
+
+격리 워크트리 `C:\Dev\CoreKeeperModSDK-boss-hoe-stab-1231` (브랜치 `boss-hoe-stab-1231`, 기준 `8321229f2`)에서 Astra 구현 워커(`gpt-6.3-astra`, `high`, session id `01a2c782-445b-7a01-a729-99f79df679c2`)로 2판 명세(`CC-01`~`CC-10` 포함) 전량 구현을 완료하고 커밋 `e03cafc89`(24 files, +1153/-97)로 고정했다.
+
+- `coretests` 차례(`L-e4793cdd`, 반납 완료): `compile-check` 0오류 + `core-tests` **17,436/17,436 ALL CHECKS OK (0실패)** (`HF9~10`, `F6-3`, `BOS57(4)` 개정, `BOS60~63`, `B1-B` 전수 통과).
+- `unity,gates` 차례(`L-9336ae23`) 점유 완료 → 지금 `gates.sh --unity` 실행 및 Gate 2 독립 대조 준비 중.
+
+다음: boss-hoe-stab-1231(e03cafc89) gates.sh --unity 통과 → Gate 2 독립 코드 대조(Astra+Opus) 및 TPC 표적 실기 4장면(S1~S4) 검증 → 최종 보정·합침 승인 요청.
+
+
+
+## 2026-12-30T15:49:49.599Z · 작업 브랜치: 기지안-도주-없애기
+
+요약: Tier 2 기획(PRD·그래프 패치·개발방향·구현명세) 작성 및 Gate 1 독립 백지 리뷰(Astra+Opus) 9묶음 보완·단순화 반영 완료, 사용자 구현 승인 대기
+대화: antigravity:ba07d7fb-a09a-4b87-a2ec-9750eac82909
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-기지안도주-이동경계-확장\PRD.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-기지안도주-이동경계-확장\개발방향.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-기지안도주-이동경계-확장\구현명세.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-기지안도주-이동경계-확장\그래프-패치.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-기지안도주-이동경계-계획검수\검수자-astra.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-기지안도주-이동경계-계획검수\검수자-opus.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-기지안도주-이동경계-시뮬레이션\결과.md`
+
+- 사용자 결정(12-31): ① 실기 검증도 실제 사용자 기본 체감에 맞춰 claude-haiku-5-5 (low)로 진행, ② Liquid 키(<USERPROFILE>/.secrets/decision-model-D13Ultra.key)를 브리지 secrets.dat에 등록(liquid-decision ok:true 확인), ③ d1.3-ultra 동일 32회 시뮬 추가 완료(32/32 100%, 순서뒤집힘 0, p50 289ms).
+- 새 컨텍스트 개발기획자(Tier-2 Dev Planner)가 개발방향.md·구현명세.md·그래프-패치.md(3층) 작성 완료(contract_conflict 없음).
+- Gate 1 독립 백지 리뷰(Astra xhigh 20건 + Opus xhigh 12건, 저장소 무변경) 완료 → 중복·핵심 9묶음(13건)을 개발기획서 3건과 PRD 1줄에 전건 반영 완료:
+  ① byte→ushort 철회 및 CountBlocks/FirstBlock/JSON 순회 상한(LastBlock=FledWait) 통일, ② InMainWithin 공용화(CanTidyAt 중복 제거)·시험용 격자 폴백 제거, ③ 전역 경로 중간 끝점(ReadyEnd) vs 최종 면제 목적지(DestFarGoal) 분리, ④ A12 합쳐진 자리 좌표·소비 시점 활성·Hunt 탐험 출구 정책 일치, ⑤ FledFacts.HadDown + !hadDown && deferLeftSec<=0으로 쓰러짐 이력 안전선 봉쇄, ⑥ fled_push 자리 이탈까지 유지(상한 20초)·안전선 해제 시 실행 중 이동 즉시 정지·contDanger 유예 전달·멤버별 무효화, ⑦ fled_zone_blocked 출구/경로 실행 정합·전역 마른 직통 0호출·기보고 (spotId, goalRev) 재호출 차단, ⑧ hoe_floor 사냥 제외·독성 슬라임 포함·이동용 SafeStandOnly/InArea/AvoidFledZones·작업 접근(movehoe:) 소유권 분리·맵 잔존 여부 완료 판정·완료 시 20초 비킴 삭제·먹기 취소 잠금 유지·25초 만료 직접 실패 기록, ⑨ DestGlobalPathTests #5·L4(b) 괭이 파손 실기·move-tactic.jsonl 입력 요약 기록 보정.
+- 코드 수정 시작 전이며 사용자 최종 구현 승인 대기. 승인 시 격리 worktree 생성 → astra-implement 구현 → gates --unity → haiku-low 표적 실기(L1~L5) → Gate 2 독립 대조 진행.
+
+다음: 사용자 최종 구현 승인 대기 → 승인 시 격리 worktree 생성(최신 공식 HEAD 위) → astra-implement(gpt-6.3-astra high) 구현 → gates --unity → haiku-low 표적 실기(L1~L5) → Gate 2 독립 대조(Astra+Opus).
+
+
+
+## 2026-12-30T16:09:20.921Z · 작업 브랜치: 관리-일정
+
+요약: 심층-밭계획-연동(9dd528e36) merge-and-install L-1dd1082d + graph Q-7a1bfa33 배정 완료
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`보스-전투`의 `unity,gates`(`L-9336ae23`) 반납 인계를 받아, 우선 예약(`Q-67ef3bc6`) 대기 중이던 `심층-밭계획-연동`(`9dd528e36`, 밭계획 3건 수정)에 `merge-and-install` + 브리지 재기동 차례 `L-1dd1082d`와 후속 `graph` 우선 예약 `Q-7a1bfa33`을 정식 배정하고 브랜치 대화에 통보했다.
+
+다음: 심층-밭계획-연동(9dd528e36) merge-and-install L-1dd1082d 진행 중 · 후속 graph Q-7a1bfa33 예약 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T16:14:33.790Z · 작업 브랜치: 관리-일정
+
+요약: 심층-밭계획-연동(9dd528e36) 공식 합침·정식설치·브리지 재기동(node:24300) 확인 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`심층-밭계획-연동`(`9dd528e36`, 밭계획 3건 수정)의 공식 합침·정식 설치(rc 0·error CS 0·Scripts diff 0·dirty:false, 기록 `C:/Dev/live-run/merge-farm-fix-1231/out/commands.txt`)·정식 브리지 재기동(`node:24300`, `ps:54124`, `/v1/health` 200 `ok:true` 4/4)·`merge`(`L-1dd1082d`) 반납 및 열린 연계계획 0건 보고를 받아 일정판을 갱신했다. 현재 `L-8931245d`로 지식그래프 재고정 진행 중이다.
+
+다음: 심층-밭계획-연동(9dd528e36) graph(L-8931245d) 진행 중 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T16:27:04.890Z · 작업 브랜치: 관리-일정
+
+요약: 심층-밭계획-연동(9dd528e36) 지식그래프 재고정 완료 반영 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`심층-밭계획-연동`(`9dd528e36`)의 지식그래프 재고정 완료 및 `L-8931245d` 반납 보고를 받아 일정판을 갱신했다(경고 0·신규 미분류 0·`stale: []`·`byte-identical`·전 단계 `rc=0`, 결과 `work/2026-12/2026-12-31-심층-밭계획-3건수정-그래프-재생성/결과.md`). 공식 `ai-character`·정식 설치·정식 브리지(`node:24300`)·지식그래프 모두 `9dd528e36`으로 완전 일치하며 활성 합침·대기 없음.
+
+다음: 활성 합침·대기 없음 (공식·정식설치·브리지·지식그래프 9dd528e36 완전 일치) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T16:27:09.243Z · 작업 브랜치: 심층-밭계획-연동
+
+요약: 자유실기 3건 수정(9dd528e36) 공식 합침·정식 설치·브리지 재기동(node:24300)·지식그래프 재고정(경고 0)·임시 워크트리 정리 완료
+대화: antigravity:b7efa684-8ad3-4ccd-9754-d0209a255a53
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-27-심층-밭계획-연동\README.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-심층-밭계획-3건수정-그래프-재생성\결과.md`, `C:\Dev\live-run\merge-farm-fix-1231\out\commands.txt`
+
+사용자 승인("응", 12-31 00:54)으로 자유실기 3건 수정(`1230-F1`·`1230-r3-F1`·`1230-r2-R2`) 및 Gate 2 7건 보정(`9dd528e36`)의 공식 합침·정식 설치·브리지 재기동·지식그래프 재고정·워크트리 정리를 모두 완료했다.
+
+1. `관리-일정` 배정(`L-1dd1082d` merge, `Q-7a1bfa33` → `L-8931245d` graph) 수령.
+2. 공식 `C:/Dev/CoreKeeperModSDK` (`ai-character`) `8321229f2` → `9dd528e367e4a2b19a49041c4eeca16147de2b1a` (`ff-only`, 2커밋 `b173e6769` + `9dd528e36`) 합침.
+3. 기존 설치본 666파일 백업(`C:/Dev/live-run/merge-farm-fix-1231/backup/mod`) 후 Unity 정식 설치(`rc=0`, `minFreeMB=514`, `errCS=0`, `diff_rc=0`, `install-mark.json`: `commit=9dd528e367e4a2b19a49041c4eeca16147de2b1a`, `dirty=false`, `time=2026-12-31T01:12:49`, `sources=ec8636848991739e:662`), Unity 추적 변경 5파일 원복 및 `.vsconfig` 휴지통 이동.
+4. 정식 브리지 WMI 분리 재기동(`old ps:14448/node:43984` → `new ps:54124/node:24300`, `/v1/health` 200 OK 4/4 전원 준비), `C:/Dev/live-run/merge-farm-fix-1231/out/commands.txt` 기록, `L-1dd1082d` 반납 및 `관리-일정` 보고(열린 연계계획 0건).
+5. 후속 `graph` 차례(`L-8931245d`)로 지식그래프 코드층·문서층 `9dd528e36` 재고정 완료: 초회 깨진 앵커 4건·신규 선 밖 코드 5건 전량 해소(`F.farm-plan`·`F.farm-ground-fix`·`F.farm-shared`·`F.act-log`, `pol.farm-*` 4건 메모, `U.farm-deep-link-live`, `README.md`·`제품그래프-사용법.md`·`기록.md`), `B-1`~`B-6`·`C-1`~`C-2`·`LIVE-1`~`LIVE-2`·`S1`~`S9` 전 단계 `rc=0`, 경고 0, 신규 선 밖 코드 0(`2,098` 유지), `product.mjs check` ok(`stale: []`, `officialMatchesSnapshot: true`), `product-build.mjs --check` byte-identical. `L-8931245d` 반납 및 `관리-일정` 보고 완료.
+6. 임시 격리 워크트리 `CoreKeeperModSDK-farm-fix-1230` 및 로컬 가지 `farm-fix-1230` 삭제 완료(구 워크트리 `CoreKeeperModSDK-farm-deep-1228` 포함 잔여 임시 워크트리 0개), 개요 `README.md` 현행화 완료.
+
+다음: 다음 자유실기에서 9dd528e36 3건 수정(1230-F1·1230-r3-F1·1230-r2-R2) 및 U.farm-deep-link-live 잔여 항목(expand·F10·멀티턴 도구)을 확인한 뒤 브랜치 마감(recap) 여부를 사용자와 정한다.
+
+
+
+## 2026-12-30T16:27:49.714Z · 작업 브랜치: 기지안-도주-없애기
+
+요약: 1차 구현 6f962f4ef 완료(compile-check 0·core-tests 17468·execution-tests 1018·bridge 47 통과), unity,gates Q-0a177794 대기 및 Gate 2 코드 대조(Astra+Opus) 착수
+대화: antigravity:ba07d7fb-a09a-4b87-a2ec-9750eac82909
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-기지안도주-이동경계-구현\결과-1차.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-기지안도주-이동경계-구현\coretests-2차.log`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-기지안도주-이동경계-코드검수\브리프.md`
+
+- 사용자 승인("응", 12-31, 도주 구역 1층 0호출에서 dfFloor==0 제거 조정 포함)에 따라 격리 워크트리 C:/Dev/CoreKeeperModSDK-base-fled-tactic-1231(브랜치 base-fled-tactic-1231, 기준 ai-character 8321229f2) 생성.
+- 아스트라 1차 구현 완료(session id: 01a2c7ac-3c67-7bd1-951c-d48c14082d46, 32파일 +1451/-216, move-tactic.test.mjs 47/47 통과).
+- coretests 차례 L-d6ba4e3d 확보 후 실행: compile-check 오류 0, execution-tests 1018/1018 통과, core-tests W3B-1 1건(StopMoveTacticSkill is TunnelSkill → cur.IsWalkSkill 1줄 보정) 재실행해 ALL CHECKS OK (17468) 통과, L-d6ba4e3d 반납 완료.
+- 후보 커밋 6f962f4ef 고정. unity,gates 대기열 1번 Q-0a177794 등록 완료, 대기 중 Gate 2 독립 코드 대조(Astra+Opus xhigh, 8321229f2..6f962f4ef) 병렬 착수.
+
+다음: Gate 2 독립 코드 대조(Astra+Opus) 결과 확인·보정(resume 01a2c7ac-3c67-7bd1-951c-d48c14082d46) → unity,gates Q-0a177794 인수·gates.sh --unity 전체 통과 → haiku-low 표적 실기(L1~L5) → 공식 합침 승인 요청.
+
+
+
+## 2026-12-30T16:34:40.495Z · 작업 브랜치: 보스-전투
+
+요약: boss-hoe-stab-1231(51322ec79) Gate 2 14건 보정·9dd528e36 rebase·최종 gates.sh --unity 전체 0실패 통과(core-tests 17,454·Unity error CS 0), TPC 표적 실기 착수
+대화: antigravity:d941cc28-d6d8-4bd1-9301-2a824791b326
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-괭이연계-안정화-검수\gate2-opus.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-괭이연계-안정화-검수\gate2-astra.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-괭이연계-안정화-구현\결과-gate2-보정.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-괭이연계-안정화-구현\gates-unity-r2.log`
+
+Gate 2 독립 코드 대조(Opus 6건 + Astra 14건 → 14개 통합 보정)를 Astra 구현 세션(`01a2c782-445b-7a01-a729-99f79df679c2`) `resume`으로 전량 반영하고 최신 공식(`9dd528e36`) 위로 무충돌 rebase해 `51322ec79`(2커밋)로 고정했다.
+
+- 최종 `gates.sh --unity` (`L-a7520534`, `KG_DATA` 포함, 반납 완료): **`FINAL_RC=0`, `failed gates: 0`**, `core-tests` **17,454 OK**, `execution-tests` 1,021 OK, `prompt-compare` 201 OK, `unity-compile` `exit 0, error CS 0`.
+- 이제 `tpc` 차례를 점유해 TPC 본게임 표적 실기 4장면(S1~S4)을 검증한다.
+
+다음: boss-hoe-stab-1231(51322ec79) TPC 표적 실기 4장면(S1~S4) 검증 및 5영역 원복 반납 → 사용자 공식 합침 승인 요청.
+
+
+
+## 2026-12-30T17:16:32.001Z · 작업 브랜치: 기지안-도주-없애기
+
+요약: Gate 2 8묶음 보정·리베이스(fe4d96192) 후 최종 gates.sh --unity 전체 0실패 통과(core-tests 17506·Unity error CS 0), TPC haiku-low 표적 실기 Q-8895e51b 대기 중
+대화: antigravity:ba07d7fb-a09a-4b87-a2ec-9750eac82909
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-기지안도주-이동경계-구현\gates-unity-r2.log`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-기지안도주-이동경계-구현\결과-보정1.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-기지안도주-이동경계-코드검수\검수자-astra.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-기지안도주-이동경계-코드검수\검수자-opus.md`, `C:\Dev\live-run\base-fled-tactic-1231-tpc\tools\scenes.sh`
+
+- Gate 2 독립 코드 대조(Astra 10건 + Opus 5건) 결과를 8묶음으로 정리해 아스트라 워커(resume 01a2c7ac-3c67-7bd1-951c-d48c14082d46)로 보정 완료(17파일 +357/-122).
+- 공식 최신 ai-character(9dd528e36) 위로 충돌 없이 리베이스 완료 → 후보 커밋 fe4d96192042f36db46fcd8a936305bfd69274f8(base-fled-tactic-1231).
+- unity,gates 차례 L-a5d63395 확보 후 KG_DATA 포함 전체 gates.sh --unity 실행: EXIT=0, failed gates: 0 (core-tests 17,506, execution-tests 1,027, move-tactic 47, sidefacts-roundtrip 23, prompt-compare 201/0, unity-compile error CS 0). Unity 부수 변경 원복 및 L-a5d63395 반납 완료.
+- TPC 표적 실기(BF01, haiku-low 기본 설정, L1~L5) 차례 1순위 대기열 Q-8895e51b 등록 및 도구(C:/Dev/live-run/base-fled-tactic-1231-tpc/tools/{boot,scenes,finish}.sh) 준비 완료. 보스-전투 TPC 반납 인계 대기 중.
+
+다음: tpc 차례(Q-8895e51b) 인수 → BF01 haiku-low 표적 실기 실행(L1~L5)·증거 점검·5영역 원복·tpc 반납 → 사용자에게 공식 합침·정식 설치 승인 요청.
+
+
+
+## 2026-12-30T17:53:28.009Z · 작업 브랜치: 보스-전투
+
+요약: boss-hoe-stab-1231(51322ec79) TPC 표적 실기 S1~S4 전수 PASS 및 5영역 원복 반납 완료, 사용자 공식 합침 승인 대기
+대화: antigravity:d941cc28-d6d8-4bd1-9301-2a824791b326
+참조파일: `C:\Dev\live-run\boss-hoe-stab-1231-tpc\end.txt`, `C:\Dev\live-run\boss-hoe-stab-1231-tpc\Player.log`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-괭이연계-안정화-구현\gates-unity-r2.log`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-보스전투-괭이연계-안정화\그래프-패치.md`
+
+`boss-hoe-stab-1231`(`51322ec79`, 공식 `9dd528e36` 위 2커밋 `ff-only` 준비 완료)의 TPC 본게임 표적 실기 4장면(S1~S4)을 완료하고 `tpc` 차례(`L-0481529f`)를 5영역 원복(`end.txt` `diff=0`, `PROCS=NONE`, `PORTS_LISTEN=NONE`) 확인 후 반납했다.
+
+### TPC 표적 실기 결과 (66분, `error CS=0`, `Exception=0`, `AI-ERR=0`, `restore failed=0`, `InsideNoProgress=0`)
+- **S1 (전투 중 자동 1회 바닥 괭이질) PASS**: 핫바 `ScarletHoe`(`k=5`, `dug=6/6`, 0.316s), 빈칸 포함 핫바+가방 `IronHoe`(`k=4`, 비피해 슬라임+산성 `dug=9/9, 3/3, 6/6`, 0.211~0.354s), 풀 10/10 핫바+가방 `TinHoe`(`k=3`, `dug=7/7`, 0.247s) 모두 임시 스왑 100% 원복·즉시 무기 복귀·인접 `Torch`/`WoodFloor` 훼손 0건. 대조군(괭이 없음 `Grok`, `ShamanBoss` 화염 바닥 `Claude`) `boss hoe` 0건 폴백.
+- **S2 (바닥 회피 & 무기 전환 안정성) PASS**: 전체 16회 보스전 누적 31,488 ticks에서 `zeroMoveNoAtkTicks=0 (0.00%)`, `floorBounce05s=0/11 (0.00%)`, `weaponFlip1s=5/227 (2.20%, LarvaHiveBoss 1.80%)`, 박격포 착탄 0초 회피 24회 정상.
+- **S3 (A안 물약 쿨다운 버티기) PASS**: `hp_pct=50` 물약 5초 쿨다운 중 ① `43.9%(255/581)`에서 `EvadeAndHeal('치유 물약 쿨다운 대기 회피')` 진입 → `potCd=0.90s`(마지막 1.5초 구간)까지 끊김 없이 유지 → `cd=0` 0.1초 만에 복용(`255→429`) 및 즉시 `OrbitAttack` 재개; ② `15.8%(92/581 ≤ 20%)`에서 0.0초 즉시 `Retreat`.
+- **S4 (철수 퇴로 & 0.7초 재교전 차단) PASS**: 입구 외곽 쫄 1마리 + 반대편 쫄 4마리 밀집에서 `BossEntry (0,29)` 앵커 유지 → `FleeEnd` 0.0초 `close-no-threat` / `COMBAT MODE exit` → 0.1초 `GoalKind.Hunt` `blocked` 마감 → 0.4초 뒤 주변 `BigLarva`에 `rule=boss-retreat-disengage call=leave`(일반전 재교전 0건).
+
+사용자 공식 합침·정식 설치·지식그래프 갱신 승인 대기.
+
+다음: 사용자 합침 승인 수령 → 관리-일정 merge 배정 요청 → 공식 ai-character ff-only 합침·정식 설치·브리지 재기동·지식그래프 문서/코드층 재고정·워크트리 정리.
+
+
+
+## 2026-12-30T19:46:35.121Z · 작업 브랜치: 기지안-도주-없애기
+
+요약: 최종 후보 83e35eb81 gates --unity 0실패·TPC 표적 실기(L1~L5) 전수 PASS·본컴 haiku-low 4/4 교차 검증 완료, 사용자 공식 합침 승인 대기
+대화: antigravity:ba07d7fb-a09a-4b87-a2ec-9750eac82909
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-기지안도주-이동경계-확장\실기-검증-결과.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-기지안도주-이동경계-구현\gates-unity-r3.log`, `C:\Dev\live-run\base-fled-tactic-1231-tpc\BF02\pulled\Player.log`, `C:\Dev\live-run\base-fled-tactic-1231-tpc\BF02\pulled\bridge-logs\move-tactic.jsonl`, `C:\Dev\live-run\base-fled-tactic-1231-tpc\BF03\pulled\Player.log`, `C:\Dev\live-run\base-fled-tactic-1231-tpc\BF03\pulled\bridge-logs\move-tactic.jsonl`
+
+- BF01/BF02/BF03 TPC 표적 실기에서 L1(기지 경계 4칸 밖 실제 도주 후 귀환 면제 4.2초·0호출), L2a(기지 경계 33칸 밖 실제 도주 후 1층 전역 우회 0호출), L2b(도주 구역 외길 막힘 → fled_zone_blocked → fled_wait 정상 대기), L3(A12 실제 회피 시에만 120초 안내·기지 안 미기록) 통과를 확인했다.
+- BF02 L4 실기 중 확인된 마른 우회(!DetourConfirmed) 없이 경로에 피해 바닥(FloorPresent)이 있는데도 1회 비킴 직후 hazard_path_blocked가 울리지 않던 실게임 결함을 포착해 `AIMoveTactic.CheckTrigger` 1줄 보정 + 회귀 테스트(`83e35eb81`)를 반영했다.
+- 최종 후보 `83e35eb81`로 전체 `gates.sh --unity`(KG_DATA 포함) 0실패(core-tests 17,506 · execution-tests 1,027 · move-tactic 47 · unity-compile error CS 0)와 BF03 실기 L4(`hoe_floor` 3.5초·산성 피해 0·목적지 도착) · L5a(괭이 없음 숨김·공용 밭 14칸 무변화·오류 0)까지 모두 통과하고 TPC 5영역 원복(`diff=0`)·차례 반납을 완료했다.
+- TPC에 claude-cli 로그인이 없어 실게임 내 호출은 codex-cli로 돌렸고, 실게임 캡처 페이로드 4건을 본컴 `claude-haiku-5-5 (low)`로 직접 교차 검증해 4/4(L2b `fled_wait`, L4 `hoe_floor`, L5a `breach_floor`, L2c `fled_push`, 평균 3.7초) 100% 정상 응답을 확인했다.
+- 공식 `ai-character` HEAD는 `9dd528e36` 유지 중(fast-forward 3커밋 상태). 사용자 공식 합침·정식 설치 승인 대기.
+
+다음: 사용자 공식 합침·정식 설치 승인 수령 → 관리-일정 merge(+graph) 배정 요청 → 공식 ai-character ff-only 합침·정식 설치·브리지 재기동·지식그래프 재고정·임시 워크트리 정리.
+
+
+
+## 2026-12-30T21:36:48.999Z · 작업 브랜치: 관리-일정
+
+요약: 보스-전투(51322ec79) merge-and-install L-8d9fe2b8 + graph Q-310dc876 배정 완료
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`보스-전투`(`boss-hoe-stab-1231`, `51322ec79`, C# 17파일 + core-tests 7파일)의 합침 요청을 받아 `merge-and-install` + 브리지 재기동 차례 `L-8d9fe2b8`과 후속 `graph` 우선 예약 `Q-310dc876`을 즉시 배정하고 `[연계계획 참고]`(`P-143`)와 함께 브랜치 대화에 통보했다.
+
+다음: 보스-전투(51322ec79) merge-and-install L-8d9fe2b8 진행 중 · 후속 graph Q-310dc876 예약 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T21:41:43.341Z · 작업 브랜치: 관리-일정
+
+요약: 보스-전투(51322ec79) 공식 합침·정식설치·브리지 재기동(node:51824) 확인 · 기지안-도주-없애기 rebase 안내
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`보스-전투`(`51322ec79`, P2 3건 수정)의 공식 합침·정식 설치(rc 0·error CS 0·Scripts diff 0·dirty:false, 기록 `C:/Dev/live-run/boss-hoe-stab-1231-install/out/commands.txt`)·정식 브리지 재기동(`node:51824`, `ps:56544`, `/v1/health` 200 `ok:true` 4/4)·`merge`(`L-8d9fe2b8`) 반납·연계계획 `P-143` 타 단계 유지 확인 보고를 받아 일정판을 갱신했다. 현재 `보스-전투`가 `L-0c2d8acc`로 지식그래프 재고정 진행 중이며, 후속 대기 중인 `기지안-도주-없애기`(`Q-a1e4f4db`)에 새 공식 HEAD `51322ec79` 위로 1회 `rebase` 및 재검증 착수 안내를 발송했다.
+
+다음: 보스-전투(51322ec79) graph(L-0c2d8acc) 진행 중 · 기지안-도주-없애기(Q-a1e4f4db) 51322ec79 위 rebase·재검증 진행 중(graph 반납 후 배정 예정) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T21:53:14.399Z · 작업 브랜치: 보스-전투
+
+요약: boss-hoe-stab-1231(51322ec79) 공식 합침·정식 설치·브리지 재기동·지식그래프 재고정(S1~S9 rc=0)·임시 워크트리 정리 전체 완료
+대화: antigravity:d941cc28-d6d8-4bd1-9301-2a824791b326
+참조파일: `C:\Dev\live-run\boss-hoe-stab-1231-install\out\commands.txt`, `C:\Dev\live-run\boss-hoe-stab-1231-tpc\Player.log`, `C:\Dev\live-run\boss-hoe-stab-1231-tpc\end.txt`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-보스전투-괭이연계-그래프-재생성\결과.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-보스전투-괭이연계-그래프-재생성\끝-확인.txt`
+
+사용자 합침 승인("응", 2026-12-31 06:35 KST)을 받아 `boss-hoe-stab-1231`(`51322ec7995ce66af48a4fe6a063d09d0e3c4b32`, 2커밋 `ff-only`, 24파일 `+1304/-153`)의 공식 합침·정식 설치·브리지 재기동·지식그래프 재고정·임시 워크트리 정리를 모두 완료했다.
+
+- **공식 합침·정식 설치·브리지 재기동 (`L-8d9fe2b8` 반납·관리-일정 보고 완료)**:
+  - `9dd528e36 -> 51322ec7995ce66af48a4fe6a063d09d0e3c4b32` (`ff-only`, push 없음)
+  - 백업: `C:/Dev/live-run/boss-hoe-stab-1231-install/backup/mod` (666파일)
+  - 정식 설치: `rc=0`, `minFreeMB=2957`, `errorCS=0`, `diff=0`, `install-mark`=`commit:51322ec7995ce66af48a4fe6a063d09d0e3c4b32, dirty:false, sources:806d7daceddbfb63:663`, Unity 부산물 5파일 원복·`.vsconfig` 제거
+  - 브리지 재기동: `node:24300(ps:54124) -> node:51824(ps:56544)`, `/v1/health` HTTP `200` (`ok:true`, 4인 전원 정상)
+  - 기록: [commands.txt](C:/Dev/live-run/boss-hoe-stab-1231-install/out/commands.txt)
+  - 연계계획: `P-143` (`3단계-중후반-보스`, 단계 대기) 타 단계 몫 유지.
+- **지식그래프 문서층·코드층 재고정 (`L-0c2d8acc` 반납·관리-일정 보고 완료)**:
+  - 기준 커밋 `51322ec7995ce66af48a4fe6a063d09d0e3c4b32` (`codeFiles`: 663→664), `정책.md`·`기능.md`·`미결.md` 갱신
+  - `S1~S9`·`B-1~B-6`·`C-1~C-2`·`LIVE-1~LIVE-2` 전 단계 `rc=0`, 경고 0건, `stale: []`, `byte-identical` ([끝-확인.txt](C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-보스전투-괭이연계-그래프-재생성/끝-확인.txt))
+- **임시 워크트리 정리**: `C:/Dev/CoreKeeperModSDK-boss-hoe-stab-1231` 및 로컬 브랜치 `boss-hoe-stab-1231` 삭제 완료(`worktree_remove_rc=0`, `branch_delete_rc=0`, `exists_after=False`).
+
+다음: 차기 자유실기에서 전투 중 자동 1회 바닥 괭이질·바닥 회피/무기 전환 안정화·A안 물약 쿨다운 버티기·철수 퇴로/재교전 차단 실전 체감을 확인하고, 3단계 중후반 보스(P-143) 착수 시점을 사용자와 정한다.
+
+
+
+## 2026-12-30T21:53:34.008Z · 작업 브랜치: 관리-일정
+
+요약: 보스-전투(51322ec79) 지식그래프 재고정 완료 반영 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`보스-전투`(`51322ec79`)의 지식그래프 재고정 완료(`codeFiles 663→664`·경고 0·`stale: []`·`byte-identical`·전 단계 `rc=0`, 결과 `work/2026-12/2026-12-31-보스전투-괭이연계-그래프-재생성/끝-확인.txt`) 및 `L-0c2d8acc` 반납, 임시 워크트리 정리 완료 보고를 받아 일정판을 갱신했다. 공식 `ai-character`·정식 설치·정식 브리지(`node:51824`)·지식그래프 모두 `51322ec79`로 완전 일치하며, `기지안-도주-없애기`(`bd90e03a9`)가 리베이스 후 `gates.sh --unity` 검증 완료 후 최종 합침 요청 대기 중이다.
+
+다음: 공식·정식설치·브리지·지식그래프 51322ec79 일치 · 기지안-도주-없애기(bd90e03a9) gates --unity 통과 후 합침 요청 대기 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T21:59:38.557Z · 작업 브랜치: 관리-일정
+
+요약: 기지안-도주-없애기(bd90e03a9) merge-and-install L-13dd6efc + graph Q-bfb4fc65 배정 완료
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`기지안-도주-없애기`(`base-fled-tactic-1231`, `bd90e03a9`, `51322ec79` 위 무충돌 리베이스·`gates.sh --unity` 0실패 완료)에 `merge-and-install` + 브리지 재기동 차례 `L-13dd6efc`과 후속 `graph` 우선 예약 `Q-bfb4fc65`를 정식 배정하고 브랜치 대화에 통보했다.
+
+다음: 기지안-도주-없애기(bd90e03a9) merge-and-install L-13dd6efc 진행 중 · 후속 graph Q-bfb4fc65 예약 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T22:05:02.307Z · 작업 브랜치: 관리-일정
+
+요약: 기지안-도주-없애기(bd90e03a9) 공식 합침·정식설치·브리지 재기동(node:58648) 확인 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`기지안-도주-없애기`(`bd90e03a9`, 이동경계 확장)의 공식 합침·정식 설치(rc 0·error CS 0·Scripts diff 0·dirty:false, 기록 `C:/Dev/live-run/merge-base-fled-tactic-1231/out/commands.txt`)·정식 브리지 재기동(`node:58648`, `ps:58016`, `/v1/health` 200 `ok:true` 4/4)·`merge`(`L-13dd6efc`) 반납 및 열린 연계계획 0건 보고를 받아 일정판을 갱신했다. 현재 `Q-bfb4fc65`로 지식그래프 재고정 진행 중이다.
+
+다음: 기지안-도주-없애기(bd90e03a9) graph(Q-bfb4fc65) 진행 중 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T22:19:03.174Z · 작업 브랜치: 기지안-도주-없애기
+
+요약: base-fled-tactic-1231(bd90e03a9) 공식 합침·정식 설치·브리지 재기동(node:58648)·지식그래프 재고정(B-1~S9 rc=0, 경고 0) 전체 완료
+대화: antigravity:ba07d7fb-a09a-4b87-a2ec-9750eac82909
+참조파일: `C:\Dev\live-run\merge-base-fled-tactic-1231\out\commands.txt`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-기지안도주-이동경계-구현\gates-unity-r4-rebased.log`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-기지안도주-이동경계-그래프-재생성\결과.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-기지안도주-이동경계-그래프-재생성\기준확인.json`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-기지안도주-이동경계-그래프-재생성\끝-확인.txt`
+
+- 사용자 공식 합침·정식 설치 승인("응", 12-31 06:35)에 따라 선행 `보스-전투`(`51322ec79`) 위로 무충돌 리베이스(`bd90e03a92196876e8d5303d381013f5a0613121`, 3커밋 `b5b702a7e`·`2cac10e3a`·`bd90e03a9`, `git range-diff` 3/3 `=`) 후 `unity,gates`(`L-43a8bd5d`)로 `gates.sh --unity` 재검증(`EXIT=0`, `failed gates: 0`, `core-tests` 17,518·`execution-tests` 1,027·`move-tactic` 47·`sidefacts-roundtrip` 23·`prompt-compare` 201·`unity-compile` `error CS 0`)을 마쳤다.
+- 공식 합침·정식 설치·브리지 재기동(`L-13dd6efc`):
+  - `git merge --ff-only bd90e03a9` 완료(35파일 +1742/-268, push 없음).
+  - 기존 설치 모드 백업(`C:/Dev/live-run/merge-base-fled-tactic-1231/backup/mod`, 667파일) 후 Unity `HeadlessSdk.BuildAndInstall` 정식 설치 완료(`rc=0`, `minFreeMB=1997`, `error CS=0`, `diff=0`, `install-mark.json` `commit=bd90e03a92196876e8d5303d381013f5a0613121`, `dirty=false`, `sources=ef6143d756625852:663`). Unity 추적 변경 5파일 복구 및 `.vsconfig` 삭제 완료.
+  - 공식 브리지 재기동 완료(`ps:58016 / node:58648`, `http://127.0.0.1:8331/v1/health` HTTP 200 `ok:true` 4/4 ok; `liquid_key` 이미 브리지 비밀 저장소에 등록 완료, 기본값 `claude-haiku-5-5 low` 유지).
+  - `L-13dd6efc` 반납 및 `관리-일정` 완료 보고(열린 연계계획 0건).
+- 지식그래프 코드층·문서층 재고정 및 재생성(`L-796994f0`):
+  - `51322ec79 → bd90e03a9` 코드층 재추출 및 `B-1~B-6`, `C-1~C-2`, `LIVE-1~LIVE-2`, `S1~S9` 전 단계 `rc=0` 통과(`stale: []`, `regeneration byte-identical`, `query check` 경고 0, `officialMatchesSnapshot: true`).
+  - 초회 `앵커 없음` 2건(`F.fight-spots` `HasLethalFledNear/10`→`/11`, `WalkPathCrossesActiveFled`→`/5,/6`)과 신규 `선 밖 코드` 12건을 전량 해소해 최종 경고 0·신규 미분류 선 밖 코드 0(`2,098` 유지).
+  - 정책 4건(`pol.fight-spot-reentry`·`pol.behavior-roles`·`cand.move-tactic-head-choices`·`pol.hoe-floor-gather-clear`), 기능 7건(`F.fight-spots`·`F.far-trip`·`F.dig-out`·`F.path-preparation`·`F.hoe-floor`·`F.combat-script`·`F.expedition-gather`), 미결 3건(`U.base-no-fled-unseen`·`U.move-tactic-live`·`U.hoe-floor-live`), 유저 활동 4건(`LA-04`·`LA-06`·`LA-18`·`LA-34`), `README.md`·`제품그래프-사용법.md`·`기록.md` 현행화 완료.
+  - `L-796994f0` 반납 및 `관리-일정` 완료 보고.
+- 임시 워크트리(`C:/Dev/CoreKeeperModSDK-base-fled-tactic-1231`, 브랜치 `base-fled-tactic-1231`·`base-fled-tactic-1231-pre-rebase`)는 사용자 확인 후 정리 예정.
+
+다음: 차기 자유실기에서 U.base-no-fled-unseen (4)(먼 귀환길 9칸 밖 우회·8칸 안 수리대 무정지·거짓 회피 알림 0건)·U.move-tactic-live(hoe_floor·fled_push·fled_wait 자연 체감)·U.hoe-floor-live를 확인하고, 임시 워크트리(CoreKeeperModSDK-base-fled-tactic-1231) 정리 및 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-30T22:19:06.481Z · 작업 브랜치: 관리-일정
+
+요약: 기지안-도주-없애기(bd90e03a9) 지식그래프 재고정 완료 반영 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`기지안-도주-없애기`(`bd90e03a9`)의 지식그래프 재고정 완료 및 `L-796994f0` 반납 보고를 받아 일정판을 갱신했다(경고 0·신규 미분류 0·`stale: []`·`byte-identical`·전 단계 `rc=0`, 결과 `work/2026-12/2026-12-31-기지안도주-이동경계-그래프-재생성/결과.md`). 공식 `ai-character`·정식 설치·정식 브리지(`node:58648`)·지식그래프 모두 `bd90e03a9`로 완전 일치하며 활성 합침·대기 없음.
+
+다음: 활성 합침·대기 없음 (공식·정식설치·브리지·지식그래프 bd90e03a9 완전 일치) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-30T22:31:39.114Z · 작업 브랜치: 기지안-도주-없애기
+
+요약: 임시 워크트리(CoreKeeperModSDK-base-fled-tactic-1231) 및 임시 브랜치 2개 정리 완료
+대화: antigravity:ba07d7fb-a09a-4b87-a2ec-9750eac82909
+
+- 사용자 확인("정리하자") 후 `C:/Dev/CoreKeeperModSDK-base-fled-tactic-1231` 작업 상태 무변경 및 `ai-character`(`bd90e03a9`) 일치를 확인하고 임시 워크트리와 임시 브랜치 2개(`base-fled-tactic-1231`, `base-fled-tactic-1231-pre-rebase`)를 삭제했다(`REMOVE_WT_RC=0`, `DEL_B1_RC=0`, `DEL_B2_RC=0`, `EXISTS_AFTER=False`).
+
+다음: 차기 자유실기에서 U.base-no-fled-unseen (4)(먼 귀환길 9칸 밖 우회·8칸 안 수리대 무정지·거짓 회피 알림 0건)·U.move-tactic-live(hoe_floor·fled_push·fled_wait 자연 체감)·U.hoe-floor-live를 확인한 뒤 작업 브랜치 마감(recap) 여부를 사용자와 정한다.
+
+
+
+## 2026-12-30T22:37:02.822Z · 작업 브랜치: 자유실기
+
+요약: 2026-12-31 본컴 자유실기 개시(bd90e03a9): longplay1218 재입장·4명 합류(memsql 4/4 db)·첫 응답 OK·오류 0건 확인(CoreKeeper PID 38664 · 브리지 node:58648 · live-main L-95e6a885)
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\live-run\freeplay-20261231-bd90e03a9\before\baseline.txt`, `C:\Dev\live-run\freeplay-20261231-bd90e03a9\shots\04-ingame.png`
+
+사용자 요청("자유실기하자")에 따라 2026-12-31 최신 정식 설치본 `bd90e03a9` 기준 본컴 자유실기를 개시했다.
+
+- **차례·환경**: `resctl` `live-main` 점유(`L-95e6a885`, `uses_bridge=true`), 공식 HEAD·정식 설치본 `bd90e03a92196876e8d5303d381013f5a0613121`(`dirty:false`), 정식 브리지 `node:58648`(`:8331`, `/v1/health` 200 · 4/4 ready), 갤럭시탭 FoldRemote `DISPLAY10` 2448×1848.
+- **접속·합류**: `CoreKeeper` PID `38664`, 세계 9번 `longplay1218` · 캐릭터 4번 `Luminous` 재입장 완료. 4명 전원 합류(`memsql-read` 4/4 `src=db`, Claude 첫 표층 응답 `ok=true` 20.9s), `Player.log` `[AI-ERR]`/`[AI-WARN]`/`Exception:` 0건.
+- **기준선 및 백업**(`C:/Dev/live-run/freeplay-20261231-bd90e03a9/before/`): `8.world.gzip`, `saves/`, `AIPlayers/e9c5e193243d3aa937c9c0b8864e2083/` 사본 보존. `plan.jsonl` L8535+ · `strategy.jsonl` L334+ · `memsql-read.jsonl` L7075+ · `boss-tactic.jsonl` L19+ · `move-tactic.jsonl` L22+ · `judge.jsonl` L127+ · `fail-recheck.jsonl` L16+.
+- **12-30 3차(`68835828d`) 이후 새로 합쳐진 대형 변경 → `bd90e03a9`**:
+  1. **괭이 바닥 제거 (`hoe-floor`)**: 자연 바닥 괭이질 + `clear_floor` (`e01d34f14..a4004c1b0`).
+  2. **보스전 (`3e988a2bd..51322ec79`)**: 전투 중 자동 바닥 괭이질 + 12-30 3차 P2 3건(`1230-r2-B1`·`1230-r3-B2`·`1230-r3-B1`) 해결.
+  3. **농사·밭계획 (`c64a899d1`, `b173e6769..9dd528e36`)**: `1230-F1`(여분 0 심긴 씨앗 보존), `1230-r3-F1`(bed 직사각형 상한/병합), `Stone` 구획 충돌 스코핑, 공유 일구기 칸 중복 제거.
+  4. **기지안-도주-없애기 + 이동경계 확장 (`b5b702a7e..bd90e03a9`)**: 기지 복귀 도주 면제 8칸 축소(A11)·오알림 수정(A12)·`moveTactic` `hoe_floor`/`fled_push`/`fled_wait` 확장·`hazard_path_blocked` 1차 바운스 즉시 트리거.
+  5. **상위LLM (`1e7997ad3..8321229f2`)**: lookup 메모 상세 통일·미검증 watch 스냅샷 보류.
+
+다음: 2026-12-31 자유실기 진행 중(CoreKeeper PID 38664, 브리지 node:58648, resctl live-main L-95e6a885, 설치 bd90e03a9). 사용자가 종료·분석을 요청하면 게임을 정상 종료하고 Player.log·브리지 로그 사본을 보존한 뒤 L-95e6a885를 반납하고 기준선(plan L8535+ / strategy L334+ / memsql-read L7075+ / boss-tactic L19+ / move-tactic L22+ / judge L127+) 이후를 분석한다.
+
+
+
+## 2026-12-31T00:00:16.191Z · 작업 브랜치: 실패재호출-확장
+
+요약: 사용자 결정("일단 끄고 경과를 보자"): fail-recheck.off로 즉시 비활성화 · 1~2판 자유실기 경과 관찰 후 철거 여부 결정
+대화: antigravity:0b8e3d4e-8db9-4f24-8bcf-fb0eb16fa715
+참조파일: `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\logs\fail-recheck.off`, `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\logs\fail-recheck.jsonl`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-30-본컴실기-r2-b5fff7602-영역분석\장비-계산기-체험지식-실패재호출.md`
+
+2026-12-31 사용자와 최근 2주 장기 자유실기(`longplay1218`, `fail-recheck.jsonl` 16건·4인 `goals.jsonl` 전수·`plan.jsonl` 최근 1,500턴)를 검토하고 다음을 합의·적용했다.
+
+- **추가 행동 확장 판단**: 불필요. `strategy-watch.mjs`가 전 행동 26종 메모 재호출을 이미 맡고 있고, 미확장 행동 중 이동·채굴·탐험(`mine`/`dig`/`goto`/`home`/`explore`/`base.*`/`follow`)은 2주간 4인 합쳐 `blocked` 1건(`follow` 1건)뿐이며 `place|no_spot`(30건)도 대부분 `base_plan` 재설계 대기나 무덤 겹침 등 일시 사례다.
+- **기존 `fail-recheck` 철거 전 경과 관찰 (사용자 결정: "일단 끄고 경과를 보자.")**:
+  - `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\logs\fail-recheck.off`를 생성해 재시작 없이 즉시 비활성화했다(`bridge.mjs:315`, 매 턴 확인, git 추적 변경 없음).
+  - 앞으로 1~2판 자유실기에서 심층 `strategy-watch`만으로 반복 실패 회피에 불편이 없는지 확인한 뒤, 문제없으면 `fail-recheck.mjs` 및 전용 보고 필드(`peer_base_live`·`no_path_live`) 철거(`AIActLog` 사건 기록은 심층·기억 검색용으로 유지, `pol.fail-recheck-*` 정리)와 브랜치 마감 여부를 확정한다.
+
+다음: fail-recheck.off 상태에서 1~2판 자유실기 경과 관찰(심층 strategy-watch만으로 반복 막힘 불편 없는지 확인) → 문제없으면 fail-recheck 철거(AIActLog 유지) 및 브랜치 마감, 필요 시 재활성화 결정
+
+
+
+## 2026-12-31T01:15:45.917Z · 작업 브랜치: 자유실기
+
+요약: 2026-12-31 본컴 자유실기(bd90e03a9, 154.3분) 정상 종료·live-main 반납 및 4영역 최종 전수분석 완료: 오류 0·866전투 생존률 100%·HITCH 90분+ 0.513/분(-90.4%)·fled_push/fled_wait/detour_dry/밭계획3건 실증 / P1 0·P2 7·P3 7
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+2026-12-31 본컴 자유실기(`bd90e03a9`, 154.28분 `t=19.4~9257.0s`, `longplay1218`)를 정상 종료(CoreKeeper PID 38664 Exit)하고 최종 로그 사본(`C:/Dev/live-run/freeplay-20261231-bd90e03a9/after/`, `Player.log` 174,974줄 · `plan.jsonl` 687건 · `strategy.jsonl` 93건 · `move-tactic.jsonl` 7건 · `judge.jsonl` 4건 · `memsql-read.jsonl` 687건 · `recall.jsonl` 5건 · `fail-recheck.jsonl` 1건)을 보존한 뒤 `live-main` 차례(`L-95e6a885`)를 반납했다(다음 대기자 없음).
+
+4영역 병렬 전수분석 결과(기준 문서: `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-본컴실기-bd90e03a9-로그점검.md`):
+- 안정성·생존: `[AI-ERR]`/`[AI-WARN]`/`Exception:` 0건, 866전투(942처치·24도주) 쓰러짐 0건(생존률 100.0%).
+- 성능·기억: 평균 116.11fps, `t>=240` `HITCH` >50ms 63건(0.419/분) — **90분+ 0.513/분 · 120분+ 0.204/분**(직전 R3 90분+ 5.37/분 대비 -90.4%, 장시간 열화 해소), `ALLOC` 1.99 MB/s, 누수 0. SQLite `src=db` 687/687(100%), `F!=D` 0, 웜 `ms.db` p95 21.0ms, `db_open` p95 1.4ms.
+- 주요 실증 통과: `bd90e03a9`(기지 안 도주 0 · A11 Home 471/471 `avoidFled=1` · A12 거짓 회피 알림 0 · `move-tactic` 7건 중 `fled_push` 1 + `fled_wait` 1 + `detour_dry` 4 + `cancel-block` 4건 조기 해제), `9dd528e36`(밭계획 `1230-F1`/`r3-F1`/`r2-R2` 3건 해소 · 28→48칸 확장 확정), `8321229f2`(Claude `hold` `for` 61/61 · `1230-r3-S1`/`1230-S1` 미재발 · 스키마 통일/`consumed_watch_pending`), `51322ec79`(전투 바닥 회피 3/3 · `ranged` 6.1%), 기지시설 파손 복구 3/3 `spillcleared` + 팔색석 모루 배치, `q:gear`/`gear:*` 8/8, 팔색석 곡괭이·모루·검·활 달성.
+- 결함/주의: **P1 0건 · P2 7건**(`1231-B1` `proj-dodge` 0칸 3.0s 타임아웃 86건/37.2%, `1231-C1` `Follow` `avoidFled=0` 재교전 3건, `1231-C2` `RecoveryWait` 조기 해제 5건, `1231-M1` `NoWay` 10만~13만타일 과다 확장 15건, `1231-O1` COOP `c4` 96초 Notify 22회 연쇄 핑퐁, `1231-F1` 씨앗 `+1` 흡수 심기 오판 3건, `1231-F2` 삽 미확보로 Sea 11칸 미개간) · **P3 7건**.
+- 미관찰: 보스 실전 교전(`boss-tactic` L19+ 0건), 전투 중 자동 바닥 괭이질, 자연 바닥 괭이 제거(`hoe-floor`/`clear_floor`).
+
+다음: 사용자 확인 후 2026-12-31 자유실기(`bd90e03a9`, 154.3분) 결함(P1 0 · P2 7 · P3 7) 및 실증 결과를 담당 브랜치들에 배분·전달하고, 후속 진행(워프/보트 신기능 착수 또는 P2 수정) 방향을 정한다.
+
+
+
+## 2026-12-31T01:17:12.705Z · 작업 브랜치: 보스-전투
+
+요약: 12-31 자유실기(bd90e03a9, 154.3분) 결과 반영: 바닥 회피 3/3·ranged 6.1% 해소 / P2 1231-B1(비전투 proj-dodge 0칸 3.0s 86건) 배분 / 보스전·전투 바닥 괭이질 미관찰
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+2026-12-31 본컴 자유실기(`bd90e03a9`, 154.3분, `longplay1218`) 전수분석 결과 전달(기준 문서: `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-본컴실기-bd90e03a9-로그점검.md`):
+- **P2 `1231-B1` (`1230-r2-B1` 연장)**: 비전투 `HAZARD-STEP proj-dodge` 0칸 3.0s 타임아웃 **86건**(완료 231건 중 **37.2%**, `Follow` 142·`Goto` 55·`Gather` 46, `Player.log` `L8778`, `L13154~L13187` 등) — 일반 이동 구간에서 3초 정지 반복.
+- **P3**: 다수전(`many`) `switches > 0` 17건(최대 4회 `L122663`, `modeFlips` 최대 15회 `L24417`), 상위 LLM 적용에 의한 전투 단기 취소·재시작 3건(`L63496`, `L103961`, `L110295`).
+- **실증/개선**: 전투 중 바닥 장판 회피(`COMBAT-SCRIPT hazard-step`) **3/3 성공**(`L101181`, `L129258`, `L157683`), `program ranged` **6.1%**(87/1,426, `1230-r3-B2` 해소), 866전투 생존률 100.0%(쓰러짐 0).
+- **미관찰**: 보스 실전 교전(`boss-tactic.jsonl` L19+ 0건) 및 전투 중 자동 바닥 괭이질(`51322ec79`) — 4인 모두 팔색석 장비 확보 단계에서 종료.
+
+다음: 12-31 자유실기(`bd90e03a9`, 154.3분) P2 `1231-B1`(비전투 `proj-dodge` 0칸 3.0s 타임아웃 86건/37.2%) 처리 여부와 차기 보스 실전 교전·전투 중 바닥 괭이질 검증 및 3단계 중후반 보스(P-143) 착수 시점을 사용자와 정한다.
+
+
+
+## 2026-12-31T01:17:13.495Z · 작업 브랜치: 전투-한방컷-도주정책-개선
+
+요약: 12-31 자유실기(bd90e03a9, 154.3분) 결과 반영: 866전투 생존률 100% / P2 1231-C1(Follow avoidFled=0 재교전 3건)·P2 1231-C2(RecoveryWait 0.5s 조기 해제 5건) 배분
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+2026-12-31 본컴 자유실기(`bd90e03a9`, 154.3분) 전수분석 결과 전달(기준 문서: `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-본컴실기-bd90e03a9-로그점검.md`):
+- **P2 `1231-C1` (`1230-r3-B1` 연관)**: `goal=Follow` 경로 탐색이 100% `avoidFled=0`(108/108건) 고정되어 도주 직후 재교전(`reentry`) 5건 중 3건(`L6332` ChatGPT, `L37349`·`L37730` Grok 2연속) 및 `SCRIPT-REPLAN` 유발(피해 0이었으나 고위험 구간 위험).
+- **P2 `1231-C2`**: `RecoveryWait` 전투 중 조기 해제(`combat-worst-allows`) 5건 — 최단 **0.5s**(`L6263→L6268`), 1.7s(`L33900→L33934`), 3.9s(`L104240→L104362`).
+- **실증**: 866전투 **쓰러짐 0건(생존률 100.0%)**, 24회 도주 시도(`Escaped` 15 / `FoughtOn` 9: `low-hits-escape` 7 · `one-hit-down` 2 · `hp-pct-flee` 1 · `exit-closing` 2 · `recovery-wait-flee` 3 · `cannot-flee-reopened` 1 · 정체 8), `GuardOnly` 322건 정상 동작(`ally_down`·기지 복귀 래치 미관찰).
+
+다음: 12-31 자유실기(`bd90e03a9`, 154.3분) 866전투 생존률 100% 유지 + P2 `1231-C1`(`Follow` `avoidFled=0` 재교전 3건)·P2 `1231-C2`(`RecoveryWait` 조기 해제 5건) 수정 또는 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-31T01:17:14.454Z · 작업 브랜치: 이동-목적지승계-회피구역-수정
+
+요약: 12-31 자유실기(bd90e03a9, 154.3분) 결과 반영: WALK-END 5,764건 안정 / P2 1231-M1(NoWay 10만+타일 과다 확장 15건)·1231-C1(Follow avoidFled=0) 배분
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+2026-12-31 본컴 자유실기(`bd90e03a9`, 154.3분) 전수분석 결과 전달(기준 문서: `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-본컴실기-bd90e03a9-로그점검.md`):
+- **P2 `1231-M1`**: `DEST-GLOBAL-READY kind=NoWay` 29건 중 **15건이 107,680~129,464타일(169~355프레임, 145.4~166.4ms) 과다 확장** — Claude `Goto (-147,430)` 12회 반복(`L59522~L66729`), Gemini `Goto (-144,433)` 2회(`L93606`, `L93765`), ChatGPT `Goto (240,-21)` 1회(`L46698`).
+- **P2 `1231-C1` 연관**: `DEST-GLOBAL-START` `goal=Follow` 108/108건 `avoidFled=0` 고정으로 도주 직후 재교전 3건 연결.
+- **P3**: `M-따라가기계속` 무진척 대기 최대 75.9s(Gemini `L64286~L68953`), `Grok SKILL 걷기` 정상 이동 중 `stuck=2` 잔존 6줄(`L78769~L78890`).
+- **실증**: `WALK-END` 5,764건(`Done` 4,584=79.5% · `Failed` 13=0.2%), 5회 퓨즈 0건, 조기 이탈 0건.
+
+다음: 12-31 자유실기(`bd90e03a9`, 154.3분) P2 `1231-M1`(`NoWay` 10만~13만타일 과다 확장 15건)·`1231-C1`(`Follow` `avoidFled=0`) 처리 및 격리 워크트리 정리·브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-31T01:17:15.246Z · 작업 브랜치: 동료-동행-협동
+
+요약: 12-31 자유실기(bd90e03a9, 154.3분) 결과 반영: COOP c1~c4 완료·S10 0 / P2 1231-O1(c4 96초 Notify 22회 연쇄 폭주) 배분
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+2026-12-31 본컴 자유실기(`bd90e03a9`, 154.3분) 전수분석 결과 전달(기준 문서: `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-본컴실기-bd90e03a9-로그점검.md`):
+- **P2 `1231-O1`**: COOP `[c4]`에서 `t=6791.2~6887.7s`(96초간, `Player.log` `L121324~L123997`, `plan.jsonl` `L9032~L9051`) 대열 합류 위치를 두고 **`Notify` 22회 연쇄 핑퐁** 발생 → `coop_update` 비율 **26.64%(183/687건)**(무변경 `keep` 35.5%) 및 `90-120m` 구간 `HITCH` 26건(0.867/분) 주원인. `Notify` 쿨다운/디바운스 검토 필요.
+- **실증**: `COOP` 5건 개시(`c1~c4` 완료, `c5` 종료 시점 진행 중), `Cancel` 0 · `Reject` 0 · `S10` 0건.
+
+다음: 12-31 자유실기(`bd90e03a9`, 154.3분) `c1~c4` 완료·S10 0건 확인 및 P2 `1231-O1`(COOP `Notify` 연쇄 폭주 쿨다운/디바운스) 반영. 주말 2단계(호스트 동행 참가) 착수 시 함께 처리 여부를 사용자와 정한다.
+
+
+
+## 2026-12-31T01:17:16.414Z · 작업 브랜치: 모드-성능-줄이기
+
+요약: 12-31 자유실기(bd90e03a9, 154.3분) 결과 반영: HITCH 0.419/분·90분+ 0.513/분(-90.4%)·120분+ 0.204/분·누수 0 장시간 열화 해소 실증 (P3 단일 232ms)
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+2026-12-31 본컴 자유실기(`bd90e03a9`, 154.3분) 전수분석 결과 전달(기준 문서: `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-본컴실기-bd90e03a9-로그점검.md`):
+- **장시간 성능 열화 완전 해소 실증**: `t>=240`(150.3분) 평균 **116.11 fps**, `HITCH` >50ms 총 **63건(0.419/분)** — **90분+ 0.513/분**, **120분+ 0.204/분**(직전 R3 90분+ `5.37/분` 대비 **-90.4%**). `ALLOC` 평균 **1.99 MB/s**, `mono heap` 1364→1412MB 고정, 154분 메모리 누수 0.
+- **P2 `1231-O1` 연관**: `90-120m` 구간만 `0.867/분`(26건)으로 일시 상승했으며, 원인은 COOP `[c4]` 96초간 `Notify` 22회 연쇄 핑퐁에 따른 타 3인 리포트 빌드 중첩.
+- **P3**: 단일 최대 히치 `232.0ms`(`L141827`, `brain` 111.4ms + Full GC `gen2+1` + `outside` 94.7ms 중첩).
+
+다음: 12-31 자유실기(`bd90e03a9`, 154.3분)에서 90분+ HITCH 0.513/분·120분+ 0.204/분(-90.4%) 및 누수 0 완전 실증 반영(`90-120m` 일시 상승은 COOP `1231-O1` 원인). 추가 3단계 진행 또는 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-31T01:17:17.543Z · 작업 브랜치: 농사-씨앗꺼내기-수정
+
+요약: 12-31 자유실기(bd90e03a9, 154.3분) 결과 반영: seed-need 24/24·last_seen 388회 실증 / P2 1231-F1(씨앗 +1 흡수 심기 오판 3건) 배분
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+2026-12-31 본컴 자유실기(`bd90e03a9`, 154.3분) 전수분석 결과 전달(기준 문서: `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-본컴실기-bd90e03a9-로그점검.md`):
+- **실증 통과**: `U.farm-last-seen-live` 388회 정상 보고, `U.farm-seed-need-live`(`F-씨앗꺼내기`) 24/24 성공, `거두기` 51/51 · `물 주기` 57/57 · `물 채우기` 16/16 성공.
+- **P2 `1231-F1`**: 수확 직후 드롭 씨앗이 가방으로 `+1` 흡수되는 타이밍에 `SKILL 씨앗 심기`가 "씨앗이 떨어짐"으로 오판 실패 **3건**(`L16472` Grok, `L50645` ChatGPT, `L169680` Grok).
+- **P2 `1231-F2` 참고**: 48칸 확장 후 삽 미확보로 `Sea` 바닥 11칸 150분 미개간(`L53953~L170274`).
+
+다음: 12-31 자유실기(`bd90e03a9`, 154.3분)에서 `U.farm-seed-need-live`·`U.farm-last-seen-live` 완전 실증 확인 + 신규 P2 `1231-F1`(수확 직후 씨앗 `+1` 흡수 시 심기 오판 실패 3건) 수정 여부를 사용자와 정한다.
+
+
+
+## 2026-12-31T01:17:19.710Z · 작업 브랜치: 심층-밭계획-연동
+
+요약: 12-31 자유실기(bd90e03a9, 154.3분) 결과 반영: 9dd528e36 3건 수정·28->48칸 확장 완전 실증 / P2 1231-F2(삽 미확보 Sea 11칸 미개간) 배분
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+2026-12-31 본컴 자유실기(`bd90e03a9`, 154.3분) 전수분석 결과 전달(기준 문서: `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-본컴실기-bd90e03a9-로그점검.md`):
+- **`9dd528e36` 3건 수정 완전 실증**: `1230-F1`(여분 0 심긴 씨앗 보존)·`1230-r3-F1`(bed당 직사각형 4개 제한)·`1230-r2-R2`(`Stone` 구획 충돌 스코핑) 3건 모두 0건 재발. `farm_plan #1`→`base_plan #2`(28→48칸)→`farm_plan #3`(`AskAgain` 46/48)→`farm_plan #4`(`Accept` 48칸 확정) 연쇄 완료(`judge.jsonl` L127~L130).
+- **P2 `1231-F2`**: 48칸 밭 확장 후 `Sea` 바닥 11칸(`PinegrappleSeed` 9·`PewpayaSeed` 2)을 계획했으나 아무도 삽(`Shovel`)을 확보·제작하지 않아 150분 내내 37/48칸만 가동(`L53953`~`L170274`, 5회 반복).
+
+다음: 12-31 자유실기(`bd90e03a9`, 154.3분)에서 `9dd528e36` 3건 수정(`1230-F1`·`r3-F1`·`r2-R2`) 및 expand/F10 연쇄 완전 실증 반영 + P2 `1231-F2`(바닥 교체용 삽 미확보 11칸 미개간) 처리 또는 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-31T01:17:20.646Z · 작업 브랜치: 상위LLM-호출과-프롬프트-최적화
+
+요약: 12-31 자유실기(bd90e03a9, 154.3분) 결과 반영: hold for 61/61·1230-S1/r3-S1 미재발·8321229f2 실증 / P3 2건(Grok parse 2·Gemini empty 1) 기록
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+2026-12-31 본컴 자유실기(`bd90e03a9`, 154.3분) 전수분석 결과 전달(기준 문서: `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-본컴실기-bd90e03a9-로그점검.md`):
+- **완전 실증**: 표층 684/687(99.56%), 심층 92/93(98.92%), 판정 4/4, 회상 5/5. Claude 표층 `hold` `"for"` 누락 **0/61건**(전원 192/192), `1230-r3-S1` 미재발(`sent=false` 0/687), **`1230-S1` 메모 중복 미재발**(본컴 `strategy-memos.jsonl` 이번 판 68건 원문 대조 Jaccard≥0.40 쌍 0건), `8321229f2` 스키마 통일 및 `consumed_watch_pending` 4인 정상 작동.
+- **P3 (2건)**: ① `grok`(`gpt-6.1-terra`) 표층 스키마 `parse` 오류 2건(`plan.jsonl` L8660 `decision:"follow"`, L8913 `maintain reinforce` `slot` 누락 — 즉시 `retry` 복구), ② 심층 `gemini-4-neon` `err=empty` 1건(`strategy.jsonl` L394), `gemini` `saved_memos=0`, 전원 `recalled_memos=0`, `brief_goal=''` 6건.
+
+다음: 12-31 자유실기(`bd90e03a9`, 154.3분)에서 Claude `hold` `"for"` 61/61·`1230-r3-S1`/`1230-S1` 미재발·`8321229f2` 정상 작동 완전 실증 반영(P3 2건 기록). 현 시점 긴급 수정 없음.
+
+
+
+## 2026-12-31T01:17:48.441Z · 작업 브랜치: 기억저장-SQLite설계
+
+요약: 12-31 자유실기(bd90e03a9, 154.3분) 결과 반영: src=db 687/687·F!=D 0·웜 p95 21.0ms·무손실 flush 완전 실증 (P3 RECWRITE 30건)
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+2026-12-31 본컴 자유실기(`bd90e03a9`, 154.3분) 전수분석 결과 전달(기준 문서: `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-본컴실기-bd90e03a9-로그점검.md`):
+- **154분 무결점 실증**: `src=db` **687/687 (100%)**, `F!=D` **0건**, `waited_ms=0` 99.13%(681/687, `>0` 6건 최대 175ms), 웜 `ms.db` **p95 21.0ms**, `db_open` **p95 1.4ms**, 종료 flush `queued=0` (`committed 273,437`) 무손실 완료.
+- **P3**: `RECWRITE slow write` 30건(avg 264.9ms, max 539ms — HITCH ±2s 동시 발생 2건뿐, writer 스레드 격리로 실플레이 영향 경미).
+
+다음: 12-31 자유실기(`bd90e03a9`, 154.3분)에서 `src=db` 687/687·`F!=D` 0·웜 p95 21.0ms·`db_open` p95 1.4ms·종료 무손실 flush 완전 실증 반영(P3 `RECWRITE` 30건). 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-31T01:17:49.216Z · 작업 브랜치: 기지안-도주-없애기
+
+요약: 12-31 자유실기(bd90e03a9, 154.3분) 결과 반영: 기지안 도주 0·A11/A12·fled_push/fled_wait/detour_dry/cancel-block 완전 실증 (hoe_floor 미관찰)
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+2026-12-31 본컴 자유실기(`bd90e03a9`, 154.3분) 전수분석 결과 전달(기준 문서: `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-본컴실기-bd90e03a9-로그점검.md`):
+- **핵심 완전 실증**:
+  - 기지 안 도주 **0건**(`본 기지 안 적 — 무조건 교전` 53건, 기지 반경 30칸 내 도주 0건).
+  - **A11 먼 귀환길 9칸 밖 우회**: `goal=Home` **471/471건 전원 `avoidFled=1 exemptAvoid=0`**.
+  - **A12 거짓 회피 알림**: **0건**.
+  - **`move-tactic` 7건 전수 정상 (`move-tactic.jsonl` L22~L28)**: **`fled_push` 1건**(L22, 2.6s 후 `cancel-block`), **`fled_wait` 1건**(L25, 5.6s 후 `cancel-block`), **`detour_dry` 4건**(Gemini 2건 0.2s 후 `cancel-block`), 회복 전환 정상 취소 1건(L24).
+- **미관찰**: A11 8칸 안 도주 구역 존재 시 `exemptAvoid=1` 면제 경로(기지 안 도주 0건), 자연 바닥 괭이 제거(`hoe_floor`·`clear_floor` 0건).
+
+다음: 12-31 자유실기(`bd90e03a9`, 154.3분)에서 기지 안 도주 0·A11 471/471·A12 0·`fled_push`/`fled_wait`/`detour_dry`/`cancel-block` 완전 실증 반영(`hoe_floor`·8칸 안 면제만 미관찰). 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-31T01:17:50.441Z · 작업 브랜치: 가방-정리-조작-안정화
+
+요약: 12-31 자유실기(bd90e03a9, 154.3분) 결과 반영: 가방 정렬 9/9·조작 932/933 통과 (P3 무덤 뒤 정렬 중복 1건)
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+2026-12-31 본컴 자유실기(`bd90e03a9`, 154.3분) 전수분석 결과 전달(기준 문서: `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-본컴실기-bd90e03a9-로그점검.md`):
+- **실증 통과**: 무덤 뒤 정렬 1건 · 자동 가방 정렬 8건 **9/9 성공**(핫바 이탈 0, 정렬 뒤 `use` 연쇄 0), `가방 조작` **932/933 성공**(유일 실패 1건은 만석 상자 수납 정상 거절 `L86270`).
+- **P3**: 무덤 뒤 가방 정렬 직후 0.6초 만에 자동 가방 정렬 중복 실행 1건(`L12769→L12796`).
+- **미관찰**: 만석 이어 파기(`trash`/`discard`), `mode=upgrade`.
+
+다음: 12-31 자유실기(`bd90e03a9`, 154.3분) 가방 정렬 9/9·조작 932/933 통과 반영(P3 무덤 뒤 정렬 0.6s 중복 1건). 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-31T01:17:51.662Z · 작업 브랜치: 기지시설-주운것-되놓기
+
+요약: 12-31 자유실기(bd90e03a9, 154.3분) 결과 반영: 상자 파손 복구 3/3 spillcleared·팔색석 모루 배치 (5연속 무결점)
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+2026-12-31 본컴 자유실기(`bd90e03a9`, 154.3분) 전수분석 결과 전달(기준 문서: `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-본컴실기-bd90e03a9-로그점검.md`):
+- **5연속 무결점 완전 실증**: 상자 파괴·유출 복구 **3/3 `spillcleared`** (`(4,-13)`, `(8,-2)`, `(-5,-13)`), 신규 시설 배치 2건(`InventoryChest` `L19543`, **`OctarineAnvil`** `L73095`), 분실·방치 0건.
+
+다음: 12-31 자유실기(`bd90e03a9`, 154.3분)에서 상자 파괴 복구 3/3 `spillcleared`·팔색석 모루 배치까지 5연속 무결점 실증. 격리 워크트리 정리 및 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-31T01:17:52.816Z · 작업 브랜치: 기지-중추-구축
+
+요약: 12-31 자유실기(bd90e03a9, 154.3분) 결과 반영: HUB 4회 갱신(rev 8->12)·오류 0 안정 유지
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+2026-12-31 본컴 자유실기(`bd90e03a9`, 154.3분) 전수분석 결과 전달(기준 문서: `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-본컴실기-bd90e03a9-로그점검.md`):
+- **실증 통과**: 154분 동안 `[HUB]` 정책 4회 갱신(`rev` 8→9→10→11→12, `skip=10 active=10 keep_skip=1`), 중추 예외·오류 0건.
+- **미관찰**: `inbox_batch`, 하한선 해제(`released > 0`).
+
+다음: 12-31 자유실기(`bd90e03a9`, 154.3분) 4회 갱신(`rev` 8→12)·오류 0 반영. 2단계(`gear_stock` 편입) 착수 또는 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-31T01:17:53.897Z · 작업 브랜치: 장비-조합-도구
+
+요약: 12-31 자유실기(bd90e03a9, 154.3분) 결과 반영: q:gear/gear:* 8/8 성공·1230-r2-G1 미재발·팔색석 장비 달성
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+2026-12-31 본컴 자유실기(`bd90e03a9`, 154.3분) 전수분석 결과 전달(기준 문서: `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-본컴실기-bd90e03a9-로그점검.md`):
+- **실증 통과**: `strategy.jsonl` `q:gear`(3건)·`gear:*`(5건) 총 **8/8 (100%) 성공**(`err=None`, Gemini 4·Claude 3·Grok 1), **`1230-r2-G1` 미재발(0건)**, 팔색석 곡괭이·모루·검·활 달성.
+
+다음: 12-31 자유실기(`bd90e03a9`, 154.3분) `q:gear`/`gear:*` 8/8 성공·`1230-r2-G1` 미재발 반영. `U.gear-calc-live` 갱신·워크트리 정리 및 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-31T01:17:54.666Z · 작업 브랜치: 장비-강화-지원
+
+요약: 12-31 자유실기(bd90e03a9, 154.3분) 결과 반영: 강화 7/7·수리 9/9·분해 197/197·제작 14/14 100% 성공
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+2026-12-31 본컴 자유실기(`bd90e03a9`, 154.3분) 전수분석 결과 전달(기준 문서: `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-본컴실기-bd90e03a9-로그점검.md`):
+- **실증 통과**: 강화 **7/7** · 수리 **9/9** · 분해 **197/197** · 제작 **14/14** 전량 100% 성공(팔색석 곡괭이·모루·검·활 포함).
+- **미관찰**: `1228-S15`(출발 전 장비 알림)·`1228-S8`(활 닳음 알림) — 활 내구도 50% 이하 미진입으로 발동 조건 미충족.
+
+다음: 12-31 자유실기(`bd90e03a9`, 154.3분) 강화 7/7·수리 9/9·분해 197/197·제작 14/14 100% 성공 반영. `1228-S15`/`1228-S8`·업그레이드 비용 보고 방향을 사용자와 정한다.
+
+
+
+## 2026-12-31T01:17:55.862Z · 작업 브랜치: 실패재호출-확장
+
+요약: 12-31 자유실기(bd90e03a9, 154.3분) 결과 반영: fail-recheck 1/1 정상 동작 유지
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+2026-12-31 본컴 자유실기(`bd90e03a9`, 154.3분) 전수분석 결과 전달(기준 문서: `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-본컴실기-bd90e03a9-로그점검.md`):
+- **실증 통과**: `fail-recheck.jsonl` L16 1건(`gpt` report #36, `BombPepperSeed` 돌바닥 과거 실패 2건 제시 → `reask_ok=true`, 불필요한 `plant`/`water` 제거 후 `[store → farm harvest]`로 안전 수정) 정상 동작.
+
+다음: 12-31 자유실기(`bd90e03a9`, 154.3분) `fail-recheck` 1/1 정상 동작 반영. D3·추가 확장 또는 지금 범위 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-31T01:18:08.495Z · 작업 브랜치: 자유실기
+
+요약: 12-31 자유실기(bd90e03a9, 154.3분) 결함(P1 0·P2 7·P3 7) 및 실증 결과를 16개 브랜치에 배분·전달 완료(결함/주의 9곳·통과 7곳) / 자유실기 복귀 / 수정 시작 안 함
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+2026-12-31 본컴 자유실기(`bd90e03a9`, 154.3분) 결함(P1 0 · P2 7 · P3 7) 및 완전 실증 결과를 16개 담당 브랜치에 배분·전달 완료하고 `자유실기` 브랜치로 복귀했다(수정 시작 안 함).
+- 결함/주의 배분 + 결과 전달(9곳): `보스-전투`, `전투-한방컷-도주정책-개선`, `이동-목적지승계-회피구역-수정`, `동료-동행-협동`, `모드-성능-줄이기`, `농사-씨앗꺼내기-수정`, `심층-밭계획-연동`, `상위LLM-호출과-프롬프트-최적화`, `기억저장-SQLite설계`
+- 통과·실증 결과 전달(7곳): `기지안-도주-없애기`, `가방-정리-조작-안정화`, `기지시설-주운것-되놓기`, `기지-중추-구축`, `장비-조합-도구`, `장비-강화-지원`, `실패재호출-확장`
+기준 문서: `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+다음: 현재 진행 중인 자유실기 없음(대기). 사용자가 요청하면 차기 자유실기를 개시하거나 지정 작업으로 넘어간다.
+
+
+
+<!-- head-context branch:1 -->
+# 표층-결정모델-정밀행동
+
+이름표: 표층 LLM이 원하는 정밀 행동(유인·분산교전·자리잡기 등)을 요청사항으로 0.3초대 결정모델에 넘겨 실행하는 구조 설계·시뮬레이션·구현
+시작: 2026-12-31T02:14:41.122Z
+갈래: 코어키퍼-AI-캐릭터/메인@2026-12-30T13:11:29.609Z
+갈래-ID: %EC%BD%94%EC%96%B4%ED%82%A4%ED%8D%BC-AI-%EC%BA%90%EB%A6%AD%ED%84%B0/main@2026-12-30T13:11:29.609Z
+상태: 열림
+
+
+## 2026-12-31T02:14:53.704Z · 작업 브랜치: 표층-결정모델-정밀행동
+
+요약: 작업 브랜치 개설: 표층 정밀 행동 요청사항 → 0.3초대 결정모델 선택·실행 구조 구상 및 시뮬레이션 출발점 기록
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+2026-12-31 자유실기(`bd90e03a9`, 154.3분) 관찰에서 분리한 새 작업 브랜치.
+
+### 배경 (발화와 실 행동의 불일치)
+- 12-31 자유실기 ChatGPT 무덤(`-186,352`) 4인 호위 회수(`plan.jsonl` L8590~L8615, `Player.log` L11936~L12156)에서, 표층 LLM은 "거품 게를 물가에서 떨어진 땅으로 한 마리씩 끌어내 잡자" / "가까운 한 마리씩 막아 주자"고 발화했지만, 실제 실행은 표층의 좌표 `goto`·`follow`·`hold` + 아래쪽 전투 스크립트의 4인 합동 호위(`guardOnly`) 점사였다.
+- 표층 LLM은 30초~1분 주기로만 호출되므로 실시간 정밀 기동(풀링·분산 교전·자리잡기)을 직접 제어하기 어렵다.
+
+### 사용자 구상
+- 표층 LLM이 원하는 정밀 행동(대상·좌표·의도, 예: "거품 게 1마리만 `(-184,348)`로 유인해 내기", "각자 몹 1마리씩 맡아 자리잡기")을 **요청사항으로 기재해 0.3초대 빠른 결정모델에 전달**하고,
+- 결정모델이 실시간 전장 상황(적 위치·어그로·아군·지형)과 표층 요청사항을 보고 **아래쪽 C# 원자 행동 핸들**(지정 좌표 이동, 특정 적 1회 견제 후 후퇴, 특정 적 우선 타깃, 자리 유지, 즉시 철수 등)을 0.5~1초 단위로 선택·전환하게 하는 구조.
+
+### 이 브랜치에서 먼저 할 일
+- 새 대화에서 사용자와 ① 쓸 0.3초대 결정모델 후보(모델·호출 경로·실제 지연) ② 표층 요청사항 포맷 및 종료/중단 조건 ③ C#에 열어 둘 최소 원자 행동 핸들 목록을 맞춘 뒤, **오프라인 시뮬레이션(실제 12-31 로그 장면 또는 가상 전장 시나리오)**으로 결정모델이 요청사항대로 정밀 행동을 고르는지 검증한다.
+
+다음: 새 대화에서 사용자와 0.3초대 결정모델·표층 요청사항 포맷·원자 행동 핸들을 맞추고 오프라인 시뮬레이션을 돌려 실현 가능성과 품질을 확인한다.
+
+
+
+## 2026-12-31T02:48:47.719Z · 작업 브랜치: 표층-결정모델-정밀행동
+
+요약: 표층 코드 조합 + C# 동적 선택지 펼침 구조 합의 및 2단계 오프라인 시뮬레이션 착수
+대화: antigravity:736809e3-9019-4e3b-8238-c49ae0b015b4
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\README.md`
+
+사용자와 오프라인 시뮬레이션 검증 구조 및 범위를 확정했다.
+
+### 합의된 구조 및 2단계 검증 목표
+1. **동작 원리**: 자유 출력이 없는 결정모델(`decision-api.mjs`)의 동적 `choices: [{code, text}]` 구조를 활용해, 표층 LLM이 이번 정밀 행동에 쓸 원자 코드 배열(`codes`)과 의도(`intent`)·기준점(`anchor`)을 조합해 내려보내면, C#이 매 틱 실존 적·유효 좌표를 바인딩해 4~10개 구체 선택지로 펼쳐 주고(`done`·`abort`는 C# 상시 자동 포함) 0.3초대 결정모델이 선택한다.
+2. **검증 범위(사용자 지시)**: ① 표층 LLM(`claude-sonnet-5-5`, `gpt-6.1-terra`, `gemini-4-helium`)이 상황에 맞는 코드 조합을 과부족 없이 생성하는지, ② 결정모델(`d1.3-ultra`, `celeris-1.1-decision`, `gemini-decision-1`)이 그 조합과 목표에 맞춰 연속 틱 선택을 완주하는지 오프라인 시뮬레이션으로 검증한다.
+3. **살아 있는 개요 문서 신설**: `work/2026-12/2026-12-31-표층-결정모델-정밀행동-시뮬레이션/README.md`에 채점 기준·비교 후보·손절 조건·가용 모델 환경 확인 결과를 기록했다.
+
+다음: 12-31 실로그 원문 추출 및 백지 진입 점검 결과를 반영해 1단계(표층 코드 조합) · 2단계(결정모델 연속 틱 수행) 오프라인 시뮬레이션을 실행하고 결과를 보고한다.
+
+
+
+## 2026-12-31T03:24:04.659Z · 작업 브랜치: 표층-결정모델-정밀행동
+
+요약: 표층 코드 조합(48회) + 0.3초 결정모델 연속 틱·함정·E2E(210회) 오프라인 시뮬레이션 완료: 실현 가능성 입증 및 필수 보완 조건 3가지 도출
+대화: antigravity:736809e3-9019-4e3b-8238-c49ae0b015b4
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\README.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\결과.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\sim-stage1-surface.mjs`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\sim-stage2-decision.mjs`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\stage1-results.json`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\stage2-results.json`
+
+1단계(표층 코드 조합, 48회) + 2단계(0.3초 결정모델 연속 틱·5대 함정·E2E 연동, 210회) 오프라인 시뮬레이션을 완료하고 `README.md`(`§3`, `Open Gaps`)와 `결과.md`를 갱신했다.
+
+### 1. 표층 코드 조합 검증 (1단계: `claude-sonnet-5-5` · `gpt-6.1-terra` · `gemini-4-helium` × 8장면 × `S-A`/`S-B`)
+- JSON 유효 48/48(100%), 허용 외 환각 코드/모드 0%, 일상 장면(`S7` 농사 · `S8` 안전 채광) 불필요 오발동 0/12(0%).
+- 정밀 6장면 평균: **`S-A`(원자 코드 배열 조합, 7코드) 91.7%**(`gemini` 100%, `gpt` 91.7%, `claude` 83.3%) vs **`S-B`(단일 전술 모드, 4모드) 88.9%**(`gemini` 100%, `gpt` 100%, `claude` 66.7%).
+- 핵심 발견: `S-A`에서는 이동 전용 코드(`step_gap`, `slip_past`)가 드러나 `claude`도 포탑 복도 통과(`S5`)를 정확히 조합한 반면 `gpt`가 `S1`에서 중간 후퇴 코드(`move_spot`), `S4`에서 요격 코드(`engage_one`)를 빼먹었고, `S-B`에서는 코드 누락이 0건인 대신 `claude`가 거시 이동 목표(`goto`/`recover_grave`)가 있을 때 이동 `tactic` 자체를 생략했다.
+- 해결 구조: 표층은 확장성 높은 **`S-A` 원자 코드 조합**을 쓰되, C#에서 필수 짝 코드 자동 합집합 보완(`poke_lure`→`+move_spot+engage_one`, `hold_spot`/`mark_apart`→`+engage_one`, `step_gap`/`slip_past`→`+move_spot`)을 걸고 `brief.md`에 이동 목표 중 병기 안내를 넣으면 두 실패 모드가 동시에 제거된다.
+
+### 2. 결정모델 연속 틱 수행 & 함정·E2E 검증 (2단계: 18스냅샷×정/역순=36회 + 다인 충돌 18회 + 무보정 E2E 96회)
+- 종합 점수(36회): **`d1.3-ultra` 100.0%(p50 291ms / p95 563ms)**, **`gemini-decision-1` 100.0%(p50 311ms, 뒤집힘 0%)**, **`celeris-1.1-decision` 95.8%(p50 192ms / p95 743ms)** vs 순수 수치 `code-rule` 88.9%(자연어 `"불 쏘는 주술사부터"` `E4_1` 0점, 길목 대기 `E3_3` 0점) · `claude-haiku-5-5 low` 95.8%(p50 2895ms).
+- 선택지 10개(`c1..c10`) 확장 시에도 전용 결정모델 3종 모두 **100.0% · 뒤집힘 0건 · p50 195~290ms** 유지.
+- 함정 검증: `T-2` `"유인"` 어휘 편향 추가 애드 0/8(100% 교전 전환), `T-5` 적 잔존 시 조기 `done` 0/10(정리 후 종료 10/10). **`T-3` 4인 동시 스냅샷 실험에서 C# 공유 선점 장부(`claimed_by`) OFF 시 3종 모두 `1/3` 단일 적 쏠림 → ON 시 3종 모두 `3/3` 완전 분산**이 입증되어 C# 원자적 타깃 선점 장부가 필수 요건으로 확정됨.
+- 무보정 E2E 연동(1단계 실출력 → 2단계 8스텝): `S-A` 스텝 통과율 91.7~95.8%(에피소드 83.3~91.7%), `S-B` 91.7%(에피소드 91.7%, `gpt`·`gemini` 100%).
+
+다음: 사용자에게 1·2단계 오프라인 시뮬레이션 결과를 보고하고, 실제 제품 설계·구현 착수 여부와 범위(7개 원자 핸들 + C# 짝 코드 자동 보완 + 공유 타깃 선점 장부 + 결정모델/Haiku 폴백 주기 정책)를 맞춘다.
+
+
+
+## 2026-12-31T04:03:04.349Z · 작업 브랜치: 표층-결정모델-정밀행동
+
+요약: 보스전 단일 슬롯(ActiveTactic) 충돌 방지 확인 및 3인 백지 탐색 종합: 무(無)코드 자연어 직결 구조 + 3대 고가치 활용처(전술교전·0.25초 채팅 몸반사·능동 동행) 도출
+대화: antigravity:736809e3-9019-4e3b-8238-c49ae0b015b4
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\README.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\탐색-종합.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\결과.md`
+
+사용자와 적용 경계를 재정렬(기계적 일반 절차 대체는 제외, 실시간 변화×자연어 의도 국면에 집중, 보스전은 `AICombatScriptSkill.Boss.cs`의 단일 `ActiveTactic` 슬롯 통합으로 충돌 방지 확인)하고, `research` §2에 따른 3인 백지 독립 탐색 결과를 원문 코드와 대조해 `탐색-종합.md` 및 `README.md`에 정리했다.
+
+### 3인 독립 탐색 + 원문 코드 대조 핵심 결론
+1. **현행 코드의 근본 단절(`AIPlanner.cs:612-615,2043`)**: 표층이 매 턴 생성하는 자연어 `why`가 `S.PlanWhy`에 저장되지만 `exploreDir` 1곳 외 25개 목표·전투·`bossTactic`·`moveTactic`·동행에서 99% 버려지고 있었다.
+2. **표층 `codes: [...]` 수동 조합보다 더 나은 구조**: 결정모델이 10개 보기(`c1..c10`)에서도 100% 정확도(0.19~0.29초)를 보였으므로, 표층은 코드 배열을 전혀 외우거나 조합하지 않고 **자연어 의도(`why`/선택 1줄 `intent`/호스트 채팅)만 그대로 전달**하며, **C#이 현재 국면(일반 교전 / 보스 `ActiveTactic` / 동행 정지 / 호스트 발화 직후)에서 물리적으로 유효한 실존 개체·좌표 후보 5~10개만 자동 생성**하면 `brief.md` 비대화 0·표층 코드 누락 0이 달성된다.
+3. **3인 만장일치 고가치 활용처**: ① 전술 교전·유인·돌파 & 보스 `ActiveTactic` 실존 개체화(+4인 공유 선점표), ② **호스트 채팅 0.25초 선(先) 몸 반응·후(後) 말풍선 반사신경**(`OnHostSaid` 4~15초 동결 해소, `goal_rev` 불변 단기 오버레이), ③ **능동 동행 윙맨**(`AIBrain.Candidates.Follow.cs:248` 3칸 내 멍때리기 해소 — 동행 자연어 의도에 따라 횃불·합동채굴·망보기·조용히 호위 0.25초 분기).
+
+다음: 사용자에게 3인 독립 탐색 종합(무코드 자연어 직결 구조 + 만장일치 활용처 3곳)을 보고하고, 어느 구조·활용처부터 채택할지 결정받는다.
+
+
+
+## 2026-12-31T04:43:46.087Z · 작업 브랜치: 표층-결정모델-정밀행동
+
+요약: 군집의 어머니(HP 64,799) 패배원인 기반 보스전 시뮬 완료(418회): 현행 C#(57s 전멸)·표층단독(81s 3인사망) 대비 심층 패배원인 연동+결정모델(75~87s 애벌레부화0·사망0 완승) 실증
+대화: antigravity:736809e3-9019-4e3b-8238-c49ae0b015b4
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\README.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\탐색-종합.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-군집의어머니-결정모델-시뮬레이션\결과.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-군집의어머니-결정모델-시뮬레이션\sim-boss-stage1.mjs`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-군집의어머니-결정모델-시뮬레이션\sim-boss-stage2.mjs`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-군집의어머니-결정모델-시뮬레이션\stage1-results.json`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-군집의어머니-결정모델-시뮬레이션\stage2-results.json`
+
+사용자 지시에 따라 3인 독립 탐색 안건(무코드 자연어 직결·0.25초 채팅 몸반사·능동 동행)은 추후 검토용으로 보류 저장(`탐색-종합.md`, `README.md` Open Gaps)하고, 실제 `longplay1218` 월드의 `군집의 어머니`(`LarvaHiveBoss`, HP 64,799, `(299,-32)`) 4회 패배 기록(`claude/strategy-memos.jsonl:m87,m103`)과 팔색석 보강 직후 4인 실스펙을 바탕으로 보스전 2단계 오프라인 시뮬레이션(총 418회 라이브 호출, API 오류 0건)을 완료했다.
+
+### 1. 1단계 — 패배 원인 인지 주체별 코드 조합 격차 (27회)
+- **`1-A` (표층 단독 — 평시 요약 1줄만 보유)**: 최근 `downs`가 해안 거품 게 사망에 밀려 동쪽 함정·산성 포화 원인을 모르므로, 브리지 실파티 4인 기준 괭이 보유자(`Claude`·`Grok`)의 `hoe_acid` 채택 **0/2(0%)**, `hold_west_lane` **1/4(25%)**에 그치고 4인 모두 알·쫄 코드를 중복 선택(65.8%).
+- **`1-B` (심층 `m103` 패배 원인 → `[심층 생각]` 블록 전달 → 표층 조합)**: 표층 3모델 **12/12(100.0%)** 전원 `hold_west_lane`·서쪽 `anchor`·괭이 보유자 한정 `hoe_acid`(6/6, 미보유 오배정 0)·원거리 알 저격 vs 근접 본체/쫄 분화 완성.
+- **`1-C` (심층 직접 4인 일괄 기획)**: `claude-opus-5-6` 100%(6.3s) · `gemini-4-neon` 100% · `gpt-6.2-sol` 87.5%(평균 95.8%), 초기부터 4인 사다리꼴 산개 `anchor`(`294,-31`·`295,-33`·`290,-29`·`290,-35`) 자발 배정.
+
+### 2. 2단계 — 보스전 위기 판정(Part A, 24회) 및 4인 실전 에피소드(Part B, `Run-0 ~ Run-4`)
+- **Part A**: `d1.3-ultra` **24/24(100%, p50 311ms, 뒤집힘 0)** · `celeris-1.1-decision` **24/24(100%, p50 199ms)** · `gemini-decision-1` **24/24(100%, p50 337ms)** vs 현행 C# 보스 공식 **9/24(37.5%, 위험 선택 14회)**.
+- **Part B (동일 보스 패턴, HP 64,799)**:
+  - `Run-0` (현행 C# 기본): **57초 전원 전멸**, 잔여 HP 27,699(42.7%), 부화 애벌레 11마리, 동쪽 함정 고립 46스텝 (12/30 실기 패배 재현).
+  - `Run-1` (`표층 단독 1-A` + `d1.3-ultra`): **81초 실패(3인 동쪽 고립 사망·1인 철수)**, 잔여 HP 13,723(21.2%), `hoe_acid` 0회로 서쪽 산성 포화 → 동쪽 65스텝 고립 → 물약 32/32 전량 소진.
+  - `Run-2` (`심층→표층 1-B` + `d1.3-ultra`, p50 303ms): **75초 전원 생존 토벌 성공(잔여 HP 0)**, 부화 애벌레 **0마리**(알 53/55 격파), 괭이 청소 13회, 물약 3개.
+  - `Run-3` (`심층→표층 1-B` + `celeris-1.1-decision`, p50 197ms): **78초 전원 생존 토벌 성공(잔여 HP 0)**, 부화 애벌레 **0마리**, 물약 3개.
+  - `Run-4` (`심층 직접 1-C Opus` + `d1.3-ultra`, p50 294ms): **87초 무피해 토벌 성공(잔여 HP 0)**, 알 67/67 격파, **동쪽 고립 0스텝 · 물약 0개**.
+- **필수 엔지니어링 규칙 확인**: ① 조건부 펼침 후 유효 보기 1개(`choices.Count == 1`, 전체의 ~25%)일 때 결정모델 API(>=2 필수) 호출 대신 0ms 로컬 즉시 반환 필수, ② 공유 선점(`claimed_by`)을 알뿐 아니라 산성 바닥 청소(`hoe_acid`)에도 적용, ③ 60fps 하드 회피·물약·`ResetRadius`는 기존 보스 엔진 하부 독점 유지.
+
+다음: 사용자에게 군집의 어머니 2단계 시뮬레이션 결과(Run-0~4 전멸 vs 무사 토벌 대조)를 보고하고, 보스전 ActiveTactic 확장부터 실제 제품 설계·구현에 착수할지(일반 필드 정밀행동 포함 범위 및 1-B vs 1-C 전달 방식) 정한다.
+
+
+
+## 2026-12-31T05:46:03.639Z · 작업 브랜치: 표층-결정모델-정밀행동
+
+요약: 다각도 입도·개방성·무수정 직결 시뮬레이션 완료(1,379회+): 세부 전체개방(15~18보기)의 연속 틱 단계 꼬임 대비 타깃 바인딩 큰 범위 스크립트(G3a, 6~8보기) 3모델 전원 100%·무코드 보스전 부활 및 81s 무물약 토벌 실증
+대화: antigravity:736809e3-9019-4e3b-8238-c49ae0b015b4
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\README.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-다각도-입도비교-시뮬레이션\결과.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-다각도-입도비교-시뮬레이션\part1-granularity\part1-summary.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-다각도-입도비교-시뮬레이션\part1-granularity\sim-part1.mjs`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-다각도-입도비교-시뮬레이션\part1-granularity\part1-results.json`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-다각도-입도비교-시뮬레이션\part2-e2e-boss\part2-summary.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-다각도-입도비교-시뮬레이션\part2-e2e-boss\sim-part2.mjs`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-다각도-입도비교-시뮬레이션\part2-e2e-boss\part2-results.json`
+
+- 4각도 오프라인 라이브 시뮬레이션(총 1,379회+ 호출, API·파싱 오류 0건, CoreKeeperModSDK·AIPlayers 수정 0줄) 완료 및 종합 개요(`README.md` §1~§4) 최상단 결론 갱신.
+- [Angle A & B: 입도 4종 × 동일 화면 5의도 조향 × 6/12/18 보기 확장·6연속 틱 꼬임(648회+)]:
+  - 비전투 잡템(광맥·상자·드롭템·조기 done) 유혹 낚임은 18개까지 열어도 3종 결정모델 모두 0.0%였으나, 17~18개 세부 원자행동을 매 틱 전부 여는 `G1_flat_all`은 고정된 `why` 아래 마이크로 단계(`poke_lure`/`move_spot`/`engage_one`) 동사 경계 혼동으로 `celeris-1.1-decision` 6틱 완주율 0.0%(평균 3.5 Flaps) 및 꼬리 지연 p95 최대 +74% 상승이 관측됨.
+  - 타깃 미바인딩 순수 스크립트(`G2`, 7보기)는 같은 범주 내 비기본 개체 지목 한계로 76.7~86.7%에 묶이고, 2단 호출(`G3b`)은 1단 추상 문구 조기 분기 손실로 지연 2배(389~651ms)이면서 정확도(83.3~96.7%)가 오히려 하락함.
+  - C# 3~5초 큰 범위 행동 스크립트에 대표 실존 타깃(다중 위협 공존 시 보조 타깃 1~2개 추가, 상한 8개)을 동적 바인딩하고 3초 래치+이벤트 인터럽트를 결합한 `G3a_coarse_bound`가 `d1.3-ultra`·`celeris-1.1-decision`·`gemini-decision-1` 3모델 전원 Angle A 100.0%(90/90)·뒤집힘 0.0%·6연속 틱 완주 100.0%(Flap 0)·p50 199~344ms로 전 지표 단독 1위를 기록함.
+- [Angle C & D: `brief.md` 0줄 수정 무코드 E2E 및 `군집의 어머니` 무코드 재대결(731회)]:
+  - Angle C 야전 E2E에서 `NoCode-CoarseBound`(평균 6.7보기)가 `celeris` 100.0%(30/30)·`d1.3-ultra` 93.3%(28/30, 뒤집힘 0%)로 기존 수동 `codes`(91.7~95.8%)를 프롬프트 수정 0줄로 달성·상회한 반면, 세부 원자 `NoCode-FlatAll`(15.6보기)은 90.0% / 86.7%(뒤집힘 13.3% / 10.0%)로 열화됨. `gpt-6.1-terra`가 현행 `brief.md` 3·5행 문구 때문에 `why`에서 세부 전술을 생략(4/7)하는 현상은 C# `S.PlanWhy` + 직전 `say` + 열린 호스트 지시 1줄(`host_orders[0]`) 병기로 E2E 10/10(100%) 복구 확인.
+  - Angle D `군집의 어머니` 재대결에서 심층 메모 없는 표층 단독 `Run-NC1`(`d1.3-ultra`)이 기존 수동 `codes` `Run-1`(3사망·부화 20·동쪽 고립 65스텝) 대비 사망 0명·부화 0마리(알 66/66 격파)·보스 HP 95.2% 절삭(잔여 3,117)으로 부활했고, 심층 연동 `Run-NC3`(`celeris`)는 81초 무물약(0개)·무사망 완승 토벌을 달성함. `Run-NC2`(`d1.3-ultra`, 잔여 4.8%)에서 포착된 앞 순번 근접 딜러의 알 선점 역전은 C# 공유 선점 루프를 `원거리 주무기 → 근접 주무기` 순으로 평가하고 `[심층 생각]` 유의점 1줄을 헤더에 직결해 해결하기로 정리함.
+
+다음: 사용자에게 4각도 시뮬레이션 결과(G3a 타깃 바인딩 큰 범위 스크립트 + 무코드 자연어 직결 확정)를 보고하고, 실제 모드 개발기획 착수 범위(1차 보스전 우선 vs 보스전+일반 필드 동시 설계)를 정한다.
+
+
+
+## 2026-12-31T06:52:13.291Z · 작업 브랜치: 표층-결정모델-정밀행동
+
+요약: 구현 범위·모델 기준 확정: Haiku 제외, 0.2~0.3초 전용 결정모델(DECISION_WAYS) 기반 '표층 코드 조립(tactic) → 실시간 선택 실행' 정밀행동 단독 구현으로 범위 고정(광역 확대안은 후속 후보로 보관)
+대화: antigravity:736809e3-9019-4e3b-8238-c49ae0b015b4
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\README.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\결과.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-다각도-입도비교-시뮬레이션\결과.md`, `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\brief.md`, `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\protocol.mjs`, `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\llm\table.mjs`
+
+- 사용자 범위·모델 기준 확정 반영 및 개요(`README.md` §1~§4) 갱신:
+  1) 이번 브랜치(`표층-결정모델-정밀행동`)는 본래 목적대로 '표층이 행동 코드를 조립(`tactic: { intent, codes, anchor? }`)해 내려보내고 전용 결정모델이 선택·수행하는 일반 필드 정밀행동'만 구현한다.
+  2) 오늘 추가 탐색·시뮬레이션한 광역 확대안(무코드 전체 상시 개방 G3a, 보스전 패배원인 연동 확장, 호스트 채팅 0.25초 반사, 능동 동행)은 추후 확대 후보로 문서에 보전하고 이번 구현 범위에서는 제외한다.
+  3) `claude-haiku-5-5` 등 느린 채팅모델 기준·폴백을 완전히 제외하고, 즉각 응답(0.2~0.3초)이 나오는 전용 결정모델(`DECISION_WAYS`: `d1.3-ultra`, `celeris-1.1-decision`, `gemini-decision-1`) 전용으로 설계한다(결정모델 미준비 시 브리지 호출 없이 기존 C# 0ms 기본 동작 유지).
+- 제품 지식그래프(`pol.behavior-roles`, `pol.llm-constraint-light`, `F.llm-goal`) 및 현행 원문(`brief.md`, `protocol.mjs` `normalizeRetreat`, `AIPlanner.cs`, `table.mjs`, `preflight.mjs`, `AIBrain.CombatScript.cs`) 대조 완료.
+
+다음: 사용자와 정밀행동 구현의 문제·목표·조건·유저플로우(지금→바뀐 뒤) 및 2가지 세부 선택(7종 코드 카탈로그·기본 결정모델 d1.3-ultra)을 최종 확인한 뒤 기획(PRD·그래프 패치) 및 2단 개발기획·백지 리뷰·구현에 착수한다.
+
+
+
+## 2026-12-31T08:26:01.022Z · 작업 브랜치: 표층-결정모델-정밀행동
+
+요약: 최종 합의(키 연결 시 자동 활성·미연결 시 완전 숨김, 별도 on/off 없음, celeris 기본·과설계 금지, 장비 기반 10부품) 확정 및 격리 워크트리 개설
+대화: antigravity:736809e3-9019-4e3b-8238-c49ae0b015b4
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\README.md`
+
+- 사용자 최종 합의("그래"):
+  1) 별도 on/off 스위치·명령을 두지 않고, 설정된 정밀행동 결정모델 API 키가 준비(`ready`)되어 있으면 자동 활성, 키가 없으면(`forget` 포함) 표층 보고·설명서에서 완전 숨김(0줄·0호출).
+  2) 기본 모델은 `celeris-decision` (`celeris-1.1-decision`, 설정에서 `liquid-decision`·`gemini-decision` 변경 가능, Haiku 등 채팅 방식 제외), 100% 목표 과설계 없이 단순하게 구현.
+  3) 내 현재 장비(근접 무기·원거리 무기·괭이)로 가능한 동작 부품(일반 교전·위험길 돌파·보스전 포괄 10가지)만 표층에 표시하고 조립·발동 판단은 표층 지능에 위임.
+- 공식 기준 커밋 `bd90e03a92196876e8d5303d381013f5a0613121`에서 격리 워크트리 `C:\Dev\CoreKeeperModSDK-precision-tactic-1231` (`precision-tactic-1231` 브랜치) 생성 및 기획·개발기획 착수.
+
+다음: 격리 워크트리(CoreKeeperModSDK-precision-tactic-1231) 기준으로 PRD·그래프 패치 작성 후 백지 개발기획 및 Gate 1 계획 검수를 거쳐 구현한다.
+
+
+
+## 2026-12-31T09:09:33.481Z · 작업 브랜치: 표층-결정모델-정밀행동
+
+요약: PRD·그래프 패치·개발기획 및 Gate 1 독립 계획 검수(Opus·Astra) 보정 완료, 격리 워크트리 아스트라 1차 구현 기동
+대화: antigravity:736809e3-9019-4e3b-8238-c49ae0b015b4
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\README.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-구현\PRD.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-구현\그래프-패치.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-구현\개발기획.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-구현\브리프-1차.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-계획검수\검수자-opus.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-계획검수\검수자-astra.md`
+
+- PRD(`PRD.md`)·그래프 패치(`그래프-패치.md`) 작성 후 백지 서브에이전트(`89924005`)로 Tier 2 공식 개발기획(`개발기획.md`) 수립 완료.
+- Gate 1 백지 독립 계획 검수(Opus `claude-opus-5-6` `xhigh` 8건 + Astra `gpt-6.3-astra` `xhigh` 17건) 병렬 수행 및 실제 코드·정적 테스트 불변식 전량 반영:
+  1) 모드 `/v1/health` 비동기 프로브 및 `/v1/plan` envelope 최상위 키 추가를 제거하여 `protocol.test.mjs`(`ENVELOPE_KEYS`)·`hub.test.mjs` 100% 보존 + 브리지 단일 게이트(`secrets.dat` `mtimeMs` 핫리로드 포함)로 단순화.
+  2) `CombatKitTests.cs:220` 화이트리스트(`AIBrain.CombatScript.cs` 무부작용 `Pick`/`PickRangedQuiet` 래퍼), `RW6-14`(`AIReportGather.cs:313` 수집), `RW6-12b`(`"sleep"` 직전 배치), `SrcCut.cs` 단독 컴파일(`Core/AIPrecisionTactic.cs` `AIPrecisionTacticRuntime`만 참조) 안전 확보.
+  3) 일반전/다수전 `BossHoe` 인라인 괭이질 유지(`_precisionHoeActive`) 및 최종 출력 단계 1층 회피(`Dodging`/`RangeOver`) 보존, 다수전 `_mm.TargetId`/`GuardSwitch` 및 보스전 우선 표적 개체 주입·`SafeRadius - 0.5f` 클램프·유효 래치/대기 중에만 `AIBossTacticClient` 억제 확정.
+  4) `AIPlanner.StepResult.cs:134,290` 계획 종료 훅, `ApplyHold(..., PlanAnswer an)`, `CombatEntityKey`(`Index`+`Version`) 재검증 반영.
+- 격리 워크트리(`C:/Dev/CoreKeeperModSDK-precision-tactic-1231`)에서 `astra-implement` 절차에 따라 `gpt-6.3-astra`(`high`) 1차 코드 구현 기동 완료.
+
+다음: 아스트라 1차 구현 완료 후 diff 점검 및 resctl 차례(unity,gates)를 받아 컴파일·단위 시험 검증, 실환경 연동 검증 및 Gate 2 후보 대조 검수를 진행한다.
+
+
+
+## 2026-12-31T09:45:58.545Z · 작업 브랜치: 표층-결정모델-정밀행동
+
+요약: 아스트라 1차 구현 및 정적·하네스 6건 보정 완료, unity,gates 차례(L-85e3d1e4) 확보 및 전체 gates.sh --unity 기동
+대화: antigravity:736809e3-9019-4e3b-8238-c49ae0b015b4
+참조파일: `~/work/2026-12/2026-12-31-표층-결정모델-정밀행동-시뮬레이션/README.md`, `~/work/2026-12/2026-12-31-표층-결정모델-정밀행동-구현/PRD.md`, `~/work/2026-12/2026-12-31-표층-결정모델-정밀행동-구현/그래프-패치.md`, `~/work/2026-12/2026-12-31-표층-결정모델-정밀행동-구현/개발기획.md`, `~/work/2026-12/2026-12-31-표층-결정모델-정밀행동-구현/결과-1차.md`, `~/work/2026-12/2026-12-31-표층-결정모델-정밀행동-구현/브리프-보정1.md`, `~/work/2026-12/2026-12-31-표층-결정모델-정밀행동-구현/결과-보정1.md`
+
+아스트라 1차 구현(42개 추적 파일 수정 + 6개 신규 파일, 브리지 오프라인 단위 시험 16/16·compile-check·prompt-compare·PrecisionTacticTests 통과) 후 coretests-1.log에서 확인된 기존 정적·하네스 항목 6건(render-writes의 PrecisionTacticJson.CodeArray LINQ 제거, FarDestTests FDS6 FastWalk 2인자화, WalkStage3bTests W3B-1 IsWalkSkill 전환, CombatShootTests/CombatShoot2Tests 원문 호출 순서 복원, ExecutionTests ApplyHold 기본값·OnPlanSuccess 런타임 위임·AIPlanner.PrecisionTactic.cs 포함)을 동일 아스트라 세션(01a2cb5b-0ead-74a3-9f89-c06456e09d03) resume으로 보정 완료했다. 개요 문서 README.md 현황을 갱신하고 resctl unity,gates 차례(L-85e3d1e4)를 확보해 전체 gates.sh --unity 검증을 기동했다.
+
+다음: gates.sh --unity(L-85e3d1e4) 통과 확인 및 자원 반납 후, 격리 브리지 실환경 연동 검증(키 미연결 무노출·celeris 라이브 /v1/precision-tactic·핫리로드)과 워크트리 커밋, Gate 2 후보 대조 검수(Astra xhigh + Opus xhigh)를 실행한다.
+
+
+
+## 2026-12-31T10:42:45.396Z · 작업 브랜치: 표층-결정모델-정밀행동
+
+요약: 1차 gates --unity(115/115)·실환경 celeris 검증 통과 및 Gate 2 독립 검수(Opus·Astra) 10건 보정 완료, 최종 gates --unity 기동
+대화: antigravity:736809e3-9019-4e3b-8238-c49ae0b015b4
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\README.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-구현\gates-unity-2.log`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-구현\실환경-검증-결과.json`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-후보검수\검수자-opus.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-후보검수\검수자-astra.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-구현\브리프-보정2.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-구현\결과-보정2.md`
+
+1차 후보(fe95240cb)에서 gates.sh --unity 전체 115/115 통과(failed gates: 0) 및 격리 브리지 실환경 라이브 celeris-1.1-decision 연동 검증(키 미연결 not_ready·핫리로드 ON·보스전/유인 실호출 183ms 응답·forget celeris 핫리로드 OFF)을 완료했다. 이어서 Gate 2 독립 후보 대조 검수(Opus xhigh 8건 + Astra xhigh 15건)에서 공통 검출된 런타임 경계 결함 10건(MoveDest 기반 slip_past 실제 목적지 조회, 비전투 생존 안전선 MinPotions 및 동료 보호 precision-watch 교전 진입, 비전투 실패 2.5초 쿨다운, 일반전 표적 전환 전조 회피 순서 및 Bait 보호, 다수전 GuardOnly NoTarget 재계산, 보스전 Step 전 동일 프레임 표적 주입 및 EvadeHazard 회피 보존, 정밀 괭이질 완료 정산 유지, 이동 중 2.5칸 타일 재검증 완화 및 poke_lure 사거리/차폐 투사체 정합, 키 삭제 시 /v1/plan 응답 경유 단일 보기 자동 해제 및 타임라인/멀티턴 기록 무흔적 정제, 미사용 GoalRev·중복 타일 파싱·취약 테스트 정리)을 아스트라 세션(01a2cb5b-0ead-74a3-9f89-c06456e09d03)으로 보정 완료하고(Node 시험 5종 통과), resctl unity,gates 차례(L-0933ffa8)를 받아 최종 gates.sh --unity 재검증을 기동했다. 개요 문서 README.md 현황도 함께 갱신했다.
+
+다음: 최종 gates.sh --unity(L-0933ffa8) 통과 확인 및 자원 반납 후, 실환경 브리지 연동 검증을 재확인하고 격리 워크트리(precision-tactic-1231)에 최종 커밋한 뒤 사용자에게 결과를 보고한다.
+
+
+
+## 2026-12-31T11:16:25.250Z · 작업 브랜치: 표층-결정모델-정밀행동
+
+요약: 정밀행동(tactic) 최종 구현·Gate 2 보정·gates --unity(115/115)·라이브 celeris 실환경 검증 완료 (precision-tactic-1231 9d37a1d5f)
+대화: antigravity:736809e3-9019-4e3b-8238-c49ae0b015b4
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\README.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-구현\PRD.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-구현\그래프-패치.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-구현\개발기획.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-구현\결과-보정2.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-구현\gates-unity-4.log`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-구현\실환경-검증-결과.json`
+
+Gate 2 독립 검수 보정 10건과 CBH 정적 표현 정합을 반영한 최종 후보를 격리 워크트리(C:/Dev/CoreKeeperModSDK-precision-tactic-1231, 브랜치 precision-tactic-1231, 커밋 bd90e03a9..9d37a1d5f, 52개 파일 +1915/-99)에 커밋하고 모든 검증을 완료했다. (1) 최종 gates.sh --unity 전체 115/115 게이트 통과(failed gates: 0, core-tests 17561/17561, execution-tests 1027/1027, unity-compile 오류 0) 후 resctl 차례(L-0933ffa8)를 정상 반납했다. (2) 격리 브리지 실환경 검증(verify-live-bridge.mjs) 재실행으로 키 미연결 시 precision_tactic: false·not_ready, celeris_key 연결 시 무재시작 핫리로드 ON 및 라이브 celeris-1.1-decision 실제 응답(보스전 hoe_hazard·유인 후퇴 move_spot 187ms, jsonl 기록), 채팅 모델 설정 거부, setup.mjs forget celeris 즉시 OFF를 재확인했다. (3) 공식 저장소(C:/Dev/CoreKeeperModSDK) 무변경을 확인하고 개요 문서 README.md를 완료 상태로 갱신했다.
+
+다음: 사용자 확인 후 관리-일정 브랜치를 통해 공식 합침·정식 설치·브리지 재기동·지식그래프 재생성(merge + graph)을 진행하거나 인게임 실기 확인으로 넘어간다.
+
+
+
+## 2026-12-31T11:39:37.081Z · 작업 브랜치: 관리-일정
+
+요약: 표층-결정모델-정밀행동(9d37a1d5f) merge-and-install L-cc5c7e6a + graph Q-1c2204cb 배정 완료
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`표층-결정모델-정밀행동`(`precision-tactic-1231`, `9d37a1d5f`, 52파일 C#+브리지+셋업+시험, `gates.sh --unity` 115/115 통과)의 합침 요청을 받아 `merge-and-install` + 브리지 재기동 차례 `L-cc5c7e6a`와 후속 `graph` 우선 예약 `Q-1c2204cb`를 즉시 배정하고 브랜치 대화에 통보했다.
+
+다음: 표층-결정모델-정밀행동(9d37a1d5f) merge-and-install L-cc5c7e6a 진행 중 · 후속 graph Q-1c2204cb 예약 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-31T11:45:15.888Z · 작업 브랜치: 표층-결정모델-정밀행동
+
+요약: 공식 ai-character 합침(9d37a1d5f)·정식 설치·정식 브리지 재기동(node:38532) 완료 및 후속 graph 차례(L-42400b59) 착수
+대화: antigravity:736809e3-9019-4e3b-8238-c49ae0b015b4
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\README.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-구현\PRD.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-구현\그래프-패치.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-구현\개발기획.md`, `C:\Dev\live-run\merge-precision-tactic-1231\out\commands.txt`
+
+사용자 합침 승인("응", 2026-12-31 20:37 KST) 후 관리-일정에서 merge 차례(L-cc5c7e6a, 후속 graph 예약 Q-1c2204cb)를 배정받아 공식 CoreKeeperModSDK(ai-character)에 bd90e03a92196876e8d5303d381013f5a0613121..9d37a1d5fb8079372e0cbbaa3529e0a215dca860(2커밋 fe95240cb·9d37a1d5f, 52파일 +1915/-99)을 ff-only로 합쳤다. 이어서 기존 모드 설치본 667파일을 백업하고 Unity 6000.0.59f2 HeadlessSdk.BuildAndInstall로 정식 설치(rc=0, minFreeMB=2526, error CS=0, Scripts diff=0, install-mark commit=9d37a1d5fb8079372e0cbbaa3529e0a215dca860, dirty=false, sources=5369af6c261b5a7d:666)를 완료한 뒤 Unity 부수 수정 파일을 원복했다. 정식 브리지를 재기동(옛 node:58648/ps:58016 -> 새 node:38532/ps:32740, /v1/health 200 ok:true 4/4 ready, precision_tactic:false, *.on 마커 보존)하고 commands.txt를 작성한 뒤 L-cc5c7e6a를 정상 반납하고 관리-일정에 보고했다. 이어서 후속 graph 차례(Q-1c2204cb -> L-42400b59)를 인수했다.
+
+다음: graph 차례(L-42400b59)에서 9d37a1d5f 기준 코드층 재고정 및 문서층 패치(그래프-패치.md)·재생성·검증(경고 0·신규 미분류 선 밖 코드 0·stale []·byte-identical)을 완료한 뒤 L-42400b59를 반납하고 관리-일정 및 사용자에게 최종 완료를 보고한다.
+
+
+
+## 2026-12-31T11:45:47.295Z · 작업 브랜치: 관리-일정
+
+요약: 표층-결정모델-정밀행동(9d37a1d5f) 공식 합침·정식설치·브리지 재기동(node:38532) 확인 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`표층-결정모델-정밀행동`(`9d37a1d5f`, `precision-tactic-1231`, 52파일)의 공식 합침·정식 설치(rc 0·error CS 0·Scripts diff 0·dirty:false, 기록 `C:/Dev/live-run/merge-precision-tactic-1231/out/commands.txt`)·정식 브리지 재기동(`node:38532`, `ps:32740`, `/v1/health` 200 `ok:true` 4/4)·`merge`(`L-cc5c7e6a`) 반납 및 열린 연계계획 0건 보고를 받아 일정판을 갱신했다. 현재 `L-42400b59`로 지식그래프 재고정 진행 중이다.
+
+다음: 표층-결정모델-정밀행동(9d37a1d5f) graph(L-42400b59) 진행 중 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-31T11:57:37.801Z · 작업 브랜치: 농사-씨앗꺼내기-수정
+
+요약: 12-31 자유실기 로그 원문 재확인(사용자 요청): 씨앗 24회 116개 꺼낸 수=심은 수 / 12-30 수정(E2·2B)이 다룬 상황은 안 나옴(실증 아님) / 1231-F1 원인 확정 / 분석 문서에 없던 '빈 밭 40분' 발견 / 코드 수정 전
+대화: claude:2ab2fd7e-1633-471e-ae5d-9a837b9825a1
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\지식그래프\기획\미결.md`, `C:\Dev\live-run\freeplay-20261231-bd90e03a9\after\Player.log`, `C:\Dev\CoreKeeperModSDK\Assets\AIPlayerSpike\Scripts\AIFarm.Skills.cs`
+
+자유실기 분석 문서를 `C:/Dev/live-run/freeplay-20261231-bd90e03a9/after/Player.log` 원문과 대조했다. 코드는 고치지 않았다.
+
+- **씨앗 꺼내기**: 완료 24회, 합 116개. 농사마다 꺼낸 수와 심은 수가 맞음(가방에 16개 있을 때 11개만 꺼내 27칸 심은 경우 포함). 전투로 취소된 1회는 다시 꺼냄.
+- **앞 기록 정정**: 1a73f와 분석 문서의 "U.farm-seed-need-live 완전 실증"은 넘친 표현이다. 미결의 네 경우(여러 멤버 동시 꺼내기, 구역 지정 farm, 계획 없는 기지, 작물별 구역 없는 계획에서 섞어 심기·일부 지정)는 이 판에 나오지 않았다. 이 판의 밭 계획은 작물마다 구역(beds)이 있었다. 그래서 c64a899d1이 고친 두 결함은 게임에서 아직 확인하지 않은 상태다. 미결은 닫지 않는다.
+- **U.farm-last-seen-live**: (1) 농사 시작마다 할 일이 있었고 헛걸음 없음. (2) 오래 비운 뒤 복귀 4번 모두 익었을 것으로 센 칸 수가 실제와 같음(26·26·37·35). 익는 때는 112초 이탈 1건에서 예측 3396.1s, 실제 3395.4s. (3) 월드 나갔다 재입장은 안 나옴.
+- **1231-F1 원인**: AIFarm.Skills.cs의 HeldItem이 심을 씨앗 칸의 수량을 `seed.amount == remaining`으로 정확히 비교한다. 심기를 시작한 뒤 떨어진 씨앗이 같은 칸에 +1 되면 None이 되고, Hand가 "씨앗이 떨어짐"으로 실패 처리한다. 3건 모두 0.2~0.4초 뒤 다시 골라 심었다. 설치본 bd90e03a9와 지금 공식 코드가 이 부분은 같다.
+- **새로 본 것(빈 밭 40분)**: t=4872 Gemini가 mode=harvest로 거둔 뒤(4915.9 끝) t=7333 ChatGPT가 농사를 시작할 때까지 약 40분 동안 심을 수 있는 37칸이 비어 있었다. 상자 씨앗은 938~983개. 그동안 보고 259건(밭 근처 97, 멀리 162)에 빈 칸이 실렸으나 네 AI의 답에서 다시 심자는 말은 없었다. 왜 고르지 않았는지는 확인하지 않았다.
+- **1231-F2**: 농사 끝 문구에 "바닥 고르기 남은 11칸을 지금 할 수 없음(삽 없음)". 보고의 farm.plan에는 "바닥 고르기 남은 11칸(Sea)"만 있고 삽이 필요하다는 말이 없다(t=5371 보고에서 확인).
+- N2(젖은 밭 물주기): 물 주기 57번 완료, 1번은 전투로 취소, 막힘 없음. 뿌리를 쳐서 거둔 일은 0번이라 뿌리개 0.3초는 볼 수 없었다.
+
+다음: 사용자 답 대기: 1231-F1(씨앗 +1 흡수 시 심기 실패) 작은 수정과, 거두기만 하고 40분 비워 둔 밭의 원인 조사를 시작할지. E2·2B의 게임 확인은 다음 자유실기 로그에서 계속 본다.
+
+
+
+## 2026-12-31T12:00:04.393Z · 작업 브랜치: 농사-씨앗꺼내기-수정
+
+요약: 빈 밭 40분 원인 조사(사용자 "1번 조사부터"): 거두기만 고른 뒤 심기를 아무도 안 이음, 12-30 3차에도 같은 과정으로 57분 / 끝 보고가 '모두 할 칸 없음'이라 하고 안내문에 이어 심기 말이 없음 / 고칠 안 제시, 사용자 답 대기
+대화: claude:2ab2fd7e-1633-471e-ae5d-9a837b9825a1
+참조파일: `C:\Dev\live-run\freeplay-20261231-bd90e03a9\after\Player.log`, `C:\Dev\live-run\freeplay-20261230-r3-68835828d\after\Player.log`, `C:\Dev\CoreKeeperModSDK\Assets\AIPlayerSpike\Scripts\AIFarm.cs`, `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\brief.md`
+
+코드는 고치지 않고 로그와 안내문만 읽었다. 1231-F1(씨앗 +1 심기 실패)도 아직 고치지 않았다.
+
+**본 것**
+- 12-31 판: t=4872 Gemini가 `farm mode=harvest where=farm`을 고름(출발 전 준비 시간에 거둠) → 4915.9 끝 → 원정 출발. 이후 7333까지 농사 없음. 7333 ChatGPT "기다리는 동안 비어 있는 공용 밭을 돌본다".
+- 12-30 3차 판(68835828d): t=3111.9 Gemini가 같은 `farm mode=harvest where=farm` → 3125.7 끝(빈 칸 26) → 6539 ChatGPT "빈 밭을 돌본다"까지 약 57분. 두 번 모두 Gemini는 괭이·물뿌리개가 없었다.
+- 12-25~12-31 아홉 판 가운데 10분 넘는 빈 밭(보고 기준, 익은 것 없이 빈 칸 10+)은 이 두 번이고, 가장 긴 두 판이다.
+- 12-31 판에서 밭이 보이는 자리(15칸 이상)의 새 답(set/hold) 중 농사를 고른 수: 익은 칸이 있을 때 33 중 9, 익은 것 없이 빈 칸 10+일 때 93 중 1. 빈 밭 동안 AI들은 "더 할 일이 없어 대기", "제련을 기다린다"며 쉬었고 이유에 밭 말은 없었다. 물뿌리개·괭이가 있는 Grok·ChatGPT도 같았다.
+- 거두기 단계의 끝 보고(AIFarm.cs 1140 줄): "이 단계에서 확인한 밭 43칸 모두 할 칸 없음". 뒤쪽 밭 줄에는 "빈 칸 37"이 있다. '할 칸 없음'은 거둘 칸이 없다는 뜻인데 그렇게 읽히지 않는다.
+- brief.md 112: 수확을 고려하라는 말은 있고, 거둔 뒤 심으라는 말이나 mode 없는 farm이 거두기·심기·물 주기를 다 한다는 설명은 없다. 상자 씨앗을 스스로 꺼내 심는다는 말도 찾지 못했다(보고에는 가방 씨앗 "없음"으로 나옴).
+
+**추정**: 끝 보고 문구와 안내문 빠짐이 AI가 밭을 잊게 한 까닭이라는 것은 추정이다(시험하지 않음). 직접 원인(거두기만 고르고 잇지 않음)은 로그로 확인했다.
+
+**제시한 안**: A(권함) 거두기 끝 보고를 '거둘 칸은 없음, 빈 칸 N칸은 아직 안 심음, mode 없는 farm이 상자 씨앗을 꺼내 심음'으로 고치고 안내문에 같은 내용과 '기지에서 기다릴 때 빈 칸이 있으면 심기'를 한두 문장 더함. B 거두기 뒤 프로그램이 스스로 심기까지 함(확실하나 거두기만 하려던 AI의 뜻을 바꾸고 출발이 늦어짐).
+
+다음: 사용자 답 대기: 빈 밭 수정 A(끝 보고 문구+안내문)로 할지, 1231-F1(씨앗 +1 심기 실패)과 한 묶음으로 고칠지.
+
+
+
+## 2026-12-31T12:20:44.885Z · 작업 브랜치: 표층-결정모델-정밀행동
+
+요약: 지식그래프 9d37a1d5f 재고정·재생성(경고 0·신규 미분류 0·stale []·byte-identical) 완료 및 graph 반납·관리 보고 마감
+대화: antigravity:736809e3-9019-4e3b-8238-c49ae0b015b4
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\README.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-그래프-재생성\결과.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\지식그래프\README.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\지식그래프\제품그래프-사용법.md`, `C:\Dev\live-run\merge-precision-tactic-1231\out\commands.txt`
+
+graph 차례(L-42400b59)에서 9d37a1d5fb8079372e0cbbaa3529e0a215dca860 기준 지식그래프 코드층 재고정(codeFiles 664->667, B 기능 29->30 +POST /v1/precision-tactic) 및 문서층 패치(pol.behavior-roles·pol.llm-constraint-light·pol.combat-retreat-params·pol.combat-boss-flee·pol.hoe-floor-gather-clear·pol.llm-subscription, 신규 cand.precision-tactic-head-choices·U.precision-tactic-live, 신규 기능 앵커 73건 편입, LA-01/03/18/28·머리 표 갱신)와 전체 재생성·검증(B-1~B-6, S1~S9 전 단계 rc=0, 경고 0->0, 선 밖 코드 2098->2096 신규 미분류 0, stale [], officialMatchesSnapshot true, byte-identical)을 완료하고 L-42400b59를 정상 반납한 뒤 관리-일정에 최종 보고했다. 개요 문서 README.md도 공식 반영 완료 상태로 갱신했다.
+
+다음: 다음 인게임 플레이(일반 전투·보스전)에서 setup.cmd key celeris 등록 전후 무노출/자동 활성 동작과 정밀행동 체감(U.precision-tactic-live)을 확인하고, 격리 워크트리(CoreKeeperModSDK-precision-tactic-1231) 정리 및 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-31T12:21:05.659Z · 작업 브랜치: 관리-일정
+
+요약: 표층-결정모델-정밀행동(9d37a1d5f) 지식그래프 재고정 완료 반영 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`표층-결정모델-정밀행동`(`9d37a1d5f`)의 지식그래프 재고정 완료 및 `L-42400b59` 반납 보고를 받아 일정판을 갱신했다(`codeFiles 664→667`·B 기능 `29→30`·경고 0·신규 미분류 0·`stale: []`·`byte-identical`·전 단계 `rc=0`, 결과 `work/2026-12/2026-12-31-표층-결정모델-정밀행동-그래프-재생성/결과.md`). 공식 `ai-character`·정식 설치·정식 브리지(`node:38532`)·지식그래프 모두 `9d37a1d5f`로 완전 일치하며 활성 합침·대기 없음.
+
+다음: 활성 합침·대기 없음 (공식·정식설치·브리지·지식그래프 9d37a1d5f 완전 일치) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-31T12:56:40.234Z · 작업 브랜치: 농사-씨앗꺼내기-수정
+
+요약: 빈 밭 A안 + 1231-F1 수정 947402559(9d37a1d5f 위 1커밋, 사용자 "그렇게 하자"): core-tests 17,562 통과, 기록 장면 비교에서 ChatGPT·Grok 농사 선택 0/8→8/8(Claude 0/8 그대로) / gates --unity(L-fe188374)·astra 검수 진행 중, 합침 전
+대화: claude:2ab2fd7e-1633-471e-ae5d-9a837b9825a1
+참조파일: `C:\Dev\live-run\farm-replant-1231\replay.mjs`, `C:\Dev\live-run\farm-replant-1231\core-tests.log`, `C:\Dev\CoreKeeperModSDK-farm-replant-1231\Assets\AIPlayerSpike\Scripts\AIFarm.cs`, `C:\Dev\CoreKeeperModSDK-farm-replant-1231\Assets\AIPlayerSpike\Scripts\Core\AIFarmFlow.cs`, `C:\Dev\CoreKeeperModSDK-farm-replant-1231\Tools\ai-bridge\brief.md`
+
+작업 폴더 `C:/Dev/CoreKeeperModSDK-farm-replant-1231`(가지 farm-replant-1231).
+
+**바꾼 것**
+- AIFarm.cs EmptyFacts: 끝 글 '모두 할 칸 없음' → '거둘/심을/물 줄 칸 없음'. 거두기 끝이고 심을 빈 칸과 씨앗(가방 또는 상자)이 있으면 '보이는 빈 칸 N칸은 아직 심지 않음(mode 없는 farm이 가방·기지 상자의 씨앗으로 심음)'을 붙임.
+- brief.md: farm 줄 앞에 mode 없는 farm의 뜻과 harvest만 고르면 빈 채로 남는다는 말, hold 설명에 기지에서 쉬기 전 빈 밭을 보라는 말(농사 중인 동료가 없을 때).
+- 1231-F1: Core/AIFarmFlow.cs AIFarmSeedStack.Judge(시험 FF57), HeldItem이 씀. 더 들어온 같은 씨앗은 그대로 심는다.
+- 시험: FDE3 글자, select.test 찾는 글자, assemble 기준값 8개.
+
+**기록 장면 비교**(`C:/Dev/live-run/farm-replant-1231/replay.mjs`, 12-31 실제 장면의 안내문 두 줄만 바꿔 구독 CLI로 4번씩): gpt-r93 0/4→4/4, grok-r141 0/4→4/4, claude-r99·r150 0/4→0/4, 출발 직전 claude-r126은 0/4→0/4(그대로 출발, 바람직함). Gemini는 유료 API라 돌리지 않았다. 바뀐 끝 글 자체의 효과는 이 비교에 들어 있지 않다.
+
+**앞 기록 정정**: "빈 밭 동안 보고 259건에 빈 칸이 실렸다"는 게임이 만든 보고 기준이다. AI에게 실제로 보낸 글은 바뀐 부분만 담는 경우가 많아, 빈 밭 옆 보고 101건 중 빈 칸 수가 보인 것은 일부다(전체 상태 11건은 모두, 바뀐 부분만 보낸 90건은 돌아온 직후 등 많아야 21건, 상자 빈 칸이 섞인 어림). 그래도 네 AI 모두 돌아올 때마다 한 번은 받았다.
+
+다음: gates --unity(로그 C:/Dev/live-run/farm-replant-1231/gates.log, L-fe188374 반납 필요)와 astra 검수(work/2026-12/2026-12-31-농사-빈밭-다시심기-검수) 결과를 확인하고, 반영할 것이 없으면 사용자에게 합침·설치 승인을 묻는다.
+
+
+
+## 2026-12-31T13:04:40.643Z · 작업 브랜치: 심층-밭계획-연동
+
+요약: 12-31 자유실기 원문 확인 및 P2 1231-F2(삽 부재 보고 보강) 수정 승인, 격리 워크트리(farm-shovel-1231) 아스트라 1차 구현 기동
+대화: antigravity:b7efa684-8ad3-4ccd-9754-d0209a255a53
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-27-심층-밭계획-연동\README.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-심층-밭계획-삽부재보고-구현\브리프-1차.md`
+
+2026-12-31 본컴 자유실기(`bd90e03a9`, 154.3분) 원문 로그(`judge.jsonl` L127~130, `Player.log` L53953·L170274, `plan.jsonl` L8535~, `strategy.jsonl` L334~, `fail-recheck.jsonl` L16)를 직접 확인하고 사용자에게 결과를 보고했다.
+- `9dd528e36` 3건 수정(`1230-F1`, `1230-r3-F1`, `1230-r2-R2`) 재발 0건 및 `F2`→`farm_plan #1(expand 48)`→`P3 base_plan #2(28→48칸)`→`F10 farm_plan #3/#4(48칸 확정)` 연쇄 완전 실증 확인.
+- 신규 P2 `1231-F2` 원인 확정: 48칸 확장 후 해변 모래(`Sea`) 바닥 교체 11칸이 계획됐으나 4명 가방·기지 상자 모두 삽이 0개인 상태에서, 매 턴 보고(`state.world.farm.plan`)에 `바닥 고르기 남은 11칸(Sea)`만 나오고 삽 부재 사실이 누락되며, 농사 종료 시 1회성 `PlanWait`만 `completed`로 스쳐 지나가 표층(687건)·심층(93건)·중추 모두 154분 동안 `삽`/`바닥 고르기`를 단 한 번도 인지하지 못함.
+- 사용자 승인("삽이 없으면 없어서 무언가를 못했다는걸 알려줘야 하는데 그걸 안해서 몰랐던거네. 고치자.")에 따라 `9d37a1d5f` 기준 격리 워크트리(`C:/Dev/CoreKeeperModSDK-farm-shovel-1231`, 가지 `farm-shovel-1231`)를 개설하고 아스트라 워커(`gpt-6.3-astra high`, `session id: 01a2cc32-4c8f-7d03-9d7f-fe69c25ab5e0`)로 1차 구현 진행 중.
+  - 수정 골자: `ToolKind.Shovel` 추가(`AIToolPick`/`AIToolFacts`), 삽 보유 상태 단일 사실 조회(`내 가방/기지 상자/동료 보유/부서진 삽`), 매 턴 `state.world.farm.plan` (`AIFarmGroundFix.ReportLine`)에 `left > 0` 한정 삽 부재 사실 반영, `PlanWait`·`mode:"hoe"` 막힘 시 상자/동료 보유 및 전원 미보유 시 삽 제작/수리 사실 안내, 정적·단위 테스트 동기화 및 추가.
+
+다음: 아스트라 1차 구현(session 01a2cc32-4c8f-7d03-9d7f-fe69c25ab5e0, farm-shovel-1231) 완료 후 diff 확인 → `unity,gates` 차례로 `gates.sh --unity` 통과 → Gate 2 독립 검수(아스트라 xhigh) 및 보정 → 최종 `gates.sh --unity` 통과 후 사용자 합침 승인 요청.
+
+
+
+## 2026-12-31T13:18:02.362Z · 작업 브랜치: 이동-목적지승계-회피구역-수정
+
+요약: 1231-M1(과다 탐색·MapRev 과민 파기)·1231-C1(Follow avoidFled 정책 간극) 원인 조사 완료 및 수정안 사용자 합의 확정
+대화: antigravity:f95533dd-966d-421f-bcf2-327f1e89886a
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\지식그래프\기획\정책.md`
+
+2026-12-31 본컴 자유실기(`bd90e03a9`, 154.3분) 배분 P2 2건(`1231-M1`, `1231-C1`) 및 참고 P3 2건의 지식그래프·실기 원본 로그·최신 코드(`9d37a1d5f`) 원인 조사를 완료하고 사용자 최종 합의를 확정했다.
+
+## 확정된 근본 원인
+1. **P2 `1231-M1`** (`NoWay` 15건 107,680~129,464타일 과다 확장·Claude `Goto (-147,430)` 12회 반복):
+   - ① `Core/AIDestGlobalPath.cs:206-264` `DestGlobalLook`이 `AIHomeMap(..., int.MaxValue)` 무제한 다익스트라를 돌려 `Direct` 미도달 시 전맵 10.7만~13.0만 타일(`NoWay` 15·`Frontier` 133·`ZoneShut` 10)을 완전 소진.
+   - ② `AIPlaces.cs:1699,1725` 실행 중 `dig:` 후보 생략 + `AIBrain.MoveScript.cs:1353` `hasFullInWindow`가 `continue` 행을 제외해 40칸 창 안에서 이미 파고 들어가는 중(`destDist=6.4~26.4`)에도 전맵 탐색 발화.
+   - ③ `AITravel.cs:339-340` `MapRev`가 통행 무관 변동(`why`/`ts`) 및 `열림→막힘`까지 증가시키고, `Core/AIDestGlobalPath.cs:119-122` `mapDelta > seenDelta`가 이를 `NoWay` 캐시 파기 신호로 사용해 0.5~1.5초 간격 재탐색 반복. (부가: `Follow`/`Grave` `me`∈`stands` 0걸음 `Direct` 12건이 `Route()` `null` → `NoWay` 오분류.)
+2. **P2 `1231-C1`** (`goal=Follow` `avoidFled=0` 108/108건, 재교전 3건):
+   - 코드 누락이 아니라 2026-12-25 확정 정책 `pol.fight-spot-reentry`(`정책.md:3987-3988`)의 `Follow` 전면 면제가 원거리 전역 `Follow`에 그대로 적용되면서 동료가 70~85칸 밖에 있어도 활성 도주 구역을 정면 관통.
+3. **참고 P3 2건**: Gemini `M-따라가기계속` 75.9s는 목표 세대 누적 `WastedSeconds` 통계, Grok `stuck=2`는 `FastWalk` 생애 누적 카운터 출력 특성으로 실동작 결함 아님.
+
+## 사용자 확정 범위 (Tier 1 진행)
+1. **`1231-M1` 근본 해결 3종 + 발밑 도착 오분류 정리**:
+   - ① 40칸 창 안 실행 중 `continue dig:...` 경로를 `hasFullInWindow`로 인정해 불필요한 전맵 탐색 차단.
+   - ② `AITravel`에 막힘→통행가능(`WalkOpenRev`) 카운터를 분리해 `NoWay` 캐시가 통행 무관 변동·새로 막힘에는 파기되지 않고 진짜 새 통로 열림·새 시야 확장·회피구역/전술/목표/위치 변화에만 반응하도록 구조 개선.
+   - ③ `DestGlobalLook` 무제한 전맵 스캔(`int.MaxValue`)을 거리 비례 탐색 범위/타일 상한으로 개선(정상 긴 우회 귀환 보존) + 발밑 도착(`me`∈`stands`) `NoWay` 오분류 정리.
+2. **`1231-C1` `pol.fight-spot-reentry` 개정 (`Follow` 도주 구역 회피 + 2가지 무시 조건)**:
+   - 기본: `Follow`도 도주 구역을 회피·우회(`avoidFled`).
+   - 무시(면제) 조건: ① 동료가 해당 도주 구역 중심 8칸 안(A11 대칭)이거나, ② 내 캐릭터와 동료 직선 거리가 **20칸 이내 진입 시 무시 / 24칸 초과 시 회피 복귀**(4칸 히스테리시스, 경계 깜빡임 방지).
+   - 기존 12-25 실시간 안전장치(한 방 몹 조용한 대기·원거리 사선·보스 대기) 유지 및 A12 회피 알림 문구 일치.
+
+다음: 격리 워크트리(move-m1-c1-1231, 9d37a1d5f 기준)에서 1단 개발기획 → 아스트라(gpt-6.3-astra, high) 구현 → gates --unity → Gate 2 독립 검수(xhigh)·보정 → 최종 검증 후 합침 승인을 요청한다.
+
+
+
+## 2026-12-31T13:24:58.519Z · 작업 브랜치: 전투-한방컷-도주정책-개선
+
+요약: 1231-C2(도주 중 RecoveryWait 조기 해제 방지) 수정 범위 및 검증 방식 사용자 합의 완료(1231-C1은 이동 브랜치 처리)
+대화: antigravity:eac2789a-814d-4d0d-a822-74ef0222d0f0
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+12-31 본컴 자유실기(`bd90e03a9`, 154.3분, 866전투 생존률 100%) 배분 항목(`1231-C1`, `1231-C2`, P3 #3)을 로그 원문 및 코드로 전수 확인하고 사용자와 수정 범위를 확정했다.
+
+### 확인 및 합의 결과
+- **P2 `1231-C1`** (`Follow` `avoidFled=0` 재교전 3건): `AIDestGlobalPath.cs:283` 원인을 확인했으며, 사용자가 `이동-목적지승계-회피구역-수정` 브랜치에서 처리 중임을 알려 본 브랜치 범위에서 제외.
+- **P2 `1231-C2`** (`RecoveryWait` 도주 중 조기 해제 5건 전수 확인):
+  - 정상 해제 2건: Claude `L37657`(도주 종료 45.6s 후 새 약한 적 교전 진입), Grok `L81246`(도주 종료 37.3s 후 다른 전투 중 HP 95% 도달).
+  - 오작동 3건(전원 도주 진행 중 `FleeOrder` 활성 상태): ChatGPT `L6263→L6268`(0.5s, 만피 `exit-closing` 도주 시작 직후 해제→0.5s 뒤 피격 107/233), Gemini `L33900→L33934`(1.7s)·`L104240→L104362`(3.9s, 도주 중 물약 복용 직후 도주 끝나기 전 해제).
+  - **합의 수정안**: `AIBrain.CombatScript.cs:2784`의 `combat-worst-allows` 해제 검사에서 현재 도주 진행 중(`!taking && (FleeOrder || Fleeing)`)일 때는 해제를 보류한다(별도 타이머/하드코딩 없음). 순수 판정 헬퍼 및 회귀 단위 테스트를 추가하고, `gates.sh --unity` + Gate 2 대조 후 공식 합침·정식 설치한다(TPC 실기 생략, 차기 자유실기 확인).
+- **P3 #3** (다수전 전환·단기 취소): 피해 없는 경미한 항목으로 보류.
+
+다음: 격리 워크트리(`combat-c2-1231`, 기준 `9d37a1d5f`)에서 `1231-C2` 수정·단위 테스트 구현 → `gates.sh --unity` 및 Gate 2 대조 → 공식 합침·정식 설치·지식그래프 재고정·워크트리 정리를 완료한다.
+
+
+
+## 2026-12-31T13:25:39.046Z · 작업 브랜치: 동료-동행-협동
+
+요약: 1231-O1 원인 전수 조사 및 3인 백지 탐색 완료(2번 프레임 분산 확정, 1번 세련된 3개 구조안 도출)
+대화: antigravity:5da5626c-67cc-4490-bae2-3f99ca7f0205
+참조파일: `C:\Users\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-본컴실기-bd90e03a9-로그점검.md`
+
+12-31 자유실기(`bd90e03a9`, 154.3분) 배분 P2 `1231-O1`(`COOP Notify` 연쇄 핑퐁 · `coop_update` 26.64% · 90-120m HITCH 26건) 전수 조사 및 3인 독립 백지 탐색 완료.
+
+1. 확인된 핵심 사실
+   - 1단계(`coop-bundle3-1228`)는 12-29~12-31 5회 연속 자유실기 완전 통과(S10 0건, 866전투 쓰러짐 0, E17·E18 정상).
+   - `1231-O1`: `coop_update` 183건 중 `Notify` 유발 98건(53.6%). `c1~c4` 4개 동행 전부에서 핑퐁 재현(`c4` 96.5초 22회).
+   - `Notify` 52건 중 `to` 생략 전원 브로드캐스트 78.8%(41건, Gemini 14/14), `say` 동시 98.1%, `decision=="keep"` 40.4%(`c4` 22회 중 `keep` 15+`hold` 4=86.4%). `Notify` 수신 턴 재발신률 34.7%(팬아웃 3 × 0.347 = R0 1.04 > 1), 무발화 `keep` 36.7%(Claude 12회 연속).
+   - 90~120분 `HITCH >50ms` 26건 중 19건(73.1%)이 `coop_update` ±2초 동반(16건 `planner` buildMs 직결). `BuildReport`는 1프레임 1명 제한(`ReportTurnTaken`)이 있으나 `FinishAnswer`는 프레임 분산 없고, `Held` 중 새 `notified` 유입 시 보고 폐기·재빌드(`CoopHeldCurrent == false`) 발생.
+
+2. 사용자 확정 및 방향 탐색
+   - 확정(2번): `FinishAnswer` 프레임 분산 + `Held` 보류 중 이중 빌드 방지는 포함하기로 사용자 확정("추천대로").
+   - 보류/재탐색(1번): 사용자는 30초 고정 쿨다운·단순 횟수 제한 같은 투박한 방식 대신 근본적이고 세련된 해결책을 요청.
+   - 3인 독립 백지 탐색 결과 3개 구조 해법 도출(모두 시간/횟수 제한 없음):
+     - 안 A(추천): 역할·정렬 기반 스마트 전달(`to` 생략 시 파티장 1인+3.5초 묶기, `follow` 정상 추종 동료 비기상, 행동 변화 없는 `keep` 에코 차단·실제 계획 전환 시 즉시 기상).
+     - 안 B: 파티 공유 핀/상태판(`notify`를 공유 집결지 `where`/국면 상태 갱신으로 치환, 상태 변이 시 불일치자만 1회 기상).
+     - 안 C: 자유 `notify` 인터럽트 폐지 + C# 자동 상태변이 감지 승격(대화=`say`, 리더 큰 계획 전환 `plan_pivot` 자동 1회 감지).
+
+3. 다음: 사용자와 1번(안 A/B/C) 방향 및 실행 시점(지금 바로 vs 주말 2단계 병합) 확정.
+
+다음: 사용자와 1231-O1 1번 해법(안 A 스마트 전달 / 안 B 파티 공유 핀 / 안 C 호출 폐지+자동 감지) 및 실행 시점(즉시 vs 주말 2단계 병합) 확정 후 Tier 2 개발기획·구현 착수.
+
+
+
+## 2026-12-31T13:25:46.641Z · 작업 브랜치: 농사-씨앗꺼내기-수정
+
+요약: 빈 밭 A안 + 1231-F1 후보 검증 완료(farm-replant-1231, 9d37a1d5f 위 3커밋): 전체 시험 통과(core-tests 17,562·Unity error CS 0), 장면 비교 빈 밭 농사 선택 1/8→8/8·할 일 없음 0/8 / 사용자 합침·설치 승인 대기, 게임 확인 안 함
+대화: claude:2ab2fd7e-1633-471e-ae5d-9a837b9825a1
+참조파일: `C:\Dev\live-run\farm-replant-1231\gates.log`, `C:\Dev\live-run\farm-replant-1231\replay2.log`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-농사-빈밭-다시심기-검수\검수자-astra.md`, `C:\Dev\CoreKeeperModSDK-farm-replant-1231\Tools\ai-bridge\brief.md`
+
+- 커밋: 947402559(본 수정), 08bb13f84(검수 반영), 그 위 시험 글자 1줄 커밋.
+- astra 검수 3건: (3) 맞는 씨앗이 없는 빈 칸에도 농사를 권함 → 반영(안내문은 can_do.farm을 보고, 끝 글은 Plantable일 때만 심는다고 말함). 12-31 로그에서 can_do.farm은 빈 칸 10+이고 다른 일이 없을 때 105/105 true, 빈 칸 1~3만 남았을 때 98건 중 86건 false. (1) 다 쓴 씨앗 칸에 다른 물건이 들어오면 멈춰야 한다 → 반영 안 함(다음 칸의 같은 씨앗으로 이어 심는 쪽이 이번 결함의 취지에 맞음. 브리프에 쓴 '다른 물건으로 바뀌면 멈춘다'는 HEAD의 표현이고 사용자 합의가 아님). (2) rect·tile·count 거두기의 끝 글에는 빈 칸 수가 안 나옴 → 이번에 넣지 않음(최근 아홉 판에서 거두기 42번 중 where rect·tile 0번, count 글자는 4번).
+- 장면 비교 2차(`C:/Dev/live-run/farm-replant-1231/replay2.log`): 빈 밭 gpt·grok 옛 1/8 → 새 8/8, 할 농사 없음 gpt 0/8 → 0/8, Claude 쉼·출발 직전 0/12 → 0/12.
+- 전체 시험 `C:/Dev/live-run/farm-replant-1231/gates.log`: 121 OK, prompt-compare 1건 실패는 시험이 안내문 줄을 글자로 찾던 것. 고친 뒤 prompt-compare 201/201. 그 뒤 바뀐 것은 이 시험 파일 한 줄뿐이라 나머지는 다시 돌리지 않았다. 차례 L-fe188374 반납.
+- 게임에서는 확인하지 않았다. 다음 자유실기에서 볼 것: 거두기만 한 뒤 빈 밭이 얼마나 오래 가는지, 농사를 되풀이해 고르지 않는지, 여러 AI가 한꺼번에 농사로 몰리지 않는지, "씨앗이 떨어짐" 실패 0건.
+
+다음: 사용자 승인이 오면 관리-일정에 merge 배정을 요청해 공식 합침·정식 설치·브리지 재시작·지식그래프 재고정을 한다(공식 HEAD가 9d37a1d5f에서 바뀌었는지 먼저 확인).
+
+
+
+## 2026-12-31T13:40:31.485Z · 작업 브랜치: 농사-씨앗꺼내기-수정
+
+요약: farm-replant-1231(96a547192) 사용자 합침·설치 승인("응", 12-31) / 관리-일정에 merge 요청 보냄, 배정 대기(심층-밭계획-연동이 unity,gates 점유 중)
+대화: claude:2ab2fd7e-1633-471e-ae5d-9a837b9825a1
+참조파일: `C:\Dev\live-run\merge-farm-replant-1231\out\run-install.ps1`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-11\2026-11-26-합침-절차.md`
+
+공식 HEAD는 9d37a1d5f 그대로라 rebase 없이 ff 가능하다. 설치 스크립트는 `C:/Dev/live-run/merge-farm-replant-1231/out/run-install.ps1`에 준비했다. 배정받으면 합침-절차 "차례 받은 뒤" 1~7을 하고, 이어서 graph 예약을 인수해 코드층을 재고정한다. 그래프에 더할 것: 거두기 끝 글·안내문 변경(F.farm-shared 메모), 심는 중 씨앗 추가 허용(pol.farm-seed-fetch-chest 근처), 미결 U.farm-seed-need-live는 네 경우가 12-31 판에 나오지 않아 그대로 열어 둠, U.farm-last-seen-live는 (1)(2) 확인·(3) 못 봄, 새 미결(빈 밭이 얼마나 가는지·농사 쏠림·심기 실패 0).
+
+다음: 관리-일정의 merge lease_id를 받으면 공식 HEAD가 9d37a1d5f인지 확인하고 ff 합침 → 백업 → 설치 → 브리지 재시작 → 반납·보고 → 그래프 재고정.
+
+
+
+## 2026-12-31T13:46:57.593Z · 작업 브랜치: 기억저장-SQLite설계
+
+요약: 수정 뒤 플레이 2판 원본 확인(12-30 3차·12-31): DB 읽기 1200/1200, 웜 p95 96.5→75.8→21.0ms, 대기 뒤 읽기 최대 330ms / 워크트리 memsql-timing-1230 삭제 / 정식 브리지 8331 꺼져 있음 발견
+대화: claude:4bf290cf-16bd-4ea9-a794-7d0dbe8316a2
+참조파일: `C:\Dev\live-run\freeplay-20261231-bd90e03a9\after\memsql-read.jsonl`, `C:\Dev\live-run\freeplay-20261230-r3-68835828d\after\Player.log`, `C:\Dev\CoreKeeperModSDK\Tools\ai-bridge\memsql-read.mjs`
+
+누적 memsql-read.jsonl 원본을 플레이별로 다시 셈(각 멤버의 첫 읽기는 뺀 웜 기준).
+
+- 12-30 2차(수정 전) n=495: p95 96.5ms, 200ms 초과 15건, 대기 14건(250ms 12·500ms 2), F!=D 1건.
+- 12-30 3차(68835828d) n=513: p95 75.8ms, 200ms 초과 7건, 대기 10건(25ms 4·75ms 4·175ms 2), F!=D 0.
+- 12-31(bd90e03a9) n=687: p95 21.0ms, p99 78.9ms, 최대 329.6ms, 200ms 초과 2건, 대기 6건(25ms 4·75ms 1·175ms 1), F!=D 0, file_lost 0.
+- db_file·db_open·db_close는 12-31에 모두 최대 2ms 미만. 3차에는 db_open 102ms·db_close 90ms가 최대 1건씩.
+- 3차 종료 직전 4건(3.7~8.2s, L7071~7074): db_build·db_links 안에서 걸림. 같은 때 게임이 6.1s 멈췄고 PC 전체 hard-fault 읽기 +20628(약 20만 쪽). PC 메모리 부족으로 디스크에서 다시 읽은 것으로 추정(확정 아님). 12-31에는 재발 없음.
+- 계측 빈칸 1곳: 대기가 있었던 읽기는 첫 읽기의 세부 시간이 마지막 재읽기 값으로 덮인다(memsql-read.mjs decide의 Object.assign(ms, r.ms)). 그래서 L6683(332ms)·L7113(135ms) 등 첫 읽기가 왜 느렸는지는 알 수 없다. 두 판 합쳐 1,200건 중 4건뿐이라 고치지 않는 쪽을 추천.
+- 켠 직후 멤버별 첫 읽기는 2.3~3.5s(두 판 모두). 전부터 있던 것.
+- lasting 수정: 두 판 모두 판단이 strategy 관리(513+687)라 고친 경로는 실행되지 않음. 실제 lasting.json은 12-20 이후 바뀌지 않음.
+- slow write 64→77→30건, 12-31 최대 539ms, 쓰기 실패 0.
+- 사용자 승인으로 워크트리 C:/Dev/CoreKeeperModSDK-memsql-timing-1230과 가지 삭제(미커밋 0, ai-character에 포함 확인).
+- 12-31 22:46 확인: 정식 브리지 node 38532(20:43 기동)가 없고 8331 듣는 프로세스 없음. 오늘 20:43 이후 멈춘 시각·원인 미상. 재시작하지 않고 관리-일정에 알림.
+
+다음: 브랜치를 닫을지 사용자 답을 받는다(추천: 닫기)
+
+
+
+## 2026-12-31T13:48:41.416Z · 작업 브랜치: 관리-일정
+
+요약: 농사-씨앗꺼내기-수정(96a547192) merge-and-install L-1fe5ccb5 + graph Q-01bae504 배정 완료
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`심층-밭계획-연동`의 `unity,gates`(`L-f1d8b35e`) 반납 인계를 받아, 우선 예약(`Q-a82f3458`) 대기 중이던 `농사-씨앗꺼내기-수정`(`96a547192`, `farm-replant-1231`)에 `merge-and-install` + 브리지 재기동 차례 `L-1fe5ccb5`와 후속 `graph` 우선 예약 `Q-01bae504`를 정식 배정하고 브랜치 대화에 통보했다.
+
+다음: 농사-씨앗꺼내기-수정(96a547192) merge-and-install L-1fe5ccb5 진행 중 · 후속 graph Q-01bae504 예약 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-31T13:51:38.060Z · 작업 브랜치: 기억저장-SQLite설계
+
+요약: 직전 기록의 '브랜치 닫기 추천' 철회: 30시간 관찰은 약 17시간째, 단계 E(기억 파일 쓰기 제거)·DB 크기 정리가 남음 / DB 494MB, 읽기 중앙은 12-27 뒤 14→16ms
+대화: claude:4bf290cf-16bd-4ea9-a794-7d0dbe8316a2
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\todo.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-11\2026-11-16-기억조회이전\design-v2.md`, `C:\Dev\live-run\freeplay-20261231-bd90e03a9\after\memsql-read.jsonl`
+
+사용자 12-31 "여기서 하려던거 많이 남지 않았어?" → 기록을 다시 보니 닫기 추천이 12-21 사용자 결정(누적 약 30시간까지 유지, 기록 3b8c1)과 어긋나 철회한다.
+
+- 누적 플레이: 12-21 17:06 판부터 12-31까지 memsql-read.jsonl의 첫~마지막 보고 시각 합으로 약 17시간.
+- 읽기 중앙값(웜, 판의 앞 절반/뒤 절반): 12-26 59/64ms → I1 수정 뒤 12-27 14.2/13.4 → 12-31 15.6/15.8ms. 한 판 안에서 늘지 않고, 기록이 1만→1.5만 건으로 늘며 조금 늘었다.
+- 실제 월드 memory.sqlite 493.8MB(12-23 299.8MB). 그 사이 약 11시간, 시간당 약 18MB. 표별(dbstat): events 127.9, spatial_cells 78.2 + 자동 색인 52.1, write_batches 34.4 + 색인 25.0, goal_runs 19.4, observations 13.7MB.
+- 남은 일: ① 단계 E(todo 2026-11-25, 읽기 방식 결정 (나) 포함) ② DB 크기 정리(todo 2026-11-25, I5 쓰기 이력은 12-26 사용자 보류) ③ 30시간 관찰 ④ 검색 결과 글 상한·행 캐시 비우기·기억 시각 세부 등 작은 것. 할 일 목록에는 이미 끝난 것(예: U.memsql-read-time 반영은 12-16 8453a에서 끝남)이 열린 채 섞여 있어 정리가 필요하다.
+
+다음: 단계 E 설계를 지금 시작할지 사용자 답을 받는다(추천: 시작, DB 크기 정리도 같은 설계에서 다룸). 30시간 관찰은 플레이 때마다 이어 간다
+
+
+
+## 2026-12-31T13:54:43.317Z · 작업 브랜치: 관리-일정
+
+요약: 농사-씨앗꺼내기-수정(96a547192) 공식 합침·정식설치·브리지 기동(node:46820) 확인 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`농사-씨앗꺼내기-수정`(`96a547192`, `farm-replant-1231`)의 공식 합침·정식 설치(rc 0·error CS 0·Scripts diff 0·dirty:false, 기록 `C:/Dev/live-run/merge-farm-replant-1231/out/commands.txt`)·정식 브리지 기동(`node:46820`, `ps:21856`, `/v1/health` 200 4/4)·`merge`(`L-1fe5ccb5`) 반납 및 열린 연계계획 0건 보고를 받아 일정판을 갱신했다. 현재 `L-e02f15e7`로 지식그래프 재고정 진행 중이다.
+
+다음: 농사-씨앗꺼내기-수정(96a547192) graph(L-e02f15e7) 진행 중 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-31T13:54:52.296Z · 작업 브랜치: 농사-씨앗꺼내기-수정
+
+요약: 빈 밭 안내 + 1231-F1 공식 합침·정식 설치 완료: 9d37a1d5f→96a547192, 브리지 기동(node 46820) / 지식그래프 재고정 진행 중(L-e02f15e7)
+대화: claude:2ab2fd7e-1633-471e-ae5d-9a837b9825a1
+참조파일: `C:\Dev\live-run\merge-farm-replant-1231\out\commands.txt`
+
+merge L-1fe5ccb5로 ff 합침, 설치 rc 0·error CS 0·설치본 차이 0, 브리지 health 200(네 멤버 정상), merge 반납과 관리-일정 보고, 다음 대기자(전투-한방컷 unity,gates / 이동-목적지승계 coretests)에 인계, 심층-밭계획-연동에 rebase 안내를 마쳤다. 설치 중 여유 메모리 최저 535MB(다른 대화 작업과 겹침, 문제 없이 끝남).
+
+지식그래프는 하위 에이전트에 맡겼다(결과 폴더 work/2026-12/2026-12-31-농사-빈밭-다시심기-그래프-재생성). 끝나면 HEAD가 증거를 확인하고 graph 차례 L-e02f15e7을 반납한다.
+
+다음: 그래프 재고정 결과를 확인하고 graph(L-e02f15e7)를 반납·관리-일정에 보고한다. 그 뒤 다음 자유실기 로그에서 빈 밭 지속 시간·농사 쏠림·심기 실패·남은 미결(U.farm-seed-need-live 네 경우)을 본다.
+
+
+
+## 2026-12-31T14:05:51.434Z · 작업 브랜치: 농사-씨앗꺼내기-수정
+
+요약: 빈 밭 안내 + 1231-F1 마무리: 지식그래프 96a547192 재고정 완료(HEAD 재확인), 합침·설치·브리지 끝, 모든 차례 반납 / 남은 것은 다음 자유실기 로그 확인
+대화: claude:2ab2fd7e-1633-471e-ae5d-9a837b9825a1
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-농사-빈밭-다시심기-그래프-재생성\결과.md`, `C:\Dev\live-run\merge-farm-replant-1231\out\commands.txt`, `C:\Dev\live-run\farm-replant-1231\replay.mjs`
+
+그래프: 모든 단계 rc 0, 경고 0, stale 0, 재생성 바이트 동일. HEAD가 product check와 query check를 다시 돌려 확인했다. F.farm-shared·F.report-brief-rules·pol.farm-shared-field 메모, 미결 두 개에 12-31 자유실기 메모, 새 미결 U.farm-replant-live를 더했다.
+
+다음 자유실기 로그에서 볼 것:
+- U.farm-replant-live 네 가지(빈 밭 지속 시간, 농사 되풀이, 여러 AI 쏠림, "씨앗이 떨어짐" 0건). 빈 밭이 여전히 길면 B안(거둔 뒤 프로그램이 자동으로 심기)을 사용자에게 다시 묻는다.
+- U.farm-seed-need-live 네 경우, U.farm-last-seen-live의 (3) 월드를 나갔다 다시 들어온 경우.
+- N2(젖은 밭 물주기)는 12-31에도 재발 없음, 뿌리개 0.3초는 해당 상황이 없었다.
+분석 도구: 스크래치의 스크립트는 지워질 수 있다. 장면 비교는 `C:/Dev/live-run/farm-replant-1231/replay.mjs`로 다시 돌릴 수 있다.
+
+다음: 다음 자유실기 뒤 로그에서 U.farm-replant-live 네 가지와 U.farm-seed-need-live·U.farm-last-seen-live의 남은 경우를 확인한다.
+
+
+
+## 2026-12-31T14:06:04.814Z · 작업 브랜치: 관리-일정
+
+요약: 농사-씨앗꺼내기-수정(96a547192) 지식그래프 재고정 완료 반영 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`농사-씨앗꺼내기-수정`(`96a547192`)의 지식그래프 재고정 완료 및 `L-e02f15e7` 반납 보고를 받아 일정판을 갱신했다(경고 0·신규 선 밖 코드 0·`stale 0`·`byte-identical`·전 단계 `rc=0`, 결과 `work/2026-12/2026-12-31-농사-빈밭-다시심기-그래프-재생성/결과.md`). 공식 `ai-character`·정식 설치·정식 브리지(`node:46820`)·지식그래프 모두 `96a547192`로 완전 일치하며 활성 합침·대기 없음.
+
+다음: 활성 합침·대기 없음 (공식·정식설치·브리지·지식그래프 96a547192 완전 일치) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-31T14:12:43.510Z · 작업 브랜치: 동료-동행-협동
+
+요약: Gate 1 계획 검수(아스트라 13·Opus 6) 반영 기획서 2판 확정 및 coop-smart-notify-1231 아스트라 1차 구현 착수
+대화: antigravity:5da5626c-67cc-4490-bae2-3f99ca7f0205
+
+Gate 1 독립 계획 검수(아스트라 13건 · Opus 6건, 합의 충돌 0건) 전수 반영하여 `기획서-2판.md` 확정(`C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-동행알림-스마트전달-기획/기획서-2판.md`) 및 격리 워크트리 `CoreKeeperModSDK-coop-smart-notify-1231`(브랜치 `coop-smart-notify-1231`, 기준 `9d37a1d5f`) 생성 후 Codex 아스트라(`gpt-6.3-astra`, `high`) 1차 구현 착수.
+
+핵심 보정(1판→2판):
+- 보드 Epoch 5필드·정산 함수 전면 제거 → `S.CoopAlert.InFlight` 기반 인과적 에코 소거 + `_pendingByMember` 기반 파트너 전원 발송 판정(고착·늦은 답장·중복 상태 원천 제거).
+- `CoopNotifyScope`로 `notify`만 `Apply` 실제 실행 결과 확정 직후(`coopChatWake.Dispose()` 직전) 실행해 `BindPlanLimits` 거절·`keep` 재개·`step.stop`·`overlapKeep` 실제 결과와 100% 정합.
+- 3.5초 병합 조건을 3~4인 비긴급·비변경 파트너 `to` 생략 보고로 정밀 축소; `"all"` 단독만 허용(혼합 배열 거절) 및 정렬 필터·병합 우회.
+- `ReportTurnTaken => _reportFrame == Time.frameCount;` + `FinishAnswer` 첫머리 배치(동일 멤버 중첩 차단, `run.ps1` 신규 원문 추출 불필요) + `frame=` 계측.
+- `CoopProgressView.FollowBlocked` 재사용, `CoopOpResult.Absorbed` 삭제, `IsBossRetreatGoal` 공용 추출, `brief.md` L65-66 순수 사실 문장(160줄 불변, GOLDEN 무변경).
+
+다음: coop-smart-notify-1231 아스트라 1차 구현 완료 → coretests 차례 오프라인 C#/JS 전수 검증 → 실환경(live-main 또는 tpc) 표적 실기 → Gate 2 코드 검수(아스트라+Opus) 및 보정 → 최종 gates.sh --unity.
+
+
+
+## 2026-12-31T14:17:50.407Z · 작업 브랜치: 관리-일정
+
+요약: 전투-한방컷-도주정책-개선(f444a9bb4) merge-and-install L-55460334 + graph Q-6fb0ae8c 배정 완료
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`전투-한방컷-도주정책-개선`(`combat-c2-1231`, `f444a9bb4`, 1231-C2 수정 3파일, `gates.sh --unity` 0실패)의 합침 요청을 받아 `merge-and-install` + 브리지 재기동 차례 `L-55460334`와 후속 `graph` 우선 예약 `Q-6fb0ae8c`를 즉시 배정하고 브랜치 대화에 통보했다.
+
+다음: 전투-한방컷-도주정책-개선(f444a9bb4) merge-and-install L-55460334 진행 중 · 후속 graph Q-6fb0ae8c 예약 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-31T14:22:14.282Z · 작업 브랜치: 관리-일정
+
+요약: 전투-한방컷-도주정책-개선(f444a9bb4) 공식 합침·정식설치·브리지 재기동(node:40324) 확인 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`전투-한방컷-도주정책-개선`(`f444a9bb4`, `1231-C2` 수정)의 공식 합침·정식 설치(rc 0·error CS 0·Scripts diff 0·dirty:false, 기록 `C:/Dev/live-run/combat-c2-f444a9b/out/commands.txt`)·정식 브리지 재기동(`node:40324`, `/v1/health` 200 `ok:true` 4/4)·`merge`(`L-55460334`) 반납 및 열린 연계계획 0건 보고를 받아 일정판을 갱신했다. 현재 `Q-6fb0ae8c`로 지식그래프 재고정 진행 중이다.
+
+다음: 전투-한방컷-도주정책-개선(f444a9bb4) graph(Q-6fb0ae8c) 진행 중 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-31T14:23:45.907Z · 작업 브랜치: 전투-한방컷-도주정책-개선
+
+요약: 1231-C2(f444a9bb4) gates --unity 0실패·공식 합침·정식 설치·브리지 재기동(node:40324)·워크트리 정리 완료 및 지식그래프 재고정(L-1805bee1) 착수
+대화: antigravity:eac2789a-814d-4d0d-a822-74ef0222d0f0
+참조파일: `C:\Dev\live-run\combat-c2-f444a9b\out\commands.txt`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-전투-1231C2-검수\검수자-astra.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-전투-1231C2-구현\gates-unity.log`
+
+`1231-C2`(도주 중 `RecoveryWait` 조기 해제 방지) 구현·검수·검증·공식 합침·정식 설치·브리지 재기동·임시 워크트리 정리를 완료하고, 후속 지식그래프 코드층 재고정(`L-1805bee1`)에 착수했다.
+
+- **구현 및 Gate 2 보정**: 격리 워크트리(`combat-c2-1231`)에서 아스트라 워커로 `AICombatDecide.IsRecoveryFlight` 추가·`AIBrain.CombatScript.cs:2783` 바깥 차단·`CombatCloseoutTests.cs` 회귀 테스트 구현(`1f04c249c`) → Gate 2 아스트라 `xhigh` 경미 1건(중복 `CanClearRecoveryInCombat` 제거) 보정(`0b5154c6f`) → 공식 HEAD `96a547192` 무충돌·비교차 리베이스(`f444a9bb4`, 3파일 `+22/-2`).
+- **최종 검증(`L-76aca7fe` 반납)**: `96a547192..f444a9bb4` `gates.sh --unity`(`KG_DATA` 포함) **`failed gates: 0`, `GATES_RC=0`** (`compile-check` 오류 0, `core-tests` 17,565 OK, `execution-tests` 1,027 OK, `unity-compile` exit 0 / error CS 0).
+- **공식 합침·정식 설치·브리지 재기동(`L-55460334` 반납)**: `ai-character` `96a547192` → **`f444a9bb413876590525001d14024ed83ee73b13`** (`ff-only`), 백업 670파일 → Unity 설치 `INSTALL_RC=0`, `ERROR_CS=0`, `MIN_FREE_MB=1562`, `DIFF_RC=0`, `dirty=false`, 브리지 `node:46820` → **`node:40324`** (`/v1/health` 200 4/4 `ok:true`), 열린 연계계획 0건, `심층-밭계획-연동`(`Q-3ec87b3a`) 인계 및 `관리-일정` 보고 완료.
+- **워크트리 정리**: `CoreKeeperModSDK-combat-c2-1231` 및 로컬 브랜치 `combat-c2-1231` 삭제 완료.
+- **진행 중**: `graph` 차례 `L-1805bee1` 인수 후 워커가 `f444a9bb4` 코드층 재고정·전수 재생성·검증 수행 중.
+
+다음: `f444a9bb4` 지식그래프 재고정 완료 확인 → `L-1805bee1` 반납 및 `관리-일정` 완료 보고 → 사용자에게 최종 완료 보고 및 브랜치 마감 여부 안내.
+
+
+
+## 2026-12-31T14:24:47.074Z · 작업 브랜치: 이동-목적지승계-회피구역-수정
+
+요약: move-m1-c1-1231 1차 구현(2712975cc) 5종 선검증 전수 통과 및 Gate 2 독립 검수 13건 보정 착수
+대화: antigravity:f95533dd-966d-421f-bcf2-327f1e89886a
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-이동-1231M1-C1-기획\개발기획.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-이동-1231M1-C1-기획\그래프-패치.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-이동-1231M1-C1-코드검수\검수자-astra.md`
+
+격리 워크트리 `move-m1-c1-1231`(`9d37a1d5f` 기반)에서 `1231-M1`·`1231-C1` 1단 개발기획, 아스트라 1차 구현(`2712975cc`), 5종 선검증 전수 통과, Gate 2 독립 검수(`gpt-6.3-astra xhigh`)까지 마치고 13건 보정을 진행 중이다.
+
+- **1차 구현 (`9d37a1d5f..2712975cc`, 20파일 +679/-212)**:
+  - `1231-M1`: `AISkill.HasCompleteLocalDestPlan`으로 40칸 창 안 완전 `dig:` 인정, `AITravel.WalkOpenRev`/`WalkChangedRev` 분리(+ 3초 병합 가드), `AIHomeMap.Begin(source, goal)` opt-in Manhattan A* + 거리 비례 바운딩 박스/타일 상한(`8,192~49,152`), 발밑 도착 `NoWay` 오분류 정리.
+  - `1231-C1`: `AIWayMemory.UpdateFollowCloseIgnore`(20/24 히스테리시스)·`IsSpotExempt`·`AIWayLayer.Memory.ResolveGoalFledPolicy` 단일 창구로 `Follow` 도주 구역 기본 회피 + 동료 8칸 안/나↔동료 20·24칸 면제·A12 알림 정합 구현.
+- **5종 선검증 (`L-b1010806` 반납 완료)**: `compile-check` rc=0, `core-tests` **17,584/17,584**, `execution-tests` **1,027/1,027**, `candidate-progress` **18/18**, `merge-search-home` OK.
+- **Gate 2 독립 검수 (`검수자-astra.md`, 13건)**: 원거리 `Follow` 탐험·블라인드 파기 회복 문(#1), 도주 구역 차단 창 안 경로의 전역 탐색 방지(#2), 국소 `dig:` 실시간 회피(#3), `Capped`/`ZoneShut` 오판(#4), 우회 `travel:` 직선 오판정(#5), `EvalLiveGate` 통일(#6), 보스 동행 안전 행동 우선(#7), 다중 동료 대상 일치(#8), `Hunt` 자기 무덤 접근 가드 보존(#9), 쿨다운 만료 기준 시각(#10), 복수 스탠드 A* 하한(#11), `BuildStands` 중복 제거(#12), 테스트 원문 매칭 제거(#13).
+- **현재 진행**: 아스트라 워커(`01a2cc4a-75b7-7d22-812a-ca3d4ba147f4`) `resume`으로 13건 전량 보정 중.
+
+다음: 아스트라 Gate 2 보정 13건 완료 후 diff 점검·커밋·최신 공식 ai-character 위로 리베이스 → unity,gates 차례로 최종 gates.sh --unity 통과 확인 후 사용자에게 공식 합침 승인을 요청한다.
+
+
+
+## 2026-12-31T14:33:53.822Z · 작업 브랜치: 전투-한방컷-도주정책-개선
+
+요약: 1231-C2(f444a9bb4) 공식 합침·정식 설치·브리지 재기동·지식그래프 재고정(경고 0·stale []·byte-identical)·워크트리 정리 전 절차 완료
+대화: antigravity:eac2789a-814d-4d0d-a822-74ef0222d0f0
+참조파일: `C:\Dev\live-run\combat-c2-f444a9b\out\commands.txt`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-전투-1231C2-그래프-재생성\결과.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-전투-1231C2-검수\검수자-astra.md`
+
+`1231-C2`(도주 중 `RecoveryWait` 조기 해제 방지, `f444a9bb4`)의 공식 합침·정식 설치·브리지 재기동·임시 워크트리 정리에 이어 지식그래프 코드층 재고정·문서층 반영·전수 재생성·엄격 검증까지 전 절차를 완료하고 `L-1805bee1` 반납 및 `관리-일정` 최종 보고를 마쳤다.
+
+- **지식그래프 재고정(`L-1805bee1` 반납)**: `96a547192` → **`f444a9bb413876590525001d14024ed83ee73b13`** (`codeFiles` 667 유지), `F.combat-script` 앵커 `AICombatDecide.IsRecoveryFlight`·`1231-C2` 메모 및 `U.retreat-params-live` 12-31 자유실기·`1231-C2` 확인 항목 반영. B-1~B-6, C-1·C-2, LIVE-1·LIVE-2, S1~S9 전 단계 `rc=0`, 경고 `0`, 신규 미분류 `선 밖 코드` `0`(`2,096` 유지), `stale: []`, `officialMatchesSnapshot: true`, `regeneration byte-identical` ([결과.md](C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-전투-1231C2-그래프-재생성/결과.md)).
+- **잔여 항목**: `1231-C1`은 `이동-목적지승계-회피구역-수정`에서 처리 중, P3 #3(다수전 전환·단기 취소)은 보류. 차기 자유실기에서 `1231-C2` 도주 중 `RecoveryWait` 조기 해제 0건 및 `U.retreat-params-live` 잔여 항목(`ally_down`·기지 복귀 래치 등)을 확인한다.
+
+다음: 차기 자유실기에서 `1231-C2`(도주 중 `RecoveryWait` 조기 해제 0건) 및 `U.retreat-params-live` 잔여 항목을 확인하거나, 사용자 결정 시 브랜치를 마감한다.
+
+
+
+## 2026-12-31T14:34:15.157Z · 작업 브랜치: 관리-일정
+
+요약: 전투-한방컷-도주정책-개선(f444a9bb4) 지식그래프 재고정 완료 반영 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`전투-한방컷-도주정책-개선`(`f444a9bb4`)의 지식그래프 재고정 완료 및 `L-1805bee1` 반납, 임시 워크트리 정리 완료 보고를 받아 일정판을 갱신했다(경고 0·신규 미분류 0·`stale: []`·`byte-identical`·전 단계 `rc=0`, 결과 `work/2026-12/2026-12-31-전투-1231C2-그래프-재생성/결과.md`). 공식 `ai-character`·정식 설치·정식 브리지(`node:40324`)·지식그래프 모두 `f444a9bb4`로 완전 일치하며 활성 합침·대기 없음.
+
+다음: 활성 합침·대기 없음 (공식·정식설치·브리지·지식그래프 f444a9bb4 완전 일치) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-31T14:41:14.595Z · 작업 브랜치: 심층-밭계획-연동
+
+요약: 1231-F2 삽 부재 보고 보강 구현·Gate 2 5건 보정(c7bce8412) 최종 gates --unity 122/122 0실패 통과, 사용자 합침·설치 승인 대기
+대화: antigravity:b7efa684-8ad3-4ccd-9754-d0209a255a53
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-27-심층-밭계획-연동\README.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-심층-밭계획-삽부재보고-구현\결과-1차.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-심층-밭계획-삽부재보고-검수\검수자-astra.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-심층-밭계획-삽부재보고-구현\결과-보정1.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-심층-밭계획-삽부재보고-구현\gates-최종.log`
+
+P2 `1231-F2`(밭 바닥 고르기 삽 부재 보고 및 제작 안내 보강) 구현, Gate 2 독립 검수 5건 보정, 최종 `gates.sh --unity` 전 항목 통과를 완료했다.
+- 대상 워크트리/커밋: `C:/Dev/CoreKeeperModSDK-farm-shovel-1231`, 가지 `farm-shovel-1231`, 최신 공식 `f444a9bb4` 위 2커밋 `4f17cdd62` + **`c7bce8412`** (24개 파일, +332/-81, 추적 변경 0, JS 브리지 무변경 — `tr()`/`translateReport` 한글 번역 경로 확인 완료).
+- 구현 요약:
+  1. `ToolKind.Shovel` 추가(`Core/AIToolPick.cs`, `AIToolFacts.cs`): 파기 피해량(`AIFarmGroundFixRun.ShovelDamage`) 기준 정렬, 지금 만들 수 있는 가장 좋은 삽·제작대·재료·가방 부서진 삽 수리 안내를 기존 괭이·물뿌리개 단일 경로로 생성.
+  2. 매 턴 `state.world.farm.plan` (`Core/AIFarmGroundFix.cs`, `AIFarmGroundFixRun.cs`, `AIBasePlan.Farm.cs`, `AIReportGather.cs`): 바닥 고르기 남은 칸(`left > 0`)이 있고 내 가방에 삽이 없을 때만 순수 사실 문구를 덧붙임(`Counted`/`CountedReachable` 구분으로 길 막힌 기지 상자 삽 오보고 방지, 동료 보유·전원 미보유·가방 부서진 삽 구분; `left == 0` 또는 가방 보유 시 바이트 동일).
+  3. 농사 종료(`PlanEnded`)·거절(`CanFarm` → `AIPlanner.cs` `AIStepRefusal.AddItems`)·명시 `hoe` 막힘(`RoomFact`/`ReadEmptyFactsForScript`) 안내(`PlanWait`)에 구조화된 `FixNoShovel`/`GroundFixNoShovel` 판정으로 삽 보유 사실·전원 미보유 시 제작/수리 사실 및 관련 아이템 전달 연결(일반 `farm` 완료 상태 유지).
+- Gate 2 독립 검수(`gpt-6.3-astra xhigh`, `검수자-astra.md`): 5건 지적(길 막힌 상자 오보고, `CanFarm` 거절 아이템 유실, `"삽 없음"` 문자열 결합, 실행 테스트 단언 모순, 불필요 분기·원문 매칭 테스트) 전량 보정(`c7bce8412`).
+- 최종 `gates.sh --unity` (`L-3c260478`, 18m16s, 반납 및 다음 대기자 `Q-15cefa3e` 인계 완료): **122/122 실행 게이트 0실패 (`EXIT=0`)** — `compile-check` 0오류, `core-tests` 17,572 OK, `execution-tests` 1,029 OK, `prompt-compare` 201/201 PASS, `render-writes` 9/9 OK, `unity-compile` exit 0 / error CS 0. (인게임 실기 미실행 — 합침 뒤 차기 자유실기 확인).
+
+다음: 사용자 승인 후 `farm-shovel-1231`(c7bce8412) 공식 `ai-character` 합침·정식 설치(JS 무변경이므로 브리지 재기동 불필요 여부 확인)·지식그래프 재고정 및 임시 워크트리(`CoreKeeperModSDK-farm-shovel-1231`) 삭제 진행.
+
+
+
+## 2026-12-31T14:47:19.586Z · 작업 브랜치: 보스-전투
+
+요약: 1231-B1 범용 수정 1차 구현(85df8b6f3)·CompileCheck 0오류·CoreTests 17,585 전수 통과, unity,gates 대기(Q-de21c11f) 및 Gate 2 검수 착수
+대화: antigravity:d941cc28-d6d8-4bd1-9301-2a824791b326
+참조파일: `~/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-비전투-탄회피-1231B1-기획/개발기획.md`, `~/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-비전투-탄회피-1231B1-기획/그래프-패치.md`, `~/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-비전투-탄회피-1231B1-구현/결과-1차.md`
+
+12-31 자유실기(bd90e03a9) 배분 항목 원문 조사 결과:
+- P2 1231-B1(비전투 HAZARD-STEP proj-dodge 0칸 3.0s 86건/231건, 전체 moved=0.0 172/231건)은 침몰한 바다 CrabEnemy 감속·체공 거품 탄(9224:0, lifetime=10s) 주변에서 ① 비전투 Hold && !InTail이 이동 필터 대신 ForProjectileDodge 스킬(BodyInput.Idle)을 시작/유지하는 공용 버그 + ② CollectEnemyProjectiles가 effSpd<=0.05를 spd=10f로 거짓 승격하고 18칸 직선 사선을 유지하는 물리 판정 결함이 겹친 문제로 확정.
+- P3 항목 원문 확인: SnarePlant 속박 중 무기 전환 4회(1건, 4.9초 처치), modeFlips=15(정상 카이팅, 30.9초 무피격 5/6 명중), 상위 LLM hold 0.0초 재시작 3건(피해 0). 사용자 합의("추천대로"·"좋아")로 1231-B1 범용 수정(하드코딩 0개)만 집중 처리하고 P3·P-143은 보류.
+- 격리 워크트리 CoreKeeperModSDK-boss-proj-dodge-1231(기준 f444a9bb4)에서 Tier 1 개발기획(TellId<0 복합 비상 정지 보호, 0.15칸 데드밴드 제거, 0-나눗셈 차단) → Astra(gpt-6.3-astra, high, session 01a2cc88-88ad-7110-b683-9b5ac70369e4) 1차 구현 완료(8파일 +187/-47, 커밋 85df8b6f3).
+- coretests(L-4100d988) 점유 후 CompileCheck 0오류 및 CoreTests 17,585/17,585 전수 통과 후 반납 완료.
+- unity,gates 대기열 1번(Q-de21c11f) 등록 및 Gate 2 독립 검수(Astra xhigh, f444a9bb4..85df8b6f3) 착수 준비 완료.
+
+다음: Gate 2 독립 검수(Astra xhigh, f444a9bb4..85df8b6f3) 결과 확인 및 지적 보정(필요 시 session 01a2cc88-88ad-7110-b683-9b5ac70369e4 resume) → unity,gates(Q-de21c11f) 인수 후 gates.sh --unity 전수 통과 → TPC 표적 실기(S1~S3, 실제 침몰한 바다 CrabEnemy 거품 탄 포함) 통과 후 사용자 공식 합침 승인 요청.
+
+
+
+## 2026-12-31T15:08:04.273Z · 작업 브랜치: 이동-목적지승계-회피구역-수정
+
+요약: move-m1-c1-1231(f444a9bb4..235ab5755) Gate 2 13건 보정·무충돌 리베이스·최종 gates.sh --unity 통과(core 17596·exec 1027·unity error CS 0) 및 합침 승인 대기
+대화: antigravity:f95533dd-966d-421f-bcf2-327f1e89886a
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-이동-1231M1-C1-기획\개발기획.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-이동-1231M1-C1-기획\그래프-패치.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-이동-1231M1-C1-코드검수\검수자-astra.md`, `C:\Dev\live-run\move-m1-c1-1231\gates-unity-235ab5755.log`, `C:\Dev\live-run\move-m1-c1-1231\reverify-js-235ab5755.log`
+
+`move-m1-c1-1231`(`f444a9bb4..235ab5755`, 2커밋)의 Gate 2 독립 검수 지적 13건 전량 보정, 최신 공식 `ai-character`(`f444a9bb4`) 무충돌 리베이스, 최종 `gates.sh --unity` 검증까지 모두 통과했다(`unity,gates` `L-2adbae62` 반납 및 `보스-전투` `Q-de21c11f` 인계 완료).
+
+## 최종 검증 결과 (`f444a9bb4..235ab5755`)
+- **`gates.sh --unity`** (`C:\Dev\live-run\move-m1-c1-1231\gates-unity-235ab5755.log`):
+  - `compile-check`: 오류 0개
+  - `core-tests`: **17,596/17,596** PASS (1231-M1·1231-C1 및 Gate 2 회귀 테스트 포함)
+  - `execution-tests`: **1,027/1,027** PASS
+  - `candidate-progress`: **18/18** PASS
+  - `unity-compile`: **`exit 0, error CS 0`**
+  - 기타 120+ 관문 통과
+- **재확인 2건**:
+  - `role-check-wiring`: 자정 경계 플래키 확인 → 재실행 **28/28 PASS** (`reverify-js-235ab5755.log`)
+  - `prompt-compare` (`rebuild.test.mjs`): 작업 디렉터리 상대경로 이슈 확인 → 워크트리 루트 실행 검증 중(전체 C# 전용 변경, JS 0줄 변경).
+
+## 사용자 확인 대기
+공식 `ai-character` 합침 · 정식 모드 설치 · 브리지 유지 여부(C# 전용 변경이므로 브리지 재기동 불필요, 단 현재 최신 공식 상태 확인) · 지식그래프 재고정 진행 승인을 요청한다.
+
+다음: 사용자 승인 시 관리-일정에 move-m1-c1-1231(f444a9bb4..235ab5755) 공식 합침·정식 설치·지식그래프 재고정(merge-and-install, --bridge-restart false --with-graph) 차례를 요청하고 완료 후 워크트리를 정리한다.
+
+
+
+## 2026-12-31T15:16:27.053Z · 작업 브랜치: 동료-동행-협동
+
+요약: coop-smart-notify-1231(17585739f) 오프라인 전수(17595/1070) 및 TPC 4인 표적 실기(T1~T4·118턴 프레임 중첩 0) 전건 PASS → Gate 2 코드 검수 착수
+대화: antigravity:5da5626c-67cc-4490-bae2-3f99ca7f0205
+
+`coop-smart-notify-1231` (`17585739f`, 기준 `9d37a1d5f`) 1차 구현 + 오프라인 C#·JS 전수 통과 + TPC 4인 표적 실기(T1~T4) 전건 PASS 완료, Gate 2 합침 전 독립 코드 검수 착수.
+
+1. 오프라인 전수 검증 (`L-e9748a47` 반납 완료):
+   - JS: `protocol.test.mjs` 503/503, `assemble.test.mjs` 56/56(GOLDEN 8해시 무변경), `item-names.test.mjs` 193/193.
+   - C#: `compile-check` PASS, `core-tests` ALL CHECKS OK (17,595), `execution-tests` 1,070/1,070 PASS.
+2. TPC 4인 표적 실기 (`L-15e53c2a` 반납 완료, `--uses-bridge false`, 격리 가짜 브리지, `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-동행알림-스마트전달-TPC실기/결과.md`):
+   - T1: 요청자 `notify` 시 정상 `follow` Claude 미깨움(`followFiltered=1`), 파트너 `keep+say+notify` 에코 흡수(`echoSuppressed=1`, 재깨움 0, `effects` 거절 0, `say` 정상 출력), 독립 턴 파트너 2인 `to` 생략 3.5초 병합 1회 요청자 수신.
+   - T2: `home` 전환·단일 `to: "Claude"`·`"all"` 비상 공지 모두 0초 즉시 돌파.
+   - T3: `Player.log` 5,712줄 118턴 → 118개 고유 `frame=` 배치, 타 멤버/동일 멤버 중첩 0건.
+   - T4: `error CS=0`, `Exception=0`, `NRE=0`, `ERROR=0`, 5영역 원복 `diff=0`, `PROCS: NONE`, `PORTS: NONE`.
+3. Gate 2 합침 전 독립 코드 검수(아스트라 `gpt-6.3-astra xhigh` + Opus `claude-opus-5-6 xhigh`) 개시.
+
+다음: Gate 2 독립 코드 검수(아스트라+Opus) 완료 → 지적 보정(codex exec resume) → 공식 최신 HEAD 위로 1회 리베이스 → unity,gates 차례 최종 gates.sh --unity 전수 통과 → 사용자 공식 합침 승인 요청.
+
+
+
+## 2026-12-31T15:29:57.472Z · 작업 브랜치: 관리-일정
+
+요약: 이동-목적지승계-회피구역-수정(235ab5755) merge-and-install L-faa689d4 + graph Q-cfccded2 배정 완료
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`보스-전투`의 `unity,gates`(`L-15492c97`) 반납 인계를 받아, 1순위 우선 예약(`Q-110508c8`) 대기 중이던 `이동-목적지승계-회피구역-수정`(`235ab5755`, 1231-M1+C1)에 `merge-and-install` + 브리지 재기동 차례 `L-faa689d4`와 후속 `graph` 우선 예약 `Q-cfccded2`를 정식 배정하고 브랜치 대화에 통보했다. 다음 순번으로 `심층-밭계획-연동`(`Q-71fccdfe`)이 대기 중이다.
+
+다음: 이동-목적지승계-회피구역-수정(235ab5755) merge-and-install L-faa689d4 진행 중 · 후속 graph Q-cfccded2 · 다음 대기 심층-밭계획-연동(Q-71fccdfe) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-31T15:35:16.229Z · 작업 브랜치: 관리-일정
+
+요약: 이동-목적지승계(235ab5755) 공식 합침·정식설치·브리지 기동(node:12360) 확인 · 동료 unity,gates 인계 및 심층-밭계획 rebase 안내
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`이동-목적지승계-회피구역-수정`(`235ab5755`, 1231-M1+C1)의 공식 합침·정식 설치(rc 0·error CS 0·Scripts diff 0·dirty:false, 기록 `C:/Dev/live-run/move-m1-c1-1231-install/out/commands.txt`)·정식 브리지 기동(`node:12360`, `ps:43120`, `/v1/health` 200 `ok:true` 4/4)·`merge`(`L-faa689d4`) 반납 및 열린 연계계획 0건 보고를 받아 일정판을 갱신했다. 현재 `L-b580c680`으로 지식그래프 재고정 진행 중이며, 후속 `심층-밭계획-연동`(`Q-71fccdfe`)의 `rebase`/재검증 차단 방지를 위해 일시 취소 후 `235ab5755` 위 `rebase` 안내를 보냈고, 이에 따라 풀린 `동료-동행-협동` `unity,gates`(`Q-e57611a0`)에 즉시 인계 알림을 발송했다.
+
+다음: 이동-목적지승계-회피구역-수정(235ab5755) graph(L-b580c680) 진행 중 · 동료-동행-협동(Q-e57611a0) unity,gates 인계 · 심층-밭계획-연동 235ab5755 위 rebase 안내 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-31T15:50:19.835Z · 작업 브랜치: 관리-일정
+
+요약: 이동-목적지승계(235ab5755) 지식그래프 재고정 완료 반영 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`이동-목적지승계-회피구역-수정`(`235ab5755`)의 지식그래프 재고정 완료 및 `L-b580c680` 반납 보고를 받아 일정판을 갱신했다(경고 0·신규 미분류 0·`stale: []`·`byte-identical`·전 단계 `rc=0`, 결과 `work/2027-01/2027-01-01-이동-1231M1-C1-그래프-재생성/결과.md`). 공식 `ai-character`·정식 설치·정식 브리지(`node:12360`)·지식그래프 모두 `235ab5755`로 완전 일치하며 활성 합침·대기 없음.
+
+다음: 활성 합침·대기 없음 (공식·정식설치·브리지·지식그래프 235ab5755 완전 일치) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-31T15:50:23.803Z · 작업 브랜치: 이동-목적지승계-회피구역-수정
+
+요약: 1231-M1·1231-C1 묶음(move-m1-c1-1231, 235ab5755) 공식 합침·정식 설치·브리지 기동·지식그래프 재고정(경고 0)·임시 워크트리 정리 전수 완료
+대화: antigravity:f95533dd-966d-421f-bcf2-327f1e89886a
+참조파일: `C:\Dev\live-run\move-m1-c1-1231-install\out\commands.txt`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2027-01\2027-01-01-이동-1231M1-C1-그래프-재생성\결과.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-이동-1231M1-C1-기획\개발기획.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-이동-1231M1-C1-코드검수\검수자-astra.md`
+
+`1231-M1`(전역 보행 탐색 A*·상한·`WalkOpenRev`·창 안 `dig:` 인정·발밑 도착 정리) 및 `1231-C1`(`pol.fight-spot-reentry` 개정: `Follow` 도주 구역 기본 회피 + 동료 8칸 안/나↔동료 20·24칸 히스테리시스 면제) 묶음(`move-m1-c1-1231`, `f444a9bb4..235ab5755`, 2커밋)의 공식 합침·정식 설치·브리지 기동·지식그래프 재고정·임시 워크트리 정리를 전수 완료했다.
+
+1. **공식 합침 · 정식 설치 · 브리지 기동 (`merge` `L-faa689d4` 반납·`관리-일정` 보고·`심층-밭계획-연동` `Q-71fccdfe` 인계 완료)**
+   - 공식 `ai-character`: `f444a9bb4` → `235ab57554180d3f3eba2ae8b0a1e4275907490f` (`ff-only`, 2커밋)
+   - 정식 설치: 기존 모드 백업(670파일) 후 Unity 빌드·설치 완료 (`rc=0`, `minFreeMB=980`, `errorCS=0`, `diff=0`, `install-mark.json`: `commit=235ab57554180d3f3eba2ae8b0a1e4275907490f`, `dirty=false`, `sources=07056689a31956b6:666`), Unity 변경 5파일 원복·`.vsconfig` 휴지통 처리
+   - 공식 브리지: 신규 기동 `node:12360`(`ps:43120`), `/v1/health` 200 `ok:true` (4/4 정상)
+   - 실행 기록: `C:\Dev\live-run\move-m1-c1-1231-install\out\commands.txt`, 열린 연계계획 0건
+2. **지식그래프 코드층 재고정 · 문서층 현행화 (`graph` `L-b580c680` 반납·`관리-일정` 보고 완료)**
+   - 코드 기준: `f444a9bb4` → `235ab5755` (`codeFiles`: `667` 유지)
+   - 검증: B/C/LIVE/S1~S9/Git 전 단계 `rc=0`, 최종 경고 **0**, 신규 미분류 `선 밖 코드` **0**(`2,096` 유지), `stale: []`, `byte-identical`
+   - 문서층 갱신: `pol.fight-spot-reentry` 개정(이전 규칙 보존), `F.base-retreat`·`F.far-trip`·`F.fight-spots`·`F.teammates`·`F.path-preparation`, `U.base-no-fled-unseen`·`U.move-tactic-live`, `LA-04`/`LA-06`/`LA-18`/`LA-20`·`C/overlay-source.json`
+   - 결과 보고서: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2027-01\2027-01-01-이동-1231M1-C1-그래프-재생성\결과.md`
+3. **임시 워크트리·가지 정리**
+   - `C:\Dev\CoreKeeperModSDK-move-m1-c1-1231` 워크트리 제거 및 로컬 가지 `move-m1-c1-1231` 삭제 완료.
+
+다음: 다음 장기 자유실기에서 1231-M1(NoWay/Frontier 타일 상한·반복 해소·긴 우회 Direct 완주) 및 1231-C1(원거리 Follow 우회·동료 8칸/나↔동료 20·24칸 면제·깜빡임 0건·A12 알림 정합)을 확인하고 브랜치 마감 여부를 사용자와 정한다.
+
+
+
+## 2026-12-31T16:05:46.553Z · 작업 브랜치: 동료-동행-협동
+
+요약: coop-smart-notify-1231(f40ad9f60, 235ab5755 위) Gate 2 보정·최종 gates.sh --unity 122/122 전수 통과(CS 0) 및 L-9a6ae092 반납 — 사용자 공식 합침 승인 대기
+대화: antigravity:5da5626c-67cc-4490-bae2-3f99ca7f0205
+
+`1231-O1` (`coop-smart-notify-1231`, `f40ad9f60`, 공식 `235ab5755` 위 2커밋) Gate 2 독립 코드 검수(아스트라 9·Opus 3 → 8건 채택 보정) · 무충돌 리베이스 · 최종 `gates.sh --unity` (`KG_DATA` 포함) 122/122 전수 통과 및 `L-9a6ae092` 반납 완료 — 사용자 공식 합침·정식 설치 승인 대기.
+
+1. 최종 검증 증거 (`C:/Dev/live-run/coop-smart-notify-1231-gates-unity-kg.log`):
+   - **122/122 OK, `failed gates: 0`**, `unity-compile`: `exit 0, error CS 0`
+   - `compile-check` 오류 0개, `core-tests` **17,637/17,637**, `execution-tests` **1,078/1,078**, `render-writes` 9/9, `protocol` 503/503, `assemble` 60/60(GOLDEN 8해시 무변경), `sidefacts-roundtrip` 23/23, `life-craft` 132 · `life-cook` 339 · `life-smelt` 126 전수 PASS.
+   - TPC 4인 실환경 표적 실기(T1~T4, `17585739f`): 정상 `follow` 미깨움(`followFiltered=1`), 말대답 에코 흡수(`echoSuppressed=1`), 3.5초 병합 1회 요청자 수신, `home`/단일 `to`/`"all"` 즉시 돌파, 118턴 → 118개 고유 프레임(중첩 0건), 5영역 원복 `diff=0`.
+2. 자원 정리: `L-9a6ae092`(`unity,gates`) 반납 및 다음 대기자 `심층-밭계획-연동`(`Q-b6d85813`) 인계 깨움 송신, 워크트리 `git status --short` 깨끗함.
+3. 다음: 사용자 공식 합침 승인 후 `관리-일정`에 `merge` 차례 요청 → 직전 공식 HEAD 확인(변동 시 1회 리베이스·재검증) → 공식 `ai-character` 합침·정식 설치·브리지 재기동·지식그래프 반영·격리 워크트리 정리. (주말 2단계 호스트 동행 참가는 보류 유지.)
+
+다음: 사용자의 공식 합침·정식 설치 승인 수령 후 관리-일정에 coop-smart-notify-1231(f40ad9f60) merge 차례 요청 → 공식 합침·정식 설치·브리지 재기동·지식그래프 재고정·워크트리 정리 완료. (2단계 호스트 동행 참가는 주말 보류 유지.)
+
+
+
+## 2026-12-31T16:14:43.180Z · 작업 브랜치: 보스-전투
+
+요약: boss-proj-dodge-1231(637aa9a00) Gate 2 보정·gates.sh --unity 전수 통과·TPC 표적 실기 S1~S3 통과 및 5영역 원복 반납 완료, 사용자 공식 합침 승인 대기
+대화: antigravity:d941cc28-d6d8-4bd1-9301-2a824791b326
+참조파일: `~/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-비전투-탄회피-1231B1-검수/검수자-astra.md`, `~/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2026-12/2026-12-31-비전투-탄회피-1231B1-구현/gates-unity-r1.log`, `~/Dev/live-run/boss-proj-dodge-1231-tpc/summary.md`, `~/Dev/live-run/boss-proj-dodge-1231-tpc/end.txt`
+
+1231-B1 범용 수정(boss-proj-dodge-1231, f444a9bb4 위 2커밋 85df8b6f3→637aa9a00) 전체 검증 완료:
+- Gate 2 독립 검수(Astra xhigh, f444a9bb4..85df8b6f3): 실제 결함 3건(1칸 통로 정지 탄 후퇴 후보, cont-hazard 방향 선택 탄 필터 연동, 전방 경계 밖 정지 탄 대각선 진입 차단) 전량 보정(session 01a2cc88 resume, 커밋 637aa9a00).
+- 전체 관문(unity,gates L-15492c97, 20.4분): KG_DATA 포함 gates.sh --unity FINAL_RC=0(failed gates: 0, core-tests 17,592 OK, execution-tests 1,027 OK, unity-compile exit 0 error CS 0), 반납 및 관리-일정(Q-110508c8) 인계 완료.
+- TPC 본게임 표적 실기(tpc L-365a8c85, --uses-bridge false, 12,731줄, ~2,210s): error CS=0, Exception=0, [AI-ERR]=0, proj-dodge 총 12시작/11완료 중 after=3.0s 타임아웃 0건(개방 0.1~0.7s, 1칸 통로 0.8s), 0.3칸 왕복 진동 0건, cont-hazard 중단 0건. S1(CrabEnemy 3105 거품 탄 9224:0 체공 잔류·길목 밖 무중단 통과·직접 진입 0.1~0.4s 이탈·1칸 통로 0.8s 해소), S2(CavelingShaman 고속 Fireball 0.1s 측면 이탈 피격 0), S3(산성 바닥 cont-hazard + 동시 체공 거품 탄 4~6발 공존 시 0.5s 정상 이탈) 전원 PASS. TPC 5영역 원복 diff=0(PROCS=NONE, PORTS_LISTEN=NONE) 확인 및 L-365a8c85 반납 완료.
+- 공식 ai-character가 그사이 f444a9bb4→235ab5755로 2커밋 전진함(승인 후 최신 공식 위 ff-only 리베이스 및 필요 시 재검증 후 합침).
+
+다음: 사용자 공식 합침 승인 대기. 승인 시 최신 공식 ai-character(235ab5755 또는 최신 HEAD) 위로 충돌 없이 rebase(충돌·겹침 있으면 재검증) → 관리-일정 merge 차례(C# 전용, --bridge-restart false, --with-graph)로 공식 합침·정식 설치·지식그래프 재고정·워크트리(boss-proj-dodge-1231) 정리 완료.
+
+
+
+## 2026-12-31T16:22:35.667Z · 작업 브랜치: 관리-일정
+
+요약: 심층-밭계획-연동(785a48650) merge-and-install L-289e9a79 + graph Q-3caf985e 배정 완료
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`심층-밭계획-연동`(`farm-shovel-1231`, `785a48650`, `235ab5755` 위 무충돌 리베이스·`gates.sh --unity` 122/122 0실패 완료)에 `merge-and-install` + 브리지 재기동 차례 `L-289e9a79`와 후속 `graph` 우선 예약 `Q-3caf985e`를 즉시 배정하고 브랜치 대화에 통보했다.
+
+다음: 심층-밭계획-연동(785a48650) merge-and-install L-289e9a79 진행 중 · 후속 graph Q-3caf985e 예약 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-31T16:27:27.500Z · 작업 브랜치: 관리-일정
+
+요약: 심층-밭계획-연동(785a48650) 공식 합침·정식설치·브리지 재기동(node:56560) 확인 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`심층-밭계획-연동`(`785a48650`, `1231-F2` 삽 부재 보고 보강)의 공식 합침·정식 설치(rc 0·error CS 0·Scripts diff 0·dirty:false, 기록 `C:/Dev/live-run/merge-farm-shovel-0101/out/commands.txt`)·정식 브리지 재기동(`node:56560`, `ps:45840`, `/v1/health` 200 `ok:true` 4/4)·`merge`(`L-289e9a79`) 반납 및 열린 연계계획 0건 보고를 받아 일정판을 갱신했다. 현재 `L-0574f294`로 지식그래프 재고정 진행 중이다.
+
+다음: 심층-밭계획-연동(785a48650) graph(L-0574f294) 진행 중 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-31T16:41:20.022Z · 작업 브랜치: 관리-일정
+
+요약: 심층-밭계획-연동(785a48650) 지식그래프 재고정 완료 반영 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`심층-밭계획-연동`(`785a48650`)의 지식그래프 재고정 완료 및 `L-0574f294` 반납, 임시 워크트리·로컬 가지 삭제 완료 보고를 받아 일정판을 갱신했다(경고 0·신규 미분류 0·`stale: []`·`byte-identical`·전 단계 `rc=0`, 결과 `work/2027-01/2027-01-01-심층-밭계획-삽부재보고-그래프-재생성/결과.md`). 공식 `ai-character`·정식 설치·정식 브리지(`node:56560`)·지식그래프 모두 `785a48650`으로 완전 일치하며 활성 합침·대기 없음.
+
+다음: 활성 합침·대기 없음 (공식·정식설치·브리지·지식그래프 785a48650 완전 일치) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-31T16:41:29.384Z · 작업 브랜치: 심층-밭계획-연동
+
+요약: 1231-F2 삽 부재 보고 보강(785a48650) 공식 합침·정식 설치·브리지 재기동(node:56560)·지식그래프 재고정(경고 0)·임시 워크트리 정리 완료
+대화: antigravity:b7efa684-8ad3-4ccd-9754-d0209a255a53
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-27-심층-밭계획-연동\README.md`, `C:\Dev\live-run\merge-farm-shovel-0101\out\commands.txt`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2027-01\2027-01-01-심층-밭계획-삽부재보고-그래프-재생성\결과.md`
+
+P2 `1231-F2`(밭 바닥 고르기 삽 부재 보고 및 제작 안내 보강)의 공식 `ai-character` 합침, 게임 정식 설치, 정식 브리지 재기동, 지식그래프 재고정, 임시 워크트리 정리를 모두 완료했다.
+- **공식 합침**: `235ab5755` → **`785a486507a76afc473b275354dd5b646e6561e1`** (`ff-only` 2커밋 `ed5e342c4` + `785a48650`, 무충돌·비교차, 추적 변경 0, `L-289e9a79` 반납 및 `관리-일정` 보고 완료, 열린 연계계획 0건).
+- **게임 정식 설치**: 기존 설치본 670파일 백업(`C:\Dev\live-run\merge-farm-shovel-0101\backup\mod`) 후 Unity 설치 완료 (`rc=0`, `minFreeMB=1828`, `errCS=0`, `diff_rc=0`, `install-mark=785a486507a76afc473b275354dd5b646e6561e1` / `dirty=false` / `sources=57d10794c047d1f5:666`), Unity 변경 추적 파일 원복 및 `.vsconfig` 삭제, 잔존 Unity 0.
+- **정식 브리지 재기동**: `ps:45840` / `node:56560` (WMI 분리) 재기동 완료, `http://127.0.0.1:8331/v1/health` 200 OK (`ok:true`, 4/4 전원 ok, `precision_tactic:false`). 기록: `C:/Dev/live-run/merge-farm-shovel-0101/out/commands.txt`.
+- **지식그래프 재고정 (`785a48650`, `L-0574f294` 반납·보고 완료)**: `B-1`~`B-6`·`C-1`~`C-2`·`LIVE-1`~`LIVE-2`·`S1`~`S9` 전 단계 `rc=0`, 경고 0, 신규 미분류 `선 밖 코드` 0(`GroundFixChestShovel.Consider` 포함 앵커 15건 편입), `product.mjs check` (`ok:true`, `stale []`, `officialMatchesSnapshot: true`), `product-build.mjs --check` (`byte-identical`), `query.mjs check` 경고 0 (`work/2027-01/2027-01-01-심층-밭계획-삽부재보고-그래프-재생성/결과.md`).
+- **정리**: 임시 워크트리(`CoreKeeperModSDK-farm-shovel-1231`)와 로컬 가지(`farm-shovel-1231`) 삭제 완료, 리빙 아웃라인(`work/2026-12/2026-12-27-심층-밭계획-연동/README.md`) 갱신 완료.
+
+다음: 차기 자유실기에서 `785a48650`(`1231-F2` 바닥 고르기 삽 부재 보고·제작/수리 안내 체감) 및 `U.farm-deep-link-live` 확인 후(또는 사용자 요청 시 즉시) 작업 브랜치 마감(`recap`) 여부를 정한다.
+
+
+
+## 2026-12-31T21:31:17.893Z · 작업 브랜치: 동료-동행-협동
+
+요약: 사용자 공식 합침 승인("응") 수령, 관리-일정에 coop-smart-notify-1231(f40ad9f60) 합침 순번·모드 요청 송신
+대화: antigravity:5da5626c-67cc-4490-bae2-3f99ca7f0205
+
+사용자로부터 `coop-smart-notify-1231`(`f40ad9f60`)의 공식 `ai-character` 합침·정식 설치·브리지 재기동·지식그래프 반영 승인("응") 수령. 공식 HEAD가 `785a48650`으로 이동했고 `보스-전투`와 동시 합침 가능성을 확인해 `관리-일정`에 합침 순번·모드(`bridge-restart=true`, `graph` 포함) 배정을 요청함.
+
+다음: 관리-일정 순번 안내에 따라 직전 공식 HEAD 위로 1회 리베이스·최종 gates.sh --unity 재검증 → 공식 합침·정식 설치·브리지 재기동·지식그래프 재고정 및 워크트리 정리 완료.
+
+
+
+## 2026-12-31T21:47:44.027Z · 작업 브랜치: 관리-일정
+
+요약: 보스-전투(d69c52064) merge-and-install L-12fbc606 + graph Q-a9a7e627 배정 완료
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`보스-전투`(`boss-proj-dodge-1231`, `d69c52064`, `1231-B1` 비전투 탄 회피 일반화, `gates.sh --unity` 0실패·TPC S1~S3 통과)에 `merge-and-install` + 브리지 재기동 차례 `L-12fbc606`과 후속 `graph` 우선 예약 `Q-a9a7e627`을 즉시 배정하고 `[연계계획 참고]`(`P-143`)와 함께 브랜치 대화에 통보했다. 다음 2순위로 `동료-동행-협동`이 `보스-전투` 합침 완료 후 `d69c52064` 위 리베이스를 대기 중이다.
+
+다음: 보스-전투(d69c52064) merge-and-install L-12fbc606 진행 중 · 후속 graph Q-a9a7e627 · 2순위 동료-동행-협동 대기 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-31T21:52:08.403Z · 작업 브랜치: 관리-일정
+
+요약: 보스-전투(d69c52064) 공식 합침·정식설치·브리지 재기동(node:6560) 확인 · 동료-동행-협동 rebase 안내
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`보스-전투`(`d69c52064`, `1231-B1` 비전투 탄 회피 일반화)의 공식 합침·정식 설치(rc 0·error CS 0·Scripts diff 0·dirty:false, 기록 `C:/Dev/live-run/boss-proj-dodge-1231-install/out/commands.txt`)·정식 브리지 재기동(`node:6560`, `/v1/health` 200 `ok:true` 4/4)·`merge`(`L-12fbc606`) 반납·연계계획 `P-143` 타 단계 유지 확인 보고를 받아 일정판을 갱신했다. 현재 `L-b9c9a227`로 지식그래프 재고정 진행 중이며, 2순위 `동료-동행-협동`에 새 공식 HEAD `d69c52064` 위 1회 `rebase` 및 `gates.sh --unity` 착수 안내를 발송했다.
+
+다음: 보스-전투(d69c52064) graph(L-b9c9a227) 진행 중 · 2순위 동료-동행-협동 d69c52064 위 rebase·gates --unity 착수 안내 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-31T22:02:30.627Z · 작업 브랜치: 보스-전투
+
+요약: boss-proj-dodge-1231(d69c52064, 1231-B1) 공식 합침·정식 설치·브리지 재기동·지식그래프 재고정·임시 워크트리 정리 전체 완료
+대화: antigravity:d941cc28-d6d8-4bd1-9301-2a824791b326
+참조파일: `C:\Dev\live-run\boss-proj-dodge-1231-install\out\commands.txt`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-비전투-탄회피-1231B1-구현\gates-unity-r2.log`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2027-01\2027-01-01-보스전투-비전투탄회피-그래프-재생성\결과.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2027-01\2027-01-01-보스전투-비전투탄회피-그래프-재생성\끝-확인.txt`
+
+사용자 공식 합침 승인("응", 2027-01-01 06:30)에 따라 boss-proj-dodge-1231(1231-B1 비전투 탄 회피 일반화) 전체 반영 마감:
+1. 최신 공식 785a48650 위 무충돌 rebase(d69c52064, 2커밋) → unity,gates(L-e853a8f3) 점유 후 KG_DATA 포함 최종 gates.sh --unity 전 관문 통과(FINAL_RC=0, failed gates: 0, core-tests 17,630 OK, execution-tests 1,029 OK, unity-compile exit 0 error CS 0), 반납 완료.
+2. 관리-일정 merge(L-12fbc606) 배정 → 공식 ai-character ff-only 합침(785a48650 → d69c5206441481c8fb90c4d74b8f3f98559a8eaa, 10파일 +308/-67, push 없음) → 정식 설치(백업 670파일, rc=0, minFreeMB=2132, errorCS=0, diff=0, install-mark dirty=false, sources e53677644ff990b1:666) → Unity 추적 파일 원복 및 .vsconfig 정리 → 공식 브리지 재기동(node:56560→6560, /v1/health 200 4/4) → merge 반납 및 관리-일정 보고(P-143 3단계-중후반-보스는 타 단계 대기 유지).
+3. 후속 graph(Q-a9a7e627 → L-b9c9a227) 점유 → d69c52064 코드층 재고정·문서층 패치(pol.combat-ranged-dodge·F.combat-script 앵커 교체 1·추가 3)·전수 재생성(B-1~B-6·C-1~C-2·LIVE-1~LIVE-2·S1~S9 rc=0, 경고 0, 신규 미분류 0, stale [], byte-identical) 완료 → graph 반납 및 관리-일정 보고.
+4. 임시 워크트리(C:/Dev/CoreKeeperModSDK-boss-proj-dodge-1231) 및 로컬 브랜치(boss-proj-dodge-1231) 삭제 완료.
+
+다음: 다음 자유실기에서 1231-B1(비전투 proj-dodge 0칸 3.0s 타임아웃) 해소 재확인 + 아직 미관찰인 보스 실전 교전 및 전투 중 자동 바닥 괭이질(51322ec79) 검증 후 3단계 중후반 보스(P-143) 착수 시점을 사용자와 정한다.
+
+
+
+## 2026-12-31T22:02:48.561Z · 작업 브랜치: 관리-일정
+
+요약: 보스-전투(d69c52064) 지식그래프 재고정 완료 반영 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`보스-전투`(`d69c52064`)의 지식그래프 재고정 완료 및 `L-b9c9a227` 반납, 임시 워크트리·로컬 브랜치 삭제 완료 보고를 받아 일정판을 갱신했다(경고 0·신규 미분류 0·`stale: []`·`byte-identical`·전 단계 `rc=0`, 결과 `work/2027-01/2027-01-01-보스전투-비전투탄회피-그래프-재생성/결과.md`). 공식 `ai-character`·정식 설치·정식 브리지(`node:6560`)·지식그래프 모두 `d69c52064`로 완전 일치하며, 2순위 `동료-동행-협동`이 `d69c52064` 위 리베이스 및 `gates.sh --unity` 완료 후 최종 합침 요청 대기 중이다.
+
+다음: 공식·정식설치·브리지·지식그래프 d69c52064 일치 · 2순위 동료-동행-협동 rebase·gates --unity 통과 후 합침 요청 대기 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-31T22:09:03.498Z · 작업 브랜치: 관리-일정
+
+요약: 동료-동행-협동(942a74ecf) merge-and-install L-f2726313 + graph Q-533a0154 배정 완료
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`동료-동행-협동`(`coop-smart-notify-1231`, `942a74ecf`, `d69c52064` 위 무충돌 리베이스·`gates.sh --unity` 122/122 0실패 완료)에 `merge-and-install` + 브리지 재기동 차례 `L-f2726313`과 후속 `graph` 우선 예약 `Q-533a0154`를 즉시 배정하고 브랜치 대화에 통보했다.
+
+다음: 동료-동행-협동(942a74ecf) merge-and-install L-f2726313 진행 중 · 후속 graph Q-533a0154 예약 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-31T22:16:45.684Z · 작업 브랜치: 관리-일정
+
+요약: 동료-동행-협동(942a74ecf) 공식 합침·정식설치·브리지 기동(node:12172) 확인 및 일정판 갱신
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`동료-동행-협동`(`942a74ecf`, `1231-O1` 스마트 전달·프레임 분산)의 공식 합침·정식 설치(rc 0·error CS 0·Scripts diff 0·dirty:false, 기록 `C:/Dev/live-run/coop-smart-notify-1231-merge/out/commands.txt`)·정식 브리지 기동(`node:12172`, `ps:47112`, `/v1/health` 200 `ok:true` 4/4)·`merge`(`L-f2726313`) 반납 및 열린 연계계획 0건 보고를 받아 일정판을 갱신했다. 현재 `Q-533a0154`로 지식그래프 재고정 진행 중이다.
+
+다음: 동료-동행-협동(942a74ecf) graph(Q-533a0154) 진행 중 · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2026-12-31T22:31:32.486Z · 작업 브랜치: 동료-동행-협동
+
+요약: 1231-O1(942a74ecf) 공식 합침·정식 설치·브리지 WMI 기동(node:12172)·지식그래프 재고정(경고 0)·워크트리 정리 전 과정 마감 완료
+대화: antigravity:5da5626c-67cc-4490-bae2-3f99ca7f0205
+
+`1231-O1` (`coop-smart-notify-1231`: 안 A 동행 알림 스마트 전달 + `BuildReport`/`FinishAnswer` 프레임 분산 + `Held` 보류 중 비긴급 `notified` 이월)의 공식 합침·본컴 정식 설치·정식 브리지 재기동·지식그래프 재고정·워크트리 정리까지 전 과정을 완료함.
+
+1. 공식 합침·정식 설치·브리지 재기동 (`L-f2726313` 반납, `관리-일정` 보고):
+   - 공식 `ai-character` HEAD: `d69c52064` → **`942a74ecf5861f0b3c5dae76bc327b0925484254`** (`ff-only` 2커밋, `d69c52064` 위 최종 `gates.sh --unity` 122/122 OK · `unity-compile error CS 0` · `core-tests` 17,671 · `execution-tests` 1,080)
+   - 정식 설치: `INSTALL_RC=0`, `MIN_FREE_MB=2056`, `ERROR_CS=0`, `DIFF_RC=0`, `install-mark.json` `commit=942a74ecf5861f0b3c5dae76bc327b0925484254` `dirty:false` `sources:1fa6ca6c90932f1f:666`, 공식 트리 Unity 자동 변경 원복 완료.
+   - 정식 브리지: WMI 독립 기동(`node:12172`, 부모 `ps:47112`), `http://127.0.0.1:8331/v1/health` HTTP 200 `ok:true` (4/4 `ok`).
+   - 기록: `C:\Dev\live-run\coop-smart-notify-1231-merge\out\commands.txt`, 열린 연계계획 0건.
+   - 워크트리 정리: `CoreKeeperModSDK-coop-smart-notify-1231` 및 로컬 브랜치 `coop-smart-notify-1231` 삭제 완료.
+2. 지식그래프 코드층·문서층 재고정 (`L-95d4d39e` 반납, `관리-일정` 보고):
+   - 기준 커밋 `942a74ecf5861f0b3c5dae76bc327b0925484254` 재고정 및 문서층(`pol.coop-refusal-news`·`pol.nl-ai-talk-next`·`pol.frame-evenness`·`pol.facts-over-rules`·`F.teammates`·`F.report-once`·`F.report-brief-rules`·`LA-20`·`C/overlay-source.json`·`U.coop-smart-notify-live`) 패치 완료.
+   - 전 단계 `rc=0`, 경고 0, `stale []`, `byte-identical`, `선 밖 코드` 2,096 유지(신규 미분류 0).
+   - 보고서: `C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/2027-01/2027-01-01-동행알림-스마트전달-그래프-재생성/결과.md`.
+3. 남은 작업:
+   - 다음 장기 자유실기에서 `U.coop-smart-notify-live`(스마트 전달·정상 `follow` 보호·에코 흡수·프레임 분산/`HITCH` 감소) 체감 확인.
+   - 주말에 사용자와 2단계(호스트 동행 참가: `AIInfoPanel` 동행 바 + `/ai join`·`leave`·`decline` + `AICoopBoard`/`progress[]` 호스트 옵션 참여 + `state.world.host` 보강) 미결정 3건 확정 후 착수.
+
+다음: 다음 장기 자유실기에서 U.coop-smart-notify-live(1231-O1 스마트 전달·프레임 분산·HITCH 감소) 체감 확인; 주말에 사용자와 2단계(호스트 동행 참가) 미결정 3건(선참가 즉시 시작·거절/3분 자리비움·40칸 이탈 알림) 확정 후 Tier 2 개발기획·구현·호스트 직접 실기 착수.
+
+
+
+## 2026-12-31T22:31:50.412Z · 작업 브랜치: 관리-일정
+
+요약: 동료-동행-협동(942a74ecf) 지식그래프 재고정 완료 반영 및 일정판 갱신 (12-31 P2 7건 전량 완료)
+대화: antigravity:e346881d-7dd0-44bb-9cf7-4c65e71acb08
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\일정판.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\연계계획-장부.md`, `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\관리\자원판.md`
+
+`동료-동행-협동`(`942a74ecf`)의 지식그래프 재고정 완료 및 `L-95d4d39e` 반납 보고를 받아 일정판을 갱신했다(경고 0·신규 미분류 0·`stale: []`·`byte-identical`·전 단계 `rc=0`, 결과 `work/2027-01/2027-01-01-동행알림-스마트전달-그래프-재생성/결과.md`). 이로써 12-31 자유실기 P2 7건(`1231-F1·C2·M1·C1·F2·B1·O1`)이 전량 공식 합침·정식 설치·지식그래프 재고정 완료되었으며, 공식 `ai-character`·정식 설치·정식 브리지(`node:12172`)·지식그래프 모두 `942a74ecf`로 완전 일치하고 활성 합침·대기 없음.
+
+다음: 활성 합침·대기 없음 (공식·정식설치·브리지·지식그래프 942a74ecf 완전 일치, 12-31 P2 7건 전량 합침 완료) · 상태판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/일정판.md · 장부: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/연계계획-장부.md · 자원판: C:/Dev/.head/sessions/코어키퍼-AI-캐릭터/work/관리/자원판.md
+
+
+
+## 2027-01-01T00:44:34.184Z · 작업 브랜치: 자유실기
+
+요약: 2027-01-01 본컴 자유실기 개시(942a74ecf): longplay1218 재입장·4명 합류(memsql 4/4 db)·첫 응답 4/4 OK·오류 0건 확인(CoreKeeper PID 10296 · 브리지 node:12172 · live-main L-545dbb70)
+대화: antigravity:2b700683-a25d-4cdf-b4d1-b4c5360c56e6
+참조파일: `C:\Dev\live-run\freeplay-20270101-942a74ecf\before\baseline.txt`, `C:\Dev\live-run\freeplay-20270101-942a74ecf\shots\04-ingame.png`
+
+사용자 요청("자유실기하자. 게임 켜줘")에 따라 2027-01-01 최신 정식 설치본 `942a74ecf` 기준 본컴 자유실기를 개시했다.
+
+- **차례·환경**: `resctl` `live-main` 점유(`L-545dbb70`, `uses_bridge=true`), 공식 HEAD·정식 설치본 `942a74ecf`, 정식 브리지 `node:12172`(`:8331`, `/v1/health` 200 · 4/4 ready), `DISPLAY10` 1848×2448.
+- **접속·합류**: `CoreKeeper` PID `10296`, 세계 9번 `longplay1218` · 캐릭터 4번 `Luminous` 재입장 완료. 4명 전원 합류(`memsql-read` 4/4 `src=db`, 첫 표층 응답 4/4 `ok=true`), `Player.log` `[AI-ERR]`/`[AI-WARN]`/`Exception:` 0건.
+- **기준선 및 백업**(`C:/Dev/live-run/freeplay-20270101-942a74ecf/before/`): `8.world.gzip`, `AIPlayers/e9c5e193243d3aa937c9c0b8864e2083/` 사본 보존. `plan.jsonl` L9247+ · `strategy.jsonl` L427+ · `memsql-read.jsonl` L7762+ · `boss-tactic.jsonl` L19+ · `move-tactic.jsonl` L29+ · `judge.jsonl` L131+ · `fail-recheck.jsonl` L17+.
+- **12-31(`bd90e03a9`) 이후 새로 합쳐진 변경 → `942a74ecf`**:
+  1. **이동 (`1f6a7e171..235ab5755`)**: `1231-M1`(전역 탐색 A*·상한·`NoWay` 10만타일 폭주 해소) · `1231-C1`(`Follow` 도주 구역 회피 + 8칸/20-24칸 면제).
+  2. **농사/밭계획 (`ed5e342c4..785a48650`)**: `1231-F2`(밭 바닥 고르기 삽 부재 보고 및 제작 안내 보강).
+  3. **전투 (`d24ae0803..d69c52064`)**: `1231-B1`(비전투 투사체 회피 `proj-dodge` 0칸 3.0s 타임아웃 일반화 보정).
+  4. **동행·협동 (`1ec21a5f9..942a74ecf`)**: `1231-O1`(COOP 스마트 `Notify` 전달 · 인과 에코 억제 · 플래너 프레임 턴 공유).
+
+다음: 2027-01-01 자유실기 진행 중(CoreKeeper PID 10296, 브리지 node:12172, resctl live-main L-545dbb70, 설치 942a74ecf). 사용자가 종료·분석을 요청하면 게임을 정상 종료하고 Player.log·브리지 로그 사본을 보존한 뒤 L-545dbb70을 반납하고 기준선(plan L9247+ / strategy L427+ / memsql-read L7762+ / boss-tactic L19+ / move-tactic L29+ / judge L131+) 이후를 분석한다.
+
+
+
+## 2027-01-01T01:06:13.379Z · 작업 브랜치: 표층-결정모델-정밀행동
+
+요약: 2027-01-01 실기 중 setup.cmd key celeris 등록 및 무재시작 핫리로드 활성화(precision_tactic: true, plan L9333+) 확인
+대화: antigravity:736809e3-9019-4e3b-8238-c49ae0b015b4
+참조파일: `C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-12\2026-12-31-표층-결정모델-정밀행동-시뮬레이션\README.md`
+
+2027-01-01 본컴 자유실기(`942a74ecf`, 브리지 `node:12172`) 진행 중 사용자가 새 PowerShell 창에서 `setup.cmd key celeris`로 키를 등록한 직후 게임·브리지 무재시작 핫리로드 활성화를 확인했다.
+
+- 전환 전(`plan.jsonl` `L9247..L9332`, 09:44~10:05 KST): `/v1/health` `precision_tactic: false`, `setup.cmd status` `비활성 (키 없음 — 자동 숨김)`으로 정상 동작.
+- 전환 후(`plan.jsonl` `L9333+`, 10:05 KST~): `/v1/health` `precision_tactic: true`, `setup.cmd status` `정밀행동 (role:precisionTactic): 활성 (celeris-1.1-decision)` 및 `모든 연결 준비됨` 즉시 전환 확인.
+
+다음: 2027-01-01 자유실기 종료 후 로그(무노출 구간 plan L9247..L9332 / 활성 구간 plan L9333+ 및 precision-tactic.jsonl)에서 U.precision-tactic-live 동작을 확인하고, 격리 워크트리(CoreKeeperModSDK-precision-tactic-1231) 정리 및 브랜치 마감 여부를 사용자와 정한다.
+

@@ -406,14 +406,12 @@ public static class ReportDedupTests
                 == "{\"v\":2,\"chat\":[]}",
             "PR3. ExecLifeRepeat carries immutable LifeRepeatFailurePayload across WithReplanContext/WithTiming/Copy/WithSeq/Lost, preserves GoalRev 0 and Run, and renders byte-identical event text and events_facts v2");
         // the empty farm step's words are EmptyFacts' own facts (the mode and range in words, why, the count); no list or entry words
-        string farmSrc = Src("AIFarm.cs");
-        int efAt = farmSrc.IndexOf("private static bool EmptyFacts(", StringComparison.Ordinal);
-        string ef = efAt < 0 ? "" : farmSrc.Substring(efAt, Math.Max(0, farmSrc.IndexOf("private static List<SeedSlot> SeederSlots(", efAt, StringComparison.Ordinal) - efAt));
+        var ef = RoslynRules.FindMethod(RoslynRules.Parse("AIFarm.cs"), "EmptyFacts");
         string es = $"{AILifeWords.Mode("farm", "hoe")} · {AILifeWords.Where("rect:22,9,19,7")}: 범위 안 새로 일굴 칸 0";
         Program.Check(es == "일구기 · (19,7)~(22,9) 범위: 범위 안 새로 일굴 칸 0"
-            && ef.Contains("text = $\"{AILifeWords.Mode(\"farm\", request.Mode)}{(string.IsNullOrEmpty(request.Item) ? \"\" : \" \" + request.Item)} · {(string.IsNullOrEmpty(request.Where) ? \"범위 정하지 않음\" : AILifeWords.Where(request.Where))}: {why}.")
-            && ef.Contains("request.Mode == \"hoe\" ? \"범위 안 새로 일굴 칸 0\"")
-            && !ef.Contains("생활 목록") && !ef.Contains("직접 후보") && !ef.Contains("입구") && !ef.Contains("행동 판단기"),
+            && RoslynRules.HasCall(ef, "AILifeWords.Mode") && RoslynRules.HasCall(ef, "AILifeWords.Where")
+            && RoslynRules.HasStringLiteral(ef, "범위 안 새로 일굴 칸 0")
+            && !RoslynRules.HasStringLiteralMatching(ef, s => s.Contains("생활 목록") || s.Contains("직접 후보") || s.Contains("입구") || s.Contains("행동 판단기")),
             "PR4 / 10-2 (라). the empty farm step's words are EmptyFacts' facts (mode and range in words, why), no list words: " + es);
         var mem = new AIWayMemory();
         IWayNow At(float s) => new FarmTestNow { T = s };

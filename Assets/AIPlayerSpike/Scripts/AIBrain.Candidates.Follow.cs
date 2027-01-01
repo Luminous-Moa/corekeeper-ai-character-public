@@ -116,6 +116,7 @@ public static partial class AIBrain
             // other players on this character's own screen (host, other AI characters)
             mates = AITeammates.Visible(server, player, o.enemies);
             _followHost = Goal.kind == GoalKind.Follow ? ResolveFollowTarget(server, player, mates, Goal.where) : default;
+            if (Goal.kind == GoalKind.Follow) AIWayLayer.Memory.RememberFollowHost(_followHost);
             if (_buildingJob != null) _buildingJob.FollowHost = _followHost;
             // a running retreat: the open plan to its point is asked first in the build (the retreat option reads the same plan)
             if (cur is RetreatSkill rsAhead)

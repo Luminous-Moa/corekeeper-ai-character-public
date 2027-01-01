@@ -368,7 +368,7 @@ public static class ActLogTests
     {
         string scripts = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
         string R(string f) => File.ReadAllText(Path.Combine(scripts, f)).Replace("\r\n", "\n");
-        string exp = R("AIExperience.cs"), farm = R("AIFarm.cs"), farmSkills = R("AIFarm.Skills.cs"), brain = R("AIBrain.cs"), seed = R("AIFarmSeedGround.cs"), fix = R("AIFarmGroundFixRun.cs");
+        string exp = R("AIExperience.cs"), farm = R("AIFarm.cs"), farmSkills = R("AIFarm.Skills.cs"), brain = R("AIBrain.cs"), fix = R("AIFarmGroundFixRun.cs");
         int gs = exp.IndexOf("public static void GoalStarting(", StringComparison.Ordinal), ge = exp.IndexOf("public static void GoalEnding(", StringComparison.Ordinal);
         int gsF = exp.IndexOf("AIActLog.FlushRunning(server, player);", gs, StringComparison.Ordinal), gsR = exp.IndexOf("var r = Rec(server, player);", gs, StringComparison.Ordinal);
         int geF = exp.IndexOf("AIActLog.FlushRunning(s.server, s.player);", ge, StringComparison.Ordinal), geE = exp.IndexOf("r.GoalEnd(g, why", ge, StringComparison.Ordinal);
@@ -377,17 +377,23 @@ public static class ActLogTests
             && exp.Contains("bool splitWhere = chestPoint || g.kind == GoalKind.Follow;")
             && exp.Contains("acts ? g.mode ?? \"\" : null, acts || splitWhere ? g.where ?? \"\" : null, whereSplits: splitWhere"),
             "ACT-P2. a farm goal's mode / where go to GoalStart only while the record is on; a look / sort_chest / follow goal's where always, and another where is another run");
-        string acts = R("AIFarm.Acts.cs");
-        int chk = acts.IndexOf("internal static void RecordEmptyActNow(", StringComparison.Ordinal), ea = chk < 0 ? -1 : acts.IndexOf("EmptyActWrite(w, p, actKey);", chk, StringComparison.Ordinal);
-        Program.Check(chk > 0 && ea > chk && ea - chk < 900 && !farm.Contains("EmptyActWrite("), "ACT-P3. the range failure is written where the farm script records the empty step (RecordEmptyActNow), not in the candidate build");
-        int note = acts.IndexOf("NoteEmptyAct(request, snap, me, code ?? \"\", why ?? \"\", actKey);", chk < 0 ? 0 : chk, StringComparison.Ordinal);
-        Program.Check(farm.Contains("if (EmptyFacts(w, p, me, effReq, read, out string eKey, out string eText, out _, recordAct: false))") && farm.Split(new[] { "EmptyFacts(w, p, " }, StringSplitOptions.None).Length == 2
-                && farm.Contains("if (recordAct) NoteEmptyAct(") && note > chk && note < ea,
-            "ACT-P4. the script's read of the empty facts records nothing (EmptyFacts' one caller passes recordAct: false); the facts are noted and written once by RecordEmptyActNow");
+        var acts = RoslynRules.Parse("AIFarm.Acts.cs");
+        var record = RoslynRules.FindMethod(acts, "RecordEmptyActNow");
+        var apply = RoslynRules.FindMethod(RoslynRules.Parse("AIBrain.FarmScript.cs"), "FarmScriptApply");
+        Program.Check(RoslynRules.HasCall(apply, "AIFarm.RecordEmptyActNow") && RoslynRules.HasCall(record, "AIActLog.WriteNow")
+            && RoslynRules.HasCall(record, "AIActLog.Written"), "ACT-P3. The script records range failures on application with duplicate suppression");
+        Program.Check(RoslynRules.HasCall(record, "NoteGroundMismatch") && RoslynRules.HasCall(record, "WriteGroundActs")
+            && RoslynRules.HasCall(RoslynRules.FindMethod(acts, "AreaAct"), "WriteGroundActs"),
+            "ACT-P4. Empty and area failures use the same ground act writer");
         Program.Check(brain.Contains("AIActLog.SkillEnded(s);") && farmSkills.Contains("ActWire();") && farmSkills.Contains("public partial class FarmSkill") && farm.Contains("public static partial class AIFarm"), "ACT-P5. the skill end and the farm skill's failures reach the record");
-        Program.Check(seed.Contains("var left = Cut(w, p, seed, empty, out var grounds, tr);") && fix.Contains("ActGround(server, player, read.Ground);"), "ACT-P6. the plant words count the same Cut the record reads; the ground fix's done tile is recorded");
-        Program.Check(acts.Contains("InWhere(new int2(x, y), request.Where) && InWhere(new int2(x, y), upper)") && acts.Contains("string upper = GoalWhere(request);"),
-            "ACT-P7. the range failure keeps the cut tiles of the step's own range (its where and the goal's bound, as Eligible)");
+        var writer = RoslynRules.FindMethod(acts, "WriteGroundActs");
+        Program.Check(RoslynRules.HasCall(writer, "AIActFact.RangeFails") && RoslynRules.HasCall(writer, "AIActLog.Written")
+            && RoslynRules.HasCall(writer, "AIActLog.WriteNow") && fix.Contains("ActGround(server, player, read.Ground);"),
+            "ACT-P6. Ground acts use the range failure rule and duplicate suppression. Ground fixes record the done tile");
+        var read = RoslynRules.FindMethod(RoslynRules.Parse("AIFarm.cs"), "ReadEmptyFactsForScript");
+        Program.Check(RoslynRules.HasCall(read, "BareInWhereForScript") && RoslynRules.HasCall(read, "ReadGroundCuts")
+            && !RoslynRules.HasCall(acts, "ReadGroundCuts") && !RoslynRules.HasCall(acts, "AIFarmSeedGround.Cut"),
+            "ACT-P7. The script scopes the bare plots before checking ground. Logging reuses the checked cuts");
     }
 
     static void FacilityNoPathRestoreAndBooks(string root)

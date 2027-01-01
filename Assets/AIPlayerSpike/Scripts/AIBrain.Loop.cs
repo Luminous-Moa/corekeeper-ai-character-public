@@ -412,6 +412,7 @@ public static partial class AIBrain
                 CancelPendingChoices("AI down");
                 StepScriptDropPicks("AI down");
                 AIMoveTacticClient.AbortForCurrent();
+                AIPrecisionTacticRuntime.AbortForAgent(AIAgent.Cur.Id);
                 CombatScriptOnDown(server, player, now);
                 CombatTrack(now, false, "쓰러짐");
                 BrainBlocked("down", now);   // 결함 4: no reading of the combat mode until the stand-up (CombatAfterBlock there)
@@ -440,6 +441,7 @@ public static partial class AIBrain
         if (AIPlanner.TickPendingStop(server, player, now)) return;   // review 고칠 것-4: an upper LLM stop held through a fight
         if (CombatScriptTick(server, player, now)) return;
         if (NonCombatHazardTick(server, player, now)) return;
+        if (TickNonCombatPrecisionTactic(server, player, now)) return;
         if (_held != null && !StepScriptBlockedByCombat)
             using (AIFrameProf.S("decision.held")) TryApplyHeld(server, player, now);
         // 기지 설계 ②단계 N9 (Q1 (가)) · review-D 꼭1: a move of the base design taken at the step boundary, or one going on — here, after the
@@ -487,7 +489,8 @@ public static partial class AIBrain
             var o = AIObservation.Take(server, player, gathering != null);
             gathering?.ObserveDiscoveries(o);
             // 단계 3: enemies that cannot come do not make a fight; 전투 선택지정비: the reading goes through the combat mode (3 s end)
-            _inCombat = AICombatChoices.Observe(server, AIEdge.ObserveAnyThreat(server, player, o.enemies, Settings().combatRange) || CombatScriptRangedOpenAny(now), now, "watch");   // 재실기 결함 1: an open-line straight shooter
+            if (!AIPrecisionTacticRuntime.SuppressThreat)
+                _inCombat = AICombatChoices.Observe(server, AIEdge.ObserveAnyThreat(server, player, o.enemies, Settings().combatRange) || CombatScriptRangedOpenAny(now), now, "watch");
             bool suppressHurt = CombatScriptSuppressesHurt(now);
             foreach (var e in o.enemies)
             {
@@ -528,7 +531,8 @@ public static partial class AIBrain
             float2 vh = AIVision.HalfExtents();
             foreach (var enemy in EnemiesWithin(server, player, math.max(Settings().combatRange, math.length(vh))))
                 if (AIEdge.ObserveThreat(server, player, enemy.e, enemy.id, server.EntityManager.GetComponentData<LocalTransform>(enemy.e).Position, enemy.d, Settings().combatRange)) threats.Add(enemy.e);
-            _inCombat = AICombatChoices.Observe(server, threats.Count > 0 || CombatScriptRangedOpenAny(now), now, "idle watch");   // 재실기 결함 1   // 전투 선택지정비: the combat mode
+            if (!AIPrecisionTacticRuntime.SuppressThreat)
+                _inCombat = AICombatChoices.Observe(server, threats.Count > 0 || CombatScriptRangedOpenAny(now), now, "idle watch");
             if (S.Preparation != null && S.Preparation.Observation != null && !S.Preparation.Threats.SetEquals(threats))
                 PrepChanged(PrepChange.ThreatSet, "idle threat set changed", now);
             if (Goal.kind == GoalKind.None) NoGoalWatch(server, player, hpNow, now);
@@ -657,6 +661,13 @@ public static partial class AIBrain
             if (id != ObjectID.None) visible.Add((id.ToString(), w.p.x, w.p.y));
         }
         foreach (var root in o.rootTiles) visible.Add((ObjectID.Wood.ToString(), root.p.x, root.p.y));
+        if (o.naturalFloorTiles != null && o.naturalFloorTiles.Count > 0)
+        {
+            var nfMap = AIHoeFloor.ReadTileMap(server);
+            foreach (var nf in o.naturalFloorTiles)
+                if (!nf.immune && AIHoeFloor.TryNaturalFloorObject(server, nf.type, nf.tileset, out ObjectID nfId, nfMap))
+                    visible.Add((nfId.ToString(), nf.p.x, nf.p.y));
+        }
         foreach (var item in o.items) { var t = AIBody.TileOf(item.pos); visible.Add((item.id.ToString(), t.x, t.y)); }
         // 사실 수정 2026-11-09 (재실기 #486 LarvaHiveBossStatue): an object no choice can break (a boss statue, a station) is no resource sighting
         foreach (var obj in o.objects) { if (!obj.breakable) continue; var t = AIBody.TileOf(obj.pos); visible.Add((obj.id.ToString(), t.x, t.y)); }

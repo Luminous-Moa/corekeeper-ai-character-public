@@ -141,6 +141,7 @@ public static partial class AIPlanner
                 result.Next = next;
                 result.MoreSteps = steps.Count > next.Count;
                 result.Blocked = blocked;
+                result.FollowBlocked = goal.kind == GoalKind.Follow && followBlocked == true;
                 result.Unknown = false;
             }
         }

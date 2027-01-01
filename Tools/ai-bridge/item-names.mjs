@@ -99,7 +99,7 @@ export const itemQueryFields = {
 export const findQueryFields = { text: ['target', 'query', 'word', 'key', 'name', 'q2'] };
 const trim = s => s.replace(/^[\s\u0085]+|[\s\u0085]+$/g, '');
 const ITEM_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
-const itemVerbs = new Set('gather craft smelt cook store take drop give place equip unequip hold use farm hunt maintain'.split(' '));
+const itemVerbs = new Set('gather craft smelt cook store take drop give place equip unequip hold use farm hunt maintain clear_floor'.split(' '));
 
 // The fields holding words to look for, not one item's name.
 function wordFields(q) {
@@ -128,6 +128,7 @@ function protectedNames(report) {
 }
 
 const protectedFields = new Set([
+  'state.work.tactic.intent', 'state.work.tactic.codes', 'state.work.tactic.anchor', 'state.world.can_do.tactic',
   'state.world.host.name', 'state.world.visible_players[].name', 'state.world.team.members[].name',
   'state.world.team.coop[].by', 'state.world.team.coop[].what', 'state.world.team.coop[].where',
   'state.world.team.coop[].to', 'state.world.team.coop[].partners',

@@ -300,7 +300,8 @@ public static class FarmPlanViewTests
     {
         string farm = NoComments(Src("AIFarm.cs")), plan = BasePlanSources.Farm, flow = NoComments(File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "Core", "AIBasePlanFlow.cs")));
         string take = Body(farm, "public static Snap Take(World server, Entity player, float3 me)"), pt = Body(farm, "static void PlanTake(World server, Entity player, float3 me, Snap s, AITileReader tr)");
-        string npt = Body(farm, "private static List<int2> NewPlotTiles(World server, Entity player, float3 me, int n, out List<int2> avoided, Snap snap = null, bool designated = false)"), can = Body(farm, "public static string CanFarm(Snap s)");
+        string npt = Body(farm, "private static List<int2> NewPlotTiles(World server, Entity player, float3 me, int n, out List<int2> avoided, Snap snap = null, bool designated = false)");
+        var can = RoslynRules.FindMethod(RoslynRules.Parse("AIFarm.cs"), "FarmRefusal");
         string script = NoComments(Src("AIBrain.FarmScript.cs"));
         string recAt = Body(plan, "static BasePlanRecord FarmRecAt(Unity.Mathematics.int2 meTile, out BasePlanLook l)"), zo = Body(plan, "public static Func<int, int, bool> FarmZoneOnly(Unity.Mathematics.int2 meTile)");
         string at = Body(plan, "public static FarmPlanNow FarmPlanAt(World server, Entity player, Unity.Mathematics.int2 meTile)"), widen = Body(plan, "public static string FarmWidenLine(Unity.Mathematics.int2 me)");
@@ -326,7 +327,8 @@ public static class FarmPlanViewTests
                       && script.Contains("AIFarmFetch.SeedFetchCandidates(server, player, o, curKey, ranked, box.FarmPlanExists, seedOffers,")
                       && !farm.Contains("planBag") && !farm.Contains("planChest"),
             "FARMVIEW review-b11 확인 6 · 8: the plan seeds counted are my bag's and the counted main base chests' — the chests the fetch takes from (known, opened, in the main base; one with no route lately leaves the count); with the plan only plan seeds are planted, and what is fetched is the plan view's Fetch");
-        Program.Check(Regex.IsMatch(can, @"if \(s\.plan != null\) return !AIFarmPlotBook\.PlanEnds\(s, FieldSeen\(s\)\) \? null :") && can.IndexOf("s.plan != null", StringComparison.Ordinal) < can.IndexOf("s.SeedsAvail) return null;", StringComparison.Ordinal)
+        Program.Check(RoslynRules.HasCall(can, "AIFarmPlotBook.PlanEnds") && RoslynRules.HasCall(can, "FieldSeen")
+                      && RoslynRules.CallSpan(can, "AIFarmPlotBook.PlanEnds") < RoslynRules.MemberAccessSpan(can, ".SeedsAvail")
                       && !widen.Contains("캐기 동작은 아직 없음") && widen.Contains("AIBaseWiden.Line(wj)") && widen.Contains("(캐기 꺼짐 — 일감은 열어 둠)") && widen.Contains("판단 기다림") && !widen.Contains("넓히는 중"),   /* 기지 넓히기 W4: the job is dug now — its progress n/m */
             "FARMVIEW review-b11 꼭 2 · 좋음 11 · 기지 넓히기 W4: CanFarm with the plan is GoalDone's own count (!Ends); the widen line says what is so (the dig job's progress, digging off: left open; the judgement waited for)");
     }

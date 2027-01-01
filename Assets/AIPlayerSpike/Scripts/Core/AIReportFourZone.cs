@@ -1293,6 +1293,7 @@ public static class AIReportFourZone
         // retreat (conditional, omit when effective policy equals default).
         if (!string.IsNullOrEmpty(g?.RetreatSummary))
             parts.Add($"\"retreat\":\"{E(esc, g.RetreatSummary)}\"");
+        if (g?.Tactic != null) parts.Add("\"tactic\":" + PrecisionTacticJson.Surface(g.Tactic));
 
         // craft_needed (conditional, omit when empty).
         string craftNeeded = AIReportObs.CraftNeededText(input.Obs?.Prep);

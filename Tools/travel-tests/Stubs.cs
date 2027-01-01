@@ -284,7 +284,7 @@ public static class AIPlayerSpikeMod
     public static void Log(string s) { }
     public static void LogError(string s, Exception e) { throw new Exception(s, e); }
 }
-public enum GoalKind { None, Explore, Gather, Home, Goto, Follow, Grave, Farm, Maintenance, Place, Smelt, Cook, Craft, Hunt, Pickup }
+public enum GoalKind { None, Explore, Gather, Home, Goto, Follow, Grave, Farm, Maintenance, Place, Smelt, Cook, Craft, Hunt, Pickup, ClearFloor }
 public static class AITeammates
 {
     public static (float x, float z, bool live)? HostAt;

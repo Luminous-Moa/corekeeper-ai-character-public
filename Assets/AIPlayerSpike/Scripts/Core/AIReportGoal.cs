@@ -5,6 +5,18 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Text;
 
+public sealed class ReportTacticFact
+{
+    public readonly string Intent, Anchor;
+    public readonly IReadOnlyList<string> Codes;
+    public ReportTacticFact(SurfacePrecisionTactic tactic)
+    {
+        Intent = tactic.Intent;
+        Codes = PrecisionCodesMask.Codes(tactic.CodesMask).AsReadOnly();
+        if (tactic.HasAnchor) Anchor = AIWorldKeys.Wide.TileKey(tactic.AnchorTile.x, tactic.AnchorTile.y);
+    }
+}
+
 // One report's values of the goal, the last result, the plan and the orders (a local of one report, never kept)
 public sealed class GoalFacts
 {
@@ -36,6 +48,7 @@ public sealed class GoalFacts
     public RejectedAnswerFact FullRejected;
     public IReadOnlyList<StepResult> EndedInInterval = new List<StepResult>();
     public IReadOnlyList<long> SuppressedEndSeqs = new List<long>();
+    public ReportTacticFact Tactic;
     public string RetreatSummary = "";
     public CombatRetreatDeepFacts RetreatDeep;
 
@@ -118,6 +131,7 @@ public sealed class GoalFacts
             FullRejected = RejectedAnswerFact.CopyOf(raw.FullRejected),
             EndedInInterval = Array.AsReadOnly(endedIntervalArr),
             SuppressedEndSeqs = Array.AsReadOnly(suppressedArr),
+            Tactic = raw.Tactic,
             RetreatSummary = raw.RetreatSummary ?? "",
             RetreatDeep = CombatRetreatDeepFacts.CopyOf(raw.RetreatDeep),
         };

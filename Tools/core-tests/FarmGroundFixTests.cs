@@ -376,6 +376,44 @@ public static class FarmGroundFixTests
         Program.Check(all == "바닥 고르기 남은 4칸(Stone) · 블록 모자람: WallStoneBlock 3개 더 있으면 CarrockSeed 3칸(호스트 가방에 5) · 바닥 고르기 칸 (1,2)에 물이 차 메우지 않음"
                       && AIFarmGroundFix.ReportLine(0, new string[0], new string[0], new string[0]) == "",
             "GF30 보고 줄: the fix tiles left, the crops cut for blocks, a water line; none — \"\"");
+        var peers = new[] { "모아", "하루" };
+        var pick = new GroundFixChestShovel();
+        pick.Consider("TinShovel", 41, true);
+        pick.Consider("IronShovel", 66, true);
+        string blocked = AIFarmGroundFix.ShovelFact(pick, null, "");
+        Program.Check(blocked == "내 가방 삽 없음, 기지 상자에 IronShovel 있음(가는 길 없음)"
+                      && AIFarmGroundFix.ShovelFact(pick, null, "WoodShovel") == blocked + ", 가방의 WoodShovel 망가짐"
+                      && AIFarmGroundFix.ShovelFact(pick, peers, "") == "내 가방 삽 없음, 동료 모아·하루 보유(기지 상자에 IronShovel 있음·가는 길 없음)",
+            "길이 막힌 상자의 삽과 동료가 가진 삽을 구별");
+        pick.Consider("WoodShovel", 20, false);
+        pick.Consider("CopperShovel", 30, false);
+        pick.Consider("IronShovel", 66, true);
+        string chest = AIFarmGroundFix.ShovelFact(pick, peers, "");
+        string none = AIFarmGroundFix.ShovelFact(default, null, null);
+        Program.Check(chest == "내 가방 삽 없음, 기지 상자에 CopperShovel 있음"
+                      && AIFarmGroundFix.ShovelFact(default, peers, "") == "내 가방·기지 상자에 삽 없음, 동료 모아·하루 보유"
+                      && none == "가방·기지 상자·동료 모두 삽 없음"
+                      && AIFarmGroundFix.ShovelFact(pick, null, "WoodShovel") == chest + ", 가방의 WoodShovel 망가짐"
+                      && AIFarmGroundFix.ShovelFact(default, peers, "TinShovel") == "내 가방·기지 상자에 삽 없음, 동료 모아·하루 보유, 가방의 TinShovel 망가짐"
+                      && AIFarmGroundFix.ShovelFact(default, new string[0], "IronShovel") == none + ", 가방의 IronShovel 망가짐",
+            "GF30a 갈 수 있는 상자의 가장 좋은 삽 우선, 동료·망가진 삽 구별");
+        var targets = new[] { "Sea", "Stone" };
+        Program.Check(AIFarmGroundFix.ReportLine(0, targets, null, null, none) == ""
+                      && AIFarmGroundFix.ReportLine(0, targets, new[] { "흙" }, new[] { "물" }, none) == "블록 모자람: 흙 · 물"
+                      && AIFarmGroundFix.ReportLine(11, targets, null, null, null) == "바닥 고르기 남은 11칸(Sea·Stone)"
+                      && AIFarmGroundFix.ReportLine(11, targets, null, null, "") == AIFarmGroundFix.ReportLine(11, targets, null, null)
+                      && AIFarmGroundFix.ReportLine(11, targets, null, new[] { "물" }, chest) == $"바닥 고르기 남은 11칸(Sea·Stone · {chest}) · 물",
+            "GF30b 남은 칸이 있을 때만 삽 사실을 괄호 안에 넣고 다른 보고는 보존");
+        var run = RoslynRules.Parse("AIFarmGroundFixRun.cs");
+        var lookup = RoslynRules.FindMethod(run, "ShovelFact");
+        var report = RoslynRules.FindMethod(run, "ReportPart");
+        Program.Check(RoslynRules.HasMemberAccess(report, "AIBasePlan.GroundOn")
+                      && RoslynRules.HasCallWithArg(report, "ShovelFact", 2, "false")
+                      && RoslynRules.HasCall(lookup, "AIFarmSeedFetch.Counted")
+                      && RoslynRules.HasCall(lookup, "AIFarmSeedFetch.CountedReachable")
+                      && RoslynRules.HasCall(lookup, "AIPlayerSpikeMod.IsJoined")
+                      && RoslynRules.HasCallWithArg(lookup, "AIToolFacts.Missing", 2, "ToolKind.Shovel"),
+            "GF30c 매 턴 보고는 보유 사실만 조회하며 상자 보유와 접근 가능성을 구분");
     }
 
     // the plan view: a fix tile is not tilled, empty or room; the ones this member can do are GroundTodo (in view / out); the goal does
@@ -820,10 +858,18 @@ public static class FarmGroundFixTests
         // FarmPlanView exposes GroundFixLeft and GroundFixBlockedWhy when Fix > 0 and FixDo == 0
         var f = new BasePlanFarm { Total = 2 }; f.Crops.Add(new BasePlanCrop { Seed = "CarrockSeed", Tiles = 2 });
         var vi = new FarmPlanViewInput { Farm = f };
-        vi.Tiles.Add(new FarmPlanTile { X = 0, Y = 0, Seed = "CarrockSeed", InView = true, Fix = true, FixDo = false, FixWhy = "삽 없음" });
-        vi.Tiles.Add(new FarmPlanTile { X = 1, Y = 0, Seed = "CarrockSeed", InView = true, Fix = true, FixDo = false, FixWhy = "삽 없음" });
+        AIFarmGroundFix.MemberWhy(false, true, false, null, out bool off);
+        AIFarmGroundFix.MemberWhy(true, false, false, null, out bool away);
+        AIFarmGroundFix.MemberWhy(true, true, false, null, out bool missing);
+        vi.Tiles.Add(new FarmPlanTile { X = 0, Y = 0, Seed = "CarrockSeed", InView = true, Fix = true, FixNoShovel = missing, FixWhy = "사용 가능한 삽이 없음" });
+        vi.Tiles.Add(new FarmPlanTile { X = 1, Y = 0, Seed = "CarrockSeed", InView = true, Fix = true, FixNoShovel = missing, FixWhy = "사용 가능한 삽이 없음" });
         var pv = FarmPlanView.Make(vi);
-        bool viewWhy = pv.GroundFixLeft == 2 && pv.GroundTodo == 0 && pv.GroundFixBlockedWhy == "삽 없음";
+        bool viewWhy = pv.GroundFixLeft == 2 && pv.GroundTodo == 0 && pv.GroundFixBlockedWhy == "사용 가능한 삽이 없음";
+        vi.Tiles[1] = new FarmPlanTile { X = 1, Seed = "CarrockSeed", InView = true, Fix = true, FixDo = true };
+        var doable = FarmPlanView.Make(vi);
+        Program.Check(!off && !away && missing && pv.GroundFixNoShovel
+                      && doable.GroundTodo == 1 && !doable.GroundFixNoShovel && doable.GroundFixBlockedWhy == "",
+            "삽 부족 판정은 문구와 독립적이며 실행 가능한 칸이 있으면 해제");
 
         string S(string n) => Repo.Read(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", n)).Replace("\r\n", "\n");
         string farm = S("AIFarm.cs"), body = S("AIBody.cs"), run = RunSrc();

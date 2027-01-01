@@ -365,6 +365,7 @@ internal static class AIReportWorldGather
                 CanCook = f.CookSnap != null && f.CookSnap.CanCook,
                 Hunt = f.HuntTargets ?? new List<string>(),
                 CanSleep = f.CanSleep,
+                Tactic = f.TacticCodes,
                 CanExplore = f.CanExplore,
                 ExploreNote = f.ExploreNote ?? "",
             },

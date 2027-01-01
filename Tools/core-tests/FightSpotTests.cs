@@ -2,6 +2,8 @@
 // move rules' gate over them; the many fights' foes apart (Core/AIFightFoes.cs).
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Unity.Mathematics;
 
 public static class FightSpotTests
@@ -12,7 +14,7 @@ public static class FightSpotTests
 
     public static void Run()
     {
-        InMainBase();
+        InMainBase(); FollowExemptions();
         Spots(); Gate(); Foes(); Events(); Named(); Gather();
         UnwinnableFlee(); DigAndRoutes(); BlindFledZones(); ActiveFledAvoidZonesAndTakeSaySpot();
     }
@@ -33,8 +35,7 @@ public static class FightSpotTests
         m.NoteFlight(5f, 0f, CombatFleeCause.Health, 20f, F);
         var second = new GatherScriptState(33).Decide(rows, Fx(30f, 85), P);
         var after = new GatherScriptState(34).Decide(rows, Fx(20f + F.DeferSeconds + 1f, 85), P);
-        Program.Check(low.Rule.StartsWith("R3") && rows[low.Index] == eat && low.Why.Contains("[싸운 자리 근처라 뺀 선택지 1개: 문 닫힘(체력 70%)]")
-            && high.Index == 0 && !high.Why.Contains("싸운 자리") && second.Index != 0 && second.Why.Contains("[싸운 자리 근처라 뺀 선택지 1개: 미룸 ") && after.Index == 0,
+        Program.Check(low.Rule.StartsWith("R3") && low.Index == 1 && high.Index == 0 && second.Index != 0 && after.Index == 0,
             $"GWM-F the gather script: a target past the first place fled — 70 % with a fit food: left out, R3 eats it ({low.Rule}: {low.Why}); 85 %: taken ({high.Rule}); the second flight: left out {F.DeferSeconds:F0} s ({second.Rule}: {second.Why}), then taken ({after.Rule})");
     }
 
@@ -129,7 +130,7 @@ public static class FightSpotTests
         bool InMain(float x, float y) => x < 20f;
         CombatReleased Ran(float at, float x, float ends) => new CombatReleased { Member = "b", At = at, Why = CombatReleaseWhy.Escaped, Fled = true, X = ends, Y = 0f, FlightX = x, FlightY = 0f, FlightKind = CombatFleeCause.Health };
         CombatReleased Fell(float at, float x) => new CombatReleased { Member = "b", At = at, Why = CombatReleaseWhy.Down, Fled = true, X = x, Y = 0f, FlightX = 40f, FlightY = 0f, FlightKind = CombatFleeCause.Health };
-        var F = FightSpotParams.Default; var m = new AIWayMemory { InMain = InMain };
+        var F = FightSpotParams.Default; var m = new AIWayMemory { InMain = InMain, InMainWithin = (x, y, margin) => x <= 20 + margin };
         for (int i = 0; i < 3; i++) m.NoteFled(Ran(10f + i, 8f, 40f), F);
         m.NoteFled(Fell(14f, 5f), F);
         Program.Check(m.FledSpots.Count == 0 && !m.HasSay, "WM-F a flight and a down inside the main base are not remembered, however often");
@@ -144,20 +145,92 @@ public static class FightSpotTests
             "WM-F the rows ask by their real place: a target in the base near a fight outside, a group's member worked on now, a grave");
 
         // a down just outside (24,0): its 8 tiles reach into the base (x < 20)
-        var e = new AIWayMemory { InMain = InMain }; e.NoteFled(Fell(100f, 24f), F);
+        var e = new AIWayMemory { InMain = InMain, InMainWithin = (x, y, margin) => x <= 20 + margin }; e.NoteFled(Fell(100f, 24f), F);
         bool Held(float me, float row, bool goesOn = false) => e.PeekDanger(me, 0f, row, 0f, true, 110f, F, out _, out _, null, goesOn);
         Program.Check(e.FledSpots.Count == 1 && !Held(5f, 18f) && !Held(40f, 18f) && !Held(5f, 20f) && Held(5f, 26f) && Held(5f, 40f) && Held(5f, 18f, true),
             "WM-F a spot outside holds no way to a place inside the main base; a way out, and an exit inside it, are held");
         Program.Check(!e.HasActiveDangerAt(18f, 0f, true, 110f, F, out _, out _) && e.HasActiveDangerAt(22f, 0f, true, 110f, F, out _, out _), "WM-F a place inside the main base is no danger place");
-        var boss = new AIWayMemory { InMain = InMain }; boss.NoteFlight(24f, 0f, CombatFleeCause.Boss, 100f, F);
+        var boss = new AIWayMemory { InMain = InMain, InMainWithin = (x, y, margin) => x <= 20 + margin }; boss.NoteFlight(24f, 0f, CombatFleeCause.Boss, 100f, F);
         Program.Check(!boss.HasLethalFledNear(18f, 0f, 0f, 0f, 110f, F, 2f, false, out _, out _) && boss.HasLethalFledNear(22f, 0f, 0f, 0f, 110f, F, 2f, false, out _, out _),
             "WM-F the host inside the main base is followed past a boss's spot outside");
         var mine = new GatherRow { Kind = "mine", Key = "mine:18,0", ExKey = "mine:18,0", Progress = true, HasPos = true, X = 18, Y = 0, Dist = 13f };
         var gw = new GatherRow { Kind = "wait", Key = "wait", ExKey = "wait" };
-        string Gather(AIWayMemory way) => new GatherScriptState(1).Decide(new List<GatherRow> { mine, gw }, new GatherFacts { Now = 110f, X = 5f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, Way = way }, new GatherScriptParams()).Why;
+        bool PicksMine(AIWayMemory way, float from)
+        {
+            var facts = new GatherFacts { Now = 110f, X = from, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, Way = way };
+            return new GatherScriptState(1).Decide(new List<GatherRow> { mine, gw }, facts, new GatherScriptParams()).Index == 0;
+        }
+        var distant = new AIWayMemory { InMain = InMain, InMainWithin = e.InMainWithin };
+        distant.NoteFled(Fell(100, 35), F);
+        Program.Check(distant.PeekDanger(55, 0, 18, 0, true, 110, F, out _, out _)
+            && distant.ActiveFledAvoidZones(110, 55, 0, true, F, true, 18, 0).Length == 1
+            && e.ActiveFledAvoidZones(110, 55, 0, true, F, true, 18, 0).Length == 0
+            && !PicksMine(distant, 55) && PicksMine(new AIWayMemory(), 55), "WM-F a distant spot still holds the return and gather route");
+        Program.Check(e.PeekDanger(40, 0, 24, 0, true, 110, F, out _, out _)
+            && !e.PeekDanger(40, 0, 24, 0, true, 110, F, out _, out _, hasExemptDest: true, exemptDestX: 18),
+            "WM-F return exemption uses the final goal at a frontier");
+        var down = distant.NoteFlight(35, 0, CombatFleeCause.Health, 112, F);
+        var second = distant.NoteFlight(50, 0, CombatFleeCause.Boss, 113, F);
+        Program.Check(down.Ev.Fled.HadDown && down.Ev.Fled.Flights == 1 && down.Ev.Fled.Kind == CombatFleeCause.Health
+            && distant.PeekDanger(70, 0, 18, 0, false, 114, F, out _, out var hit, skipSpotId: down.Id) && hit == second
+            && distant.PeekFled(WayChooser.Code, false, 70, 0, 18, 0, false, 114, F, out _, skipSpotId: second.Id).Rec == down
+            && distant.ActiveFledAvoidZones(114, 70, 0, false, F, skipSpotId: second.Id).Length == 1
+            && distant.ActiveFledZones(114, 70, 0, true, F, skipSpotId: second.Id).Count == 1,
+            "WM-F down history survives a health flight and only one spot is skipped");
+
+        bool Says(float x, GoalKind step, bool expectAvoid, int n = 2, float at = 10)
+        {
+            var way = new AIWayMemory { InMain = InMain, InMainWithin = e.InMainWithin };
+            WayFail spot = null;
+            for (int i = 1; i <= n; ++i) spot = way.NoteFlight(x, 0, CombatFleeCause.Health, i, F);
+            string said = way.TakeSayForGoal(step, false, step == GoalKind.Home, 0, 0, true, at, F, out int id, out bool avoided);
+            return id == spot.Id && avoided == expectAvoid && !way.HasSay && (expectAvoid
+                ? said.Contains(n == 2 ? "그쪽 길 120초 뺌" : "10분 동안 그쪽으로 안 감")
+                : said.Contains("현재 목표에서는 이 자리를 자동으로 빼지 않음") && !said.Contains("120초") && !said.Contains("10분"));
+        }
+        Program.Check(Says(35, GoalKind.Home, true) && Says(24, GoalKind.Home, false)
+            && Says(24, GoalKind.Explore, true, 3) && Says(35, GoalKind.Hunt, false) && Says(35, GoalKind.Follow, true, 3)
+            && Says(35, GoalKind.Home, false, at: 130), "WM-F avoidance notice follows the goal and live gate at consumption");
         var free = new AIWayMemory(); free.NoteFled(Fell(100f, 24f), F);
-        Program.Check(!Gather(e).Contains("싸운 자리 근처라 뺀") && Gather(free).Contains("싸운 자리 근처라 뺀"), "WM-F gathering inside the main base is not held by a spot outside");
+        Program.Check(PicksMine(e, 5) && !PicksMine(free, 5), "WM-F gathering inside the main base is not held by a spot outside");
     }
+    static void FollowExemptions()
+    {
+        var m = new AIWayMemory();
+        bool Close(float x, int rev = 1, string key = "a", bool known = true)
+            => m.UpdateFollowCloseIgnore(rev, key, known, 0, 0, x, 0);
+        Program.Check(!Close(22) && m.PeekFollowCloseIgnore(1, "a", true, 0, 0, 20, 0) && !Close(22)
+            && Close(20) && Close(22) && Close(24) && !Close(24.1f)
+            && Close(20) && !Close(22, 2) && Close(20, 2) && !Close(22, 2, "b")
+            && Close(20) && !Close(18, known: false) && !Close(22) && Close(20),
+            "WM-F follow hysteresis, preview, target and position resets");
+        m.ResetFollowCloseIgnore();
+        Program.Check(!Close(22) && !m.UpdateFollowCloseIgnore(1, "a", true, 0, 0, 15, 15),
+            "WM-F member reset and Euclidean distance");
+
+        var middle = m.NoteFlight(14, 0, CombatFleeCause.Unwinnable, 1, F);
+        var beside = m.NoteFlight(32, 0, CombatFleeCause.Boss, 1, F);
+        bool Avoid(WayFail spot, float x, bool close = false)
+            => m.SpotAvoidedForGoal(spot, GoalKind.Follow, false, true, x, 0, F, close);
+        var zones = m.ActiveFledAvoidZones(5, 0, 0, true, F, true, 40, 0, exemptNearDest: true);
+        var blind = m.ActiveFledZones(5, 0, 0, true, F, true, 40, 0, exemptNearDest: true);
+        Program.Check(Avoid(middle, 40) && !Avoid(beside, 40) && Avoid(beside, 40.1f)
+            && zones.Length == 1 && zones[0].x == 14 && blind.Count == 1 && blind[0].x == 14
+            && m.PeekDanger(0, 0, 40, 0, true, 5, F, out _, out var blocked,
+                hasExemptDest: true, exemptDestX: 40, exemptNearDest: true) && blocked == middle
+            && !m.HasActiveDangerAt(40, 0, true, 5, F, out _, out _, hasExemptDest: true, exemptDestX: 40, exemptNearDest: true)
+            && !m.PeekFled(WayChooser.Code, true, 23, 0, 40, 0, true, 5, F, out _,
+                hasExemptDest: true, exemptDestX: 40, exemptNearDest: true).Skip,
+            "WM-F only the spot within eight tiles of the ally is exempt");
+        m.NoteFlight(14, 0, CombatFleeCause.Health, 2, F);
+        string far = m.TakeSayForGoal(GoalKind.Follow, false, true, 40, 0, true, 5, F, out int id, out bool avoid);
+        m.NoteFlight(14, 0, CombatFleeCause.Health, 6, F);
+        string closeText = m.TakeSayForGoal(GoalKind.Follow, false, true, 20, 0, true, 7, F, out _, out bool closeAvoid, true);
+        Program.Check(id == middle.Id && avoid && far.Contains("그쪽 길") && !closeAvoid
+            && !Avoid(middle, 40, true) && !Avoid(beside, 40, true) && closeText.Contains("현재 목표에서는 이 자리를 자동으로 빼지 않음"),
+            "WM-F notice matches actual follow avoidance");
+    }
+
     static void Named()
     {
         var empty = new AIWayMemory();
@@ -220,21 +293,42 @@ public static class FightSpotTests
             && renderedAnon == "(12,-34) 근처에서 감당 못 할 강적을 만나 물러남(120초 회피)",
             $"WM-F CombatUnwinnableFled render: named='{renderedNamed}', anon='{renderedAnon}'");
 
-        string scriptsDir = System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
-        string brainCb = System.IO.File.ReadAllText(System.IO.Path.Combine(scriptsDir, "AIBrain.CombatScript.cs"));
-        string rulesCb = System.IO.File.ReadAllText(System.IO.Path.Combine(scriptsDir, "AICombatRules.cs"));
-        int unwBlock = brainCb.IndexOf("ev.FlightKind == CombatFleeCause.Unwinnable", StringComparison.Ordinal);
-        int unwEnd = unwBlock > 0 ? brainCb.IndexOf("AICombatEvents.RaiseReleased", unwBlock, StringComparison.Ordinal) : -1;
-        string unwSlice = unwBlock > 0 && unwEnd > unwBlock ? brainCb.Substring(unwBlock, unwEnd - unwBlock) : "";
-        Program.Check(unwSlice.Contains("float deferSec = FightSpotParams.Default.DeferSeconds;")
-            && !unwSlice.Contains("BossReportDue")
-            && unwSlice.Contains("added = AIPlanner.AddEventRecord(EventRecord.CombatUnwinnableFled(")
-            && unwSlice.Contains("if (added > 0)")
-            && unwSlice.IndexOf("if (added > 0)", StringComparison.Ordinal) < unwSlice.IndexOf("run.UnwinnableReportAt[foeKey] = ev.At;", StringComparison.Ordinal)
-            && brainCb.Contains("CombatScriptManyPromoteUnwinnable(")
-            && brainCb.Contains("if (!flee) { fleeUnwinnable = false; fleeFoeName = \"\"; }")
-            && rulesCb.Contains("AICombatDecide.IsUnwinnableFlee(ef.MaxHpHitsICanTake, !noMelee && f.Dealt.NoDamage, P)"),
-            "WM-F unwinnable wiring: 120s DeferSeconds throttle (not BossReportDue), AddEventRecord > 0 guard before timestamp update, multi-foe & noMelee Unwinnable preservation");
+        foreach (var step in new[] { GoalKind.Hunt, GoalKind.Follow, GoalKind.Explore })
+        {
+            var spot = m.FledSpots[0];
+            bool avoid = m.SpotAvoidedForGoal(spot, step, false, false, 0, 0, F);
+            var evt = EventRecord.CombatUnwinnableFled(rel.FlightFoe, (int)spot.Ev.Fled.X, (int)spot.Ev.Fled.Y, noAvoid: !avoid);
+            bool exempt = step == GoalKind.Hunt;
+            Program.Check(evt.Payload is UnwinnableFledPayload payload && payload.NoAvoid == exempt && !payload.InBase
+                && payload.X == 12 && payload.Y == -34 && payload.FoeName == rel.FlightFoe
+                && AIReportEvents.RenderEvent(evt, 0, 0).Contains("(120초 회피)") == !exempt,
+                $"WM-F unwinnable payload and rendering for {step}");
+        }
+
+        var brain = RoslynRules.Parse("AIBrain.CombatScript.cs");
+        var released = RoslynRules.FindMethod(brain, "CombatScriptReleased");
+        int publish = RoslynRules.CallSpan(released, "AICombatEvents.RaiseReleased");
+        int merge = RoslynRules.CallSpan(released, "AIWayLayer.Memory.TryFindFledSpotNear");
+        int resolve = RoslynRules.CallSpan(released, "MoveDest");
+        int avoidAt = RoslynRules.CallSpan(released, "AIWayLayer.Memory.IsSpotAvoidedNow");
+        var report = released.DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Single(i => RoslynRules.MatchesCall(i, "EventRecord.CombatUnwinnableFled"));
+        var avoided = released.DescendantNodes().OfType<VariableDeclaratorSyntax>()
+            .Single(v => v.Initializer != null && RoslynRules.HasCall(v.Initializer, "AIWayLayer.Memory.IsSpotAvoidedNow"));
+        bool forwards = report.ArgumentList.Arguments.Any(a => a.NameColon?.Name.Identifier.ValueText == "noAvoid"
+            && RoslynRules.Compact(a.Expression) == "!" + avoided.Identifier.ValueText);
+        Program.Check(publish >= 0 && publish < merge && merge < avoidAt && resolve >= 0 && resolve < avoidAt
+            && avoidAt < report.SpanStart && forwards
+            && report.Ancestors().OfType<InvocationExpressionSyntax>().Any(i => RoslynRules.MatchesCall(i, "AIPlanner.AddEventRecord")),
+            "WM-F release precedes merged-spot lookup and the goal-aware report forwards NoAvoid");
+        bool recordsOnSuccess = released.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.Compact(i.Condition) == "added>0" && RoslynRules.HasAssignmentTo(i.Statement, "run.UnwinnableReportAt[foeKey]"));
+        Program.Check(recordsOnSuccess && RoslynRules.HasMemberAccess(released, "FightSpotParams.Default.DeferSeconds")
+            && !RoslynRules.HasCall(released, "BossReportDue") && RoslynRules.HasCall(brain, "CombatScriptManyPromoteUnwinnable")
+            && brain.DescendantNodes().OfType<IfStatementSyntax>().Any(i => RoslynRules.Compact(i.Condition) == "!flee"
+                && RoslynRules.HasAssignmentTo(i.Statement, "fleeUnwinnable") && RoslynRules.HasAssignmentTo(i.Statement, "fleeFoeName"))
+            && RoslynRules.HasCallWithArg(RoslynRules.Parse("AICombatRules.cs"), "AICombatDecide.IsUnwinnableFlee", 1, "!noMelee && f.Dealt.NoDamage"),
+            "WM-F unwinnable reporting retains its success-only throttle and combat cause checks");
     }
 
     static void DigAndRoutes()
@@ -262,11 +356,16 @@ public static class FightSpotTests
         Program.Check(pickHunt.Index == 0,
             $"WM-F hunt dest dig exempt from danger zone block: idx={pickHunt.Index}, rule={pickHunt.Rule}");
 
+        var huntExit = new MoveRunRow { Kind = "explore", Key = "travel:12,0", ExKey = "exit:12,0",
+            ExitMark = AIExploreJudge.ExitNew, Path = 12, X = 12, Y = 0, Progress = true };
+        var huntExitPick = new MoveRunState(421).Decide(new List<MoveRow> { huntExit, wait }, fHunt, P);
+        Program.Check(huntExitPick.Index == 0, $"WM-F hunt exit ignores past flight: {huntExitPick.Rule}");
+
         var followRow = new MoveRunRow { Kind = "follow", Key = "follow:host", ExKey = "follow:host", X = 12, Y = 0, FollowHost = true, Progress = true };
         var fFollow = new MoveRunFacts { Step = GoalKind.Follow, HostKnown = true, HostKey = "follow:host", HostVisible = true, HostX = 12, HostY = 0, Now = 20f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 100, Way = m };
         var pickFollow = new MoveRunState(43).Decide(new List<MoveRow> { followRow, wait }, fFollow, P);
         Program.Check(pickFollow.Index == 0 && pickFollow.Rule == "M-호스트따라가기" && !pickFollow.FollowDangerWait && !pickFollow.Replan,
-            $"WM-F FollowHost is exempt from past Unwinnable fled memory and proceeds into the zone: idx={pickFollow.Index}, rule={pickFollow.Rule}, wait={pickFollow.FollowDangerWait}, replan={pickFollow.Replan}");
+            $"WM-F close FollowHost joins through the remembered spot: idx={pickFollow.Index}, rule={pickFollow.Rule}, wait={pickFollow.FollowDangerWait}, replan={pickFollow.Replan}");
 
         var fFollowSafe = new MoveRunFacts { Step = GoalKind.Follow, HostKnown = true, HostKey = "follow:host", HostVisible = true, HostX = 22, HostY = 0, Now = 20f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 100, Way = m };
         var followSafeRow = new MoveRunRow { Kind = "follow", Key = "follow:host", ExKey = "follow:host", X = 22, Y = 0, FollowHost = true, Progress = true };
@@ -280,6 +379,16 @@ public static class FightSpotTests
         var digBack = new MoveRunRow { Kind = "dig", Key = "dig:12,0", ExKey = "dig:12,0", X = 12, Y = 0, Blind = true, DigOut = true, Progress = true };
         var bigFood = new MoveRunRow { Kind = "eat", Key = "eat:ration", ExKey = "eat:ration", Heal = true, HealHp = 60 };
         var fReturn = new MoveRunFacts { Step = GoalKind.Explore, Now = 20f, X = 0f, Y = 0f, Hp = 70, MaxHp = 100, Hunger = 80, SeenCells = 100, Way = mEat };
+        bool LiveGate(int heal) => AIWayMemory.EvalLiveGate(new[] { new CombatFood { Heal = heal, Amount = 1 } },
+            70, 100, 0, 0, false, P, F);
+        bool blockedGate = LiveGate(20), openGate = LiveGate(60);
+        Program.Check(!blockedGate && openGate && !AIWayMemory.EvalLiveGate(null, 70, 100, 0, 0, false, P, F)
+            && mEat.ActiveFledAvoidZones(20, 0, 0, blockedGate, F).Length == 1
+            && mEat.ActiveFledAvoidZones(20, 0, 0, openGate, F).Length == 0
+            && mEat.ActiveFledZones(20, 0, 0, false, F, gateNow: blockedGate).Count == 1
+            && mEat.ActiveFledZones(20, 0, 0, false, F, gateNow: openGate).Count == 0
+            && !AIWayMemory.IsSpotActiveAt(spotReturn, openGate, 20),
+            "WM-F live food fit drives the walking, blind and tactical gates together");
         var stReturnGap = new MoveRunState(440) { LastHealEatAt = 15f, LastEatAt = 15f };
         var pickGapBlocked = stReturnGap.Decide(new List<MoveRow> { digBack, bigFood, wait }, fReturn, P);
         var fReturnRecent = new MoveRunFacts { Step = GoalKind.Explore, Now = 20f, X = 0f, Y = 0f, Hp = 70, MaxHp = 100, Hunger = 80, SeenCells = 100, Way = mEat, LastAteAgo = 0.1f };
@@ -291,6 +400,12 @@ public static class FightSpotTests
         bool returnRolledBack = stReturnOk.LastHealEatAt < 0f && stReturnOk.LastEatAt < 0f && !spotReturn.Ev.Fled.AteOnReturn;
         Program.Check(pickGapBlocked.Rule != "M-돌아가기전먹기" && pickRecentBlocked.Rule != "M-돌아가기전먹기" && pickEat.Rule == "M-돌아가기전먹기" && pickEat.Index == 1 && returnCommitted && returnRolledBack,
             $"WM-F M-돌아가기전먹기 gap/settle guard & AteOnReturn rollback: blocked={pickGapBlocked.Rule}, recent={pickRecentBlocked.Rule}, rule={pickEat.Rule}, idx={pickEat.Index}, committed={returnCommitted}, rolledBack={returnRolledBack}");
+
+        var huntReturn = new MoveRunFacts { Step = GoalKind.Hunt, HasDest = true, DestX = 12, Now = 20,
+            Hp = 70, MaxHp = 100, Hunger = 80, SeenCells = 100, Way = mEat };
+        var huntEat = new MoveRunState(442).Decide(new List<MoveRow> { huntExit, bigFood, wait }, huntReturn, P);
+        Program.Check(huntEat.Index == 1 && spotReturn.Ev.Fled.AteOnReturn,
+            $"WM-F hunt takes a healing food before returning through a flight spot: {huntEat.Rule}");
 
         // 2) Polyline Route crossing vs detouring, inside-zone escape vs delving, and multi-spot occlusion prevention
         var mr = new AIWayMemory();

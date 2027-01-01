@@ -82,6 +82,8 @@ public struct CombatFlightIn
     public Func<int, int, bool> Visited;
     public bool HasAnchorDir;
     public float AnchorDirX, AnchorDirY;
+    public bool BossContext;
+    public float AnchorDirWeight;
     public bool HasLlmGoalDir;
     public float LlmGoalDirX, LlmGoalDirY;
     public string LlmGoalLabel;
@@ -97,6 +99,7 @@ public sealed class CombatFlightPlan
     public bool Contact; public int BackIdx;   // B: in contact, the way's tile the back-step walks to first (0: none)
     public int ContactSteps;                   // 검수 F1: the steps a walk may take inside a zone (0: not in contact) — ContactSteps
     public int FightN = -1; public float At = -1f;
+    public bool BossContext;
     public int Frame = -1; public double PlanMs, RetreatMs;   // 모드성능 S0 (COMBAT-REACT): the frame it was planned in, its time and its retreat search's
     public bool HasRetreat; public (int x, int y) RetreatTile;   // the retreat point this plan saw (the body keeps it: the last leg's place)
     // 모드성능 S3: the retreat way came from the home distance map (Home: ready / wait / unreach / capped / exact — the old whole search, run
@@ -153,6 +156,72 @@ public sealed class CombatFleeWatch
 
 public static class AICombatFlee
 {
+    public const float BossEntryBossBlockRadius = 6f;
+    public const float BossEntryAddSwarmRadius = 4f;
+    public const int BossEntryAddSwarmMax = 2;
+    public const float CrowdCheckRadius = 10f;
+    public const float CrowdConeMinDot = 0.35f;
+    public const float CrowdPenaltyPerWeight = 1.25f;
+    public const float CrowdPenaltyCap = 6f;
+    public const float EmergencyClearSafetyTierTol = 0.35f;
+    public const float DefaultAnchorDirWeight = 0.6f;
+    public const float BossEntryAnchorDirWeight = 1.4f;
+
+    public static bool IsBossEntryAnchorUsable(float meX, float meY, float entryX, float entryY,
+        IReadOnlyList<(float x, float y, bool boss)> foes)
+    {
+        if (Dist(meX, meY, entryX, entryY) <= 2f) return false;
+        int adds = 0;
+        for (int i = 0; foes != null && i < foes.Count; i++)
+        {
+            var f = foes[i];
+            float d = Dist(entryX, entryY, f.x, f.y);
+            if (f.boss && d <= BossEntryBossBlockRadius) return false;
+            if (!f.boss && d <= BossEntryAddSwarmRadius && ++adds > BossEntryAddSwarmMax) return false;
+        }
+        return true;
+    }
+
+    public static float DirectionalCrowdPenalty(in CombatFlightIn a, float x, float y)
+    {
+        var foes = a.Foes;
+        if (!a.BossContext || foes == null || foes.Count < 2) return 0f;
+        float dx = x - a.MeX, dy = y - a.MeY;
+        float len = Dist(a.MeX, a.MeY, x, y);
+        if (len < 1e-5f) return 0f;
+        float sum = 0f;
+        for (int i = 0; i < foes.Count; i++)
+        {
+            var f = foes[i];
+            float dCand = Dist(x, y, f.x, f.y);
+            if (dCand > CrowdCheckRadius) continue;
+            float dStart = Dist(a.MeX, a.MeY, f.x, f.y);
+            if (dStart < 1e-5f || dStart >= CrowdCheckRadius) continue;
+            float dot = (dx * (f.x - a.MeX) + dy * (f.y - a.MeY)) / (len * dStart);
+            if (dot > CrowdConeMinDot || dCand < dStart - 0.25f)
+                sum += Math.Max(0f, 1f - dStart / CrowdCheckRadius);
+        }
+        return Math.Min(CrowdPenaltyCap, sum * CrowdPenaltyPerWeight);
+    }
+
+    // Only validated routes contribute to the safety threshold.
+    internal static int PickEmergencyGap(bool bossContext,
+        IReadOnlyList<(float minClear, float score, List<(int x, int y)> way)> candidates)
+    {
+        float maxMinClear = float.NegativeInfinity;
+        if (bossContext)
+            for (int i = 0; i < candidates.Count; i++)
+                maxMinClear = Math.Max(maxMinClear, candidates[i].minClear);
+        int best = -1;
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            var candidate = candidates[i];
+            if (bossContext && candidate.minClear < maxMinClear - EmergencyClearSafetyTierTol) continue;
+            if (best < 0 || candidate.score > candidates[best].score) best = i;
+        }
+        return best;
+    }
+
     // design 5.6 / 3.2 F4: the enemy is slower when its chase is at most FleeSlowerShare (0.8, [확인 대기]) of my walk and
     // it is not ranged. An unknown chase speed is not "slower" (back off — the safe side). The Caveling: 5 / 5.7 = 0.88 → fast.
     public static bool Slower(float chase, float myWalk, bool ranged, CombatScriptParams P)
@@ -373,6 +442,8 @@ public static class AICombatFlee
         public readonly HashSet<(int x, int y)> OuterVisited = new HashSet<(int x, int y)>();
         public readonly HashSet<(int x, int y)> OuterClear = new HashSet<(int x, int y)>();
         public readonly HashSet<(int x, int y)> DeadEnd = new HashSet<(int x, int y)>();
+        public readonly List<(float minClear, float score, List<(int x, int y)> way)> Gaps
+            = new List<(float, float, List<(int, int)>)>();
         public readonly Queue<(int x, int y)> OuterQueue = new Queue<(int x, int y)>(256);
         public readonly List<string> Notes = new List<string>(8);
     }
@@ -857,11 +928,12 @@ public static class AICombatFlee
             }
             float score = Math.Min(near, cap) - 0.1f * kv.Value;   // flee 고침 (a): the cap is past the escape distance
             if (a.Visited != null) score += a.Visited(kv.Key.x, kv.Key.y) ? 0.75f : -0.25f;
+            if (a.BossContext) score -= DirectionalCrowdPenalty(in a, kv.Key.x, kv.Key.y);
             if (a.HasAnchorDir)
             {
                 float dx = kv.Key.x - a.Start.x, dy = kv.Key.y - a.Start.y;
                 float dl = (float)Math.Sqrt(dx * dx + dy * dy);
-                if (dl > 1e-5f) score += ((dx / dl) * a.AnchorDirX + (dy / dl) * a.AnchorDirY) * 0.6f;
+                if (dl > 1e-5f) score += ((dx / dl) * a.AnchorDirX + (dy / dl) * a.AnchorDirY) * (a.AnchorDirWeight > 0f ? a.AnchorDirWeight : DefaultAnchorDirWeight);
             }
             if (score <= best) continue;
             if (a.HasCharger && NearerCharger(a, AIKeepAwayPick.PathTo(a.Start, kv.Key, parent), P)) { cut++; continue; }   // flee 고침 (c)
@@ -1041,9 +1113,9 @@ public static class AICombatFlee
         float cap = AwayCap(P);
         if (nearNow >= cap) return false;
 
+        var gaps = scratch.Gaps;
+        gaps.Clear();
         float bestScore = float.NegativeInfinity;
-        (int x, int y) bestTo = a.Start;
-        List<(int x, int y)> bestWay = null;
         scratch.DeadEnd.Clear();
         foreach (var kv in bestSteps)
         {
@@ -1069,25 +1141,29 @@ public static class AICombatFlee
             if (minClear == float.MaxValue) minClear = near;
             float score = minClear * 3.0f + Math.Min(near, cap) - 0.15f * kv.Value;
             if (a.Visited != null) score += a.Visited(t.x, t.y) ? 0.75f : -0.25f;
+            if (a.BossContext) score -= DirectionalCrowdPenalty(in a, t.x, t.y);
             if (a.HasAnchorDir)
             {
                 float dx = t.x - a.Start.x, dy = t.y - a.Start.y;
                 float dl = (float)Math.Sqrt(dx * dx + dy * dy);
-                if (dl > 1e-5f) score += ((dx / dl) * a.AnchorDirX + (dy / dl) * a.AnchorDirY) * 0.6f;
+                if (dl > 1e-5f) score += ((dx / dl) * a.AnchorDirX + (dy / dl) * a.AnchorDirY) * (a.AnchorDirWeight > 0f ? a.AnchorDirWeight : DefaultAnchorDirWeight);
             }
-            if (score <= bestScore) continue;
+            if (!a.BossContext && score <= bestScore) continue;
 
             var candWay = AIKeepAwayPick.PathTo(a.Start, t, parent);
             if (candWay == null || candWay.Count < 2) continue;
             if (!ValidateEmergencyWay(candWay, 1, a.Foes)) continue;
             if (a.HasCharger && NearerCharger(a, candWay, P)) continue;
 
+            gaps.Add((minClear, score, candWay));
             bestScore = score;
-            bestTo = t;
-            bestWay = candWay;
         }
 
-        if (bestWay == null) { notes.Add("비상 틈새 탈출로 없음"); return false; }
+        int picked = PickEmergencyGap(a.BossContext, gaps);
+        if (picked < 0) { notes.Add("비상 틈새 탈출로 없음"); return false; }
+        var bestWay = gaps[picked].way;
+        var bestTo = bestWay[bestWay.Count - 1];
+        gaps.Clear();
 
         r.Kind = CombatFlightKind.Away;
         r.Way = bestWay;

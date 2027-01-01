@@ -86,6 +86,7 @@ internal static class Stage9aC1ExecutionTests
             AIGoals.HandleGoalCommand(w, p, new[] { "/ai", "goal", "none" });
 
             bool cleared = !AIPlanner.Cur.PlanDrop.Has && AIPlanner.RejectedForTest == null && !AIPlanner.Auto;
+            UnityEngine.Time.frameCount++;
             AIPlanner.OnHostSaid(w, p, "@클로드 뭐 해?", lineSeq: 55);
             string reportJson = LastSentReportJson();
             using (var doc = JsonDocument.Parse(reportJson))

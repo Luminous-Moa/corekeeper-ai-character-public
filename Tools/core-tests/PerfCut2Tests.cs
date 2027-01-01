@@ -30,7 +30,7 @@ public static partial class PerfCut2Tests
         var fields = new List<string>();
         foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(head, @"(?m)^    public (?:readonly )?(?!static)[\w<>(), .\[\]]+? ((?:\w+, )*\w+)(?: = [^;]+)?;"))
             foreach (var f in m.Groups[1].Value.Split(',')) fields.Add(f.Trim());
-        string[] tiles = { "walls", "walkable", "ores", "wallTiles", "rootTiles", "grid", "gridLayers" };
+        string[] tiles = { "walls", "walkable", "ores", "wallTiles", "rootTiles", "naturalFloorTiles", "grid", "gridLayers" };
         string body = cls.Substring(cls.IndexOf("public AIObservation WithoutTiles()")); body = body.Substring(0, body.IndexOf("return o;"));
         var notCopied = fields.Where(f => !tiles.Contains(f) && !body.Contains(f + " = " + f) && !body.Contains("o." + f + ".AddRange(" + f + ")")).ToList();
         var tileCopied = tiles.Where(t => body.Contains(t)).ToList();

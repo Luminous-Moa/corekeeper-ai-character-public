@@ -14,11 +14,11 @@
   "codeFiles": [
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIActLog.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/AIActions.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIActions.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/AIActLog.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -38,11 +38,11 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIBase.Facts.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/AIBase.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIBase.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/AIBase.Facts.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -70,6 +70,10 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIBasePlan.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIBasePlan.Farm.cs"
     },
     {
@@ -90,15 +94,11 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIBasePlan.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/AIBasePlanPlace.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIBasePlanPlace.Probe.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIBasePlanPlace.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -170,6 +170,10 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIBrain.Candidates.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIBrain.Candidates.Explore.cs"
     },
     {
@@ -186,10 +190,6 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIBrain.Candidates.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIBrain.CombatChoices.cs"
     },
     {
@@ -199,6 +199,10 @@
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIBrain.CraftScript.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIBrain.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -230,15 +234,15 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIBrain.Loop.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIBrain.Loop.Cycle.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIBrain.Loop.Motion.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIBrain.Loop.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -250,11 +254,11 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIBrain.NoProgress.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/AIBrain.NoneScript.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIBrain.NoneScript.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/AIBrain.NoProgress.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -283,10 +287,6 @@
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIBrain.Window.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIBrain.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -342,6 +342,10 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIClearFloor.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AICombat.cs"
     },
     {
@@ -366,7 +370,15 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AICombatScriptSkill.BossHoe.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AICombatScriptSkill.Commit.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AICombatScriptSkill.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -398,10 +410,6 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AICombatScriptSkill.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AICombatSense.cs"
     },
     {
@@ -422,15 +430,15 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AICook.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AICook.Facts.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AICook.Share.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AICook.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -470,6 +478,10 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIEdge.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIEdge.Guard.cs"
     },
     {
@@ -483,10 +495,6 @@
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIEdge.Shared.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIEdge.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -530,6 +538,10 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIFarm.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIFarm.Memory.cs"
     },
     {
@@ -539,10 +551,6 @@
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIFarm.StepResult.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIFarm.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -626,6 +634,10 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIHoeFloor.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIHomeCost.cs"
     },
     {
@@ -654,6 +666,10 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIInventory.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIInventory.ErrandFast.cs"
     },
     {
@@ -675,10 +691,6 @@
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIInventory.WatchSlots.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIInventory.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -714,6 +726,10 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIMaintenance.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIMaintenance.Facts.cs"
     },
     {
@@ -746,11 +762,11 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIMaintenance.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/AIMemory.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIMemSql.Hooks.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/AIMemoryChanges.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -758,11 +774,7 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIMemory.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIMemoryChanges.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/AIMemSql.Hooks.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -810,10 +822,6 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIPlanReport.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIPlanner.BagLock.cs"
     },
     {
@@ -839,6 +847,10 @@
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIPlanner.CraftAsk.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIPlanner.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -894,6 +906,10 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIPlanner.PrecisionTactic.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIPlanner.ReplanAfterAnswer.cs"
     },
     {
@@ -938,7 +954,7 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIPlanner.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/AIPlanReport.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -954,15 +970,19 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIPrecisionTacticClient.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIQuickStack.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIQuickStack.Probe.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIQuickStack.Swap.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIQuickStack.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -1018,6 +1038,10 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIShare.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIShare.Deposits.cs"
     },
     {
@@ -1050,10 +1074,6 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIShare.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AISkill.cs"
     },
     {
@@ -1062,15 +1082,15 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AISmelt.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AISmelt.Facts.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AISmelt.Read.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AISmelt.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -1110,11 +1130,11 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AITunnel.Job.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/AITunnel.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AITunnel.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/AITunnel.Job.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -1138,18 +1158,6 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIWCapture.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIWState.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIWText.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIWalkStep.cs"
     },
     {
@@ -1159,6 +1167,10 @@
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIWayLayer.Choices.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIWayLayer.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -1178,7 +1190,7 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/AIWayLayer.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/AIWCapture.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -1187,6 +1199,14 @@
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/AIWorldSettings.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIWState.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/AIWText.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -1434,15 +1454,15 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIChargeMath.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AICharLoad.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AICharSave.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/Core/AIChargeMath.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -1830,7 +1850,7 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/Core/AIGatherMore.Script.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIGatheringRules.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -1838,11 +1858,11 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/Core/AIGatherScript.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIGatherMore.Script.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/Core/AIGatheringRules.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIGatherScript.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -1923,6 +1943,10 @@
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AIHeldChoice.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIHoeFloorRules.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -2078,11 +2102,11 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/Core/AIMemRules.Exit.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIMemRules.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/Core/AIMemRules.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIMemRules.Exit.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -2122,15 +2146,15 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AINoneScript.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AINoProgress.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AINoWay.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/Core/AINoneScript.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -2166,10 +2190,6 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/Core/AIPlaceGrid.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AIPlacedObjects.cs"
     },
     {
@@ -2178,11 +2198,15 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/Core/AIPlaces.Target.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIPlaceGrid.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AIPlaces.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIPlaces.Target.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -2234,7 +2258,7 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/Core/AIPreStrike.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIPrecisionTactic.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -2247,6 +2271,10 @@
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AIPressQueue.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIPreStrike.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -2286,6 +2314,10 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIReportEvents.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AIReportEvents.Replan.cs"
     },
     {
@@ -2295,10 +2327,6 @@
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AIReportEvents.World.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/Core/AIReportEvents.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -2526,18 +2554,6 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/Core/AIWFields.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/Core/AIWStateParts.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/Core/AIWTextCache.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AIWalkEnd.cs"
     },
     {
@@ -2562,6 +2578,10 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIWayMemory.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AIWayMemory.Danger.cs"
     },
     {
@@ -2582,15 +2602,15 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/Core/AIWayMemory.cs"
-    },
-    {
-      "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AIWayNotes.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AIWayRules.Cell.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIWayRules.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -2602,7 +2622,7 @@
     },
     {
       "container": "모드(게임 안에서 실행)",
-      "path": "Assets/AIPlayerSpike/Scripts/Core/AIWayRules.cs"
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIWFields.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -2627,6 +2647,14 @@
     {
       "container": "모드(게임 안에서 실행)",
       "path": "Assets/AIPlayerSpike/Scripts/Core/AIWorldBook.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIWStateParts.cs"
+    },
+    {
+      "container": "모드(게임 안에서 실행)",
+      "path": "Assets/AIPlayerSpike/Scripts/Core/AIWTextCache.cs"
     },
     {
       "container": "모드(게임 안에서 실행)",
@@ -2656,5 +2684,5 @@
   "decompRoot": "C:/Dev/_ref/corekeeper-decomp",
   "out": "graph/graph.json",
   "summary": "graph/요약.md",
-  "codeRevision": "b5fff76026fbc44e3ed9dc57f8ad6267fd6df417"
+  "codeRevision": "942a74ecf5861f0b3c5dae76bc327b0925484254"
 }

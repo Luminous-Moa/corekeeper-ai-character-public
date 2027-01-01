@@ -3846,6 +3846,42 @@ const itemNames = createItemNames(game);
     '1229-S8 normalizeLookupItem infers memos for tag/watch/do/all/keyword without conflicting with about/find/game',
     JSON.stringify(pInf?.lookup?.map((x) => x.q)));
 
+  // Target lookups show only active links. Explicit IDs and ranges also expose superseded history.
+  const cell = 'cell:1,2';
+  const watch = { do: ['goto'], keys: [cell], scope: 'goal', goal_id: 's1' };
+  const linked = {
+    currentGoalId: 's1', playSec: 1000,
+    memos: [
+      { id: 'm1', text: '이전 밭 위치', links: [cell], watch },
+      { id: 'm2', text: '공유밭을 확인함', links: [cell], watch, supersedes: 'm1' },
+    ],
+  };
+  const oldDetail = resolveLookupRound(['m1'], linked).text;
+  const activeDetail = resolveLookupRound(['m2'], linked).text;
+  const rangeDetail = resolveLookupRound(['m1~m2'], linked).text;
+  const [oldMemo, activeMemo] = linked.memos;
+  const showsActiveOnly = (text) => text.includes(activeMemo.text) && !text.includes(oldMemo.text);
+  ok(oldDetail.includes(oldMemo.text) && oldDetail.includes('대체됨') && showsActiveOnly(activeDetail) && activeDetail.includes('활성')
+    && [oldMemo.text, activeMemo.text, '대체됨', '활성'].every((s) => rangeDetail.includes(s)),
+    'memo ID and range lookups agree on superseded and active watch details');
+  const cellRows = [{ id: 1, kind: 'problem', text: '밭 입구가 막힘', t: 1700000000, play: 10, keys: [cell], ents: [cell] }];
+  const cellStore = {
+    rows: () => cellRows, byKey: () => cellRows, byCell: () => cellRows, meta: () => ({ play: 20 }), known: () => new Set(),
+    place: () => ({ tile: [16, 32] }), memPoints: () => [], heard: () => null, base: () => ({}),
+    spatial: () => ({ stations: [], ores: [], chests: [], farm: [], water: [], exits: [], avoid: [], seen: new Set() }),
+  };
+  const withRows = { ...linked, queryCtx: { store: cellStore, view: {}, game: null, play: 20, member: 'claude' } };
+  const simple = resolveLookupRound([cell], linked);
+  const full = resolveLookupRound([cell], withRows);
+  const about = resolveLookupRound([{ q: 'about', target: cell }], withRows);
+  ok(simple.log[0].hits === 1 && showsActiveOnly(simple.text),
+    'cell string lookup without rows shows only the active linked memo', simple.text);
+  ok([full, about].every(({ text }) => showsActiveOnly(text)),
+    'cell string lookup with rows and structured about show the same active linked memo', full.text);
+  const tileLookup = resolveLookupRound(['tile:16,32'], withRows);
+  ok(tileLookup.log[0].err === null && tileLookup.text.includes(cellRows[0].text) && showsActiveOnly(tileLookup.text),
+    'valid tile lookup returns the stored event and only its active linked memo', tileLookup.text);
+
   // renderWatchFeedbackBlock direct unit check (ordering + objective facts without judgmental labels)
   const fbText = renderWatchFeedbackBlock([
     { memoId: 'm1', changed: 1, unchanged: 0, failed: 0, cooldownSkipped: 0, minMs: 2000, maxMs: 2000, lastAction: 'home', lastSay: '물약 챙길게', lastAtSec: 10 },
@@ -3907,49 +3943,173 @@ const itemNames = createItemNames(game);
     'pendingObs EBUSY continuity keeps monotonic seq so commitTurn consumes m2 and preserves concurrent blockedRecalls',
     JSON.stringify({ snap1Seq: seqSnap1?.takenMaxSeq, snap2: seqSnap2?.obsNow, disk: seqDiskAfter }));
 
-  // Crash recovery: transient ensureDurableState read failure never caches unfiltered pendingObs or merges new watch events into unverified buckets
-  const wStateFail = mkS8World('b9');
-  const sfStatePath = path.join(s8Root, wStateFail, 'claude', STATE_FILE);
-  const sfPendPath = path.join(s8Root, wStateFail, 'claude', PENDING_FILE);
-  fs.writeFileSync(sfStatePath, JSON.stringify({
-    v: 1, rev: 1, latest_brief: { id: 's1', rev: 1, goal: '복구' },
-    consumed_watch_pending: { epoch: 'ep-crash-1', seq: 1 },
-  }, null, 1) + '\n');
-  fs.writeFileSync(sfPendPath, JSON.stringify({
-    epoch: 'ep-crash-1', nextSeq: 1,
-    hostSpeech: [], hostRawTexts: [], rejectedPlans: [], blockedRecalls: [],
-    watchEvents: [{ seq: 1, memoId: 'm10', changed: 0, unchanged: 2, failed: 0, cooldownSkipped: 0, minMs: 1200, maxMs: 1500, lastAction: 'explore', lastWhy: '이미 소비됨', lastSay: '', lastError: '', lastAtSec: 100 }],
-  }, null, 1) + '\n');
-  const sfStore = createStrategyStore({ root: s8Root });
-  const origReadFileSync = fs.readFileSync;
-  let failStateRead = true;
-  fs.readFileSync = (p, ...rest) => {
-    if (failStateRead && typeof p === 'string' && path.resolve(p) === path.resolve(sfStatePath)) {
-      const err = new Error('EBUSY');
-      err.code = 'EBUSY';
-      throw err;
-    }
-    return origReadFileSync(p, ...rest);
+  // A restart can leave an already consumed bucket on disk. Keep new reactions separate until state is readable.
+  const consumedEvent = { seq: 1, memoId: 'm10', unchanged: 2, lastWhy: '이미 소비됨', lastAtSec: 100 };
+  const seedWatchRecovery = (hex, { consumedSeq = 1, watchEvents = [consumedEvent], lastRefreshMs = 1000 } = {}) => {
+    const world = mkS8World(hex);
+    const dir = path.join(s8Root, world, 'claude');
+    const statePath = path.join(dir, STATE_FILE);
+    const pendingPath = path.join(dir, PENDING_FILE);
+    const epoch = 'ep-crash-1';
+    fs.writeFileSync(statePath, JSON.stringify({
+      v: 1, rev: 1, latest_brief: { id: 's1', rev: 1, goal: '복구' },
+      last_refresh_ms: lastRefreshMs, consumed_watch_pending: { epoch, seq: consumedSeq },
+    }));
+    fs.writeFileSync(pendingPath, JSON.stringify({
+      epoch, nextSeq: watchEvents.at(-1)?.seq ?? 1, hostSpeech: [], hostRawTexts: [], rejectedPlans: [], blockedRecalls: [], watchEvents,
+    }));
+    return { world, statePath, pendingPath };
   };
-  let sfAppOk, sfRecoveredSnap;
-  try {
-    sfAppOk = sfStore.appendPendingObs(wStateFail, 'claude', {
-      watchEvents: [{ memoId: 'm10', changed: 0, unchanged: 1, failed: 0, cooldownSkipped: 0, minMs: 900, maxMs: 900, lastAction: 'explore', lastWhy: '새 반응', lastAtSec: 150 }],
-    });
-    failStateRead = false;
-    sfRecoveredSnap = sfStore.takePendingSnapshot(wStateFail, 'claude');
-    sfStore.releasePendingSnapshot(wStateFail, 'claude');
-  } finally {
-    fs.readFileSync = origReadFileSync;
+  // STATE_FILE advanced before a crash, but the deferred seq 2 never reached PENDING_FILE.
+  for (const [hex, watchEvents, lockedFirst] of [['c1', []], ['c2', [consumedEvent]], ['c6', [], true]]) {
+    const { world, statePath } = seedWatchRecovery(hex, { consumedSeq: 2, watchEvents });
+    const store = createStrategyStore({ root: s8Root });
+    if (lockedFirst) {
+      const { readFileSync } = fs;
+      fs.readFileSync = (file, ...args) => {
+        if (file === statePath) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+        return readFileSync(file, ...args);
+      };
+      try {
+        const empty = store.takePendingSnapshot(world, 'claude');
+        ok(empty.ok && !empty.obsNow.watchEvents.length, 'an empty watch list does not block a snapshot when state is locked');
+        store.releasePendingSnapshot(world, 'claude');
+      } finally {
+        fs.readFileSync = readFileSync;
+      }
+    }
+    const written = store.appendPendingObs(world, 'claude', { watchEvents: [{ memoId: 'm10', unchanged: 1 }] });
+    const snap = store.takePendingSnapshot(world, 'claude');
+    store.releasePendingSnapshot(world, 'claude');
+    const events = snap.obsNow.watchEvents;
+    ok(written && snap.ok && snap.takenMaxSeq === 3 && events.length === 1 && events[0].seq === 3 && events[0].unchanged === 1,
+      `restart with ${watchEvents.length} stale buckets${lockedFirst ? ' after unlock' : ''} assigns seq 3 after consumed seq 2`, JSON.stringify(snap));
   }
-  ok(sfAppOk === true
-    && sfRecoveredSnap.ok
-    && sfRecoveredSnap.obsNow.watchEvents.length === 1
-    && sfRecoveredSnap.obsNow.watchEvents[0].seq === 2
-    && sfRecoveredSnap.obsNow.watchEvents[0].unchanged === 1
-    && sfRecoveredSnap.obsNow.watchEvents[0].lastWhy === '새 반응',
-    'ensureDurableState transient read failure keeps new watchEvents separate from unverified buckets until consumed_watch_pending filters old seq',
-    JSON.stringify(sfRecoveredSnap?.obsNow?.watchEvents));
+  const showsWatchCount = (text, total) => /\bm10\b/.test(text)
+    && Number(text.match(/계획\s*유지\s*(\d+)\s*회/)?.[1]) === total;
+  for (const { hex, count, deferWrite, unlockEarly, appendAfterUnlock } of [
+    { hex: 'b9', count: 1, unlockEarly: true },
+    { hex: 'bb', count: 1 },
+    { hex: 'bc', count: 2 },
+    { hex: 'bd', count: 1, deferWrite: true },
+    { hex: 'be', count: 2, deferWrite: true },
+    { hex: 'bf', count: 1, appendAfterUnlock: true },
+  ]) {
+    const { world, statePath, pendingPath } = seedWatchRecovery(hex);
+    const timing = unlockEarly ? 'early unlock' : appendAfterUnlock ? 'append after unlock' : 'locked snapshot';
+    const label = `watch recovery (${timing}, ${count} locked, ${deferWrite ? 'deferred' : 'written'})`;
+    const store = createStrategyStore({ root: s8Root });
+    const append = (i) => store.appendPendingObs(world, 'claude', {
+      watchEvents: [{ memoId: 'm10', unchanged: 1, lastWhy: `새 반응 ${i}`, lastAtSec: 150 + i }],
+    });
+    const { readFileSync, renameSync } = fs;
+    fs.readFileSync = (file, ...args) => {
+      if (file === statePath) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+      return readFileSync(file, ...args);
+    };
+    fs.renameSync = (from, to) => {
+      if (deferWrite && to === pendingPath) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+      return renameSync(from, to);
+    };
+    try {
+      for (let i = 1; i <= count; i++) {
+        ok(append(i) === !deferWrite, `${label} append ${i} reports pending write status`);
+      }
+      if (!unlockEarly) {
+        const blocked = store.takePendingSnapshot(world, 'claude');
+        ok(blocked.ok === false && blocked.error === 'store_read' && blocked.takenMaxSeq === 0,
+          `${label} defers unverified snapshot`, JSON.stringify(blocked));
+      }
+    } finally {
+      fs.readFileSync = readFileSync;
+      fs.renameSync = renameSync;
+    }
+
+    // Without a release, a failed snapshot must still allow the next verified append to fold into seq 2.
+    if (appendAfterUnlock) ok(append(2), 'verified append succeeds before retry without releasing a failed snapshot');
+    const snap = store.takePendingSnapshot(world, 'claude');
+    const events = snap.obsNow.watchEvents;
+    const total = appendAfterUnlock ? 2 : count;
+    const feedback = renderWatchFeedbackBlock(events, [{ id: 'm10', text: '재확인' }]);
+    const expectedSeq = appendAfterUnlock ? [3] : count === 2 ? [2, 3] : [2];
+    const hasNewReactions = (list) => list.length === expectedSeq.length
+      && list.every((e, i) => e.memoId === 'm10' && e.seq === expectedSeq[i])
+      && list.reduce((sum, e) => sum + e.unchanged, 0) === total;
+    ok(snap.ok && snap.takenMaxSeq === total + 1 && hasNewReactions(events) && showsWatchCount(feedback, total),
+      `${label} retries with only new reactions counted once`, JSON.stringify({ events, feedback }));
+    if (deferWrite) {
+      const disk = createStrategyStore({ root: s8Root }).loadPendingObs(world, 'claude');
+      ok(hasNewReactions(disk.watchEvents), `${label} flushes deferred reactions on retry`);
+    }
+    const consumed = store.consumePendingObs(world, 'claude', snap.takenMaxSeq);
+    store.releasePendingSnapshot(world, 'claude');
+    const restarted = createStrategyStore({ root: s8Root });
+    const afterRestart = restarted.takePendingSnapshot(world, 'claude');
+    restarted.releasePendingSnapshot(world, 'claude');
+    ok(consumed.ok && afterRestart.ok && !afterRestart.obsNow.watchEvents.length, `${label} does not replay after consumption and restart`);
+  }
+
+  // No periodic refresh is due. Only a retained signal can start the retry on an ordinary report.
+  for (const [hex, signal, queued] of [['c0', 'done'], ['c3', 'blocked'], ['c4', 'done', 'blocked'], ['c5', 'blocked', 'down']]) {
+    let retryClock = 1000;
+    const { world, statePath, pendingPath } = seedWatchRecovery(hex, {
+      lastRefreshMs: retryClock, watchEvents: [consumedEvent, { seq: 2, memoId: 'm10', unchanged: 1 }],
+    });
+    const retryTurns = [];
+    const strategy = createStrategy({
+      root: s8Root, logsDir: s8Logs, home: T, table: makeTable({}), game, itemNames, now: () => retryClock,
+      cfg: { aiPlayers: s8Root, upperStrategy: { on: true, members: ['claude'] } },
+      llmCall: async ({ turn }) => {
+        retryTurns.push(turn);
+        return { ok: true, text: '{"keep_goal":true}', session_id: 'retry' };
+      },
+    });
+    const report = (kind) => strategy.afterPlan({
+      body: { world, report: { wake: { trigger: 'periodic' }, timeline: kind === 'down' ? [{ kind: 'down' }] : [], state: {} } },
+      member: 'claude', memberName: 'Claude', ctx: null, accepted: true, stratId: 's1',
+      strategySignal: kind && kind !== 'down' ? { signal: kind } : null,
+    });
+    const waitForRefresh = async () => {
+      for (let i = 0; i < 100 && strategy.isBusy(world, 'claude'); i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    };
+    const refreshLog = () => fs.readFileSync(path.join(s8Logs, LOG_FILE), 'utf8').trim().split('\n')
+      .map((line) => JSON.parse(line)).filter((entry) => entry.world === world);
+    const label = `signal_${signal}${queued ? ` with queued ${queued}` : ''}`;
+
+    // Schedule through afterPlan, then lock state only after loadForRefresh starts reading pending observations.
+    report(signal);
+    if (queued) report(queued);
+    const { readFileSync } = fs;
+    let locked = false;
+    fs.readFileSync = (file, ...args) => {
+      if (file === pendingPath) locked = true;
+      if (locked && file === statePath) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+      return readFileSync(file, ...args);
+    };
+    try {
+      await waitForRefresh();
+    } finally {
+      fs.readFileSync = readFileSync;
+    }
+    const [failed] = refreshLog();
+    retryClock += 29_999;
+    report();
+    ok(locked && failed?.ok === false && failed.error === 'store_read' && failed.reasons.includes(`signal_${signal}`)
+      && !retryTurns.length && !strategy.isBusy(world, 'claude'), `${label} defers before model call for 30s`, JSON.stringify(failed));
+
+    retryClock++;
+    report();
+    await waitForRefresh();
+    const logs = refreshLog();
+    const retried = logs[1];
+    const expectedSignal = queued && queued !== 'down' ? queued : signal;
+    ok(logs.length === 2 && retried.ok && !retried.reasons.includes('periodic')
+      && retried.reasons.includes(`signal_${expectedSignal}`) && (queued !== 'down' || retried.reasons.includes('down'))
+      && retryTurns.length === 1 && showsWatchCount(retryTurns[0], 1),
+      `${label} resumes with the latest signal and one new reaction after backoff`, JSON.stringify(logs));
+  }
 
   // renderWatchFeedbackBlock: mid-flight watch fire on m57 (dropped) and m58 (superseded) renders 정리됨 / 대체됨 without 만료 or 남은 시간
   const wInact = mkS8World('ba');

@@ -2363,7 +2363,7 @@
       "call": {
         "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
         "anchors": [
-          "F.CanFarmWhy = AIFarm.CanFarm(F.Farm);"
+          "F.CanFarmWhy = AIFarm.CanFarm(F.Farm, toolFacts: false);"
         ]
       },
       "what": "넓히기를 기다리는 밭 일꾼 표시 static _farmWaiter(can_do.farm CanFarm → AIFarmPlotBook.PlanWait → FarmWidenLine; E19a 걸음 안, Take 다음)"
@@ -2489,7 +2489,7 @@
     },
     {
       "id": "E33",
-      "at": "AIFarm.CanFarm(F.Farm);",
+      "at": "AIFarm.CanFarm(F.Farm, toolFacts: false);",
       "bunch": ":185"
     },
     {

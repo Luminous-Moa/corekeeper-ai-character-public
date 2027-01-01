@@ -177,7 +177,7 @@ public sealed partial class CombatScriptSkill
             }
         }
         if (_st.HoldNoStrike && _st.HasArm && (hurt || now - _st.HoldStartAt >= P.HoldMaxSeconds)) { _st.EndHold(now); AIPlayerSpikeMod.Log($"COMBAT-SCRIPT hold end fight=#{_st.FightN} why={(hurt ? "hit" : "cap")} (⑥r)"); }
-        if (!_st.GuardOnly)
+        if (!_st.GuardOnly && !AIPrecisionTacticRuntime.HoeInProgress)
         {
             string noArm = _st.Ranged ? KeepRanged(server, player, sense, target, now) : KeepWeapon(server, player, target, now);
             if (noArm != null) { ManyEnd(now, "weapon"); return Leave(server, player, sense, target, "무기 — " + noArm, now); }
@@ -247,6 +247,17 @@ public sealed partial class CombatScriptSkill
         if (GuardApproachStep(server, player, now, sense, target, eat, dodgeFirst, out var gaIn)) return gaIn;
         if (TryPassByBossDodge(server, player, sense, eat, now, out var passOut)) return passOut;
         if (!_st.GuardOnly && TrySideTellDodge(server, player, sense, null, eat, now, out var sideOut, onlyNonMine: true)) return sideOut;
+        if (AIPrecisionTacticRuntime.PrepareMany != null)
+        {
+            var previousHeld = AIBrain.CombatScriptHeld;
+            int chosen = AIPrecisionTacticRuntime.PrepareMany(eat.Active);
+            if (chosen >= 0)
+            {
+                if (_st.GuardOnly && previousHeld != AIBrain.CombatScriptHeld)
+                    ManyThreats(server, player, now, sense, hurt);
+                foreach (var foe in _mF) if (foe.E.Index == chosen) { target = foe; break; }
+            }
+        }
 
         // ---- the frame
         uint st0 = 0; float cdLeft = _st.Ranged ? RangedLeft(server, player, out st0) : 0f;

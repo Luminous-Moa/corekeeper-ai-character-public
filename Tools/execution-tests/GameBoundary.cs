@@ -619,6 +619,7 @@ public sealed class AITileReader   // the tile reader (core-tests tileread)
 {
     public static Func<int2, bool> WalkableHook;
     public AITileReader(World server) { }
+    public bool Ok => true;
     public bool HasWall(int2 p, out TileCD wall, out bool hasOre, out int oreTileset) { wall = default; hasOre = false; oreTileset = 0; return false; }
     public bool Walkable(int2 p) => WalkableHook == null || WalkableHook(p);
 }
@@ -645,3 +646,46 @@ public static partial class AIBrain   // gathermore, gather hand, the craft scri
 }
 // body.stock is rendered from ReportStockFacts (Core/AIReportStock.BridgeJson v2); keep empty offline placeholder
 public static partial class AIChestStock { public static string BridgeJson() => AIReportStock.BridgeJson(null); internal static HashSet<int2> VisibleChestTiles(World world, Entity player) => new HashSet<int2>(); }
+public sealed class HoeFloorRequest
+{
+    public List<int2> Targets;
+    public ObjectID FilterItem;
+    public Func<int2, bool> InArea;
+    public bool SafeStandOnly;
+    public Func<(int x, int y, int r)[]> AvoidFledZones;
+    public bool WaitPull;
+    public Func<int> LiveMaxGain;
+    public string Key;
+    public Action<int2, List<int2>, string> OnPress;
+}
+public sealed class HoeFloorSkill : StubWorkSkill
+{
+    public HoeFloorSkill(HoeFloorRequest req = null) { Name = "자연 바닥 청소"; if (req != null) Key = req.Key; }
+}
+public static class AIHoeFloor
+{
+    internal static bool IsUnsafeStandFloor(AITileReader tr, int2 tile, List<TileCD> layers) => false;
+    internal static bool MapReady(object map) => true;
+    internal static object ReadTileMap(World server) => null;
+    internal static bool TryNaturalFloorAt(World server, AITileReader tr, object map, int2 tile,
+        out int type, out int tileset, out ObjectID itemId, out bool immune)
+    {
+        type = tileset = 0; itemId = ObjectID.None; immune = false;
+        return false;
+    }
+    public static bool HasWorkingHoeValue = true;
+    public static bool HasWorkingHoe(World server, Entity player) => HasWorkingHoeValue;
+    public static bool IsNaturalFloorItem(World server, ObjectID itemId) => false;
+}
+public static class AIClearFloor
+{
+    public static string NoChoiceWhy = "";
+    public static bool HoeMissing;
+    public static List<string> HoeMissingRelated = new List<string>();
+    public static bool ZeroTargets;
+    public static int DoneCount() => 0;
+    public static void OnGoalSet(World server, Entity player, AIGoal g, PlaceRef pr) { }
+    public static void FinalizeBeforeBlock(string why) { }
+    public static void NoteApproachBlocked(AIGoal g, int2 target, string why) { }
+    public static bool AreaVerdictFor(AIGoal g, ref StepEndIn x) => false;
+}

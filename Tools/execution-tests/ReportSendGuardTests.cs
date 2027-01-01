@@ -168,6 +168,7 @@ public static class ReportSendGuardTests
         RunFarmRootConfirm(check);
         RunAskedAgainLifecycle(check);
         RunOneReportAFrame(check);
+        RunOnePlannerTurnAFrame(check);
     }
 
     // A host line to every member: one report is built in a frame, the others' follow one a frame, none is lost
@@ -198,6 +199,59 @@ public static class ReportSendGuardTests
         bool none = true, host = true;
         for (int i = 0; i < 4; i++) For(i, () => { none &= AIPlanner.PendingTriggerForTest == null; host &= AIPlanner.Cur.Delivery?.Trigger == "host_said"; });
         check(order == "1100 1110 1111 " && none && host && UnityWebRequest.SendCalls == calls + 4, $"one report a frame: the waiting ones go one a frame, each once ({order.Trim()})");
+        Harness.Reset();
+    }
+
+    private static void RunOnePlannerTurnAFrame(Action<bool, string> check)
+    {
+        Harness.Reset();
+        var w = Harness.World;
+        var p = Harness.Player;
+        var agents = new[] { AIAgent.Cur, new AIAgent { Id = "claude", Name = "Claude" },
+            new AIAgent { Id = "gpt", Name = "ChatGPT" } };
+        void As(int index, Action action) { using (AIAgent.Enter(agents[index])) action(); }
+        void Finish(int index) => As(index, () => AIPlanner.FinishAnswerForTest(w, p, 51f, advanceFrame: false));
+        AIPlanner.State State(int i) => agents[i].Peek<AIPlanner.State>(AISlot.Planner);
+        Time.realtimeSinceStartup = 50f;
+        foreach (int index in new[] { 1, 2, 0 })
+        {
+            Time.frameCount++;
+            As(index, () =>
+            {
+                AIPlanner.Auto = true;
+                QueueJson(AnswerJson("keep", 1, AIBrain.GoalRevision));
+                AIPlanner.ReportForTest(w, p, "periodic");
+            });
+        }
+        Finish(1);
+        check(UnityWebRequest.SendCalls == 3 && State(1).Delivery?.Req != null,
+            "A build leaves another member's ready answer intact");
+        Time.frameCount++;
+        Finish(1);
+        As(1, () => HostSpeaks("모여 줘", 51f));
+        check(State(1).Delivery == null && State(1).LastAnsweredReportId == 1 && State(1).Inbox.Pending.Kind == "host_said",
+            "An answer finishes next frame and defers the same member's host report");
+        Time.frameCount++;
+        Finish(0);
+        HostSpeaks("다시 모여 줘", 52f);
+        As(1, () => AIPlanner.TickPending(w, p, 51f));
+        Finish(2);
+        check(State(0).Delivery == null && State(1).Delivery == null && State(2).Delivery?.Req != null
+            && AIPlanner.PendingTriggerForTest == "host_said" && UnityWebRequest.SendCalls == 3,
+            "One answer defers both another answer and waiting builds");
+        Time.frameCount++;
+        AIPlanner.TickPending(w, p, 52f);
+        check(State(0).Delivery?.Trigger == "host_said" && UnityWebRequest.SendCalls == 4,
+            "The same member's host report dispatches once on the next frame");
+        Time.frameCount++;
+        As(1, () => AIPlanner.TickPending(w, p, 51f));
+        Finish(2);
+        check(State(1).Delivery?.Trigger == "host_said" && State(2).Delivery != null && UnityWebRequest.SendCalls == 5,
+            "The deferred build takes the next turn");
+        Time.frameCount++;
+        Finish(2);
+        check(State(2).LastAnsweredReportId == 1 && State(2).Delivery == null,
+            "The remaining answer takes a separate turn");
         Harness.Reset();
     }
 
@@ -1770,6 +1824,7 @@ public static class ReportSendGuardTests
                 && !HasPendingReport(GetExpLedger(), 1);
             // Next report after BagTidy rollback carries tidy_ask
             UnityWebRequest.OnSend = null;
+            Time.frameCount++;
             AIPlanner.TickPending(w, p, Time.realtimeSinceStartup);
             immSendRollback &= UnityWebRequest.SendCalls == 1 && RequestHasTidyAsk(AIPlanner.LastRequestBody);
 
@@ -1810,6 +1865,7 @@ public static class ReportSendGuardTests
                     && AIPlanner.PendingTriggerForTest == "goal_done" && Math.Abs(AIPlanner.RetryAtForTest - 11f) < 0.01f
                     && AIPlanner.EventsSnapshotForTest().Count == 1;
                 gate.Set(); writer.Flush(2000);
+                Time.frameCount++;
                 AIPlanner.TickPending(w, p, 11f);
                 int newId = AIPlanner.Cur.Delivery != null ? AIPlanner.Cur.Delivery.ReportId : -1;
                 revOk = cancelled && newId > oldId && UnityWebRequest.SendCalls == 1;
@@ -1918,6 +1974,7 @@ public static class ReportSendGuardTests
                     && AIPlanner.EventsSnapshotForTest().Count == 1;
 
                 Time.realtimeSinceStartup = 15f;
+                Time.frameCount++;
                 AIPlanner.TickPending(w, p, 15f);
                 var req2 = UnityWebRequest.LastCreated;
                 AIPlanner.SendHeldForTest(15f);
@@ -1927,6 +1984,7 @@ public static class ReportSendGuardTests
                     && AIPlanner.Cur.BagTidy.AskReport == -1 && AIPlanner.Cur.BagTidy.RetryOnce && AIPlanner.Cur.BagTidy.RetryTrigger == "goal_done";
 
                 Time.realtimeSinceStartup = 20f;
+                Time.frameCount++;
                 AIPlanner.TickPending(w, p, 20f);
                 var req3 = UnityWebRequest.LastCreated;
                 AIPlanner.SendHeldForTest(20f);
@@ -1942,6 +2000,7 @@ public static class ReportSendGuardTests
                 UnityWebRequest.OnSend = null;
                 gate.Set(); writer.Flush(2000); AIRecords.Writer = AIRecordWriter.Inline;
                 Time.realtimeSinceStartup = 320f;
+                Time.frameCount++;
                 AIPlanner.TickPending(w, p, 320f);
                 bool recoveryTidy = UnityWebRequest.SendCalls == 1 && RequestHasTidyAsk(AIPlanner.LastRequestBody);
 
@@ -1965,6 +2024,7 @@ public static class ReportSendGuardTests
             bool hasInflight = pendingAfterStop.Exists(x => x == MarkerText("ev-inflight-before-stop"));
             bool hasStop = pendingAfterStop.Exists(x => x.Contains("멈춤") || x.Contains("/ai stop"));
             // Next report carries both restored in-flight event and /ai stop host_stop entry
+            Time.frameCount++;
             AIPlanner.ReportForTest(w, p, "host_said");
             var sentEv = RequestEvents(AIPlanner.LastRequestBody);
             bool sentHostStop = false;
@@ -2271,6 +2331,7 @@ public static class ReportSendGuardTests
                 gate.Set(); writer.Flush(2000); AIRecords.Writer = AIRecordWriter.Inline;
                 int idM = idN + 1;
                 QueueJson(AnswerJson("keep", idM, AIBrain.GoalRevision, "", "resume"));
+                Time.frameCount++;
                 AIPlanner.TickPending(w, p, 12f);
                 bool markedM = AIPlanner.Cur._pauseReport == idM;
                 AIPlanner.FinishAnswerForTest(w, p, 13f);
@@ -2294,6 +2355,7 @@ public static class ReportSendGuardTests
                 AITestControl.Held = true; AIPlanner.TickHeldBranchForTest(11f); AITestControl.Held = false;
                 bool zeroAfterDiscard = AIPlanner.Cur.Plan.Held.FirstReport == 0;
                 gate.Set(); writer.Flush(2000); AIRecords.Writer = AIRecordWriter.Inline;
+                Time.frameCount++;
                 AIPlanner.TickPending(w, p, 12f);
                 int idM = AIPlanner.Cur.Delivery.ReportId;
                 r1Held = zeroWhileHeld && zeroAfterDiscard && idM != idN && AIPlanner.Cur.Plan.Held.FirstReport == idM;
@@ -2515,6 +2577,7 @@ public static class ReportSendGuardTests
                 // Release barrier, send M (1st and only end report), answer keep, tick again -> total dispatches == 1, no duplicate
                 gate.Set(); writer.Flush(2000); AIRecords.Writer = AIRecordWriter.Inline;
                 QueueJson(AnswerJson("keep", 2, AIBrain.GoalRevision, "", "ok"));
+                Time.frameCount++;
                 AIPlanner.TickPending(w, p, 12f);
                 bool mSentPlanDone = UnityWebRequest.SendCalls == 1 && RequestTrigger(AIPlanner.LastRequestBody) == "plan_done";
                 AIPlanner.FinishAnswerForTest(w, p, 13f);

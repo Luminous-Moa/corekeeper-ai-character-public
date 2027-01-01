@@ -123,6 +123,50 @@ public static class FarmMemory3dTests
                 $"FM4. ChoiceReasons ignores GroundMismatch/NoStand for dig/mine/root ({noFalseSkip}); IsGoalDesignated Farm covers root ({rootDesig})");
         }
 
+        {
+            var tile = new int2(-4, -6);
+            var plan = new FarmPlanView();
+            const string rock = "CarrockSeed", berry = "HeartBerrySeed", last = "BombPepperSeed";
+            var grounds = new Dictionary<string, string> { [rock] = "Stone", [berry] = "Dirt", [last] = "Dirt" };
+            int GroundCut(string item, string where, string patch)
+            {
+                plan.SeedOf[(tile.x, tile.y)] = patch;
+                var groups = AIFarmPlotOrder.GroundChecks(plan, new[] { tile }, item, last, AIWayMemory.HasFarmCoordWhere(where));
+                int count = 0;
+                foreach (var group in groups)
+                    if (grounds[group.Key] != "Stone") count += group.Value.Count;
+                return count;
+            }
+            Program.Check(GroundCut("", "farm", rock) == 0 && GroundCut("", "farm", berry) == 1,
+                "Itemless planting checks each Stone tile against its patch, even after BombPepper");
+            foreach (string where in new[] { "", "farm" })
+                Program.Check(GroundCut(berry, where, rock) == 0 && GroundCut(berry, where, berry) == 1
+                    && GroundCut(berry, where, FarmPlanView.NoPatch) == 1 && GroundCut(berry, where, "") == 1,
+                    $"Named seed on Stone excludes only another crop's patch in '{where}'");
+            foreach (string where in new[] { "rect:-4,-6,0,-6", "tile:-4,-6" })
+                Program.Check(GroundCut(berry, where, rock) == 1, $"Named seed checks even another crop's Stone at {where}");
+            var input = new FarmPlanViewInput { Farm = new BasePlanFarm() };
+            input.Farm.Crops.Add(new BasePlanCrop { Seed = rock, Tiles = 1 });
+            input.Tiles.Add(new FarmPlanTile { X = tile.x, Y = tile.y, Seed = rock, Fix = true, Tilled = true, Mine = true, InView = true });
+            var fixing = FarmPlanView.Make(input);
+            var unnamed = AIFarmPlotOrder.GroundChecks(fixing, new[] { tile }, "", last, false);
+            var general = AIFarmPlotOrder.GroundChecks(fixing, new[] { tile }, berry, last, false);
+            var targeted = AIFarmPlotOrder.GroundChecks(fixing, new[] { tile }, berry, last, true);
+            Program.Check(!fixing.SeedOf.ContainsKey((tile.x, tile.y)) && !fixing.PlantOn((tile.x, tile.y), null)
+                && fixing.GroundFixLeft == 1 && fixing.Empty.Count == 0 && fixing.Tilled == 0
+                && unnamed.Count == 1 && unnamed[rock].Contains(tile) && general.Count == 0
+                && targeted.Count == 1 && targeted[berry].Contains(tile),
+                "Pending ground fixes retain their assigned crop for diagnosis and stay out of planting candidates");
+            plan.SeedOf[(-4, -6)] = rock;
+            plan.SeedOf[(-3, -6)] = berry;
+            plan.SeedOf[(-2, -6)] = FarmPlanView.NoPatch;
+            var mixed = AIFarmPlotOrder.GroundChecks(plan, new[] { tile, new int2(-3,-6), new int2(-2,-6) }, "", last, false);
+            Program.Check(mixed.Count == 3 && mixed[rock][0].x == -4 && mixed[berry][0].x == -3 && mixed[last][0].x == -2
+                && AIFarmPlotOrder.GroundChecks(null, new[] { tile }, "", last, false)[last].Count == 1
+                && AIFarmPlotOrder.GroundChecks(null, new[] { tile }, berry, last, false)[berry].Count == 1,
+                "Mixed patches keep their own seeds. NoPatch and unplanned fields retain the fallback");
+        }
+
         // 5. WayNotes.Say and UntilSay cover all 6 farm reasons
         {
             var reasons = new[] { WayReason.GroundMismatch, WayReason.NoStand, WayReason.FarmNoChange, WayReason.FarmHarm, WayReason.FarmSize, WayReason.FarmHold };
@@ -141,8 +185,6 @@ public static class FarmMemory3dTests
             string layer = Src("AIWayLayer.Memory.cs");
             string fmem = Src("AIFarm.Memory.cs");
             string farm = Src("AIFarm.cs");
-            string fsr = Src("AIFarm.StepResult.cs");
-            string acts = Src("AIFarm.Acts.cs");
             bool ok = layer.Contains("AIFarm.GroundAtNow(B, K, x, y)") && layer.Contains("AIFarm.TileStateNow(B, K, x, y)")
                 && fmem.Contains("ConditionalWeakTable<AIAgent, MemBox>")
                 && fmem.Contains("AIWayLayer.Memory.SaveNow()")
@@ -163,12 +205,15 @@ public static class FarmMemory3dTests
             var vEmpty = AIAreaVerdict.Of(0, cutFromEmpty, null, (x, y) => x == 3 && y == 3);
             var vBare = AIAreaVerdict.Of(0, cutFromBare, null, (x, y) => x == 3 && y == 3);
             var resBare = AIStepResult.Decide(new StepEndIn { Path = StepPath.AreaEnd, AreaStep = true, DoneN = vBare.DoneN, GroundCut = vBare.Ground.Count, CutTiles = vBare.Ground });
-            bool bareWiring = farm.Contains("AIFarmSeedGround.Note(server, player, request.Item, snap.bare.FindAll(t => area.Contains(t)), snap)")
-                && farm.Contains("NoteAreaGroundMismatch(server, player, request.Item, snap.bare.FindAll(t => area.Contains(t)));")
-                && farm.Contains("NoteEmptyGroundMismatch(w, p, request.Item, snap.bare.FindAll(t => InWhere(t, request.Where) && InWhere(t, upper)), key);")
-                && fsr.Contains("AIFarmSeedGround.Cut(server, player, seed, snap.bare.FindAll(t => area.Contains(t)), out _);")
-                && acts.Contains("AIFarmSeedGround.Cut(w, p, seed, snap.bare, out grounds);")
-                && acts.Contains("AIFarmSeedGround.Cut(w, p, seed, snap.bare, out var grounds);");
+            var farmRoot = RoslynRules.Parse("AIFarm.cs");
+            var areaJudge = RoslynRules.FindMethod(farmRoot, "AreaJudge");
+            var range = RoslynRules.FindMethod(farmRoot, "BareInWhereForScript");
+            var steps = RoslynRules.Parse("AIFarm.StepResult.cs");
+            var groundRead = RoslynRules.FindMethod(steps, "ReadGroundCuts");
+            bool bareWiring = RoslynRules.HasMemberAccess(areaJudge, ".bare") && RoslynRules.HasMemberAccess(range, ".bare")
+                && RoslynRules.HasCall(areaJudge, "ReadGroundCuts") && RoslynRules.HasCall(areaJudge, "NoteGroundMismatch")
+                && RoslynRules.HasCall(groundRead, "AIFarmPlotOrder.GroundChecks") && RoslynRules.HasCall(groundRead, "AIFarmSeedGround.Cut")
+                && RoslynRules.HasCall(RoslynRules.FindMethod(steps, "AreaVerdictNote"), "AIAreaVerdict.Of");
             Program.Check(empty.Count == 0 && bare.Count == 1 && vEmpty.NotDone == 0 && vBare.NotDone == 1
                 && resBare.Outcome == "blocked" && resBare.Cls == "ground_mismatch" && bareWiring,
                 $"FM7. Held+GroundMismatch overlap uses snap.bare (empty=0, bare=1, verdict={resBare.Outcome}/{resBare.Cls}, wiring={bareWiring})");

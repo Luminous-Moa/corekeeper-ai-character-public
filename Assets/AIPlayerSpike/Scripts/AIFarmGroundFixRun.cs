@@ -32,7 +32,7 @@ public static class AIFarmGroundFixRun
     static readonly GroundFixWatch _watch = new GroundFixWatch();
     static readonly Dictionary<string, (float at, GroundFixMember m)> _self = new Dictionary<string, (float at, GroundFixMember m)>(StringComparer.Ordinal);
     static readonly Dictionary<string, float> _nextLook = new Dictionary<string, float>(StringComparer.Ordinal);
-    static readonly Dictionary<string, (int frame, string why, List<GroundFixBlock> blocks)> _me = new Dictionary<string, (int frame, string why, List<GroundFixBlock> blocks)>(StringComparer.Ordinal);
+    static readonly Dictionary<string, (int frame, string why, bool noShovel, List<GroundFixBlock> blocks)> _me = new Dictionary<string, (int frame, string why, bool noShovel, List<GroundFixBlock> blocks)>(StringComparer.Ordinal);
     static int _cropsFrame = -1; static Dictionary<(int x, int y), (ObjectID id, ObjectID harvest)> _crops; static bool _cropsSaid;
     static int _occFrame = -1; static Entity _occWho; static HashSet<int2> _occ;
     static readonly List<string> _notes = new List<string>();   // the report's lines not said yet (water, a block not taken, a pit not filled)
@@ -130,18 +130,18 @@ public static class AIFarmGroundFixRun
     }
 
     // Reads digging damage from a shovel's equipped conditions, falling back to the shovel name table.
-    static int ShovelDamage(World server, ContainedObjectsBuffer item)
+    internal static int ShovelDamage(World server, ObjectID id, int variation)
     {
         try
         {
-            if (server != null && server.IsCreated && item.objectID != ObjectID.None)
+            if (server != null && server.IsCreated && id != ObjectID.None)
             {
                 var em = server.EntityManager;
-                var prefab = AIInventory.Prefab(server, item);
+                var prefab = AIInventory.Prefab(server, new ContainedObjectsBuffer { objectData = new ObjectDataCD { objectID = id, variation = variation, amount = 1 } });
                 if (prefab != Entity.Null && em.Exists(prefab))
                 {
                     int sum = 0;
-                    var lv = AIGameData.LevelEntity(em, prefab, item.variation, out _);
+                    var lv = AIGameData.LevelEntity(em, prefab, variation, out _);
                     if (lv != Entity.Null && em.Exists(lv) && em.HasBuffer<GivesConditionsWhenEquippedBuffer>(lv))
                         sum = SumDiggingIncrease(em.GetBuffer<GivesConditionsWhenEquippedBuffer>(lv, true));
                     if (sum <= 0 && em.HasBuffer<GivesConditionsWhenEquippedBuffer>(prefab))
@@ -151,7 +151,7 @@ public static class AIFarmGroundFixRun
             }
         }
         catch { }
-        return AIFarmGroundFix.ShovelDamageByName(item.objectID.ToString());
+        return AIFarmGroundFix.ShovelDamageByName(id.ToString());
     }
 
     static int SumDiggingIncrease(DynamicBuffer<GivesConditionsWhenEquippedBuffer> b)
@@ -170,9 +170,8 @@ public static class AIFarmGroundFixRun
         for (int i = AIInventory.MainStart(server, player); i < AIInventory.MainEnd(server, player); i++)
         {
             if (!AIInventory.Read(server, player, i, out var x) || x.objectID == ObjectID.None) continue;
-            var info = PugDatabase.GetObjectInfo(x.objectID, x.variation);
-            if (info == null || info.objectType != ObjectType.Shovel || PlayerController.ItemIsBroken(x.objectData)) continue;
-            int dmg = ShovelDamage(server, x);
+            if (!AIToolFacts.OfKind(x.objectID, x.variation, ToolKind.Shovel) || PlayerController.ItemIsBroken(x.objectData)) continue;
+            int dmg = ShovelDamage(server, x.objectID, x.variation);
             if (!found || dmg > damage || (dmg == damage && i < 10 && slot >= 10))
             {
                 found = true;
@@ -184,15 +183,73 @@ public static class AIFarmGroundFixRun
         return found;
     }
 
-    // this member's conditions for a new tile and its blocks, read once a frame
-    static (string why, List<GroundFixBlock> blocks) MeNow(World server, Entity player, BasePlanRecord rec)
+    // Only a blocked step needs recipes and related items. Chest memories have no durability.
+    internal static string ShovelFact(World server, Entity player, bool details, out List<string> related)
     {
-        if (_me.TryGetValue(Me, out var v) && v.frame == Time.frameCount) return (v.why, v.blocks);
+        related = null;
+        if (server == null || !server.IsCreated || player == Entity.Null || !server.EntityManager.Exists(player)) return "";
+        try
+        {
+            if (Shovel(server, player, out _, out _, out _)) return "";
+
+            var chest = new GroundFixChestShovel();
+            foreach (var c in AIBase.KnownChests())
+            {
+                if (!AIFarmSeedFetch.Counted(c)) continue;
+                bool noPath = !AIFarmSeedFetch.CountedReachable(c);
+                foreach (var kv in c.items)
+                {
+                    if (kv.Value <= 0 || !AIToolFacts.OfKind(kv.Key, 0, ToolKind.Shovel)) continue;
+                    chest.Consider(kv.Key.ToString(), ShovelDamage(server, kv.Key, 0), noPath);
+                }
+            }
+            var peers = new List<string>();
+            var items = details ? new List<string>() : null;
+            if (chest.Id == null || chest.NoPath)
+            {
+                foreach (var a in AIAgent.All)
+                {
+                    if (!AIPlayerSpikeMod.IsJoined(a)) continue;
+                    var peer = AIPlayerSpikeMod.ServerPlayerOf(a);
+                    if (peer == player || peer == Entity.Null || !server.EntityManager.Exists(peer)) continue;
+                    if (!Shovel(server, peer, out var id, out _, out _)) continue;
+                    peers.Add(a.Name);
+                    items?.Add(id.ToString());
+                }
+            }
+
+            if (details && chest.Id == null && peers.Count == 0)
+            {
+                // Missing includes the broken shovel and its repair facts.
+                string extra = AIToolFacts.Missing(server, player, ToolKind.Shovel, out related, head: false);
+                if (extra != "") return AIFarmGroundFix.ShovelFact(chest, peers, null) + " — " + extra;
+            }
+            string broken = AIToolFacts.Broken(server, player, ToolKind.Shovel, out _);
+            if (items != null)
+            {
+                if (chest.Id != null) items.Add(chest.Id);
+                items.Add(broken);
+                related = AIStepResult.CleanRelatedItems(items);
+            }
+            return AIFarmGroundFix.ShovelFact(chest, peers, broken);
+        }
+        catch (Exception e)
+        {
+            AIPlayerSpikeMod.LogError("groundfix: shovel facts unavailable", e);
+            related = null;
+            return "";
+        }
+    }
+
+    // this member's conditions for a new tile and its blocks, read once a frame
+    static (string why, bool noShovel, List<GroundFixBlock> blocks) MeNow(World server, Entity player, BasePlanRecord rec)
+    {
+        if (_me.TryGetValue(Me, out var v) && v.frame == Time.frameCount) return (v.why, v.noShovel, v.blocks);
         bool inBase = AIBasePlanPlace.InMain(AIBody.TileOf(AIBody.Pos(server, player)));
-        string why = AIFarmGroundFix.MemberWhy(AIBasePlan.GroundOn, inBase, Shovel(server, player, out _, out _, out _), rec?.Grounds);
+        string why = AIFarmGroundFix.MemberWhy(AIBasePlan.GroundOn, inBase, Shovel(server, player, out _, out _, out _), rec?.Grounds, out bool noShovel);
         var blocks = why == "" ? BlocksOf(server, player, true) : new List<GroundFixBlock>();
-        _me[Me] = (Time.frameCount, why, blocks);
-        return (why, blocks);
+        _me[Me] = (Time.frameCount, why, noShovel, blocks);
+        return (why, noShovel, blocks);
     }
 
     // ---- the plan view, the hoe step
@@ -200,7 +257,7 @@ public static class AIFarmGroundFixRun
     /// <summary>AIFarm.PlanTake: ft.Fix — a fix tile whose ground is not its target yet (no crop seen on it); ft.FixDo — this member can do it now.</summary>
     internal static void Mark(World server, Entity player, BasePlanFarm farm, int2 t, AITileReader tr, ref FarmPlanTile ft)
     {
-        ft.Fix = false; ft.FixDo = false;
+        ft.Fix = false; ft.FixDo = false; ft.FixNoShovel = false;
         try
         {
             if (farm == null || farm.Fixes.Count == 0 || ft.Crop) return;
@@ -227,7 +284,7 @@ public static class AIFarmGroundFixRun
             if (hostStopped) ft.FixDo = false;
             if (!ft.FixDo)
             {
-                if (me.why != "") ft.FixWhy = me.why;
+                if (me.why != "") { ft.FixWhy = me.why; ft.FixNoShovel = me.noShovel; }
                 else if (!AIFarmGroundFix.HasBlock(me.blocks, farm.Fixes[i].To)) ft.FixWhy = $"바닥 블록 없음({farm.Fixes[i].To})";
                 else if (book.Out(t.x, t.y, unix)) ft.FixWhy = book.Skipped(t.x, t.y) ? "바닥 고르기 건너뜀(단단함·반복 실패)" : "바닥 고르기 일시 보류";
                 else if (tileWhy != "") ft.FixWhy = tileWhy;
@@ -494,7 +551,7 @@ public static class AIFarmGroundFixRun
 
     /// <summary>The farm report's ground fix part (" · …" after the plan's line; "" none): the fix tiles left, the crops cut for blocks, a
     /// the notes (TakeNotes; null none).</summary>
-    internal static string ReportPart(BasePlanRecord rec, List<string> notes)
+    internal static string ReportPart(BasePlanRecord rec, List<string> notes, World server, Entity player)
     {
         try
         {
@@ -504,7 +561,9 @@ public static class AIFarmGroundFixRun
             foreach (var f in left) if (!targets.Contains(f.To)) targets.Add(f.To);
             var cut = new List<string>();
             foreach (var c in rec.Farm.Crops) if (c.Short > 0 && c.Blocks >= 0) cut.Add(c.Need != "" ? c.Need : $"{c.Seed} {c.Short}칸");   // the judgement's words (an older record: the tiles short)
-            string line = AIFarmGroundFix.ReportLine(AIBasePlan.GroundOn ? left.Count : 0, targets, cut, notes ?? new List<string>());
+            int count = AIBasePlan.GroundOn ? left.Count : 0;
+            string shovelFact = count > 0 ? ShovelFact(server, player, false, out _) : "";
+            string line = AIFarmGroundFix.ReportLine(count, targets, cut, notes, shovelFact);
             return line == "" ? "" : " · " + line;
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("groundfix: the report part failed", e); return ""; }

@@ -4,7 +4,7 @@ using System.Linq;
 using Unity.Entities;
 using Unity.Mathematics;
 namespace Pug.UnityExtensions { }
-namespace PugTilemap { public enum TileType { wall, bigRoot } public struct TileCD { public int tileset; public TileType tileType; } }
+namespace PugTilemap { public enum TileType { none, wall, bigRoot, groundSlime, chrysalis } public struct TileCD { public int tileset; public TileType tileType; } }
 namespace Unity.Collections { public enum Allocator { Temp } }
 namespace Unity.Transforms { public struct LocalTransform { public float3 Position; } }
 namespace Unity.Physics { }
@@ -110,7 +110,7 @@ public class AIObservation
         return result;
     }
 }
-public enum GoalKind { None, Explore, Gather, Home, Goto, Follow, Grave, Farm, Maintenance, Place, Smelt, Cook, Craft, Hunt }
+public enum GoalKind { None, Explore, Gather, Home, Goto, Follow, Grave, Farm, Maintenance, Place, Smelt, Cook, Craft, Hunt, Pickup, ClearFloor }
 public sealed class GoalRefFact { public string Text = ""; }
 public class AIGoal { public GoalKind kind; public ObjectID item;public int count, startCount, maxCount=-1; public bool IsReal => kind != GoalKind.None; public string Text => kind + " " + item + " " + count; public GoalRefFact Ref => new GoalRefFact { Text = Text }; }
 public static partial class AIGoals { public static AIGoal Goal = new AIGoal(); public static int GoalRevision; }
@@ -134,6 +134,8 @@ public class AICandidate
     public List<int2> tiles;
     public List<ObjectID> gives; public bool hungerFood;   // review 막음-2 (real AICandidate has these)
     public bool explosiveWall;
+    public bool toolShort;
+    public int tileType, tileset;
 }
 public static class AIVision
 {
@@ -162,8 +164,32 @@ public partial class AITileReader
 }
 public static partial class AIWallData
 {
+    internal readonly struct TileMap { }
     public static int TestReduction;
     public static bool TryGet(World w,int ts,out int hp,out int red,out ObjectID item){hp=10;red=TestReduction;item=ObjectID.WallDirtBlock;return true;}
+}
+public sealed class HoeFloorRequest
+{
+    public List<int2> Targets;
+    public ObjectID FilterItem;
+    public Func<int2, bool> InArea;
+    public bool WaitPull;
+    public Func<int> LiveMaxGain;
+    public string Key;
+    public Action<int2, List<int2>, string> OnPress;
+}
+public class HoeFloorSkill : PhysicalBoundarySkill
+{
+    public HoeFloorSkill(HoeFloorRequest req) : base(w => { }) { Name = "자연 바닥 채집"; Key = req?.Key ?? "hoe_tile"; }
+}
+public static class AIHoeFloor
+{
+    public static bool HasWorkingHoeValue = true;
+    public static bool HasWorkingHoe(World w, Entity p) => HasWorkingHoeValue;
+    internal static bool TryNaturalFloorAt(World w, AITileReader tr, AIWallData.TileMap map, int2 tile, out PugTilemap.TileType tileType, out int tileset, out ObjectID itemId, out bool immune)
+    { tileType = PugTilemap.TileType.none; tileset = 0; itemId = ObjectID.None; immune = false; return false; }
+    public static HoeFloorRequest GatherRequest(int2 tile, ObjectID item, string key)
+        => new HoeFloorRequest { Targets = new List<int2> { tile }, FilterItem = item, WaitPull = true, Key = !string.IsNullOrEmpty(key) ? key : $"hoe_tile:{tile.x},{tile.y}" };
 }
 public static partial class AIWayLayer
 {

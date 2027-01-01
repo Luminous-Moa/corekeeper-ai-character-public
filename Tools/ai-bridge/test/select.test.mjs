@@ -235,7 +235,7 @@ const S = splitBrief(briefRaw);
     const orderSolo = S.chunks.filter((c) => c.fixed && !c.whenTeam).map((c) => a.brief.indexOf(c.text.split('{{name}}').join('Gemini')));
     ok(a.brief.startsWith(fxSolo.split('{{name}}').join('Gemini')) && orderSolo.every((x, i) => x >= 0 && (i === 0 || x > orderSolo[i - 1])) && a.brief.includes('- state.world.host: 호스트 접속 여부') && /결과 뜻:[^\n]*\n- timeline\(fight\)[^\n]*\n답은 JSON 하나만 쓴다\./.test(a.brief), 'the fixed part (solo): every non-team fixed chunk at its own place, brief.md\'s blank lines kept'); }
   const promoted11 = ['b.do.farm', 'b.f.expedition', 'b.f.chat', 'b.r.mates', 'b.f.recent_ended', 'b.f.recent_fights', 'b.f.chests', 'b.do.maintain', 'b.do.cook', 'b.f.events', 'b.do.grave'];
-  ok(S.fixedIds.length === 42 && S.fixedIds.includes('b.f.coop') && promoted11.every((id) => S.fixedIds.includes(id)) && S.fixedIds.every((id) => !a.varying.includes(S.chunks.find((c) => c.id === id).text.split('{{name}}').join('Gemini').split('\n')[0])), `no fixed chunk is repeated in the varying part (${S.fixedIds.length} fixed, incl. b.f.coop and 11 promoted)`);
+  ok(S.fixedIds.length === 43 && S.fixedIds.includes('b.f.coop') && S.fixedIds.includes('b.do.clear_floor') && promoted11.every((id) => S.fixedIds.includes(id)) && S.fixedIds.every((id) => !a.varying.includes(S.chunks.find((c) => c.id === id).text.split('{{name}}').join('Gemini').split('\n')[0])), `no fixed chunk is repeated in the varying part (${S.fixedIds.length} fixed, incl. b.f.coop, b.do.clear_floor, and 11 promoted)`);
   ok(!a.brief.includes('coop') && !a.varying.includes('coop'), 'solo AI (no teammates): coop tool is completely omitted from brief (incl. wake/mates) and varying');
   { const rt = baseReport(); rt.state.world.team = { members: [{ name: 'Claude', goal: '나무 모으기' }] };
     const rt2 = baseReport(); rt2.wake.trigger = 'periodic'; rt2.state.world.team = { members: [{ name: 'Claude', goal: '광석 캐기' }] };
@@ -252,16 +252,17 @@ const S = splitBrief(briefRaw);
   ok(a.brief.slice(0, a.headChars).includes('goal.do 전체 목록') && a.brief.slice(0, a.headChars).includes('- 농사(farm):') && a.brief.slice(0, a.headChars).includes('위 설명에 없는 조건부 규칙은 해당 조건이 있을 때 보고 차례 맨 앞 "이번 보고에 맞춰 붙인 부분"에 붙는다.') && a.brief.includes('보고 차례 맨 앞의 "이번 보고에 맞춰 붙인 부분"'), 'the one-line list of every goal.do is in the fixed head, and the head says where the varying part is');
   const doStart = a.brief.indexOf('goal.do 전체 목록'), doEnd = a.brief.indexOf('위 설명에 없는 조건부 규칙은');
   const doLines = a.brief.slice(doStart, doEnd).split('\n').filter((l) => /^- .+\([a-z_·]+\): /.test(l));
-  ok(doLines.length === 21 && doLines.every((l) => l.split(' · ').length === 3 && l.includes(' · 얻는 것: ') && l.includes(' · 필요한 것: '))
+  ok(doLines.length === 22 && doLines.every((l) => l.split(' · ').length === 3 && l.includes(' · 얻는 것: ') && l.includes(' · 필요한 것: '))
     && doLines.some((l) => l.startsWith('- 잠자기(sleep):') && l.includes('시야 안 내/빈 침대'))
     && doLines.some((l) => l.startsWith('- 사용(use):') && l.includes('item') && l.includes('선택 slot') && l.includes('입력만 확인되면 결과 모름'))
     && doLines.some((l) => l.startsWith('- 상자 열어 보기(look):') && l.includes('물건은 옮기지 않음') && l.includes('where'))
     && doLines.some((l) => l.startsWith('- 상자 정렬(sort_chest):') && l.includes('<2칸 막힘') && l.includes('결과 모름') && l.includes('where'))
     && doLines.some((l) => l.startsWith('- 보스 사냥(hunt):') && l.includes('호스트 부탁 시') && l.includes('초반 지원 보스 8종'))
     && doLines.some((l) => l.startsWith('- 바닥 내용물 줍기(pickup):') && l.includes('반경 4칸') && l.includes('tile:x,y'))
+    && doLines.some((l) => l.startsWith('- 바닥 청소(clear_floor):') && l.includes('자연 바닥') && l.includes('tile:x,y'))
     && a.brief.includes('boss:<ID>@x,y는 goto·hunt 전용')
     && a.brief.includes('지원 보스 8종') && a.brief.includes('BossLarva') && a.brief.includes('기억/스캐너 보스 위치'),
-    'every line of the list has the same three parts (하는 일 · 얻는 것 · 필요한 것), including sleep, use, look, sort_chest, hunt, and pickup', String(doLines.length));
+    'every line of the list has the same three parts (하는 일 · 얻는 것 · 필요한 것), including sleep, use, look, sort_chest, hunt, pickup, and clear_floor', String(doLines.length));
   {
     const rv = baseReport(); rv.state.work.host_orders = [{ id: 19, text: '@Gemini 값진 광석 보이면 알려 줘', active: true, ago_s: 3, state: '받음' }];
     const v = composeBrief(S, { report: rv, name: 'Gemini', vitalsFacts: vitalsFrom(rv), worldFacts: worldFrom(rv) });
@@ -277,9 +278,9 @@ const S = splitBrief(briefRaw);
       && !briefRaw.includes('행동 판단기') && !briefRaw.includes('아래층') && !briefRaw.includes('P-137') && !briefRaw.includes('P-138'),
       'goal.do syntax stays fixed while valuable/avoid appear only in varying when selected (and recover_grave honors its drop rule when fixed is stripped), with split active and no legacy judge/stage-7 text');
   }
-  ok(a.dropped.includes('b.r.periodic') && a.brief.includes('  - farm: mode(') && aNf.dropped.includes('b.do.farm') && aNf.dropped.includes('b.do.grave') && !aNf.brief.includes('  - farm: mode('), 'host_said, no farm, no grave: periodic is dropped, farm/grave are fixed in production and dropped when fixed is stripped');
+  ok(a.dropped.includes('b.r.periodic') && a.brief.includes('  - farm: mode') && aNf.dropped.includes('b.do.farm') && aNf.dropped.includes('b.do.grave') && !aNf.brief.includes('  - farm: mode'), 'host_said, no farm, no grave: periodic is dropped, farm/grave are fixed in production and dropped when fixed is stripped');
   ok(a.sections.includes('b.r.host') && a.sections.includes('b.recall') && a.sections.includes('b.do.craft') && a.sections.includes('b.do.smelt') && a.sections.includes('b.r.inventory'), 'host_said: the host rules, recall, craft, smelt, inventory sections stay');
-  ok(b.sections.includes('b.do.grave') && b.sections.includes('b.avoid') && b.sections.includes('b.do.farm') && b.varyingIds.includes('b.avoid') && ['b.do.grave', 'b.avoid', 'b.do.farm'].every((id) => bNf.varyingIds.includes(id)) && bNf.varying.includes('  - farm: mode(') && bNoFarmWorkNf.dropped.includes('b.do.farm'), 'back_up with a grave and ripe crops: avoid stays varying, grave/farm stay fixed in production and follow farm.has_work drop rule when fixed is stripped');
+  ok(b.sections.includes('b.do.grave') && b.sections.includes('b.avoid') && b.sections.includes('b.do.farm') && b.varyingIds.includes('b.avoid') && ['b.do.grave', 'b.avoid', 'b.do.farm'].every((id) => bNf.varyingIds.includes(id)) && bNf.varying.includes('  - farm: mode') && bNoFarmWorkNf.dropped.includes('b.do.farm'), 'back_up with a grave and ripe crops: avoid stays varying, grave/farm stay fixed in production and follow farm.has_work drop rule when fixed is stripped');
   { const d = dropRules(rb, { recall: false });
     ok(d.has('b.r.host') && d.has('b.recall') && b.sections.includes('b.r.host') && b.sections.includes('b.recall') && !b.varyingIds.includes('b.r.host') && !b.dropped.includes('b.recall') && b.brief.includes('## 기억 찾아보기'), 'plan-cache: the host rules and recall are fixed — carried in the fixed part though the drop rule (kept) would drop them here'); }
   ok(b.varying.includes('- state.body.lost_on_down(있을 때):') && !a.varying.includes('- state.body.lost_on_down(있을 때):') && !a.brief.includes('- state.body.lost_on_down(있을 때):') && a.brief.includes('- timeline(chat) · recent.chat:'), 'a varying field description comes only with a field that has a value, in the varying part');
@@ -347,7 +348,7 @@ const S = splitBrief(briefRaw);
   const cRep = cutReport(baseReport(), {}).report;
   const cDrop = composeBrief(Snf, { report: cRep, name: 'Gemini', worldFacts: worldFrom(cRep) });
   const c = composeBrief(Snf, { report: cRep, name: 'Gemini', ask: ['b.do.farm'], worldFacts: worldFrom(cRep) });
-  ok(cDrop.dropped.includes('b.do.farm') && c.sections.includes('b.do.farm') && c.varying.includes('  - farm: mode('), 'a section the search asks for is carried even when the rule would drop it');
+  ok(cDrop.dropped.includes('b.do.farm') && c.sections.includes('b.do.farm') && c.varying.includes('  - farm: mode'), 'a section the search asks for is carried even when the rule would drop it');
   ok(!dropRules({ wake: { trigger: 'periodic' }, timeline: [], state: { work: {}, body: { me: { hp: '10/100' } }, world: {} }, recent: {} }).has('b.r.lowhp') && [...dropRules({ wake: { trigger: 'x' }, timeline: [], state: { work: {}, body: {}, world: {} }, recent: {} })].every((id) => S.selIds.includes(id)), 'the drop rule names only conditional sections');
   const moved = splitBrief(briefRaw.replace('- valuable(선택)', '- VALUABLE(선택)'));
   ok(!moved.ok && /valuable/.test(moved.why), 'a start that is not found: the split says so (the selector then sends the whole brief)');
@@ -642,7 +643,7 @@ console.log('plan(): off, on, exception');
   ok(seen.at(-1).brief === soloFull && !seen.at(-1).brief.includes('coop') && noTime(seen.at(-1).turn) === oldTurn(body()) && logs.at(-1).select.on === false && /boom in select/.test(logs.at(-1).select.error) && logs.at(-1).ok === true, 'an exception in the selection: fallback omits coop for solo and logs the error');
   const badSplit = createSelector({ game, briefRaw: briefRaw.replace('- valuable(선택)', '- VALUABLE(선택)'), cfg: {} });
   await mk(badSplit)(body());
-  ok(!badSplit.brief.ok && seen.at(-1).brief.includes('- VALUABLE(선택)') && seen.at(-1).brief.includes('  - farm: mode(') && seen.at(-1).brief.includes('goal.do 전체 목록') && !seen.at(-1).brief.includes('이번 보고에 맞춰 붙인 부분') && seen.at(-1).turn.includes('개만 실음') && /valuable/.test(logs.at(-1).select.brief_note), 'brief.md does not match the split: the whole brief is sent (then the new text), the report is still selected');
+  ok(!badSplit.brief.ok && seen.at(-1).brief.includes('- VALUABLE(선택)') && seen.at(-1).brief.includes('  - farm: mode') && seen.at(-1).brief.includes('goal.do 전체 목록') && !seen.at(-1).brief.includes('이번 보고에 맞춰 붙인 부분') && seen.at(-1).turn.includes('개만 실음') && /valuable/.test(logs.at(-1).select.brief_note), 'brief.md does not match the split: the whole brief is sent (then the new text), the report is still selected');
   // Multi-member resolution: body.multi_member > explicit multiMember > settings.json > report-based (solo preserved on omitted options)
   {
     const MULTI_MEMBERS = { gemini: { cli: 'codex', name: 'Gemini' }, claude: { cli: 'claude', name: 'Claude' } };

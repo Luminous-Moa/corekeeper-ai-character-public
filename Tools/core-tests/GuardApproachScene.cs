@@ -1120,6 +1120,7 @@ namespace GuardRulesScene
         public static int SeenDamage;
         public static CombatEntityKey EntityKey(Unity.Entities.Entity e) => new CombatEntityKey(e.Index, e.Version);
         public static int CombatScriptSeen(int idx) => SeenDamage;
+        public static bool CombatScriptInBossRetreatDisengage(float meX, float meY, float now) => false;
         public static bool CombatScriptIsBaseFoe(Unity.Entities.Entity e) => false;
         public static void HostDoorLookNow(Unity.Entities.World w, Unity.Entities.Entity p) { }
     }

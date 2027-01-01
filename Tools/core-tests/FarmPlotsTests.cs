@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Unity.Mathematics;
 
 // The world's shared field ledger, the field to tend (a base's only), an answer's where outside every base, the plan's zone tiles
@@ -419,12 +421,16 @@ public static class FarmPlotsTests
             && script.Contains("curKey, FarmRole.UncheckedPlotWalk, designated, ref searchBudget, box,")
             && farm.Contains("if (request == null || snap == null || request.Mode == \"hoe\" || request.Mode == \"fill\") return;")
             && farm.Contains("if (s.plots == 0 || !FieldSeen(s)) { fact = FarmGoalDoneFact.NotDone(FarmNotDoneReason.FieldUnseen); return false; }");
+        var goalCheck = RoslynRules.FindMethod(RoslynRules.Parse("AIPlanner.cs"), "CheckGoal");
+        var farmCheck = goalCheck.DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Single(call => RoslynRules.MatchesCall(call, "AIFarm.CanFarm"));
+        var farmBranch = farmCheck.Ancestors().OfType<BlockSyntax>().First();
         bool host = book.Contains("if (BaseAt(t) < 0) { AIPlayerSpikeMod.Log(") && !book.Contains("PruneOutside") && !book.Contains("_book.Forget(")
             && book.Contains("bool refused = AIFarmScope.NoneInRoom(tiles, baseAt, zones != null ? main : -1, t => zones != null && AIFarmScope.InRects(zones, t), isPlot);")
             && book.Contains("if (!refused) return null;")
             && book.Contains("var zones = main >= 0 ? AIBasePlan.FarmZonesOfMain() : null;") && plan.Contains("public static List<(int x1, int y1, int x2, int y2)> FarmZonesOfMain()")
-            && WhereChecked(planner) && !farm.Contains("OutsideFarmRoom(") && farm.Contains("public static string CanFarm(World server, Entity player)")
-            && planner.Contains("return AIFarm.CanFarm(server, player);") && book.Contains("var check = AIFarmScope.WhereCheckOf(mode);") && !book.Contains("HostField") && !farm.Contains("hostField");
+            && WhereChecked(planner) && !farm.Contains("OutsideFarmRoom(")
+            && RoslynRules.HasCall(farmBranch, "AIStepRefusal.AddItems") && book.Contains("var check = AIFarmScope.WhereCheckOf(mode);") && !book.Contains("HostField") && !farm.Contains("hostField");
         bool zoneSeen = farm.Contains("var f = s.plan != null && s.planNow != null ? AIFarmScope.Within(s.field, t => s.planNow.InZone(t.x, t.y)) : s.field;");
         bool spots = book.Contains("var room = main ? AIBasePlan.FarmRoomOfMain(server, player) : null;") && book.Contains("if (room != null && baseAt(me) < 0) room = (x, y) => false;")
             && book.Contains("return t => room != null ? room(t.x, t.y) : baseAt(t) == pick.Index;")
@@ -433,7 +439,7 @@ public static class FarmPlotsTests
             && farm.Contains("var spots = AIFarmPlotBook.Spots(server, player, b);") && farm.Contains("AIFarmPlotBook.Spots(w, p, AIBody.TileOf(AIBody.Pos(w, p)))");
         bool walk = book.Contains("if (s == null || s.plan != null || s.zoneOnly != null || !Away(s)) return false;")
             && script.Contains("AIFarmPlotBook.BaseToWalk(snap, out int2 home)");
-        bool room = farm.Contains("if (request.Mode == \"hoe\" && code != \"tool\") why += AIFarmPlotBook.RoomFact(snap);");
+        bool room = RoslynRules.HasCall(RoslynRules.FindMethod(RoslynRules.Parse("AIFarm.cs"), "EmptyFacts"), "AIFarmPlotBook.RoomFact");
         Program.Check(modeless && host && zoneSeen && spots && walk && room,
             $"FPL15. wired: a farm goal with no mode reads the field's unchecked plots and walks to them (the farm script's UncheckedPlotsReadOnly and UncheckedPlotWalk) {modeless}; no field outside the bases (not noted, kept out of the field, the answer's where there refused) {host}; the plan's field seen by its zones' tiles {zoneSeen}; new plots and the hoe's side tiles come from the base's farm room (plan, zones, else the base; from outside a designed main base none: the walk in) {spots}; the walk to the base from outside, plots or none, not with the plan {walk}; a hoe step with nothing to till is told the farm room {room}");
 

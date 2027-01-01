@@ -104,6 +104,13 @@ public static partial class AIPlaceGoal
     }
     private static State S => AIAgent.Cur.Get<State>(AISlot.PlaceGoal);
 
+    internal static IReadOnlyList<int2> LastStandsFor(int2 center)
+    {
+        var s = S;
+        return s.HasLastTarget && s.LastTargetRev == AIGoals.GoalRevision && s.LastCenter.Equals(center)
+            ? s.LastStands : null;
+    }
+
     public static void OnGoalSet(World server, Entity player, AIGoal g, PlaceRef r)
     {
         var s = S;

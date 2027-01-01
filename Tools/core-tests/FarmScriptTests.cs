@@ -367,7 +367,7 @@ public static class FarmScriptTests
         var tillOnly = new FarmSeedDemand(); tillOnly.Till["GrubKapokSeed"] = 4;
         int only = Need("", both, tillOnly, Bag(3, 1), "GrubKapokSeed");
         var mix = Demand(("HeartBerrySeed", 0, 1), ("GrubKapokSeed", 0, 1));
-        mix.Till["HeartBerrySeed"] = 5; mix.Till["GrubKapokSeed"] = 4; mix.TillShared.UnionWith(both);
+        mix.Till["HeartBerrySeed"] = 5; mix.Till["GrubKapokSeed"] = 4; mix.TillShared.UnionWith(both); mix.TillSharedTiles = 9;
         int mixH = Need("", both, mix, Bag(6, 4), "HeartBerrySeed"), mixG = Need("", both, mix, Bag(6, 4), "GrubKapokSeed"), mixShort = Need("", both, mix, Bag(6, 2), "GrubKapokSeed");
         Program.Check(only == 3 && mixH == 0 && mixG == 0 && mixShort == 2, $"FS2b: only to till {only}, shared to till covered {mixH}/{mixG}, short of two {mixShort}");
 
@@ -405,6 +405,27 @@ public static class FarmScriptTests
                 $"FS2b: tiles to till inside a named area (patches={patches})");
             Program.Check(v.Want == 5 && th == 3 && tg == 2, $"FS2b: tiles to till by seed (patches={patches}) want {v.Want} = {th}+{tg}");
         }
+
+        // Shared tiles are counted once: any plan seed in the bag covers one, also a seed the plan counts as all tilled.
+        FarmSeedDemand SharedOf(FarmPlanView v, Func<int, int, bool> area)
+        {
+            var d = new FarmSeedDemand { TillSharedTiles = v.TillSharedTiles(area) };
+            d.TillShared.UnionWith(v.TillShared);
+            foreach (var s in both) d.Till[s] = v.TillForSeed(s, area);
+            return d;
+        }
+        var two = SharedOf(View(false), (x, y) => x < 2);
+        int areaH = Need("", both, two, Bag(2, 0), "HeartBerrySeed"), areaG = Need("", both, two, Bag(2, 0), "GrubKapokSeed"), areaNone = Need("", both, two, Bag(0, 0), "HeartBerrySeed");
+        Program.Check(areaH == 0 && areaG == 0 && areaNone == 2, $"FS2b: two shared tiles named, two seeds in the bag {areaH}/{areaG}, none in the bag {areaNone}");
+        // 3 of the 5 tiles tilled and planted (counted as HeartBerry's, in the plan's order): 1 + 1 seeds cover the 2 left, and the mix is kept when short.
+        var sown = new FarmPlanViewInput { Farm = fp };
+        sown.Seeds["HeartBerrySeed"] = 90; sown.Seeds["GrubKapokSeed"] = 90;
+        for (int x = 0; x < 5; x++) sown.Tiles.Add(new FarmPlanTile { X = x, Y = 0, Seed = "", InView = true, Room = x >= 3, Tilled = x < 3, Crop = x < 3, Mine = true });
+        var rest = SharedOf(FarmPlanView.Make(sown), (x, y) => true);
+        var fresh = SharedOf(View(false), (x, y) => true);
+        int restG = Need("", both, rest, Bag(1, 1), "GrubKapokSeed"), restShort = Need("", both, rest, Bag(1, 0), "GrubKapokSeed");
+        int freshH = Need("", both, fresh, Bag(0, 0), "HeartBerrySeed"), freshG = Need("", both, fresh, Bag(0, 0), "GrubKapokSeed");
+        Program.Check(restG == 0 && restShort == 1 && freshH == 3 && freshG == 2, $"FS2b: shared tiles partly planted {restG}, one short {restShort}, a new field keeps the plan's mix {freshH}+{freshG}");
     }
 
     // FS3: mode == "hoe" + GroundFix absorption, !HasHoe independence, K5 exclusion fallback, BaseHome Want > 0, harvest FarmWait.
@@ -532,8 +553,11 @@ public static class FarmScriptTests
             var fAutoDone = Facts(now: 1f, mode: "");
             fAutoDone.IsCountless = false;
             fAutoDone.GoalDoneNow = true;
+            string wait = "바닥 고르기 남은 11칸을 지금 할 수 없음(가방·기지 상자·동료 모두 삽 없음)";
+            fAutoDone.GoalDoneFact = FarmGoalDoneFact.PlanEnded(48, 37, 37, 0, null, null, "", wait);
             var pAuto = new FarmScriptState(1).Decide(emptyRows, fAutoDone, P);
-            Program.Check(pAuto.Kind == FarmPickKind.TriggerCheckDone, "FS4: !IsCountless && GoalDoneNow -> TriggerCheckDone: " + pAuto.Kind);
+            Program.Check(pAuto.Kind == FarmPickKind.TriggerCheckDone && pAuto.CompletedWhy.Contains(wait),
+                "FS4: a missing shovel is reported on normal plan completion: " + pAuto.Kind);
         }
 
         // 2. K1: NotDone > 0 overlaps with fill/full -> CompleteWithAreaVerdict MUST win over Complete.
@@ -574,6 +598,34 @@ public static class FarmScriptTests
                 && !pRoot.WriteEmptyAct
                 && pRoot.RelatedItems == null,
                 "FS4: RootLeft > 0 -> CompleteWithAreaVerdict(RootCovered, WriteEmptyAct=false)");
+        }
+
+        {
+            var patch = new int2(-4, -6);
+            var other = new int2(-3, -6);
+            var cuts = new[] { (patch.x, patch.y, "Stone"), (10, 20, "Crystal") };
+            FarmPick CountedPlant(int2[] candidates, (int x, int y, string ground)[] mismatches)
+            {
+                var f = Facts(mode: "plant");
+                f.Count = f.Remaining = 1;
+                f.SelectedPlantSeed = "HeartBerrySeed";
+                f.GroundCutCount = mismatches.Length;
+                var input = new AIFarmPlotOrder.EmptyIn
+                {
+                    Mode = f.Mode, Item = f.SelectedPlantSeed,
+                    Eligible = AIFarmPlotOrder.PlantEligibleCount(candidates, mismatches),
+                };
+                AIFarmPlotOrder.EmptyVerdict(input, out f.EmptyCode, out _);
+                return FarmEndRule.Resolve(f);
+            }
+            var mismatch = CountedPlant(new[] { patch }, cuts);
+            var noSeed = CountedPlant(new[] { patch }, Array.Empty<(int, int, string)>());
+            var mixed = CountedPlant(new[] { patch, other }, cuts);
+            Program.Check(mismatch.Kind == FarmPickKind.Block && mismatch.BlockedKind == StepWhy.GroundMismatch
+                && mismatch.WriteEmptyAct && mismatch.EmptyActCode == "0"
+                && noSeed.BlockedKind == StepWhy.NoItem && noSeed.EmptyActCode == "tool"
+                && mixed.BlockedKind == StepWhy.NoItem && mixed.EmptyActCode == "tool",
+                "Counted itemless planting excludes only matching cut coordinates. A usable plot without seed still needs an item");
         }
 
         // 3. fill count:1 already full -> Block (NEVER false Complete) vs countless fill full -> Complete.
@@ -738,6 +790,7 @@ public static class FarmScriptTests
             CheckCode("nocan", "fill", StepWhy.NoItem, false, "WaterCan", true, needTool: "WaterCan");
             CheckCode("nocan", "fill", StepWhy.NoItem, false, null, true);
             CheckCode("tool", "hoe", StepWhy.NoItem, false, "CopperHoe", true, needTool: "CopperHoe");
+            CheckCode("tool", "hoe", StepWhy.NoItem, false, "CopperShovel", true, needTool: "CopperShovel");
             CheckCode("tool", "water", StepWhy.NoItem, false, "WaterCan", true, needTool: "WaterCan");
             CheckCode("tool", "plant", StepWhy.NoItem, false, "HeartBerrySeed", true, item: "HeartBerrySeed#v0");
             CheckCode("nowater", "fill", StepWhy.NoSpot, false, "WaterCan", true, canItem: "WaterCan");
@@ -2098,7 +2151,7 @@ public static class FarmScriptTests
                 string farmSkillsSrc = System.IO.File.ReadAllText(System.IO.Path.Combine(
                     System.AppContext.BaseDirectory, "..", "..", "..", "..", "..", "Assets", "AIPlayerSpike", "Scripts", "AIFarm.Skills.cs"));
                 bool wired = farmScriptSrc.Contains("PeerClaimedDeferred = box?.PeerClaimedDeferred ?? false")
-                    && farmScriptSrc.Contains("AIFarm.EligibleTilesForSeed(server, player, o.pos, pReq, snap, seed, excludePeerAll, out bool peerAll)")
+                    && RoslynRules.HasCall(RoslynRules.FindMethod(RoslynRules.Parse("AIBrain.FarmScript.cs"), "FarmScriptLoad"), "AIFarm.EligibleTilesForSeed")
                     && farmScriptSrc.Contains("if (string.IsNullOrEmpty(mode) && box.HasHoe && !peerAll && snap.Want > 0)")
                     && farmSkillsSrc.Contains("logKind == \"fixed-start\" ? \", re-aiming\" : \", size planned again\"");
 

@@ -26,7 +26,6 @@ public static partial class AIFarm
         public int plots;
         public ObjectID can;
     }
-    sealed class ExactRead { public Snap snap; public int eligible; public List<int2> held = new List<int2>(); }
     public static Func<ObjectID, bool> IsRootPlantSeedHook;
     public static bool IsSeed(World server, ObjectID id)
         => id == ObjectID.HeartBerrySeed || id == ObjectID.GlowTulipSeed || id == ObjectID.CarrockSeed
@@ -41,7 +40,6 @@ public static partial class AIFarm
     public static bool GoalDoneResult;
     public static FarmGoalDoneFact GoalDoneFactResult;
     public static string StallNoteResult = "";
-    public static Func<World, Entity, float3, LifeSelection, Snap, (bool ok, string key, string text)> EmptyFactsHook;
     public static int EmptyActRecorded;
     public static bool GoalDone(World server, Entity player, out FarmGoalDoneFact fact)
     {
@@ -62,20 +60,22 @@ public static partial class AIFarm
         if (area != null) foreach (var t in area) res.Add((t.x, t.y, "Turf"));
         return res;
     }
-    private static bool EmptyFacts(World w, Entity p, float3 me, LifeSelection request, ExactRead read, out string key, out string text, out bool hold, bool recordAct = true)
+    private static bool EmptyFacts(World w, Entity p, float3 me, LifeSelection request, Snap snap, int n,
+        List<int2> held, PlantGroundCuts cuts, out string code, out string text, out List<string> shovelItems)
     {
-        hold = false;
-        if (EmptyFactsHook != null)
-        {
-            var r = EmptyFactsHook(w, p, me, request, read?.snap);
-            key = r.key ?? ""; text = r.text ?? "";
-            return r.ok;
-        }
-        key = $"{request?.Mode}|{request?.Item}|{request?.Where}|0|0|0|0";
+        shovelItems = null;
         text = "남은 작업 칸 없음";
+        if (request.Mode == "hoe" && n == 0 && snap.plan?.GroundFixNoShovel == true)
+        {
+            string tool = AIToolFacts.Missing(w, p, ToolKind.Shovel, out shovelItems, head: false);
+            text = $"바닥 고르기 남은 {snap.plan.GroundFixLeft}칸을 지금 할 수 없음(가방·기지 상자·동료 모두 삽 없음 — {tool}). 밭: 괭이 없음";
+        }
+        if (request.Mode == "plant")
+            return AIFarmPlotOrder.EmptyVerdict(new AIFarmPlotOrder.EmptyIn { Mode = request.Mode, Item = request.Item, Eligible = n }, out code, out _);
+        code = "0";
         return true;
     }
-    internal static void RecordEmptyActNow(World w, Entity p, LifeSelection req, Snap snap, float3 me, string code, string why, string actKey) { EmptyActRecorded++; }
+    internal static void RecordEmptyActNow(World w, Entity p, LifeSelection req, Snap snap, float3 me, string code, string why, PlantGroundCuts cuts) { EmptyActRecorded++; }
     internal static void NoteHoeWalkStarted(string key, int2 tile) { }
     internal static void NoteHoeWalkEnded(AISkill skill) { }
     public static readonly List<int2> HoeNoRouteTiles = new List<int2>();
@@ -127,7 +127,7 @@ public static partial class AIFarm
     {
         KnownWaterCount = 0; HarvestedCount = 0; GoalDoneResult = false; GoalDoneFactResult = null; StallNoteResult = "";
         IsRootPlantSeedHook = null;
-        EmptyFactsHook = null; EmptyActRecorded = 0;
+        EmptyActRecorded = 0;
         GoOptionExHook = null; GoOptionExCalls = 0; RespectPlanNoneInStub = false; LastGoOptionBypassPlanNone = false; GoOptionExBypassCalls = 0; LastGoFailWhyResult = "";
         CollectGoStandsHook = null; CanWalkReachStandHook = null;
         FieldTilesForTest.Clear();
@@ -216,6 +216,7 @@ public static partial class AIBrain
     }
     internal static bool FarmStartArmedForTest => FsRun.PendingStartMeta != null;
     internal static FarmPick FarmLastDecisionForTest => FsRun.Decision;
+    internal static List<string> FarmNeedToolItemsForTest => FsRun.Facts.NeedToolItems;
     internal static AICandidate FarmPendingPickForTest => FsRun.Pick;
     internal static FarmScriptState FarmStateForTest => FsRun.St;
     internal static void ResetFarmScriptForTest() { _fsRuns.Clear(); _retryAt = 0f; }

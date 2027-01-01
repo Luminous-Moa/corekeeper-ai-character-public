@@ -48,15 +48,23 @@ public static class BasePlanGameTests
         string facts = Body(s, "static FarmPlanInput FarmFacts(World server, Entity player, BasePlanRecord rec, out FarmFit fit)");
         string sg = Body(s, "static List<string> SeedGround(ObjectID seed, FarmGroundTable table)"), gt = Body(s, "static FarmGroundTable GroundTable(World server, Entity player)");
         string now = Body(s, "static Dictionary<ObjectID, (int bag, int chest)> SeedsNow(World server, FarmGroundTable table, out Dictionary<string, (int chest, int bag, int host)> blocks)");
-        string host = Body(s, "public static void FarmHostCommand(World server, Entity player, string[] parts)"), seenNow = Body(s, "static FarmSeen FarmSeenNow(World server)");
-        int noSeed = host.IndexOf("if (FarmSeenNow(server).Seeds.Count == 0) {", StringComparison.Ordinal), farmCall = host.IndexOf("_brain.Farm(l, JudgeWhy.HostAgain, now, \"F5 host\", host: true);", StringComparison.Ordinal);
+        var farmTree = RoslynRules.Parse("AIBasePlan.Farm.cs");
+        var host = RoslynRules.FindMethod(farmTree, "FarmHostCommand");
+        var ask = RoslynRules.FindMethod(farmTree, "FarmMemberAsk");
+        var seen = RoslynRules.FindMethod(farmTree, "FarmSeenNow");
+        var farmFacts = RoslynRules.FindMethod(farmTree, "FarmFacts");
+        string seenNow = seen.ToFullString();
+        bool manualSeeds = RoslynRules.HasCall(ask, "FarmSeenNow")
+            && RoslynRules.OrderOk(host, n => RoslynRules.CallSpan(n, "FarmSeenNow"), n => RoslynRules.CallSpan(n, "Farm"))
+            && RoslynRules.HasCall(seen, "ReadFarmSeeds") && RoslynRules.HasCall(seen, "AddPlanSeeds")
+            && RoslynRules.HasCall(farmFacts, "ReadFarmSeeds") && RoslynRules.HasCall(farmFacts, "CanPlan");
         Program.Check(fr.Contains("if (!c.Loaded) { fit.Known = false; fit.ZoneKnown = false; continue; }") && fr.Contains("NoDig = noDig.Contains(c.TopTileset ?? \"\")")
                       && facts.Contains("if (_seedUnread.Contains(s)) fit.SeedUnknown.Add(s.ToString());") && facts.Contains("if (AIFarmPlanFacts.Settle(fit))")
                       && sg.Contains("if (bad1 || bad2) { _seedUnread.Add(seed);") && gt.Contains("if (bad) t.Failed = true;")
                       && now.Contains("foreach (var c in AIBase.BaseChests())") && now.Contains("!AIBasePlanPlace.InMain(") && !now.Contains("OwnChests()")
                       && seenNow.Contains("new FarmSeen { GroundOn = GroundOn }") && seenNow.Contains("seen.WantsField = true")
-                      && host.Contains("_brain.FirstFarmHost(rec, l, now, UnixSec)") && noSeed > 0 && farmCall > noSeed,
-            "BASEPLANGAME farm (review-b10): a zone tile not loaded → the fit not known; ground the shovel cannot dig marked; a seed whose lists were not read and every seed empty → not known; a table list not read → the table not known; seeds and blocks from bags and the main base's chests only; F6 sees the ground switch; '/ai base 밭 다시' with no seed says so and starts nothing");
+                      && manualSeeds && RoslynRules.HasCall(host, "FirstFarmHost"),
+            "BASEPLANGAME farm (review-b10): a zone tile not loaded → the fit not known; ground the shovel cannot dig marked; a seed whose lists were not read and every seed empty → not known; a table list not read → the table not known; stock from bags and base chests, manual requests also check planted seeds; F6 sees the ground switch; '/ai base 밭 다시' with no seed says so and starts nothing");
         // the ground fix's block count: the wall block of each tileset read with its ground block; the host's bag apart (never usable,
         // words only); the fit's usable blocks summed in Core; F6's blocks to spare less the fix tiles still to do
         Program.Check(gt.Contains("if (lookup.TryGetValue((TileType.wall, (Tileset)ts), out ObjectDataCD wd) && wd.objectID != ObjectID.None) t.WallBlocks[name] = wd.objectID.ToString();")

@@ -33,8 +33,53 @@ public static class FarmBoundaryTests
         };
     }
 
+    static void CountedPlantGround(Action<bool, string> check)
+    {
+        Harness.Reset();
+        AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Farm, ObjectID.None, "씨앗 심기", 1, "llm:g#plant", "farm", -1, -1, "plant");
+        var tile = new int2(-4, -6);
+        var snap = new AIFarm.Snap { plan = new FarmPlanView() };
+        snap.plan.SeedOf[(tile.x, tile.y)] = "HeartBerrySeed";
+        snap.field.Add(tile);
+        snap.bare.Add(tile);
+        AIFarm.SetScriptPlantSeed("SeedB");
+        AIFarmSeedGround.MismatchGroundAt = (seed, t) => seed == ObjectID.HeartBerrySeed && t.Equals(tile) ? "Stone" : null;
+        var box = new AIBrain.FarmBuildBox { Snap = snap, PlantCandidates = new List<int2> { tile }, EligibleCount = 1 };
+        AIBrain.RunCompletePrepForTest(Harness.World, Harness.Player, 10f, MakePrep(new List<AICandidate>(), box, 10f));
+        var pick = AIBrain.FarmLastDecisionForTest;
+        check(pick.Kind == FarmPickKind.Block && pick.BlockedKind == StepWhy.GroundMismatch
+            && pick.WriteEmptyAct && pick.EmptyActCode == "0" && box.GroundCuts.Tiles.Count == 1 && AIFarm.EmptyActRecorded == 0,
+            "Counted itemless planting reports its mismatched planned tile before recording the failure");
+        AIBrain.RunFarmApplyForTest(Harness.World, Harness.Player, 10.1f);
+        check(AIFarm.EmptyActRecorded == 1 && AIPlanner.LastEndForTest?.Cls == AIStepResult.ClsOf(StepWhy.GroundMismatch),
+            "Counted planting writes the ground failure once on application");
+    }
+
+    static void HeldGroundWords(Action<bool, string> check)
+    {
+        var cuts = new AIFarm.PlantGroundCuts();
+        cuts.Add(ObjectID.HeartBerrySeed, new List<string> { "Dirt" }, new List<(int, int, string)> { (3, 3, "Crystal"), (4, 3, "Crystal") });
+        string Describe(List<int2> mine)
+        {
+            var visible = cuts.Within(mine);
+            if (visible.Groups.Count == 0) return "";
+            var group = visible.Groups[0];
+            return AIFarmGroundWords.Note(group.tiles.Count, new Dictionary<string, int> { ["Crystal"] = group.tiles.Count },
+                group.seed.ToString(), group.grounds, null, null, AIFarmGroundWords.PlanRoom);
+        }
+        var empty = new List<(int x, int y, string ground)>();
+        string held = AIFarmGroundWords.EmptyWords(empty, null, null, 2, Describe);
+        empty.Add((3, 3, "Crystal"));
+        string mixed = AIFarmGroundWords.EmptyWords(empty, null, null, 2, Describe);
+        check(held == "빈 밭 칸 0, 씨앗 가방 2" && mixed.Contains("빈 밭 칸 1, 씨앗 가방 2, 빈 칸 1칸은 Crystal")
+            && cuts.Tiles.Count == 2 && cuts.Groups[0].tiles.Count == 2,
+            "Held plots stay in the full verdict but are omitted from the empty plot description");
+    }
+
     public static void Run(Action<bool, string> check)
     {
+        CountedPlantGround(check);
+        HeldGroundWords(check);
         // 1. Only the selected plant row is armed, then consumed once by the real application path.
         Harness.Reset();
         AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Farm, ObjectID.None, "씨앗 심기", 0, "llm:g#0", null, -1, -1, "plant");
@@ -103,6 +148,7 @@ public static class FarmBoundaryTests
         string e3Diag = "";
         for (int attempt = 1; attempt <= 5; attempt++)
         {
+            UnityEngine.Time.frameCount++;
             AIBrain.RunCompletePrepForTest(Harness.World, Harness.Player, 10f + attempt, followPrep);
             if (attempt == 1)
                 restored1 = AIBrain.MoveStateForTest.CommitKey == "follow:2" && AIBrain.MoveStateForTest.CommitCat == MoveRunState.CatFollow
@@ -160,6 +206,7 @@ public static class FarmBoundaryTests
         AIBrain.SetCombatForTest(false);
         bool droppedNoReport = AIPlanner.Replans == 0;
         // Retry at t=15 -> Apply sends exactly 1 report into real AIPlanner report event queue.
+        UnityEngine.Time.frameCount++;
         AIBrain.RunCompletePrepForTest(Harness.World, Harness.Player, 15f, MakeUnknownFollowPrep(15f));
         AIBrain.RunMoveApplyForTest(Harness.World, Harness.Player, 15.1f);
         var sentFollowEvs = SentEvents(AIPlanner.LastRequestBody);
@@ -168,10 +215,13 @@ public static class FarmBoundaryTests
         string d1Diag = $"bodyLen={(AIPlanner.LastRequestBody ?? "").Length},evs={string.Join("|", sentFollowEvs)}";
         // Clear pending delivery as if upper planner replied with keep, then run at t=140, t=260, t=380 (240s+ later).
         AIPlanner.Cur.Delivery = null; AIPlanner.Cur.Inbox.Clear();
+        UnityEngine.Time.frameCount++;
         AIBrain.RunCompletePrepForTest(Harness.World, Harness.Player, 140f, MakeUnknownFollowPrep(140f));
         AIBrain.RunMoveApplyForTest(Harness.World, Harness.Player, 140.1f);
+        UnityEngine.Time.frameCount++;
         AIBrain.RunCompletePrepForTest(Harness.World, Harness.Player, 260f, MakeUnknownFollowPrep(260f));
         AIBrain.RunMoveApplyForTest(Harness.World, Harness.Player, 260.1f);
+        UnityEngine.Time.frameCount++;
         AIBrain.RunCompletePrepForTest(Harness.World, Harness.Player, 380f, MakeUnknownFollowPrep(380f));
         AIBrain.RunMoveApplyForTest(Harness.World, Harness.Player, 380.1f);
         check(droppedNoReport && firstReportSent && AIPlanner.Replans == 1,
@@ -262,6 +312,33 @@ public static class FarmBoundaryTests
                 && why.Contains("물뿌리개 없음 — 지금 만들 수 있는 가장 좋은 물뿌리개: WaterCan") == noCan
                 && string.Join(",", end.RelatedItems) == string.Join(",", wantItems) && AIToolFacts.MissingCalls == wantItems.Count,
                 $"farm auto {name}: blocked with the missing tool's facts and related items through the real pick and end (why='{why}', items={string.Join(",", end?.RelatedItems ?? new List<string>())}, cls={end?.Cls}, reads={AIToolFacts.MissingCalls})");
+        }
+        // With no tillable tile the room fact already supplies the shovel. No second lookup for a hoe.
+        foreach (int count in new[] { 0, 1 })
+        {
+            Harness.Reset();
+            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Farm, ObjectID.None, "일구기", count, "llm:g#shovel", "farm", -1, -1, "hoe");
+            int hoeReads = 0;
+            AIToolFacts.MissingFor = kind =>
+            {
+                if (kind == ToolKind.Hoe) hoeReads++;
+                return kind == ToolKind.Shovel ? ("지금 만들 수 있는 가장 좋은 삽: CopperShovel", "CopperShovel") : ("괭이 제작", "CopperHoe");
+            };
+            var shovelSnap = new AIFarm.Snap
+            {
+                plan = new FarmPlanView { GroundFixLeft = 11, GroundFixNoShovel = true, GroundFixBlockedWhy = "사용 가능한 삽이 없음" }
+            };
+            var shovelBox = new AIBrain.FarmBuildBox { Snap = shovelSnap, HasHoe = false };
+            AIBrain.RunCompletePrepForTest(Harness.World, Harness.Player, 75f, MakePrep(new List<AICandidate>(), shovelBox, 75f));
+            string needed = string.Join(",", AIBrain.FarmNeedToolItemsForTest);
+            AIBrain.RunFarmApplyForTest(Harness.World, Harness.Player, 75.1f);
+            var end = AIPlanner.LastEndForTest;
+            string why = end?.EndWhy ?? "";
+            check(end?.Outcome == "blocked" && end.Cls == AIStepResult.ClsOf(StepWhy.NoItem)
+                && why.Contains("모두 삽 없음") && why.Contains("CopperShovel")
+                && needed == "CopperShovel" && string.Join(",", end.RelatedItems) == needed
+                && hoeReads == 0 && AIToolFacts.MissingCalls == 1,
+                $"farm hoe count={count}: shovel facts and related item survive the block without another tool lookup ({why})");
         }
         // … the field has no hoe work (no plot worth digging): the stall block names no hoe
         {

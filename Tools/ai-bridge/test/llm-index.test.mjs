@@ -128,7 +128,7 @@ const got = (r) => { try { return JSON.parse(r.text); } catch { return {}; } };
   const r = await d.call({ tag: 'role:exploreDir', ...o });
   ok(r.ok && r.way === 'liquid-decision' && r.text === '{"pick":"c1","why":"확률 0.50"}' && sent.length === 1 && sent[0].body.questions.m.criteria.c2 === '동', 'role:exploreDir calls a decision model with its choices', JSON.stringify(r));
   const refused = await Promise.all(['role:front', 'claude', 'judge:claude', 'strategy:w:claude'].map((tag) => d.call({ tag, ...o })));
-  ok(refused.every((x) => x.error === 'spawn' && /role:exploreDir·role:bossTactic·role:moveTactic에서만/.test(x.detail)) && sent.length === 1, 'any other tag: refused before a request', refused[0].detail);
+  ok(refused.every((x) => x.error === 'spawn' && /role:exploreDir·role:bossTactic·role:moveTactic·role:precisionTactic에서만/.test(x.detail)) && sent.length === 1, 'any other tag: refused before a request', refused[0].detail);
   ok(d.status('role:exploreDir').ready && (await d.check(['liquid-decision']))['liquid-decision'].ok && !noKey.status('role:exploreDir').ready && noKey.wayStatus('liquid-decision').error === 'login'
     && (await noKey.check(['liquid-decision']))['liquid-decision'].error === 'login' && (await noKey.call({ tag: 'role:exploreDir', ...o })).error === 'login' && sent.length === 1, 'without its key: login, by status, check and call');
 }
@@ -202,7 +202,7 @@ const got = (r) => { try { return JSON.parse(r.text); } catch { return {}; } };
   const prDirs = l2.pruneSeeds();
   ok(prDirs.removed === 0 && prDirs.dirsRemoved === 3 && lines.slice(linesBeforeEmpty).some((o) => o.event === 'codex_seeds_pruned' && o.dirsRemoved === 3), 'pruneSeeds: logs codex_seeds_pruned when empty date dirs alone are removed', JSON.stringify(prDirs));
   fs.rmSync(path.join(T, 'work'), { recursive: true, force: true });
-  ok(c['claude-cli'].ok && c['codex-cli'].ok && Object.keys(c).length === 2, 'check: auth status / login status of the two ways the table uses', JSON.stringify(c));
+  ok(c['claude-cli'].ok && c['codex-cli'].ok && Object.keys(c).length === 3 && !c['celeris-decision'].ok && c['celeris-decision'].error === 'login', 'check: CLI login and optional decision key', JSON.stringify(c));
   ok(lines.some((o) => o.event === 'codex_helpers' && o.noLock === 0), 'check: the codex helper folders counted and logged');
   fs.writeFileSync(path.join(T, 'fake-login.txt'), 'apikey');
   fs.writeFileSync(path.join(T, 'fake-auth.json'), JSON.stringify({ loggedIn: false }));

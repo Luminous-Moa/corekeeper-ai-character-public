@@ -829,8 +829,9 @@ public static class AICombatSense
                 var centre = AIBody.TileOf(st.Me);
                 Dictionary<int2, DoorFact> doors = null;
                 try { doors = AIDoorFacts.InWindowFactsLastByTile(server, centre, g.Half); } catch { }
-                g.Build(st.Me.x, st.Me.z, now, (int x, int y, out byte cell, out bool slow, out bool lineShut, out bool damageFloor) =>
+                g.Build(st.Me.x, st.Me.z, now, (int x, int y, out byte cell, out bool slow, out bool lineShut, out bool damageFloor, out bool naturalFloor) =>
                 {
+                    naturalFloor = false;
                     var t = new int2(x, y);
                     _groundLayersScratch.Clear();
                     tr.Read(t, out var cl, _groundLayersScratch);
@@ -850,6 +851,7 @@ public static class AICombatSense
                     damageFloor = false;
                     if (cell == CombatGround.Open)
                     {
+                        naturalFloor = AIHoeFloor.IsNaturalFloorTileType(cl.Top.tileType);
                         slow = IsSlowTop(cl.Top);
                         for (int k = 0; k < _groundLayersScratch.Count; k++)
                         {

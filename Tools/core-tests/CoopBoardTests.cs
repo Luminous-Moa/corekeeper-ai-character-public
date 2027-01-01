@@ -40,6 +40,7 @@ public static class CoopBoardTests
         HelpEarlyDeliveryAccumulation();
         DynamicNeedAndAloneGuards();
         ActiveNotifyOpRules();
+        SmartNotifyRoutingFilterEchoCoalesceRules();
         CoopNoticeTrackerRules();
         CoopParticipantViews();
         CoalesceWindowVsImmediate();
@@ -523,7 +524,7 @@ public static class CoopBoardTests
         }, online4, 14f);
         var bobA1 = board.DrainReadyAlerts(Bob.Id, 14f);
         var carolA1 = board.DrainReadyAlerts(Carol.Id, 14f);
-        bool broadcastOk = reqBroadcast.Ok && bobA1.Count == 1 && bobA1[0].EventKind == "notified"
+        bool broadcastOk = reqBroadcast.Ok && reqBroadcast.DeliveredCount == 2 && bobA1.Count == 1 && bobA1[0].EventKind == "notified"
             && bobA1[0].Text == $"[{escOpen.RequestId}] Claude의 알림: 북쪽으로 우회하자"
             && carolA1.Count == 1 && carolA1[0].EventKind == "notified"
             && !board.HasReadyAlerts(Alice.Id, 14f) && !board.HasReadyAlerts(Dave.Id, 14f);
@@ -539,6 +540,7 @@ public static class CoopBoardTests
         }, online4, 14.2f);
         var aliceA = board.DrainReadyAlerts(Alice.Id, 14.2f);
         bool targetedNoCooldownOk = pTarget1.Ok && pTarget2.Ok && aliceA.Count == 2
+            && aliceA[0].NotifyAt == 14.1f && aliceA[1].NotifyAt == 14.2f
             && !board.HasReadyAlerts(Carol.Id, 14.2f) && !board.HasReadyAlerts(Bob.Id, 14.2f);
 
         // 3) Rejections: non-participant, empty note, self in to, non-participant in to, offline in to, 0 online recipients
@@ -550,6 +552,22 @@ public static class CoopBoardTests
         var zeroOnline = board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest { Op = CoopOpKind.Notify, RequestId = escOpen.RequestId, Note = "혼자" }, Online(Alice), 15f);
         bool rejectsOk = !nonPart.Ok && !emptyNote.Ok && !selfTo.Ok && !badPeerTo.Ok && !offlineTo.Ok && !zeroOnline.Ok
             && !board.HasReadyAlerts(Alice.Id, 15f) && !board.HasReadyAlerts(Bob.Id, 15f) && !board.HasReadyAlerts(Carol.Id, 15f);
+
+        var omitted = board.TryApply(Bob.Id, Bob.Name, new CoopOpRequest
+            { Op = CoopOpKind.Notify, RequestId = escOpen.RequestId, Note = "도착" }, online4, 16f);
+        Program.Check(omitted.Ok && omitted.DeliveredCount == 1 && !board.HasPendingAlertsFor(Carol.Id, escOpen.RequestId)
+            && !board.HasReadyAlerts(Alice.Id, 19.49f) && board.DrainReadyAlerts(Alice.Id, 19.5f).Count == 1,
+            "Partner notify without to waits 3.5 seconds for the requester alone");
+        foreach (var op in new[] { "open", "propose", "notify" })
+        {
+            var errors = new List<string>();
+            var to = op == "notify" ? new List<string> { "all", "Claude" } : new List<string> { "all" };
+            var ci = new CoopInput { Op = op, Kind = "escort", What = "동행", Id = escOpen.RequestId, Note = "같이", To = to };
+            AICoopApply.ApplyBatch(board, Bob.Id, Bob.Name, new[] { ci }, "keep", false, false, online4, 20f,
+                ResolveAlias, null, null, null, errors.Add, null);
+            Program.Check(errors.Count == 1 && errors[0].Contains(op == "notify" ? "'all'은 단독" : "동료 AI가 아님"),
+                op + " rejects invalid use of all before applying");
+        }
 
         // 4) Active Help notify + 100 code-point surrogate-safe truncation + AICoopApply non-commit (no rollback on set refusal)
         var helpOpen = board.TryApply(Dave.Id, Dave.Name, new CoopOpRequest { Op = CoopOpKind.Open, Kind = CoopKind.Help, What = "구리 2개", Need = 1 }, online4, 20f);
@@ -569,6 +587,166 @@ public static class CoopBoardTests
 
         Program.Check(openNoWake && broadcastOk && targetedNoCooldownOk && rejectsOk && helpNonCommitOk,
             $"COOP-5a active notify op: openNoWake={openNoWake} broadcast={broadcastOk} targetedNoCd={targetedNoCooldownOk} rejects={rejectsOk} helpNonCommit={helpNonCommitOk}");
+    }
+
+    static void SmartNotifyRoutingFilterEchoCoalesceRules()
+    {
+        var board = new AICoopBoard();
+        var online = Online(Alice, Bob, Carol, Dave);
+        var id = board.TryApply(Alice.Id, Alice.Name, new CoopOpRequest
+            { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "합류", Need = 3 }, online, 1f).RequestId;
+        foreach (var member in new[] { Bob, Carol, Dave })
+            board.TryApply(member.Id, member.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = id }, online, 2f);
+        foreach (var member in online) board.DrainReadyAlerts(member.Id, 5f);
+        var req = board.FindRequest(id);
+        CoopInput Notify(params string[] to) => new CoopInput { Op = "notify", Id = id, Note = "합류",
+            To = to.Length == 0 ? null : new List<string>(to) };
+        List<CoopOpResult> Send(CoopMemberInfo from, float now, CoopNotifyContext ctx, params CoopInput[] ops)
+        {
+            var results = new List<CoopOpResult>();
+            AICoopApply.ApplyBatch(board, from.Id, from.Name, ops, "keep", false, false, online, now, ResolveAlias,
+                null, null, null, why => Program.Check(false, why), (op, res) => results.Add(res), notifyCtx: ctx);
+            return results;
+        }
+        CoopProgressView Follow() => new CoopProgressView { GoalVerb = "follow", FollowingId = Bob.Id, Dist = 8 };
+        CoopNotifyContext Following(CoopProgressView peer) => new CoopNotifyContext
+            { Peers = new Dictionary<string, CoopProgressView> { [Alice.Id] = peer } };
+        CoopNotifyContext Woken() => new CoopNotifyContext { InFlightNotifiedSenders =
+            new Dictionary<string, HashSet<string>> { [id] = new HashSet<string> { Alice.Id } } };
+
+        float before = req.LastActivityAt, updated = req.UpdatedAt;
+        var quiet = Send(Bob, 6f, Following(Follow()), Notify())[0];
+        Program.Check(quiet.Ok && quiet.DeliveredCount == 0 && quiet.FilteredFollowCount == 1
+            && req.LastActivityAt == before && req.UpdatedAt == updated && !board.HasPendingAlertsFor(Alice.Id, id),
+            "Smooth follow absorbs a partner report without extending escort activity");
+        var all = Send(Bob, 7f, Following(Follow()), Notify(" ALL "))[0];
+        Program.Check(all.DeliveredCount == 3 && board.DrainReadyAlerts(Alice.Id, 7f).Count == 1
+            && board.DrainReadyAlerts(Carol.Id, 7f).Count == 1 && board.DrainReadyAlerts(Dave.Id, 7f).Count == 1
+            && !board.HasPendingAlertsFor(Bob.Id, id), "All reaches every other participant immediately, including followers");
+        var urgent = Following(Follow());
+        urgent.UrgentTransition = true;
+        Send(Bob, 8f, urgent, Notify());
+        var alert = board.DrainReadyAlerts(Alice.Id, 8f);
+        Send(Bob, 9f, Following(Follow()), Notify(Alice.Name));
+        Program.Check(alert.Count == 1 && alert[0].Clone().Urgent && board.DrainReadyAlerts(Alice.Id, 9f).Count == 1,
+            "Retreat and a single named recipient bypass follow and coalescing");
+        foreach (var change in new Action<CoopProgressView>[] {
+            p => p.Blocked = true, p => p.FollowBlocked = true, p => p.Wait = "hold", p => p.Wait = "held",
+            p => p.Wait = "blocked", p => p.Wait = "paused", p => p.Wait = "down", p => p.Down = true,
+            p => p.Dist = 41, p => { p.Wait = "combat"; p.Dist = 29; }, p => p.Dist = null, p => p.Unknown = true })
+        {
+            var peer = Follow();
+            change(peer);
+            Program.Check(!AICoopBoard.IsSmoothlyFollowing(peer, Bob.Id),
+                $"Follow exception passes: {peer.Wait} dist={peer.Dist} blocked={peer.Blocked}/{peer.FollowBlocked} unknown={peer.Unknown}");
+        }
+        var boundary = Follow();
+        boundary.Dist = 40;
+        bool near = AICoopBoard.IsSmoothlyFollowing(boundary, Bob.Id);
+        boundary.Wait = "combat";
+        boundary.Dist = 28;
+        Program.Check(near && AICoopBoard.IsSmoothlyFollowing(boundary, Bob.Id), "Follow distance boundaries are inclusive");
+
+        Send(Bob, 10f, null, Notify(Carol.Name));
+        Send(Carol, 10f, null, Notify());
+        Send(Dave, 10f, null, Notify());
+        Program.Check(board.DrainReadyAlerts(Carol.Id, 10f).Count == 1 && !board.HasReadyAlerts(Alice.Id, 10f)
+            && board.DrainReadyAlerts(Alice.Id, 13.5f).Count == 2 && !board.HasPendingAlertsFor(Bob.Id, id)
+            && !board.HasPendingAlertsFor(Dave.Id, id), "A third-party target does not count towards requester coalescing");
+        foreach (var op in new[] { Notify(), Notify("all"), Notify(Alice.Name) })
+        {
+            var echo = Send(Bob, 14f, Woken(), op)[0];
+            Program.Check(echo.Ok && echo.DeliveredCount == 0 && echo.SuppressedEchoCount > 0
+                && req.LastActivityAt == 10f, "Unchanged reply to a notification is quietly absorbed");
+        }
+        Send(Bob, 15f, Woken(), Notify(Carol.Name));
+        Send(Bob, 16f, null, Notify(Alice.Name));
+        var late = Send(Bob, 90f, Woken(), Notify())[0];
+        Program.Check(board.DrainReadyAlerts(Carol.Id, 15f).Count == 1 && board.DrainReadyAlerts(Alice.Id, 16f).Count == 1
+            && late.SuppressedEchoCount == 1 && req.UpdatedAt == 16f, "Third-party and independent calls pass, late echo stays tied to its report");
+        var changed = Woken();
+        changed.GoalChanged = true;
+        var pair = Send(Bob, 91f, changed, Notify(Carol.Name), Notify("all"));
+        Program.Check(pair[0].DeliveredCount == 1 && pair[1].SuppressedEchoCount == 3
+            && board.DrainReadyAlerts(Carol.Id, 91f).Count == 1 && !board.HasPendingAlertsFor(Alice.Id, id),
+            "The first actual delivery consumes the transition for this request");
+        changed = Woken();
+        changed.GoalChanged = true;
+        changed.Peers = Following(Follow()).Peers;
+        pair = Send(Bob, 91.5f, changed, Notify(), Notify(Alice.Name));
+        Program.Check(pair[0].FilteredFollowCount == 1 && pair[1].DeliveredCount == 1
+            && board.DrainReadyAlerts(Alice.Id, 91.5f).Count == 1, "Filtering the first call leaves the transition for the named recipient");
+        pair = Send(Alice, 92f, null, Notify(Bob.Name), Notify());
+        Program.Check(pair[1].DeliveredCount == 2 && pair[1].SuppressedEchoCount == 1
+            && board.DrainReadyAlerts(Bob.Id, 92f).Count == 1, "An overlapping second call queues only new recipients");
+        board.DrainReadyAlerts(Carol.Id, 92f);
+        board.DrainReadyAlerts(Dave.Id, 92f);
+
+        var mixed = Send(Bob, 93f, Woken(), Notify(Alice.Name, Dave.Name))[0];
+        Program.Check(mixed.SuppressedEchoCount == 1 && mixed.DeliveredCount == 1 && !board.HasPendingAlertsFor(Alice.Id, id)
+            && board.DrainReadyAlerts(Dave.Id, 93f).Count == 1,
+            "A named list drops only the original sender and reaches the third party immediately");
+        var named = Send(Bob, 94f, null, Notify(Alice.Name, Carol.Name))[0];
+        Program.Check(named.DeliveredCount == 2 && board.DrainReadyAlerts(Alice.Id, 94f).Count == 1
+            && board.DrainReadyAlerts(Carol.Id, 94f).Count == 1, "Explicit multi-target calls never wait for other reports");
+
+        online = Online(Alice, Bob, Carol);
+        Send(Bob, 100f, null, Notify());
+        bool waiting = !board.HasReadyAlerts(Alice.Id, 100f);
+        Send(Carol, 101f, null, Notify());
+        var ready = board.DrainReadyAlerts(Alice.Id, 101f);
+        Program.Check(waiting && ready.Count == 2 && ready.TrueForAll(e => e.NotifyAt == 101f),
+            "All online partners reported, releasing the group without waiting for an offline partner");
+        foreach (bool retreat in new[] { false, true })
+        {
+            var ctx = Woken();
+            ctx.GoalChanged = !retreat;
+            ctx.UrgentTransition = retreat;
+            Send(Bob, 110f, null, Notify());
+            Send(Bob, 111f, ctx, Notify());
+            Program.Check(board.DrainReadyAlerts(Alice.Id, 111f).Count == 2,
+                "An actual transition releases earlier reports even with one sender");
+        }
+        online = Online(Alice, Bob);
+        Send(Bob, 120f, null, Notify());
+        Program.Check(board.DrainReadyAlerts(Alice.Id, 120f).Count == 1, "Two online participants deliver immediately");
+
+        online = Online(Alice, Bob, Carol, Dave);
+        Send(Bob, 130f, null, Notify());
+        var window = board.CaptureSnapshot();
+        foreach (var remaining in new[] { new[] { Alice.Id, Bob.Id }, new[] { Alice.Id } })
+        {
+            board.OnMemberLeft(Dave.Id, 131f, remaining);
+            var released = board.DrainReadyAlerts(Alice.Id, 131f);
+            Program.Check(released.Count == 2 && released.Exists(e => e.EventKind == "peer_left")
+                && released.Exists(e => e.EventKind == "notified" && e.NotifyAt == 131f)
+                && !board.HasPendingAlertsFor(Alice.Id, id), "Disconnect releases reports when no online partner still owes one");
+            board.RestoreSnapshot(window);
+        }
+        board.OnMemberLeft(Dave.Id, 131f, new[] { Alice.Id, Bob.Id, Carol.Id });
+        var firstLeave = board.DrainReadyAlerts(Alice.Id, 131f);
+        Program.Check(firstLeave.Count == 1 && firstLeave[0].EventKind == "peer_left"
+            && board.HasPendingAlertsFor(Alice.Id, id), "An outstanding online partner keeps the report window open");
+        online = Online(Alice, Bob, Carol);
+        board.TryApply(Carol.Id, Carol.Name, new CoopOpRequest { Op = CoopOpKind.Cancel, RequestId = id }, online, 132f);
+        var lastLeave = board.DrainReadyAlerts(Alice.Id, 132f);
+        Program.Check(lastLeave.Count == 2 && lastLeave.Exists(e => e.EventKind == "peer_left" && e.ActorId == Carol.Id)
+            && lastLeave.Exists(e => e.EventKind == "notified" && e.ActorId == Bob.Id && e.NotifyAt == 132f)
+            && !board.HasPendingAlertsFor(Alice.Id, id), "The final missing partner cancelling releases the report with peer_left");
+
+        bool ChangedItem(string verb, string item, string nextItem) =>
+            AICoopBoard.IsSetStepGoalChanged(verb, item, null, null, new PlanStep(verb, nextItem, 1), ResolveAlias);
+        Program.Check(!ChangedItem("recover_grave", null, null) && !ChangedItem("hunt", "Slime", "Slime")
+            && !ChangedItem("place", "Furnace", "Furnace"), "Reissuing an original step with no destination preserves its goal");
+        Program.Check(ChangedItem("hunt", "Slime", "Caveling") && ChangedItem("clear_floor", "Wood", "CopperOre"),
+            "Hunt and clear_floor distinguish item targets");
+
+        bool Changed(string verb, string where, string next, string target) =>
+            AICoopBoard.IsSetStepGoalChanged(verb, null, where, null, new PlanStep(next, null, 1, target), ResolveAlias);
+        Program.Check(Changed("", "", "follow", "Gemini") && !Changed("follow", "Gemini", "follow", "제미나이")
+            && Changed("follow", "Gemini", "follow", "Claude") && !Changed("goto", "tile:1,2", "goto", "tile:1,2")
+            && Changed("goto", "tile:1,2", "goto", "tile:9,9") && Changed("goto", "tile:1,2", "home", null),
+            "Set compares the actual verb, resolved follow target and destination");
     }
 
     static void CoopNoticeTrackerRules()

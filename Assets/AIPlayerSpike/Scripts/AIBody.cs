@@ -436,7 +436,7 @@ public static partial class AIBody
         // Discard frame input if the skill that produced it was stopped, replaced, or moved into a closing tail during this tick.
         if (AIWalkStepRules.ShouldDropFrameInput(ranSkill != null, ReferenceEquals(Current, ranSkill), Current != null && Current.Status == SkillStatus.Running, ranTail, S.tailOn))
             bi = BodyInput.Idle;
-        bi.move = AIBrain.FilterNonCombatProjectileTailMove(server, player, bi.move, now);
+        bi.move = AIBrain.FilterNonCombatProjectileMove(server, player, bi.move, now);
         bi.move = AIDetonate.FilterMove(server, player, bi.move, now);   // 폭발 벽 R2: no step into an open blast zone's reach
         return Emit(server, player, bi, now);
     }

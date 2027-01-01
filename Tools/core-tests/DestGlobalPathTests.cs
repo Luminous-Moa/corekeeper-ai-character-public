@@ -12,6 +12,112 @@ public static class DestGlobalPathTests
         Dgp4ZoneShutAndNoteEndExempt();
         Dgp5MoveRunRulesWalkLeftAndProgress();
         Dgp6GuardsCooldownsAndCacheInvariants();
+        WalkRevisions();
+        BoundedSearchAndArrival();
+    }
+
+    private static void WalkRevisions()
+    {
+        bool Invalid(DestGlobalKind kind, float now, int opened = 0, int changed = 0, int seen = 0,
+            int zones = 0, int move = 0, bool near = false, int target = 100)
+            => DestGlobalRules.ShouldInvalidateCache(1, 1, 100, 0, target, 0, false, 0, zones, false, false,
+                true, true, false, near, 0, 0, move, 0, 100, 100 + seen, kind, 10, now, 0, opened, 0, changed);
+        int gain = DestGlobalRules.NewSeenTiles + 1;
+        foreach (var kind in new[] { DestGlobalKind.NoWay, DestGlobalKind.ZoneShut })
+            Program.Check(!Invalid(kind, 20) && !Invalid(kind, 20, changed: 1)
+                && !Invalid(kind, 12.99f, 2, 3) && Invalid(kind, 13, 2, 3)
+                && !Invalid(kind, 12, seen: gain) && Invalid(kind, 13, seen: gain)
+                && Invalid(kind, 10, seen: -1) && Invalid(kind, 10, zones: 1)
+                && Invalid(kind, 10, near: true) && Invalid(kind, 10, target: 104)
+                && Invalid(kind, 10, move: DestGlobalRules.MoveTiles + 1),
+                $"DGP {kind} coalesces openings and discovery only");
+        foreach (var kind in new[] { DestGlobalKind.Direct, DestGlobalKind.Frontier })
+            Program.Check(!Invalid(kind, 11) && Invalid(kind, 10, changed: 1)
+                && Invalid(kind, 10, 1, 1) && Invalid(kind, 10, seen: gain), $"DGP {kind} reacts to walk changes immediately");
+    }
+
+    private static void BoundedSearchAndArrival()
+    {
+        var map = new AIHomeMap((x, y) => 1);
+        map.Begin((0, 0), (10, 0));
+        map.Step(1);
+        Program.Check(!map.Final(0, 1) && map.Final(1, 0)
+            && map.Leg((0, 1), 4, null, out _, out _) == AIHomeMap.Answer.NotReady,
+            "DGP A* does not settle off-axis g below the f frontier");
+        map.Begin((0, 0));
+        map.Step(1);
+        Program.Check(map.Final(0, 1) && map.Leg((0, 1), 4, null, out _, out _) == AIHomeMap.Answer.Ready,
+            "DGP single-source Begin restores Dijkstra");
+        map.Release();
+
+        var multi = new DestGlobalLook((0, 0), (10, 0), new[] { (0, 3) }, (x, y) => true,
+            (x, y) => 1, null, null);
+        while (!multi.Step(1)) { }
+        Program.Check(multi.Kind == DestGlobalKind.Direct && multi.EndTile.Equals((0, 3))
+            && multi.Steps == 3 && multi.Route(0, 3)?.Count == 3, "DGP shortest stand can lie off the axis toward the center");
+        multi.Release();
+
+        var capped = new DestGlobalLook((0, 0), (20, 0), null, (x, y) => true,
+            (x, y) => x == 20 && y == 0 ? -1 : 1, null, new[] { (0, 10, 2) }, blockingFledSpot: (x, y) => 17);
+        while (!capped.Step(128)) { }
+        Program.Check(capped.Capped && !capped.ZoneShut && capped.ZoneShutSpotId == -1 && capped.Kind == DestGlobalKind.NoWay,
+            "DGP reaching the cap beside a zone does not prove that the zone blocks the route");
+        capped.Release();
+
+        var corridor = new DestGlobalLook((0, 0), (300, 0), null, (x, y) => true,
+            (x, y) => ((x == 0 || x == 300) && y >= 0 && y <= 192 || y == 192 && x >= 0 && x <= 300) ? 1 : -1,
+            null, null);
+        while (!corridor.Step(31)) { }
+        Program.Check(corridor.Kind == DestGlobalKind.Direct && corridor.Steps == 684
+            && corridor.Route(300, 0)?.Count == 684 && !corridor.Capped, "DGP long walk around a blocked target corridor");
+        corridor.Release();
+        var diagonal = new DestGlobalLook((0, 0), (300, 300), null, (x, y) => true, (x, y) => 1, null, null);
+        while (!diagonal.Step(64)) { }
+        Program.Check(diagonal.Kind == DestGlobalKind.Direct && diagonal.Steps == 600 && !diagonal.Capped
+            && diagonal.Route(300, 300)?.Count == 600, "DGP equal A* priorities do not exhaust the cap on open ground");
+        diagonal.Release();
+        Program.Check(DestGlobalRules.BoxPadFor(20) == 79 && DestGlobalRules.BoxPadFor(300) == 256
+            && DestGlobalRules.MaxTilesFor(20) == 10592 && DestGlobalRules.MaxTilesFor(500) == 49152,
+            "DGP distance limits");
+        foreach (int distance in new[] { 20, 500 })
+        {
+            var open = new DestGlobalLook((0, 0), (distance, 0), null, (x, y) => true,
+                (x, y) => x == distance && y == 0 ? -1 : 1, null, null);
+            while (!open.Step(128)) { }
+            Program.Check(open.Kind == DestGlobalKind.NoWay && open.Capped && open.Tiles == DestGlobalRules.MaxTilesFor(distance),
+                $"DGP caps open ground at distance {distance}");
+            open.Release();
+        }
+        var edge = new DestGlobalLook((0, 0), (100, 0), null, (x, y) => x <= 60, (x, y) => 1, null, null);
+        while (!edge.Step(128)) { }
+        Program.Check(edge.Capped && edge.Tiles == DestGlobalRules.MaxTilesFor(100) && edge.Kind == DestGlobalKind.Frontier
+            && edge.EndTile.Equals((60, 0)) && edge.Route(60, 0)?.Count == 60, "DGP preserves a real frontier at the tile cap");
+        edge.Release();
+
+        bool beyond = false;
+        var box = new DestGlobalLook((0, 0), (20, 0), null,
+            (x, y) => { if (x < -79 || x > 99 || Math.Abs(y) > 79) beyond = true; return true; },
+            (x, y) => x == 0 ? 1 : -1, null, null);
+        while (!box.Step(16)) { }
+        Program.Check(!beyond && !box.Capped && box.Kind == DestGlobalKind.NoWay && box.Tiles == 159,
+            "DGP clips before reading the map and does not add unseen cells at the box edge");
+        box.Release();
+
+        var stands = new[] { (0, 0), (2, 0) };
+        var look = new DestGlobalLook((0, 0), (3, 0), stands, (x, y) => true, (x, y) => 1, null, null);
+        while (!look.Step(1)) { }
+        Program.Check(DestGlobalRules.AlreadyAtStand(new int2(0, 0), stands)
+            && !DestGlobalRules.AlreadyAtStand(new int2(1, 0), stands)
+            && look.Kind == DestGlobalKind.Direct && look.Steps == 2 && look.Route(2, 0)?.Count == 2,
+            "DGP ignores zero-length stands even if the caller searches");
+        look.Release();
+        Program.Check(MoveRunState.DestWalkMatchesTarget("dig:10,0", GoalKind.Home, false, 16, 0)
+            && MoveRunState.DestWalkMatchesTarget("dig:10,0", GoalKind.Follow, false, 17, 0)
+            && !MoveRunState.DestWalkMatchesTarget("dig:10,0", GoalKind.Follow, true, 17, 0)
+            && !MoveRunState.DestWalkMatchesTarget("dig:10,0", GoalKind.Follow, false, 18, 0)
+            && !MoveRunState.DestWalkMatchesTarget("dig:60,0", GoalKind.Home, false, 10, 0)
+            && !MoveRunState.DestWalkMatchesTarget("destfar:10,0", GoalKind.Home, false, 10, 0),
+            "DGP dig takeover requires a matching destination");
     }
 
     private static void Dgp1DirectUDetourAndDoor()
@@ -136,7 +242,7 @@ public static class DestGlobalPathTests
             cost: (x, y) => open.Contains((x, y)) ? 1 : -1,
             door: (x, y) => false,
             zones: zones,
-            noInWindowRoute: true);
+            noInWindowRoute: true, blockingFledSpot: (x, y) => x >= 25 && x <= 35 && y == 0 ? 17 : -1);
         while (!look.Step(64)) { }
         look.Release();
 
@@ -182,7 +288,7 @@ public static class DestGlobalPathTests
         while (!lookDirectCool.Step(64)) { }
         lookDirectCool.Release();
 
-        Program.Check(look.Kind == DestGlobalKind.ZoneShut && look.ZoneShut
+        Program.Check(look.Kind == DestGlobalKind.ZoneShut && look.ZoneShut && look.ZoneShutSpotId == 17
             && pFr.Rule == "M-먼목적지경계로" && frontierDestInfoFalse && frontierNotExcluded
             && pDir.Rule == "M-먼목적지로" && directDestInfoTrue && directExcludedDuring30s && directReleasedAfter30s
             && lookDirectCool.Kind == DestGlobalKind.NoWay,
@@ -335,14 +441,12 @@ public static class DestGlobalPathTests
             DestFar = new DestGlobalFacts { Kind = DestGlobalKind.Searching, SearchElapsed = 3.5f, StartDist = 100f },
         }, P);
 
-        // 4. Cache invalidation: active Frontier ignores >32 move; MapRev delta > seen delta invalidates; normal new-seen growth does not thrash;
-        //    Error cooldown expires after 10s; EarliestExpiry finds earliest future cooldown across both maps.
         bool activeFrKeeps = !DestGlobalRules.ShouldInvalidateCache(
-            1, 1, 100, 0, 100, 0, false, 0, 0, false, false, true, true,
-            0, 0, 40, 0, seenAt: 100, observedNow: 105, mapRevAt: 50, mapRevNow: 55, checkMoveDistance: false);
-        bool mapRevOpensWall = DestGlobalRules.ShouldInvalidateCache(
-            1, 1, 100, 0, 100, 0, false, 0, 0, false, false, true, true,
-            0, 0, 0, 0, seenAt: 100, observedNow: 100, mapRevAt: 50, mapRevNow: 51, checkMoveDistance: false);
+            1, 1, 100, 0, 100, 0, false, 0, 0, false, false, true, true, false, false,
+            0, 0, 40, 0, 100, 105, DestGlobalKind.Frontier, 10, 11, 50, 50, 55, 55, checkMoveDistance: false);
+        bool walkOpensWall = DestGlobalRules.ShouldInvalidateCache(
+            1, 1, 100, 0, 100, 0, false, 0, 0, false, false, true, true, false, false,
+            0, 0, 0, 0, 100, 100, DestGlobalKind.NoWay, 10, 13, 50, 51, 55, 56);
         bool errCoolActive = DestGlobalRules.IsErrorCooling(10f, 15f);
         bool errCoolExpired = !DestGlobalRules.IsErrorCooling(10f, 20f);
         float nextExp = DestGlobalRules.EarliestExpiry(
@@ -354,34 +458,35 @@ public static class DestGlobalPathTests
             new Dictionary<long, float> { [1L] = 8f, [2L] = 45f },
             new Dictionary<long, float> { [3L] = 32f });
 
-        // 5. SpotOut passes DestFarGoalX/Y to PeekDanger so Home frontier retains main-base FledSpots exemption.
-        var stHome = new MoveRunState(604);
-        stHome.Way.InMain = (x, y) => x * x + y * y <= 25f;
-        stHome.Way.NoteFled(new CombatReleased
+        MoveRunPick HomeFrontier(int spotX)
         {
-            Member = "m", At = 0f, Why = CombatReleaseWhy.Escaped, Fled = true,
-            X = 30f, Y = 0f, FlightX = 30f, FlightY = 0f, FlightKind = CombatFleeCause.Health,
-        }, FightSpotParams.Default);
-        var homeFrRow = new MoveRunRow
-        {
-            Kind = "destfarwalk", Key = "destfar:28,0", ExKey = "destfar:28,0",
-            X = 28, Y = 0, Progress = true, DestFar = true, DestFarFrontier = true,
-            DestFarGoalX = 0, DestFarGoalY = 0, DestSteps = 32,
-            Route = new List<int2> { new int2(50, 0), new int2(30, 0), new int2(28, 0) },
-        };
-        var pHomeFr = stHome.Decide(new List<MoveRow> { homeFrRow, waitCtl }, new MoveRunFacts
-        {
-            Step = GoalKind.Home, Now = 5f, X = 60f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 100,
-            HasDest = true, DestX = 0f, DestY = 0f, DestLabel = "기지",
-            DestFar = new DestGlobalFacts { Kind = DestGlobalKind.Frontier, IsFrontier = true, EndX = 28, EndY = 0, Steps = 32, FrontierDist = 28f, StartDist = 60f },
-        }, P);
+            var state = new MoveRunState(604);
+            state.Way.InMain = (x, y) => x * x + y * y <= 25f;
+            state.Way.InMainWithin = (x, y, m) => x * x + y * y <= (5 + m) * (5 + m);
+            for (int i = 0; i < 2; i++) state.Way.NoteFlight(spotX, 0, CombatFleeCause.Health, i, FightSpotParams.Default);
+            var row = new MoveRunRow
+            {
+                Kind = "destfarwalk", Key = "destfar:7,0", ExKey = "destfar:7,0",
+                X = 7, Y = 0, Progress = true, DestFar = true, DestFarFrontier = true,
+                DestFarGoalX = 0, DestFarGoalY = 0, DestSteps = 53,
+                Route = new List<int2> { new int2(50, 0), new int2(30, 0), new int2(10, 0), new int2(7, 0) },
+            };
+            return state.Decide(new List<MoveRow> { row, waitCtl }, new MoveRunFacts
+            {
+                Step = GoalKind.Home, Now = 5f, X = 60f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 100,
+                HasDest = true, DestX = 0f, DestY = 0f, DestLabel = "기지",
+                DestFar = new DestGlobalFacts { Kind = DestGlobalKind.Frontier, IsFrontier = true, EndX = 7, EndY = 0, Steps = 53, FrontierDist = 7f, StartDist = 60f },
+            }, P);
+        }
+        var pHomeFr = HomeFrontier(10);
+        var pFarFr = HomeFrontier(30);
+        Program.Check(pFarFr.Rule == "H-위험구역대기", $"DGP distant flight blocks home frontier: {pFarFr.Rule}");
 
         // 6. Wiring checks for IsMoveFledGuardActive, sync DestApproach loop removal, GraveHazard invalidation, and narrowed Follow global check.
         string dgpSrc = NoProgressTests.Src("AIDestGlobalPath.cs");
         string msSrc = NoProgressTests.Src("AIBrain.MoveScript.cs");
         bool wiringOk = dgpSrc.Contains("AIBrain.IsMoveFledGuardActive(destTile, fledSig, now)")
             && dgpSrc.Contains("slot.FailedDirects")
-            && dgpSrc.Contains("slot.MapRevAt")
             && dgpSrc.Contains("slot.NextCooldownExpiry")
             && msSrc.Contains("internal static bool IsMoveFledGuardActive(")
             && !msSrc.Contains("move rules: approach direct row failed")
@@ -394,10 +499,10 @@ public static class DestGlobalPathTests
             && pFrShifted.Rule == "M-탐색멈춤"
             && Math.Abs(e0) < 1e-4f && Math.Abs(e1 - 2.5f) < 1e-4f && Math.Abs(e2) < 1e-4f
             && !pSearchNothing.Nothing
-            && activeFrKeeps && mapRevOpensWall && errCoolActive && errCoolExpired
+            && activeFrKeeps && walkOpensWall && errCoolActive && errCoolExpired
             && Math.Abs(nextExp - 32f) < 1e-4f && noExp == float.MaxValue
             && pHomeFr.Rule == "M-먼목적지경계로"
             && wiringOk,
-            $"DGP-6 invariants: moved=({diagMoved},{diagNear}) foreign={pForeignSearch.Rule} frKeep={pFrKeepNoWay.Rule} frShift={pFrShifted.Rule} wait=({e0:F1},{e1:F1},{e2:F1}) nothing={pSearchNothing.Nothing} cache=({activeFrKeeps},{mapRevOpensWall}) err=({errCoolActive},{errCoolExpired}) exp=({nextExp:F1},{noExp == float.MaxValue}) homeFr={pHomeFr.Rule} wiring={wiringOk}");
+            $"DGP-6 invariants: moved=({diagMoved},{diagNear}) foreign={pForeignSearch.Rule} frKeep={pFrKeepNoWay.Rule} frShift={pFrShifted.Rule} wait=({e0:F1},{e1:F1},{e2:F1}) nothing={pSearchNothing.Nothing} cache=({activeFrKeeps},{walkOpensWall}) err=({errCoolActive},{errCoolExpired}) exp=({nextExp:F1},{noExp == float.MaxValue}) homeFr={pHomeFr.Rule} wiring={wiringOk}");
     }
 }

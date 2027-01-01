@@ -85,6 +85,7 @@ internal static class ScriptExecutionTests
         Motion(check);
         FarmHandover(check);
         MoveDangerWaitStop(check);
+        FledBoundaryAndStop(check);
         FledDetourAndGraveExecution(check);
     }
 
@@ -834,6 +835,45 @@ internal static class ScriptExecutionTests
                 && !AIBrain.HasPendingChoices && !AIBrain.FarmStartArmedForTest && AIBody.Current == old,
                 "a destination takeover at the same revision invalidates both a farm switch and its metadata");
         }
+    }
+
+    static void FledBoundaryAndStop(Action<bool, string> check)
+    {
+        Harness.Reset();
+        var way = new AIWayMemory();
+        var spot = way.NoteFlight(16, 0, CombatFleeCause.Boss, 1, FightSpotParams.Default);
+        var facts = new MoveRunFacts { Step = GoalKind.Home, Way = way, Now = 10f, HasDest = true };
+        var grave = new MoveRunRow { Kind = "grave", Progress = true, InHotZone = true, HotZoneSpotId = spot.Id };
+        check(AIBrain.FledBoundaryForTest(facts, grave).id < 0, "a nearby grave does not block a home trip");
+        facts.Step = GoalKind.Grave;
+        check(AIBrain.FledBoundaryForTest(facts, grave).id == spot.Id, "the goal grave can block its own approach");
+        grave.Progress = false;
+        check(AIBrain.FledBoundaryForTest(facts, grave).id < 0, "another grave is not the grave goal");
+        facts.Step = GoalKind.Home;
+        facts.DestFar = new DestGlobalFacts { Kind = DestGlobalKind.ZoneShut, ZoneShutSpotId = spot.Id };
+        var open = new MoveRunRow { Kind = "dig", ExKey = "dig:0,0", Dest = true, DestWalls = 2 };
+        var cont = new MoveRow { Kind = "continue", Progress = true };
+        facts.RunningKey = "dig:0,0";
+        var shut = AIBrain.FledBoundaryForTest(facts);
+        var local = AIBrain.FledBoundaryForTest(facts, open);
+        var running = AIBrain.FledBoundaryForTest(facts, cont);
+        check(shut.id == spot.Id && !shut.firstLayer && local.firstLayer && local.id < 0 && running.firstLayer && running.id < 0,
+            "a closed global route only blocks when neither a destination nor a continuing walk can progress");
+        open.InHotZone = true; open.HotZoneSpotId = spot.Id;
+        check(AIBrain.FledBoundaryForTest(facts, open, cont).firstLayer, "a running detour survives a blocked new destination row");
+
+        Harness.Reset();
+        AIGoals.SetGoal(W, Player, GoalKind.Home, ObjectID.None, "기지", 1, "llm:m#1");
+        var approach = new BreakSkill("grave:42") { IsGrave = true };
+        AIBody.StartSkill(W, Player, approach, 1);
+        AIBrain.PrepareMoveApplyForTest(new MoveRunPick(), new AIObservation { pos = float3.zero }, false, false);
+        AIBrain.SeedPending();
+        bool pending = AIBrain.HeldKeyForTest != null && AIBrain.MovePendingForTest;
+        AIBrain.StopPushForTest(W, Player, 2);
+        bool dropped = AIBrain.HeldKeyForTest == null && !AIBrain.MovePendingForTest;
+        AIBrain.ApplyHeldForTest(2);
+        check(pending && dropped && approach.Status == SkillStatus.Cancelled && AIBody.Current == null,
+            "stopping a push cancels grave approach, pending move and held switch before same-frame apply");
     }
 
     static void MoveDangerWaitStop(Action<bool, string> check)

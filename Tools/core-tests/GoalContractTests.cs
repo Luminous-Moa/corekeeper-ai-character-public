@@ -51,20 +51,29 @@ public static class GoalContractTests
                 == c.GetProperty("key").GetString(), "experience key compatibility: " + c.GetProperty("key").GetString());
         }
         SleepUse(planner: File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIPlanner.cs")));
-        // look / sort_chest / hunt / pickup: wire names (23, 24, 25, 26), read strictly, where-only form
+        // look / sort_chest / hunt / pickup / clear_floor: wire names (23..27), read strictly, shared other-field check
         var lookGoal = Goal("{\"do\":\"look\",\"where\":\"chest:3,5\",\"slot\":\"abc\"}");
         var pickupOk = Goal("{\"do\":\"pickup\",\"where\":\"tile:4,5\"}");
         var pickupOther = Goal("{\"do\":\"pickup\",\"where\":\"tile:4,5\",\"item\":\"Wood\"}");
         var pickupCountIs = Goal("{\"do\":\"pickup\",\"where\":\"tile:4,5\",\"count_is\":\"total\"}");
-        Program.Check((int)GoalKind.Look == 23 && (int)GoalKind.SortChest == 24 && (int)GoalKind.Hunt == 25 && (int)GoalKind.Pickup == 26
+        var clearOk = Goal("{\"do\":\"clear_floor\",\"where\":\"rect:0,0,2,2\"}");
+        var clearItemCountIs = Goal("{\"do\":\"clear_floor\",\"where\":\"rect:0,0,2,2\",\"item\":\"GroundSlime\",\"count_is\":\"total\",\"count\":null}");
+        var clearBadItem = Goal("{\"do\":\"clear_floor\",\"where\":\"rect:0,0,2,2\",\"item\":123}");
+        var clearOther = Goal("{\"do\":\"clear_floor\",\"where\":\"rect:0,0,2,2\",\"count\":3}");
+        var clearAngle = Goal("{\"do\":\"clear_floor\",\"where\":\"rect:0,0,2,2\",\"angle\":90}");
+        Program.Check((int)GoalKind.Look == 23 && (int)GoalKind.SortChest == 24 && (int)GoalKind.Hunt == 25 && (int)GoalKind.Pickup == 26 && (int)GoalKind.ClearFloor == 27
             && AIGoalKinds.TryWire("pickup", out var kPickup) && kPickup == GoalKind.Pickup && AIGoalKinds.Of(GoalKind.Pickup).HostWords.Count == 0
-            && wire.Length >= 4 && wire[wire.Length - 4] == "look" && wire[wire.Length - 3] == "sort_chest" && wire[wire.Length - 2] == "hunt" && wire[wire.Length - 1] == "pickup"
+            && AIGoalKinds.TryWire("clear_floor", out var kClear) && kClear == GoalKind.ClearFloor && AIGoalKinds.Of(GoalKind.ClearFloor).HostWords.Count == 0
+            && wire.Length >= 5 && wire[wire.Length - 5] == "look" && wire[wire.Length - 4] == "sort_chest" && wire[wire.Length - 3] == "hunt" && wire[wire.Length - 2] == "pickup" && wire[wire.Length - 1] == "clear_floor"
             && lookGoal.GoalWhere == "chest:3,5" && lookGoal.GoalSlot == -2 && lookGoal.GoalItem == null && lookGoal.GoalCount == -1
             && pickupOk.GoalWhere == "tile:4,5" && !pickupOk.GoalOtherField && pickupOther.GoalOtherField && !pickupCountIs.GoalOtherField
+            && clearOk.GoalWhere == "rect:0,0,2,2" && clearOk.GoalItem == null && !clearOk.GoalOtherField && clearOk.GoalCount == -1
+            && clearItemCountIs.GoalItem == "GroundSlime" && !clearItemCountIs.GoalOtherField && clearItemCountIs.GoalCount == -1
+            && clearBadItem.GoalItem == AILifeGoalForm.InvalidSelector && clearOther.GoalOtherField && clearAngle.GoalOtherField
             && AIChestPointRules.Form(Step("{\"do\":\"sort_chest\",\"where\":\"area:0,0,32\"}")) == null
             && AIChestPointRules.Form(Step("{\"do\":\"sort_chest\",\"where\":\"area:0,0,32\",\"count\":2}")) == AIChestPointRules.SortFormError
             && AIChestPointRules.Form(Step("{\"do\":\"look\",\"where\":\"chest:3,5\",\"slot\":\"abc\"}")) == AIChestPointRules.LookFormError,
-            "look / sort_chest / hunt / pickup: wire names (23..26), strict field reading, and shared WhereOnlyOtherField");
+            "look / sort_chest / hunt / pickup / clear_floor: wire names (23..27), strict field reading, and shared WhereOnlyOtherField");
         // Preserve distinct boundary semantics in the production callers, not a new test-only validator.
         string planner = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIPlanner.cs"));
         string form = planner.Substring(planner.IndexOf("private static string StepForm"));

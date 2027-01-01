@@ -191,12 +191,11 @@ public static class Stage9aC4Tests
         string nullScanField = AIReportWorld.FarmField(new ReportWorldFacts { Unix = 1000, Farm = nullScanFarm }, Esc);
         const string expectedNullScanField = "\"farm\":{\"plots\":0,\"in_view\":0,\"empty\":0,\"growing\":0,\"dry\":0,\"ripe\":0,\"next_ripe_s\":-1,\"seeds\":\"없음\",\"seeds_in_chests\":2,\"hoe\":\"None\",\"water_can\":\"None\",\"water_known\":1,\"plan\":\"밭 계획 6칸 · 바닥 고르기 칸 (1,2)에 물이 차 메우지 않음\"}";
 
-        string bpFarm = Src("AIBasePlan.Farm.cs");
+        var farmReport = RoslynRules.FindMethod(RoslynRules.Parse("AIBasePlan.Farm.cs"), "FarmReportText");
         string worldFactsSrc = Src("AIReportWorld.Facts.cs");
         Program.Check(nullScanField == expectedNullScanField
             && nullScanField.IndexOf("물이 차 메우지 않음", StringComparison.Ordinal) == nullScanField.LastIndexOf("물이 차 메우지 않음", StringComparison.Ordinal)
-            && bpFarm.Contains("public static string FarmReportText()")
-            && bpFarm.Contains("AIFarmGroundFixRun.ReportPart(rec, null)")
+            && RoslynRules.HasCall(farmReport, "AIFarmGroundFixRun.ReportPart")
             && worldFactsSrc.Contains("FarmFacts.CopyFixNotes(f.FarmFixNotes)")
             && worldFactsSrc.Contains("FarmFacts.FromNullScan("),
             $"C4-11 FarmFacts.FromNullScan renders note exactly once and strips notes on both Farm!=null and Farm==null paths: {nullScanField}");

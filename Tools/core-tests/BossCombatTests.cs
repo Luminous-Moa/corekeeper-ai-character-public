@@ -3117,8 +3117,374 @@ public static class BossCombatTests
             string[] briefLines = System.IO.File.ReadAllLines(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
             Program.Check(stratLines.Length == 47
                 && stratLines[40].Contains("명시 시 보스(즉시 물약 불가 시)·일반전 체력 % 후퇴선")
-                && briefLines.Length == 159,
+                && briefLines.Length == 160,
                 $"BOS51d. prompt alignment & line guards (strategy-brief={stratLines.Length}, brief={briefLines.Length})");
+        }
+
+        // 57. Dry edge outside damage floor + exit cooldown prevents near-floor re-entry bounce across AttackPriority and boss OrbitAttack, pauses on surrounded dry island, and preserves RangedLock/on-acid escape
+        {
+            var gEdge = new CombatGround(7);
+            gEdge.Build(0.55f, 0f, 0f, (tx, ty) => CombatGround.Open, null, null, (tx, ty) => tx <= 0);
+
+            // (1) Ranged AttackPriority with LOS blocked at MeX=0.55f (0.05 tiles off acid tx<=0) during exit cooldown: never re-enters acid across 8 ticks (0 bounces)
+            var mSim = new BossMemory { DamageFloorExitCooldownUntil = 10.45f };
+            float simX = 0.55f, simY = 0f;
+            int bounces = 0;
+            bool rangedEdgeOk = true;
+            for (int k = 0; k < 8; k++)
+            {
+                var gSim = new CombatGround(7);
+                gSim.Build(simX, simY, 0f, (tx, ty) => CombatGround.Open, null, null, (tx, ty) => tx <= 0);
+                var fSim = new BossFrameIn
+                {
+                    Now = 10.0f + k * 0.05f, Spec = hiveSpec, MeX = simX, MeY = simY, BossX = -6f, BossY = 0f, ArenaX = -6f, ArenaY = 0f,
+                    HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, HasMelee = true, BossLineOpen = true, ShootMax = 10f,
+                    MeleeEffDps = 100f, RangedEffDps = 180f, HasPriority = true,
+                    Priority = new BossPriorityTarget { X = -2.5f, Y = 0f, Dist = Dist(simX, simY, -2.5f, 0f), LineOpen = false, Kind = BossPriorityKind.Add, EntityIndex = 701 },
+                };
+                var oSim = AICombatBoss.Step(fSim, gSim, mSim, P);
+                if (oSim.Action == BossAction.EvadeHazard) bounces++;
+                if (oSim.Action != BossAction.AttackPriority || !oSim.UseRanged || oSim.AllowDamageFloorStep
+                    || gSim.IsDamageFloorAt(simX + oSim.MoveX * 0.2f, simY + oSim.MoveY * 0.2f))
+                    rangedEdgeOk = false;
+                simX += oSim.MoveX * 5.7f * 0.05f;
+                simY += oSim.MoveY * 5.7f * 0.05f;
+                if (gSim.IsDamageFloorAt(simX, simY)) bounces++;
+            }
+
+            // (2) Melee AttackPriority at MeX=0.55f during exit cooldown: does not step back onto acid tx<=0
+            var mMeleeEdge = new BossMemory { DamageFloorExitCooldownUntil = 10.45f };
+            var fMeleeEdge = new BossFrameIn
+            {
+                Now = 10.0f, Spec = hiveSpec, MeX = 0.55f, MeY = 0f, BossX = -6f, BossY = 0f, ArenaX = -6f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = false, HasMelee = true, BossLineOpen = true, ShootMax = 10f,
+                MeleeEffDps = 220f, RangedEffDps = 0f, HasPriority = true,
+                Priority = new BossPriorityTarget { X = -2.0f, Y = 0f, Dist = 2.55f, LineOpen = false, Kind = BossPriorityKind.Add, EntityIndex = 702 },
+            };
+            var oMeleeEdge = AICombatBoss.Step(fMeleeEdge, gEdge, mMeleeEdge, P);
+            bool meleeEdgeOk = oMeleeEdge.Action == BossAction.AttackPriority && !oMeleeEdge.UseRanged
+                && !oMeleeEdge.AllowDamageFloorStep
+                && !gEdge.IsDamageFloorAt(fMeleeEdge.MeX + oMeleeEdge.MoveX * 0.2f, fMeleeEdge.MeY + oMeleeEdge.MoveY * 0.2f);
+
+            // (3) Boss-body OrbitAttack (melee approach & ranged LOS detour) also respects dryExitCooldown without re-entering acid
+            var fBossMeleeEdge = fMeleeEdge; fBossMeleeEdge.HasPriority = false;
+            var oBossMeleeEdge = AICombatBoss.Step(fBossMeleeEdge, gEdge, new BossMemory { DamageFloorExitCooldownUntil = 10.45f }, P);
+            var fBossLosEdge = new BossFrameIn
+            {
+                Now = 10.0f, Spec = hiveSpec, MeX = 0.55f, MeY = 0f, BossX = -6f, BossY = 0f, ArenaX = -6f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, HasMelee = false, BossLineOpen = false, ShootMax = 10f,
+            };
+            var oBossLosEdge = AICombatBoss.Step(fBossLosEdge, gEdge, new BossMemory { DamageFloorExitCooldownUntil = 10.45f }, P);
+            bool bossBodyEdgeOk = oBossMeleeEdge.Action == BossAction.OrbitAttack && !oBossMeleeEdge.AllowDamageFloorStep
+                && !gEdge.IsDamageFloorAt(fBossMeleeEdge.MeX + oBossMeleeEdge.MoveX * 0.2f, fBossMeleeEdge.MeY + oBossMeleeEdge.MoveY * 0.2f)
+                && oBossLosEdge.Action == BossAction.OrbitAttack && !oBossLosEdge.AllowDamageFloorStep
+                && !gEdge.IsDamageFloorAt(fBossLosEdge.MeX + oBossLosEdge.MoveX * 0.2f, fBossLosEdge.MeY + oBossLosEdge.MoveY * 0.2f);
+
+            // (4) An isolated dry tile allows escape during ordinary exit cooldown. Standing on acid still allows escape.
+            var gIsland = new CombatGround(7);
+            gIsland.Build(0.55f, 0f, 0f, (tx, ty) => CombatGround.Open, null, null, (tx, ty) => !(tx == 1 && ty == 0));
+            var fIslR = new BossFrameIn
+            {
+                Now = 10.0f, Spec = hiveSpec, MeX = 0.55f, MeY = 0f, BossX = -6f, BossY = 0f, ArenaX = -6f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, HasMelee = false, BossLineOpen = true, ShootMax = 10f,
+                HasPriority = true,
+                Priority = new BossPriorityTarget { X = -2.5f, Y = 0f, Dist = 3.05f, LineOpen = false, Kind = BossPriorityKind.Add, EntityIndex = 703 },
+            };
+            var oIslR = AICombatBoss.Step(fIslR, gIsland, new BossMemory { DamageFloorExitCooldownUntil = 10.45f }, P);
+            var oIslM = AICombatBoss.Step(fMeleeEdge, gIsland, new BossMemory { DamageFloorExitCooldownUntil = 10.45f }, P);
+            var fOnAcid = fMeleeEdge; fOnAcid.MeX = 0f; fOnAcid.MeY = 0f; fOnAcid.Priority.Dist = 2.0f;
+            var gOnAcid = new CombatGround(7);
+            gOnAcid.Build(0f, 0f, 0f, (tx, ty) => CombatGround.Open, null, null, (tx, ty) => tx <= 0);
+            var oOnAcid = AICombatBoss.Step(fOnAcid, gOnAcid, new BossMemory { DamageFloorTraverseUntil = 15f, DamageFloorExitCooldownUntil = 10.45f }, P);
+            var fRlockOnAcid = new BossFrameIn
+            {
+                Now = 10.0f, Spec = hiveSpec, MeX = 0f, MeY = 0f, BossX = -6f, BossY = 0f, ArenaX = -6f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, HasMelee = true, BossLineOpen = true, ShootMax = 10f,
+                ActiveBlock = BossTacticBlock.RangedLock,
+            };
+            var oRlockOnAcid = AICombatBoss.Step(fRlockOnAcid, gOnAcid, new BossMemory(), P);
+            bool islandAndAcidOk = Len(oIslR.MoveX, oIslR.MoveY) > 0.5f
+                && Len(oIslM.MoveX, oIslM.MoveY) > 0.5f
+                && Len(oOnAcid.MoveX, oOnAcid.MoveY) > 0.5f
+                && oRlockOnAcid.Action == BossAction.EvadeHazard && !oRlockOnAcid.IsHardHazardEvade && oRlockOnAcid.MoveX > 0.5f;
+
+            Program.Check(rangedEdgeOk && bounces == 0 && meleeEdgeOk && bossBodyEdgeOk && islandAndAcidOk,
+                $"BOS57. dry-edge exit-cooldown no-bounce (ranged={rangedEdgeOk}, bounces={bounces}, melee={meleeEdgeOk}, bossBody={bossBodyEdgeOk}, island/onAcid={islandAndAcidOk})");
+        }
+
+        // 58. BreachFloor 2.0s stay cap, AttackPriority MinDamageTiles>=2 exemption for melee-primary only, ranged-primary stays ranged, and AllowDamageFloorStep=true
+        {
+            var gAcidHalf = new CombatGround(7);
+            gAcidHalf.Build(0f, 0f, 0f, (tx, ty) => CombatGround.Open, null, null, (tx, ty) => tx <= 0);
+            var mBr = new BossMemory();
+            var fBr = new BossFrameIn
+            {
+                Now = 10.0f, Spec = hiveSpec, MeX = 0f, MeY = 0f, BossX = -6f, BossY = 0f, ArenaX = -6f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, HasMelee = true, BossLineOpen = true, ShootMax = 10f,
+                MeleeEffDps = 220f, RangedEffDps = 100f, ActiveBlock = BossTacticBlock.BreachFloor,
+            };
+            var oBr0 = AICombatBoss.Step(fBr, gAcidHalf, mBr, P);
+            fBr.Now = 11.5f; // 1.5s < BreachFloorMaxStaySeconds (2.0s), above normal 1.2s cap
+            var oBr15 = AICombatBoss.Step(fBr, gAcidHalf, mBr, P);
+            fBr.Now = 12.1f; // 2.1s >= 2.0s -> forced soft safety evade
+            var oBr21 = AICombatBoss.Step(fBr, gAcidHalf, mBr, P);
+            bool stayCap2sOk = AICombatBoss.BreachFloorMaxStaySeconds == 2.0f
+                && oBr0.Action != BossAction.EvadeHazard
+                && oBr15.Action != BossAction.EvadeHazard
+                && oBr21.Action == BossAction.EvadeHazard && !oBr21.IsHardHazardEvade;
+
+            // AttackPriority: BreachFloor exempts MinDamageTiles>=2 for melee-primary, preserves ranged for ranged-primary, sets AllowDamageFloorStep=true, and still rejects !prioPath.Found
+            var gBlocked = new CombatGround(7);
+            gBlocked.Build(0f, 0f, 0f, (tx, ty) => CombatGround.Open, null, null, (tx, ty) => tx >= 1);
+            var fPrioBr = new BossFrameIn
+            {
+                Now = 10.0f, Spec = hiveSpec, MeX = 0f, MeY = 0f, BossX = -8f, BossY = 0f, ArenaX = -8f, ArenaY = 0f,
+                HpFrac = 0.9f, HasEmergencyRecovery = true, HasRanged = true, HasMelee = true, BossLineOpen = true, ShootMax = 12f,
+                MeleeEffDps = 220f, RangedEffDps = 100f, HasPriority = true, ActiveBlock = BossTacticBlock.BreachFloor,
+                Priority = new BossPriorityTarget { X = 4f, Y = 0f, Dist = 4f, LineOpen = true, Kind = BossPriorityKind.SummonEgg, Hp = 1000, MaxHp = 1000, RemainingHatchSec = 6f, DistToBoss = 12f, EntityIndex = 801 },
+            };
+            var oPrioMelee = AICombatBoss.Step(fPrioBr, gBlocked, new BossMemory(), P);
+            var fPrioRangedPrimary = fPrioBr;
+            fPrioRangedPrimary.MeleeEffDps = 80f;
+            fPrioRangedPrimary.RangedEffDps = 200f;
+            var oPrioRangedPrimary = AICombatBoss.Step(fPrioRangedPrimary, gBlocked, new BossMemory(), P);
+            var gWall = new CombatGround(7);
+            gWall.Build(0f, 0f, 0f, (tx, ty) => tx == 1 ? CombatGround.Tile : CombatGround.Open);
+            bool wallStillRejected = !AICombatBoss.ShouldUseMeleeForPriority(in fPrioBr, gWall, new BossMemory(), 0, 4f, 0f, 4f, 1.65f, true, false, false, 12f, out _);
+            var fPrioRanged = fPrioBr;
+            fPrioRanged.Priority.Kind = BossPriorityKind.Exploder;
+            fPrioRanged.Priority.LineOpen = false;
+            var oPrioRanged = AICombatBoss.Step(fPrioRanged, gBlocked, new BossMemory(), P);
+            bool prioBreachOk = oPrioMelee.Action == BossAction.AttackPriority && !oPrioMelee.UseRanged
+                && oPrioMelee.AllowDamageFloorStep && oPrioMelee.MoveX > 0.5f
+                && oPrioRangedPrimary.Action == BossAction.AttackPriority && oPrioRangedPrimary.UseRanged && oPrioRangedPrimary.WantAttack
+                && wallStillRejected
+                && oPrioRanged.Action == BossAction.AttackPriority && oPrioRanged.UseRanged
+                && oPrioRanged.AllowDamageFloorStep;
+
+            Program.Check(stayCap2sOk && prioBreachOk,
+                $"BOS58. BreachFloor 2s cap, melee-primary priority MinDamageTiles>=2 exemption, ranged-primary preservation & AllowDamageFloorStep (cap2s={stayCap2sOk}, prio={prioBreachOk})");
+        }
+
+        // 59. StripDownByPrefix and IsBossAttackObjectId for boss-exclusive attacks (excluding player/pet and shared mob attacks)
+        {
+            bool stripOk = AICombatBoss.StripDownByPrefix("LarvaHiveBossMortarProjectile") == "LarvaHiveBossMortarProjectile"
+                && AICombatBoss.StripDownByPrefix("projectile:LavaSlimeBossProjectile") == "LavaSlimeBossProjectile"
+                && AICombatBoss.StripDownByPrefix("explosion:SandExplosion") == "SandExplosion"
+                && AICombatBoss.StripDownByPrefix("other:WallBossHead") == "WallBossHead"
+                && AICombatBoss.StripDownByPrefix("dot:Poisoned") == "dot:Poisoned"
+                && AICombatBoss.StripDownByPrefix("") == ""
+                && AICombatBoss.StripDownByPrefix(null) == "";
+
+            bool bossAttackTrue = AICombatBoss.IsBossAttackObjectId(9300)  // LarvaHiveBossMortarProjectile
+                && AICombatBoss.IsBossAttackObjectId(9240)                 // LavaSlimeBossProjectile
+                && AICombatBoss.IsBossAttackObjectId(9303)                 // SandExplosion
+                && AICombatBoss.IsBossAttackObjectId(3170)                 // WallBossHead
+                && AICombatBoss.IsBossAttackObjectId(9301)                 // PoisonSlimeBossMortarProjectile
+                && AICombatBoss.IsBossAttackObjectId(9302)                 // ShamanBossMortarProjectile
+                && AICombatBoss.IsBossAttackObjectId(9235)                 // OctopusBossProjectile
+                && AICombatBoss.IsBossAttackObjectId(9239)                 // ScarabBossProjectile
+                && AICombatBoss.IsBossAttackObjectId(3158)                 // CoreBossBeam
+                && AICombatBoss.IsBossAttackObjectId(9313)                 // HydraBossBeamMortarProjectile
+                && AICombatBoss.IsBossAttackObjectId(9332);                // RobotBossVoidMortarProjectile
+
+            bool nonBossAttackFalse = !AICombatBoss.IsBossAttackObjectId(9236)  // OctopusBossPlayerProjectile
+                && !AICombatBoss.IsBossAttackObjectId(9241)                     // ScarabBossPlayerProjectile
+                && !AICombatBoss.IsBossAttackObjectId(9287)                     // BirdBossPetProjectile
+                && !AICombatBoss.IsBossAttackObjectId(3092)                     // BirdBossBeam (shared with player soul effect)
+                && !AICombatBoss.IsBossAttackObjectId(9322)                     // CicadaBossBuzzMortarProjectile (shared with regular cicada mobs)
+                && !AICombatBoss.IsBossAttackObjectId(9201)                     // FireballProjectile
+                && !AICombatBoss.IsBossAttackObjectId(9224)                     // BubbleProjectile
+                && !AICombatBoss.IsBossAttackObjectId(9280)                     // BulletHellProjectile
+                && !AICombatBoss.IsBossAttackObjectId(9243)                     // ScarabMortarProjectile (player weapon)
+                && !AICombatBoss.IsBossAttackObjectId(18802)                    // AcidBeam (player magic beam)
+                && !AICombatBoss.IsBossAttackObjectId(3002)                     // BigLarva
+                && !AICombatBoss.IsBossAttackObjectId(0);
+
+            Program.Check(stripOk && bossAttackTrue && nonBossAttackFalse,
+                $"BOS59. boss attack downBy attribution (strip={stripOk}, true={bossAttackTrue}, false={nonBossAttackFalse})");
+        }
+        CheckBossStability(hiveSpec, P);
+    }
+
+    private static void CheckBossStability(BossSpec hive, CombatScriptParams P)
+    {
+        var start = new BossFrameIn
+        {
+            Now = 10f, Spec = hive, MeX = 0f, MeY = 0f, BossX = -6f, ArenaX = -6f,
+            HpFrac = 0.9f, HasMelee = true, HasRanged = true, ShootMax = 10f, BossLineOpen = true,
+            MeleeEffDps = 220f, RangedEffDps = 100f,
+        };
+        var acid = new CombatGround(7);
+        acid.Build(0f, 0f, 10f, (x, y) => CombatGround.Open, damageFloor: (x, y) => x == 0 && y == 0);
+        var island = new CombatGround(7);
+        island.Build(0f, 0f, 10f, (x, y) => CombatGround.Open, damageFloor: (x, y) => x != 0 || y != 0);
+        var open = OpenGround(0f, 0f);
+        {
+            var m = new BossMemory();
+            var f = start;
+            var first = AICombatBoss.Step(f, acid, m, P);
+            f.MeX = 0.52f; f.Now = 10.05f;
+            var edge = AICombatBoss.Step(f, acid, m, P);
+            f.MeX = 0.80f; f.Now = 10.10f;
+            var clear = AICombatBoss.Step(f, acid, m, P);
+            bool margin = first.Action == BossAction.EvadeHazard && !first.IsHardHazardEvade
+                && edge.Action == BossAction.EvadeHazard && !edge.IsHardHazardEvade
+                && clear.Action != BossAction.EvadeHazard && m.SoftDmgEvadeExitSince < 0f;
+            f.MeX = 0.52f;
+            m.LastTickSoftDmgEvade = true;
+            var still = AICombatBoss.Step(f, acid, m, P);
+            f.Now += 0.36f;
+            var cap = AICombatBoss.Step(f, acid, m, P);
+            m.LastTickSoftDmgEvade = true;
+            f.Hazards = new[] { BossHazard.Circle(f.MeX, 0f, 2f) }; f.HazardCount = 1;
+            var hard = AICombatBoss.Step(f, acid, m, P);
+            var dry = new CombatGround(7);
+            dry.Build(0f, 0f, 10f, (x, y) => CombatGround.Open, (x, y) => x > 0,
+                damageFloor: (x, y) => x < 0 || (x == 0 && y != 0));
+            var slowDry = AICombatBoss.Step(start, dry, new BossMemory { DamageFloorExitCooldownUntil = 10.45f }, P);
+            var exit = AICombatBoss.Step(start, island, new BossMemory { DamageFloorExitCooldownUntil = 10.45f }, P);
+            var locked = start; locked.ActiveBlock = BossTacticBlock.RangedLock;
+            var stay = AICombatBoss.Step(locked, island, new BossMemory(), P);
+            var corridor = new CombatGround(7);
+            corridor.Build(0.60f, 0f, 10f, (x, y) => y == 0 && x <= 1 ? CombatGround.Open : CombatGround.Tile,
+                damageFloor: (x, y) => x <= 0);
+            locked.MeX = 0.60f;
+            var justExited = new BossMemory { LastTickSoftDmgEvade = true, LastTickInDamageFloor = true };
+            var isolated = AICombatBoss.Step(locked, corridor, justExited, P);
+            bool dryLock = isolated.Action == BossAction.OrbitAttack && isolated.UseRanged
+                && Len(isolated.MoveX, isolated.MoveY) == 0f && !justExited.LastTickSoftDmgEvade
+                && justExited.SoftDmgEvadeExitSince < 0f;
+            corridor.Build(0.60f, 0f, 10f, (x, y) => y == 0 ? CombatGround.Open : CombatGround.Tile,
+                damageFloor: (x, y) => x <= 0);
+            var dryExit = AICombatBoss.Step(locked, corridor, new BossMemory { LastTickSoftDmgEvade = true }, P);
+            dryLock &= dryExit.Action == BossAction.EvadeHazard && dryExit.MoveX > 0.5f;
+            Program.Check(margin && still.Action == BossAction.EvadeHazard && cap.Action != BossAction.EvadeHazard
+                && hard.IsHardHazardEvade && slowDry.MoveX > 0.5f && !slowDry.AllowDamageFloorStep
+                && dryLock && Len(exit.MoveX, exit.MoveY) > 0.5f && Len(stay.MoveX, stay.MoveY) == 0f,
+                $"BOS60. Soft floor exit margin={margin}, cap={cap.Action}, hard={hard.IsHardHazardEvade}, slowDry={slowDry.MoveX}, dryLock={dryLock}");
+        }
+        {
+            var wall = new CombatGround(7);
+            wall.Build(0f, 0f, 10f, (x, y) => CombatGround.Open, damageFloor: (x, y) => x == -1 || x == -2);
+            var m = new BossMemory { HasLastWeaponMode = true, LastWeaponRanged = false,
+                LastWeaponSwitchAt = 5f, DamageFloorExitCooldownUntil = 10.45f };
+            var body = AICombatBoss.Step(start, wall, m, P);
+            var f = start;
+            f.HasPriority = true;
+            f.Priority = new BossPriorityTarget { Kind = BossPriorityKind.Add, X = -5f, Dist = 5f, LineOpen = true };
+            var add = AICombatBoss.Step(f, wall, m, P);
+            f.Now = 11f; f.BossMortarActive = true;
+            f.Priority.X = -2f; f.Priority.Dist = 2f;
+            m.LastWeaponSwitchAt = 10.7f;
+            var close = AICombatBoss.Step(f, open, m, P);
+            bool split = AICombatBoss.IsMeleeWindowForPriority(in f, 6f) && !AICombatBoss.IsMeleeWindow(in f, 6f);
+            f.HasPriority = false;
+            var boss = AICombatBoss.Step(f, open, m, P);
+            f.HasPriority = true; f.Hazards = new[] { BossHazard.Circle(0f, 0f, 2f) }; f.HazardCount = 1;
+            var impact = AICombatBoss.Step(f, open, m, P);
+            var summon = start;
+            summon.HasPriority = true;
+            summon.Priority = new BossPriorityTarget { Kind = BossPriorityKind.SummonEgg, X = 8f, Dist = 8f, LineOpen = true };
+            var mode = new BossMemory { HasLastWeaponMode = true, LastWeaponRanged = false,
+                LastWeaponSwitchAt = 5f, DamageFloorExitCooldownUntil = 10.45f };
+            bool predicted = AICombatBoss.ResolvePriorityWeaponRanged(in summon, open, mode, 0,
+                8f, 0f, 8f, P.SwingReach + 0.35f, true, false, false, true, 10f, out _, out bool urgent);
+            var executed = AICombatBoss.Step(summon, open, mode, P);
+            Program.Check(!body.UseRanged && !body.AllowDamageFloorStep && !add.UseRanged && !add.AllowDamageFloorStep
+                && !predicted && !urgent && executed.UseRanged == predicted
+                && split && close.Action == BossAction.AttackPriority && !close.UseRanged
+                && boss.Action == BossAction.OrbitAttack && boss.UseRanged && impact.IsHardHazardEvade,
+                $"BOS61. Hold melee on dry exit, mortar add={close.UseRanged}, boss={boss.UseRanged}, impact={impact.IsHardHazardEvade}");
+        }
+        {
+            var p50 = P.CloneWithRetreat(new CombatRetreatPolicy(true, 50, 2, null, 0, 0));
+            var f = start;
+            f.HpFrac = 0.489f; f.HasPotionCount = true; f.InstantPotionsLeft = 2;
+            f.HasStageableInstantPotionForCooldown = true; f.PotionCooldownLeft = 4.2f; f.EstimatedOneHitFrac = 0.15f;
+            var m = new BossMemory();
+            var potions = new[] { new CombatFood { Slot = 12, Id = "HealingPotion", Medicine = true, Heal = 30, Amount = 2 } };
+            bool crossedLine = !AICombatBoss.HasReadyInstantPotionAtHp(potions, 55, 100, p50, 0f)
+                && AICombatBoss.HasReadyInstantPotionAtHp(potions, 33, 100, p50, 0f, out int picked) && picked == 0;
+            var hit = f; hit.HpFrac = 0.33f;
+            var waitAfterHit = AICombatBoss.Step(hit, open, new BossMemory(), p50);
+            hit.PotionCooldownLeft = 0f;
+            hit.HasEmergencyRecovery = true;
+            hit.WantEatNow = true;
+            var drinkAfterHit = AICombatBoss.Step(hit, open, new BossMemory(), p50);
+            Program.Check(crossedLine && waitAfterHit.IsPotionCooldownHold
+                && drinkAfterHit.Action == BossAction.EvadeAndHeal && !drinkAfterHit.IsPotionCooldownHold,
+                "BOS62. Crossing the potion line on one hit permits waiting or immediate consumption");
+            bool hold = !AICombatBoss.ShouldGiveUp(in f, p50, out _) && AICombatBoss.CanHoldForPotionCooldown(in f, p50, 0f, false);
+            var early = AICombatBoss.Step(f, open, m, p50);
+            var hazard = AICombatBoss.Step(f, acid, m, p50);
+            var last = f;
+            last.Now += 3.4f; last.PotionCooldownLeft = 0.8f; last.HasEmergencyRecovery = true;
+            var late = AICombatBoss.Step(last, open, m, p50);
+            hold &= early.Action == BossAction.EvadeAndHeal && early.IsPotionCooldownHold && early.Why == "치유 물약 쿨다운 대기 회피"
+                && hazard.Action == BossAction.EvadeHazard && hazard.IsPotionCooldownHold
+                && late.Action == BossAction.EvadeAndHeal && late.IsPotionCooldownHold && m.PotionCdHoldSince == f.Now;
+            var ready = last; ready.PotionCooldownLeft = 0f;
+            hold &= !AICombatBoss.Step(ready, open, m, p50).IsPotionCooldownHold && m.PotionCdHoldSince < 0f;
+            bool critical = true;
+            foreach (var pending in new[] { f, last })
+            {
+                var low = pending; low.HpFrac = 0.19f;
+                var burst = pending; burst.HpFrac = 0.32f; burst.EstimatedOneHitFrac = 0.30f;
+                var trapped = pending; trapped.ActiveBlock = BossTacticBlock.RangedLock;
+                var blocked = AICombatBoss.Step(trapped, island, new BossMemory(), p50);
+                var timed = AICombatBoss.Step(pending, open, new BossMemory { PotionCdHoldSince = pending.Now - 8.1f }, p50);
+                critical &= AICombatBoss.Step(low, open, new BossMemory(), p50).Action == BossAction.Retreat
+                    && AICombatBoss.Step(burst, open, new BossMemory(), p50).Action == BossAction.Retreat
+                    && blocked.Action == BossAction.Retreat && blocked.Why == "치유 물약 쿨다운 중·회피 불가"
+                    && timed.Action == BossAction.Retreat && timed.Why == "치유 물약 쿨다운 대기 시간 초과"
+                    && AICombatBoss.Step(pending, WalledBoxGround(0f, 0f), new BossMemory(), p50).Action == BossAction.Retreat;
+            }
+            var empty = f; empty.InstantPotionsLeft = 0; empty.HasStageableInstantPotionForCooldown = false;
+            var full = f; full.HasStageableInstantPotionForCooldown = false;
+            var ally = f; ally.DownedAllies = 1;
+            var off = P.CloneWithRetreat(new CombatRetreatPolicy(true, 50, 2, 0, 0, 0));
+            var minimum = P.CloneWithRetreat(new CombatRetreatPolicy(true, 50, 2, null, 3, 0));
+            var allies = P.CloneWithRetreat(new CombatRetreatPolicy(true, 50, 2, null, 0, 1));
+            bool policy = AICombatBoss.ShouldGiveUp(in empty, p50, out _) && AICombatBoss.ShouldGiveUp(in f, off, out _)
+                && AICombatBoss.ShouldGiveUp(in full, p50, out _) && AICombatBoss.ShouldGiveUp(in f, minimum, out _)
+                && AICombatBoss.ShouldGiveUp(in ally, allies, out _);
+            Program.Check(hold && critical && policy, $"BOS62. Continuous potion wait={hold}, emergency exits={critical}, policy={policy}");
+        }
+        {
+            bool lifecycle = true;
+            foreach (bool hurt in new[] { false, true })
+            {
+                var st = new CombatScriptState(1);
+                st.BeginFight(1, 0f); st.TakeOver(0f); st.BossFlee = true; st.EscapeEnd(10f);
+                var input = new CombatHookIn { FightOn = true, Supported = true, FightN = 1, Now = 10.1f, HurtNow = hurt };
+                var o = AICombatScript.Hook(input, st, P, _ => new CombatObserved
+                    { FightOn = true, FightN = 1, Safety = CombatSafety.NotYet }, () => true, () => false);
+                lifecycle &= st.EscapedByBossRetreat && o.CloseModeNoThreat && !o.Start
+                    && !AICombatScript.QuietAfterFight(st, false, 10.1f, P);
+                st.TakeOver(11f);
+                lifecycle &= !st.EscapedByBossRetreat;
+                st.FleeHealth = true; st.EscapeEnd(12f);
+                lifecycle &= !st.EscapedByBossRetreat && AICombatScript.QuietAfterFight(st, false, 16.9f, P)
+                    && !AICombatScript.QuietAfterFight(st, false, 17f, P);
+                st.FleeByBoss = true; st.EscapeEnd(18f);
+                lifecycle &= st.EscapedByBossRetreat && st.BeginFight(2, 19f) && !st.EscapedByBossRetreat;
+            }
+            bool Zone(float x, float y, float now) => AICombatBoss.IsInBossRetreatDisengageZone(
+                x, y, now, 18f, 326.8f, -51.8f, true, 299f, -32f, 20f);
+            bool zone = Zone(334.6f, -51.8f, 10.7f) && Zone(299f, -2f, 17.99f)
+                && !Zone(326.8f, -51.8f, 18.1f) && !Zone(346.8f, -51.8f, 10.7f);
+            var ef = new CombatEngageFacts { HasWeapon = true, HitsToKill = 1, HitsICanTake = 5, BossRetreatDisengage = true };
+            var engage = AICombatDecide.EngageRule(ef, P);
+            var guard = AICombatDecide.GuardRule(ef, P);
+            bool rules = !engage.Fight && engage.Rule == "boss-retreat-disengage" && !guard.Fight && guard.Rule == engage.Rule;
+            var hitsOff = P.CloneWithRetreat(new CombatRetreatPolicy(true, 50, 0, null, 0, 0));
+            var rechecked = AICombatDecide.GuardRule(ef, hitsOff);
+            rules &= !rechecked.Fight && rechecked.Rule == "boss-retreat-disengage";
+            ef.CannotFlee = true; rules &= AICombatDecide.EngageRule(ef, P).Fight;
+            ef.CannotFlee = false; ef.Pursued = true; rules &= AICombatDecide.EngageRule(ef, P).Fight;
+            ef.Pursued = false; ef.BaseFight = true; rules &= AICombatDecide.EngageRule(ef, P).Fight && AICombatDecide.GuardRule(ef, P).Fight;
+            Program.Check(lifecycle && zone && rules, $"BOS63. Boss retreat close={lifecycle}, union={zone}, engagement exceptions={rules}");
         }
     }
 }

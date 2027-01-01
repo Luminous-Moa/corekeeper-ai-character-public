@@ -100,7 +100,12 @@ public static partial class AIPlanner
     public static void ReportForTest(World w, Entity p, string trigger) => Report(w, p, trigger);
     public static void SendHeldForTest(float? nowOverride = null, bool sendLate = false, float held = 0f)
         => SendHeldRequest(nowOverride ?? Time.realtimeSinceStartup, sendLate, held);
-    public static void FinishAnswerForTest(World w, Entity p, float now) => FinishAnswer(w, p, now);
+    public static void FinishAnswerForTest(World w, Entity p, float now, bool advanceFrame = true)
+    {
+        if (advanceFrame) Time.frameCount++;
+        try { FinishAnswer(w, p, now); }
+        finally { if (advanceFrame) Time.frameCount++; }
+    }
     public static void EndByStopForTest(World w, Entity p, float now, AIGoal g, int report) => EndByStop(w, p, now, g, report);
     public static bool CodeHandlesForTest(World w, Entity p, StepResult r, string trigger, float now) => CodeHandles(w, p, r, trigger, now);
     public static void RoutePassForTest(World w, Entity p, PlanStep st, string why) => RoutePass(w, p, st, why);
@@ -111,7 +116,11 @@ public static partial class AIPlanner
         Time.realtimeSinceStartup = now;
         JoinStartTick(Harness.World, Harness.Player, now);
     }
-    public static void TurnOnForTest(string why = "test") => TurnOn(why);
+    public static void TurnOnForTest(string why = "test")
+    {
+        Time.frameCount++;
+        TurnOn(why);
+    }
     public static void SayForTest(string text) => Say(text);
     public static void SetOrderForTest(HostOrder o, string st, string note, string why) => SetOrder(o, st, note, why);
     internal static void DispatchDeliveryForTest(InFlightReport d, bool wasHeld = false, bool sendLate = false, float heldSeconds = 0f)
@@ -154,6 +163,7 @@ public static partial class AIPlanner
             if (d.Req != null) { try { d.Req.Dispose(); } catch { } d.Req = null; }
             S.Events.Answered();
         }
+        Time.frameCount++;
     }
 
     public static void ResetTransport()
@@ -180,7 +190,11 @@ public static partial class AIPlanner
         BagTidyTestHasGear = false;
         BagTidyTestStanding = false;
         _coopBoardTest.Clear();
-        _ansCoopTxnTest = null;
+        _reportFrame = -1;
+        _reportBy = null;
+        _ansCoopTxn = null;
+        TestIsBossRetreatStepHook = null;
+        TestOverlapAllCredited = false;
         CoopOnlineForTest = null;
         S.CoopAlert.Clear();
         S.CoopNotices.Clear();
@@ -198,7 +212,8 @@ public static partial class AIPlanner
     private static readonly HashSet<string> _planPrefOrdersApplied = new HashSet<string>(StringComparer.Ordinal);
     private static bool _hostGoOn;
     private static bool _owedFirstSplit;
-    private static bool OverlapOn => false;
+    public static bool TestOverlapAllCredited;
+    private static bool OverlapOn => TestOverlapAllCredited;
 
     private static DropView DropSnapshot(List<PlanStep> steps) { TestDropSnapshotHook?.Invoke(steps); return null; }
     private static void DropNote(DropView v, int cut, string src) { }
@@ -228,7 +243,8 @@ public static partial class AIPlanner
         if (PrepareDeferredCurrentStep(server, player)) StartCurrentStep(server, player, now);
     }
     private static void DeferReturnFront(World server, Entity player) { }
-    private static List<PlanStep> OverlapCheckBeforeSet(World server, Entity player, List<PlanStep> steps) => steps;
+    private static List<PlanStep> OverlapCheckBeforeSet(World server, Entity player, List<PlanStep> steps)
+        => TestOverlapAllCredited ? new List<PlanStep>() : steps;
     private static void OverlapNotesAfterSet() { }
     private static void OverlapOwnPlan(World server, Entity player, bool overlapAnswer) { }
     private static bool StationIntentFilter(World server, Entity player, List<PlanStep> steps, bool stale, out string allWhy) { allWhy = null; return false; }
@@ -329,7 +345,7 @@ public static partial class AIPlanner
     private static void IdleStart(World server, Entity player, string why, bool afterDone = false, bool endReport = true) { }
 
     private static readonly AICoopBoard _coopBoardTest = new AICoopBoard();
-    private static CoopApplyTxn _ansCoopTxnTest;
+    private static CoopApplyTxn _ansCoopTxn;
     public static AICoopBoard CoopBoardForTests => _coopBoardTest;
     public static List<CoopMemberInfo> CoopOnlineForTest;
     private static AICoopBoard _coopBoard => _coopBoardTest;
@@ -358,7 +374,11 @@ public static partial class AIPlanner
 
     internal static string CheckFollowGoal(World server, Entity player, string where) => null;
 
-    private static void ClearCoopTxn() { _ansCoopTxnTest = null; }
+    private static List<CoopMemberInfo> CollectOnlineMembers() => CoopOnlineForTest
+        ?? new List<CoopMemberInfo> { new CoopMemberInfo(AIAgent.Cur.Id, AIAgent.Cur.Name) };
+    public static Func<PlanStep, bool> TestIsBossRetreatStepHook;
+    internal static bool IsBossRetreatStep(World server, Entity player, PlanStep step)
+        => TestIsBossRetreatStepHook != null && TestIsBossRetreatStepHook(step);
 
     private static string ResolveTestMemberId(string raw, List<CoopMemberInfo> online)
     {
@@ -379,46 +399,6 @@ public static partial class AIPlanner
             case "grok": case "그록": return "grok";
             default: return null;
         }
-    }
-
-    private static void ApplyCoop(
-        World server, Entity player, List<CoopInput> inputs, string decision,
-        bool talkOnly, bool refusedAll, float now)
-    {
-        _ansCoopTxnTest = null;
-        var cur = AIAgent.Cur;
-        if (cur == null || inputs == null || inputs.Count == 0) return;
-        var online = CoopOnlineForTest ?? new List<CoopMemberInfo> { new CoopMemberInfo(cur.Id, cur.Name) };
-        _ansCoopTxnTest = AICoopApply.ApplyBatch(
-            _coopBoardTest,
-            cur.Id,
-            cur.Name,
-            inputs,
-            decision,
-            talkOnly,
-            refusedAll,
-            online,
-            now,
-            raw => ResolveTestMemberId(raw, online),
-            raw => AIBrain.TryItemPublic(raw, out ObjectID oid, out _) && oid != ObjectID.None ? oid.ToString() : null,
-            (string w, out int gx, out int gy) => TryResolveActiveGrave(server, w, out gx, out gy),
-            AITimelineSeq.Next,
-            NoteRejected,
-            null,
-            why => AIPlayerSpikeMod.Log($"COOP {cur.Name}: refused notice sent ({why})"));
-        if (decision != "set") LinkEscortGrave(server);
-    }
-
-    private static void RollbackCoopCommit(float now)
-    {
-        var txn = _ansCoopTxnTest;
-        _ansCoopTxnTest = null;
-        AICoopApply.RollbackCommit(
-            _coopBoardTest,
-            txn,
-            now,
-            NoteRejected,
-            why => AIPlayerSpikeMod.Log($"COOP {txn?.ActorName}: rollback refused notice sent ({why})"));
     }
 
     internal static void OnCoopAnswerApplied(string actorId, long timelineSeqAtGather, float now)

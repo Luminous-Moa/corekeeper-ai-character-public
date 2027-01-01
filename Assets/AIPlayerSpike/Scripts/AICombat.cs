@@ -829,7 +829,7 @@ public static partial class AIVitals
         if (a == Entity.Null) { r.Kind = "none"; return r; }
         if (a == player) { r.Kind = "self"; r.Name = "나"; return r; }
         if (!em.Exists(a)) { r.Kind = "gone"; r.Name = "사라짐"; return r; }
-        if (viaShot && em.HasComponent<ProjectileCD>(a) && em.HasComponent<OwnerReferenceCD>(a))
+        if (viaShot && em.HasComponent<OwnerReferenceCD>(a) && (em.HasComponent<ProjectileCD>(a) || (!em.HasComponent<EnemyCD>(a) && (em.HasComponent<MortarProjectileCD>(a) || em.HasComponent<ExplosionCD>(a) || em.HasComponent<AttackContinuouslyCD>(a)))))
         {
             var o = em.GetComponentData<OwnerReferenceCD>(a).owner;
             if (o != Entity.Null && o != a && em.Exists(o)) return AttackerOf(em, o, player, pos, tick, false);

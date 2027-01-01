@@ -75,6 +75,13 @@ const SHAPE = [
   [{ decision: 'set', goal: { do: 'pickup', where: 'tile:4,5', item: 'Wood' } }, 'pickup takes where only'],
   [{ decision: 'set', goal: { do: 'pickup', where: 'tile:4,5', count: 1 } }, 'pickup takes where only'],
   [{ decision: 'set', goal: { do: 'pickup', where: 'tile:4,5', note: 'x' } }, 'pickup takes where only'],
+  // clear_floor: unique bridge normalization & boundary cases (shared cases live in goal-contract.json)
+  [{ decision: 'set', goal: { do: 'clear_floor', where: ' rect:0,0,4,3 ', item: ' GroundSlime ' } }, null],
+  [{ decision: 'set', goal: { do: 'clear_floor', where: 'line:1,2,1,8', item: null, count: null } }, null],
+  [{ decision: 'set', goal: { do: 'clear_floor', where: '' } }, 'clear_floor needs where: tile:x,y, rect:x1,y1,x2,y2, or line:x1,y1,x2,y2'],
+  [{ decision: 'set', goal: { do: 'clear_floor', where: 'rect:2147483648,0,0,0' } }, 'clear_floor where must be tile:x,y, rect:x1,y1,x2,y2, or line:x1,y1,x2,y2'],
+  [{ decision: 'set', goal: { do: 'clear_floor', where: 'rect:0,0,50000,50000' } }, 'clear_floor where must be tile:x,y, rect:x1,y1,x2,y2, or line:x1,y1,x2,y2'],
+  [{ decision: 'set', goal: { do: 'clear_floor', where: 'tile:4,5', angle: 90 } }, 'clear_floor takes where and optional item only'],
 ];
 for (const step of [{ do: 'store' }, { do: 'store', where: 'base' }, { do: 'store', where: 'base:main' }, { do: 'store', item: 'Wood' }]) {
   const a = { decision: 'set', plan: [{ do: 'home' }, step, { do: 'use', item: 'Mushroom' }], lock: { Mushroom: 1 } };
@@ -471,6 +478,11 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
     if (err !== null || drops.length !== 0 || !Array.isArray(a.coop) || a.coop.length !== 1) badValid.push(`${JSON.stringify(op)} -> err=${err} drops=${JSON.stringify(drops)}`);
   }
   ok(!badValid.length, `coop valid 7 ops (${validOps.length} cases) normalize cleanly with 0 drops`, badValid.join('; '));
+  for (const to of ['all', ['all']]) {
+    const a = { decision: 'keep', coop: { op: 'notify', id: 'c1', note: '전원 철수', to } }, drops = [];
+    ok(shape(a, [], drops) === null && drops.length === 0 && same(a.coop?.[0]?.to, ['all']),
+      `coop notify to=${JSON.stringify(to)} preserves a single all token with 0 drops`);
+  }
   {
     const a = { decision: 'keep', say: '같이 가자', coop: [{ op: 'start', id: 'c1' }, { op: 'notify', id: 'c1', note: '출발!' }] }, drops = [];
     const err = shape(a, [], drops);

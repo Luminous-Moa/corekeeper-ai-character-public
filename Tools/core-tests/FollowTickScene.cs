@@ -130,7 +130,7 @@ namespace FollowScene
         public bool TestHoldsDoor;
         public bool TestSearching;
         public override bool Searching => TestSearching;
-        public bool NoExplosive;
+        public bool NoExplosive, AvoidFled;
         public bool WalkOnly;
         public int TestWallsMined;
         public int TestCrossFilled;
@@ -310,7 +310,7 @@ namespace FollowScene
             TestR7_RecheckSkipsSameBlockedAim();
             TestN6_RealPickupAndGotoCallersRejectBlocked();
             TestW5a_WalkOnlyForBodyGuardsFollowChild();
-            TestLethalFledDangerStopsFollowImmediately();
+            TestFollowFledGuard();
         }
 
         // Sideways step then stationary while host orbits must not unlock grace; genuine multi-tick 0.2x3 approach unlocks.
@@ -796,7 +796,7 @@ namespace FollowScene
         }
 
         // FollowSkill.Tick does not stop merely because the followed target enters a past Fled zone.
-        static void TestLethalFledDangerStopsFollowImmediately()
+        static void TestFollowFledGuard()
         {
             ResetScene(new float3(0, 0, 0), new float3(25, 0, 0));
             OpenBox(-2, -2, 28, 2);
@@ -807,7 +807,7 @@ namespace FollowScene
 
             var f = StartFollow(10f);
             StepTick(f, 10.5f); // target at (25,0), safe -> stays Running
-            bool safeRunning = f.Status == SkillStatus.Running;
+            bool safeRunning = f.Status == SkillStatus.Running && TunnelSkill.LastCreated?.AvoidFled == true;
 
             // Target moves into (12,0) inside past Unwinnable spot (10,0) -> follow continues without stopping.
             World.EntityManager.SetPos(Host, new float3(12, 0, 0));
@@ -816,7 +816,7 @@ namespace FollowScene
 
             AIWayLayer.Memory.Current = null;
             Program.Check(safeRunning && continuesInFled,
-                $"FollowTick past-fled exempt: safeRun={safeRunning} continuesInFled={continuesInFled}");
+                $"FollowTick enables the route guard and keeps following near the ally: safeRun={safeRunning} continuesInFled={continuesInFled}");
         }
     }
 }

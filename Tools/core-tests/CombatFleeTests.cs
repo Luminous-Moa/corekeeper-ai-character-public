@@ -758,6 +758,53 @@ public static class CombatFleeTests
                 "B1-A Gate 2 wiring: respawn scope+retarget, active-flight ep isolation, status refresh before pass-by/RangedWalk, AnchorTile, Pending & fallback PreferRetreat");
         }
 
+        {
+            bool Entry(params (float x, float y, bool boss)[] foes)
+                => AICombatFlee.IsBossEntryAnchorUsable(-9, 0, 0, 0, foes);
+            Program.Check(Entry((8, 0, false)) && Entry((3, 0, false), (-3, 0, false))
+                && !Entry((3, 0, false), (-3, 0, false), (0, 3, false)) && !Entry((5, 0, true))
+                && !Entry((6, 0, true)) && Entry((6.1f, 0, true)),
+                "B1-B Boss entry rejects a boss within six tiles or three nearby adds");
+
+            var fork = In((0, 0), 0, 3, 2f, Corridor(-3, 3));
+            fork.AwayOnly = true;
+            fork.HasAnchorDir = true; fork.AnchorDirX = 1f;
+            foreach (float y in new[] { -4.2f, -4f, 4f, 4.2f }) fork.Foes.Add(new KeepAwayFoe(6, y, 1f));
+            var normal = AICombatFlee.PlanFlight(fork, P);
+            bool noPenalty = AICombatFlee.DirectionalCrowdPenalty(in fork, 3, 0) == 0f;
+            fork.BossContext = true;
+            var retreat = AICombatFlee.PlanFlight(fork, P);
+            Program.Check(noPenalty && normal.Ok && normal.Dest.x > 0 && retreat.Ok && retreat.Dest.x < 0
+                && AICombatFlee.DirectionalCrowdPenalty(in fork, 3, 0) > AICombatFlee.DirectionalCrowdPenalty(in fork, -3, 0),
+                $"B1-B East crowd affects only boss flight, normal={normal.Dest}, retreat={retreat.Dest}");
+
+            var gap = new CombatFlightIn
+            {
+                Start = (0, 0), BossContext = true, AwayOnly = true, ChaserDist = 2.6f, ChaserZone = 3.8f,
+                Foes = new List<KeepAwayFoe> { new KeepAwayFoe(0, -2.6f, 3.8f), new KeepAwayFoe(0, 2.6f, 3.8f) },
+                Open = (x, y) => (y == 0 && Math.Abs(x) <= 5) || (Math.Abs(x) == 4 && Math.Abs(y) <= 1),
+                HasAnchorDir = true, AnchorDirX = -1f, AnchorDirWeight = AICombatFlee.BossEntryAnchorDirWeight,
+                Visited = (x, y) => x > 0,
+            };
+            var west = AICombatFlee.PlanFlight(gap, P);
+            gap.AnchorDirX = 1f;
+            var east = AICombatFlee.PlanFlight(gap, P);
+            var chain = new (float minClear, float score, List<(int x, int y)> way)[]
+            {
+                (2.6f, -6f, null), (2.3f, 0f, null), (2.0f, 3f, null), (1.7f, 6f, null),
+            };
+            bool stable = AICombatFlee.PickEmergencyGap(true, chain) == 1
+                && AICombatFlee.PickEmergencyGap(false, chain) == 3;
+            Array.Reverse(chain);
+            stable &= AICombatFlee.PickEmergencyGap(true, chain) == 2;
+            var pair = new[] { chain[0], chain[3] };
+            Program.Check(stable && AICombatFlee.PickEmergencyGap(true, pair) == 1
+                && AICombatFlee.PickEmergencyGap(false, pair) == 0
+                && gap.AnchorDirWeight == 1.4f && west.Ok && west.FollowWay && west.Dest.x < 0
+                && east.Ok && east.FollowWay && east.Dest.x > 0,
+                $"B1-B Emergency clearance dominates score, equal gaps favor entry ({west.Dest}, {east.Dest})");
+        }
+
         // 7. 1229-S7(b): BossFleeRetryGap, boss-only 2-tile move reset, CheckBossBlockedReport 3s floor, TryBossStagedStepFallback, and blocking-add counter safety
         {
             var cp = CombatScriptParams.Default;

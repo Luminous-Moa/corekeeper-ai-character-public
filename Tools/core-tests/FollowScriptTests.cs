@@ -127,6 +127,8 @@ public static class FollowScriptTests
         GraveAndWiringAst();
         MovingFollowDestResetsAndTransitions();
         CoopFollowDangerAndHostStill();
+        FollowFledDetours();
+        FollowExploreGate();
         CoopMultiHumanHostStill();
         LeaderBossHuntFollowStand();
         PeerGraveWaitRules();
@@ -740,6 +742,95 @@ public static class FollowScriptTests
             $"FLW-8 moving dest resets & transitions: small={keepSmallShift} big={switchBigShift} shiftNoDest={shiftNoDestFallback} visKeepDest={visKeepsRunningDest} noStall={noFalseStall} offStop={offScreenStopsFollow} nearest={tailNearestOk} deferIso={destDeferKept} viewTrans={viewTransitionOk}");
     }
 
+    static void FollowExploreGate()
+    {
+        var mem = new AIWayMemory();
+        var fp = FightSpotParams.Default;
+        var spot = mem.NoteFlight(10, 0, CombatFleeCause.Health, 1, fp);
+        var exit = ExitRow(12, 0, 12, 15, 0);
+        var dig = DigRow(12, 0, AIExploreJudge.DigOut, blind: true);
+        dig.Progress = true;
+        var food = new MoveRunRow { Kind = "eat", Key = "eat:ration", ExKey = "eat:ration", Heal = true, HealHp = 60 };
+        MoveRunPick Pick(MoveRunRow path, int hp, float ally, bool eat = false)
+        {
+            var f = Facts(20, 0, 0, hx: ally);
+            f.Way = mem; f.Hp = hp;
+            var rows = eat ? Rows(path, food, Ctl("wait")) : Rows(path, Ctl("wait"));
+            return new MoveRunState(9010).Decide(rows, f, P);
+        }
+        Program.Check(Pick(exit, 49, 40).Index != 0 && Pick(dig, 49, 40).Index != 0
+            && Pick(exit, 100, 40).Index == 0 && Pick(dig, 70, 40, true).Rule == "M-돌아가기전먹기"
+            && spot.Ev.Fled.AteOnReturn, "FLW distant exits and blind digs use the recovery gate and eat before returning");
+        var exempt = mem.NoteFlight(32, 0, CombatFleeCause.Health, 2, fp);
+        var beside = ExitRow(33, 0, 33, 37, 0);
+        beside.Route = new List<Unity.Mathematics.int2> { new Unity.Mathematics.int2(0, 12),
+            new Unity.Mathematics.int2(33, 12), new Unity.Mathematics.int2(33, 0) };
+        Program.Check(Pick(beside, 70, 40, true).Index == 0 && !exempt.Ev.Fled.AteOnReturn
+            && Pick(exit, 49, 20).Index == 0, "FLW ally exemptions also bypass return food and closed gates");
+    }
+
+    static void FollowFledDetours()
+    {
+        var mem = new AIWayMemory();
+        var spot = mem.NoteFlight(10, 0, CombatFleeCause.Unwinnable, 1, FightSpotParams.Default);
+        var facts = Facts(5, 0, 0, hx: 40, runningKey: "dig:39,0");
+        facts.Way = mem;
+        var cont = Ctl("continue", facts.RunningKey);
+        cont.InHotZone = true; cont.HotZoneSpotId = spot.Id; cont.HotZoneWhy = "도주 구역";
+        var blocked = new MoveRunState(9001);
+        var wait = blocked.Decide(Rows(cont, DestRow(40, 0), Ctl("wait")), facts, P);
+        var local = DestRow(40, 0, 64);
+        local.Route = new List<Unity.Mathematics.int2> { new Unity.Mathematics.int2(0, 12),
+            new Unity.Mathematics.int2(40, 12), new Unity.Mathematics.int2(40, 0) };
+        var around = new MoveRunState(9002).Decide(Rows(cont, local, Ctl("wait")), facts, P);
+        var globalRow = new MoveRunRow { Kind = "destfarwalk", Key = "destfar:40,0", ExKey = "destfar:40,0",
+            X = 40, DestFar = true, DestFarGoalX = 40, DestSteps = 64, Route = local.Route, Progress = true };
+        var far = new MoveRunState(9003).Decide(Rows(cont, globalRow, Ctl("wait")), facts, P);
+        Program.Check(wait.Rule == MoveRunState.RuleDangerWait && !wait.FollowDangerWait && blocked.LastDangerSpotId == spot.Id
+            && around.Rule == "M-목적지로" && far.Rule == "M-먼목적지로",
+            $"FLW remembered spot waits or switches routes {wait.Rule}/{around.Rule}/{far.Rule}");
+
+        var zoneFacts = Facts(5, 0, 0, hx: 40);
+        zoneFacts.Way = mem;
+        zoneFacts.DestFar = new DestGlobalFacts { Kind = DestGlobalKind.ZoneShut, ZoneShutSpotId = spot.Id };
+        var zoneState = new MoveRunState(9006);
+        var shut = zoneState.Decide(Rows(Ctl("wait")), zoneFacts, P);
+        Program.Check(shut.Rule == MoveRunState.RuleDangerWait && zoneState.LastDangerSpotId == spot.Id,
+            "FLW a blocked global route retains the spot for long-wait reporting");
+
+        var side = ExitRow(0, 12, 12, 0, 15);
+        var sideState = new MoveRunState(9007);
+        var sidePick = sideState.Decide(Rows(side, Ctl("wait")), zoneFacts, P);
+        var travel = Ctl("continue", side.Key);
+        travel.X = 0; travel.Y = 12;
+        var moving = Facts(10, 0, 0, hx: 40, runningKey: side.Key);
+        moving.Way = mem; moving.DestFar = zoneFacts.DestFar;
+        var kept = sideState.Decide(Rows(travel, DestRow(40, 0), Ctl("wait")), moving, P);
+        travel.X = 12; travel.Y = 0;
+        var crossed = new MoveRunState(9008).Decide(Rows(travel, Ctl("wait")), moving, P);
+        Program.Check(sidePick.Index == 0 && kept.Index == 0 && kept.Rule != MoveRunState.RuleDangerWait
+            && crossed.Rule == MoveRunState.RuleDangerWait,
+            $"FLW ZoneShut still permits the actual side exit, checks travel toward its gate {sidePick.Rule}/{kept.Rule}/{crossed.Rule}");
+
+        MoveRunPick Go(float dist, bool mutate = true)
+        {
+            var f = Facts(6, 0, 0, hx: dist);
+            f.Way = mem;
+            return new MoveRunState(9004).Decide(Rows(DestRow((int)dist, 0), Ctl("wait")), f, P, mutate);
+        }
+        Go(20, false);
+        Program.Check(Go(24).Rule == MoveRunState.RuleDangerWait && Go(20).Rule == "M-목적지로"
+            && Go(24).Rule == "M-목적지로" && Go(25).Rule == MoveRunState.RuleDangerWait,
+            "FLW preview does not enter close mode and only a live decision latches it");
+
+        mem.NoteFlight(10, 0, CombatFleeCause.Health, 7, FightSpotParams.Default);
+        facts.Now = 8; facts.FollowTargetOneHitEnemy = true;
+        facts.ActiveMoveTacticBlock = MoveTacticBlock.FledWait; facts.MoveTacticFledSpotId = spot.Id;
+        var live = new MoveRunState(9005).Decide(Rows(cont, local, Ctl("wait")), facts, P);
+        Program.Check(live.Rule == "M-따라가기위험대기" && live.FollowDangerWait && !live.Replan && mem.HasSay,
+            "FLW live one-hit danger precedes remembered detours without consuming speech");
+    }
+
     static void CoopFollowDangerAndHostStill()
     {
         // 1) AIGoalText for GoalKind.Follow with empty vs teammate where
@@ -747,7 +838,7 @@ public static class FollowScriptTests
         var gMate = new GoalRefFact(GoalKind.Follow, "", false, "", 0, -1, -1, -1, -1, null, false, "Claude", "", "", false);
         bool goalTextOk = AIGoalText.Format(gHost) == "호스트 따라가기" && AIGoalText.Format(gMate) == "Claude 따라가기";
 
-        // 2) Past Fled memory is exempt for GoalKind.Follow (both Unwinnable and Boss), while live InHotZone still guards follow
+        // 2) Close follow ignores past Unwinnable and Boss spots, while live InHotZone still guards follow
         var mem = new AIWayMemory();
         mem.NoteFlight(10f, 0f, CombatFleeCause.Unwinnable, 10f, FightSpotParams.Default);
         var st = new MoveRunState(801) { Way = mem };
@@ -956,6 +1047,19 @@ public static class FollowScriptTests
         fNoAssistDanger.HostHuntAssistAllowed = false; fNoAssistDanger.HostHuntSafeStand = false; fNoAssistDanger.HostHuntStandKey = "dig:212,0";
         var rNoAssistDanger = Rows(escRow, HostWaitRow("wait:host:10"), Ctl("wait"));
         var pNoAssistStep = stNoAssistEsc.Decide(rNoAssistDanger, fNoAssistDanger, P);
+        foreach (bool pending in new[] { false, true })
+        {
+            var boss = Facts(1, 202, 0, hx: 240);
+            boss.HostHuntBoss = true; boss.HostHuntStandKey = escRow.Key;
+            boss.MoveTacticInFlight = pending;
+            boss.ActiveMoveTacticBlock = pending ? MoveTacticBlock.None : MoveTacticBlock.FledWait;
+            var escape = new MoveRunState(9011).Decide(rNoAssistDanger, boss, P);
+            boss.HostHuntSafeStand = true; boss.HostHuntMobile = true;
+            boss.HostHuntAssistAllowed = true; boss.HostHuntWaiting = true;
+            var hold = new MoveRunState(9012).Decide(Rows(Ctl("wait")), boss, P);
+            Program.Check(escape.Rule == "M-보스동행자리이동" && hold.Rule == "M-보스동행안전대기",
+                $"FLW boss safety precedes fled_wait and pending arbitration {pending}: {escape.Rule}/{hold.Rule}");
+        }
         var fNoAssistMoving = Facts(1f, 206f, 0f, hostVisible: true, hostNear: false, hx: 200f, hy: 0f, hostKey: "follow:10", runningKey: "dig:212,0");
         fNoAssistMoving.HostIsAi = true; fNoAssistMoving.HostHuntBoss = true; fNoAssistMoving.HostHuntMobile = true;
         fNoAssistMoving.HostHuntAssistAllowed = false; fNoAssistMoving.HostHuntSafeStand = false; fNoAssistMoving.HostHuntStandKey = "dig:212,0";

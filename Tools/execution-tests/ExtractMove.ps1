@@ -1,5 +1,6 @@
 ﻿$moveScriptLines = (Get-Content -LiteralPath (Join-Path $repoRoot 'Assets/AIPlayerSpike/Scripts/AIBrain.MoveScript.cs') -Raw -Encoding utf8) -split "`r?`n"
 $moveBrainPart = Get-SourceMembers 'AIBrain.Candidates.Follow' @('internal struct FollowHostState\b')
+$moveBrainPart += Get-SourceMembers 'AIBrain.StepScript' @('private static bool IsDangerWaitReported\(')
 foreach ($decl in @(
     'private sealed partial class State\b',
     'public const float MoveScriptHeartbeatSeconds\b',
@@ -25,13 +26,14 @@ foreach ($decl in @(
     'private sealed class MoveFledRound\b',
     'private const float MoveFledGuardBlockSeconds\b',
     'private static readonly Dictionary<string, MoveFledRound> _msFledRounds\b',
-    'private static readonly Dictionary<string, \(long sig, float until\)> _msFledGuardBlocked\b',
+    'private static readonly Dictionary<string, \(long sig, float until, int spotId\)> _msFledGuardBlocked\b',
     'private static readonly Dictionary<string, Dictionary<string, float>> _graveHazardCooldowns\b',
     'private static readonly int2\[\] GraveCardinals\b',
     'internal static void MoveFledRoundsClear\(',
     'private static string FledGuardBlockKey\(',
     'private static bool IsMoveFledGuardBlocked\(',
     'internal static bool IsMoveFledGuardActive\(',
+    'internal static int MoveFledGuardSpotId\(',
     'internal static void InvalidateMoveFledRound\(',
     'private static Dictionary<string, float> GraveHazardCooldownsOf\(',
     'private static bool IsGraveHazardCooling\(',
@@ -47,8 +49,18 @@ foreach ($decl in @(
     'private static bool IsExitEntryDamageFloor\(',
     'private static int CountRouteDamageFloor\(',
     'private static int ScanExitDamageFloor\(',
+    'private static bool IsMoveHoe\(',
+    'private static bool AreAllMoveHoeTargetsCleared\(',
+    'private static void FinishMoveHoe\(',
+    'private static void StartMoveHoe\(',
+    'private static void StopMoveTacticSkill\(',
+    'private static void ApplyMoveTactic\(',
+    'private static bool MoveDangerActive\(',
+    'private static void UpdateMoveTactic\(',
+    'private static bool LiveFledPushSafe\(',
+    'private static int FindMoveFledBoundary\(',
     'private static void TryPollMoveTactic\(',
-    'private static void EvaluateMoveTacticBoundary\(',
+    'private static bool EvaluateMoveTacticBoundary\(',
     'private static void MoveScriptApply\('))
 {
     $moveBrainPart += Get-Member $moveScriptLines $decl 'AIBrain.MoveScript member'

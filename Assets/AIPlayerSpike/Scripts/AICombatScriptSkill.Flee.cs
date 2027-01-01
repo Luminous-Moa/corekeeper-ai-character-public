@@ -187,11 +187,12 @@ public sealed partial class CombatScriptSkill
     internal static bool FleeCanStart(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe fallback, CombatScriptState st, float now, bool quiet = false, bool requireExit = false, bool allowStagedFallback = false)
     {
         var P = CombatScriptParams.Default;
-        if (AICombatFlee.UsePlanned(st.FleePlanned, st.FightN, now)) return true;
+        if (AICombatFlee.UsePlanned(st.FleePlanned, st.FightN, now)
+            && st.FleePlanned.BossContext == ((st.BossFlee || st.FleeByBoss) && !st.RespawnEvacuate)) return true;
         st.FleePlanned = null;
         bool reqExit = requireExit || st.CannotFleeCount > 0;
         bool prevBoss = _planBossFlee, prevRetreatEnd = _planRetreatToEnd, prevRespawn = _planRespawnEvacuate;
-        _planBossFlee = st.BossFlee || st.Category == CombatFightCategory.Boss || st.Category == CombatFightCategory.SlimeBoss;
+        _planBossFlee = st.BossFlee || st.FleeByBoss;
         _planRetreatToEnd = st.RetreatToEnd;
         _planRespawnEvacuate = st.RespawnEvacuate;
         CombatFlightPlan plan;
@@ -295,12 +296,15 @@ public sealed partial class CombatScriptSkill
 
         var rawEp = _planRespawnEvacuate ? null : AIBrain.CombatScriptEpisode;
         var ep = rawEp != null && rawEp.FlightOn && rawEp.FightN == fightN ? rawEp : null;
-        bool bossContext = !_planRespawnEvacuate && IsBossContext(sense, ep);
+        bool bossContext = _planBossFlee && !_planRespawnEvacuate;
+        fi.BossContext = bossContext;
         var anchors = new List<FleeAnchor>(3);
         CollectRetreatAnchors(server, player, sense, me, P, awayOnly, hasLlmGoal, llmGoal, bossContext, ep, anchors);
 
-        void SetAnchorDir(ref CombatFlightIn target, int2 pt)
+        void SetAnchorDir(ref CombatFlightIn target, int2 pt, bool isBossEntry)
         {
+            target.AnchorDirWeight = isBossEntry && target.BossContext && foes.Count >= 2
+                ? AICombatFlee.BossEntryAnchorDirWeight : AICombatFlee.DefaultAnchorDirWeight;
             if (hasAvoid || _planRespawnEvacuate) { target.HasAnchorDir = false; return; }
             float2 d = (float2)pt - (float2)me;
             float len = math.length(d);
@@ -320,14 +324,14 @@ public sealed partial class CombatScriptSkill
 
         if (awayOnly)
         {
-            if (anchors.Count > 0) { chosenAnchor = anchors[0]; SetAnchorDir(ref fi, anchors[0].Tile); }
-            else if (fi.HasLlmGoalDir) SetAnchorDir(ref fi, llmGoal.Tile);
+            if (anchors.Count > 0) { chosenAnchor = anchors[0]; SetAnchorDir(ref fi, anchors[0].Tile, chosenAnchor.Kind == CombatFleeAnchorKind.BossEntry); }
+            else if (fi.HasLlmGoalDir) SetAnchorDir(ref fi, llmGoal.Tile, false);
         }
         else if (anchors.Count == 0)
         {
             fi.HasRetreat = false;
             fi.AwayWide = true;
-            if (fi.HasLlmGoalDir) SetAnchorDir(ref fi, llmGoal.Tile);
+            if (fi.HasLlmGoalDir) SetAnchorDir(ref fi, llmGoal.Tile, false);
         }
 
         while (true)
@@ -339,7 +343,7 @@ public sealed partial class CombatScriptSkill
                 int2 rp = cand.Tile;
                 fi.HasRetreat = true; fi.RetreatTile = (rp.x, rp.y); fi.RetreatLabel = cand.Label;
                 fi.RetreatWay = null; fi.RetreatFail = null; fi.HomeDist = null; fi.HomeStartCost = 0;
-                SetAnchorDir(ref fi, rp);
+                SetAnchorDir(ref fi, rp, cand.Kind == CombatFleeAnchorKind.BossEntry);
                 if (anchorIdx == 0)
                 {
                     chosenAnchor = cand;
@@ -453,6 +457,7 @@ public sealed partial class CombatScriptSkill
             }
         }
         r.FightN = fightN; r.At = now;
+        r.BossContext = fi.BossContext;
         r.Frame = UnityEngine.Time.frameCount; r.RetreatMs = retreatMs;
         r.PlanMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
         return r;
@@ -506,20 +511,6 @@ public sealed partial class CombatScriptSkill
         return false;
     }
 
-    private static bool IsBossContext(AICombatSense.Reads sense, CombatEpisode ep)
-    {
-        if (_planBossFlee || (ep != null && ep.FlightKind == CombatFleeCause.Boss)) return true;
-        if (sense != null && sense.Foes != null)
-        {
-            for (int i = 0; i < sense.Foes.Count; i++)
-            {
-                var f = sense.Foes[i];
-                if (f != null && f.Kind != null && f.Kind.Boss) return true;
-            }
-        }
-        return false;
-    }
-
     // Collects ordered safe retreat anchor candidates (1: LLM goal, 2: BossEntry in boss context, 3: Base).
     private static void CollectRetreatAnchors(World server, Entity player, AICombatSense.Reads sense, int2 me, CombatScriptParams P, bool awayOnly, bool hasLlmGoal, in FleeAnchor llmGoal, bool bossContext, CombatEpisode ep, List<FleeAnchor> dst)
     {
@@ -547,8 +538,14 @@ public sealed partial class CombatScriptSkill
             bool gotEntry = false;
             int2 entry = default;
             try { gotEntry = AICombatBossRead.TryGetBossEntryTile(out entry); } catch { gotEntry = false; }
-            if (gotEntry && Safe(entry))
-                dst.Add(new FleeAnchor { Kind = CombatFleeAnchorKind.BossEntry, Tile = entry, Label = "보스 굴 입구", IsBase = false });
+            if (gotEntry)
+            {
+                var nearby = new List<(float x, float y, bool boss)>(sense.Foes.Count);
+                foreach (var f in sense.Foes)
+                    nearby.Add((f.Pos.x, f.Pos.z, f.Kind != null && f.Kind.Boss));
+                if (AICombatFlee.IsBossEntryAnchorUsable(me.x, me.y, entry.x, entry.y, nearby))
+                    dst.Add(new FleeAnchor { Kind = CombatFleeAnchorKind.BossEntry, Tile = entry, Label = "보스 굴 입구", IsBase = false });
+            }
         }
         int2 bPt = AIBaseInside.RetreatPoint(server, player, out string bLbl, out _);
         if (Safe(bPt))
@@ -1125,14 +1122,17 @@ public sealed partial class CombatScriptSkill
         var rin = new CombatFleeRouteIn { HasHeading = false, WayPassesFoe = false, FoeChase = chaser != null && chaser.Kind != null ? chaser.Kind.Chase : -1f, FoeRanged = chaser != null && chaser.Kind != null && chaser.Kind.Range, MyWalk = P.Walk };
         _fRoute = AICombatFlee.Route(rin, P);
         // 고침 A: the plan the leave was decided with (same function, same inputs, this moment), else planned now
-        bool usePlanned = !noHazardFallback && !awayOnly && !retreatOnly && !wide && !retry && !_fRetreatDone && AICombatFlee.UsePlanned(_st.FleePlanned, _st.FightN, now);
+        // Hook can promote a normal flight to a boss retreat after the first plan was made.
+        bool usePlanned = !noHazardFallback && !awayOnly && !retreatOnly && !wide && !retry && !_fRetreatDone
+            && AICombatFlee.UsePlanned(_st.FleePlanned, _st.FightN, now)
+            && _st.FleePlanned.BossContext == ((_st.BossFlee || _st.FleeByBoss) && !_st.RespawnEvacuate);
         // 2a 실기 2: past the retreat point only open tiles away, never nearer to it
         bool hasAvoidSpot = false; float avoidX = 0f, avoidY = 0f, avoidR = 0f;
         if (!usePlanned && _st.RespawnEvacuate && chaser == null)
             hasAvoidSpot = AIBrain.TryActiveDangerSpotLive(server, player, sense.Me.x, sense.Me.z, now, out avoidX, out avoidY, out avoidR);
         bool prevNoFallback = _planNoHazardFallback, prevBoss = _planBossFlee, prevRetreatEnd = _planRetreatToEnd, prevRespawn = _planRespawnEvacuate;
         _planNoHazardFallback = noHazardFallback;
-        _planBossFlee = _st.BossFlee || _st.Category == CombatFightCategory.Boss || _st.Category == CombatFightCategory.SlimeBoss;
+        _planBossFlee = _st.BossFlee || _st.FleeByBoss;
         _planRetreatToEnd = _st.RetreatToEnd;
         _planRespawnEvacuate = _st.RespawnEvacuate;
         CombatFlightPlan plan;
@@ -1339,7 +1339,7 @@ public sealed partial class CombatScriptSkill
     {
         _fHomeTryFrame = UnityEngine.Time.frameCount;
         bool prevBoss = _planBossFlee, prevRetreatEnd = _planRetreatToEnd, prevRespawn = _planRespawnEvacuate;
-        _planBossFlee = _st.BossFlee || _st.Category == CombatFightCategory.Boss || _st.Category == CombatFightCategory.SlimeBoss;
+        _planBossFlee = _st.BossFlee || _st.FleeByBoss;
         _planRetreatToEnd = _st.RetreatToEnd;
         _planRespawnEvacuate = _st.RespawnEvacuate;
         try
@@ -1482,6 +1482,7 @@ public sealed partial class CombatScriptSkill
             return EndSelf(CombatSelfEnd.Released, "부활 대피 완료: " + why);
         }
         AIBrain.CombatScriptFlightEnd(CombatFlightEnd.Escaped, why, now, sense.Me.x, sense.Me.z, "self");   // 고침 D: the one end line (Escaped set on the episode)
+        if (_st.BossFlee || _st.FleeByBoss) AIBrain.NoteBossRetreatEscaped(now, sense.Me.x, sense.Me.z);
         _st.EscapeEnd(now, "달아남: " + why, sense.Hp, sense.Measure.HitsCounted);
         return EndSelf(CombatSelfEnd.Released, "달아남: " + why);
     }

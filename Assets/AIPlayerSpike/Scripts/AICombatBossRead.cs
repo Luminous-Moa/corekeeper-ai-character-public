@@ -53,6 +53,22 @@ public static class AICombatBossRead
     private static readonly List<(Entity seg, float3 pos, bool isHead)> _snakeSegScratch = new List<(Entity, float3, bool)>(16);
     private static readonly List<float2> _allyPosScratch = new List<float2>(16);
     private static readonly List<(Entity e, BossPriorityTarget target, bool targetsMe, bool targetsMate)> _addCandScratch = new List<(Entity, BossPriorityTarget, bool, bool)>(32);
+    internal static readonly List<(CombatEntityKey key, BossPriorityTarget target, Entity entity, string name)> PrecisionTargets =
+        new List<(CombatEntityKey, BossPriorityTarget, Entity, string)>(3);
+
+    private static void AddPrecisionTarget(Entity entity, BossPriorityTarget target, ObjectID id)
+    {
+        int i = 0;
+        while (i < PrecisionTargets.Count)
+        {
+            var other = PrecisionTargets[i].target;
+            if (target.Dist < other.Dist || (target.Dist == other.Dist && entity.Index < other.EntityIndex)) break;
+            i++;
+        }
+        if (i >= 3) return;
+        if (PrecisionTargets.Count == 3) PrecisionTargets.RemoveAt(2);
+        PrecisionTargets.Insert(i, (AIBrain.EntityKey(entity), target, entity, id.ToString()));
+    }
 
     private sealed class AttemptRecord
     {
@@ -2380,6 +2396,7 @@ public static class AICombatBossRead
         float shootMax = 10f,
         bool wantMeleePrimaryNow = false)
     {
+        PrecisionTargets.Clear();
         hazardCount = 0;
         hasPriority = false;
         priority = default;
@@ -2877,15 +2894,15 @@ public static class AICombatBossRead
                     var pr = projs[i];
                     if (!TryReadHostileProjectileDir(em, e, in pr, out float2 dir)) continue;
 
-                    float spd = 10f; bool spdRead = false;
+                    float spd = AICombatRange.LiveDefaultSpeed; bool spdRead = false;
                     if (em.HasComponent<MovementSpeedCD>(e))
                     {
                         float rawSpd = em.GetComponentData<MovementSpeedCD>(e).speed;
                         float mod = em.HasComponent<MovementSpeedModifierCD>(e) ? em.GetComponentData<MovementSpeedModifierCD>(e).Value : 1f;
-                        if (math.isfinite(rawSpd) && math.isfinite(mod))
+                        if (math.isfinite(rawSpd) && rawSpd >= 0f && math.isfinite(mod) && mod >= 0f)
                         {
                             float effSpd = rawSpd * mod;
-                            if (effSpd > 0.05f) { spd = effSpd; spdRead = true; }
+                            if (math.isfinite(effSpd)) { spd = effSpd; spdRead = true; }
                         }
                     }
                     float dmgR = math.isfinite(pr.damageRadius) && pr.damageRadius > 0.05f ? pr.damageRadius : 0.5f;
@@ -3030,6 +3047,9 @@ public static class AICombatBossRead
         AICombatSense.Foe bestSummonSf = null;
 
         bool priorityClearActive = frame.ActiveBlock == BossTacticBlock.PriorityClear;
+        var precision = AIPlanner.Precision?.Active;
+        bool collectPrecision = precision != null && (PrecisionCodesMask.Has(precision.CodesMask, PrecisionCode.FocusSummon)
+            || PrecisionCodesMask.Has(precision.CodesMask, PrecisionCode.MarkApart));
         int totalAddCount = 0;
         int qualifiedAddCount = 0;
         int attackableMobileAdds = 0;
@@ -3097,6 +3117,8 @@ public static class AICombatBossRead
                         DistToBoss = distToBoss,
                         EntityIndex = e.Index,
                     };
+                    if (collectPrecision && (inSense ? !sf.Blocked : IsSegmentLineOpen(frameTr, ground, me.xz, pos.xz, meleeOnly: false)))
+                        AddPrecisionTarget(e, cand, oid);
                     if (!hasBestSummon || AICombatBoss.CompareSummonFocusOrder(in cand, in bestSummon) < 0)
                     {
                         hasBestSummon = true;
@@ -3143,6 +3165,9 @@ public static class AICombatBossRead
                         DistToBoss = distToBoss,
                         EntityIndex = e.Index,
                     };
+                    if (collectPrecision && (!patrolCapped || distToMe <= effSpec.PatrolMinionPriorityDist)
+                        && (inSense ? !sf.Blocked : IsSegmentLineOpen(frameTr, ground, me.xz, pos.xz, meleeOnly: false)))
+                        AddPrecisionTarget(e, cand, oid);
                     if (!hasBestSummon || AICombatBoss.CompareSummonFocusOrder(in cand, in bestSummon) < 0)
                     {
                         hasBestSummon = true;
@@ -3180,7 +3205,7 @@ public static class AICombatBossRead
                     if (distToMe <= AICombatBoss.ExploderThreatDist || targetsMe || nearAlly)
                     {
                         qualifiedAddCount++;
-                        if (selectPriority)
+                        if (selectPriority || collectPrecision)
                         {
                             var cand = new BossPriorityTarget
                             {
@@ -3197,7 +3222,8 @@ public static class AICombatBossRead
                                 EntityIndex = e.Index,
                                 TargetsMeOrContact = targetsMe || distToMe <= AICombatBoss.AddContactDist,
                             };
-                            ConsiderPriority(in cand, e, ref hasBestExploder, ref bestExploder, ref bestExploderEntity);
+                            if (collectPrecision) AddPrecisionTarget(e, cand, oid);
+                            if (selectPriority) ConsiderPriority(in cand, e, ref hasBestExploder, ref bestExploder, ref bestExploderEntity);
                         }
                     }
                     continue;
@@ -3225,6 +3251,7 @@ public static class AICombatBossRead
                     EntityIndex = e.Index,
                     TargetsMeOrContact = addTargetsMe || distToMe <= AICombatBoss.AddContactDist,
                 };
+                if (collectPrecision) AddPrecisionTarget(e, addCand, oid);
                 _addCandScratch.Add((e, addCand, addTargetsMe, addTargetsMate));
             }
         }
@@ -3252,7 +3279,7 @@ public static class AICombatBossRead
                 float aimDist = frame.HasAimPoint
                     ? math.distance(me.xz, new float2(frame.AimX, frame.AimY))
                     : math.distance(me.xz, bossPos.xz);
-                bool safeMeleeNow = weaponCtx.MeleeWorking && AICombatBoss.IsMeleeWindow(in frame, aimDist);
+                bool safeMeleeNow = weaponCtx.MeleeWorking && AICombatBoss.IsMeleeWindowForPriority(in frame, aimDist);
                 bool meleeFbNow = mem != null && now < mem.MeleeFallbackUntil;
                 bool useRangedSummon = AICombatBoss.ResolvePriorityWeaponRanged(
                     in frame, ground, mem, frame.HazardCount,

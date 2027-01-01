@@ -26,6 +26,7 @@
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIExpedition.cs" Link="AIExpedition.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIGoals.cs" Link="AIGoals.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIPlanner.CoopProgress.cs" Link="AIPlanner.CoopProgress.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIPlanner.PrecisionTactic.cs" Link="AIPlanner.PrecisionTactic.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIPlanner.ItemReceived.cs" Link="AIPlanner.ItemReceived.cs" />
     <Compile Include="CoopProgressExecutionTests.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AISkill.cs" Link="AISkill.cs" />

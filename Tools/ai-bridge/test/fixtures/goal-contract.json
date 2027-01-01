@@ -24,7 +24,8 @@
     "look",
     "sort_chest",
     "hunt",
-    "pickup"
+    "pickup",
+    "clear_floor"
   ],
   "hostWords": {
     "None": [],
@@ -104,7 +105,8 @@
       "보스",
       "hunt"
     ],
-    "Pickup": []
+    "Pickup": [],
+    "ClearFloor": []
   },
   "cases": [
     {
@@ -988,6 +990,109 @@
         "item": "Wood"
       },
       "bridgeError": "pickup takes where only"
+    },
+    {
+      "name": "valid clear_floor tile",
+      "goal": {
+        "do": "clear_floor",
+        "where": "tile:4,5"
+      },
+      "bridgeError": null
+    },
+    {
+      "name": "valid clear_floor rect with item",
+      "goal": {
+        "do": "clear_floor",
+        "where": "rect:0,0,4,3",
+        "item": "GroundSlime"
+      },
+      "bridgeError": null
+    },
+    {
+      "name": "valid clear_floor line with count_is",
+      "goal": {
+        "do": "clear_floor",
+        "where": "line:1,2,5,2",
+        "count_is": "total"
+      },
+      "bridgeError": null
+    },
+    {
+      "name": "clear_floor missing where",
+      "goal": {
+        "do": "clear_floor"
+      },
+      "bridgeError": "clear_floor needs where: tile:x,y, rect:x1,y1,x2,y2, or line:x1,y1,x2,y2"
+    },
+    {
+      "name": "clear_floor bad where base",
+      "goal": {
+        "do": "clear_floor",
+        "where": "base"
+      },
+      "bridgeError": "clear_floor where must be tile:x,y, rect:x1,y1,x2,y2, or line:x1,y1,x2,y2"
+    },
+    {
+      "name": "clear_floor diagonal line",
+      "goal": {
+        "do": "clear_floor",
+        "where": "line:0,0,2,2"
+      },
+      "bridgeError": "clear_floor where must be tile:x,y, rect:x1,y1,x2,y2, or line:x1,y1,x2,y2"
+    },
+    {
+      "name": "clear_floor non-string item",
+      "goal": {
+        "do": "clear_floor",
+        "where": "tile:1,2",
+        "item": 123
+      },
+      "bridgeError": "clear_floor item must be a nonempty string"
+    },
+    {
+      "name": "clear_floor empty item",
+      "goal": {
+        "do": "clear_floor",
+        "where": "tile:1,2",
+        "item": ""
+      },
+      "bridgeError": "clear_floor item must be a nonempty string"
+    },
+    {
+      "name": "clear_floor null string item",
+      "goal": {
+        "do": "clear_floor",
+        "where": "tile:1,2",
+        "item": "null"
+      },
+      "bridgeError": "clear_floor item must be a nonempty string"
+    },
+    {
+      "name": "clear_floor extra count",
+      "goal": {
+        "do": "clear_floor",
+        "where": "tile:1,2",
+        "count": 2
+      },
+      "bridgeError": "clear_floor takes where and optional item only"
+    },
+    {
+      "name": "clear_floor extra mode",
+      "goal": {
+        "do": "clear_floor",
+        "where": "tile:1,2",
+        "mode": "hoe"
+      },
+      "bridgeError": "clear_floor takes where and optional item only"
+    },
+    {
+      "name": "clear_floor extra max_count",
+      "goal": {
+        "do": "clear_floor",
+        "where": "tile:1,2",
+        "max_count": 5
+      },
+      "bridgeError": "clear_floor takes where and optional item only"
     }
   ],
   "experience": [
@@ -1104,6 +1209,18 @@
       "item": "None",
       "hasItem": false,
       "key": "pickup"
+    },
+    {
+      "kind": 27,
+      "item": "None",
+      "hasItem": false,
+      "key": "clear_floor"
+    },
+    {
+      "kind": 27,
+      "item": "GroundSlime",
+      "hasItem": true,
+      "key": "clear_floor:GroundSlime"
     }
   ]
 }

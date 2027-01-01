@@ -21,6 +21,7 @@ using System.Globalization;
 
 public sealed class PlanReply
 {
+    public bool PrecisionTacticReady;
     public bool Parsed;              // the body is a JSON object
     public string ErrorRaw;          // top-level "error"
     public string DetailRaw;         // top-level "detail"
@@ -95,6 +96,8 @@ public sealed class PlanAnswer
     // "coop": shared cooperation board operations (single object or array up to 2); null when missing or neither.
     public List<CoopInput> Coop;
     public PlanPrefInput PlanPref;
+    public bool HasTactic, TacticClear;
+    public SurfacePrecisionTactic Tactic;
     public bool HasRetreat; public bool RetreatClear; public CombatRetreatPatch Retreat;
     // "farm_plan": "again" — the member asks the base design for the farm plan made again for the seeds now (any member; a JSON true
     // reads the same). Anything else, or missing: false (AIPlanner.ApplyFarmPlanAsk).
@@ -169,6 +172,7 @@ public static class AIPlanProtocol
         var d = string.IsNullOrEmpty(body) ? null : ExpJson.Parse(body) as Dictionary<string, object>;
         if (d == null) return r;
         r.Parsed = true;
+        r.PrecisionTacticReady = AISceneJson.GetB(d, "precision_tactic");
         r.ErrorRaw = Raw(d, "error");
         r.DetailRaw = Raw(d, "detail");
         r.RetryAfterRaw = Raw(d, "retry_after_s");
@@ -285,6 +289,11 @@ public static class AIPlanProtocol
             if (a.TryGetValue("coop", out var cv)) p.Coop = ReadCoop(cv);
             if (a.TryGetValue("plan_pref", out var ppv) && ppv is Dictionary<string, object> ppm)
                 p.PlanPref = ReadPlanPref(ppm);
+            if (a.TryGetValue("tactic", out var tv))
+            {
+                p.TacticClear = tv == null || (tv is Dictionary<string, object> tm && tm.Count == 0);
+                p.HasTactic = p.TacticClear || PrecisionTacticJson.TryReadSurfaceTactic(tv, out p.Tactic);
+            }
             if (a.TryGetValue("retreat", out var rtv))
             {
                 if (rtv == null)
@@ -601,14 +610,19 @@ public static class AIPlanProtocol
         if (Direct(action)) return DirectText(d, key);
         return action == "maintain" ? Selector(d, key) : Raw(d, key);
     }
-    // sleep / use / look / sort_chest / pickup read their fields strictly: a field of the wrong type stays distinguishable from one left out
-    private static bool Direct(string action) => action == "sleep" || action == "use" || action == "look" || action == "sort_chest" || action == "pickup";
+    // sleep / use / look / sort_chest / pickup / clear_floor read their fields strictly: a field of the wrong type stays distinguishable from one left out
+    private static bool Direct(string action) => action == "sleep" || action == "use" || action == "look" || action == "sort_chest" || action == "pickup" || action == "clear_floor";
 
-    // look / sort_chest / pickup take a where and nothing else (any non-null key outside do, where, count_is is rejected).
+    // look / sort_chest / pickup take where only; clear_floor takes where and optional item (any other non-null key outside count_is is rejected).
     public static bool WhereOnlyOtherField(Dictionary<string, object> d)
     {
         if (d == null) return false;
         string action = Raw(d, "do");
+        if (action == "clear_floor")
+        {
+            foreach (var kv in d) if (kv.Value != null && kv.Key != "do" && kv.Key != "where" && kv.Key != "item" && kv.Key != "count_is") return true;
+            return false;
+        }
         if (action != "look" && action != "sort_chest" && action != "pickup") return false;
         foreach (var kv in d) if (kv.Value != null && kv.Key != "do" && kv.Key != "where" && kv.Key != "count_is") return true;
         return false;

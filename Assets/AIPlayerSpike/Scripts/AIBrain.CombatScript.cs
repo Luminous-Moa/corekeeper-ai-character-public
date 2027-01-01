@@ -36,6 +36,137 @@ using UnityEngine;
 
 public static partial class AIBrain
 {
+    internal static void ReadUsableCombatArms(World server, Entity player, float now, out bool melee, out bool ranged)
+    {
+        melee = AICombatArms.Pick(server, player, null, null, now, out _, out _, out _) >= 0;
+        ranged = AICombatArms.PickRangedQuiet(server, player, -1) >= 0;
+    }
+
+    internal static List<string> GatherCanDoTacticCodes(World server, Entity player, float now)
+    {
+        ReadUsableCombatArms(server, player, now, out bool melee, out bool ranged);
+        return PrecisionCodesMask.Available(melee, ranged, AIHoeFloor.HasWorkingHoe(server, player));
+    }
+
+    internal static bool PrecisionHoeReady(World server, Entity player)
+    {
+        AICombatArms.ReadHoeCooldown(server, player, out _, out float left);
+        return left <= 0.05f;
+    }
+
+    internal static int PrecisionPotionCount(World server, Entity player, int maxHp)
+        => AICombatBoss.CountInstantHealPotions(AICombatArms.Foods(server, player, maxHp, AICombatArms.HealEffectiveness(server, player)));
+
+    internal static bool PrecisionSafe(World server, Entity player, AICombatSense.Reads sense, float now)
+    {
+        var retreat = AIPlanner.CombatParamsFor(AIAgent.Cur.Id).Retreat;
+        int max = CombatScriptMyMaxHp(server, player);
+        if (max <= 0 || sense.Hp <= max * retreat.HpFracThreshold) return false;
+        if (retreat.MinPotions > 0 && PrecisionPotionCount(server, player, max) < retreat.MinPotions) return false;
+        if (retreat.HitsFleeOff) return true;
+        foreach (var f in sense.Foes)
+        {
+            if (f.Hp <= 0 || !AIVision.CanSee(sense.Me, f.Pos.xz)) continue;
+            var hit = AICombatRules.TakenOf(server, player, f, CombatScriptActiveState, now, 0);
+            if (!hit.Ok || hit.Taken.OneHit <= 0 || AICombatFacts.HitsICanTake(sense.Hp, hit.Taken.OneHit) <= retreat.Hits) return false;
+        }
+        return true;
+    }
+
+    private static bool CanSuppressNonCombatThreatForSlipPast(World server, Entity player, AICombatSense.Reads sense, float now)
+    {
+        var tactic = AIPlanner.Precision?.Active;
+        if (tactic == null || !PrecisionCodesMask.Has(tactic.CodesMask, PrecisionCode.SlipPast)
+            || AICombatChoices.On || _inCombat || AIWayLayer.Memory.InBase(sense.Me.x, sense.Me.z)) return false;
+        ushort mask = tactic.CodesMask;
+        if (CombatScriptRecoveryWait || PrecisionCodesMask.Has(mask, PrecisionCode.EngageMelee)
+            || PrecisionCodesMask.Has(mask, PrecisionCode.EngageRanged) || PrecisionCodesMask.Has(mask, PrecisionCode.MarkApart)
+            || PrecisionCodesMask.Has(mask, PrecisionCode.FocusSummon)) return false;
+        var book = AIPrecisionTacticClient.Current.Book;
+        if (book.InBackoff(now)) return false;
+        foreach (var f in sense.Foes) if (AICombatSense.IsBossEntity(server.EntityManager, f.E, f.Id)) return false;
+        return PrecisionSafe(server, player, sense, now)
+            && !AICombatBossRead.TryReadNonTargetPassByDodge(server, player, sense, now, out _, out _, out _, includeNonAllowedTargets: true)
+            && AIPrecisionTacticClient.HasOpenPassage(server, player, sense, now, tactic);
+    }
+
+    internal static bool PrecisionRoute(World server, Entity player, out int2 dest)
+    {
+        if (MoveDest(server, player, out dest, out _)) return true;
+        if (Goal.kind != GoalKind.Follow || !AITeammates.Target(server, player, Goal.where ?? "",
+            out _, out float3 pos, out _, out _, out _, out _)) return false;
+        dest = AIBody.TileOf(pos);
+        return true;
+    }
+
+    private static bool TickNonCombatPrecisionTactic(World server, Entity player, float now)
+    {
+        if (AIPlanner.Precision?.Active == null || AICombatChoices.On || _inCombat || AIDetonate.Waiting || AIDetonate.Locked
+            || (AIBody.Current is EatSkill && AIBody.Current.Status == SkillStatus.Running)) return false;
+        var s = AIPrecisionTacticClient.Current;
+        s.NoteMoveFailure(now);
+        var sense = AICombatSense.Frame(server, player, now);
+        if (CombatScriptRecoveryWait || (!s.Slip && !PrecisionSafe(server, player, sense, now)))
+        {
+            s.StopMove();
+            return false;
+        }
+        if (!s.Slip && CombatScriptHasAnyThreat(server, player, sense, now))
+        {
+            s.StopMove();
+            _inCombat = AICombatChoices.Observe(server, true, now, "precision-watch");
+            return _inCombat;
+        }
+        if (s.Move != null && s.Move == AIBody.Current && s.Move.Status == SkillStatus.Running && s.Move is HoeFloorSkill) return true;
+        var pick = AIPrecisionTacticClient.Tick(server, player, sense, now, "이동", sense.Foes, false, true, null);
+        if (pick.Code == PrecisionCode.None)
+        {
+            s.StopMove();
+            return false;
+        }
+        if (pick.Target.Kind == PrecisionTargetKind.Foe)
+        {
+            if (pick.Code != PrecisionCode.PokeLure) return false;
+            foreach (var f in sense.Foes)
+            {
+                if (EntityKey(f.E) != pick.Target.Foe) continue;
+                CombatScriptSetHeld(f.E);
+                _inCombat = AICombatChoices.Observe(server, true, now, "precision-lure");
+                return _inCombat;
+            }
+            return false;
+        }
+        var current = AIBody.Current;
+        if (pick.Code == PrecisionCode.SlipPast && current != null && current != s.Move && current.Status == SkillStatus.Running
+            && (current.IsWalkSkill || current is FollowSkill)) return false;
+        var tile = pick.Target.Tile;
+        bool holding = pick.Code == PrecisionCode.HoldSpot;
+        if (holding && math.distance(sense.Me.xz, (float2)tile) <= 2f)
+        {
+            if (AIBody.Current != null && (AIBody.Current.IsWalkSkill || AIBody.Current is FollowSkill))
+                AIBody.Stop(server, player, now, "정밀행동 자리 사수", false);
+            return true;
+        }
+        if (s.Move == AIBody.Current && s.Move != null && s.Move.Status == SkillStatus.Running && s.Destination.Equals(tile)) return true;
+        AISkill move;
+        if (pick.Code == PrecisionCode.HoeHazard)
+            move = new HoeFloorSkill(new HoeFloorRequest { Targets = new List<int2> { tile },
+                InArea = t => sense.Ground.IsDamageFloor(t.x, t.y) || sense.Ground.IsSlow(t.x, t.y),
+                SafeStandOnly = true, Key = $"precision-hoe:{tile.x},{tile.y}" });
+        else if (pick.Code == PrecisionCode.StepGap) move = HazardStepSkill.ForContinuousHazard(tile);
+        else move = TunnelSkill.FastWalk(tile, "정밀행동");
+        s.MoveServer = server;
+        s.MovePlayer = player;
+        s.Move = move;
+        s.Destination = tile;
+        s.MoveCode = pick.Code;
+        _applying = true;
+        try { AIBody.StartSkill(server, player, move, now); }
+        finally { _applying = false; }
+        s.NoteMoveFailure(now);
+        return move.Status == SkillStatus.Running;
+    }
+
     private sealed class CombatScriptRun
     {
         public CombatScriptState St; public object Brain;          // the brain state the fight numbers belong to (a re-join starts them over)
@@ -110,8 +241,8 @@ public static partial class AIBrain
         public int2 NonCombatContHazardLastTile;
         public int NonCombatLiveSide;
         public readonly ProjectileLagTail NonCombatLiveTail = new ProjectileLagTail();
-        public int NonCombatTailHoldFrame = -1;
-        public readonly List<LiveProjectile> NonCombatTailProjs = new List<LiveProjectile>(8);
+        public int NonCombatProjHoldFrame = -1;
+        public readonly List<LiveProjectile> NonCombatProjHoldProjs = new List<LiveProjectile>(8);
         public readonly Dictionary<int, BossAllowSource> LastBossAllowSource = new Dictionary<int, BossAllowSource>();
         public int UnguardedRangedFrame = -1;
         public readonly List<AIHazardStep.UnguardedRangedFoe> UnguardedRangedAll = new List<AIHazardStep.UnguardedRangedFoe>(8);
@@ -123,6 +254,18 @@ public static partial class AIBrain
         public int2 BossAttemptArena;
         public Entity BossAttemptEntity = Entity.Null;
         public bool HasBossAttempt;
+        public float BossRetreatDisengageUntil = -999f;
+        public float BossRetreatEscapeX, BossRetreatEscapeY;
+        public float BossRetreatArenaX, BossRetreatArenaY, BossRetreatArenaRadius;
+        public bool HasBossRetreatArena;
+
+        public void ResetBossRetreat()
+        {
+            BossRetreatDisengageUntil = -999f;
+            BossRetreatEscapeX = BossRetreatEscapeY = 0f;
+            BossRetreatArenaX = BossRetreatArenaY = BossRetreatArenaRadius = 0f;
+            HasBossRetreatArena = false;
+        }
         public int EntryRangedFightN = -1;
         public Entity EntryRangedFoe = Entity.Null;
         public int PrevEntryRangedFightN = -1;
@@ -151,10 +294,11 @@ public static partial class AIBrain
                 r.RestartBurstTimes.Clear(); r.RestartBurstStrikes = 0; r.BurstCooldownUntil = -1f; r.BurstStopped = false; r.EmergencyWhy = "";
                 r.LastDowns = AIVitals.Downs;
                 r.GuardPlan = null; r.GuardBreachCooldowns.Clear(); r.GuardEvals.Clear(); r.SuppressGuardEndSkill = null;
-                r.NonCombatRangedClearRetryAt = -99f; r.NonCombatContHazardRetryAt = -99f; r.NonCombatContHazardRepeats = 0; r.NonCombatContHazardLastAt = -99f; r.NonCombatContHazardLastTile = default; r.NonCombatLiveSide = 0; r.NonCombatLiveTail.Clear(); r.NonCombatTailHoldFrame = -1; r.NonCombatTailProjs.Clear(); r.LastBossAllowSource.Clear();
+                r.NonCombatRangedClearRetryAt = -99f; r.NonCombatContHazardRetryAt = -99f; r.NonCombatContHazardRepeats = 0; r.NonCombatContHazardLastAt = -99f; r.NonCombatContHazardLastTile = default; r.NonCombatLiveSide = 0; r.NonCombatLiveTail.Clear(); r.NonCombatProjHoldFrame = -1; r.NonCombatProjHoldProjs.Clear(); r.LastBossAllowSource.Clear();
                 r.UnguardedRangedFrame = -1; r.UnguardedRangedAll.Clear(); r.UnguardedRangedBlockedAtMe.Clear();
                 r.FastHasWeaponFrame = -1; r.FastHasWeapon = false;
                 r.BossAttemptId = ObjectID.None; r.BossAttemptArena = default; r.BossAttemptEntity = Entity.Null; r.HasBossAttempt = false;
+                r.ResetBossRetreat();
                 r.EntryRangedFightN = -1; r.EntryRangedFoe = Entity.Null;
                 r.PrevEntryRangedFightN = -1; r.PrevEntryRangedFoe = Entity.Null;
                 r.AssistEndSuppressBossId = -1; r.AssistEndSuppressUntil = -1f;
@@ -272,6 +416,26 @@ public static partial class AIBrain
         r.BossAttemptEntity = bossEntity;
         r.HasBossAttempt = bossId != ObjectID.None;
     }
+
+    internal static void NoteBossRetreatEscaped(float now, float meX, float meY)
+    {
+        var run = CbRun;
+        run.BossRetreatEscapeX = meX;
+        run.BossRetreatEscapeY = meY;
+        run.BossRetreatDisengageUntil = now + AICombatBoss.BossRetreatDisengageSeconds;
+        run.HasBossRetreatArena = false;
+        if (!run.HasBossAttempt || !AICombatBoss.TryGetSpec((int)run.BossAttemptId, out var spec)) return;
+        run.BossRetreatArenaX = run.BossAttemptArena.x;
+        run.BossRetreatArenaY = run.BossAttemptArena.y;
+        run.BossRetreatArenaRadius = spec.ResetRadius;
+        run.HasBossRetreatArena = true;
+    }
+
+    internal static bool CombatScriptInBossRetreatDisengage(float meX, float meY, float now)
+        => _cbRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var run)
+            && AICombatBoss.IsInBossRetreatDisengageZone(meX, meY, now, run.BossRetreatDisengageUntil,
+                run.BossRetreatEscapeX, run.BossRetreatEscapeY, run.HasBossRetreatArena,
+                run.BossRetreatArenaX, run.BossRetreatArenaY, run.BossRetreatArenaRadius);
 
     internal static void CombatScriptSuppressBossFleeReport(Entity boss, float now)
     {
@@ -778,8 +942,9 @@ public static partial class AIBrain
         return sense.LastHurtAt >= 0f && now - sense.LastHurtAt <= AIBaseGuard.HurtSeconds;
     }
 
-    private static bool CombatScriptHasAnyThreat(World server, Entity player, AICombatSense.Reads sense, float now)
+    private static bool CombatScriptHasAnyThreat(World server, Entity player, AICombatSense.Reads sense, float now, bool forEntry = true)
     {
+        if (forEntry && AIPrecisionTacticRuntime.SuppressThreat) return false;
         if (sense == null) return false;
         float range = Settings().combatRange;
         foreach (var f in sense.Foes)
@@ -806,6 +971,35 @@ public static partial class AIBrain
                     return true;
             return false;
         });
+    }
+
+    private static void NonCombatYieldActiveMoveTactic(World server, Entity player, float now, string reason)
+    {
+        var block = AIMoveTacticClient.ActiveBlockForCurrent(now);
+        if (block != MoveTacticBlock.FledPush && block != MoveTacticBlock.HoeFloor) return;
+        AIMoveTacticClient.CancelActiveBlock(reason);
+        StopMoveTacticSkill(server, player, now, block, reason);
+    }
+
+    private static void NonCombatFledPushSafetyTick(World server, Entity player, AICombatSense.Reads curSense, float now, bool contPointHazard)
+    {
+        if (AIMoveTacticClient.ExpireFledPushIfTimedOut(now))
+        {
+            StopMoveTacticSkill(server, player, now, MoveTacticBlock.FledPush, "fled_push 상한 20초 초과");
+            return;
+        }
+        var block = AIMoveTacticClient.ActiveBlockForCurrent(now);
+        if (block != MoveTacticBlock.FledPush && block != MoveTacticBlock.HoeFloor) return;
+        bool threat = CombatScriptHasAnyThreat(server, player, curSense, now, forEntry: false);
+        if (block == MoveTacticBlock.HoeFloor)
+        {
+            if (threat || contPointHazard || _inCombat || AICombatChoices.On)
+                NonCombatYieldActiveMoveTactic(server, player, now, "hoe_floor 안전선 해제");
+            return;
+        }
+        int id = AIMoveTacticClient.ActiveFledPushSpotIdForCurrent(now);
+        if (!LiveFledPushSafe(server, player, id, now, curSense.Hp, CombatScriptMyMaxHp(server, player), threat, contPointHazard))
+            NonCombatYieldActiveMoveTactic(server, player, now, "fled_push 안전선 해제");
     }
 
     // Handles non-combat damage-floor step-off and recovery; returns true when HazardStepSkill owns the frame.
@@ -842,7 +1036,9 @@ public static partial class AIBrain
                 {
                     var curSenseC = sense ?? AICombatSense.Frame(server, player, now);
                     bool bossPassOver = AICombatBossRead.TryReadNonTargetPassByDodge(server, player, curSenseC, now, out _, out _, out _, includeNonAllowedTargets: true);
-                    bool immDodgeOver = !bossPassOver && EvaluateNonCombatImmediateDodge(server, player, curSenseC, now, out _, out _);
+                    bool immDodgeOver = !bossPassOver
+                        && EvaluateNonCombatImmediateDodge(server, player, curSenseC, now, out var immOver, out _)
+                        && !AIHazardStep.IsPassiveProjectileHold(in immOver);
                     if (bossPassOver || immDodgeOver)
                         AIBody.Stop(server, player, now, bossPassOver ? "비표적 보스 통과 우선: 지속 피해 비킴 중단" : "실탄/전조 회피 우선: 지속 피해 비킴 중단", false);
                     else
@@ -899,11 +1095,16 @@ public static partial class AIBrain
                 var curSense = sense ?? AICombatSense.Frame(server, player, now);
                 meTile = AIBody.TileOf(curSense.Me);
                 breachActive = AIMoveTacticClient.ActiveBlockForCurrent(now) == MoveTacticBlock.BreachFloor;
-                if (breachActive)
+                if (breachActive || AIMoveTacticClient.ActiveBlockForCurrent(now) == MoveTacticBlock.FledPush
+                    || AIMoveTacticClient.ActiveBlockForCurrent(now) == MoveTacticBlock.HoeFloor)
                 {
                     if (ncTr == null) try { ncTr = new AITileReader(server); } catch { ncTr = null; }
                     contPointHazard = AIContinuousHazard.IsPointInHazard(server, curSense.Me.xz, ncTr, useNonCombatRadius: true, checkWallOcclusion: true);
-                    bool breachThreat = CombatScriptHasAnyThreat(server, player, curSense, now);
+                }
+                NonCombatFledPushSafetyTick(server, player, curSense, now, contPointHazard);
+                if (breachActive)
+                {
+                    bool breachThreat = CombatScriptHasAnyThreat(server, player, curSense, now, forEntry: false);
                     int breachHp = curSense.Hp;
                     int breachMaxHp = CombatScriptMyMaxHp(server, player);
                     if (!AIMoveTactic.IsSafeForBreach(breachHp, breachMaxHp, _inCombat, breachThreat, contPointHazard))
@@ -919,6 +1120,7 @@ public static partial class AIBrain
                         _inCombat = AICombatChoices.Observe(server, true, now, "hazard-threat");
                         return false;
                     }
+                    NonCombatYieldActiveMoveTactic(server, player, now, "보스 통과 양보");
                     if (breachActive) { AIMoveTacticClient.CancelActiveBlock("breach_floor 보스 통과 양보"); breachActive = false; }
                     CancelPendingChoices("비표적 보스 통과 횡회피");
                     StepScriptDropPicks("비표적 보스 통과 횡회피");
@@ -929,16 +1131,16 @@ public static partial class AIBrain
                     if (AIBody.Current is HazardStepSkill curPass && curPass.Status == SkillStatus.Running)
                         return true;
                 }
-                if (EvaluateNonCombatImmediateDodge(server, player, curSense, now, out var immDodge, out string immName))
+                if (EvaluateNonCombatImmediateDodge(server, player, curSense, now, out var immDodge, out var immName)
+                    && !AIHazardStep.IsPassiveProjectileHold(in immDodge))
                 {
                     if (CombatScriptHasAnyThreat(server, player, curSense, now))
                     {
                         _inCombat = AICombatChoices.Observe(server, true, now, "hazard-threat");
                         return false;
                     }
+                    NonCombatYieldActiveMoveTactic(server, player, now, "실탄·전조 양보");
                     if (breachActive) { AIMoveTacticClient.CancelActiveBlock("breach_floor 실탄·전조 양보"); breachActive = false; }
-                    if (immDodge.Kind == AIHazardStep.NonCombatDodgeKind.Projectile && immDodge.Hold && immDodge.InTail)
-                        return false;
                     bool isProj = immDodge.Kind == AIHazardStep.NonCombatDodgeKind.Projectile;
                     string reason = isProj ? "비전투 실탄 비킴" : "비전투 공격 전조 비킴";
                     CancelPendingChoices(reason);
@@ -1006,7 +1208,7 @@ public static partial class AIBrain
                         run.NonCombatContHazardRetryAt = now + AIHazardStep.ContHazardBoxedRetrySeconds;
                     }
                 }
-                if (!eating && now >= run.NonCombatRangedClearRetryAt
+                if (!eating && now >= run.NonCombatRangedClearRetryAt && !AIPrecisionTacticRuntime.SuppressThreat
                     && TryFindUnguardedRangedHazards(server, player, curSense, now, _ncRangedScratch) > 0)
                 {
                     if (CombatScriptHasAnyThreat(server, player, curSense, now))
@@ -1193,6 +1395,19 @@ public static partial class AIBrain
         return true;
     }
 
+    internal static void RemoveBlockedProjectiles(World server, AICombatSense.Reads sense, List<LiveProjectile> shots)
+    {
+        if (shots.Count == 0) return;
+        AITileReader tr;
+        try { tr = new AITileReader(server); } catch { return; }
+        if (tr == null || !tr.Ok) return;
+        for (int i = shots.Count - 1; i >= 0; i--)
+        {
+            var shot = shots[i];
+            if (AICombatSense.Blocked(tr, new float2(shot.X, shot.Y), sense.Me.xz)) shots.RemoveAt(i);
+        }
+    }
+
     private static readonly List<LiveProjectile> _ncLiveProjs = new List<LiveProjectile>(16);
     private static readonly List<AIHazardStep.UnguardedRangedFoe> _ncRangedScratch = new List<AIHazardStep.UnguardedRangedFoe>(8);
     private static readonly Dictionary<int, int> _ncShotHitCache = new Dictionary<int, int>(8);
@@ -1217,9 +1432,10 @@ public static partial class AIBrain
     {
         result = default;
         threatName = "";
+        var run = CbRun;
+        run.NonCombatProjHoldFrame = -1;
         if (server == null || !server.IsCreated || sense == null) return false;
         var P = CombatScriptParams.Default;
-        var run = CbRun;
 
         bool hasProj = false;
         RangeLiveOut liveOut = default;
@@ -1228,22 +1444,9 @@ public static partial class AIBrain
         float body = sense.BodyRadius > 0f ? sense.BodyRadius : P.BodyRadiusFallback;
 
         float hitLagSec = sense.ProjHitLagSec;
-        if (AICombatBossRead.CollectEnemyProjectiles(server, sense.Me, 18f, _ncLiveProjs))
+        if (AICombatBossRead.CollectEnemyProjectiles(server, sense.Me, AICombatRange.LiveMaxAheadTiles, _ncLiveProjs))
         {
-            if (_ncLiveProjs.Count > 0)
-            {
-                AITileReader projTr = null;
-                try { projTr = new AITileReader(server); } catch { projTr = null; }
-                if (projTr != null && projTr.Ok)
-                {
-                    for (int i = _ncLiveProjs.Count - 1; i >= 0; i--)
-                    {
-                        var lp = _ncLiveProjs[i];
-                        if (AICombatSense.Blocked(projTr, new float2(lp.X, lp.Y), sense.Me.xz))
-                            _ncLiveProjs.RemoveAt(i);
-                    }
-                }
-            }
+            RemoveBlockedProjectiles(server, sense, _ncLiveProjs);
             run.NonCombatLiveTail.Merge(now, hitLagSec, new V2(sense.Me.x, sense.Me.z), body, _ncLiveProjs);
             if (_ncLiveProjs.Count > 0)
             {
@@ -1278,11 +1481,11 @@ public static partial class AIBrain
 
         result = AIHazardStep.PickNonCombatDodge(sense.Me.x, sense.Me.z, body, walk, g, _ncLiveProjs, liveOut, hasProj, shotHitOf, _tellScratch, P, hitLagSec);
         if (result.Kind == AIHazardStep.NonCombatDodgeKind.None) return false;
-        if (result.Kind == AIHazardStep.NonCombatDodgeKind.Projectile && result.Hold && result.InTail)
+        if (AIHazardStep.IsPassiveProjectileHold(in result))
         {
-            run.NonCombatTailHoldFrame = Time.frameCount;
-            run.NonCombatTailProjs.Clear();
-            run.NonCombatTailProjs.AddRange(_ncLiveProjs);
+            run.NonCombatProjHoldProjs.Clear();
+            run.NonCombatProjHoldProjs.AddRange(_ncLiveProjs);
+            run.NonCombatProjHoldFrame = Time.frameCount;
         }
         if (result.TellId >= 0)
         {
@@ -1546,7 +1749,7 @@ public static partial class AIBrain
 
         foreach (var r in rows)
         {
-            if (r == null || r.InHotZone) continue;
+            if (r == null || (r.InHotZone && (Goal.kind != GoalKind.Follow || r.HotZoneSpotId < 0))) continue;
             if (r.Kind == "eat" || r.Kind == "away" || r.Kind == "retreat" || r.Kind == "stop_action" || r.Kind == "wait") continue;
             if (r.Kind == "explore" || r.Kind == "travel_turn") continue;
             if (r.Kind == "dig" && r is GatherRow gr && !gr.Progress) continue;
@@ -1584,18 +1787,19 @@ public static partial class AIBrain
         }
     }
 
-    // Blocks a non-combat skill's move for this frame if it would re-enter an active projectile lag-tail corridor.
-    internal static float2 FilterNonCombatProjectileTailMove(World server, Entity player, float2 move, float now)
+    // Keep non-combat movement outside the same clearance used to end a projectile dodge.
+    internal static float2 FilterNonCombatProjectileMove(World server, Entity player, float2 move, float now)
     {
         if (math.lengthsq(move) < 1e-6f || AICombatChoices.On || _inCombat) return move;
-        if (!_cbRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var run) || run.NonCombatTailHoldFrame != Time.frameCount) return move;
-        if (run.NonCombatTailProjs.Count == 0) return move;
+        if (!_cbRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var run) || run.NonCombatProjHoldFrame != Time.frameCount) return move;
+        if (run.NonCombatProjHoldProjs.Count == 0) return move;
         var sense = AICombatSense.Cur;
         if (sense == null) return move;
         var P = CombatScriptParams.Default;
         float walk = P.Walk * (sense.MySlow > 0f ? sense.MySlow : 1f);
         float body = sense.BodyRadius > 0f ? sense.BodyRadius : P.BodyRadiusFallback;
-        if (!AICombatRange.LiveKeepsClear(new V2(sense.Me.x, sense.Me.z), new V2(move.x, move.y), walk, body, run.NonCombatTailProjs, AICombatRange.HoldLook, null, sense.ProjHitLagSec))
+        if (!AICombatRange.LiveKeepsClear(new V2(sense.Me.x, sense.Me.z), new V2(move.x, move.y), walk, body,
+            run.NonCombatProjHoldProjs, hitLagSec: sense.ProjHitLagSec, extraClearPad: AICombatRange.LiveHoldPad))
             return float2.zero;
         return move;
     }
@@ -1735,6 +1939,8 @@ public static partial class AIBrain
         if (now < run.RespawnGraceUntil && !run.RespawnEvacuateDone && !_wasDown && sense != null && CombatScriptRespawnEvacuate(server, player, sense, run, now))
             return true;
         CombatScriptCheckNonCombatRecovery(server, player, sense, run, now);
+        if (AIPlanner.Precision?.Active != null)
+            AIPrecisionTacticClient.Current.Slip = CanSuppressNonCombatThreatForSlipPast(server, player, sense, now);
         CombatScriptEarlyEntry(server, player, sense, now);   // the approach rules: the entry at once, the walk past, the pre-strike
         if (!AICombatChoices.On && !_wasDown)
             AICombatBossRead.TickOutOfCombatBossState(server, player, now);
@@ -2013,6 +2219,7 @@ public static partial class AIBrain
             else
                 AICombatChoices.End(closeWhy);
             SyncCombatModeOff();
+            if (st.EscapedByBossRetreat) AIGoals.CheckSoon();
         }
         if (o.EmergencyBack)
         {
@@ -2093,6 +2300,8 @@ public static partial class AIBrain
         if (run.Ep.Open && run.Ep.FlightOn) CombatScriptFlightOver(run, AICombatFlee.FlightEndFor(why), "풀림 " + why, run.Ep.LastAt, "release " + where);
         if (!run.Ep.Release(AIAgent.Cur.Id ?? "", why, out var ev)) return;
         if (why == CombatReleaseWhy.Escaped) { run.LastEscFoe = run.Ep.FoeId; run.LastEscAt = ev.At; }
+        int bad = 0; string err = "";
+        try { bad = AICombatEvents.RaiseReleased(ev, out err); } catch (Exception e) { bad = 1; err = e.GetType().Name; }
         if (ev.Fled && ev.FlightKind == CombatFleeCause.Unwinnable && ev.Why != CombatReleaseWhy.Down)
         {
             string foeKey = string.IsNullOrEmpty(ev.FlightFoe) ? "?" : ev.FlightFoe;
@@ -2107,14 +2316,21 @@ public static partial class AIBrain
             else
             {
                 long added = 0; bool failed = false;
-                bool unwInBase = AIWayLayer.Memory.InBase(ev.FlightX, ev.FlightY);
-                try { added = AIPlanner.AddEventRecord(EventRecord.CombatUnwinnableFled(foeKey, (int)Math.Round(ev.FlightX), (int)Math.Round(ev.FlightY), inBase: unwInBase), force: false); }
+                bool recorded = AIWayLayer.Memory.TryFindFledSpotNear(ev.FlightX, ev.FlightY, out float sx, out float sy);
+                bool unwInBase = AIWayLayer.Memory.InBase(sx, sy);
+                AIGoalCountSources.Current(out var server, out var player);
+                bool hasDest = MoveDest(server, player, out int2 dest, out _);
+                var policy = AIWayLayer.Memory.ResolveGoalFledPolicy(server, player, Goal.kind, DestApproachOn);
+                bool unwAvoided = recorded && !unwInBase && AIWayLayer.Memory.IsSpotAvoidedNow(sx, sy, Goal.kind, DestApproachOn,
+                    policy.hasAllyPos || hasDest, policy.hasAllyPos ? policy.allyX : dest.x,
+                    policy.hasAllyPos ? policy.allyY : dest.y, policy.followCloseIgnore);
+                try { added = AIPlanner.AddEventRecord(EventRecord.CombatUnwinnableFled(foeKey, (int)Math.Round(sx), (int)Math.Round(sy), inBase: unwInBase, noAvoid: !unwAvoided), force: false); }
                 catch (Exception e) { failed = true; AIPlayerSpikeMod.LogError("combat script: unwinnable flee report failed", e); }
                 if (added > 0)
                 {
                     if (run.UnwinnableReportAt.Count > 64) run.UnwinnableReportAt.Clear();
                     run.UnwinnableReportAt[foeKey] = ev.At;
-                    status = unwInBase ? "reported upward (in base)" : $"reported upward ({deferSec:F0}s avoid)";
+                    status = !unwAvoided ? "reported upward (no avoidance)" : $"reported upward ({deferSec:F0}s avoid)";
                 }
                 else
                 {
@@ -2123,8 +2339,6 @@ public static partial class AIBrain
             }
             AIPlayerSpikeMod.Log($"COMBAT-SCRIPT unwinnable-flee fight=#{run.Ep.FightN} foe={foeKey} at=({ev.FlightX:F0},{ev.FlightY:F0}) — {status}");
         }
-        int bad = 0; string err = "";
-        try { bad = AICombatEvents.RaiseReleased(ev, out err); } catch (Exception e) { bad = 1; err = e.GetType().Name; }
         AIPlayerSpikeMod.Log($"COMBAT-SCRIPT event released fight=#{run.Ep.FightN} e={run.Ep.FoeId} why={why} at={ev.At:F2} ({ev.X:F1},{ev.Y:F1}) moved={ev.Moved:F1} fled={(ev.Fled ? 1 : 0)} from={where}{(bad > 0 ? $" — {bad} handler(s) threw (swallowed): {err}" : "")}");
     }
 
@@ -2202,6 +2416,7 @@ public static partial class AIBrain
 
     private static bool CombatScriptCandidate(World server, Entity player, AICombatSense.Reads sense, CombatScriptRun run, float now, CombatScriptParams P)
     {
+        if (AIPrecisionTacticRuntime.SuppressThreat) return false;
         if (now - sense.LastHurtAt <= P.LightHitSeconds) return true;
         float range = Settings().combatRange;
         foreach (var f in sense.Foes)
@@ -2219,6 +2434,7 @@ public static partial class AIBrain
                     return true;
                 continue;
             }
+            if (AIPrecisionTacticClient.IsLure(EntityKey(f.E))) return true;
             if (f.TargetsMe && f.Dist <= range) return true;
             if (RangedOpenFoe(f, now)) return true;
             if ((f.Kind == null || !f.Kind.Boss) && AIWayLayer.Memory.InBase(f.Pos.x, f.Pos.z)) return true;
@@ -2337,7 +2553,7 @@ public static partial class AIBrain
     // whether the kind a downBy= names is a boss (1): the game facts, the game's own mark, the bosses fought by their own body
     private static int CombatScriptDownBoss(string downBy)
     {
-        if (!Enum.TryParse(downBy, out ObjectID dk)) return 0;
+        if (!Enum.TryParse(AICombatBoss.StripDownByPrefix(downBy), out ObjectID dk)) return 0;
         bool factBoss = AIGameFacts.Monster((int)dk, 0, out var dgm) == GameFactsHit.Found && dgm != null && dgm.isBoss == true;
         bool dbBoss = false;
         try
@@ -2348,7 +2564,7 @@ public static partial class AIBrain
             if (worldReady) dbBoss = PugDatabase.HasComponent<BossCD>(dk);
         }
         catch { }
-        return factBoss || dbBoss || AICombatBoss.IsSupported((int)dk) ? 1 : 0;
+        return factBoss || dbBoss || AICombatBoss.IsSupported((int)dk) || AICombatBoss.IsBossAttackObjectId((int)dk) ? 1 : 0;
     }
 
     // A down (AIVitals, the frame it is seen) with no combat round open: its own line, since no round line will tell it. Log only — no
@@ -2529,7 +2745,9 @@ public static partial class AIBrain
                 }
             }
             if (enemy.d > scanRange) continue;
+            bool lure = AIPrecisionTacticRuntime.IsLure?.Invoke(EntityKey(enemy.e)) == true;
             bool observedThreat = AIEdge.ObserveThreat(server, player, enemy.e, enemy.id, epos, enemy.d, range);
+            if (lure) observedThreat = true;
             if (observedThreat) AIApproachRules.ClearRangedQuiet(enemy.e);
             bool allowRangedMem = !taking;
             bool rangedOpen = !observedThreat && CombatScriptRangedOpen(enemy.e, now, allowRangedMem);
@@ -2547,6 +2765,7 @@ public static partial class AIBrain
                 if (!targetsMate) targetsMe = true;
             }
             bool pre = !targetsMe && AIApproachRules.IsPreStrike(enemy.e);
+            if (lure && !targetsMe) pre = true;
             if (targetsMe || pre) { run.Mine.Add(AICombatSense.ThreatOf(em, enemy.e, enemy.id)); run.MineEntity = enemy.e; run.MineFoes.Add(enemy.e); } else run.Others++;
             if (!targetsMe && !pre)
             {
@@ -2567,8 +2786,8 @@ public static partial class AIBrain
         _inCombat = AICombatChoices.Observe(server, run.Threats.Count > 0, now, "script");
         AICombatSense.Cur.ObserveCost.Add((System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
         AIGearSets.Judge(server, player, now);   // before the weapon of this fight is picked
-        // Clear recovery wait when worst targeting threat now satisfies RecoveryAllows.
-        if (run.RecoveryWait && run.MineFoes.Count > 0)
+        bool inFlight = run.St != null && AICombatDecide.IsRecoveryFlight(taking, run.St.FleeOrder, run.St.Fleeing);
+        if (run.RecoveryWait && run.MineFoes.Count > 0 && !inFlight)
         {
             try
             {
@@ -3197,11 +3416,14 @@ public static partial class AIBrain
         bool inDanger = false;
         if (nearNonBoss == null)
         {
-            if (AIWayLayer.Memory.InBase(sense.Me.x, sense.Me.z) || Goal.kind == GoalKind.Follow || !AIWayLayer.Memory.HasFledSpots) return false;
-            if (now - run.RespawnDangerCheckAt >= 0.5f)
+            if (AIWayLayer.Memory.InBase(sense.Me.x, sense.Me.z) || !AIWayLayer.Memory.HasFledSpots) return false;
+            var policy = AIWayLayer.Memory.ResolveGoalFledPolicy(server, player, Goal.kind, DestApproachOn);
+            if (policy.followCloseIgnore) return false;
+            if (Goal.kind == GoalKind.Follow || now - run.RespawnDangerCheckAt >= 0.5f)
             {
                 run.RespawnDangerCheckAt = now;
-                run.RespawnDangerCached = TryActiveDangerSpotLive(server, player, sense.Me.x, sense.Me.z, now, out run.RespawnDangerX, out run.RespawnDangerY, out run.RespawnDangerR);
+                run.RespawnDangerCached = TryActiveDangerSpotLive(server, player, sense.Me.x, sense.Me.z, now, out run.RespawnDangerX, out run.RespawnDangerY, out run.RespawnDangerR,
+                    policy.exemptNearDest, policy.allyX, policy.allyY);
             }
             inDanger = run.RespawnDangerCached;
         }
@@ -3343,6 +3565,7 @@ public static partial class AIBrain
         }
         if (cause == CombatEndCause.Down)
         {
+            run.ResetBossRetreat();
             if (st.BossAllowed && run.HasBossAttempt)
                 AICombatBossRead.NoteAttemptDown(run.BossAttemptId, run.BossAttemptArena, run.BossAttemptEntity);
             AICombatBossRead.ClearActiveBossStatus();

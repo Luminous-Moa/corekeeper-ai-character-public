@@ -872,8 +872,8 @@ public static class MemoryOreScene
             && wfgBody.Contains("PlanText = f.FarmPlanText ?? \"\"")
             && !wfgBody.Contains("AIFarm.") && !wfgBody.Contains("AIBasePlan.")
             && !farmSrc.Contains("ReportFields(") && farmSrc.Contains("internal static int KnownWaterCount => S.water.Count;")
-            && !basePlanFarm.Contains("FarmReportPart(") && basePlanFarm.Contains("public static string FarmReportText()")
-            && gather.Contains("F.FarmPlanText = AIBasePlan.FarmReportText(server);")
+            && !basePlanFarm.Contains("FarmReportPart(")
+            && RoslynRules.HasCall(RoslynRules.Parse("AIReportGather.cs"), "AIBasePlan.FarmReportText")
             && gather.Contains("F.FarmWaterKnown = AIFarm.KnownWaterCount;")
             && fourZone.Contains("AIReportWorld.FarmField(input.World, esc)")
             && !report.Contains("AIFarm.ReportFields(") && !report.Contains("AIBasePlan.FarmReportPart("),

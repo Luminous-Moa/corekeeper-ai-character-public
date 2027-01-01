@@ -87,7 +87,7 @@ public enum WayReason
 public enum FromRule { Fixed12, Scaled }
 
 // the facts of a flight (Core/AIWayMemory.Fled.cs)
-public sealed class FledFacts { public float X, Y; public int Flights; public float FirstAt, LastAt; public float DeferUntil = -1f; public CombatFleeCause Kind; public bool AteOnReturn, GateWasOpen, CommitCut; }
+public sealed class FledFacts { public float X, Y; public int Flights; public float FirstAt, LastAt; public float DeferUntil = -1f; public CombatFleeCause Kind; public bool HadDown, AteOnReturn, GateWasOpen, CommitCut; }
 
 // What a record is compared with now. Each piece has a 'not known' value; a piece compares only when known when noted and now
 public sealed class WayEvidence
@@ -579,7 +579,6 @@ public sealed partial class AIWayMemory
             _byId.Remove(r.Id);
             dropped++;
         }
-        _say = "";
         _saySpot = null;
         LastGate = false;
         DropDanger();

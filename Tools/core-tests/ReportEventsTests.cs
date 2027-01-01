@@ -1153,7 +1153,7 @@ public static class ReportEventsTests
 
         int iFarmTake = runBody.IndexOf("F.FarmFixNotes = AIBasePlan.FarmFixNotesTake(meId);", StringComparison.Ordinal);
         int iFarmTaken = runBody.IndexOf("F.FarmFixNotesTaken = F.FarmFixNotes != null && F.FarmFixNotes.Count > 0;", StringComparison.Ordinal);
-        int iFarmText = runBody.IndexOf("F.FarmPlanText = AIBasePlan.FarmReportText(server);", StringComparison.Ordinal);
+        int iFarmText = runBody.IndexOf("AIBasePlan.FarmReportText(", StringComparison.Ordinal);
         Check(iFarmTake >= 0 && iFarmTaken > iFarmTake && iFarmText > iFarmTaken,
             "T4 AIReportGather.Run orders FarmFixNotesTake -> FarmFixNotesTaken -> FarmReportText strictly");
 

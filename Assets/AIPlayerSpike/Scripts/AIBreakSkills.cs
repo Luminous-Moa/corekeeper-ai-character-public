@@ -540,7 +540,7 @@ public class BreakSkill : AISkill
             if (AvoidFled)
             {
                 int2 graveTile = AIBody.TileOf(p);
-                _walk.ZonesOverride = () => TunnelSkill.MergeAvoidZones(AIWalkStep.AvoidZonesFor?.Invoke(), TunnelSkill.ExtraAvoidZonesNowFor(server, player, graveTile));
+                _walk.ZonesOverride = () => TunnelSkill.MergeAvoidZones(AIWalkStep.AvoidZonesFor?.Invoke(), TunnelSkill.ExtraAvoidZonesNowFor(server, player, graveTile, graveApproach: true));
             }
             AIBrain.WakeEscortLeadersForGraveOpen(AIAgent.Cur);
         }
@@ -739,11 +739,11 @@ public class BreakSkill : AISkill
         if (!_walk.Active) _walk.Start(server, player, walkTarget, walkTol, now);
         bool arriveNow = useSafeStand ? math.distance(me.xz, (float2)SafeStand.Value) <= 0.35f : inReach;
         var st = _walk.Step(server, player, now, out var walkIn, arriveNow: arriveNow, holdSlot: _slot, directOk: useSafeStand ? (Func<bool>)(() => !meHazardous) : () => true, directDir: face);
-        if (st == WalkStatus.Moving && AvoidFled && _walk.ThroughZones && TunnelSkill.WalkPathCrossesActiveFled(server, player, SafeStand ?? AIBody.TileOf(tp), _walk, now))
+        if (st == WalkStatus.Moving && AvoidFled && _walk.ThroughZones && TunnelSkill.WalkPathCrossesActiveFled(server, player, SafeStand ?? AIBody.TileOf(tp), _walk, now, graveApproach: true))
         {
             _walk.Stop();
             int2 graveTile = AIBody.TileOf(tp);
-            long sig = AITravelRules.AvoidZonesHash(TunnelSkill.ExtraAvoidZonesNowFor(server, player, graveTile));
+            long sig = AITravelRules.AvoidZonesHash(TunnelSkill.ExtraAvoidZonesNowFor(server, player, graveTile, graveApproach: true));
             AIBrain.InvalidateMoveFledRound(graveTile, guardCancelled: true, fledSig: sig, now: now);
             return Finish(SkillStatus.Cancelled, "위험 구역을 피해 가는 무덤 접근 경로가 막힘", SkillEnd.None);
         }

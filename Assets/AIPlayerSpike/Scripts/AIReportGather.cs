@@ -59,6 +59,7 @@ internal sealed class ReportFacts
     public bool CanRecoverGrave;
     public List<PlaceBossFact> BossPlaces;
     public List<string> HuntTargets;
+    public List<string> TacticCodes;
     public bool CanSleep;   // can_do.sleep: a visible bed that is mine or free (AIBed.SleepBed)
     public bool CanExplore = true;
     public string ExploreNote = "";
@@ -286,7 +287,7 @@ internal static class AIReportGather
         F.BaseGone = AIFacilityBook.ReportLines(server);
         F.Farm = AIFarm.Take(server, player, AIBody.Pos(server, player));
         F.FarmLastSeen = AIFarmPlotBook.LastSeen(F.Farm, F.NowT);
-        F.CanFarmWhy = AIFarm.CanFarm(F.Farm);   // can_do.farm: CanFarm notes the farm worker waiting on the widening (AIBasePlan.FarmWidenLine)
+        F.CanFarmWhy = AIFarm.CanFarm(F.Farm, toolFacts: false);   // can_do uses only nullness; still note a worker waiting for widening
         F.BagFood = AIFood.InBag(server, player);
         F.CookSnap = AICook.CaptureReport(server, player, F.InvAll, F.BagFood.Count, F.O.hunger, F.Unix);
         try { F.Stations = AISmelt.KnownStations(server, player, record: true, reuseBaseFresh: true); }   // can_do.smelt and smelt_stations read it
@@ -325,6 +326,7 @@ internal static class AIReportGather
             F.CanExplore = true;
             F.ExploreNote = "";
         }
+        F.TacticCodes = AIBrain.GatherCanDoTacticCodes(server, player, F.NowT);
         Lap.Mark("rg.cando");
         F.SentChestHostGen = S._chestHostGen;
         AIShare.ChestSortTeamPrep(server, S.ChestHostEvent);
@@ -418,7 +420,7 @@ internal static class AIReportGather
         string meId = AIAgent.Cur?.Id ?? "";
         F.FarmFixNotes = AIBasePlan.FarmFixNotesTake(meId);
         F.FarmFixNotesTaken = F.FarmFixNotes != null && F.FarmFixNotes.Count > 0;
-        F.FarmPlanText = AIBasePlan.FarmReportText(server);
+        F.FarmPlanText = AIBasePlan.FarmReportText(server, player);
         F.FarmDeep = AIBasePlan.On ? AIBasePlan.FarmDeepStatus() : null;
         F.HubPolicy = AIHubPolicyGame.CaptureWorldFacts(server);
         F.FarmWaterKnown = AIFarm.KnownWaterCount;

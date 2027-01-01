@@ -141,13 +141,9 @@ public partial class FarmSkill : AISkill, ILifeResult, IFarmGame, IFailureFacts
                     var before = _selection.SourceItems[_sourceIndex];
                     _boundSlot = _sourceSlots[_sourceIndex];
                     if (!AIInventory.Read(server, player, _boundSlot, out var seed)) return ObjectID.None;
-                    int remaining = before.amount - _sourceUsed;
-                    if (remaining == 0)
-                    {
-                        if (seed.objectID != ObjectID.None && (!AIInventory.Identity(seed, before) || seed.amount != 0)) return ObjectID.None;
-                        _sourceIndex++; _sourceUsed = 0; continue;
-                    }
-                    return AIInventory.Identity(seed, before) && seed.amount == remaining ? seed.objectID : ObjectID.None;
+                    var stack = AIFarmSeedStack.Judge(AIInventory.Identity(seed, before), seed.amount, before.amount - _sourceUsed);
+                    if (stack == FarmSeedStack.Next) { _sourceIndex++; _sourceUsed = 0; continue; }
+                    return stack == FarmSeedStack.Use ? seed.objectID : ObjectID.None;
                 }
                 return ObjectID.None;
             }

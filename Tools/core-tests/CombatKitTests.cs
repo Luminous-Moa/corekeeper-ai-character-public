@@ -217,7 +217,7 @@ public static class CombatKitTests
             if (System.Text.RegularExpressions.Regex.IsMatch(Code(System.IO.File.ReadAllText(f).Replace("\r\n", "\n")), @"AICombatArms\.[A-Z]")) callers.Add(System.IO.Path.GetFileName(f));
         callers.Sort(StringComparer.Ordinal);
         string reinforce = Code(Src("AIMaintenance.Reinforce.cs"));
-        Program.Check(string.Join(",", callers) == "AIBrain.CombatScript.cs,AIBrain.StepScript.cs,AICombatBossRead.cs,AICombatRules.cs,AICombatScriptSkill.Boss.cs,AICombatScriptSkill.GuardApproach.cs,AICombatScriptSkill.Kit.cs,AICombatScriptSkill.Many.cs,AICombatScriptSkill.Shoot.cs,AICombatScriptSkill.cs,AIGearCalcFacts.cs,AIGearSets.cs,AIMaintenance.Reinforce.cs,AIPlanner.LowHp.cs,AIVitals.Facts.cs", "wiring: only the combat script's own files call AICombatArms (switch off: never reached) — and the step scripts' R3 (체력 먹기 2026-11-25) and low_hp (AIPlanner.LowHp.cs, also with the switch off), which read only the food heal numbers, and the gear a reinforcement of all takes (AIMaintenance.Reinforce.cs), which reads only the two quiet picks, and the gear sets (AIGearSets.cs), which count the unbroken ones of a weapon, and the gear calculator (AIGearCalcFacts.cs), which reads the ranged weapon the body picks and those it can shoot, and AIVitals.Facts.cs, which reads only the shared healing potion cooldown: " + string.Join(",", callers));
+        Program.Check(string.Join(",", callers) == "AIBrain.CombatScript.cs,AIBrain.StepScript.cs,AICombatBossRead.cs,AICombatRules.cs,AICombatScriptSkill.Boss.cs,AICombatScriptSkill.BossHoe.cs,AICombatScriptSkill.GuardApproach.cs,AICombatScriptSkill.Kit.cs,AICombatScriptSkill.Many.cs,AICombatScriptSkill.Shoot.cs,AICombatScriptSkill.cs,AIGearCalcFacts.cs,AIGearSets.cs,AIMaintenance.Reinforce.cs,AIPlanner.LowHp.cs,AIVitals.Facts.cs", "wiring: only the combat script's own files call AICombatArms (switch off: never reached) — and the step scripts' R3 (체력 먹기 2026-11-25) and low_hp (AIPlanner.LowHp.cs, also with the switch off), which read only the food heal numbers, and the gear a reinforcement of all takes (AIMaintenance.Reinforce.cs), which reads only the two quiet picks, and the gear sets (AIGearSets.cs), which count the unbroken ones of a weapon, and the gear calculator (AIGearCalcFacts.cs), which reads the ranged weapon the body picks and those it can shoot, and AIVitals.Facts.cs, which reads only the shared healing potion cooldown: " + string.Join(",", callers));
         Program.Check(System.Text.RegularExpressions.Regex.Matches(reinforce, @"AICombatArms\.").Count == 2 && reinforce.Contains("AICombatArms.Pick(") && reinforce.Contains("AICombatArms.PickRangedQuiet("), "wiring: the reinforcement's targets call the two picks that change and log nothing");
         string gearCalc = Code(Src("AIGearCalcFacts.cs"));
         Program.Check(System.Text.RegularExpressions.Regex.Matches(gearCalc, @"AICombatArms\.").Count == 2 && gearCalc.Contains("AICombatArms.PickRangedQuiet(") && gearCalc.Contains("AICombatArms.Shootable("), "wiring: the gear calculator calls the quiet ranged pick and the list of the weapons the body can shoot only");
@@ -316,6 +316,31 @@ public static class CombatKitTests
                 && bossSrc.Contains("AICombatArms.CanStageToHotbar(server, player, _bossFoodsCache[readyPotIdx].Slot, _st.WeaponSlot, otherWeaponSlot)")
                 && bossSrc.Contains("BossEmergencyBlockKind.HotbarFull"),
                 $"CanStageToHotbar & Boss HotbarFull wiring: toolsStageable={toolsStageable}, fullBlocked={fullBlocked}");
+            int hpDrop = bossSrc.IndexOf("myHp < _bossRecoveryCheckHp", StringComparison.Ordinal);
+            int eligible = bossSrc.IndexOf("HasReadyInstantPotionAtHp(_bossFoodsCache, myHp, myMaxHp, P, 0f", StringComparison.Ordinal);
+            int eatStep = bossSrc.IndexOf("var eat = EatStep(", StringComparison.Ordinal);
+            Program.Check(hpDrop >= 0 && eligible > hpDrop && eatStep > eligible
+                && bossSrc.Contains("eligibleAtHp && CanStageBossPotion(server, player, cdPotIdx)")
+                && bossSrc.Contains("if (finishPotionHold) _ceRuleAt = -99f;")
+                && bossSrc.Contains("AbortBossHoe(server, player, \"potion-cd-hold\")"),
+                "Boss recovery refreshes on damage and resumes eating on the cooldown boundary");
+        }
+
+        {
+            var hoe = new InventoryStamp(303, 2, 0, 99, 1, false);
+            var borrowed = new InventoryStamp(101, 4, 0, 6, 0, true);
+            var changed = new InventoryStamp(101, 4, 0, 5, 0, true);
+            var spareHoe = new InventoryStamp(404, 1, 0, 140, 1, false);
+            Program.Check(AICombatDecide.TempToolRestoreOk(default, default, hoe, 303, 2, false, out _)
+                && !AICombatDecide.TempToolRestoreOk(borrowed, default, hoe, 303, 2, false, out var occupied) && occupied == "bag-occupied"
+                && AICombatDecide.TempToolRestoreOk(borrowed, borrowed, hoe, 303, 2, false, out _)
+                && !AICombatDecide.TempToolRestoreOk(changed, borrowed, hoe, 303, 2, false, out var bag) && bag == "bag-mismatch"
+                && !AICombatDecide.TempToolRestoreOk(borrowed, borrowed, hoe, 303, 1, false, out var hot) && hot == "hot-mismatch"
+                && !AICombatDecide.TempToolRestoreOk(default, default, default, 303, 2, false, out _)
+                && AICombatDecide.TempToolRestoreOk(borrowed, borrowed, spareHoe, 303, 2, true, out _)
+                && !AICombatDecide.TempToolRestoreOk(changed, borrowed, spareHoe, 303, 2, true, out var moved) && moved == "bag-mismatch"
+                && !AICombatDecide.TempToolRestoreOk(borrowed, borrowed, spareHoe, 303, 2, false, out var other) && other == "hot-mismatch",
+                "F6-3. Restore empty or occupied tool loans only when the bag matches and the hand holds the original or a replacement hoe");
         }
     }
 }

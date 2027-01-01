@@ -270,11 +270,10 @@ public static partial class AIPlanner
         }
     }
 
-    // One member's report is built in a frame: the others' wait for the next frames as pending triggers (a host line to
-    // every member, /ai on for all, a fight that ends for several).
+    // Building a report and finishing an answer share one turn per frame across all members.
     private static int _reportFrame = -1;
     private static string _reportBy;
-    private static bool ReportTurnTaken => _reportFrame == Time.frameCount && _reportBy != AIAgent.Cur.Id;
+    private static bool ReportTurnTaken => _reportFrame == Time.frameCount;
 
     // 3-지연.md: timed for the frame profiler (AIFrameProf): building and sending the upper-LLM report in the game
     private static void Report(World server, Entity player, string trigger)
@@ -311,7 +310,7 @@ public static partial class AIPlanner
         {
             HoldTrigger(trigger, isReask, isBackoff);
             _retryAt = Time.realtimeSinceStartup;
-            AIPlayerSpikeMod.Log($"PLANNER: report '{trigger}' waits for the next frame ({_reportBy}'s was built in this one); waiting '{_pendingTrigger}'");
+            AIPlayerSpikeMod.Log($"PLANNER: report '{trigger}' waits for the next frame ({_reportBy ?? "another"} used frame {Time.frameCount}); waiting '{_pendingTrigger}'");
             return;
         }
         _reportFrame = Time.frameCount; _reportBy = AIAgent.Cur.Id;
@@ -363,7 +362,7 @@ public static partial class AIPlanner
             bool held = !AIRecords.Writer.IsDone(needBarrier);
             bool heldView = AIPlanRules.HeldView(S.Plan.IsHeld, AIBrain.Goal.IsReal);
             string planSource = AIPlanRules.PlanKey(S.Plan.Active, S.Plan.Source, heldView, S.Plan.Held?.Source);
-            string sentLine = $"PLANNER: report #{rid} sent trigger={trigger} rev={rev} reportChars={report.Length} buildMs={reportMs:F1}{buildExtra}";
+            string sentLine = $"PLANNER: report #{rid} sent trigger={trigger} rev={rev} reportChars={report.Length} frame={Time.frameCount} buildMs={reportMs:F1}{buildExtra}";
             d = new InFlightReport
             {
                 Req = req,
@@ -622,7 +621,9 @@ public static partial class AIPlanner
     private static void FinishAnswer(World server, Entity player, float now)
     {
         var d = S.Delivery;
-        if (d == null) return;
+        if (d == null || ReportTurnTaken) return;
+        _reportFrame = Time.frameCount;
+        _reportBy = AIAgent.Cur?.Id;
         S._inAnswer = true;
         try
         {

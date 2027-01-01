@@ -12,7 +12,7 @@ import * as A from './anthropic-api.mjs';
 import * as O from './openai-api.mjs';
 import * as G from './gemini-api.mjs';
 import * as D from './decision-api.mjs';
-import { redactorOf, secretValue } from './secrets.mjs';
+import { redactorOf, secretValue, readSecrets, secretsFile } from './secrets.mjs';
 import { bridgeHome, SETUP_DIR, resolveRuntimeCliDir } from './home.mjs';
 import { badLimit, BAD_LIMIT, DETAIL_MAX, RAW_MAX } from './result.mjs';
 import { entryOf, entryProblem, roleOf, waysOf, WAYS, DECISION_WAYS } from './table.mjs';
@@ -24,18 +24,32 @@ const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 // binary, as a path or [binary, ...arguments]; a fetch for the SDKs). log(obj): what check() found worth a line.
 export function createLlm({ table, secrets = {}, home = bridgeHome(), cliDir = resolveRuntimeCliDir({ ...process.env, AI_BRIDGE_HOME: home }, SETUP_DIR), log = () => {}, bins = {}, apiFetch, codexSeed = true } = {}) {
   const bin = { claude: bins.claude ?? C.claudeBin(cliDir), codex: bins.codex ?? X.codexBin(cliDir) };
-  const hide = redactorOf(secrets);
+  let curSecrets = secrets, hide = redactorOf(curSecrets);
+  const modified = () => fs.statSync(secretsFile(home), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  let stamp = modified(), refreshing = null;
+  async function refreshSecretsIfChanged() {
+    if (refreshing) return refreshing;
+    const next = modified();
+    if (next === stamp) return;
+    refreshing = readSecrets(home).then(async (data) => {
+      curSecrets = data;
+      hide = redactorOf(data);
+      await check(DECISION_WAYS);
+      stamp = next;
+    }).finally(() => { refreshing = null; });
+    return refreshing;
+  }
   const running = new Map();   // tag -> Set of AbortController
   const checked = new Map();   // way -> {ok, error, detail}
   const active = new Set();    // the call folders in use
-  const decisionKey = (way) => secretValue(secrets, D.SERVICES[way].secret);
+  const decisionKey = (way) => secretValue(curSecrets, D.SERVICES[way].secret);
 
   const ways = {
     'claude-cli': (o, cwd) => C.call({ ...o, bin: bin.claude, cwd, home }),
     'codex-cli': (o, cwd) => X.call({ ...o, bin: bin.codex, cwd, home, useSeed: codexSeed && !o.noSeed }),
-    'anthropic-api': (o) => A.call({ ...o, key: secretValue(secrets, 'anthropic_key'), cliDir, fetch: apiFetch }),
-    'openai-api': (o) => O.call({ ...o, key: secretValue(secrets, 'openai_key'), cliDir, fetch: apiFetch }),
-    'gemini-api': (o) => G.call({ ...o, key: secretValue(secrets, 'gemini_key'), fetch: apiFetch }),
+    'anthropic-api': (o) => A.call({ ...o, key: secretValue(curSecrets, 'anthropic_key'), cliDir, fetch: apiFetch }),
+    'openai-api': (o) => O.call({ ...o, key: secretValue(curSecrets, 'openai_key'), cliDir, fetch: apiFetch }),
+    'gemini-api': (o) => G.call({ ...o, key: secretValue(curSecrets, 'gemini_key'), fetch: apiFetch }),
     ...Object.fromEntries(DECISION_WAYS.map((way) => [way, (o) => D.call({ ...o, way, key: decisionKey(way), fetch: apiFetch })])),
   };
 
@@ -113,10 +127,10 @@ export function createLlm({ table, secrets = {}, home = bridgeHome(), cliDir = r
     } else if (way === 'codex-cli') {
       const p = X.binProblem(bin.codex);
       s = p ? fail('spawn', p) : null;
-    } else if (way === 'anthropic-api') s = secretValue(secrets, 'anthropic_key') ? null : fail('login', 'not logged in: Anthropic API 키 없음 — setup.cmd key anthropic');
-    else if (way === 'gemini-api') s = secretValue(secrets, 'gemini_key') ? null : fail('login', 'not logged in: Gemini API 키 없음 — setup.cmd key gemini');
+    } else if (way === 'anthropic-api') s = secretValue(curSecrets, 'anthropic_key') ? null : fail('login', 'not logged in: Anthropic API 키 없음 — setup.cmd key anthropic');
+    else if (way === 'gemini-api') s = secretValue(curSecrets, 'gemini_key') ? null : fail('login', 'not logged in: Gemini API 키 없음 — setup.cmd key gemini');
     else if (DECISION_WAYS.includes(way)) { const d = D.ready({ way, key: decisionKey(way) }); s = d.ok ? null : fail(d.error, d.detail); }
-    else s = secretValue(secrets, 'openai_key') ? null : fail('login', 'not logged in: OpenAI API 키 없음 — setup.cmd key openai');
+    else s = secretValue(curSecrets, 'openai_key') ? null : fail('login', 'not logged in: OpenAI API 키 없음 — setup.cmd key openai');
     return { way, ready: !s, error: s ? s.error : null, detail: s ? hide(s.detail) : '' };
   }
 
@@ -155,9 +169,9 @@ export function createLlm({ table, secrets = {}, home = bridgeHome(), cliDir = r
           const h = X.helperDirs(home);
           log({ event: 'codex_helpers', ...h });
         }
-      } else if (way === 'gemini-api') r = await G.ready({ key: secretValue(secrets, 'gemini_key') });
+      } else if (way === 'gemini-api') r = await G.ready({ key: secretValue(curSecrets, 'gemini_key') });
       else if (DECISION_WAYS.includes(way)) r = D.ready({ way, key: decisionKey(way) });
-      else r = await (way === 'anthropic-api' ? A : O).ready({ key: secretValue(secrets, way === 'anthropic-api' ? 'anthropic_key' : 'openai_key'), cliDir });
+      else r = await (way === 'anthropic-api' ? A : O).ready({ key: secretValue(curSecrets, way === 'anthropic-api' ? 'anthropic_key' : 'openai_key'), cliDir });
       r = { ok: !!r.ok, error: r.ok ? null : (r.error || 'login'), detail: hide(r.detail || '') };
       checked.set(way, r);
       res[way] = r;
@@ -181,5 +195,5 @@ export function createLlm({ table, secrets = {}, home = bridgeHome(), cliDir = r
     return p;
   }
 
-  return { call, open, cancel, status, wayStatus, check, versions, pruneSeeds };
+  return { call, open, cancel, status, wayStatus, check, refreshSecretsIfChanged, versions, pruneSeeds };
 }

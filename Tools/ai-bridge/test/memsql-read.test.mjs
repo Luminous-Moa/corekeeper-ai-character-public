@@ -6,7 +6,7 @@
 //   shadow   the answer from the files (the same turn), the database read and compared (G1 G2 G3 mismatch 0), mem_src file
 //   on       the answer from the database (mem_src db) and the same turn as the files'; rejected_shared and pre_line send the
 //            decision to the files (the heard lines are read for every decision)
-//   checks   stale (a line the database lacks: waited 4 x 250 ms) / gap / rejected / schema 3 / generation / missing / pre_b1
+//   checks   stale (a line the database lacks: waited 1 s in all) / gap / rejected / schema 3 / generation / missing / pre_b1
 //            send that decision only to the files; a gap or a rejected batch accepted by logs/memsql-gap-accept goes back to
 //            the database; the +2 exception only for the join's session_end or the Load's unknown end (B1 review S4)
 //   notes    the console line and the chat note (on: memdb_note) when the member's state changes, not on every decision
@@ -442,7 +442,7 @@ LINKS.spatial = LINKS.text = LINKS.heard = false;
 fs.appendFileSync(evFile, JSON.stringify({ id: 33, sess: 's2', t: 1795304000, play: 700, world, char: 'claude', kind: 'fight', run: null, ents: [], src: 'game', d: { secs: 1, enemies: { Slime: 1 } } }) + '\n');
 const t0 = Date.now(), st = await decide(), waited = Date.now() - t0;
 L = readLog().at(-1);
-ok(st.line.mem_src === 'file:stale' && L.fallback === 'stale' && L.checks.waited_ms === 1000 && L.checks.F === 33 && L.checks.D === 32 && waited >= 1000, `stale: D ${L.checks.D} < F ${L.checks.F}, read again 4 x 250 ms (${waited} ms), that decision from the files`);
+ok(st.line.mem_src === 'file:stale' && L.fallback === 'stale' && L.checks.waited_ms === 1000 && L.checks.F === 33 && L.checks.D === 32 && waited >= 1000, `stale: D ${L.checks.D} < F ${L.checks.F}, read again for 1 s in all (${waited} ms), that decision from the files`);
 ok(st.said.some((s) => /files fallback \(stale/.test(s)) && st.out.memdb_note === '[기억] Claude: 기억 DB를 못 읽어 파일 기억으로 답함(기억 DB가 뒤처짐: 1개)', `stale: said, and the note (${st.out.memdb_note})`);
 // review 사소-2: the same D stale again — the writer has stopped: no waiting, the files at once
 const t1 = Date.now(), stb = await decide(), waitedB = Date.now() - t1;

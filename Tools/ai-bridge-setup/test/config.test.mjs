@@ -41,12 +41,15 @@ fs.writeFileSync(cfgFile, JSON.stringify({ memTime: false }));
   }
   const dec = await run(['set', 'role:exploreDir', 'gemini-decision', 'gemini-decision-1']), decEntry = cfg().roles.exploreDir;
   const decBoss = await run(['set', 'role:bossTactic', 'liquid-decision', 'd1.3-ultra']), decBossEntry = cfg().roles.bossTactic;
+  const pt = await run(['set', 'role:precisionTactic', 'celeris-decision', 'celeris-1.1-decision', 'none']);
+  ok(pt.code === 0 && same(cfg().roles.precisionTactic, { way: 'celeris-decision', model: 'celeris-1.1-decision', effort: 'none' })
+    && (await run(['set', 'role:precisionTactic', 'claude-cli'])).code === 1, 'precisionTactic only accepts a decision way');
   const decMove = await run(['set', 'role:moveTactic', 'celeris-decision']), decMoveEntry = cfg().roles.moveTactic;
   const other = await run(['set', 'role:front', 'gemini-decision', 'gemini-decision-1']);
   ok(dec.code === 0 && same(decEntry, { way: 'gemini-decision', model: 'gemini-decision-1', effort: 'none' }) && dec.lines.some((l) => /^ {2}role:exploreDir +gemini-decision +gemini-decision-1 none$/.test(l))
     && decBoss.code === 0 && same(decBossEntry, { way: 'liquid-decision', model: 'd1.3-ultra', effort: 'none' }) && decBoss.lines.some((l) => /^ {2}role:bossTactic +liquid-decision +d1\.3-ultra none$/.test(l))
     && decMove.code === 0 && same(decMoveEntry, { way: 'celeris-decision', model: 'celeris-1.1-decision', effort: 'none' }) && decMove.lines.some((l) => /^ {2}role:moveTactic +celeris-decision +celeris-1\.1-decision none$/.test(l))
-    && other.code === 1 && /role:exploreDir·role:bossTactic·role:moveTactic에서만/.test(other.lines.join()), 'set role:exploreDir / role:bossTactic / role:moveTactic decision model (no effort): the way\'s effort; another role is refused', other.lines.join(' | '));
+    && other.code === 1 && /role:exploreDir·role:bossTactic·role:moveTactic·role:precisionTactic에서만/.test(other.lines.join()), 'set role:exploreDir / role:bossTactic / role:moveTactic decision model (no effort): the way\'s effort; another role is refused', other.lines.join(' | '));
   await run(['set', 'role:bossTactic', 'claude-cli', 'claude-haiku-5-5', 'low']);
   await run(['set', 'role:moveTactic', 'claude-cli', 'claude-haiku-5-5', 'low']);
   const back = await run(['set', 'role:exploreDir', 'claude-cli', 'claude-haiku-5-5']), again = await run(['set', 'role:exploreDir', 'claude-cli', 'claude-haiku-5-5', 'high']), keepEffort = await run(['set', 'role:exploreDir', 'claude-cli', 'claude-sonnet-5-5']);
@@ -78,7 +81,7 @@ fs.writeFileSync(cfgFile, JSON.stringify({ memTime: false }));
   const text = r.lines.join('\n');
   ok(r.code === 0 && text.includes('claude-cli: 실행 파일 2.1.335(확인된 판), 로그인 확인됨'), 'status: claude-cli line as INSTALL.md expects', text);
   ok(text.includes('codex-cli: 실행 파일 0.167.0-alpha.4.1(확인된 판), ChatGPT 로그인') && /openai-api: SDK \S+, 키 있음\(받은 날 2026-12-01\)/.test(text) && text.includes('anthropic-api: SDK') && text.includes('gemini-api: 내장 fetch, 키 없음') && text.includes('liquid-decision: 내장 fetch, 키 없음') && text.includes('celeris: 키 없음'), 'status: codex login, SDK versions, gemini-api built-in fetch, keys there or not');
-  ok(!text.includes('순정 확인') && !text.includes('예전 claude_token') && text.includes('모든 연결 준비됨') && r.lines.includes('심층:'), 'status: default config shows 심층:, no verify line, no legacy hint when clean, all ready');
+  ok(!text.includes('순정 확인') && !text.includes('예전 claude_token') && text.includes('모든 연결 준비됨') && text.includes('정밀행동 (role:precisionTactic): 비활성') && r.lines.includes('심층:'), 'status: default config shows 심층:, no verify line, no legacy hint when clean, all ready');
   ok(!text.includes(TOKEN) && !text.includes(OKEY), 'status: no secret value');
 
   // Legacy claude_token still in secrets.dat produces a cleanup hint (without printing the value)

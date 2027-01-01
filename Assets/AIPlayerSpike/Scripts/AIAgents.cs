@@ -47,7 +47,8 @@ internal static class AISlot
     public const int FarExplore = 28;      // AIFarExplore (walking to a far edge of the seen map)
     public const int BossTactic = 29;      // AIBossTacticClient (boss combat boundary/stall arbiter)
     public const int MoveTactic = 30;      // AIMoveTacticClient (movement boundary/stall arbiter)
-    public const int Count = 31;
+    public const int PrecisionTactic = 31;
+    public const int Count = 32;
 }
 
 public sealed class AIAgent
@@ -1169,6 +1170,7 @@ public class FollowSkill : AISkill
 
         var dig = new TunnelSkill(target, targetIsWall: false, openIsEnough: false, _name)
         {
+            AvoidFled = AIBrain.Goal.kind == GoalKind.Follow,
             NoExplosive = AIBrain.GatherScriptGoal || AIBrain.Goal.kind == GoalKind.Follow,
             WalkOnly = AIBrain.DestApproachWalkOnlyForBody
         };
@@ -1323,6 +1325,7 @@ public class FollowSkill : AISkill
                 {
                     _state.MarkTriedFast();
                     var fast = TunnelSkill.FastWalk(aim, _name);
+                    fast.AvoidFled = AIBrain.Goal.kind == GoalKind.Follow;
                     fast.StartTime = now;
                     fast.StartPos = me;
                     if (fast.Start(server, player, now))

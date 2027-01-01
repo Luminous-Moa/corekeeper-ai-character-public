@@ -708,6 +708,7 @@ public sealed class CombatScriptState : StepScriptState
     public float ShiftSeenSince = -1f, ShiftAt = -1f; public int CategoryShifts, DownShifts;
     public bool ShiftDeferredByDodge;
     public bool EscapedByHealth;
+    public bool EscapedByBossRetreat;
     public bool IsFleeingNow => Fleeing || FleeOrder || FleeRetry;
     public void ClearFleeReasons()
     {
@@ -863,6 +864,7 @@ public sealed class CombatScriptState : StepScriptState
         MyHitSum = 0; MyHitN = 0; EngageRule = ""; RetreatRule = ""; LeaveRule = ""; RetreatSaid = -1; HeldBackSaid = false; EngageNoted = false; HpAtFight = -1;
         EngageNoteKey = ""; EngageSeq = 0; EngageAt = -1f; EngageHits0 = 0; EngageKilledAt = -1f; EscapeHp = -1; EscapeHits = -1; EngageRetreatRule = ""; EngageLeaveRule = "";
         FleeOrder = false; Fleeing = false; RespawnEvacuate = false; FleeWhy = ""; FleePlanned = null; EscapedByHealth = false; ShiftDeferredByDodge = false; ClearFleeReasons();
+        EscapedByBossRetreat = false;
         BaseFoes.Clear(); BaseFight = false; BareHand = false;
         InstantPotionEating = false; LastInstantPotionAteAt = -99f;
         FightHasHpFrac = false; FightHpFrac = 1f; FightHasPotionCount = false; FightInstantPotionsLeft = 0; FightHasReadyInstantPotion = false; FightDownedAllies = 0;
@@ -894,6 +896,7 @@ public sealed class CombatScriptState : StepScriptState
         if (!NoThreatOnly)
         {
             EndedByEscape = false; EscapeWhy = ""; EscapeHp = -1; EscapeHits = -1;
+            EscapedByBossRetreat = false;
         }
         if (SafetyHeld) { SafetyHeld = false; Retakes++; Count("retake"); }
         CommitBody.ClearTransient();   // review-2d1a 좋음-3: the charge body starts its moves over at a (re)take; its counts stay (H15)
@@ -985,6 +988,7 @@ public sealed class CombatScriptState : StepScriptState
     // hook frame observes again (a new take, which judges the leave first); the Released(Escaped) event is sent as before.
     public void EscapeEnd(float now, string why = "", int hp = -1, int hits = -1)
     {
+        EscapedByBossRetreat = BossFlee || FleeByBoss;
         EscapedByHealth = FleeHealth;
         InCharge = false; Released = false; Waiting = false; SafetyHeld = false; HoldNoStrike = false;
         FleeOrder = false; Fleeing = false; RespawnEvacuate = false; FleeRetry = false; LeaveTaken = false; RetreatToEnd = false; BossFlee = false; RangedKiteOnly = false;
@@ -1362,13 +1366,13 @@ public static class AICombatScript
             if (ob.Safety == CombatSafety.NotYet)
             {
                 st.OkSince = -1f;
-                if (EscapeQuiet(st, i.Now, P))
+                if (EscapeQuiet(st, i.Now, P) && !st.EscapedByBossRetreat)
                 {
                     st.Waiting = true; st.WaitWhy = ob.SafetyWhy ?? ""; o.Waiting = true; o.Note = st.WaitWhy;
                     o.Handled = true;
                     return o;
                 }
-                if (i.HurtNow && !i.NoThreatCooling)
+                if (i.HurtNow && !i.NoThreatCooling && !st.EscapedByBossRetreat)
                 {
                     st.NoThreatOnly = true; st.NoThreatPromoting = false; st.Waiting = false; st.WaitWhy = "";
                     st.TakeOver(i.Now);
@@ -1643,7 +1647,7 @@ public static class AICombatScript
     // e96808fd 실기 결함 2: an enemy that hit me within HitTargetsMeSeconds targets me (whatever its target fields say)
     public static bool HitTargetsMe(bool read, float hitMeAgo, CombatScriptParams P) => read || hitMeAgo >= 0f && hitMeAgo <= P.HitTargetsMeSeconds;
     // Keep the same quiet interval after an escape even if combat mode has ended.
-    public static bool QuietAfterFight(CombatScriptState st, bool fightOn, float now, CombatScriptParams P) => !fightOn && EscapeQuiet(st, now, P);
+    public static bool QuietAfterFight(CombatScriptState st, bool fightOn, float now, CombatScriptParams P) => !fightOn && st != null && !st.EscapedByBossRetreat && EscapeQuiet(st, now, P);
 
     // 검수 4 S15: in that quiet after a HEALTH flight's escape the script may eat once (the no-waste food rule; eatenFor: the escape time
     // an eat was already tried for)

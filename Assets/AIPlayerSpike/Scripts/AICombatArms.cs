@@ -671,24 +671,47 @@ public static class AICombatArms
 
     // Moves a bag food slot into a temporarily borrowed hotbar slot when HotbarRoom finds no room.
     public static int ToHotbarTempEat(World server, Entity player, int from, int keep, int keep2, out InventoryStamp displacedStamp, out string swap)
+        => ToHotbarTemp(server, player, from, keep, keep2, false, out displacedStamp, out swap);
+
+    public static int ToHotbarTempTool(World server, Entity player, int from, int keep, int keep2, out InventoryStamp displacedStamp, out string swap)
+        => ToHotbarTemp(server, player, from, keep, keep2, true, out displacedStamp, out swap);
+
+    private static bool TryTempBuffer(World server, Entity player, out DynamicBuffer<ContainedObjectsBuffer> buf, out string note)
+    {
+        buf = default;
+        if (server == null || !server.IsCreated) { note = "no-world"; return false; }
+        var em = server.EntityManager;
+        if (player == Entity.Null || !em.Exists(player) || !em.HasBuffer<ContainedObjectsBuffer>(player)) { note = "no-player"; return false; }
+        buf = em.GetBuffer<ContainedObjectsBuffer>(player);
+        note = "";
+        return true;
+    }
+
+    private static void SwapTempSlots(EntityManager em, Entity player, DynamicBuffer<ContainedObjectsBuffer> buf, int hot, int bag)
+    {
+        var a = buf[hot]; var b = buf[bag];
+        AIQuickStack.SwapSlots(em, player, buf, hot, bag);
+        NoteSlotSwap(hot, a, bag, b);
+    }
+
+    private static int ToHotbarTemp(World server, Entity player, int from, int keep, int keep2, bool tool,
+        out InventoryStamp displacedStamp, out string swap)
     {
         displacedStamp = default;
         swap = "";
-        if (server == null || !server.IsCreated) return -1;
-        var em = server.EntityManager;
-        if (from < 0 || !em.Exists(player) || !em.HasBuffer<ContainedObjectsBuffer>(player)) return -1;
+        if (from < 0 || !TryTempBuffer(server, player, out var buf, out _)) return -1;
         if (from < 10) return from;
-        var buf = em.GetBuffer<ContainedObjectsBuffer>(player);
         if (from >= buf.Length || buf[from].objectID == ObjectID.None) return -1;
+        var em = server.EntityManager;
         int held = AIBody.HeldHotbarSlot(em, player);
         var bar = ReadHotbarSlots(buf);
-        int hot = AICombatDecide.HotbarTempEatRoom(bar, keep, keep2, held);
+        int hot = tool ? AICombatDecide.HotbarRoom(bar, keep, keep2, held, -1) : -1;
+        if (hot < 0) hot = AICombatDecide.HotbarTempEatRoom(bar, keep, keep2, held);
         if (hot < 0) return -1;
         var a = buf[hot]; var b = buf[from];
         displacedStamp = AIInventory.Stamp(a);
-        AIQuickStack.SwapSlots(em, player, buf, hot, from);
-        NoteSlotSwap(hot, a, from, b);
-        swap = $"temp-eat {b.objectID} bag{from}<->hot{hot} ({a.objectID})";
+        SwapTempSlots(em, player, buf, hot, from);
+        swap = $"temp-{(tool ? "tool" : "eat")} {b.objectID} bag{from}<->hot{hot} ({a.objectID})";
         return hot;
     }
 
@@ -709,19 +732,30 @@ public static class AICombatArms
 
     // Restores a temporarily displaced hotbar item after verifying both slots via InventoryStamp.
     public static bool RestoreTempEatSlot(World server, Entity player, int hotbarSlot, int bagSlot, in InventoryStamp expectedDisplaced, ObjectID foodId, int foodVar, out string note)
+        => RestoreTempSlot(server, player, hotbarSlot, bagSlot, expectedDisplaced, foodId, foodVar, false, out note);
+
+    public static bool RestoreTempToolSlot(World server, Entity player, int hotbarSlot, int bagSlot, in InventoryStamp expectedDisplaced, ObjectID toolId, int toolVar, out string note)
+        => RestoreTempSlot(server, player, hotbarSlot, bagSlot, expectedDisplaced, toolId, toolVar, true, out note);
+
+    private static bool RestoreTempSlot(World server, Entity player, int hotbarSlot, int bagSlot,
+        in InventoryStamp expectedDisplaced, ObjectID id, int variation, bool tool, out string note)
     {
-        note = "";
-        if (server == null || !server.IsCreated) { note = "no-world"; return false; }
-        var em = server.EntityManager;
-        if (player == Entity.Null || !em.Exists(player) || !em.HasBuffer<ContainedObjectsBuffer>(player)) { note = "no-player"; return false; }
-        var buf = em.GetBuffer<ContainedObjectsBuffer>(player);
-        if (hotbarSlot < 0 || hotbarSlot >= 10 || hotbarSlot >= buf.Length || bagSlot < 10 || bagSlot >= buf.Length) { note = "slot-range"; return false; }
+        if (!TryTempBuffer(server, player, out var buf, out note)) return false;
+        if (hotbarSlot < 0 || hotbarSlot >= 10 || hotbarSlot >= buf.Length || bagSlot < 10 || bagSlot >= buf.Length)
+        {
+            note = "slot-range";
+            return false;
+        }
         var curBag = AIInventory.Stamp(buf[bagSlot]);
         var curHot = AIInventory.Stamp(buf[hotbarSlot]);
-        if (!AICombatDecide.TempEatRestoreOk(curBag, expectedDisplaced, curHot, (int)foodId, foodVar, out string why)) { note = why; return false; }
-        var a = buf[hotbarSlot]; var b = buf[bagSlot];
-        AIQuickStack.SwapSlots(em, player, buf, hotbarSlot, bagSlot);
-        NoteSlotSwap(hotbarSlot, a, bagSlot, b);
+        if (tool)
+        {
+            // A broken hoe can be replaced in the same slot by a different grade.
+            bool hotIsSameToolType = AIInventory.Info(buf[hotbarSlot])?.objectType == ObjectType.Hoe;
+            if (!AICombatDecide.TempToolRestoreOk(curBag, expectedDisplaced, curHot, (int)id, variation, hotIsSameToolType, out note)) return false;
+        }
+        else if (!AICombatDecide.TempEatRestoreOk(curBag, expectedDisplaced, curHot, (int)id, variation, out note)) return false;
+        SwapTempSlots(server.EntityManager, player, buf, hotbarSlot, bagSlot);
         note = $"restored {(ObjectID)expectedDisplaced.Id} bag{bagSlot}->hot{hotbarSlot}";
         return true;
     }
@@ -809,6 +843,25 @@ public static class AICombatArms
         }
         catch { return 0f; }
     }
+
+    public static void ReadHoeCooldown(World server, Entity player, out uint startTick, out float cooldownLeft)
+    {
+        startTick = 0;
+        cooldownLeft = 0f;
+        if (server == null || !server.IsCreated || player == Entity.Null) return;
+        var em = server.EntityManager;
+        if (!em.Exists(player) || !em.HasBuffer<SyncedPlayerSharedCooldownTimersCD>(player)) return;
+        if (!AIMotion.TryServerTick(server, out var tick)) return;
+        uint rate = AIMotion.TickRate(server);
+        var timers = em.GetBuffer<SyncedPlayerSharedCooldownTimersCD>(player, true);
+        int idx = (int)SyncedSharedCooldownType.HoeSlot;
+        if (idx >= timers.Length) return;
+        var timer = timers[idx].cooldown;
+        startTick = timer.startTick.SerializedData;
+        if (timer.isRunning && rate > 0)
+            cooldownLeft = Math.Max(0, (int)timer.targetTicks - timer.GetElapsedTicks(tick)) / (float)rate;
+    }
+
     // Returns true when live Poisoned reduces all healing (instant and over-time) to 25% without poison immunity.
     public static bool IsPoisonedHealingReduced(World server, Entity player)
     {

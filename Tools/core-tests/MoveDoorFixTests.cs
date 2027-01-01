@@ -306,7 +306,7 @@ public static class MoveDoorFixTests
             && !AIDoorPass.ReachedOrBeside(new HashSet<(int x, int y)> { (1, 1) }, 0, 0) && !AIDoorPass.ReachedOrBeside(null, 0, 0), "MDF2 ReachedOrBeside: the tile or a 4-neighbour (StandReachable's form), not a diagonal");
         // the wiring: the root choices ask DoorReachable after the shared reach; the shared flood (and its walk lengths) is as before
         string g = Src("AIBrain.Candidates.Gather.cs"), c = Src("AIBrain.Candidates.cs"), lp = Src("AIBrain.Loop.Build.cs");
-        Check(g.Contains("if (k == curKey || !(Reachable(r.t) || StandReachable(r.t) || DoorReachable(r.t))) continue;") && System.Text.RegularExpressions.Regex.Matches(g + c, @"DoorReachable\(").Count == 2,
+        Check(g.Contains("if (k == curKey || !(Reachable(r.t) || StandReachable(r.t) || DoorReachable(r.t))) continue;") && System.Text.RegularExpressions.Regex.Matches(g + c, @"DoorReachable\(").Count == 3,
             "MDF2 Roots: a root is offered when the shared reach or DoorReachable reaches it — DoorReachable is asked only there");
         Check(c.Contains("bool DoorReachable(int2 t) { if (doorReach == null) doorReach = ReachableInViewDoors(tr, o, me, objB); return AIDoorPass.ReachedOrBeside(doorReach, t.x, t.y); }")
             && c.Contains("reach = ReachableInView(tr, o, me, objBlocked);\n            doorReach = null;"),

@@ -9,7 +9,7 @@ using System.Linq;
 
 public static class FarmPlanTests
 {
-    public static void Run() { Rules(); RootSpreads(); RootSpreadFlow(); Text(); ToolCases(); G6Wall6(); ToolCheck(); Grounds(); Fit(); FitLines(); ApplyFit(); Triggers(); FirstField(); FirstFieldWait(); FarmDone(); CutWhy(); NotKnown(); FailRest(); RiseOnly(); LazySeen(); F6Rest(); StaleLast(); HostRefused(); UnfitFact(); MemberAsk(); MemberAskSame(); MemberAskWiring(); StuckNoRoom(); LiveFixWiring(); EmptyWordsRange(); EndsSeen(); LetGo(); ExpandRules(); DeepDataRoundTrip(); ApplyDesignCarryover(); UrgentExpandAndBlockLoop(); FarmDeepAcceptAndConsumed(); FarmExpandDoneF10(); ReviewGate2Fixes(); }
+    public static void Run() { Rules(); PlantedSeeds(); RootSpreads(); RootSpreadFlow(); Text(); ToolCases(); G6Wall6(); ToolCheck(); Grounds(); Fit(); FitLines(); ApplyFit(); Triggers(); FirstField(); FirstFieldWait(); FarmDone(); CutWhy(); NotKnown(); FailRest(); RiseOnly(); LazySeen(); F6Rest(); StaleLast(); HostRefused(); UnfitFact(); MemberAsk(); MemberAskSame(); MemberAskWiring(); StuckNoRoom(); LiveFixWiring(); EmptyWordsRange(); EndsSeen(); LetGo(); ExpandRules(); DeepDataRoundTrip(); ApplyDesignCarryover(); UrgentExpandAndBlockLoop(); FarmDeepAcceptAndConsumed(); FarmExpandDoneF10(); ReviewGate2Fixes(); }
 
     // 밭 공용 T11: the fact of seeds that fit no plan tile also when the plan is all tilled and planted (Left 0) and the member's seeds
     // are past it — seeds of other crops (BombPepperSeed 1 tile done, HeartBerrySeed in hand) or more of its own crop; plan tiles left
@@ -112,8 +112,17 @@ public static class FarmPlanTests
         var r = FarmRec(); r.Farm = new BasePlanFarm { Unix = 100, Total = 10 }; r.Farm.Crops.Add(new BasePlanCrop { Seed = "HeartBerrySeed", Tiles = 10 });
         w.Set.Put(r);
         var seeds = new[] { "CarrockSeed", "HeartBerrySeed" };
+        var beforeHarvest = SeenOf("HeartBerrySeed");
+        beforeHarvest.AddPlanSeeds(new FarmPlanInput { FarmRoom = 10 }, new[]
+        {
+            new FarmSeedFact { Seed = "HeartBerrySeed", Bag = 1, Planted = 2 },
+            new FarmSeedFact { Seed = "CarrockSeed", Planted = 3 },
+            new FarmSeedFact { Seed = "SunSeed" },
+        });
+        Program.Check(beforeHarvest.Seeds.Count == 2 && seeds.All(beforeHarvest.Seeds.Contains),
+            "F8 includes a planted-only crop alongside stock once and ignores an extinct crop");
         long none = w.B.MemberAskedAgo("base", 100, seeds, w.Unix);
-        var t1 = w.B.FarmMemberAsk(r, w.Look, w.Now, w.Unix, "gemini", seeds, out var e1);
+        var t1 = w.B.FarmMemberAsk(r, w.Look, w.Now, w.Unix, "gemini", beforeHarvest.Seeds, out var e1);
         long open = w.B.MemberAskedAgo("base", 100, seeds, w.Unix);
         var d = BasePlanFlowTests.Judge(w, "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":12,\"why\":\"체력\"}],\"keep_seeds\":[],\"why\":\"t\"}");
         var rec = w.B.Done(w.Set, d, w.Look, w.Unix);
@@ -207,16 +216,27 @@ public static class FarmPlanTests
         string planner = Src("AIPlanner.cs"), replan = Src("AIPlanner.ReplanAfterAnswer.cs");
         int plantAt = farm.IndexOf("            case \"plant\":", StringComparison.Ordinal), waterAt = farm.IndexOf("            case \"water\":", StringComparison.Ordinal);
         int leaveAt = farm.IndexOf("AIFarmSeedGround.LeaveOut(w, p, AIFarmSeedGround.SeedOf(request.Item), tiles, wet, out _);", StringComparison.Ordinal);
-        bool seed = plantAt > 0 && leaveAt > plantAt && leaveAt < waterAt && farm.Contains("{AIFarmSeedGround.EmptyWords(w, p, request.Item, snap, t => InWhere(t, request.Where) && InWhere(t, upper))})")
-                    && ground.Contains("return AIFarmGroundWords.EmptyWords(list, (x, y) => inRange(new int2(x, y)), grounds, snap.seedsBag, mine => Note(w, p, itemKey, mine, snap));")
+        var farmTree = RoslynRules.Parse("AIFarm.cs");
+        var words = RoslynRules.FindMethod(RoslynRules.Parse("AIFarmSeedGround.cs"), "EmptyWords");
+        bool seed = plantAt > 0 && leaveAt > plantAt && leaveAt < waterAt
+                    && RoslynRules.HasCall(RoslynRules.FindMethod(farmTree, "EmptyFacts"), "AIFarmSeedGround.EmptyWords")
+                    && RoslynRules.HasCall(words, "AIFarmGroundWords.EmptyWords") && RoslynRules.HasMemberAccess(words, ".Within") && RoslynRules.HasCall(words, "Note")
                     && ground.Contains("if (grounds == null || tiles.Count == 0) return 0;") && ground.Contains("tiles.RemoveAll(t => !g.Contains(((Tileset)tr.Top(t).tileset).ToString()))")
                     && plan.Contains("public static List<string> SeedGrounds(World server, Entity player, ObjectID seed)") && plan.Contains("return _seedUnread.Contains(seed) || g == null || g.Count == 0 ? null : g;");
+        var done = RoslynRules.FindMethod(farmTree, "GoalDone");
+        var refusal = RoslynRules.FindMethod(farmTree, "FarmRefusal");
+        var bookTree = RoslynRules.Parse("AIFarmPlotBook.cs");
+        var planWait = RoslynRules.FindMethod(bookTree, "PlanWait");
         bool away = book.Contains("s?.plan != null && s.plan.EndsSeen(s.ripe.Count, s.dry.Count, fieldSeen) && AIFarmRoots.ToCut(s).Count == 0;") && book.Contains("public static bool Away(AIFarm.Snap s) => s != null && BaseAt(AIBody.TileOf(s.me)) < 0;")
                     && book.Contains("if (s == null || s.plan != null || s.zoneOnly != null || !Away(s)) return false;")
-                    && farm.Contains("if (AIFarmPlotBook.PlanEnds(s, FieldSeen(s)))\n        {\n            string unfit = AIFarmPlotBook.PlanWait(s);")
-                    && farm.Contains("if (s.plan != null) return !AIFarmPlotBook.PlanEnds(s, FieldSeen(s)) ? null :") && !farm.Contains("AIFarmPlotBook.HostField(") && farm.Contains("(AIFarmPlotBook.PlanWait(s) is string unfit ? \" — \" + unfit : \"\")")
+                    && RoslynRules.HasCall(done, "AIFarmPlotBook.PlanEnds") && RoslynRules.HasCall(refusal, "AIFarmPlotBook.PlanEnds")
+                    && !farm.Contains("AIFarmPlotBook.HostField(")
                     && !farm.Contains("AIFarmPlotBook.SeedsUnfit(") && !farm.Contains("s.plan.Ends(");
-        bool wait = book.Contains("if (widen != \"\") return widen; }\n        if (s.plan.GroundFixLeft > 0 && s.plan.GroundTodo == 0 && !string.IsNullOrEmpty(s.plan.GroundFixBlockedWhy))\n            return $\"바닥 고르기 남은 {s.plan.GroundFixLeft}칸을 지금 할 수 없음({s.plan.GroundFixBlockedWhy})\";\n        return SeedsUnfit(s);") && book.Contains("string wait = PlanWait(s) ?? \"\";");
+        bool wait = RoslynRules.HasCall(done, "AIFarmPlotBook.PlanWait") && RoslynRules.HasCall(refusal, "AIFarmPlotBook.PlanWait")
+                    && RoslynRules.HasCall(RoslynRules.FindMethod(bookTree, "RoomFact"), "PlanWait")
+                    && RoslynRules.HasMemberAccess(planWait, ".GroundFixNoShovel")
+                    && RoslynRules.HasCall(planWait, "AIFarmGroundFixRun.ShovelFact")
+                    && RoslynRules.HasCall(planWait, "AIBasePlan.FarmWidenLine") && RoslynRules.HasCall(planWait, "SeedsUnfit");
         // the let-go is where the plan is set (after the overlap keep and the limit owner's ask-again return) and before a hold is applied
         int effectAt = planner.IndexOf("var replanEffect = ReplanLetGo.Effect(a.decision, act == StaleAction.TalkOnly, refusedAll, holdMeaning == HoldMeaning.Stop);", StringComparison.Ordinal);
         int holdAt = planner.IndexOf("            LetGoReplanOfOldGoal(replanEffect);\n            ApplyHold(", StringComparison.Ordinal);
@@ -232,7 +252,7 @@ public static class FarmPlanTests
                      && !Src("AIExpedition.cs").Contains("EventRecord.ReplanRareOpportunity(")
                      && !Src("AIExpedition.cs").Contains("유효한 현장 행동은 계속 판단.");
         bool groundRe = plan.Contains("else if (!t.Known) { _groundFailed = t; _groundRetryAt = tick + 60_000L; }")
-                      && farm.Contains("string seedGroundNote = g.mode == \"plant\" ? AIFarmSeedGround.Note(server, player, request.Item, snap.bare.FindAll(t => area.Contains(t)), snap) : \"\";");
+                      && RoslynRules.HasCall(RoslynRules.FindMethod(farmTree, "AreaJudge"), "AIFarmSeedGround.Note");
         bool stall = ground.Contains("foreach (var t in AIFarm.HoeTiles(w, p, snap))") && farm.Contains("internal static List<int2> HoeTiles(World server, Entity player, Snap snap) => NewPlotTiles(server, player, snap.me, int.MaxValue, out _, snap);")
                      && ground.Contains("if (snap?.plan != null && !snap.plan.IsPlanSeed(seed.ToString()))") && ground.Contains("AIFarmGroundWords.OutOfPlan(n, cut, seed.ToString(), grounds, AIFarmPlotBook.AskAgain(new[] { seed.ToString() }))") && !ground.Contains("AIShareBases.MainAt(");
         Program.Check(seed && away && wait && letGo && groundRe && stall, $"FARMPLAN F8 fix wiring: a named seed on its ground only, the words name it, the area plant step's too ({seed} {groundRe}); the end once the field is seen, inside a wide base too; outside the base walk ({away}); one PlanWait ({wait}); the old goal's replan let go where the plan is set or a hold stops, the free requests marked ({letGo}); the seed ground words count the hoe step's own tiles, a seed out of the plan gets how to ask ({stall})");
@@ -900,6 +920,38 @@ public static class FarmPlanTests
         var view = FarmPlanView.Make(vi);
         Program.Check(view.Want == 1 && view.Room == 10 && view.Left == 10 && view.Hoe.Count == 10,
             $"FARMPLAN check (밭 10칸 이상): 1 seed on a 10-tile plan — Want {view.Want} (the seeds), the hoe's candidates the plan's room tiles ({view.Hoe.Count})");
+    }
+
+    static void PlantedSeeds()
+    {
+        const string raw = "{\"crops\":[{\"seed\":\"CarrockSeed\",\"tiles\":10}],\"beds\":[{\"seed\":\"CarrockSeed\",\"ground\":\"Stone\",\"rects\":[[0,0,9,0]]}]}";
+        var fit = new FarmFit { Known = true };
+        fit.SeedGrounds["CarrockSeed"] = new List<string> { "Stone" };
+        for (int x = 0; x < 10; x++)
+            fit.Zone.Add(new FarmZoneTile { X = x, Y = 0, Code = 'p', Ground = "Stone", CropSeed = "CarrockSeed" });
+        var input = new FarmPlanInput { FarmRoom = AIFarmPlanFacts.Room(fit, true) };
+        var seed = new FarmSeedFact { Seed = "CarrockSeed", Crop = "Carrock", Planted = 10 };
+        AIFarmPlanFacts.Fill(seed, fit);
+        if (input.CanPlan(seed)) input.Seeds.Add(seed);
+        var v = AIFarmPlanRules.Check(input, raw);
+        var beds = AIFarmBeds.Valid(v.Beds, v, fit, v.Warnings);
+        Program.Check(seed.Count == 0 && seed.GroundOk == 10 && input.Seeds.Count == 1
+            && v.Result == FarmPlanVerdict.Kind.Accept && v.Crops.Single().seed == seed.Seed
+            && beds.Single().Seed == seed.Seed && v.Warnings.Count == 0
+            && AIFarmPlanRules.Prompt(input, fit).Contains("구역당 최대 16개"),
+            "FARMPLAN planted crop with no spares keeps its ground, crop and bed");
+
+        input.Previous.Add((seed.Seed, 10));
+        seed.Planted = 0;
+        var gone = AIFarmPlanRules.Check(input, raw);
+        Program.Check(!input.CanPlan(seed) && gone.Crops.Count == 0 && gone.Result == FarmPlanVerdict.Kind.AskAgain
+            && gone.Warnings.Exists(w => w.Contains("모르는 씨앗")) && AIFarmBeds.Valid(gone.Beds, gone, fit, null).Count == 0,
+            "FARMPLAN fully read field rejects an extinct crop even in stale input");
+        fit.ZoneKnown = false;
+        input.FarmRoom = AIFarmPlanFacts.Room(fit, true);
+        Program.Check(input.CanPlan(seed) && !input.CanPlan(new FarmSeedFact { Seed = "BloatOatSeed" })
+            && AIFarmPlanRules.Check(input, raw).Result == FarmPlanVerdict.Kind.Accept,
+            "FARMPLAN unread field protects only previous crops with no stock or observed plants");
     }
 
     static void RootSpreads()
@@ -1640,14 +1692,15 @@ public static class FarmPlanTests
 
         // 5) ApplyFarm preserves v.Warnings -> LastWarnings and inherits LastF10Hash; PrevBeds carries done + zone filter; dig_off localized
         var warnIn = Input();
+        string spacedRects = string.Join(",", Enumerable.Range(0, 17).Select(x => $"[{2*x},0,{2*x},0]"));
         var warnVerdict = AIFarmPlanRules.Check(warnIn,
-            "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":10}],\"beds\":[{\"seed\":\"HeartBerrySeed\",\"ground\":\"Dirt\",\"rects\":[[0,0,1,0],[2,0,3,0],[4,0,4,0],[5,0,5,0],[6,0,6,0]]}],\"keep_seeds\":[],\"why\":\"ok\"}", 1);
+            "{\"crops\":[{\"seed\":\"HeartBerrySeed\",\"tiles\":10}],\"beds\":[{\"seed\":\"HeartBerrySeed\",\"ground\":\"Dirt\",\"rects\":[" + spacedRects + "]}],\"keep_seeds\":[],\"why\":\"ok\"}", 1);
         var r5 = FarmRec();
         r5.Farm = new BasePlanFarm { Unix = 100, Total = 10, LastF10Hash = "1234567890abcdef" };
         var applyWarn = AIBasePlanFlow.ApplyFarm(r5, warnVerdict, "h", 200, FitOf());
         bool warnAndF10Ok = warnVerdict.Warnings.Count > 0
-            && applyWarn.Exists(x => x.Contains("앞 4개만 씀"))
-            && r5.Farm.LastWarnings.Exists(x => x.Contains("앞 4개만 씀"))
+            && applyWarn.Exists(x => x.Contains("앞 16개만 씀"))
+            && r5.Farm.LastWarnings.Exists(x => x.Contains("앞 16개만 씀"))
             && r5.Farm.LastF10Hash == "1234567890abcdef";
 
         // PrevBeds done & zone filter in FarmSnapshotData.ToJson()

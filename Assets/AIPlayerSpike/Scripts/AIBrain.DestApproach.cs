@@ -510,7 +510,8 @@ public static partial class AIBrain
     {
         if (cur == null) return false;
         if (cur is InventorySkill || cur is CraftSkill || cur is SmeltSkill
-            || cur is PlaceSkill || cur is PlaceTilesSkill || cur is CookSkill)
+            || cur is PlaceSkill || cur is PlaceTilesSkill || cur is CookSkill
+            || (cur is HoeFloorSkill && !(cur.Key ?? "").StartsWith(MoveRunState.MoveHoeKeyHead, StringComparison.Ordinal)))
             return true;
         if (cur is WaitSkill)
         {
@@ -682,6 +683,8 @@ public static partial class AIBrain
                     CraftScriptPlaceFails(), CraftScriptParams.For(AIAgent.Cur.Id).PlaceTileFails);
             case GoalKind.Pickup:
                 return AIPlaceGoal.EvaluatePickupApproach(server, player, obs, Goal, stickyTargetKey);
+            case GoalKind.ClearFloor:
+                return AIClearFloor.EvaluateApproach(server, player, obs, Goal, stickyTargetKey);
             case GoalKind.Cook:
                 return AICook.EvaluateCookApproach(server, player, obs, Goal, stickyTargetKey, hasPlanWait, IsDestApproachExhausted,
                     () => HasBagPlaceSpotAlternative(server, player, ObjectID.CookingPot));

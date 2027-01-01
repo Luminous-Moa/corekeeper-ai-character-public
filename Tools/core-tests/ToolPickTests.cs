@@ -68,6 +68,13 @@ public static class ToolPickTests
 
         // 7. the words' damage is the build's (the same tool and estimate as the tool-short mark)
         string facts = Src("AIToolFacts.cs");
+        var shovel = new ToolOption { Id = "CopperShovel", Score1 = 30, PlaceWords = "station:CopperWorkbench", Mats = M(("CopperBar", 2, 1)) };
+        string shovelWords = AIToolPick.MissingWords(ToolKind.Shovel, shovel, "", "", "WoodShovel", "수리대 있음", head: false);
+        Program.Check(AIToolPick.KindWord(ToolKind.Shovel) == "삽"
+            && AIToolPick.MissingWords(ToolKind.Shovel, null, "", "", "", "") == "삽 없음 — 만들 곳이 있는 삽 레시피 없음"
+            && shovelWords == "지금 만들 수 있는 가장 좋은 삽: CopperShovel(만드는 곳 station:CopperWorkbench) 재료 CopperBar 1/2 모자람 1; 가방의 WoodShovel은(는) 망가짐(내구도 0) — 수리대 있음"
+            && RoslynRules.HasCall(RoslynRules.FindMethod(RoslynRules.Parse("AIToolFacts.cs"), "Score"), "AIFarmGroundFixRun.ShovelDamage"),
+            $"TOOLPICK-6b shovel kind, digging score and craft/repair facts: {shovelWords}");
         string mining = Body(facts, "internal static string MiningShort(");
         Program.Check(mining.Contains("AITunnel.PlannedDamage(server, player, out _, out _, out string tool)") && !mining.Contains("BestMiningFor"),
             "TOOLPICK-7 MiningShort reads the tool and damage through AITunnel.PlannedDamage");

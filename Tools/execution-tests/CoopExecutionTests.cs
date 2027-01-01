@@ -35,6 +35,9 @@ public static class CoopExecutionTests
         ScenarioProximityArrivalAndHysteresis(check);
         ScenarioNoAutoProgressOrBlockedWakes(check);
         ScenarioActiveNotify(check);
+        ScenarioSmartNotifyPingPongAndFollowGuard(check);
+        ScenarioSmartNotifyDeferredOutcomes(check);
+        ScenarioHeldNonUrgentNotifiedDeferred(check);
         ScenarioDownActiveEscort(check);
         ScenarioHeldNearDiscarded(check);
         ScenarioEscortGraveLinkSafety(check);
@@ -391,6 +394,344 @@ public static class CoopExecutionTests
         }
     }
 
+    private static string ActiveEscort(AIAgent owner, params AIAgent[] partners)
+    {
+        var board = AIPlanner.CoopBoardForTests;
+        var online = AIPlanner.CoopOnlineForTest;
+        string id = board.TryApply(owner.Id, owner.Name, new CoopOpRequest
+            { Op = CoopOpKind.Open, Kind = CoopKind.Escort, What = "동행", Need = partners.Length }, online, 1f).RequestId;
+        foreach (var peer in partners)
+            board.TryApply(peer.Id, peer.Name, new CoopOpRequest { Op = CoopOpKind.Accept, RequestId = id }, online, 2f);
+        foreach (var member in online) board.DrainReadyAlerts(member.Id, 6f);
+        return id;
+    }
+
+    private static string NotifyJson(string id, string to = "")
+        => "{\"op\":\"notify\",\"id\":\"" + id + "\",\"note\":\"합류\"" + (to == "" ? "" : ",\"to\":\"" + to + "\"") + "}";
+
+    private static void ScenarioSmartNotifyPingPongAndFollowGuard(Action<bool, string> check)
+    {
+        Harness.Reset();
+        var old = AIAgent.All;
+        var me = AIAgent.Cur;
+        var follow = new AIAgent { Id = "claude", Name = "Claude" };
+        var wait = new AIAgent { Id = "gpt", Name = "ChatGPT" };
+        var move = new AIAgent { Id = "grok", Name = "Grok" };
+        AIAgent.All = new[] { me, follow, wait, move };
+        var board = AIPlanner.CoopBoardForTests;
+        var w = Harness.World;
+        try
+        {
+            AIPlanner.CoopOnlineForTest = AIAgent.All.Select(a => new CoopMemberInfo(a.Id, a.Name)).ToList();
+            for (int i = 0; i < AIAgent.All.Length; i++)
+            {
+                var agent = AIAgent.All[i];
+                w.EntityManager.Positions[AIPlayerSpikeMod.ServerPlayerOf(agent)] = new float3(10 * i, 0, 0);
+                using (AIAgent.Enter(agent)) AIPlanner.Auto = true;
+            }
+            using (AIAgent.Enter(follow)) AIGoals.Goal = new AIGoal { kind = GoalKind.Follow, where = me.Name };
+            using (AIAgent.Enter(wait)) AIPlanner.Cur.HeldWatch = true;
+            using (AIAgent.Enter(move)) AIGoals.Goal = new AIGoal { kind = GoalKind.Goto, where = "tile:60,0" };
+            string id = ActiveEscort(me, follow, wait, move);
+            var player = AIPlayerSpikeMod.ServerPlayerOf(me);
+            void Announce(int report, string goal, string to = "")
+            {
+                Time.realtimeSinceStartup = 10f * report;
+                string fields = "\"coop\":" + NotifyJson(id, to) + (goal == null ? "" : ",\"goal\":" + goal);
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson(goal == null ? "keep" : "set", report, AIBrain.GoalRevision,
+                    say: report == 1 ? "같이 가자" : "", extraFields: fields));
+                AIPlanner.ReportForTest(w, player, "periodic");
+                AIPlanner.FinishAnswerForTest(w, player, Time.realtimeSinceStartup);
+            }
+            bool AllReceived(float now, bool urgent) => new[] { follow, wait, move }.All(peer =>
+            {
+                var events = board.DrainReadyAlerts(peer.Id, now);
+                return events.Count == 1 && events[0].EventKind == "notified" && events[0].Urgent == urgent;
+            });
+
+            Announce(1, "{\"do\":\"goto\",\"where\":\"tile:60,0\"}");
+            check(AIGoals.Goal.kind == GoalKind.Goto && !board.HasPendingAlertsFor(follow.Id, id),
+                "A new route leaves the smooth follower asleep");
+            foreach (var peer in new[] { wait, move })
+            using (AIAgent.Enter(peer))
+            {
+                var p = AIPlayerSpikeMod.ServerPlayerOf(peer);
+                string say = peer.Name + " 준비됐어";
+                Time.realtimeSinceStartup++;
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("keep", 1, AIBrain.GoalRevision, say: say,
+                    extraFields: "\"coop\":" + NotifyJson(id)));
+                AIPlanner.TickCoop(w, p, Time.realtimeSinceStartup);
+                AIPlanner.TickPending(w, p, Time.realtimeSinceStartup);
+                var events = AIPlanner.Cur.CoopAlert.InFlight;
+                check(AIPlanner.Cur.Delivery?.Trigger == AIPlanner.CoopTrigger
+                    && events.Count(e => e.EventKind == "notified" && e.ActorId == me.Id) == 1
+                    && !events.Any(e => e.EventKind == "chat_wake"), peer.Name + " receives a single call even with say");
+                AIPlanner.FinishAnswerForTest(w, p, Time.realtimeSinceStartup);
+                check(AIPlanner.Cur.LastDecision?.Decision == "keep" && AIPlanner.Cur.LastDecision.PartialRejects == null
+                    && AIExperience.ChatSaidCalls.Any(call => call.text == say) && !board.HasPendingAlertsFor(me.Id, id),
+                    peer.Name + " speaks without waking the requester or recording a rejection");
+            }
+            var chat = board.DrainReadyAlerts(wait.Id, 12f);
+            check(chat.Count == 1 && chat[0].EventKind == "chat_wake" && chat[0].ActorId == move.Id,
+                "An absorbed reply still wakes a waiting peer through chat");
+            Announce(2, "{\"do\":\"home\"}");
+            check(AllReceived(20f, true), "Home reaches all participants immediately");
+            Announce(3, null, "all");
+            check(AllReceived(30f, false), "Independent all bypasses follow without marking a retreat");
+            Announce(4, null, follow.Name);
+            check(board.DrainReadyAlerts(follow.Id, 40f).Count == 1 && !board.HasPendingAlertsFor(wait.Id, id)
+                && !board.HasPendingAlertsFor(move.Id, id), "A named follower alone wakes");
+            AIPlanner.TestIsBossRetreatStepHook = step => step.Do == "goto" && step.Where == "tile:99,0";
+            Announce(5, "{\"do\":\"goto\",\"where\":\"tile:99,0\"}");
+            check(AllReceived(50f, true), "An explicit boss retreat reaches even the smooth follower");
+        }
+        finally
+        {
+            foreach (var agent in AIAgent.All) w.EntityManager.Positions.Remove(AIPlayerSpikeMod.ServerPlayerOf(agent));
+            AIAgent.All = old;
+            Harness.Reset();
+        }
+    }
+
+    private static void ScenarioSmartNotifyDeferredOutcomes(Action<bool, string> check)
+    {
+        var old = AIAgent.All;
+        var w = Harness.World;
+        var p = Harness.Player;
+        const string src = "llm:gemini#0";
+        const string limit = ",\"plan\":[{\"do\":\"gather\",\"item\":\"CopperOre\",\"count\":10,\"max_count\":10}]";
+        const string home = ",\"goal\":{\"do\":\"home\"}";
+        const string stop = ",\"step\":{\"stop\":true}";
+        var board = AIPlanner.CoopBoardForTests;
+        string Setup(bool accepting = false)
+        {
+            Harness.Reset();
+            AIPlanner.Auto = true;
+            Time.realtimeSinceStartup = 10f;
+            var peer = new AIAgent { Id = "claude", Name = "Claude" };
+            AIAgent.All = new[] { AIAgent.Cur, peer };
+            AIPlanner.CoopOnlineForTest = Online3();
+            if (accepting) return OpenHelp();
+            string id = ActiveEscort(AIAgent.Cur, peer);
+            board.TryApply(peer.Id, peer.Name, new CoopOpRequest { Op = CoopOpKind.Notify, RequestId = id, Note = "어디야" },
+                AIPlanner.CoopOnlineForTest, 9f);
+            return id;
+        }
+        void Answer(string decision, string ops, string extra = "", string order = null, Action afterBuild = null)
+        {
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson(decision, 1, AIBrain.GoalRevision, order: order,
+                extraFields: "\"coop\":" + ops + extra));
+            AIPlanner.ReportForTest(w, p, "periodic");
+            afterBuild?.Invoke();
+            AIPlanner.FinishAnswerForTest(w, p, 11f);
+        }
+        bool Absorbed(string id, int rejects = 0) => AIPlanner.Cur.LastAnsweredReportId == 1
+            && AIPlanner.Cur.LastDecision?.Report == 1 && (AIPlanner.Cur.LastDecision.PartialRejects?.Count ?? 0) == rejects
+            && !board.HasPendingAlertsFor("claude", id) && board.FindRequest(id).UpdatedAt == 9f;
+        bool Delivered() => board.DrainReadyAlerts("claude", 11f).Count(e => e.EventKind == "notified" && !e.Urgent) == 1;
+        void Working() => AIGoals.SetGoal(w, p, GoalKind.Gather, ObjectID.CopperOre, "구리", 5, src);
+        try
+        {
+            foreach (bool accepting in new[] { false, true })
+            {
+                string request = Setup(accepting);
+                AIPlanner.Orders.Add(new HostOrder { Id = 1, Text = "구리 최대 10개", State = "따름", Source = src }, null);
+                AIPlanner.Orders.Add(new HostOrder { Id = 2, Text = "나무도 모아줘", State = "따름", Source = src }, null);
+                AIPlanner.Cur.Plan.Set(src, new List<PlanStep> { new PlanStep("explore", null, 1) });
+                AIGoals.SetGoal(w, p, GoalKind.Explore, ObjectID.None, "", 1, src);
+                string ops = NotifyJson(request);
+                if (accepting) ops = "[{\"op\":\"accept\",\"id\":\"" + request + "\"}," + ops + "]";
+                Answer("set", ops, limit);
+                check(AIPlanner.Cur._ansPartial && AIPlanner.Cur.Plan.Source == src && AIGoals.Goal.kind == GoalKind.Explore
+                    && (accepting ? board.FindRequest(request).State == CoopState.Open
+                        && AIPlanner.Cur.LastDecision?.PartialRejects?.Count == 2
+                        && !board.HasPendingAlertsFor("claude", request) : Absorbed(request, 1)),
+                    "Limit rejection settles before notify, paired accept=" + accepting);
+            }
+            string id = Setup();
+            AIPlanner.Cur.Plan.Set(src, new[] { new PlanStep("explore", null, 1) });
+            AIGoals.SetGoal(w, p, GoalKind.Explore, ObjectID.None, "", 1, src);
+            AIPlanner.TestOverlapAllCredited = true;
+            AIPlanner.Cur.OverlapAlert.Add(new OverlapAlertEvent(1, 30100, 0, "batch", "head", 30090, "", -1f, 120f,
+                new OverlapFacts { Station = "station:Furnace@3,0", Output = "CopperBar", W = 120f }), 30090);
+            Answer("set", NotifyJson(id), ",\"plan\":[{\"do\":\"smelt\",\"item\":\"CopperBar\",\"mode\":\"put\",\"count\":1}]");
+            check(Absorbed(id) && AIPlanner.Cur.Plan.Source == src && AIGoals.Goal.kind == GoalKind.Explore
+                && AIExperience.PlanResultCalls.Any(call => call.decision == "keep"), "Fully credited overlap stays unchanged");
+
+            id = Setup();
+            AIPlanner.TestCheckGoalHook = (verb, item, count) => "귀환 불가";
+            Answer("set", NotifyJson(id), home);
+            check(Absorbed(id, 1) && !AIGoals.Goal.IsReal, "Refused home has no urgency");
+
+            id = Setup();
+            AIPlanner.Cur._hostAskedAgain = true;
+            TestExecInputs.QueueJson(TestExecInputs.AnswerJson("set", 1, AIBrain.GoalRevision,
+                extraFields: "\"coop\":" + NotifyJson(id) + home));
+            AIPlanner.ReportForTest(w, p, "host_said");
+            AIVitals.Downs++;
+            AIPlanner.FinishAnswerForTest(w, p, 11f);
+            check(Absorbed(id) && !AIGoals.Goal.IsReal && AIExperience.PlanResultCalls.Any(call => call.decision == "talk-only"),
+                "A talk-only answer cannot signal the cancelled retreat");
+
+            foreach (bool returningHome in new[] { true, false })
+            {
+                foreach (bool replying in new[] { false, true })
+                {
+                    id = Setup();
+                    if (!replying) board.DrainReadyAlerts("gemini", 10f);
+                    var kind = returningHome ? GoalKind.Home : GoalKind.Goto;
+                    string where = returningHome ? null : "tile:99,0";
+                    AIGoals.SetGoal(w, p, kind, ObjectID.None, "", 1, src, where);
+                    AIPlanner.TestIsBossRetreatStepHook = step => step.Do == "goto" && step.Where == "tile:99,0";
+                    Answer("set", NotifyJson(id), returningHome ? home : ",\"goal\":{\"do\":\"goto\",\"where\":\"tile:99,0\"}");
+                    check(AIGoals.Goal.kind == kind && AIPlanner.Cur.Plan.Active && (replying ? Absorbed(id) : Delivered()),
+                        $"Repeated {kind} retreat is non-urgent and absorbs only a reply (replying={replying})");
+                }
+            }
+
+            id = Setup();
+            AIPlanner.Cur.Plan.Set(src, new[] { new PlanStep("recover_grave", null, 1) });
+            AIGoals.Goal = new AIGoal { kind = GoalKind.Grave, where = "tile:10,10", source = src };
+            Answer("set", NotifyJson(id), ",\"goal\":{\"do\":\"recover_grave\"}");
+            check(Absorbed(id) && AIPlanner.Cur.Plan.Current?.Do == "recover_grave" && AIPlanner.Cur.Plan.Source != src,
+                "Reissuing the original grave step ignores its resolved tile");
+
+            id = Setup();
+            AIPlanner.Cur.Plan.Set(src, new List<PlanStep> { new PlanStep("gather", "Wood", 5) });
+            AIPlanner.Cur.Plan.Hold(null, 9f);
+            Answer("keep", NotifyJson(id));
+            check(Delivered() && AIPlanner.Cur.Plan.Active && !AIPlanner.Cur.Plan.IsHeld, "Resuming a held step delivers a reply");
+            id = Setup();
+            AIPlanner.Cur.Plan.Set(src, new[] { new PlanStep("gather", "Wood", 5) });
+            AIPlanner.Cur.Plan.Hold(new StepResult { Nth = AIPlanHoldRules.RepeatWaitFrom }, 9f);
+            Answer("keep", NotifyJson(id));
+            check(Absorbed(id) && AIPlanner.Cur.Plan.IsHeld && AIPlanner.Cur.Plan.Held.ResumeAt > 11f,
+                "A keep waiting for the repeated block to clear does not resume the step");
+            id = Setup();
+            AIPlanner.Cur.Plan.Set(src, new[] { new PlanStep("gather", "Wood", 5) });
+            AIPlanner.Cur.Plan.Hold(null, 9f);
+            Answer("keep", NotifyJson(id), stop);
+            check(Delivered() && !AIPlanner.Cur.Plan.Keeps, "Accepting the last held step closes the plan and delivers a reply");
+            id = Setup();
+            Working();
+            Answer("keep", NotifyJson(id), stop);
+            check(Delivered() && !AIGoals.Goal.IsReal, "An applied stop is a transition");
+            id = Setup();
+            Working();
+            Answer("keep", NotifyJson(id), stop, afterBuild: () => AIBrain.SetInCombatForTest(true));
+            check(Absorbed(id) && AIPlanner.HasPendingStopFor(AIGoals.Goal), "A combat-deferred stop is unchanged");
+            AIBrain.SetInCombatForTest(false);
+            id = Setup();
+            Working();
+            Answer("keep", NotifyJson(id), stop, afterBuild: () => AIGoals.Goal = new AIGoal { kind = GoalKind.Explore });
+            check(Absorbed(id, 1) && AIGoals.Goal.kind == GoalKind.Explore, "A replaced step rejects stop without a transition");
+
+            id = Setup();
+            Working();
+            Answer("hold", NotifyJson(id));
+            check(Delivered() && AIPlanner.Cur.HeldWatch && !AIGoals.Goal.IsReal, "Stopping work to hold delivers");
+            id = Setup();
+            AIPlanner.Cur.HeldWatch = true;
+            AIPlanner.Idle.Start("waiting", 9f);
+            Answer("hold", NotifyJson(id));
+            check(Delivered() && !AIPlanner.Idle.Active, "Stopping idle work counts as a transition");
+            id = Setup();
+            AIPlanner.Cur.HeldWatch = true;
+            Answer("hold", NotifyJson(id));
+            check(Absorbed(id), "Repeated hold is unchanged");
+            id = Setup();
+            Working();
+            AIPlanner.Orders.Add(new HostOrder { Id = 1, Text = "돌아와", State = "받음" }, null);
+            AIPlanner.Cur.HostOrderSeq = 1;
+            Answer("hold", NotifyJson(id), order: "defer");
+            check(Absorbed(id) && AIGoals.Goal.IsReal, "Declining an order while working is unchanged");
+
+            foreach (string op in new[] { "done", "cancel" })
+            {
+                id = Setup();
+                Answer("keep", "[" + NotifyJson(id) + ",{\"op\":\"" + op + "\",\"id\":\"" + id + "\",\"note\":\"끝\"}]");
+                var events = board.DrainReadyAlerts("claude", 11f);
+                check(board.FindRequest(id).IsClosed && AIPlanner.Cur.LastDecision?.PartialRejects?.Count == 1
+                    && events.Count == 1 && events[0].Text.Contains("끝") && events[0].EventKind != "notified",
+                    op + " closes the request before the deferred call");
+            }
+        }
+        finally { AIAgent.All = old; Harness.Reset(); }
+    }
+
+    private static void ScenarioHeldNonUrgentNotifiedDeferred(Action<bool, string> check)
+    {
+        foreach (string incoming in new[] { "ordinary", "home", "done" })
+        {
+            Harness.Reset();
+            var old = AIAgent.All;
+            var peer = new AIAgent { Id = "claude", Name = "Claude" };
+            AIAgent.All = new[] { AIAgent.Cur, peer };
+            var writer = ReportSendGuardTests.StartBlockedWriter(out var gate, out var tmpDir);
+            try
+            {
+                var w = Harness.World;
+                var p = Harness.Player;
+                AIPlanner.Auto = true;
+                AIPlanner.CoopOnlineForTest = Online3();
+                var board = AIPlanner.CoopBoardForTests;
+                string id = ActiveEscort(AIAgent.Cur, peer);
+                void Send(string note) => board.TryApply(peer.Id, peer.Name, new CoopOpRequest
+                    { Op = note == "done" ? CoopOpKind.Done : CoopOpKind.Notify, RequestId = id, Note = note },
+                    AIPlanner.CoopOnlineForTest, Time.realtimeSinceStartup,
+                    notifyCtx: new CoopNotifyContext { UrgentTransition = note == "home" });
+                AIRecords.Writer = writer;
+                int builds = 0;
+                AIPlanner.BeforeBuildReportHook = _ => builds++;
+                Time.realtimeSinceStartup = 10f;
+                Send("first");
+                AIPlanner.TickCoop(w, p, 10f);
+                AIPlanner.TickPending(w, p, 10f);
+                var s = AIPlanner.Cur;
+                var original = s.Delivery?.Req;
+                check(s.Delivery?.Held == true && builds == 1 && UnityWebRequest.SendCalls == 0, incoming + " starts with one held report");
+                Time.realtimeSinceStartup = 10.2f;
+                Time.frameCount++;
+                Send(incoming);
+                gate.Set();
+                check(writer.Flush(2000), "Coop report barrier released");
+                TestExecInputs.QueueJson(TestExecInputs.AnswerJson("keep", incoming == "ordinary" ? 1 : 2, AIBrain.GoalRevision));
+                AIPlanner.TickHeldBranchForTest(10.2f);
+                if (incoming == "ordinary")
+                {
+                    check(original?.InstanceSendCalls == 1 && UnityWebRequest.SendCalls == 1 && builds == 1
+                        && s.CoopAlert.Pending.Any(e => e.Text.Contains(incoming))
+                        && s.CoopAlert.InFlight.Any(e => e.Text.Contains("first"))
+                        && !TestExecInputs.LastSentReportJson().Contains(incoming), "Ordinary notify leaves the held body intact");
+                    AIPlanner.FinishAnswerForTest(w, p, 10.3f);
+                    Time.realtimeSinceStartup = 11f;
+                    TestExecInputs.QueueJson(TestExecInputs.AnswerJson("keep", 2, AIBrain.GoalRevision));
+                    AIPlanner.TickCoop(w, p, 11f);
+                    AIPlanner.TickPending(w, p, 11f);
+                    check(builds == 2 && UnityWebRequest.SendCalls == 2 && s.CoopAlert.InFlight.Any(e => e.Text.Contains(incoming))
+                        && !s.CoopAlert.InFlight.Any(e => e.Text.Contains("first")), "The next report carries the deferred call once");
+                }
+                else
+                {
+                    check(original?.InstanceSendCalls == 0 && original.Disposed && s.Delivery == null,
+                        incoming + " invalidates the held report");
+                    Time.frameCount++;
+                    AIPlanner.TickPending(w, p, 10.3f);
+                    check(builds == 2 && UnityWebRequest.SendCalls == 1 && s.CoopAlert.InFlight.Any(e =>
+                        e.Text.Contains(incoming) && (incoming == "done" ? e.EventKind == "done" : e.Urgent)),
+                        incoming + " is included in the rebuilt report");
+                }
+                AIPlanner.FinishAnswerForTest(w, p, 11.2f);
+            }
+            finally
+            {
+                ReportSendGuardTests.StopWriter(writer, gate, tmpDir);
+                AIAgent.All = old;
+                Harness.Reset();
+            }
+        }
+    }
+
     // Active escort/help notify immediately wakes target with coop_event text;
     // leaving a 3-party coop, closing, or pruning (>60s) supersedes stale pending notify alerts.
     private static void ScenarioActiveNotify(Action<bool, string> check)
@@ -445,14 +786,15 @@ public static class CoopExecutionTests
                 AIPlanner.FinishAnswerForTest(w, peerEnt, 6.2f);
             }
             bool wokeWithNote = peerReportJson.Contains("Gemini의 알림: 북쪽으로 우회하자")
-                && peerReportJson.Contains("\"trigger\":\"coop_update\"");
+                && peerReportJson.Contains("\"trigger\":\"coop_update\"") && !board.HasPendingAlertsFor(partner2.Id, id);
 
             // 2) CN-C1: 3-party active coop -> broadcast notify -> partner cancels (Left, req stays Active with partner2)
             //    -> partner's pending notified is superseded (0 wakes), while partner2's notified stays pending.
-            board.TryApply(requester.Id, requester.Name, new CoopOpRequest
+            var broadcast = board.TryApply(requester.Id, requester.Name, new CoopOpRequest
             {
                 Op = CoopOpKind.Notify, RequestId = id, Note = "모두 북쪽으로"
             }, Online3(), 7f);
+            check(broadcast.Ok && broadcast.DeliveredCount == 2, "Requester announcement reaches both partners");
             using (AIAgent.Enter(partner))
             {
                 AIBrain.SetInCombatForTest(true);

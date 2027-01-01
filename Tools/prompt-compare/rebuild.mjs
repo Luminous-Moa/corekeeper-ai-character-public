@@ -419,6 +419,7 @@ export async function rebuildScene(t, run, id, sc, form = 'new', { strip = [], r
       brief: a.brief, turn: a.turn, strategy: b.strategy || '', systemTail: b.strategy_system_tail || '', itemNames: t.itemNames, protectedNames,
     }));
   }
+  if (b.precision_system_tail) outBrief += `\n\n${b.precision_system_tail}\n`;
   return { brief: outBrief, turn: outTurn, sys_hash: sysHashOf(outBrief), report, index, view: ctx?.view || null, cut, chunks: a.sel ? a.sel.log?.varying_ids || a.sel.log?.sections || null : null };
 }
 // plan.mjs's sys_hash of a brief: the first 8 hex of its SHA-256

@@ -130,7 +130,7 @@ public class MoveFacts : StepFacts
     public IWayNow WayNow;             // what the member knows for it (the map, the body, the window; null: nothing known) — asked at Now
     public Func<int, int, int> RoomAt; // the space a cell lies in (AITravel.AreaId; null or 0: not known)
     public bool Partial;               // the row list was built only in part this frame (the fled places' gate keeps its last value)
-    public bool RelaxDetourDry;        // relaxes held-head detour limit and BackToGivenUp exclusion while detour_dry is active
+    public bool RelaxDetourDry;        // relaxes held-head detour limit and strictly excludes EntryDamageFloor exits while detour_dry is active
 }
 
 public class MovePick : StepPick
@@ -256,6 +256,15 @@ public abstract partial class MoveScriptState : StepScriptState
     // loop over the rows: 설계 3-1, the line stays where it was)
     protected static bool DeadEndExit(MoveRow r) => r.DeadEnd && (r.Kind == "explore" || r.Kind == "travel_turn");
 
+    protected void ClearWanderHistory()
+    {
+        _loop.Clear();
+        _repKey = "";
+        _repN = 0;
+        _hasUnappliedExitPick = false;
+        _unappliedExitKey = "";
+    }
+
     // The two wander watches of a look, before anything is picked. Returns what they did as the notes for the pick's reason
     // ("" nothing): exits picked in turn — left out, digging first; one exit again and again in place — left out.
     protected string WanderWatch(float now, MoveScriptParams P, bool suppressPreferDig = false)
@@ -329,10 +338,10 @@ public abstract partial class MoveScriptState : StepScriptState
                 else known.Add(i);
             }
         }
-        if (f.RelaxDetourDry && walkCands.Exists(i => !rows[i].EntryDamageFloor))
+        if (f.RelaxDetourDry)
             walkCands.RemoveAll(i => rows[i].EntryDamageFloor);
         var caught = new List<int>();
-        bool checkGivenUp = ask.GivenUpOnly && !f.RelaxDetourDry;
+        bool checkGivenUp = ask.GivenUpOnly;
         if (checkGivenUp)
         {
             foreach (int i in walkCands) if (BackToGivenUpCore(rows[i], f.Now, P, out _, readOnly: !mutate)) caught.Add(i);
@@ -432,7 +441,7 @@ public abstract partial class MoveScriptState : StepScriptState
             }
         }
         int walkNew = ResolveWalkNew(rows, f, P, ask, mutate: true, out known, out int entrance, out int back, out float backUntil, out string backNote, out string walkRule, out string walkWhy);
-        if (f.RelaxDetourDry && known.Exists(i => !rows[i].EntryDamageFloor)) known.RemoveAll(i => rows[i].EntryDamageFloor);
+        if (f.RelaxDetourDry) known.RemoveAll(i => rows[i].EntryDamageFloor);
         if (ask.GivenUpOnly && known.Exists(i => !LeadsBack(rows[i]))) known.RemoveAll(i => LeadsBack(rows[i]));
         if (ask.GivenUpOnly)
         {
@@ -440,7 +449,7 @@ public abstract partial class MoveScriptState : StepScriptState
             bool ToGivenUp(MoveRow r) => gone != null && gone.Count > 0 && r.ToRooms != null && r.ToRooms.Length > 0 && Array.TrueForAll(r.ToRooms, gone.Contains);
             if (known.Exists(i => !ToGivenUp(rows[i]))) known.RemoveAll(i => ToGivenUp(rows[i]));
         }
-        if (known.Count == 0 && entrance >= 0) known.Add(entrance);
+        if (known.Count == 0 && entrance >= 0 && !(f.RelaxDetourDry && rows[entrance].EntryDamageFloor)) known.Add(entrance);
         pick.NKnown = known.Count; pick.WalkNew = walkNew >= 0; pick.DigNew = hasJudgeDigNew;
         string rest = ask.Words;
         if (ask.DigMode && digWallMass >= 0)

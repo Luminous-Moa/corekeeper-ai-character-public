@@ -32,10 +32,12 @@ const RUNNING = {
     exploreDir: { way: 'claude-cli', model: 'claude-haiku-5-5', effort: 'low' },
     bossTactic: { way: 'claude-cli', model: 'claude-haiku-5-5', effort: 'low' },
     moveTactic: { way: 'claude-cli', model: 'claude-haiku-5-5', effort: 'low' },
+    precisionTactic: { way: 'celeris-decision', model: 'celeris-1.1-decision', effort: 'none' },
   },
 };
 ok(same({ characters: defaults().characters, roles: defaults().roles }, RUNNING), 'defaults.json = the running values');
 for (const way of WAYS) {
+  ok(/결정모델/.test(entryProblem({ way, ...wayDefault('roles', 'front', way) }, 'precisionTactic')), `precisionTactic rejects ${way}`);
   const model = ['claude-cli', 'anthropic-api'].includes(way) ? 'claude-sonnet-5-5' : way === 'gemini-api' ? 'gemini-4-helium' : 'gpt-6.1-terra';
   const expected = { model, effort: 'low' };
   ok(same(wayDefault('characters', 'gpt', way), expected) && same(wayDefault('roles', 'front', way), expected)
@@ -54,7 +56,7 @@ ok(defaults().characters.gpt.model === 'gpt-6.1-terra', 'defaults() is a fresh c
   ok(same(t.characters.gpt, { way: 'codex-cli', model: 'gpt-6.2', effort: 'low' }), 'one field of a character replaced, the others kept');
   ok(same(t.characters.grok, { way: 'claude-cli', model: 'claude-sonnet-5-5', effort: 'max' }) && same(t.characters.claude, RUNNING.characters.claude) && same(t.characters.gemini, RUNNING.characters.gemini), 'a whole character replaced; the characters not named stay');
   ok(same(t.roles.front, { way: 'anthropic-api', model: 'claude-sonnet-5-5', effort: 'low' }) && same(t.roles.roleCheck, RUNNING.roles.roleCheck), 'a role\'s way replaced, its model and effort kept');
-  ok(same(waysOf(t).sort(), ['anthropic-api', 'claude-cli', 'codex-cli']), 'waysOf: each way the table uses once');
+  ok(same(waysOf(t).sort(), ['anthropic-api', 'celeris-decision', 'claude-cli', 'codex-cli']), 'waysOf: each way the table uses once');
   ok(same(upperStrategyWays({ upperStrategy: { on: false, byMember: { gemini: { way: 'gemini-api' } } } }, t), [])
     && same(upperStrategyWays({ upperStrategy: false }, t), [])
     && same(upperStrategyWays({}, t).sort(), ['claude-cli', 'codex-cli'])
@@ -126,10 +128,11 @@ ok(same(Object.keys(EFFORTS).sort(), [...WAYS, ...DECISION_WAYS].sort()), 'an ef
   ])
     && entries.every((e) => same(makeTable({ roles: { exploreDir: e } }).roles.exploreDir, e)
       && same(makeTable({ roles: { bossTactic: e } }).roles.bossTactic, e)
+      && same(makeTable({ roles: { precisionTactic: e } }).roles.precisionTactic, e)
       && same(makeTable({ roles: { moveTactic: e } }).roles.moveTactic, e)
       && entryProblem(e, 'exploreDir') === null && entryProblem(e, 'bossTactic') === null && entryProblem(e, 'moveTactic') === null && modelWarning(e) === null),
     'decision models: taken by the roles exploreDir, bossTactic and moveTactic with their defaults');
-  ok(entries.every((e) => [throws(() => makeTable({ roles: { front: e } })), throws(() => makeTable({ characters: { claude: e } })), entryProblem(e), entryProblem(e, 'front'), upperStrategyEntryProblem(e)].every((m) => /role:exploreDir·role:bossTactic·role:moveTactic에서만/.test(m || '')))
+  ok(entries.every((e) => [throws(() => makeTable({ roles: { front: e } })), throws(() => makeTable({ characters: { claude: e } })), entryProblem(e), entryProblem(e, 'front'), upperStrategyEntryProblem(e)].every((m) => /role:exploreDir·role:bossTactic·role:moveTactic·role:precisionTactic에서만/.test(m || '')))
     && /강도 "low"/.test(entryProblem({ ...entries[0], effort: 'low' }, 'exploreDir'))
     && /강도 "low"/.test(entryProblem({ ...entries[0], effort: 'low' }, 'bossTactic'))
     && /강도 "low"/.test(entryProblem({ ...entries[0], effort: 'low' }, 'moveTactic')), 'decision models: refused for every other role, a character and the deep thought; effort none only');

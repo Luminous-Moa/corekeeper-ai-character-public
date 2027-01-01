@@ -264,6 +264,74 @@ public static partial class AIBrain
             }
         }
 
+        public void NaturalFloors()
+        {
+            if (o.naturalFloorTiles == null || o.naturalFloorTiles.Count == 0) return;
+            var map = AIHoeFloor.ReadTileMap(server);
+            bool hasHoe = AIHoeFloor.BestHoe(server, player, out _, out _, out int maxSize, out bool resizable);
+            var floors = new List<(float d, int2 p, TileType type, int tileset, ObjectID obj)>(o.naturalFloorTiles.Count);
+            for (int i = 0; i < o.naturalFloorTiles.Count; i++)
+            {
+                var nf = o.naturalFloorTiles[i];
+                if (nf.immune) continue;
+                if (!AIHoeFloor.TryNaturalFloorObject(server, nf.type, nf.tileset, out ObjectID obj, map)) continue;
+                floors.Add((math.distance(o.pos.xz, (float2)nf.p), nf.p, nf.type, nf.tileset, obj));
+            }
+            if (floors.Count == 0) return;
+            floors.Sort((a, b) => a.d.CompareTo(b.d));
+
+            AIHoeFloor.HoeRegion region = null;
+            if (hasHoe)
+            {
+                int2 minT = floors[0].p, maxT = floors[0].p;
+                for (int i = 1; i < floors.Count; i++) { minT = math.min(minT, floors[i].p); maxT = math.max(maxT, floors[i].p); }
+                region = AIHoeFloor.ReadRegion(server, player, minT, maxT, maxSize);
+            }
+
+            bool notedMissingHoe = false;
+            for (int i = 0; i < floors.Count; i++)
+            {
+                var f = floors[i];
+                bool isMatch = gatherOre && wanted.Contains(f.obj);
+                if (isMatch && !hasHoe)
+                {
+                    hoeShort = true;
+                    if (!notedMissingHoe) { notedMissingHoe = true; blocks.Add("자연 바닥 채집: 괭이 없음"); }
+                }
+                string k = $"hoe_tile:{f.p.x},{f.p.y}";
+                if (k == curKey) continue;
+                bool canReach = Reachable(f.p) || StandReachable(f.p) || DoorReachable(f.p);
+                bool workable = !hasHoe;
+                if (hasHoe && canReach)
+                {
+                    var choice = AIHoeFloor.ChooseAt(region, f.p, maxSize, resizable, new HoeFloorPressCtx { FilterItemId = (int)f.obj, MaxGain = -1, InArea = null });
+                    workable = choice.Found;
+                }
+                if (canReach && workable)
+                {
+                    var cand = new AICandidate
+                    {
+                        kind = "hoe_tile",
+                        key = k,
+                        tile = f.p,
+                        itemId = f.obj,
+                        itemCount = 1,
+                        tileType = (int)f.type,
+                        tileset = f.tileset,
+                        progress = isMatch && hasHoe,
+                        toolShort = !hasHoe,
+                        targetLabel = f.obj.ToString(),
+                        gives = new List<ObjectID> { f.obj },
+                    };
+                    (isMatch ? lMine : lOther).Add(cand);
+                }
+                else
+                {
+                    query.Add(k, "gather", f.obj.ToString(), f.p.x, f.p.y, f.obj.ToString(), null, "hoe_tile", new[] { f.obj.ToString() }, !hasHoe);
+                }
+            }
+        }
+
         public IEnumerable<int> RememberedOresSteps()
         {
             // Every ore in this character's own memory remains a choice; goal matching only marks progress.

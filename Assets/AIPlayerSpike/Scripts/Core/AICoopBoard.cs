@@ -209,6 +209,7 @@ public sealed class CoopAlertEvent
     public string ActorName = "";
     public string Text = "";
     public float NotifyAt;
+    public bool Urgent;
     public string WaitActorId = "";
     public long WaitDoneSeq;
     public float CreatedAt;
@@ -226,6 +227,7 @@ public sealed class CoopAlertEvent
             ActorName = ActorName,
             Text = Text,
             NotifyAt = NotifyAt,
+            Urgent = Urgent,
             WaitActorId = WaitActorId,
             WaitDoneSeq = WaitDoneSeq,
             CreatedAt = CreatedAt,
@@ -248,6 +250,7 @@ public sealed class CoopOpRequest
     public int Need = -1;
     public string Note = "";
     public List<string> ToIds;
+    public bool BroadcastAll;
     public bool HasGraveLink;
     public int GraveX;
     public int GraveY;
@@ -256,6 +259,9 @@ public sealed class CoopOpRequest
 public sealed class CoopOpResult
 {
     public bool Ok;
+    public int DeliveredCount;
+    public int FilteredFollowCount;
+    public int SuppressedEchoCount;
     public string RejectReason = "";
     public string RequestId = "";
     public CoopKind Kind;
@@ -305,7 +311,17 @@ public sealed class CoopProgressView
     public List<string> Next;
     public string Wait = "";
     public bool Blocked;
+    public bool FollowBlocked;
     public bool MoreSteps;
+}
+
+public sealed class CoopNotifyContext
+{
+    public bool GoalChanged;
+    public bool UrgentTransition;
+    public Dictionary<string, CoopProgressView> Peers;
+    public Dictionary<string, HashSet<string>> InFlightNotifiedSenders;
+    internal Dictionary<string, HashSet<string>> DeliveredByReq;
 }
 
 public sealed class CoopView
@@ -483,7 +499,8 @@ public sealed class AICoopBoard
         CoopOpRequest input,
         IReadOnlyList<CoopMemberInfo> online,
         float now,
-        long doneSeq = 0)
+        long doneSeq = 0,
+        CoopNotifyContext notifyCtx = null)
     {
         if (string.IsNullOrEmpty(actorId) || input == null)
             return CoopOpResult.Rejected("잘못된 협력 요청");
@@ -497,8 +514,8 @@ public sealed class AICoopBoard
             case CoopOpKind.Propose: return ApplyPropose(actorId, name, input, onlineMap, now);
             case CoopOpKind.Decline: return ApplyDecline(actorId, name, input, onlineMap, now);
             case CoopOpKind.Done: return ApplyDone(actorId, name, input, now, doneSeq);
-            case CoopOpKind.Cancel: return ApplyCancel(actorId, name, input, now);
-            case CoopOpKind.Notify: return ApplyNotify(actorId, name, input, onlineMap, now);
+            case CoopOpKind.Cancel: return ApplyCancel(actorId, name, input, now, onlineMap.Keys);
+            case CoopOpKind.Notify: return ApplyNotify(actorId, name, input, onlineMap, now, notifyCtx);
             default: return CoopOpResult.Rejected("알 수 없는 coop 동작");
         }
     }
@@ -945,7 +962,8 @@ public sealed class AICoopBoard
         string actorId,
         string actorName,
         CoopOpRequest input,
-        float now)
+        float now,
+        ICollection<string> onlineIds)
     {
         var req = FindRequest(input.RequestId);
         if (req == null) return CoopOpResult.Rejected("해당 협력 요청을 찾을 수 없음");
@@ -960,9 +978,58 @@ public sealed class AICoopBoard
             return CoopOpResult.Accepted(req);
         }
 
-        if (!LeaveParty(req, actorId, actorName, now, disconnected: false, note: note))
+        if (!LeaveParty(req, actorId, actorName, now, onlineIds, disconnected: false, note: note))
             return CoopOpResult.Rejected("참여 또는 조율 중인 협력 요청만 취소할 수 있음", req);
         return CoopOpResult.Accepted(req);
+    }
+
+    public static bool IsSmoothlyFollowing(CoopProgressView peer, string actorId)
+        => peer != null && !peer.Unknown && !peer.Down && peer.GoalVerb == "follow" && peer.FollowingId == actorId
+            && !peer.Blocked && !peer.FollowBlocked && peer.Wait != "blocked" && peer.Wait != "held"
+            && peer.Wait != "hold" && peer.Wait != "paused" && peer.Wait != "down"
+            && peer.Dist.HasValue && peer.Dist.Value <= (int)CoopParams.StraggleDistTiles
+            && !(peer.Wait == "combat" && peer.Dist.Value > (int)CoopParams.StraggleTroubledDistTiles);
+
+    public static bool IsSetStepGoalChanged(string prevDo, string prevItem, string prevWhere, string prevMode,
+        PlanStep nextStep, Func<string, string> resolveMemberId, Func<string, string> normalizeTargetWhere = null)
+    {
+        if (nextStep == null) return false;
+        bool Same(string a, string b) => string.Equals((a ?? "").Trim(), (b ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(prevDo) || !Same(prevDo, nextStep.Do)) return true;
+        switch (prevDo.Trim().ToLowerInvariant())
+        {
+            case "home": case "sleep": return false;
+            case "follow": case "give":
+                string Target(string where) => normalizeTargetWhere?.Invoke(where) ?? where;
+                bool sameTarget = AICoopApply.StepWhereMatchesMember(nextStep.Where, resolveMemberId?.Invoke(prevWhere),
+                    Target(prevWhere), resolveMemberId, normalizeTargetWhere) || Same(Target(prevWhere), Target(nextStep.Where));
+                return !sameTarget || (Same(prevDo, "give") && !Same(prevItem, nextStep.Item));
+            case "goto": case "recover_grave": case "pickup": case "explore":
+                return !Same(prevWhere, nextStep.Where) || !Same(prevMode, nextStep.Mode);
+            default:
+                return !Same(prevItem, nextStep.Item) || !Same(prevWhere, nextStep.Where) || !Same(prevMode, nextStep.Mode);
+        }
+    }
+
+    private int CountOnlineParticipants(CoopRequest req, Dictionary<string, CoopMemberInfo> onlineMap)
+    {
+        int count = onlineMap.ContainsKey(req.ById) ? 1 : 0;
+        foreach (var id in req.Partners()) if (onlineMap.ContainsKey(id)) count++;
+        return count;
+    }
+
+    private bool AllOnlinePartnersHavePendingCoalescingNotify(string recipientId, CoopRequest req,
+        ICollection<string> onlineIds, float now)
+    {
+        if (!_pendingByMember.TryGetValue(recipientId, out var box)) return false;
+        var senders = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var ev in box)
+            if (ev.EventKind == "notified" && ev.RequestId == req.Id && string.IsNullOrEmpty(ev.WaitActorId) && ev.NotifyAt > now)
+                senders.Add(ev.ActorId);
+        if (senders.Count == 0) return false;
+        foreach (var id in req.Partners())
+            if ((onlineIds == null || onlineIds.Contains(id)) && !senders.Contains(id)) return false;
+        return true;
     }
 
     private CoopOpResult ApplyNotify(
@@ -970,7 +1037,8 @@ public sealed class AICoopBoard
         string actorName,
         CoopOpRequest input,
         Dictionary<string, CoopMemberInfo> onlineMap,
-        float now)
+        float now,
+        CoopNotifyContext notifyCtx)
     {
         var req = FindRequest(input.RequestId);
         if (req == null) return CoopOpResult.Rejected("해당 협력 요청을 찾을 수 없음");
@@ -988,11 +1056,9 @@ public sealed class AICoopBoard
             return CoopOpResult.Rejected("notify에는 알림 내용(note)이 필요함", req);
 
         var partners = req.Partners();
-        var participants = new HashSet<string>(StringComparer.Ordinal) { req.ById };
-        for (int i = 0; i < partners.Count; i++) participants.Add(partners[i]);
-
         var recipients = new List<string>();
-        if (input.ToIds != null && input.ToIds.Count > 0)
+        bool explicitTo = !input.BroadcastAll && input.ToIds != null && input.ToIds.Count > 0;
+        if (explicitTo)
         {
             var seen = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < input.ToIds.Count; i++)
@@ -1001,7 +1067,7 @@ public sealed class AICoopBoard
                 if (string.IsNullOrEmpty(pid) || !seen.Add(pid)) continue;
                 if (string.Equals(pid, actorId, StringComparison.Ordinal))
                     return CoopOpResult.Rejected("자기 자신에게는 알림(notify)을 보낼 수 없음", req);
-                if (!participants.Contains(pid))
+                if (pid != req.ById && !partners.Contains(pid))
                     return CoopOpResult.Rejected("알림 대상이 참여 중인 동료가 아님", req);
                 if (!onlineMap.ContainsKey(pid))
                     return CoopOpResult.Rejected("알림 대상 동료가 온라인이 아님", req);
@@ -1011,26 +1077,58 @@ public sealed class AICoopBoard
         else
         {
             if (!isBy && onlineMap.ContainsKey(req.ById)) recipients.Add(req.ById);
-            for (int i = 0; i < partners.Count; i++)
-            {
-                string pid = partners[i];
-                if (!string.Equals(pid, actorId, StringComparison.Ordinal) && onlineMap.ContainsKey(pid))
-                    recipients.Add(pid);
-            }
+            if (isBy || input.BroadcastAll)
+                foreach (var pid in partners)
+                    if (pid != actorId && onlineMap.ContainsKey(pid)) recipients.Add(pid);
         }
 
         if (recipients.Count == 0)
             return CoopOpResult.Rejected("알림을 보낼 온라인 참여자가 없음", req);
 
+        bool singleExplicitTo = explicitTo && recipients.Count == 1;
+        HashSet<string> wokenSenders = null, alreadyDelivered = null;
+        notifyCtx?.InFlightNotifiedSenders?.TryGetValue(req.Id, out wokenSenders);
+        notifyCtx?.DeliveredByReq?.TryGetValue(req.Id, out alreadyDelivered);
+        bool changed = alreadyDelivered == null && notifyCtx?.GoalChanged == true;
+        bool urgent = alreadyDelivered == null && notifyCtx?.UrgentTransition == true;
+        bool filterFollow = !urgent && !input.BroadcastAll && !singleExplicitTo && notifyCtx?.Peers != null;
+        bool echo = !urgent && !changed && wokenSenders != null && wokenSenders.Count > 0;
+        var result = CoopOpResult.Accepted(req);
+        var targets = new List<string>();
+        foreach (var pid in recipients)
+        {
+            if (filterFollow && notifyCtx.Peers.TryGetValue(pid, out var peer) && IsSmoothlyFollowing(peer, actorId))
+                result.FilteredFollowCount++;
+            else if (alreadyDelivered?.Contains(pid) == true || (echo && (!explicitTo || wokenSenders.Contains(pid))))
+                result.SuppressedEchoCount++;
+            else targets.Add(pid);
+        }
+        result.DeliveredCount = targets.Count;
+        if (targets.Count == 0) return result;
+
         req.UpdatedAt = now;
         if (req.Kind == CoopKind.Escort) req.LastActivityAt = now;
+        if (notifyCtx != null)
+        {
+            notifyCtx.DeliveredByReq ??= new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            if (alreadyDelivered == null) notifyCtx.DeliveredByReq[req.Id] = alreadyDelivered = new HashSet<string>(StringComparer.Ordinal);
+            alreadyDelivered.UnionWith(targets);
+        }
+        bool coalesce = !urgent && !input.BroadcastAll && !explicitTo && !changed && !isBy
+            && CountOnlineParticipants(req, onlineMap) > 2;
         string text = $"[{req.Id}] {actorName}의 알림: {note}";
-        for (int i = 0; i < recipients.Count; i++)
-            EnqueueAlert(recipients[i], req, "notified", actorId, actorName, text, now, now);
-        return CoopOpResult.Accepted(req);
+        foreach (var pid in targets)
+        {
+            float notifyAt = coalesce ? CoalescedNotifyAt(pid, req.Id, now) : now;
+            EnqueueAlert(pid, req, "notified", actorId, actorName, text, notifyAt, now, urgent: urgent);
+            if (!coalesce || (pid == req.ById && AllOnlinePartnersHavePendingCoalescingNotify(pid, req, onlineMap.Keys, now)))
+                AdvanceCoalescedAlerts(pid, req.Id, now);
+        }
+        return result;
     }
 
-    private bool LeaveParty(CoopRequest req, string actorId, string actorName, float now, bool disconnected, string note = "")
+    private bool LeaveParty(CoopRequest req, string actorId, string actorName, float now,
+        ICollection<string> onlineIds, bool disconnected, string note = "")
     {
         if (!req.Responses.TryGetValue(actorId, out var resp)
             || (resp.State != CoopPeerState.Partner && resp.State != CoopPeerState.Propose))
@@ -1048,6 +1146,8 @@ public sealed class AICoopBoard
         if (req.State == CoopState.Active)
         {
             if (!wasPartner) return true;
+            if (AllOnlinePartnersHavePendingCoalescingNotify(req.ById, req, onlineIds, now))
+                AdvanceCoalescedAlerts(req.ById, req.Id, now);
             if (req.PartnerCount() == 0)
             {
                 string cause = disconnected ? "접속 종료" : "취소";
@@ -1397,7 +1497,7 @@ public sealed class AICoopBoard
         return released;
     }
 
-    public void OnMemberLeft(string memberId, float now)
+    public void OnMemberLeft(string memberId, float now, ICollection<string> onlineIds = null)
     {
         if (string.IsNullOrEmpty(memberId)) return;
         _pendingByMember.Remove(memberId);
@@ -1415,7 +1515,7 @@ public sealed class AICoopBoard
                 continue;
             }
 
-            LeaveParty(req, memberId, null, now, disconnected: true);
+            LeaveParty(req, memberId, null, now, onlineIds, disconnected: true);
         }
     }
 
@@ -1703,7 +1803,8 @@ public sealed class AICoopBoard
         float notifyAt,
         float createdAt,
         string waitActorId = "",
-        long waitDoneSeq = 0)
+        long waitDoneSeq = 0,
+        bool urgent = false)
     {
         if (string.IsNullOrEmpty(recipientId)) return;
         if (!_pendingByMember.TryGetValue(recipientId, out var box))
@@ -1720,6 +1821,7 @@ public sealed class AICoopBoard
             ActorName = actorName ?? "",
             Text = text ?? "",
             NotifyAt = notifyAt,
+            Urgent = urgent,
             WaitActorId = waitActorId ?? "",
             WaitDoneSeq = waitDoneSeq,
             CreatedAt = createdAt,
@@ -1799,6 +1901,10 @@ public sealed class AICoopBoard
 
 public sealed class CoopApplyTxn
 {
+    public List<CoopInput> PendingNotifies;
+    public bool NotifyArmed;
+    public bool NotifyGoalChanged;
+    public bool NotifyUrgentTransition;
     public CoopBoardSnapshot SnapBefore;
     public bool HasCommittedOp;
     public string ActorId = "";
@@ -1914,7 +2020,14 @@ public static class AICoopApply
         }
 
         List<string> toIds = null;
-        if (ci.To != null && ci.To.Count > 0)
+        bool broadcastAll = op == CoopOpKind.Notify && ci.To != null
+            && ci.To.Exists(t => string.Equals((t ?? "").Trim(), "all", StringComparison.OrdinalIgnoreCase));
+        if (broadcastAll && ci.To.Count != 1)
+        {
+            err = "coop.to에서 'all'은 단독으로만 사용할 수 있음";
+            return false;
+        }
+        if (!broadcastAll && ci.To != null && ci.To.Count > 0)
         {
             toIds = new List<string>(ci.To.Count);
             for (int i = 0; i < ci.To.Count; i++)
@@ -1948,6 +2061,7 @@ public static class AICoopApply
             Need = ci.Need,
             Note = ci.Note ?? "",
             ToIds = toIds,
+            BroadcastAll = broadcastAll,
             HasGraveLink = hasGrave,
             GraveX = gx,
             GraveY = gy,
@@ -1971,7 +2085,8 @@ public static class AICoopApply
         Func<long> nextSeq,
         Action<string> onReject,
         Action<CoopOpKind, CoopOpResult> onApplied,
-        Action<string> onRefusedLog = null)
+        Action<string> onRefusedLog = null,
+        CoopNotifyContext notifyCtx = null)
     {
         if (board == null || string.IsNullOrEmpty(actorId) || inputs == null || inputs.Count == 0) return null;
 
@@ -2022,7 +2137,8 @@ public static class AICoopApply
             }
 
             long doneSeq = opReq.Op == CoopOpKind.Done && nextSeq != null ? nextSeq() : 0;
-            var res = board.TryApply(txn.ActorId, txn.ActorName, opReq, onlineCopy, now, doneSeq);
+            if (opReq.Op == CoopOpKind.Notify) notifyCtx ??= new CoopNotifyContext();
+            var res = board.TryApply(txn.ActorId, txn.ActorName, opReq, onlineCopy, now, doneSeq, notifyCtx);
             if (res.Ok)
             {
                 if (mayCommit && isCommit)

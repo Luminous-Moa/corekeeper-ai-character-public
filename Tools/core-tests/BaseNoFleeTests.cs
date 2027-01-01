@@ -337,6 +337,8 @@ public static class BaseNoFleeTests
         {
             string baseNamed = AIReportEvents.RenderEvent(EventRecord.CombatUnwinnableFled("철갑적", 10, 20, inBase: true), 0, 0);
             string baseAnon = AIReportEvents.RenderEvent(EventRecord.CombatUnwinnableFled("", 10, 20, inBase: true), 0, 0);
+            string exempt = AIReportEvents.RenderEvent(EventRecord.CombatUnwinnableFled("철갑적", 10, 20, inBase: false, noAvoid: true), 0, 0);
+            Program.Check(exempt.Contains("철갑적") && !exempt.Contains("(120초 회피)"), "BNF exempt goal reports the flight without avoidance");
             string outNamed = AIReportEvents.RenderEvent(EventRecord.CombatUnwinnableFled("철갑적", 10, 20, inBase: false), 0, 0);
             Program.Check(
                 baseNamed == "(10,20) 근처에서 감당 못 할 강적(철갑적)을 만나 물러남"

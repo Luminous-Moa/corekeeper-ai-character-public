@@ -370,6 +370,23 @@ public static class CombatCloseoutTests
             Program.Check(ok4 && strongFull && !normalFull && !strongLow && !uncompMaxInt && !uncompZero && !uncompCur && !zeroRatio,
                 "CCO C2 RecoveryAllows: >=4 true, strong-foe full-HP (3/3 @95%) true, normal 4-hit foe @95% false, 94.9% false, uncomputed MaxHp with hpRatio=1 false");
 
+            Program.Check(!AICombatDecide.IsRecoveryFlight(false, false, false)
+                && AICombatDecide.IsRecoveryFlight(false, true, false)
+                && AICombatDecide.IsRecoveryFlight(false, false, true)
+                && AICombatDecide.IsRecoveryFlight(false, true, true),
+                "CCO C2 recovery wait stays active while a flee order or flight is active");
+
+            var foughtOn = new CombatScriptState(105) { BaseFight = true, Fleeing = true };
+            Program.Check(foughtOn.CancelBaseGeneralFlight(1f)
+                && !AICombatDecide.IsRecoveryFlight(false, foughtOn.FleeOrder, foughtOn.Fleeing),
+                "CCO C2 FoughtOn resumes recovery checks after base flight cancellation");
+
+            Program.Check(!AICombatDecide.IsRecoveryFlight(true, false, false)
+                && !AICombatDecide.IsRecoveryFlight(true, true, false)
+                && !AICombatDecide.IsRecoveryFlight(true, false, true)
+                && !AICombatDecide.IsRecoveryFlight(true, true, true),
+                "CCO C2 a new combat takeover ignores previous flight flags");
+
             var rwBlock = new CombatEngageFacts { HasWeapon = true, HitsToKill = 4, HitsICanTake = 3, MaxHpHitsICanTake = 4, HpRatio = 0.95f, RecoveryWait = true };
             var rwStrong = rwBlock; rwStrong.MaxHpHitsICanTake = 3;
             var rwDefaultZero = new CombatEngageFacts { HasWeapon = true, HitsToKill = 4, HitsICanTake = 3, HpRatio = 1.0f, RecoveryWait = true };

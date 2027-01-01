@@ -2384,6 +2384,8 @@ export function resolveLookupRound(lookupItems, {
   const histById = new Map(history.map((h) => [h.id, h]));
   const activeList = activeMemos(memos);
   const activeIds = new Set(activeList.map((m) => m.id));
+  const formatDetail = (m) => formatMemoDetailLine(m, game, { currentGoalId, playSec, activeIds });
+  const formatLinkedMemos = (linked) => `\n[연결된 심층 메모]\n${linked.map((m) => `  ${formatDetail(m)}`).join('\n')}`;
 
   const matchingMemosForKeys = (keys) => {
     if (!keys?.length) return [];
@@ -2432,7 +2434,7 @@ export function resolveLookupRound(lookupItems, {
           const linkKeys = normalizeLinkToken(normalizeAreaInQueryString(rawAboutTgt || prepAboutTgt), linkEnv);
           const relMemos = matchingMemosForKeys(linkKeys);
           if (relMemos.length) {
-            body += `\n[연결된 심층 메모]\n${relMemos.map((m) => `  ${formatMemoDetailLine(m, game, { currentGoalId, playSec, activeIds })}`).join('\n')}`;
+            body += formatLinkedMemos(relMemos);
             hits += relMemos.length;
           }
         }
@@ -2498,7 +2500,7 @@ export function resolveLookupRound(lookupItems, {
         const n = Number(String(m?.id || '').replace(/\D+/g, ''));
         return n >= lo && n <= hi;
       });
-      const memoLines = hitMemos.map((m) => formatMemoDetailLine(m, game, { currentGoalId, playSec, activeIds }));
+      const memoLines = hitMemos.map(formatDetail);
       cutList(memoLines, hitMemos, (m) => m.id, `m${hi}`);
       const body = hitMemos.length
         ? memoLines.join('\n')
@@ -2512,7 +2514,7 @@ export function resolveLookupRound(lookupItems, {
       const id = `m${qTrim.replace(/^m:?/i, '')}`;
       if (memoById.has(id)) {
         const m = memoById.get(id);
-        const lines = [formatMemoDetailLine(m, game, { currentGoalId, playSec, activeIds })];
+        const lines = [formatDetail(m)];
         if (isObj(m.stale) && Array.isArray(m.stale.changes) && m.stale.changes.length) {
           const chDesc = m.stale.changes.map((c) => `${c.from} → ${c.by || '정리됨'}`).join(', ');
           lines.push(`  바뀐 근거: ${chDesc}`);
@@ -2584,7 +2586,7 @@ export function resolveLookupRound(lookupItems, {
       let hits = rq.log?.[0]?.hits ?? 0;
       const err = rq.log?.[0]?.err || null;
       if (relMemos.length) {
-        body += `\n[연결된 심층 메모]\n${relMemos.map((m) => `  ${formatMemoDetailLine(m, game, { currentGoalId, playSec, replacedSet })}`).join('\n')}`;
+        body += formatLinkedMemos(relMemos);
         hits += relMemos.length;
       } else if (hits === 0 && findUnopenedGameObjectHint(raw, game, linkEnv?.allowedObjects)) {
         body = `[조회 "${raw}"] 아직 이 캐릭터의 열린 게임 지식·관측 기록에 없음(직접 보거나 관련 제작대가 열리기 전)`;
@@ -2620,7 +2622,7 @@ export function resolveLookupRound(lookupItems, {
       // All matching events without any `.slice(-8)` cutoff.
       const matchedEvs = events.filter((e) => !linkedEvIds.has(e.id) && ((e.keys || []).includes(k) || (e.namedKeys || []).includes(k)));
       const lines = [`[조회 ${keyLabel(k, game)} (${k})]`];
-      for (const m of kMemos) lines.push(`  ${formatMemoDetailLine(m, game, { currentGoalId, playSec, replacedSet })}`);
+      for (const m of kMemos) lines.push(`  ${formatDetail(m)}`);
       for (const e of [...relEvs, ...matchedEvs]) lines.push(`  ${e.line}`);
       const hits = kMemos.length + relEvs.length + matchedEvs.length;
       if (lines.length === 1) lines.push('  연결된 메모나 사건 없음');
@@ -2901,6 +2903,7 @@ export function createStrategy({
     const expectedDirText = isObj(liveLasting?.direction) ? str(liveLasting.direction.text) : '';
     const pendingSnap = store.takePendingSnapshot(frozen.world, frozen.member);
     if (!pendingSnap.ok) {
+      backoffUntil.set(pk, now() + 30_000);
       writeLog({
         world: frozen.world, member: frozen.member, sync, reasons: frozen.reasons,
         ok: false, error: pendingSnap.error || 'store_read', ...(pendingSnap.detail ? { detail: pendingSnap.detail } : {}), ms: now() - t0,
@@ -4188,8 +4191,19 @@ export function createStrategy({
           if (res?.ok && !res.stale && runGoalId) {
             justHandledSig = { goalId: runGoalId, kind: runSigKind };
           }
-          // If executeRefresh failed and entered backoff, keep `pending` intact so queued signals are evaluated after backoff expires.
-          if ((backoffUntil.get(pk) || 0) > now()) break;
+          if ((backoffUntil.get(pk) || 0) > now()) {
+            // Retry the failed trigger with the next report, preserving any newer queued input and signal.
+            if (!res?.ok && !isJobJoinStale(nextJob)) {
+              const retry = pending.get(pk) || { reasons: new Set(), latestInput: nextJob };
+              for (const reason of nextJob.reasons) retry.reasons.add(reason);
+              if (!retry.signalGoalId) {
+                retry.signalGoalId = runGoalId;
+                retry.signalKind = runSigKind;
+              }
+              pending.set(pk, retry);
+            }
+            break;
+          }
           const p = pending.get(pk);
           if (p) {
             pending.delete(pk);
@@ -4743,15 +4757,12 @@ export function createStrategy({
 
       if (carriedLeftover) {
         if (carriedLeftover.reasons.has('down') && !reasons.includes('down')) reasons.push('down');
-        if (carriedLeftover.signalGoalId && curBrief?.id && carriedLeftover.signalGoalId === curBrief.id) {
-          for (const r of carriedLeftover.reasons) {
-            if (r.startsWith('signal_') && !reasons.some((x) => x.startsWith('signal_'))) {
-              reasons.push(r);
-              if (!sigGoalId) {
-                sigGoalId = carriedLeftover.signalGoalId;
-                sigKind = carriedLeftover.signalKind || null;
-              }
-            }
+        if (!sigGoalId && carriedLeftover.signalGoalId && carriedLeftover.signalGoalId === curBrief?.id) {
+          const reason = [...carriedLeftover.reasons].find((r) => r.startsWith(`signal_${carriedLeftover.signalKind}`));
+          if (reason) {
+            reasons.push(reason);
+            sigGoalId = carriedLeftover.signalGoalId;
+            sigKind = carriedLeftover.signalKind;
           }
         }
       }

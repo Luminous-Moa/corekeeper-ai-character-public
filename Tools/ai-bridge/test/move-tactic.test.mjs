@@ -103,6 +103,35 @@ function rig({ reply = () => ({ block: 'detour_dry', hold_sec: 6, why: '마른 �
   return { ask, sent, logs };
 }
 
+function extended() {
+  const b = example({ trigger: 'fled_zone_blocked', allowed_blocks: [...MOVE_BLOCKS] });
+  Object.assign(b.me, { has_hoe: true, hoe_size: 3, hoe_dur_pct: 92 });
+  b.options.floor.breach_dmg = 42;
+  b.options.hoe = { present: true, tiles: 3, est_presses: 1, hoe_dmg: 0 };
+  b.options.fled = { present: true, flights: 1, cause: 'health', defer_left_sec: 0, gate_open: false, dist_to_base: 180 };
+  return b;
+}
+
+{
+  const r = rig({ reply: () => ({ block: 'hoe_floor' }) });
+  const res = await r.ask(extended());
+  const text = r.sent[0]?.turn ?? '';
+  ok(res.status === 200 && res.out.block === 'hoe_floor' && text.includes('breach_dmg=42') && text.includes('hoe_dmg=0')
+    && text.includes('extra_steps=+10') && text.includes('fled: present=true flights=1 cause=health') && text.includes('hoe_dur_pct=92%'),
+    'extended v1 separates breach, hoe, extra steps and fled facts');
+  ok(same(r.logs[0]?.input_summary, { breach_dmg: 42, hoe_dmg: 0, hoe_tiles: 3, extra_steps: 10,
+    fled: { present: true, flights: 1, cause: 'health', defer_left_sec: 0, gate_open: false } }), 'extended input summary');
+  for (const [field, value] of [['options.hoe.hoe_dmg', 1], ['options.hoe', null], ['options.fled.cause', 'unknown'],
+    ['options.fled.defer_left_sec', -1], ['options.fled.gate_open', 1], ['me.has_hoe', 1], ['me.hoe_size', -1],
+    ['me.hoe_dur_pct', 101], ['options.floor.breach_dmg', '42']]) {
+    const b = extended();
+    const keys = field.split('.');
+    const k = keys.pop();
+    keys.reduce((o, key) => o[key], b)[k] = value;
+    ok((await r.ask(b)).status === 400, `400 on invalid ${field}`);
+  }
+}
+
 console.log('1. schema validation (400 cases) & pure numeric situationText');
 {
   ok(bodyProblem(example(), NAMES) === null, 'valid example passes bodyProblem');
@@ -200,6 +229,11 @@ console.log('4. decision models (gemini-decision, liquid-decision, celeris-decis
     ['celeris-decision', 'celeris-1.1-decision'],
   ]) {
     const cfg = { roles: { moveTactic: { way, model, effort: 'none' } } };
+    const full = rig({ cfg, reply: () => ({ pick: 'c8' }) });
+    const all = await full.ask(extended());
+    ok(all.out.block === 'fled_wait' && full.sent[0].choices.length === 8
+      && full.sent[0].choices.every(({ code, text }, i) => code === `c${i + 1}` && text.startsWith(MOVE_BLOCKS[i])),
+      `${way} maps all eight blocks and resolves c8`);
     const r = rig({ cfg, reply: () => ({ pick: 'c2', why: '확률 0.86' }) });
     const res = await r.ask(example());
     const o = r.sent[0];
@@ -282,11 +316,13 @@ globalThis.fetch = (url, o) => {
     'POST /v1/move-tactic answers valid celeris-decision request and rejects invalid JSON with 400', JSON.stringify([a, b, sent0?.url]));
   await post(JSON.stringify(EXAMPLE), { closeWhen: () => lines(seen).length === 2 });
   ok(await until(() => lines(seen).at(-1) === 'aborted' && lines(logFile).length === 2)
+    && lines(logFile)[0].input_summary?.breach_dmg === 36 && lines(logFile)[0].input_summary?.hoe_dmg === 0
+    && lines(logFile)[0].input_summary?.fled?.present === false
     && typeof lines(logFile)[0].ts === 'string' && lines(logFile)[0].ok === true && lines(logFile)[0].block === 'breach_floor'
     && lines(logFile)[1].gone === true && lines(logFile)[1].error === 'aborted' && lines(logFile)[1].ok === false,
     'client disconnect aborts request and writes logs/move-tactic.jsonl', JSON.stringify(lines(logFile).map((l) => [l.ts, l.ok, l.block, l.gone, l.error])));
 }
 
-ok(MOVE_BLOCKS.length === 5 && Object.keys(MOVE_TRIGGERS).length === 5, 'exports 5 blocks and 5 triggers');
+ok(MOVE_BLOCKS.length === 8 && Object.keys(MOVE_TRIGGERS).length === 6, 'exports 8 blocks and 6 triggers');
 console.log(fails ? `${fails}/${checks} FAILED` : `MOVE TACTIC: ALL ${checks} CHECKS OK`);
 process.exit(fails ? 1 : 0);

@@ -542,6 +542,7 @@ public sealed class CanDoCoreFacts
     public bool CanHome;
     public bool CanCook;
     public List<string> Hunt = new List<string>();
+    public List<string> Tactic;
     public bool CanSleep;   // a visible bed that is mine or free
     public bool CanExplore = true;
     public string ExploreNote = "";
@@ -789,6 +790,9 @@ public sealed class ReportWorldFacts
 
 public static class AIReportWorld
 {
+    private static string TacticField(CanDoCoreFacts c)
+        => c.Tactic != null && c.Tactic.Count > 0 ? "\"tactic\":" + PrecisionTacticJson.CodeArray(c.Tactic) + "," : "";
+
     public const int SideV = 5;
 
     public static bool FarmHasWork(FarmFacts f) => f != null && f.CanFarm;
@@ -1658,6 +1662,7 @@ public static class AIReportWorld
             sb.Append("],");
         }
         sb.Append('"').Append(AIGoalKinds.Of(GoalKind.Grave).WireName).Append("\":").Append(canRecoverGrave ? "true," : "false,");
+        sb.Append(TacticField(c));
         sb.Append('"').Append(AIGoalKinds.Of(GoalKind.Sleep).WireName).Append("\":").Append(c.CanSleep ? "true}" : "false}");
         return sb.ToString();
     }
@@ -1820,6 +1825,7 @@ public static class AIReportWorld
             + $"\"{AIGoalKinds.Of(GoalKind.Smelt).WireName}\":{smeltJson},"
             + $"\"{AIGoalKinds.Of(GoalKind.Hunt).WireName}\":[{string.Join(",", huntParts)}],"
             + $"\"{AIGoalKinds.Of(GoalKind.Grave).WireName}\":{(canRecoverGrave ? "true" : "false")},"
+            + TacticField(c)
             + $"\"{AIGoalKinds.Of(GoalKind.Sleep).WireName}\":{(c.CanSleep ? "true" : "false")}"
             + "},";
     }

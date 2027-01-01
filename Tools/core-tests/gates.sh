@@ -91,6 +91,7 @@ if [ -f "$KG_DATA/current.txt" ]; then gate strategy-watch '# pass [1-9][0-9]*' 
 gate explore-dir 'EXPLORE DIR: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/explore-dir.test.mjs"
 gate boss-tactic 'BOSS TACTIC: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/boss-tactic.test.mjs"
 gate move-tactic 'MOVE TACTIC: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/move-tactic.test.mjs"
+gate precision-tactic 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/precision-tactic.test.mjs"
 gate llm-run 'LLM RUN: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/llm-run.test.mjs"
 gate llm-secrets 'LLM SECRETS: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/llm-secrets.test.mjs"
 gate llm-api 'LLM API: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/llm-api.test.mjs"

@@ -15,6 +15,7 @@ public static partial class AIBrain
         public readonly List<(int x, int y)> _pathBlockers = new List<(int, int)>();
         public string _pathBlockerGoal = "";
         public int _toolShortRed;
+        public bool _hoeShort;
         public bool _nonExploreGoal;
         public int _nonExploreGoalRev = -1;
         public bool _nonExploreVisible;
@@ -75,7 +76,7 @@ public static partial class AIBrain
         AITileReader tr; AISkill cur; string curKey; int est; string estNote; int2 me; HashSet<int2> reach;
         HashSet<(int x, int y)> doorReach;   // 이동 문 고침 M1b (DoorReachable)
         List<AICandidate> lCraft; List<ObjectID> wanted; bool canMine, canFight, canRoot, canBreak; string noMine, noFight, noRoot, noBreak;
-        bool gatherOre; ObjectID wantedFirst; ObjectID gatherGoalItem; bool nonExploreGoal; bool nonExploreVisible; List<string> blocks; int toolRed; List<string> guardBlocks = new List<string>();
+        bool gatherOre; ObjectID wantedFirst; ObjectID gatherGoalItem; bool nonExploreGoal; bool nonExploreVisible; List<string> blocks; int toolRed; bool hoeShort; List<string> guardBlocks = new List<string>();
         List<AICandidate> lCont, lFollow, lMine, lDig, lRemember, lItem, lDigExplore, lOther, lCombat, lLife;
         List<SeenPlayer> mates;
         FollowHostState _followHost;
@@ -137,7 +138,7 @@ public static partial class AIBrain
                 foreach (var candidate in pool)
                 {
                     if (DirectRoute(candidate.key) || candidate.kind == "gather_group" || candidate.entity != Entity.Null) continue;
-                    bool gather = candidate.kind == "mine" || candidate.kind == "root" || candidate.kind == "break" || candidate.kind == "pickup" || candidate.kind == "edgepickup";
+                    bool gather = candidate.kind == "mine" || candidate.kind == "root" || candidate.kind == "break" || candidate.kind == "pickup" || candidate.kind == "edgepickup" || candidate.kind == "hoe_tile";
                     // 재검수 R3: a catalog-only wall/root is registered with the item it gives (not None)
                     if (gather && candidate.itemId == ObjectID.None) candidate.itemId = AIGathering.ProductOf(server, candidate);
                     if (gather || candidate.kind == "dig")
@@ -295,7 +296,8 @@ public static partial class AIBrain
         bool NeedsPick(AICandidate c) => c.kind == "mine" || c.kind == "root" || (c.kind == "dig" && (PlanC(server, player, c.tile, out _)?.walls.Count ?? 1) > 0);
         // 첫채집 (2026-11-27): a pick-hand break (sea shell, wingcover, feather) needs the root hand (a pick or a free hand), not a weapon
         bool BodyCan(AICandidate c) => c.kind == "continue" || ((canMine || !NeedsPick(c)) && (canFight || c.kind != "break" || c.pickHand)
-            && (c.kind != "root" || canRoot) && (c.kind != "break" || (c.pickHand ? canRoot : canBreak)));   // 검수 1 s3: the root / object hand (no beam weapon)
+            && (c.kind != "hoe_tile" || !c.toolShort)
+            && (c.kind != "root" || canRoot) && (c.kind != "break" || (c.pickHand ? canRoot : canBreak)));
         bool Doable(AICandidate c) => c.kind == "continue" || BodyCan(c);
         int MinRed(int a, int b) => b <= 0 ? a : a <= 0 ? b : math.min(a, b);
 
@@ -388,6 +390,7 @@ public static partial class AIBrain
             toolRed = MinRed(toolRed, AIExpedition.ExcludedToolRed(query));
             { string xn = AIExpedition.ExcludedGoalNote(query); if (xn != "") blocks.Add(xn); }
             _toolShortRed = toolRed;
+            S._hoeShort = hoeShort;
             _nonExploreGoal = nonExploreGoal;
             _nonExploreGoalRev = AIGoals.GoalRevision;
             _nonExploreVisible = nonExploreVisible;

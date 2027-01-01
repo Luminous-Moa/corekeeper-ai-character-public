@@ -49,6 +49,7 @@ public static class AITravel
         // 탐험 지도 판정: MapRev counts the changes of Map; a look (AIExploreJudge) is kept while the map and the cell it
         // was made from are the same. Two are kept: a choice build reads from the cell of its observation and the running
         // travel from the cell it last ticked on (a cell apart at times).
+        public int WalkOpenRev, WalkChangedRev;
         public int MapRev, JudgeNext; public readonly JudgeSlot[] Judges = { new JudgeSlot(), new JudgeSlot() };
         // 모드성능 S3: the cells this map changed since the home distance map (AIHomePath) last took them; HomeGen counts the whole-map
         // changes (another world, a load) after which it is built again; HomeOverflow: more changes than kept (built again too)
@@ -73,6 +74,8 @@ public static class AITravel
         public int[] areaIds = new int[0]; public int[] areaAnchors = new int[0]; public int[] areaVisits = new int[0]; public int[] areaSeq = new int[0];
     }
     private static State S => AIAgent.Cur.Get<State>(AISlot.Travel);
+    internal static int WalkOpenRev => S.WalkOpenRev;
+    internal static int WalkChangedRev => S.WalkChangedRev;
     internal static int MapRev => S.MapRev;   // the member's map changes so far (the failure memory's recheck reads it)
     internal static AITravelRules.Cell Cell(int2 p) => new AITravelRules.Cell(p.x, p.y);
     internal static int2 Tile(AITravelRules.Cell p) => new int2(p.X, p.Y);
@@ -119,6 +122,7 @@ public static class AITravel
         Save(s); // retain the last observation before switching worlds, even inside the periodic-save window
         s.World = world; s.Map.Clear(); s.OverGround.Clear(); s.Why.Clear(); s.Tileset.Clear(); s.DamageFloor.Clear(); s.FirstSeenSeq.Clear(); s.SeenSeq = 0; s.ResetGen++; s.Visited.Clear(); s.VisitedOrder.Clear(); s.HasLastVisitedTile = false; s.LastVisitedTile = default; s.Grid.Clear(); s.Exits.Clear(); s.ExitSeq = 0; s.NextObserve = 0; s.NextSave = Time.realtimeSinceStartup + SaveIntervalSecs; s.HasObsTile = false; s.Dirty = false; s.ExitDirty = false; s.ExitPendingSeq = 0;
         RequestTravelHooksFull();
+        s.WalkOpenRev++; s.WalkChangedRev++;
         s.Areas.Reset(); s.Analysis = null; s.Ids.Clear(); s.AnalysisDirty = true; s.NextAnalyze = s.NextOutside = 0; s.MapRev++; s.HomeGen++; s.HomeChanges.Clear(); s.HomeOverflow = false; foreach (var j in s.Judges) j.Look = null;
         s.Path = string.IsNullOrEmpty(world) ? null : System.IO.Path.Combine(AIMemory.CharDir(world), FileName);
         _ahead.TryGetValue(AIAgent.Cur.Id, out var ahead); _ahead.Remove(AIAgent.Cur.Id);   // travelload: used once (or not at all)
@@ -326,6 +330,13 @@ public static class AITravel
                     if (hadOldWhy && oldWhy == AIMapWhy.ImmuneWall && (walk || why != AIMapWhy.ImmuneWall)) OnImmuneCleared?.Invoke(p);
                     bool tsChanged = AIMapWhy.NoteTileset(s.Tileset, key, walk, why, ts);
                     bool hadKey = s.Map.TryGetValue(key, out bool old);
+                    bool prevWalkable = hadKey && old && !(og ^ ogChanged);
+                    bool newWalkable = walk && !og;
+                    if (hadKey && prevWalkable != newWalkable)
+                    {
+                        s.WalkChangedRev++;
+                        if (newWalkable) s.WalkOpenRev++;
+                    }
                     bool mapChanged = !hadKey || old != walk;
                     if (mapChanged)
                     {
@@ -920,6 +931,8 @@ public sealed class TravelSkill : AISkill
     private bool _started, _halted, _leftArea;
     private readonly AIWalkStep _walk = new AIWalkStep();
     private AITravelRules.Cell _navTarget;
+    internal int2? ActiveNavTarget => _walk.Active ? AITravel.Tile(_navTarget) : (int2?)null;
+    internal IReadOnlyList<int2> ActiveNavPath => _walk.Active ? _walk.PathTiles : null;
     public override bool IsWalkSkill => true;
     private string _haltObservationKey, _haltObservationReason;
     private int _visitArea;                 // the area of the current visit (id; 0 = none)

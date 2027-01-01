@@ -8,7 +8,7 @@ public static class DangerMemoryTests
 {
     static readonly FightSpotParams F = FightSpotParams.Default;
 
-    public static void Run() { InsideIsNeverKept(); BaseGrows(); PushedAsBefore(); FightAsBefore(); Told(); OneDoor(); }
+    public static void Run() { InsideIsNeverKept(); BaseGrows(); PushedAsBefore(); FightAsBefore(); Told(); MainBoundary(); OneDoor(); }
 
     static void InsideIsNeverKept()
     {
@@ -80,6 +80,23 @@ public static class DangerMemoryTests
     }
 
     // a memory of danger with a range check of its own is how one was missed (the far exploration's pushes back, 2026-12-27)
+    static void MainBoundary()
+    {
+        var bases = new[] { new ShareBase("base", true, 0, 0) };
+        bool? Area(ShareBase b, float x, float y) => x <= 40;
+        bool? Within(ShareBase b, float x, float y, int m) => x <= 40 + m;
+        bool InRange(float x, float y, int m) => AIShareBases.InMainWithin(bases, x, y, m, 20f, Area, Within);
+        var mem = new AIWayMemory { InMainWithin = InRange };
+        Program.Check(mem.NearBase(48, 0, 8) && !mem.NearBase(49, 0, 8)
+            && AIShareBases.CanTidyAt(bases, 48, 0, 8, 20f, Area, Within)
+            && !AIShareBases.CanTidyAt(bases, 49, 0, 8, 20f, Area, Within),
+            "WM-D main range margin agrees with bag tidy at 8 and 9 tiles");
+        Program.Check(AIShareBases.InMainWithin(bases, 28, 0, 8, 20f, null, null)
+            && !AIShareBases.InMainWithin(bases, 29, 0, 8, 20f, null, null)
+            && !new AIWayMemory { InMain = (x, y) => true }.NearBase(0, 0, 8),
+            "WM-D circular fallback uses R+8 only when the shared range is unavailable");
+    }
+
     static void OneDoor()
     {
         string Src(string f) => NoProgressTests.Src(f);

@@ -35,9 +35,9 @@ const sections = JSON.parse(fs.readFileSync(path.join(HERE, '../brief-sections.j
 const split = splitBrief(withQueryGuide(fs.readFileSync(path.join(HERE, '../brief.md'), 'utf8')), sections);
 const maintenance = itemNames.translateText(split.chunks.find((c) => c.id === 'b.do.maintain')?.text || '', { protectQuotes: false });
 ok(maintenance.includes('폐품 조각+재료') && !maintenance.includes('폐품 조각와'), 'salvage names the scrap and returned materials');
-ok(split.ok && split.whole.split('\n').length === 168 && split.chunks.length === 85
+ok(split.ok && split.whole.split('\n').length === 169 && split.chunks.length === 86
   && split.chunks.every(({ id, raw }, i) => raw.startsWith(sections.chunks[i].start)
-    && raw.split('\n').length === (id === 'b.lasting' ? 7 : sections.chunks[i].lines)), 'brief: 168 lines, all 85 chunk starts and lengths');
+    && raw.split('\n').length === (id === 'b.lasting' ? 7 : sections.chunks[i].lines)), 'brief: 169 lines, all 86 chunk starts and lengths');
 { // the row of the base facilities gone goes with the reports that have them, never in the fixed part
   const of = (world) => composeBrief(split, { report: { wake: { trigger: 'periodic' }, state: { world } }, name: 'Claude' }), head = '- state.world.base_gone(있을 때):';
   const some = of({ base_gone: ['f1 Furnace'] }), none = of({ base_gone: [] });
@@ -45,8 +45,8 @@ ok(split.ok && split.whole.split('\n').length === 168 && split.chunks.length ===
 
 // ---- 1. the decisions against the 4-zone golden hashes on assemble-drive.mjs
 const GOLDEN = {
-  'host_said/none': '6ac6d0a4889a88a7', 'goal_done/none': '61d714db242d5022', 'back_up/none': 'ea65e34d6bf12481', 'periodic/none': 'eaab33fe4a30cc65',
-  'host_said/all': '7374464971dec133', 'goal_done/all': '97b4928f771baf88', 'back_up/all': '747f5004fb1ec0d2', 'periodic/all': 'c1a6122048bdc516',
+  'host_said/none': '0329a11139492fd7', 'goal_done/none': '1961425b29cdf654', 'back_up/none': '9cc87874f6103f73', 'periodic/none': '89ae98764147e7fe',
+  'host_said/all': '983f7a25457df7e8', 'goal_done/all': '4db36a8b2d709562', 'back_up/all': 'ad92680a195666a2', 'periodic/all': '02123e78136107c3',
 };
 const hash = (x) => crypto.createHash('sha256').update(`${x.brief}\n===== TURN =====\n${x.turn}`).digest('hex').slice(0, 16);
 const hashText = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
@@ -57,7 +57,7 @@ ok(D[0].brief.includes('"n:구리 광석"') && D[0].brief.includes('보고·기�
   && !/CopperOre|ObjectID|한글 이름은 빠진다/.test(D[0].brief), 'the fixed brief uses the names shown in the report and memory');
 const rules = D[0].brief;
 ok(/기다릴 이유가 있거나.*쉴 때.*호스트 대기 지시는 order follow\..*안전·약속.*다른 일.*다른 사건이 없으면 약 2분.*hold\+order defer\/drop/.test(rules)
-  && rules.includes('goal 없이 {"decision":"hold"}로 적으며, 손에 들기인 goal.do:"hold"(item 필요)와 별개다')
+  && rules.includes('goal 없이 {"decision":"hold","for":{...}}로 적으며, 손에 들기인 goal.do:"hold"(item 필요)와 별개다')
   && rules.includes('대기는 goal이 아닌 decision:"hold"')
   && !rules.includes('cook의 mode=take')
   && /수확이 목적이면 동료 작업과 겹치지 않는 대상 작물.*farm harvest.*harvest는 다 자란 칸 0이면 즉시 종료\(60초 내 익을 작물 있으면 곁 대기\)\. 기지 밭 전체가 확인된 상태에서 ripe=0이고 60초 넘게 남았으면\(또는 익을 예정 없음\) 접수 단계에서 거절된다/.test(rules)
@@ -72,9 +72,17 @@ ok(/예약 결과\(prefetched\)와 최근 게임 조회도 이미 확인.*"how".
   'selected brief counts prior answers, allows new questions and distinguishes reservation from extension');
 {
   const coopChunk = split.chunks.find((c) => c.id === 'b.f.coop')?.text || '';
-  ok(/progress\[\].*위치\(at\).*거리\(dist\).*현재 실행 행동\(now\).*다음 계획\(next: \[\] 없음·생략 미확인, more\).*summary:true 요약 행은 진행 상세 미확인.*need\(현재 접속 동료 AI 수 이내\).*생략 시 escort는 전원·help는 1.*accept\(id, open 및 정원 남은 active escort에서 수락\(escort는 첫 수락 즉시 시작\).*notify\(id·note, active에서 상대 호출 알림.*hold로 대기 중인 상대에게도 깨움 알림.*부활·동행 파트너 무덤 회수.*동행 방식은 하나로 고정되지 않으므로/s.test(coopChunk)
-    && !coopChunk.includes('start('),
-    'b.f.coop describes neutral progress[], next/summary semantics, immediate escort start/mid-join, dynamic need, wake/notify rules, and no retired start op');
+  const includesAll = (...facts) => facts.every(fact => coopChunk.includes(fact));
+  ok(includesAll('progress[]', '(at)', '(dist)', '(now)', 'next: []', '생략 미확인', 'more', 'summary:true'),
+    'b.f.coop distinguishes progress, missing next steps and summary rows');
+  ok(includesAll('need(', '현재 접속', 'escort는 전원', 'help는 1', 'accept(', '정원 남은 active', '첫 수락 즉시')
+    && !coopChunk.includes('start('), 'b.f.coop covers capacity, immediate escort start and mid-join');
+  ok(includesAll('notify(', '파트너→요청자', '요청자→파트너', '전원 비상', '"all"'),
+    'b.f.coop describes role-based routing and emergency broadcast');
+  ok(includesAll('hold', '깨움', '부활', '무덤 회수', '행동을 그대로', '다시 깨우지', 'say', '대화에 남'),
+    'b.f.coop describes wake events and chat retained on unchanged replies');
+  ok(includesAll('정상 follow', '귀환', '철수', '단일 to', '깨우지'),
+    'b.f.coop describes normal follow and the wake exceptions');
 }
 for (const x of D) {
   const k = `${x.label}/${x.blocks ? 'all' : 'none'}`;

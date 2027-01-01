@@ -190,7 +190,7 @@ public static partial class AIBrain
             };
             // 채집 동선 2026-11-11: where the target is, and for a dig the way this build planned to it (tiles of the route,
             // cells to break) — the script takes the target whose way costs least. Only this build's own plans are read.
-            if (t.kind == "dig" || t.kind == "mine" || t.kind == "break" || t.kind == "root" || t.kind == "pickup" || t.kind == "gather_group") { r.X = t.tile.x; r.Y = t.tile.y; r.HasPos = true; }
+            if (t.kind == "dig" || t.kind == "mine" || t.kind == "break" || t.kind == "root" || t.kind == "pickup" || t.kind == "gather_group" || t.kind == "hoe_tile") { r.X = t.tile.x; r.Y = t.tile.y; r.HasPos = true; }
             if (t.kind == "dig")
             {
                 if (t.digBlind)
@@ -259,6 +259,7 @@ public static partial class AIBrain
         var f = new GatherFacts { Now = now, X = o.pos.x, Y = o.pos.z, Hp = o.health, MaxHp = o.maxHealth, Hunger = o.hunger, ReplanPending = AIPlanner.ReplanPending, HeadWalk = Math.Max(-1, headWalk), FightSpotParams = AIPlanner.FightSpotParamsFor(AIAgent.Cur?.Id) };
         f.RunningKey = cur?.Key ?? "";
         f.ToolShort = Goal.kind == GoalKind.Gather && _toolShortRed > 0;   // the build found main goal targets or ways the tool cannot break
+        f.HoeShort = Goal.kind == GoalKind.Gather && S._hoeShort;
         f.NoExplore = Goal.kind == GoalKind.Gather && _nonExploreGoal;
         f.NoExploreVisible = f.NoExplore && _nonExploreVisible;
         StepFoodFill(server, player, o, cands, rows, f);   // 체력 먹기 · 배고픔 먹기 순서: R3's heal numbers, R4's order facts
@@ -374,7 +375,18 @@ public static partial class AIBrain
         StepWhy kind = d.BlockWhy == StepWhy.NothingToDo ? StepWhy.NothingToDo : StepWhy.ToolWeak;
         string why;
         List<string> rel;
-        if (kind == StepWhy.NothingToDo)
+        if (d.HoeMissing)
+        {
+            if (AIHoeFloor.HasWorkingHoe(server, player))
+            {
+                AIPlayerSpikeMod.Log("SCRIPT-BLOCKED skipped: working hoe available now area=gather");
+                _needCall = true; _needReason = "채집 스크립트: 지금 괭이가 있어 다시 살핌";
+                return;
+            }
+            kind = StepWhy.NoItem;
+            why = AIToolFacts.Missing(server, player, ToolKind.Hoe, out rel);
+        }
+        else if (kind == StepWhy.NothingToDo)
         {
             why = string.IsNullOrEmpty(d.Why) ? "시야 안에 치울 무덤이나 떨어진 묘비석이 없음 — 탐험으로 찾을 수 없는 대상이라 중단" : d.Why;
             rel = Goal.item != ObjectID.None ? new List<string> { Goal.item.ToString() } : new List<string>();

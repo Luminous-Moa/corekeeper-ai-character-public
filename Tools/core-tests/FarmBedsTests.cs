@@ -46,7 +46,7 @@ public static class FarmBedsTests
     static FarmFitCrop Crop(FarmBedsResult r, string seed) => r.Crops.Find(c => c.Seed == seed);
     static string Xs(IEnumerable<FarmBedFix> f) => string.Join(",", f.Select(x => x.X));
 
-    // the shape: no beds → none; an item not an object, no seed, no rects, a bad rect dropped; over 4 rects the first 4; corners in any order
+    // the shape: no beds → none; an item not an object, no seed, no rects, a bad rect dropped; merge before limiting each bed; corners in any order
     static void ReadShape()
     {
         var w = new List<string>();
@@ -54,8 +54,26 @@ public static class FarmBedsTests
         var d = ExpJson.Parse("{\"beds\":[1,{\"ground\":\"Stone\",\"rects\":[[0,0,1,1]]},{\"seed\":\"CarrockSeed\"},{\"seed\":\"CarrockSeed\",\"rects\":[[0,0,1.5,1]]},"
             + "{\"seed\":\"CarrockSeed\",\"ground\":\"Stone\",\"rects\":[[5,6,2,-1],[0,0,0,0],[1,1,1,1],[2,2,2,2],[3,3,3,3]]}]}") as Dictionary<string, object>;
         var beds = AIFarmBeds.Read(d, w);
-        Program.Check(none.Count == 0 && beds.Count == 1 && beds[0].Seed == "CarrockSeed" && beds[0].Ground == "Stone" && beds[0].Rects.Count == 4 && beds[0].Rects[0] == (2, -1, 5, 6) && w.Count == 6,
-            $"FB1 답 꼴: beds:[{{seed, ground, rects}}] read; bad items dropped with a warning each, rects cut to 4, corners ordered ({w.Count}: {string.Join(" | ", w)})");
+        Program.Check(none.Count == 0 && beds.Count == 1 && beds[0].Seed == "CarrockSeed" && beds[0].Ground == "Stone" && AIFarmBeds.MaxRects == 16 && beds[0].Rects.Count == 5 && beds[0].Rects[0] == (2, -1, 5, 6) && w.Count == 5,
+            $"FB1 답 꼴: beds:[{{seed, ground, rects}}] read; bad items dropped with a warning each, five rects kept, corners ordered ({w.Count}: {string.Join(" | ", w)})");
+
+        FarmBed Read(string rects)
+        {
+            w.Clear();
+            var answer = ExpJson.Parse("{\"beds\":[{\"seed\":\"CarrockSeed\",\"rects\":[" + rects + "]}]}") as Dictionary<string, object>;
+            return AIFarmBeds.Read(answer, w).Single();
+        }
+        var actual = Read("[-1,-5,0,-5],[2,-5,2,-5],[1,-6,2,-6],[-4,-7,2,-7],[-4,-8,2,-8]");
+        Program.Check(w.Count == 0 && actual.Rects.SequenceEqual(new[] { (-1,-5,0,-5), (2,-5,2,-5), (1,-6,2,-6), (-4,-8,2,-7) }),
+            "FB1 adjacent rows merge without losing the last row or filling gaps");
+        var chain = Read("[0,0,3,0],[0,1,1,1],[3,1,2,1],[1,0,3,1]");
+        Program.Check(w.Count == 0 && chain.Rects.Single() == (0,0,3,1), "FB1 merge across both axes and overlapping spans until stable");
+        string spaced = string.Join(",", Enumerable.Range(0, 17).Select(x => $"[{2*x},0,{2*x},0]"));
+        var merged = Read(spaced + ",[31,0,31,0]");
+        Program.Check(w.Count == 0 && merged.Rects.Count == 16 && merged.Rects[15] == (30,0,32,0), "FB1 late bridge merges before the cap");
+        var capped = Read(spaced + ",[32,0,33,0]");
+        Program.Check(capped.Rects.SequenceEqual(Enumerable.Range(0, 16).Select(x => (2*x,0,2*x,0)))
+            && w.Count == 1 && w[0].Contains("직사각형 17개 중 앞 16개만 씀"), "FB1 cap and warning use the merged count");
     }
 
     // kept: a seed of the crops on one of its grounds; no ground — the one ground, or none with several

@@ -160,7 +160,9 @@ public static class BriefRuleTests
 
         // Farm ground-fix shovel rule lives in brief.md rather than ReportLine, plan_note removed, and empty / empty_all / plan documented accurately
         string gfReport = AIFarmGroundFix.ReportLine(4, new[] { "Stone" }, null, null);
+        string gfMissing = AIFarmGroundFix.ReportLine(11, new[] { "Sea" }, null, null, AIFarmGroundFix.ShovelFact(default, null, ""));
         Check(gfReport == "바닥 고르기 남은 4칸(Stone)"
+              && gfMissing == "바닥 고르기 남은 11칸(Sea · 가방·기지 상자·동료 모두 삽 없음)"
               && !gfReport.Contains("삽이 있는 멤버만 함")
               && AIFarmGroundFix.MemberWhy(true, true, false, null) == "삽 없음"
               && AIFarmGroundFix.MemberWhy(true, true, true, null) == ""
